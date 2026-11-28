@@ -3,14 +3,18 @@ import { assert, getJson } from './util.mjs'
 const list = (api, baseUrl) => api.post('/api/setup/models/list', { providerType: 'openai-responses', baseUrl })
 
 export async function publicTls(env, { api }) {
-  // GitHub's public API returns HTTP 404 on /models. An upstream HTTP response is
-  // evidence that the packaged client's TLS handshake with the named host completed.
-  // Use a freshly provisioned, credential-free tenant; only the fixed GET leaves it.
+  // GitHub's public API returns HTTP 404 on /models, or HTTP 403 when an unauthenticated
+  // runner IP is rate-limited. Either upstream HTTP status proves the packaged client's
+  // TLS handshake with the named host completed. Use a freshly provisioned, credential-free
+  // tenant; only the fixed GET leaves it.
   const baseUrl = 'https://api.github.com'
   const result = await list(api, baseUrl)
-  assert(result.status === 502 && result.body?.error === 'Provider model list request failed (404).',
-    `public HTTPS ${baseUrl}/models: expected upstream HTTP 404; Setup returned ${result.status} ${JSON.stringify(result.body)}`)
-  return { endpoint: baseUrl + '/models', upstreamStatus: 404 }
+  const upstreamStatus = result.body?.error === 'Provider model list request failed (404).' ? 404
+    : result.body?.error === 'The provider denied access with this API key (403).' ? 403
+    : null
+  assert(result.status === 502 && upstreamStatus !== null,
+    `public HTTPS ${baseUrl}/models: expected upstream HTTP 404 or 403; Setup returned ${result.status} ${JSON.stringify(result.body)}`)
+  return { endpoint: baseUrl + '/models', upstreamStatus }
 }
 
 export async function chainTls(env, { api }) {
