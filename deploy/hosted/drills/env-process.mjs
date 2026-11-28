@@ -57,6 +57,7 @@ export async function processEnvironment(options = {}) {
     binary,
     slots,
     tenant: 'default',
+    replicaUrl: slot => `http://${address(slot)}:${publicPort}`,
     get publicUrl() {
       return `http://127.0.0.1:${front.port}`
     },
@@ -109,6 +110,7 @@ export async function processEnvironment(options = {}) {
       const operatorPort = await freePort()
       const operatorConfig = join(root,'deployment-operator.yaml')
       const operatorHost = '127.0.0.32'
+      environment.operatorUrl = `http://${operatorHost}:${operatorPort}`
       const base = readFileSync(environment.deployment('r1'),'utf8')
         .replace(`httpHost: ${address('r1')}`,`httpHost: ${operatorHost}`)
         .replace(join(root,'s3-access'),join(operatorSecrets,'operator-s3-access-key-id'))

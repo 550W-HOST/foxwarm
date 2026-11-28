@@ -194,6 +194,7 @@ export async function installModels(api, baseUrl) {
   const yaml = `default: drill/wire\nproviders:\n  drill:\n    providerType: openai-responses\n    baseUrl: ${baseUrl}\n    models: [wire]\n`
   const saved = await api.post('/api/setup/models', { yaml })
   assert(saved.status === 200 && saved.body?.success, 'Setup saves the models document: ' + JSON.stringify(saved.body))
+  return saved.body.firstSessionId
 }
 
 export async function history(api, id) {
