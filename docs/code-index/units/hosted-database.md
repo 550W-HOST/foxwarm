@@ -139,6 +139,7 @@ Migrations create these by calling `foxwarm_tenant_table(table, privileges)` rig
   - `SchemaMigratorTests`: idempotent and concurrent migration, the reader-floor fence, refusal of changed migrations and of a different runtime role.
   - `SchemaLintTests`: the lint rules on the real schema and on nonconforming examples; the cluster-table rules (no RLS, runtime role read-only except the listed writes) are part of the same lint.
   - `ClusterSchemaTests`: the runtime role can't write `tenants`, `tenant_hostnames`, wake-ups, grants or operator documents, or read credentials, while the operator role can and can't read tenant data; slug immutability and DNS labels; one primary hostname; the signals; the wake-up functions under the current lease only, kept through activation, backoff, clear; the lint on a nonconforming cluster table; recording and refusal of the operator role.
+  - `ClusterSchemaTests.ProviderNamespaceRegistrationAndRetirementHaveSeparateDatabaseRights` exercises the namespace ledger as the two database roles: current-lease registration through the helper, stale-epoch refusal, no direct app-role access, and operator reads, retry updates and deletes without insert or destination-edit rights.
   - `HostedSourceRulesTests`: keeps Npgsql inside `Hosted/`, and connections and transactions inside `PgDatabase`, `TenantDb`, the migrator, the lease and the replica registry.
 
 ## Open Questions

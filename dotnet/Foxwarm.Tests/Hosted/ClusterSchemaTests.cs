@@ -69,6 +69,39 @@ public sealed class ClusterSchemaTests
     }
 
     [Fact]
+    public async Task ProviderNamespaceRegistrationAndRetirementHaveSeparateDatabaseRights()
+    {
+        await using var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var id = await database.TenantIdAsync();
+        var epoch = await database.TakeLeaseAsync(id);
+        var app = database.AppConnectionString;
+        var op = database.OperatorConnectionString;
+        var insert = $"INSERT INTO operator_provider_namespaces(tenant_id,provider_id,resource_namespace) VALUES ({id},'pool','store')";
+        const string read = "SELECT tenant_id FROM operator_provider_namespaces";
+        const string recordRetry = "UPDATE operator_provider_namespaces SET last_problem='pending', retry_after=now()";
+        const string retire = "DELETE FROM operator_provider_namespaces";
+        foreach (var sql in new[] { read, insert, recordRetry, retire })
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await RefusedAsync(app, sql)).SqlState);
+
+        // The helper takes the tenant from the transaction, not from the caller's arguments.
+        // Call it under the runtime role without TenantDb's preflight to exercise its own fence.
+        var register = $"SELECT set_config('foxwarm.tenant','{id}',true),set_config('foxwarm.epoch','{epoch}',true); "
+            + "SELECT foxwarm_register_provider_namespace('pool','store')";
+        await RunAsync(app, register);
+        Assert.Equal(id, await RunAsync(op, read));
+        await database.TakeLeaseAsync(id, "successor");
+        Assert.Equal("FW001", (await RefusedAsync(app, register)).SqlState);
+
+        // An operator can record a retry or retire this obligation, not create one or
+        // redirect it. These are column-level UPDATE grants, which table privilege lint omits.
+        foreach (var sql in new[] { insert, "UPDATE operator_provider_namespaces SET resource_namespace='different'" })
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, (await RefusedAsync(op, sql)).SqlState);
+        Assert.Equal("pending", await RunAsync(op, recordRetry + " RETURNING last_problem"));
+        Assert.Equal(id, await RunAsync(op, retire + " RETURNING tenant_id"));
+        Assert.Null(await RunAsync(op, read));
+    }
+
+    [Fact]
     public async Task SlugsAreImmutableDnsLabelsAndHostnamesHaveOnePrimary()
     {
         var server = await PostgresServer.SharedAsync();
