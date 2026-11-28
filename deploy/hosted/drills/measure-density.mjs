@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Linux process drill. Use the published NativeAOT Main as FOXWARM_DRILL_BINARY.
-//   node deploy/hosted/drills/measure-density.mjs --report density.json [--burst]
+//   node deploy/hosted/drills/measure-density.mjs --report density.json [--burst] [--pg-connections 400]
 // Both modes hold 150 model calls. By default 18 clients finish and recycle turns;
 // --burst releases the models together and gives every busy Session its own client.
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
@@ -9,12 +9,17 @@ import { processEnvironment } from './env-process.mjs'
 import { installModels, mock, texts } from './drills.mjs'
 import { assert, getJson, log, sleep, tenantRequest, until } from './util.mjs'
 
-const { values: { report, burst } } = parseArgs({ options: { report: { type: 'string' }, burst: { type: 'boolean', default: false } } })
+const { values } = parseArgs({ options: {
+  report: { type: 'string' }, burst: { type: 'boolean', default: false }, 'pg-connections': { type: 'string', default: '200' },
+} })
+const { report, burst } = values
+const pgConnections = Number(values['pg-connections'])
+if (!Number.isSafeInteger(pgConnections) || pgConnections < 1) throw new Error('Expected a positive --pg-connections integer.')
 if (!report || !process.env.FOXWARM_DRILL_BINARY) throw new Error('Supply --report FILE and FOXWARM_DRILL_BINARY.')
-const env = await processEnvironment()
+const env = await processEnvironment({ postgresOptions: `-c max_connections=${pgConnections} -c log_line_prefix='%m [%p] %u@%d %a '` })
 const slots = env.slots
 const slugs = Array.from({ length: 100 }, (_, i) => `density-${String(i).padStart(3, '0')}`)
-const data = { started: Date.now(), burst, samples: [], latency: [], counters: [], distribution: {}, progress: {} }
+const data = { started: Date.now(), burst, pgConnections, samples: [], latency: [], counters: [], distribution: {}, progress: {} }
 const save = () => writeFileSync(report, JSON.stringify(data, null, 2) + '\n')
 const boots = new Map(), credentials = new Map()
 let operator, timer, stage = 'boot'
@@ -39,6 +44,14 @@ function sample() {
       // Exit/reaping can race a /proc read. Keep collecting the other replicas.
       row.replicas[slot] = { sampleError: error.code }
     }
+  }
+  if (stage === 'busy' || stage === 'completing-turns') {
+    try {
+      // Exclude this observer connection. Connections can peak between samples.
+      row.pgClients = JSON.parse(env.psql(`SELECT coalesce(json_object_agg(app,n),'{}') FROM (
+        SELECT coalesce(nullif(application_name,''),'(unnamed)') app, count(*) n FROM pg_stat_activity
+        WHERE datname=current_database() AND pid<>pg_backend_pid() AND backend_type='client backend' GROUP BY 1) clients`))
+    } catch (error) { row.pgSampleError = error.message.split('\n').at(-1) }
   }
   data.samples.push(row)
   save()
@@ -206,11 +219,13 @@ async function measure(replicaLost) {
   phase('completing-turns')
   await counters('before-completions')
   const release = async s => assert((await model.release(s.id)).ok, 'turn released')
+  data.progress.heldTurnsVerified = 0
+  const verify = async s => { await finished(s, s.id); data.progress.heldTurnsVerified++ }
   if (burst) {
     await pool(busy, 12, release)
-    await pool(busy, 12, s => finished(s, s.id))
+    await pool(busy, 12, verify)
   } else {
-    await pool(busy, 18, async s => { await release(s); await finished(s, s.id) })
+    await pool(busy, 18, async s => { await release(s); await verify(s) })
   }
   // Repeated overlapping completed turns, separate from the quiet model-hold plateau.
   await counters('before-turn-loop')
@@ -251,6 +266,22 @@ try {
   await Promise.race([exited, measure(replicaLost)])
 } catch (error) {
   data.failure = { stage, detail: error.message }
+  if (stage === 'completing-turns') {
+    // Inspect durable outcomes across all tenants before dismantling a failed fixture.
+    // The final marker is unique to the first held turn of each synthetic Session.
+    try {
+      data.failure.turnOutcomes = (await env.sql(`SELECT h.session_id, c.busy,
+          bool_or(position(('FINAL:' || h.session_id || ':0') in convert_from(s.records,'UTF8')) > 0),
+          bool_or(convert_from(s.records,'UTF8') LIKE '%Run failed%'),
+          bool_or(convert_from(s.records,'UTF8') ~ '(53300|remaining connection slots|too many clients)')
+        FROM session_catalog c JOIN session_heads h USING(tenant_id,session_id)
+        LEFT JOIN session_segments s USING(tenant_id,lifetime_id)
+        WHERE h.session_id LIKE 'turn-%' GROUP BY h.tenant_id,h.session_id,c.busy ORDER BY h.session_id`))
+        .map(([id,busy,answer,notice,connections]) => ({ id, busy: +busy, answer: answer === 't', failureNotice: notice === 't', connectionErrorInHistory: connections === 't' }))
+      const pgLog = readFileSync(`${env.root}/logs/postgres.log`, 'utf8')
+      data.failure.pgRefusals = pgLog.split('\n').filter(line => /FATAL:.*(?:remaining connection slots|too many clients)/.test(line))
+    } catch (inspectionError) { data.failure.inspectionError = inspectionError.message }
+  }
   sample()
   throw error
 } finally {
