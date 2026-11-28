@@ -29,6 +29,7 @@ internal static class SchemaLint
         "tenant_auth",
         "operator_deletions",
         "operator_object_receipts",
+        "operator_provider_namespaces",
     ];
 
     /// <summary>The runtime role's direct writes to cluster tables (P1's registry and leases).</summary>
@@ -39,7 +40,7 @@ internal static class SchemaLint
     };
 
     // Cluster tables the runtime role mustn't read.
-    private static readonly string[] RuntimeUnreadable = ["operator_credentials", "tenant_auth", "operator_deletions", "operator_object_receipts"];
+    private static readonly string[] RuntimeUnreadable = ["operator_credentials", "tenant_auth", "operator_deletions", "operator_object_receipts", "operator_provider_namespaces"];
 
     private const string ClusterPrivileges = """
         SELECT c.relname, c.relrowsecurity, p.privilege, has_table_privilege(i.app_role, c.oid, p.privilege)

@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Foxwarm.Hosted.Blobs;
@@ -8,25 +7,6 @@ namespace Foxwarm.Hosted.Operator;
 internal sealed partial class OperatorStore
 {
     internal static readonly TimeSpan LateWriteRecheck = TimeSpan.FromHours(24);
-
-    internal Task<JsonNode> ReadReceiptsAsync(CancellationToken ct) =>
-        database.ClusterAsync(
-            async (tx, token) =>
-                JsonNode.Parse(
-                    (string)
-                        (
-                            await Scalar(
-                                tx,
-                                """
-                                SELECT coalesce(jsonb_agg(jsonb_build_object('tenantId',tenant_id,'slug',slug,'observedEmptyAt',observed_empty_at,
-                                    'status','lateWriteCheckPending','recheckAfter',recheck_after,'foundLateObjects',found_late_objects) ORDER BY recheck_after,tenant_id),'[]')::text FROM operator_object_receipts
-                                """,
-                                token
-                            )
-                        )!
-                )!,
-            ct
-        );
 
     private async Task RecheckReceiptsAsync(ObjectSweep cursor, CancellationToken ct)
     {

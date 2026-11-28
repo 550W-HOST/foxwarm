@@ -26,6 +26,7 @@ public sealed partial class ProviderTenancyTests
             entry!["args"]![1] = root;
             var folder = Path.Combine(root, tenantId.ToString());
             Directory.CreateDirectory(folder);
+            File.WriteAllText(Path.Combine(root, "resource-namespace"), Guid.NewGuid().ToString());
             File.WriteAllText(Path.Combine(folder, (id == "upstream" ? "anchor" : "first") + ".node"), "");
         }
         await db.ExecuteOwnerAsync("INSERT INTO provider_grants(tenant_id,provider_id) SELECT tenant_id,id FROM tenants CROSS JOIN unnest(ARRAY['leaf','child','independent']) id");

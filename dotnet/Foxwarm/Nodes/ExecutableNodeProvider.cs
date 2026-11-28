@@ -31,6 +31,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
     private Task<JsonObject>? description;
     internal string Id => id;
     internal int? TenantId { get; init; }
+    internal string? ResourceNamespace { get; private set; }
     internal ProviderQuotas? Quotas { get; init; }
     internal Action<string>? Stderr { get; init; }
     internal Func<CancellationToken, Task>? ChargeLifecycle { get; init; }
@@ -38,6 +39,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
     internal void Identify(JsonObject envelope)
     {
         if (TenantId is int id) envelope["tenantId"] = id;
+        if (ResourceNamespace is { } destination) envelope["resourceNamespace"] = destination;
     }
     internal int TimeoutSeconds => timeoutSeconds;
     internal string? ParentNode => SessionWait.Text(config["parentNode"]);
@@ -93,6 +95,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
                 "lifecycleDescription",
                 "dataRetention",
                 "tenancy",
+                "resourceNamespace",
             ]
         );
         if (value.ContainsKey("tenancy") && SessionWait.Text(value["tenancy"]) != "per-tenant")
@@ -116,6 +119,10 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
         foreach (var key in new[] { "lifecycleDescription", "dataRetention" })
             if (value.ContainsKey(key))
                 Bounded(value[key], 4096);
+        if (TenantId.HasValue && SessionWait.Text(value["tenancy"]) == "per-tenant")
+            ResourceNamespace = Exact(value["resourceNamespace"], 128, @"\A[A-Za-z0-9][A-Za-z0-9._:-]*\z");
+        else if (value.ContainsKey("resourceNamespace"))
+            throw Invalid("Only a hosted per-tenant description can declare a resource namespace.");
         return value;
     }
 
@@ -400,7 +407,11 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
             || envelope["tenantId"] is { } expected && (response["tenantId"] is not JsonValue value
                 || !value.TryGetValue<int>(out var actual) || actual != expected.GetValue<int>()))
             throw new NodeProviderException("NODE_PROVIDER_TENANT_MISMATCH", "Provider response identity does not match the request.");
-        Keys(response, ["protocol", "providerId", "requestId", "operation", "ok", "result", "error", "tenantId"]);
+        if (envelope.ContainsKey("resourceNamespace") != response.ContainsKey("resourceNamespace")
+            || envelope["resourceNamespace"] is { } destination
+                && SessionWait.Text(response["resourceNamespace"]) != destination.GetValue<string>())
+            throw new NodeProviderException("NODE_PROVIDER_NAMESPACE_MISMATCH", "Provider resource namespace does not match the request.");
+        Keys(response, ["protocol", "providerId", "requestId", "operation", "ok", "result", "error", "tenantId", "resourceNamespace"]);
         foreach (var key in new[] { "protocol", "providerId", "requestId", "operation" })
             if (SessionWait.Text(response[key]) != SessionWait.Text(envelope[key]))
                 throw new NodeProviderException(

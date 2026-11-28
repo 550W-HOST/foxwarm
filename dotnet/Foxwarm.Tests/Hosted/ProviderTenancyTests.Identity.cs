@@ -44,10 +44,12 @@ public sealed partial class ProviderTenancyTests
         await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
         var app = db.OpenApp();
         await using var op = new PgDatabase(db.OperatorConnectionString, "provider-identity-test");
-        var store = new OperatorStore(op, KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(Path.Combine(temp.Path, "kek"))));
         var deployment = Deployment(temp.Path, ("shared", "extended", true));
+        var key = KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(Path.Combine(temp.Path, "kek")));
+        var store = new OperatorStore(op, key, deployment: deployment);
         var grants = new ProviderGrants(deployment);
         const string slug = "reused";
+        ExecutableNodeProvider? previous = null;
 
         async Task<int> CreateAndUse(bool original)
         {
@@ -69,6 +71,13 @@ public sealed partial class ProviderTenancyTests
                 await nodes.LifecycleAsync("create", "shared", "shared/" + local, new(), "s", "main", default);
                 var item = Assert.Single(await nodes.ListAsync(default));
                 Assert.Equal("shared/" + local, item!["id"]!.ToString());
+                if (original)
+                {
+                    previous = selected.Drivers["shared"];
+                    var backend = await nodes.AdmitExecAsync("shared/old", default);
+                    var started = await backend.StartAsync("wait for retirement", null, null, () => {}, default);
+                    Assert.True(started.Pid > 0);
+                }
                 return id;
             }
             finally
@@ -78,21 +87,43 @@ public sealed partial class ProviderTenancyTests
         }
 
         var oldId = await CreateAndUse(true);
+        await store.ChangeGrantAsync(slug, "shared", null, grants, default);
         await store.SuspendAsync(slug, default);
         await store.DeleteAsync(slug, default);
-        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-        var deleting = store.RunDeletionLoopAsync(stop.Token);
-        try
+        // An otherwise successful receipt for another destination cannot discharge the obligation.
+        File.WriteAllText(Path.Combine(temp.Path, "wrong-namespace-retire-tenant"), "");
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(30)))
         {
-            while (await db.ScalarAsync("SELECT tenant_id FROM tenants WHERE name='reused'") is not null)
-                await Task.Delay(50, stop.Token);
+            var deleting = store.RunDeletionLoopAsync(stop.Token);
+            try
+            {
+                while (!(await store.ReadDeletionsAsync(stop.Token)).AsArray().Any(item =>
+                    item?["status"]?.ToString() == "providerCleanupPending" && item["reason"]?.ToString() == "namespaceMismatch"))
+                    await Task.Delay(50, stop.Token);
+                Assert.Equal("deleting", (await store.ReadAsync(slug, stop.Token))["state"]!.ToString());
+                Assert.True(File.Exists(Path.Combine(temp.Path, "stopped-" + oldId)));
+                await Assert.ThrowsAsync<NodeProviderException>(() => previous!.RunAsync("create", new() { ["nodeId"] = "late" }, default));
+                Assert.False(Directory.Exists(Path.Combine(temp.Path, oldId.ToString())));
+            }
+            finally { stop.Cancel(); await deleting; }
         }
-        finally { stop.Cancel(); await deleting; }
+        File.Delete(Path.Combine(temp.Path, "wrong-namespace-retire-tenant"));
+        await db.ExecuteOwnerAsync("UPDATE operator_provider_namespaces SET retry_after=now()");
+        using (var stop = new CancellationTokenSource(TimeSpan.FromSeconds(20)))
+        {
+            var recovery = new OperatorStore(op, key, deployment: deployment).RunDeletionLoopAsync(stop.Token);
+            try
+            {
+                while (await db.ScalarAsync("SELECT tenant_id FROM tenants WHERE name='reused'") is not null)
+                    await Task.Delay(50, stop.Token);
+            }
+            finally { stop.Cancel(); await recovery; }
+        }
         var newId = await CreateAndUse(false);
         Assert.NotEqual(oldId, newId);
-        var descriptions = Calls(temp.Path).Where(call => call["operation"]?.ToString() == "describe").ToArray();
-        Assert.Equal(new[] { oldId, newId }, descriptions.Select(call => call["tenantId"]!.GetValue<int>()));
-        // Deleting external resources is independent. The original driver's inventory still exists.
-        Assert.True(File.Exists(Path.Combine(temp.Path, oldId.ToString(), "old.node")));
+        var retirements = Calls(temp.Path).Where(call => call["operation"]?.ToString() == "retire-tenant").ToArray();
+        Assert.True(retirements.Length >= 2);
+        Assert.All(retirements, call => Assert.Equal(oldId, call["tenantId"]!.GetValue<int>()));
+        Assert.Empty((await store.ReadDeletionsAsync(default)).AsArray());
     }
 }

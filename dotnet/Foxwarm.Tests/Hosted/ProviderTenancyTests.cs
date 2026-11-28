@@ -12,6 +12,8 @@ public sealed partial class ProviderTenancyTests
 {
     internal static DeploymentConfiguration Deployment(string root, params (string Id,string Mode,bool Declared)[] providers)
     {
+        var identity = Path.Combine(root, "resource-namespace");
+        if (!File.Exists(identity)) File.WriteAllText(identity, Guid.NewGuid().ToString());
         var entries = new JsonObject();
         foreach (var (id,mode,declared) in providers)
         {

@@ -11,7 +11,8 @@ internal sealed class OperatorProblem(int status, string message) : Exception(me
     internal int Status { get; } = status;
 }
 
-internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKey kek, Blobs.S3BlobSettings? deletionS3 = null)
+internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKey kek, Blobs.S3BlobSettings? deletionS3 = null,
+    DeploymentConfiguration? deployment = null)
 {
     internal static readonly TimeSpan SetupLifetime = TimeSpan.FromHours(24);
     internal const string Applied = "Applies within one lease renewal, usually at once. New requests use the new settings, and running work is allowed to finish.";
