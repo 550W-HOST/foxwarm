@@ -1,0 +1,153 @@
+using System.Text.Json.Nodes;
+using Foxwarm.Hosted.Blobs;
+using Foxwarm.Hosted.Postgres;
+using Foxwarm.Hosted.Schema;
+using Foxwarm.Secrets;
+using Foxwarm.Sessions;
+using Foxwarm.Storage;
+
+namespace Foxwarm.Hosted.Export;
+
+internal static class HostedExport
+{
+    internal static async Task<int> CommandAsync(HostedBootstrap bootstrap, string[] options, TextWriter output, TextWriter error)
+    {
+        string? tenant = null, root = null, deployment = bootstrap.DeploymentConfigPath;
+        var journal = false;
+        for (var i = 0; i < options.Length; i++)
+        {
+            var option = options[i];
+            if (option == "--journal") { journal = true; continue; }
+            if (i + 1 >= options.Length || options[i + 1].StartsWith("--", StringComparison.Ordinal)) return await Usage();
+            switch (option)
+            {
+                case "--tenant": tenant = options[++i]; break;
+                case "--data-root": root = options[++i]; break;
+                case "--deployment-config": deployment = options[++i]; break;
+                default: return await Usage();
+            }
+        }
+        if (string.IsNullOrWhiteSpace(tenant) || string.IsNullOrWhiteSpace(root)) return await Usage();
+        var blobs = deployment is null ? bootstrap.RequireDeployment().Blobs : DeploymentConfiguration.Load(deployment).Blobs;
+        var (current, previous) = bootstrap.RequireKeks();
+        await using var app = new PgDatabase(bootstrap.RequireDatabaseUrl(), "foxwarm-export");
+        await using var control = new PgDatabase(bootstrap.RequireMigrateDatabaseUrl(), "foxwarm-export-lock");
+        await RunAsync(app, control, current, previous, tenant, root, journal, blobs, bootstrap.AgentsVolume, output);
+        return 0;
+
+        async Task<int> Usage() { await error.WriteLineAsync(HostedCli.Usage); return HostedCli.UsageError; }
+    }
+
+    private const string Existing = "The export destination already exists. Choose a new directory.";
+    private const string Offline = "Suspend the tenant and wait for its owner to release the lease before exporting.";
+    internal static async Task RunAsync(PgDatabase app, PgDatabase control, KeyEncryptionKey current, KeyEncryptionKey? previous,
+        string tenant, string destination, bool journal, BlobSettings? blobs, string? volume, TextWriter output, CancellationToken token = default)
+    {
+        await SchemaMigrator.RequireCompatibleAsync(app, token: token);
+        destination = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destination));
+        if (Path.Exists(destination) || new DirectoryInfo(destination).LinkTarget != null) throw new HostedBootstrapException(Existing);
+        var parent = HostedDirectory.ExistingDirectory(Path.GetDirectoryName(destination)!);
+        destination = Path.Combine(parent, Path.GetFileName(destination));
+        var staging = Path.Combine(parent, ".foxwarm-export-" + Guid.NewGuid().ToString("N"));
+        bool created = false;
+        var summary = new SortedDictionary<string, long>();
+        try
+        {
+            var freshToken = await control.ClusterAsync(async (tx, ct) =>
+            {
+                using var command = tx.Command("SELECT tenant_id, state, profile, min_reader_version, credential_version, object_identity FROM tenants WHERE name=$1 FOR UPDATE", tenant);
+                int id, floor; string profile, identity; bool versioned;
+                using (var row = await command.ExecuteReaderAsync(ct))
+                {
+                    if (!await row.ReadAsync(ct)) throw new HostedBootstrapException($"Tenant {tenant} doesn't exist.");
+                    id = row.GetInt32(0);
+                    if (row.GetString(1) != "suspended") throw new HostedBootstrapException(Offline);
+                    profile = row.GetString(2); floor = row.GetInt32(3); versioned = row.GetInt64(4) != 0;
+                    identity = row.IsDBNull(5) ? tenant : row.GetString(5);
+                }
+                if (floor > AgentCatalog.ReaderVersion) throw new HostedBootstrapException($"Tenant {tenant} requires installation reader level {floor}.");
+                using var lease = tx.Command("SELECT state='released' OR expires_at<=clock_timestamp() FROM tenant_leases WHERE tenant_id=$1 FOR UPDATE", id);
+                if (await lease.ExecuteScalarAsync(ct) is not true) throw new HostedBootstrapException(Offline);
+                var db = new TenantDb(app, id, 0);
+                if (db.Read(t => t.Scalar("SELECT 1 FROM session_identity_pending_move")) != null)
+                    throw new HostedBootstrapException("Complete the pending Session identity move before exporting.");
+                string? physical = null;
+                if (profile == "operator") physical = ExportFiles.OperatorRoot(volume, id, parent);
+                Import.HostedImport.CreatePrivateDirectory(staging);
+                created = true;
+                await using var source = new PostgresStorageContext(db, staging);
+                var run = new ExportRun(source, staging, summary);
+                await run.WriteStoresAsync(journal, ct);
+                await run.WriteDocumentsAsync(floor, ct);
+                await run.WriteFilesAsync(blobs, identity, physical, ct);
+                var keys = new HostedKeyRing(db, current, previous).OpenExisting();
+                run.WriteSecrets(keys, versioned);
+                // A dropped lock connection must fail this transaction, before the tree is published.
+                return versioned;
+            }, token);
+            try { Directory.Move(staging, destination); }
+            catch (IOException) when (Path.Exists(destination) || new DirectoryInfo(destination).LinkTarget != null) { throw new HostedBootstrapException(Existing); }
+            created = false;
+            foreach (var (name, count) in summary) await output.WriteLineAsync($"{name}: {count}");
+            if (!journal) await output.WriteLineAsync("Journal request content was omitted; usage and redaction ledgers were exported.");
+            await output.WriteLineAsync("File mode rebuilds its search indexes from the Archive.");
+            if (freshToken) await output.WriteLineAsync("A new file-mode HTTP token was written to state/token.");
+            await output.WriteLineAsync($"Exported tenant {tenant} to {destination}.");
+        }
+        catch (TenantKeysLockedException ex) { throw new HostedBootstrapException(ex.Message); }
+        finally { if (created) Directory.Delete(staging, recursive: true); }
+    }
+}
+
+internal sealed partial class ExportRun(PostgresStorageContext source, string root, SortedDictionary<string, long> counts)
+{
+    private TenantDb Database => source.Database;
+    private string State => Path.Combine(root, "state");
+
+    private List<string> Strings(string sql, params object?[] parameters) => Database.Read(tx =>
+    {
+        using var cmd = tx.Command(sql, parameters);
+        using var rows = cmd.ExecuteReader();
+        var values = new List<string>();
+        while (rows.Read()) values.Add(rows.GetString(0));
+        return values;
+    });
+
+    internal async Task WriteDocumentsAsync(int floor, CancellationToken ct)
+    {
+        var docs = new FileStateDocuments(root);
+        foreach (var name in Enum.GetValues<StateDocumentName>())
+        {
+            if (name is StateDocumentName.Secrets or StateDocumentName.McpOAuth) continue;
+            var text = await source.Documents.Open(name).ReadTextAsync(ct);
+            if (name == StateDocumentName.Installation && floor > 0)
+            {
+                var document = text == null ? new JsonObject() : JsonNode.Parse(text)!.AsObject();
+                var required = (int?)document["minimumReaderVersion"] ?? 0;
+                if (required > AgentCatalog.ReaderVersion) throw new HostedBootstrapException("The installation document requires a newer reader.");
+                if (required < floor) { document["minimumReaderVersion"] = floor; text = document.ToJsonString(); }
+            }
+            if (text != null) docs.Open(name).ReplaceText(text, ct);
+        }
+        var config = new FileConfigDocuments(root);
+        foreach (var name in Enum.GetValues<ConfigDocumentName>())
+            if (await source.ConfigDocuments(null).ReadAsync(name, ct) is { } bytes) await config.ReplaceAsync(name, bytes, ct);
+        foreach (var id in Strings("SELECT session_id FROM session_heads ORDER BY session_id"))
+        {
+            if (!SessionIdentity.IsValid(id)) throw new InvalidDataException("Invalid stored Session ID.");
+            var raw = await source.Authority.ReadRawAsync(id, ct);
+            var path = ExportFiles.PathBelow(Path.Combine(State, "sessions"), id + ".json");
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllTextAsync(path, raw!.Document!.ToJsonString(), ct);
+            counts["Session documents"] = counts.GetValueOrDefault("Session documents") + 1;
+        }
+        var scripts = new Foxwarm.ToolScript.ToolScriptRunStore(root);
+        foreach (var id in Strings("SELECT run_id FROM toolscript_runs ORDER BY run_id"))
+        {
+            var record = await source.ToolScriptRuns.ReadAsync(id, ct) ?? throw new InvalidDataException("Missing ToolScript run.");
+            if ((string?)record["runId"] != id) throw new InvalidDataException("ToolScript run identity mismatch.");
+            await scripts.WriteAsync(record, ct);
+            counts["ToolScript runs"] = counts.GetValueOrDefault("ToolScript runs") + 1;
+        }
+    }
+}

@@ -1,0 +1,111 @@
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using Foxwarm.Hosted;
+using Foxwarm.Hosted.Export;
+using Foxwarm.Hosted.Postgres;
+using Foxwarm.Models;
+using Foxwarm.Secrets;
+using Foxwarm.Sessions;
+using Foxwarm.Storage;
+using Microsoft.Data.Sqlite;
+using Xunit;
+
+namespace Foxwarm.Tests.Hosted;
+
+[Trait("Backend", "postgres")]
+public sealed class HostedExportTests
+{
+    [Fact]
+    public async Task Exported_root_boots_file_Main_and_completes_a_turn_using_its_new_key()
+    {
+        using var temp = new TempDirectory();
+        var fixture = await ImportFixture.BuildAsync(Path.Combine(temp.Path, "source"));
+        var large = new byte[PgAgentFileStore.InlineBytes + 81];
+        new Random(12).NextBytes(large);
+        await File.WriteAllBytesAsync(Path.Combine(fixture.DataRoot, "agents/main/docs/large"), large);
+        await using var peer = new ScriptedResponsesSequenceServer(1, async (_, stream, _) =>
+            await LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes(
+                "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"after-export\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"Reply after export.\"}]}]}}\n\n")));
+        var modelsPath = Path.Combine(fixture.DataRoot, "state/models.yaml");
+        var models = JsonNode.Parse(await File.ReadAllTextAsync(modelsPath))!;
+        models["providers"]!["synthetic"]!["baseUrl"] = peer.BaseUri.ToString();
+        await File.WriteAllTextAsync(modelsPath, models.ToJsonString());
+        var sourceKey = InstanceKeys.Read(InstanceKeys.DefaultPath(fixture.DataRoot));
+        var root = Path.Combine(temp.Path, "standalone");
+        const string slug = "offboard";
+        {
+            var server = await PostgresServer.SharedAsync();
+            await using var db = await server.CreateDatabaseAsync();
+            var kek = InstanceKeys.OpenOrCreate(Path.Combine(temp.Path, "deployment-key"));
+            var imported = await HostedImportTests.RunAsync(db, fixture.DataRoot, slug, temp.Path, kek: KeyEncryptionKey.From(kek));
+            Assert.True(imported.Exit == 0, imported.Report.ToJsonString());
+            await db.ExecuteOwnerAsync($"UPDATE tenants SET state='suspended' WHERE name='{slug}'");
+            using var stdout = new StringWriter(); using var stderr = new StringWriter();
+            var deployment = Path.Combine(temp.Path, "deployment.yaml");
+            await File.WriteAllTextAsync(deployment, "blobs: {backend: postgres}\nhealth: {port: 39001}\n");
+            var exit = await HostedCli.RunAsync(["hosted", "export", "--tenant", slug, "--data-root", root, "--journal", "--deployment-config", deployment], stdout, stderr,
+                new Dictionary<string,string> { ["FOXWARM_DATABASE_URL"] = db.AppConnectionString, ["FOXWARM_MIGRATE_DATABASE_URL"] = db.OwnerConnectionString, ["FOXWARM_KEK_FILE"] = kek.FilePath });
+            Assert.True(exit == 0, stderr.ToString());
+            Assert.DoesNotContain(ImportFixture.SecretValue, stdout.ToString());
+            Assert.Equal("suspended", await db.ScalarAsync("SELECT state FROM tenants WHERE name=$1", slug));
+            File.Delete(kek.FilePath);
+        }
+        var key = InstanceKeys.Read(InstanceKeys.DefaultPath(root));
+        Assert.NotEqual(sourceKey.KeyId, key.KeyId);
+        Assert.NotEqual(sourceKey.Derive(InstanceKeys.SecretStorePurpose), key.Derive(InstanceKeys.SecretStorePurpose));
+        Assert.Equal(sourceKey.Derive(InstanceKeys.TextRedactionPlaceholderPurpose), key.Derive(InstanceKeys.TextRedactionPlaceholderPurpose));
+        Assert.Equal(1, (long)TextRedactionStore.KnownStatistics(root)["readable"]!);
+        using (var secrets = new InstanceSecrets(root)) Assert.Equal(ImportFixture.SecretValue, secrets.Store.Resolve(ImportFixture.SecretName));
+        foreach (var name in Enum.GetValues<InstanceCredentialName>()) Assert.Equal(new FileInstanceCredentials(fixture.DataRoot).Read(name), new FileInstanceCredentials(root).Read(name));
+        foreach (var path in new[] { $"state/sessions/{fixture.SessionId}.json", $"state/sessions/{fixture.ChildSessionId}.json", "state/timers.json", "state/mcp-oauth.json", "state/nodes.json", "state/toolscript-runs/tsr_1700000000000_0123abcd.json" })
+            Assert.True(JsonNode.DeepEquals(JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(fixture.DataRoot, path))), JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(root, path)))), path);
+        Assert.Equal(large, await File.ReadAllBytesAsync(Path.Combine(root, "agents/main/docs/large")));
+        Assert.Equal(ImportFixture.ImageContent, await File.ReadAllBytesAsync(Path.Combine(root, "state/image-blobs", fixture.ImageKey[..2], fixture.ImageKey)));
+        Assert.Equal(ImportFixture.ArtifactContent, await File.ReadAllBytesAsync(Path.Combine(root, "state/artifacts", fixture.ArtifactKey)));
+        Assert.Equal(2, Rows(root, "tasks.sqlite", "tasks"));
+        Assert.Equal(1, Rows(root, "tasks.sqlite", "task_notes"));
+        Assert.Equal(1, Rows(root, "archive-store.sqlite", "archive_direct_effects"));
+        Assert.True(Rows(root, "llm-request-journal.sqlite", "llm_journal_requests") > 0);
+        Assert.True(Rows(root, "llm-request-journal.sqlite", "llm_usage") > 0);
+        var configuration = new ModelConfiguration(HostPaths.ForDataRoot(root, environment: _ => null));
+        var http = (await HttpServerSettings.CaptureAsync(configuration, root)) with { BindAddress = "127.0.0.1", Port = 0 };
+        await using var main = await MainHost.CreateAsync([], configuration, http);
+        await main.StartAsync();
+        using var client = new HttpClient { BaseAddress = new Uri(main.App.Urls.Single()) };
+        client.DefaultRequestHeaders.Authorization = new("Bearer", http.Token);
+        var history = await client.GetFromJsonAsync<JsonObject>($"api/sessions/{fixture.SessionId}/history");
+        Assert.Contains("Imported reply.", history!.ToJsonString());
+        var owner = await main.Sessions.RequiredAsync(fixture.SessionId);
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Continue on the standalone installation."));
+        await owner.StartProcessing().WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Contains(owner.Entry.Snapshot().History.Materialize(), m => m.ToJsonString().Contains("Reply after export.", StringComparison.Ordinal));
+    }
+
+    private static long Rows(string root, string file, string table)
+    {
+        using var db = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = Path.Combine(root,"state",file), Pooling = false, Mode = SqliteOpenMode.ReadOnly }.ToString());
+        db.Open();
+        using var query = db.CreateCommand();
+        query.CommandText = "SELECT COUNT(*) FROM " + table;
+        return (long)query.ExecuteScalar()!;
+    }
+
+    [Fact]
+    public async Task Requires_suspension_and_released_owner_and_never_overwrites_a_destination()
+    {
+        using var temp = new TempDirectory();
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var root = Path.Combine(temp.Path, "out");
+        Task Run() => HostedExport.RunAsync(db.OpenApp(), db.OpenOwner(), HostedTestBackend.Kek, null, PostgresServer.Tenant, root, false, null, null, TextWriter.Null);
+        await Assert.ThrowsAsync<HostedBootstrapException>(Run);
+        await db.TakeLeaseAsync(await db.TenantIdAsync(), "replica");
+        await db.ExecuteOwnerAsync("UPDATE tenants SET state='suspended'");
+        await Assert.ThrowsAsync<HostedBootstrapException>(Run);
+        Assert.False(Directory.Exists(root));
+        await db.ExecuteOwnerAsync("UPDATE tenant_leases SET state='released'");
+        Directory.CreateDirectory(root);
+        await Assert.ThrowsAsync<HostedBootstrapException>(Run);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(root));
+    }
+}

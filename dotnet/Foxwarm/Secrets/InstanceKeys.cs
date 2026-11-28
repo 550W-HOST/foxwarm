@@ -49,6 +49,8 @@ internal sealed class InstanceKeys
     internal InstanceKeys WithRedactionIdentity(byte[] identity) =>
         new(FilePath, KeyId, master) { redactionIdentity = identity };
 
+    internal byte[]? WrappedRedactionIdentity { get; private set; }
+
     internal string KeyId { get; }
     internal string FilePath { get; }
 
@@ -125,7 +127,8 @@ internal sealed class InstanceKeys
         {
             throw new InvalidDataException("Instance key file is malformed.", error);
         }
-        if (SessionWait.Number(document["version"]) != 1)
+        var version = SessionWait.Number(document["version"]);
+        if (version is not (1 or 2))
             throw new InvalidDataException("Instance key file has an unsupported version.");
         var keyId = SessionWait.Text(document["keyId"]);
         var encoded = SessionWait.Text(document["key"]);
@@ -140,10 +143,30 @@ internal sealed class InstanceKeys
         }
         if (string.IsNullOrEmpty(keyId) || key.Length != 32)
             throw new InvalidDataException("Instance key file is malformed.");
-        return new InstanceKeys(path, keyId, key);
+        var keys = new InstanceKeys(path, keyId, key);
+        if (version == 2)
+        {
+            try
+            {
+                var wrapped = Convert.FromBase64String(SessionWait.Text(document[RedactionContinuity.MetaKey]) ?? throw new InvalidDataException("The key file is missing its redaction continuity record."));
+                keys = RedactionContinuity.Apply(keys, wrapped);
+                keys.WrappedRedactionIdentity = wrapped;
+            }
+            catch (Exception error) when (error is FormatException or CryptographicException or InvalidOperationException)
+            {
+                throw new InvalidDataException("The redaction continuity keys could not be opened.", error);
+            }
+        }
+        return keys;
     }
 
-    private static void Create(string path)
+    internal static InstanceKeys CreateStandalone(string path, InstanceKeys? redactionSource)
+    {
+        Create(path, redactionSource, allowExisting: false);
+        return Read(path);
+    }
+
+    private static void Create(string path, InstanceKeys? redactionSource = null, bool allowExisting = true)
     {
         var directory = Path.GetDirectoryName(path)!;
         if (OperatingSystem.IsWindows())
@@ -153,12 +176,16 @@ internal sealed class InstanceKeys
                 directory,
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
             );
+        var keyId = NewKeyId();
+        var master = RandomNumberGenerator.GetBytes(KeyBytes);
         var document = new JsonObject
         {
-            ["version"] = 1,
-            ["keyId"] = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8)),
-            ["key"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32)),
+            ["version"] = redactionSource == null ? 1 : 2,
+            ["keyId"] = keyId,
+            ["key"] = Convert.ToBase64String(master),
         };
+        if (redactionSource != null)
+            document[RedactionContinuity.MetaKey] = Convert.ToBase64String(RedactionContinuity.Wrap(redactionSource, new InstanceKeys(path, keyId, master)));
         var temporary = Path.Combine(
             directory,
             "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp"
@@ -183,7 +210,7 @@ internal sealed class InstanceKeys
                 // No overwrite: a concurrent first start keeps whichever key was published first.
                 File.Move(temporary, path, overwrite: false);
             }
-            catch (IOException) when (File.Exists(path)) { }
+            catch (IOException) when (allowExisting && File.Exists(path)) { }
             DirectorySync.Sync(directory);
         }
         finally

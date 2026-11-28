@@ -26,7 +26,7 @@ if (await Foxwarm.Vector.VectorChild.TryRunAsync(args))
 if (await Foxwarm.Terminal.NativeHelperEntry.TryRunAsync(args))
     return;
 
-if (args is ["operator", ..] or ["db", ..] or ["hosted", "import" or "token" or "health" or "agents", ..])
+if (args is ["operator", ..] or ["db", ..] or ["hosted", "import" or "export" or "token" or "health" or "agents", ..])
 {
 #if FOXWARM_HOSTED
     Environment.ExitCode = args[0] == "operator"

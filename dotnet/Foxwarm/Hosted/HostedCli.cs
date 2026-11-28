@@ -42,6 +42,8 @@ internal static class HostedCli
                     return await StatusAsync(bootstrap, output);
                 case ["hosted", "agents", "import", .. var options]:
                     return await ImportAsync(bootstrap, options, output, error, agentsOnly: true);
+                case ["hosted", "export", .. var options]:
+                    return await Export.HostedExport.CommandAsync(bootstrap, options, output, error);
                 case ["hosted", "import", .. var options]:
                     return await ImportAsync(bootstrap, options, output, error);
                 case ["hosted", "token", .. var options]:
@@ -71,6 +73,7 @@ internal static class HostedCli
         + "                              [--report <file>] [--deployment-config <file>]\n"
         + "       foxwarm hosted import [--profile hosted|operator] --tenant <name> --abandon [--report <file>]\n"
         + "       foxwarm hosted agents import --tenant <name> (--from <dir> | --abandon) [--report <file>] [--deployment-config <file>]\n"
+        + "       foxwarm hosted export --tenant <slug> --data-root <new-dir> [--journal] [--deployment-config <file>]\n"
         + "       foxwarm hosted token [--tenant <name>]\n"
         + "       foxwarm hosted health [--ready]";
 
