@@ -65,6 +65,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
             return;
         try
         {
+            await StopDekRotationAsync().ConfigureAwait(false);
             if (journal is not null)
                 await journal.DisposeAsync().ConfigureAwait(false);
         }

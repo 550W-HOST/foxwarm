@@ -107,7 +107,9 @@ public sealed class PostgresStateDocumentsContractTests : StateDocumentsContract
     private protected override async Task<StoreUnderTest> CreateAsync()
     {
         var (database, tenant) = await OpenAsync();
-        return new StoreUnderTest(new PgStateDocuments(tenant), database.DisposeAsync);
+        var keys = new HostedKeyRing(tenant, HostedTestBackend.Kek);
+        keys.OpenOrCreate();
+        return new StoreUnderTest(new PgStateDocuments(tenant, keys.OpenOrCreate), database.DisposeAsync);
     }
 
     private static async Task<(HostedTestDatabase Database, TenantDb Tenant)> OpenAsync()

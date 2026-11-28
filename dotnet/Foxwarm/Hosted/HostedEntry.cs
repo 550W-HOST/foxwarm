@@ -313,6 +313,7 @@ internal static class HostedEntry
         if (server is not null)
             server.Log = host.Log;
         // The owner's daily journal retention; it stops when the host disposes the journal.
+        tenant.StartDekRotation();
         tenant.StartJournalRetention(settings.Retention(retention));
         return new MainHostRuntime(host, tenant);
     }

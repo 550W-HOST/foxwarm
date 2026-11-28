@@ -17,7 +17,7 @@ internal static class OperatorCli
         Commands:
           tenants | placement | deletions
           tenant create SLUG PROFILE HOSTNAME | tenant get SLUG | tenant rotate SLUG | tenant set SLUG JSON-FILE
-          tenant suspend SLUG | tenant resume SLUG | tenant delete SLUG
+          tenant rotate-dek SLUG | tenant suspend SLUG | tenant resume SLUG | tenant delete SLUG
           replica drain BOOT | tenant move SLUG TENANT-ID BOOT EPOCH | tenant release SLUG TENANT-ID BOOT EPOCH
           domains list SLUG | domains add SLUG HOSTNAME | domains verify SLUG HOSTNAME | domains remove SLUG HOSTNAME
           grants list SLUG | grants set SLUG PROVIDER QUOTAS-FILE | grants remove SLUG PROVIDER
@@ -78,6 +78,7 @@ internal static class OperatorCli
             ["tenant", "get", var slug] => (HttpMethod.Get, Tenant(slug), null),
             ["tenant", "create", var slug, var profile, var hostname] => (HttpMethod.Post, "/tenants", new JsonObject { ["slug"] = slug, ["profile"] = profile, ["primaryHostname"] = hostname }.ToJsonString()),
             ["tenant", "set", var slug, var file] => (HttpMethod.Patch, Tenant(slug), await File.ReadAllTextAsync(file, token)),
+            ["tenant", "rotate-dek", var slug] => (HttpMethod.Post, Tenant(slug) + "/rotate-dek", null),
             ["tenant", "rotate", var slug] => (HttpMethod.Post, Tenant(slug) + "/rotate", null),
             ["tenant", "suspend", var slug] => (HttpMethod.Post, Tenant(slug) + "/suspend", null),
             ["tenant", "resume", var slug] => (HttpMethod.Post, Tenant(slug) + "/resume", null),

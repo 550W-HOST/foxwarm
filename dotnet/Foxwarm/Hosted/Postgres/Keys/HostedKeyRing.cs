@@ -84,7 +84,7 @@ internal sealed class KeyEncryptionKey
 /// </list>
 /// The owner opens it at startup, so a locked tenant never starts.
 /// </summary>
-internal sealed class HostedKeyRing(
+internal sealed partial class HostedKeyRing(
     TenantDb database,
     KeyEncryptionKey current,
     KeyEncryptionKey? previous = null
@@ -105,7 +105,7 @@ internal sealed class HostedKeyRing(
     public InstanceKeys OpenOrCreate()
     {
         lock (gate)
-            return opened ??= Open();
+            return opened ??= InitializeRotation(Open());
     }
 
     /// <summary>
@@ -155,7 +155,7 @@ internal sealed class HostedKeyRing(
             {
                 using var command = tx.Command(
                     "SELECT k.key_id, k.kek_id, k.nonce, k.wrapped, e.encrypted"
-                        + " FROM (SELECT foxwarm_tenant_has_encrypted_data() AS encrypted) e"
+                        + " FROM (SELECT foxwarm_tenant_has_encrypted_data() OR EXISTS(SELECT 1 FROM state_documents WHERE name='mcp-oauth' AND text LIKE 'foxwarm/oauth/v1:%') OR EXISTS(SELECT 1 FROM text_redaction_meta WHERE key='redaction-continuity-v1') AS encrypted) e"
                         + " LEFT JOIN tenant_keys k ON true"
                 );
                 using var reader = command.ExecuteReader();

@@ -14,17 +14,23 @@ namespace Foxwarm.Hosted.Postgres;
 internal sealed class PgTextRedactionStore : TextRedactionRecordStore
 {
     private readonly TenantDb database;
+    private readonly byte[] currentAes;
+    private readonly byte[]? previousAes;
+    private readonly long generation;
 
     private PgTextRedactionStore(
         TenantDb database,
         byte[] key,
         TimeProvider clock,
         long slotLimit,
-        long knownLimit
+        long knownLimit, long generation, byte[]? previousAes
     )
         : base(key, clock, slotLimit, knownLimit)
     {
         this.database = database;
+        this.generation = generation;
+        this.previousAes = previousAes;
+        currentAes = key[..32];
         Prepare();
     }
 
@@ -34,7 +40,7 @@ internal sealed class PgTextRedactionStore : TextRedactionRecordStore
         byte[] key,
         long knownLimit,
         TimeProvider? clock = null,
-        long slotLimit = DefaultSlotBytes
+        long slotLimit = DefaultSlotBytes, long generation = 0, byte[]? previousAes = null
     )
     {
         if (key.Length < 64)
@@ -46,7 +52,7 @@ internal sealed class PgTextRedactionStore : TextRedactionRecordStore
                 key,
                 clock ?? TimeProvider.System,
                 slotLimit,
-                knownLimit
+                knownLimit, generation, previousAes
             );
         }
         catch (Exception error)
@@ -106,12 +112,14 @@ internal sealed class PgTextRedactionStore : TextRedactionRecordStore
         Disposed
             ? null
             : database.Read(tx =>
-                tx.Scalar(
-                    "SELECT data FROM text_redaction_slots WHERE identity=$1 AND slot=$2",
-                    identity,
-                    slot
-                ) as byte[]
-            );
+            {
+                using var cmd = tx.Command("SELECT data,dek_generation FROM text_redaction_slots WHERE identity=$1 AND slot=$2", identity, slot);
+                using var row = cmd.ExecuteReader();
+                return row.Read() ? Current((byte[])row[0], row.GetInt64(1), false, identity, slot) : null;
+            });
+
+    private byte[] Current(byte[] data, long version, bool known, byte[] identity, byte[] id) => version == generation ? data :
+        Reseal(previousAes ?? throw new InvalidDataException("Missing redaction generation."), currentAes, known, identity, id, data);
 
     private protected override List<(byte[] Id, byte[] Data)> ReadKnownData() =>
         Disposed
@@ -120,11 +128,11 @@ internal sealed class PgTextRedactionStore : TextRedactionRecordStore
             {
                 var rows = new List<(byte[] Id, byte[] Data)>();
                 using var command = tx.Command(
-                    "SELECT id, data FROM text_redaction_known ORDER BY seq, id"
+                    "SELECT id, data,dek_generation FROM text_redaction_known ORDER BY seq, id"
                 );
                 using var reading = command.ExecuteReader();
                 while (reading.Read())
-                    rows.Add(((byte[])reading[0], (byte[])reading[1]));
+                    rows.Add(((byte[])reading[0], Current((byte[])reading[1],reading.GetInt64(2),true,[],(byte[])reading[0])));
                 return rows;
             });
 
@@ -193,30 +201,30 @@ internal sealed class PgTextRedactionStore : TextRedactionRecordStore
                     "UPDATE text_redaction_slots SET used=$3 WHERE identity=$1 AND slot=$2",
                     write.Identity,
                     write.Id,
-                    used
+                    used,generation
                 );
             return 0;
         }
         var data = Seal(write.Known, write.Identity, write.Id, write.Payload!);
         var inserted = write.Known
             ? tx.Execute(
-                "INSERT INTO text_redaction_known(id, data, seq) VALUES($1, $2, $3)"
+                "INSERT INTO text_redaction_known(id, data, seq,dek_generation) VALUES($1, $2, $3,$4)"
                     + (write.Replace
-                        ? " ON CONFLICT (tenant_id, id) DO UPDATE SET data = excluded.data, seq = excluded.seq"
+                        ? " ON CONFLICT (tenant_id, id) DO UPDATE SET data = excluded.data, seq = excluded.seq, dek_generation=excluded.dek_generation"
                         : " ON CONFLICT DO NOTHING"),
                 write.Id,
                 data,
-                used
+                used,generation
             )
             : tx.Execute(
-                "INSERT INTO text_redaction_slots(identity, slot, data, used) VALUES($1, $2, $3, $4)"
+                "INSERT INTO text_redaction_slots(identity, slot, data, used,dek_generation) VALUES($1, $2, $3, $4,$5)"
                     + (write.Replace
-                        ? " ON CONFLICT (tenant_id, identity, slot) DO UPDATE SET data = excluded.data, used = excluded.used"
+                        ? " ON CONFLICT (tenant_id, identity, slot) DO UPDATE SET data = excluded.data, used = excluded.used, dek_generation=excluded.dek_generation"
                         : " ON CONFLICT DO NOTHING"),
                 write.Identity,
                 write.Id,
                 data,
-                used
+                used,generation
             );
         return inserted > 0 ? data.Length + RowOverhead + 2 * IdBytes : 0;
     }

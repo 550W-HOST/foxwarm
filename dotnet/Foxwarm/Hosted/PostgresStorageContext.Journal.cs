@@ -28,5 +28,5 @@ internal sealed partial class PostgresStorageContext
     /// <c>InstanceSecrets</c> takes; null leaves redaction memory-only.
     /// </summary>
     internal ITextRedactionStore? OpenTextRedaction(byte[] key, TimeProvider? clock = null) =>
-        PgTextRedactionStore.Open(Database, key, TextRedactor.DefaultKnownBytes, clock);
+        PgTextRedactionStore.Open(Database, key, TextRedactor.DefaultKnownBytes, clock, generation: KeyRing?.Generation ?? 0, previousAes: KeyRing?.PreviousRedactionAes);
 }

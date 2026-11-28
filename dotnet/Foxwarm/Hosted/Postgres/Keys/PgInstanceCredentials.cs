@@ -153,5 +153,5 @@ internal sealed class PgInstanceCredentials(TenantDb database, Func<InstanceKeys
         return Strict.GetString(plain);
     }
 
-    private static byte[] Aad(string name) => Encoding.UTF8.GetBytes("foxwarm/instance-credential/v1\n" + name);
+    internal static byte[] Aad(string name) => Encoding.UTF8.GetBytes("foxwarm/instance-credential/v1\n" + name);
 }

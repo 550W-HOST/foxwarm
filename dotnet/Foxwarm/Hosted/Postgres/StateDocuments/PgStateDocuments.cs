@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Storage;
+using Foxwarm.Secrets;
 
 namespace Foxwarm.Hosted.Postgres;
 
@@ -12,11 +13,11 @@ namespace Foxwarm.Hosted.Postgres;
 /// no row, which also covers the file implementation's parent-directory rules. Writing the
 /// Installation document raises the tenant's minimum reader version with it.
 /// </summary>
-internal sealed class PgStateDocuments(TenantDb database) : IStateDocuments
+internal sealed class PgStateDocuments(TenantDb database, Func<InstanceKeys>? keys = null) : IStateDocuments
 {
     public IStateDocument Open(StateDocumentName name, StateDocumentOptions? options = null) =>
         Enum.IsDefined(name)
-            ? new Document(database, name)
+            ? new Document(database, name, keys)
             : throw new ArgumentOutOfRangeException(nameof(name));
 
     internal static string Key(StateDocumentName name) =>
@@ -35,7 +36,7 @@ internal sealed class PgStateDocuments(TenantDb database) : IStateDocuments
             _ => throw new ArgumentOutOfRangeException(nameof(name)),
         };
 
-    private sealed class Document(TenantDb database, StateDocumentName name) : IStateDocument
+    private sealed class Document(TenantDb database, StateDocumentName name, Func<InstanceKeys>? keys) : IStateDocument
     {
         private readonly string key = Key(name);
 
@@ -46,13 +47,18 @@ internal sealed class PgStateDocuments(TenantDb database) : IStateDocuments
                 tx.Scalar("SELECT 1 FROM state_documents WHERE name = $1", key) is not null
             );
 
-        public string? ReadText() =>
-            database.Read(tx =>
-                tx.Scalar("SELECT text FROM state_documents WHERE name = $1", key) as string
-            );
+        private string? Decode(string? text) => name == StateDocumentName.McpOAuth && text is not null && DekRotationCipher.IsSealedOAuth(text)
+            ? DekRotationCipher.OpenOAuth(Keys(), text) : text;
 
-        public Task<string?> ReadTextAsync(CancellationToken token = default) =>
-            database.ReadAsync(
+        private InstanceKeys Keys() => keys?.Invoke() ?? throw new InvalidOperationException("The tenant key ring isn't open.");
+
+        public string? ReadText() =>
+            Decode(database.Read(tx =>
+                tx.Scalar("SELECT text FROM state_documents WHERE name = $1", key) as string
+            ));
+
+        public async Task<string?> ReadTextAsync(CancellationToken token = default) =>
+            Decode(await database.ReadAsync(
                 async (tx, cancel) =>
                 {
                     await using var command = tx.Command(
@@ -62,7 +68,7 @@ internal sealed class PgStateDocuments(TenantDb database) : IStateDocuments
                     return await command.ExecuteScalarAsync(cancel).ConfigureAwait(false) as string;
                 },
                 token: token
-            );
+            ));
 
         public T? ReadFirstAvailable<T>(Func<string, T> parse, out string? source)
             where T : class
@@ -79,10 +85,12 @@ internal sealed class PgStateDocuments(TenantDb database) : IStateDocuments
         {
             ArgumentNullException.ThrowIfNull(text);
             token.ThrowIfCancellationRequested();
+            if (name == StateDocumentName.McpOAuth) text = DekRotationCipher.SealOAuth(Keys(), text);
             long written = 0;
             database.Write(
                 tx =>
                 {
+                    if (name == StateDocumentName.McpOAuth) tx.Scalar("SELECT foxwarm_require_sealed_oauth_reader()");
                     written = (long)tx.Scalar(
                         "INSERT INTO state_documents (name, text) VALUES ($1, $2)"
                             + " ON CONFLICT (tenant_id, name) DO UPDATE SET text = excluded.text,"

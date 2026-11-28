@@ -1,0 +1,68 @@
+-- reader-floor: 1202
+-- A requested rotation changes only this tenant's serving floor. No P2 owner can
+-- open the new secrets or read a cache of mixed ciphertext generations.
+ALTER TABLE tenants ADD COLUMN dek_request bigint NOT NULL DEFAULT 0,
+    ADD COLUMN dek_due_at timestamptz,
+    ADD COLUMN sealed_oauth boolean NOT NULL DEFAULT false;
+ALTER TABLE tenant_keys ADD COLUMN generation bigint NOT NULL DEFAULT 0,
+    ADD COLUMN previous_dek bytea;
+ALTER TABLE text_redaction_slots ADD COLUMN dek_generation bigint NOT NULL DEFAULT 0;
+ALTER TABLE text_redaction_known ADD COLUMN dek_generation bigint NOT NULL DEFAULT 0;
+CREATE INDEX text_redaction_slots_generation ON text_redaction_slots(tenant_id,dek_generation);
+CREATE INDEX text_redaction_known_generation ON text_redaction_known(tenant_id,dek_generation);
+CREATE TRIGGER foxwarm_notify_dek AFTER UPDATE OF dek_request ON tenants
+    FOR EACH STATEMENT EXECUTE FUNCTION foxwarm_notify_tenants();
+
+DO $$ BEGIN
+    EXECUTE format('GRANT UPDATE(nonce,value) ON instance_credentials TO %I',current_setting('foxwarm.app_role'));
+    EXECUTE format($ddl$
+        CREATE OR REPLACE FUNCTION %1$I.foxwarm_require_serving_version() RETURNS trigger
+        LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,%1$I,pg_temp AS $body$
+        DECLARE required integer;
+        BEGIN
+            SELECT CASE WHEN dek_request>0 OR sealed_oauth THEN 1205 WHEN credential_version>0 OR object_identity IS NOT NULL THEN 1200 END
+                INTO required FROM tenants WHERE tenant_id=NEW.tenant_id AND state='active';
+            IF required IS NOT NULL AND NOT EXISTS
+                (SELECT 1 FROM replicas WHERE replica_id=NEW.owner_replica AND binary_level>=required) THEN RETURN NULL; END IF;
+            RETURN NEW;
+        END $body$
+    $ddl$,current_schema());
+END $$;
+
+-- Return progress but do not grant the operator access to tenant keys or user data.
+CREATE FUNCTION foxwarm_dek_status(id integer, requested bigint) RETURNS text
+LANGUAGE plpgsql SECURITY DEFINER AS $$
+DECLARE status text;
+BEGIN
+    PERFORM set_config('foxwarm.tenant',id::text,true);
+    SELECT CASE WHEN generation<requested THEN 'requested' WHEN previous_dek IS NOT NULL THEN 'rotating'
+                WHEN generation>0 THEN 'complete' ELSE 'idle' END INTO status FROM tenant_keys WHERE tenant_id=id;
+    RETURN COALESCE(status,CASE WHEN requested>0 THEN 'requested' ELSE 'idle' END);
+END $$;
+REVOKE ALL ON FUNCTION foxwarm_dek_status FROM PUBLIC;
+DO $$ BEGIN
+    EXECUTE format('ALTER FUNCTION foxwarm_dek_status SET search_path TO pg_catalog,%I,pg_temp',current_schema());
+    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_dek_status TO %I',current_setting('foxwarm.operator_role'));
+END $$;
+
+CREATE FUNCTION foxwarm_require_sealed_oauth_reader() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    PERFORM foxwarm_require_lease();
+    UPDATE tenants SET sealed_oauth=true WHERE tenant_id=current_setting('foxwarm.tenant')::integer AND NOT sealed_oauth;
+END $$;
+REVOKE ALL ON FUNCTION foxwarm_require_sealed_oauth_reader FROM PUBLIC;
+DO $$ BEGIN
+    EXECUTE format('ALTER FUNCTION foxwarm_require_sealed_oauth_reader SET search_path TO pg_catalog,%I,pg_temp',current_schema());
+    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_require_sealed_oauth_reader TO %I',current_setting('foxwarm.app_role'));
+END $$;
+
+CREATE FUNCTION foxwarm_finish_dek_rotation(g bigint) RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$
+BEGIN
+    PERFORM foxwarm_require_lease();
+    UPDATE tenants SET dek_due_at=NULL WHERE tenant_id=current_setting('foxwarm.tenant')::integer AND dek_request=g;
+END $$;
+REVOKE ALL ON FUNCTION foxwarm_finish_dek_rotation FROM PUBLIC;
+DO $$ BEGIN
+    EXECUTE format('ALTER FUNCTION foxwarm_finish_dek_rotation SET search_path TO pg_catalog,%I,pg_temp',current_schema());
+    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_finish_dek_rotation TO %I',current_setting('foxwarm.app_role'));
+END $$;

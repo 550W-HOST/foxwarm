@@ -257,7 +257,7 @@ internal sealed class TenantLease
             await using var demand = new NpgsqlCommand("""
                 SELECT (w.next_attempt_at IS NULL OR w.next_attempt_at <= now()) AND
                     ((l.state = 'active' AND l.expires_at <= now()) OR
-                    (l.state = 'released' AND w.due_at <= now() + make_interval(secs => $2)))
+                    (l.state = 'released' AND least(w.due_at,t.dek_due_at) <= now() + make_interval(secs => $2)))
                 FROM tenants t JOIN tenant_leases l USING(tenant_id) LEFT JOIN tenant_wakeups w USING(tenant_id)
                 WHERE t.name = $1
                 """, connection, transaction);

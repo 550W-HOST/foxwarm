@@ -123,7 +123,7 @@ internal static class OperatorServer
         var domainRoute = (request.Method, segments) is ("GET" or "POST", ["tenants", _, "domains"])
             or ("POST", ["tenants", _, "domains", _, "verify"]) or ("DELETE", ["tenants", _, "domains", _]);
         if (!domainRoute && !grantRoute && (request.Method, segments) is not ("GET", ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
-            and not ("POST", ["replicas", "drain"] or ["tenants"] or ["tenants", _, "rotate" or "suspend" or "resume" or "move" or "release"]) and not ("DELETE", ["tenants", _]) and not ("PATCH", ["tenants", _]) and not ("PUT", ["profiles", _, "ceiling"]))
+            and not ("POST", ["replicas", "drain"] or ["tenants"] or ["tenants", _, "rotate" or "rotate-dek" or "suspend" or "resume" or "move" or "release"]) and not ("DELETE", ["tenants", _]) and not ("PATCH", ["tenants", _]) and not ("PUT", ["profiles", _, "ceiling"]))
         {
             response.StatusCode = 404;
             return;
@@ -188,6 +188,10 @@ internal static class OperatorServer
                     break;
                 case ("POST", ["tenants", var slug, "suspend"]): result = await store.SuspendAsync(slug, ct); break;
                 case ("POST", ["tenants", var slug, "resume"]): result = await store.ResumeAsync(slug, ct); break;
+                case ("POST", ["tenants", var slug, "rotate-dek"]):
+                    result = await store.RotateDekAsync(slug, ct);
+                    response.StatusCode = StatusCodes.Status202Accepted;
+                    break;
                 case ("POST", ["tenants", var slug, "rotate"]): result = await store.RotateAsync(slug, ct); break;
                 case ("POST", ["tenants"]):
                     var create = await Body(request, ct);

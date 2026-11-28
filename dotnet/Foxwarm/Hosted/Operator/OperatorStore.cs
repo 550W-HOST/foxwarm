@@ -70,7 +70,7 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
         }, token);
 
     private const string TenantJson = $$"""
-        SELECT jsonb_build_object('slug',name,'profile',profile,'state',state,'limits',limits,'journal',settings->'journal',
+        SELECT jsonb_build_object('slug',name,'profile',profile,'state',state,'limits',limits,'journal',settings->'journal','dekRotation',foxwarm_dek_status(t.tenant_id,t.dek_request),
             'primaryHostname',(SELECT hostname FROM tenant_hostnames h WHERE h.tenant_id=t.tenant_id AND kind='primary'),
             'customDomains',{{DomainsSummary}},
             'ceiling',(SELECT text FROM operator_documents d WHERE d.tenant_id=t.tenant_id AND d.name='ceiling')) || CASE WHEN t.state='deleting' AND coalesce((SELECT d.objects_pending FROM operator_deletions d WHERE d.tenant_id=t.tenant_id), $1) THEN '{"objectsPending":true}'::jsonb ELSE '{}'::jsonb END AS item FROM tenants t
