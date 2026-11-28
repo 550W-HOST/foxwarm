@@ -21,7 +21,7 @@ public sealed partial class TenantReplicaTests
     private static readonly LeaseTimings Fast = new(TimeSpan.FromSeconds(3), TimeSpan.FromMilliseconds(400), TimeSpan.FromMilliseconds(1200));
     private static readonly TimeSpan Drain = TimeSpan.FromSeconds(1);
 
-    private sealed class Runtime(WebApplication app, string tenant, long epoch, Fixture owner) : IHostedRuntime
+    internal sealed class Runtime(WebApplication app, string tenant, long epoch, Fixture owner) : IHostedRuntime
     {
         internal string Tenant => tenant;
         internal long Epoch => epoch;
@@ -54,7 +54,7 @@ public sealed partial class TenantReplicaTests
         }
     }
 
-    private sealed class Fixture : IAsyncDisposable
+    internal sealed class Fixture : IAsyncDisposable
     {
         internal required HostedTestDatabase Database { get; init; }
         internal TenantReplica Replica { get; set; } = null!;
@@ -158,9 +158,9 @@ public sealed partial class TenantReplicaTests
         );
     }
 
-    private static Task<Fixture> StartAsync(params string[] tenants) => StartAsync(Fast, tenants);
+    internal static Task<Fixture> StartAsync(params string[] tenants) => StartAsync(Fast, tenants);
 
-    private static async Task<Fixture> StartAsync(LeaseTimings timings, params string[] tenants)
+    internal static async Task<Fixture> StartAsync(LeaseTimings timings, params string[] tenants)
     {
         var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
         foreach (var tenant in tenants)
@@ -168,7 +168,7 @@ public sealed partial class TenantReplicaTests
         return await StartReplicaAsync(database, "replica-a", System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), ownsDatabase: true, timings: timings);
     }
 
-    private static async Task<Fixture> StartReplicaAsync(HostedTestDatabase database, string name, byte[] key, bool ownsDatabase = false, LeaseTimings? timings = null, int tenantHolds = 128, string? scratchRoot = null)
+    internal static async Task<Fixture> StartReplicaAsync(HostedTestDatabase database, string name, byte[] key, bool ownsDatabase = false, LeaseTimings? timings = null, int tenantHolds = 128, string? scratchRoot = null)
     {
         timings ??= Fast;
         var fixture = new Fixture { Database = database, Stop = new CancellationTokenSource(), MeshKey = key, OwnsDatabase = ownsDatabase };

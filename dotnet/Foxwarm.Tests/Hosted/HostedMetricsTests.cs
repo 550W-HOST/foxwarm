@@ -1,52 +1,68 @@
 using System.Globalization;
 using System.Net;
 using System.Text.RegularExpressions;
+using Foxwarm.Hosted;
+using Foxwarm.Hosted.Forwarding;
+using Foxwarm.Hosted.Lease;
+using Foxwarm.Hosted.Runtimes;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Server.Kestrel.Core;
+using Microsoft.Extensions.Logging;
+using Replica = Foxwarm.Tests.Hosted.TenantReplicaTests;
 
 namespace Foxwarm.Tests.Hosted;
 
-public sealed partial class TenantReplicaTests
+// Counters are process-wide. Deltas in these tests must exclude other test replicas.
+[CollectionDefinition("Hosted process metrics", DisableParallelization = true)]
+public sealed class HostedMetricsCollection;
+
+[Collection("Hosted process metrics")]
+[Trait("Backend", "postgres")]
+public sealed class HostedMetricsTests
 {
+    private static async Task<Dictionary<string, double>> Scrape(Replica.Fixture replica, string slug = "metrics-tenant")
+    {
+        using var response = await replica.Client.GetAsync($"http://127.0.0.1:{replica.Replica.HealthPort}/metrics");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("text/plain; version=0.0.4; charset=utf-8", response.Content.Headers.ContentType?.ToString());
+        var text = await response.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(slug, text);
+        Assert.DoesNotContain(replica.Replica.Replica, text);
+        Assert.EndsWith("\n", text);
+        var samples = new Dictionary<string, double>();
+        foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            if (line.StartsWith('#'))
+            {
+                Assert.Matches(@"^# (HELP foxwarm_[a-z_]+ .+|TYPE foxwarm_[a-z_]+ (histogram|counter|gauge))$", line);
+                continue;
+            }
+            var match = Regex.Match(line, "^(foxwarm_[a-z_]+(?:\\{le=\"(?:[0-9.]+|\\+Inf)\"\\})?) ([0-9.eE+-]+)$");
+            Assert.True(match.Success, line);
+            samples.Add(match.Groups[1].Value, double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
+        }
+        foreach (var family in new[] { "foxwarm_forward_duration_seconds", "foxwarm_takeover_duration_seconds" })
+        {
+            Assert.Equal(samples[family + "_count"], samples[family + "_bucket{le=\"+Inf\"}"]);
+            var cumulative = samples.Where(kv => kv.Key.StartsWith(family + "_bucket")).Select(kv => kv.Value).ToArray();
+            Assert.Equal(cumulative.Order(), cumulative);
+        }
+        return samples;
+    }
+
     [Fact]
     public async Task HealthMetricsCountObservedLeaseEventsAndForwardingWithoutTenantLabels()
     {
         const string slug = "metrics-tenant";
-        await using var owner = await StartAsync(slug);
-        async Task<Dictionary<string, double>> Scrape(Fixture replica)
-        {
-            using var response = await replica.Client.GetAsync($"http://127.0.0.1:{replica.Replica.HealthPort}/metrics");
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Equal("text/plain; version=0.0.4; charset=utf-8", response.Content.Headers.ContentType?.ToString());
-            var text = await response.Content.ReadAsStringAsync();
-            Assert.DoesNotContain(slug, text);
-            Assert.DoesNotContain(replica.Replica.Replica, text);
-            Assert.EndsWith("\n", text);
-            var samples = new Dictionary<string, double>();
-            foreach (var line in text.Split('\n', StringSplitOptions.RemoveEmptyEntries))
-            {
-                if (line.StartsWith('#'))
-                {
-                    Assert.Matches(@"^# (HELP foxwarm_[a-z_]+ .+|TYPE foxwarm_[a-z_]+ (histogram|counter|gauge))$", line);
-                    continue;
-                }
-                var match = Regex.Match(line, "^(foxwarm_[a-z_]+(?:\\{le=\"(?:[0-9.]+|\\+Inf)\"\\})?) ([0-9.eE+-]+)$");
-                Assert.True(match.Success, line);
-                samples.Add(match.Groups[1].Value, double.Parse(match.Groups[2].Value, CultureInfo.InvariantCulture));
-            }
-            foreach (var family in new[] { "foxwarm_forward_duration_seconds", "foxwarm_takeover_duration_seconds" })
-            {
-                Assert.Equal(samples[family + "_count"], samples[family + "_bucket{le=\"+Inf\"}"]);
-                var cumulative = samples.Where(kv => kv.Key.StartsWith(family + "_bucket")).Select(kv => kv.Value).ToArray();
-                Assert.Equal(cumulative.Order(), cumulative);
-            }
-            return samples;
-        }
+        await using var owner = await Replica.StartAsync(slug);
         var before = await Scrape(owner);
         var tenantId = await owner.Database.TenantIdAsync(slug);
         // Seed an expired lease of a different boot. A real acquisition must observe that
         // prior row under the lock and count a takeover only after the epoch is committed.
-        await owner.Database.TakeLeaseAsync(tenantId, "previous-owner", TimeSpan.FromSeconds(-1));
+        await owner.Database.TakeLeaseAsync(tenantId, "import:serving-replica/0001", TimeSpan.FromSeconds(-1));
         Assert.StartsWith(slug + ":", await owner.WhoAmIAsync(slug));
-        await using var edge = await StartReplicaAsync(owner.Database, "edge", owner.MeshKey);
+        await using var edge = await Replica.StartReplicaAsync(owner.Database, "edge", owner.MeshKey);
         Assert.StartsWith(slug + ":", await edge.WhoAmIAsync(slug));
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         Dictionary<string, double> current;
@@ -64,10 +80,16 @@ public sealed partial class TenantReplicaTests
             Assert.Equal(1, current["foxwarm_" + name]);
             Assert.Equal(0, (await Scrape(edge))["foxwarm_" + name]);
         }
-        var truncated = edge.GetAsync(slug, "/truncate");
-        await owner.Truncating.Task.WaitAsync(deadline.Token);
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"http://127.0.0.1:{edge.Replica.FrontPort}/truncate");
+        request.Headers.Host = slug + ".test";
+        using var response = await edge.Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
+        response.EnsureSuccessStatusCode();
+        using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
+        // Cut the upstream only after its prefix reaches the public client. Before headers
+        // are committed the edge may answer with a complete 502 instead of a truncated body.
+        await stream.ReadExactlyAsync(new byte[7], deadline.Token);
         owner.Cut.SetResult();
-        await Assert.ThrowsAnyAsync<HttpRequestException>(() => truncated);
+        await Assert.ThrowsAnyAsync<IOException>(() => stream.CopyToAsync(Stream.Null, deadline.Token));
         do
         {
             if ((await Scrape(edge))["foxwarm_forward_errors_total"] > before["foxwarm_forward_errors_total"]) break;
@@ -76,5 +98,93 @@ public sealed partial class TenantReplicaTests
         var active = owner.Replica.Activations!;
         await active.FenceAsync(active.Current(slug)!.Id);
         Assert.True((await Scrape(owner))["foxwarm_lease_fences_total"] > before["foxwarm_lease_fences_total"]);
+    }
+
+    [Fact]
+    public async Task FirstServingAcquisitionAfterOfflineImportIsNotATakeover()
+    {
+        const string slug = "imported";
+        await using var replica = await Replica.StartAsync(slug);
+        await using var owner = replica.Database.OpenOwner();
+        var lease = new TenantLease(owner, slug, 2);
+        var import = await lease.TryAcquireForImportAsync("import:" + Guid.NewGuid().ToString("D"), 0,
+            TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(1), default, sourceFingerprint: new byte[32]);
+        await lease.ActivateImportAsync(Assert.IsType<LeaseGrant>(import), default);
+        var before = await Scrape(replica, slug);
+        await replica.WhoAmIAsync(slug);
+        var after = await Scrape(replica, slug);
+        Assert.Equal(before["foxwarm_lease_acquisitions_total"] + 1, after["foxwarm_lease_acquisitions_total"]);
+        Assert.Equal(before["foxwarm_takeovers_total"], after["foxwarm_takeovers_total"]);
+        Assert.Equal(before["foxwarm_takeover_duration_seconds_count"], after["foxwarm_takeover_duration_seconds_count"]);
+    }
+
+    [Fact]
+    public async Task RuntimeGaugeIncludesARetiringRuntimeUntilDisposalCompletes()
+    {
+        const string slug = "retiring";
+        await using var replica = await Replica.StartAsync(LeaseTimings.Default, slug);
+        await replica.WhoAmIAsync(slug);
+        replica.DrainGate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var generations = replica.Replica.Activations!;
+        var fence = generations.FenceAsync(generations.Current(slug)!.Id);
+        try
+        {
+            using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            while (!replica.EventList().Contains(slug + ":dispose")) await Task.Delay(10, bound.Token);
+            Assert.Equal(1, (await Scrape(replica, slug))["foxwarm_runtimes"]);
+        }
+        finally { replica.DrainGate.SetResult(); }
+        Assert.True(await fence);
+        Assert.Equal(0, (await Scrape(replica, slug))["foxwarm_runtimes"]);
+    }
+
+    [Fact]
+    public async Task MeshRejectionsCountAsErrorsWithoutRetryingOrCountingApplicationResponses()
+    {
+        const string slug = "limited";
+        await using var owner = await Replica.StartAsync(slug);
+        await owner.WhoAmIAsync(slug);
+        await using var edge = await Replica.StartReplicaAsync(owner.Database, "edge", owner.MeshKey);
+        await using var database = owner.Database.OpenApp();
+        var boot = owner.Replica.Replica;
+        var calls = 0;
+        using var receiver = new TenantRouter(boot, new MeshAuthentication(owner.MeshKey, boot, nonceLimit: 16),
+            new RouteDirectory(database), new ReplicaRegistry(database), owner.Replica.Activations!, new HostnameDirectory(database),
+            LeaseTimings.Default, (_, context) =>
+            {
+                context.Response.StatusCode = context.Request.Path == "/application-403" ? 403 : 503;
+                context.Response.Headers[MeshAuthentication.Rejected] = "application";
+                return Task.CompletedTask;
+            }, () => true, _ => { }, default);
+        var builder = WebApplication.CreateSlimBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseKestrel(k => k.Listen(IPAddress.Loopback, 0, o => o.Protocols = HttpProtocols.Http2));
+        await using var peer = builder.Build();
+        peer.Run(context =>
+        {
+            Interlocked.Increment(ref calls);
+            if (context.Request.Path == "/bad-auth") context.Request.Headers.Remove(MeshAuthentication.Header);
+            return receiver.MeshAsync(context);
+        });
+        await peer.StartAsync();
+        await owner.Database.ScalarAsync("UPDATE replicas SET mesh_address=$1 WHERE replica_id=$2", peer.Urls.Single(), boot);
+        var before = await Scrape(edge, slug);
+        foreach (var (path, status, errors) in new[] { ("/bad-auth", 502, 1), ("/application-403", 403, 1),
+                     ("/application-503", 503, 1), ("/capacity", 503, 2) })
+        {
+            using var response = await edge.GetAsync(slug, path);
+            Assert.Equal(status, (int)response.StatusCode);
+            Assert.False(response.Headers.Contains(MeshAuthentication.Rejected));
+            await UntilCountedAsync(edge, before["foxwarm_forward_requests_total"] + calls);
+            Assert.Equal(before["foxwarm_forward_errors_total"] + errors, (await Scrape(edge, slug))["foxwarm_forward_errors_total"]);
+        }
+        Assert.Equal(4, calls);
+    }
+
+    private static async Task UntilCountedAsync(Replica.Fixture edge, double expected)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while ((await Scrape(edge))["foxwarm_forward_requests_total"] < expected)
+            await Task.Delay(10, deadline.Token);
     }
 }

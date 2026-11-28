@@ -632,7 +632,7 @@ internal sealed class TenantReplica
             // the final catalog read. The tenant storage remains open until runtime disposal.
             if (runtime is MainHostRuntime main)
             {
-                await StopCallbacksAsync().ConfigureAwait(false);
+                await changes.Retire().ConfigureAwait(false);
                 await main.Host.DisposeAsync().ConfigureAwait(false);
             }
         }
@@ -650,17 +650,11 @@ internal sealed class TenantReplica
             }
         }
 
-        private Task StopCallbacksAsync()
-        {
-            var running = changes.Retire();
-            owner.Retired(this);
-            return running;
-        }
-
         public async ValueTask DisposeAsync()
         {
-            await StopCallbacksAsync().ConfigureAwait(false);
+            await changes.Retire().ConfigureAwait(false);
             await runtime.DisposeAsync().ConfigureAwait(false);
+            owner.Retired(this);
         }
     }
 

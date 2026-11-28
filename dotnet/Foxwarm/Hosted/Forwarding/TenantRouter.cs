@@ -53,7 +53,7 @@ internal sealed class TenantRouter(string boot, MeshAuthentication authenticatio
         if (attempt is null)
         {
             context.Response.StatusCode = full ? StatusCodes.Status503ServiceUnavailable : StatusCodes.Status403Forbidden;
-            if (!full) context.Response.Headers["Foxwarm-Mesh-Rejected"] = "1";
+            context.Response.Headers[MeshAuthentication.Rejected] = "1";
             return;
         }
         MeshAuthentication.StripControlHeaders(request.Headers);

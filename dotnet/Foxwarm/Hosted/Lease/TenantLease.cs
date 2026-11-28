@@ -222,8 +222,14 @@ internal sealed class TenantLease
         try
         {
             await using (var locking = new NpgsqlCommand(
-                "SELECT l.tenant_id, l.owner_replica IS NOT NULL AND l.owner_replica <> $2, l.state = 'active' AND l.expires_at <= now()"
-                    + " FROM tenant_leases l JOIN tenants t USING (tenant_id) WHERE t.name = $1 FOR UPDATE OF l",
+                // Offline import leases use import:<id>. Serving boot IDs always have a /suffix,
+                // including when the configured replica name itself starts with "import:".
+                """
+                SELECT l.tenant_id,
+                       l.owner_replica IS NOT NULL AND l.owner_replica <> $2 AND l.owner_replica !~ '^import:[^/]+$',
+                       l.state = 'active' AND l.expires_at <= now()
+                FROM tenant_leases l JOIN tenants t USING (tenant_id) WHERE t.name = $1 FOR UPDATE OF l
+                """,
                 connection,
                 transaction
             ))

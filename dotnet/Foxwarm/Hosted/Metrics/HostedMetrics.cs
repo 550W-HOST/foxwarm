@@ -7,7 +7,7 @@ namespace Foxwarm.Hosted.Metrics;
 /// <summary>Process totals. The only label is a histogram's fixed upper bound.</summary>
 internal static partial class HostedMetrics
 {
-    private static long acquired, renewed, fenced, expired, forwardErrors, gcObjects, indexedRecords;
+    private static long acquired, renewed, fenced, expired, forwardErrors, indexedRecords;
     private static readonly Duration takeovers = new();
     private static readonly Duration forwards = new();
 
@@ -24,7 +24,6 @@ internal static partial class HostedMetrics
         forwards.Observe(started);
         if (failed) Interlocked.Increment(ref forwardErrors);
     }
-    internal static void GcObjects(long count) => Interlocked.Add(ref gcObjects, count);
     internal static void IndexedRecords(long count) => Interlocked.Add(ref indexedRecords, count);
 
     internal static string Render(int resident, int active, int runtimes)
@@ -44,7 +43,6 @@ internal static partial class HostedMetrics
         Sample("foxwarm_forward_requests_total", "counter", "Completed outbound mesh dispatch attempts.", forwardCount);
         Sample("foxwarm_forward_errors_total", "counter", "Mesh dispatch transport errors and admission refusals.", Interlocked.Read(ref forwardErrors));
         Sample("foxwarm_log_records_dropped_total", "counter", "Tenant log records dropped or not confirmed persisted.", LogsDropped);
-        Sample("foxwarm_gc_objects_total", "counter", "Objects removed by garbage collection.", Interlocked.Read(ref gcObjects));
         Sample("foxwarm_indexed_records_total", "counter", "Records indexed by hosted background jobs.", Interlocked.Read(ref indexedRecords));
         Sample("foxwarm_resident_tenants", "gauge", "Tenant grants held on this replica.", resident);
         Sample("foxwarm_active_tenants", "gauge", "Published tenant generations.", active);

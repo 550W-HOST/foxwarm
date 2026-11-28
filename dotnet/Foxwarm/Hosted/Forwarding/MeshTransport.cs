@@ -102,7 +102,7 @@ internal sealed class MeshTransport(MeshAuthentication authentication, HttpMessa
         var failed = error != ForwarderError.None && !completedResponse;
         // YARP can abort the public request after an upstream stream fails. It is terminal
         // for routing, but still a forwarder failure for the error counter.
-        Metrics.HostedMetrics.Forwarded(started, transform.Refused || failed);
+        Metrics.HostedMetrics.Forwarded(started, transform.Refused || transform.Rejected || failed);
         if (transform.Refused && !context.Response.HasStarted)
         {
             context.Response.Clear();
@@ -164,6 +164,8 @@ internal sealed class MeshTransport(MeshAuthentication authentication, HttpMessa
         AttemptBoundary boundary) : HttpTransformer
     {
         private MeshAttempt? attempt;
+        // Only a signed Refused response proves non-dispatch. Rejected is telemetry only.
+        internal bool Rejected { get; private set; }
         internal bool Refused { get; private set; }
         internal bool ResponseComplete { get; private set; }
 
@@ -203,7 +205,9 @@ internal sealed class MeshTransport(MeshAuthentication authentication, HttpMessa
                 Refused = true;
                 return false;
             }
-            if (response?.StatusCode == HttpStatusCode.Forbidden && response.Headers.Contains("Foxwarm-Mesh-Rejected"))
+            Rejected = response?.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.ServiceUnavailable
+                && response.Headers.Contains(MeshAuthentication.Rejected);
+            if (Rejected && response!.StatusCode == HttpStatusCode.Forbidden)
             {
                 // It may be a repeated nonce that was accepted the first time. Never use this as retry evidence.
                 context.Response.StatusCode = StatusCodes.Status502BadGateway;

@@ -13,6 +13,7 @@ internal sealed record MeshAttempt(string Purpose, string Sender, string Receive
 internal sealed class MeshAuthentication(byte[] key, string boot, TimeProvider? clock = null, int nonceLimit = MeshAuthentication.MaxNonces)
 {
     internal const string Header = "Foxwarm-Mesh";
+    internal const string Rejected = "Foxwarm-Mesh-Rejected";
     internal const string Refusal = "Foxwarm-Mesh-Refusal";
     internal const int MaxNonces = 262_144;
     private const int SkewSeconds = 30;
