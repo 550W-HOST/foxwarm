@@ -111,9 +111,9 @@ internal static class HostedCli
         string? token;
         try
         {
-            token = new HostedKeyRing(tenantDb, current, previous).OpenExisting() is { } keys
+            token = tenantDb.Read(_ => new HostedKeyRing(tenantDb, current, previous).OpenExisting() is { } keys
                 ? new PgInstanceCredentials(tenantDb, () => keys).ReadLegacyHttpToken()
-                : null;
+                : null, snapshot: true);
         }
         catch (TenantKeysLockedException locked)
         {

@@ -115,7 +115,7 @@ internal sealed partial class HostedKeyRing(
     /// </summary>
     internal InstanceKeys? OpenExisting()
     {
-        var stored = database.Read(tx =>
+        var stored = database.ReadOrJoin(tx =>
         {
             using var command = tx.Command("SELECT key_id, kek_id, nonce, wrapped FROM tenant_keys");
             using var reader = command.ExecuteReader();

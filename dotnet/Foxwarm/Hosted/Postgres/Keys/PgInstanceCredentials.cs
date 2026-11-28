@@ -61,7 +61,7 @@ internal sealed class PgInstanceCredentials(TenantDb database, Func<InstanceKeys
     public string? Read(InstanceCredentialName name) => name == InstanceCredentialName.HttpToken && IsVersioned()
         ? null : ReadStored(name);
 
-    private bool IsVersioned() => version != 0 || database.Read(tx =>
+    private bool IsVersioned() => version != 0 || database.ReadOrJoin(tx =>
         tx.Scalar("SELECT credential_version FROM tenants WHERE tenant_id=$1", tx.TenantId)) is not 0L;
 
     // The P1 operator command may print a legacy stored token only.
@@ -75,7 +75,7 @@ internal sealed class PgInstanceCredentials(TenantDb database, Func<InstanceKeys
     private string? ReadStored(InstanceCredentialName name)
     {
         var key = Key(name);
-        var row = database.Read(tx =>
+        var row = database.ReadOrJoin(tx =>
         {
             using var command = tx.Command(
                 "SELECT nonce, value FROM instance_credentials WHERE name = $1",
