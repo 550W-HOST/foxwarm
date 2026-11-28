@@ -212,7 +212,7 @@ const modelOverrideProperties = {
     enum: ['reasoning_content', 'reasoning'],
     description: 'Assistant-history reasoning field used by this Chat Completions provider/model. Defaults to reasoning_content.',
   },
-  perMessageEffort: { type: 'boolean', description: 'Anthropic Messages: send effort changes as per-message effort so they keep the prompt cache. Enable only for models that support it. Model entries override the provider default. Default false.' },
+  perMessageEffort: { type: 'boolean', description: 'Anthropic Messages and OpenAI Responses: record effort changes in history to preserve the prompt prefix. Enable only for models that support it. Model entries override the provider default. Default false.' },
   keepReasoningOnError: { type: 'boolean', description: 'Override the provider default for retaining completed encrypted reasoning after a failed normal Responses stream. False disables retention; this does not resume provider execution.' },
   extraFields: { type: 'object', additionalProperties: true, description: 'Provider-specific request fields.' },
   extraHeaders: { type: 'object', additionalProperties: true, description: 'Provider-specific HTTP headers. Values are passed through to the canonical backend loader.' },

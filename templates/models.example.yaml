@@ -61,6 +61,9 @@ providers:
     # effort:
     #   allowed: [none, low, medium, high, xhigh, max]
     #   default: high
+    # On Responses models that support configuration_update, keep the prompt prefix
+    # across effort changes. Applies from the next response, even inside a tool loop.
+    # perMessageEffort: true
     # extraHeaders:
     #   x-provider-default: enabled
     models:
@@ -145,7 +148,7 @@ providers:
     providerType: anthropic
     baseUrl: https://api.anthropic.com
     apiKey: your-anthropic-key
-    # Optional (Anthropic only, default false): keep the prompt cache when the
+    # Optional (default false): keep the prompt cache when the
     # Session's effort changes, on models that support per-message effort.
     # Model objects may override this, including false.
     # perMessageEffort: true

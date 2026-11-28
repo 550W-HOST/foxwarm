@@ -41,6 +41,7 @@ public sealed record ResponsesClientOptions(
     internal TimeProvider? Clock { get; init; }
     internal bool KeepReasoningOnError { get; init; }
     internal bool PerMessageEffort { get; init; }
+    internal string? HistoryBaseEffort { get; init; }
     internal ModelInteractionDiagnostics.Interaction.Attempt? Diagnostics { get; init; }
     internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
     internal string? ProviderPromptCacheKey { get; init; }
@@ -95,12 +96,28 @@ public static partial class ResponsesRequestSerializer
         string concreteModelId,
         Foxwarm.Images.ImageBlobStore? images = null,
         IReadOnlyDictionary<string, byte[]>? replayBytes = null,
-        ModelHistoryCompatibility? compatibility = null
+        ModelHistoryCompatibility? compatibility = null,
+        bool messageEffort = false
     )
     {
         var input = new JsonArray();
         foreach (var raw in history)
         {
+            if (
+                messageEffort
+                && EffortChangeRecord.Read(raw) is { } change
+                && change.ModelId == concreteModelId
+            )
+            {
+                input.Add(
+                    new JsonObject
+                    {
+                        ["type"] = "configuration_update",
+                        ["reasoning"] = new JsonObject { ["effort"] = change.Effort },
+                    }
+                );
+                continue;
+            }
             var message = CanonicalMessage.FromNode(raw);
             if (!message.IsModelVisible)
                 continue;
@@ -343,7 +360,8 @@ public static partial class ResponsesRequestSerializer
         JsonArray? tools = null,
         string? effort = null,
         Foxwarm.Images.ImageBlobStore? images = null,
-        ModelHistoryCompatibility? compatibility = null
+        ModelHistoryCompatibility? compatibility = null,
+        bool messageEffort = false
     )
     {
         if (
@@ -356,7 +374,8 @@ public static partial class ResponsesRequestSerializer
             history,
             concreteModelId,
             images,
-            compatibility: compatibility
+            compatibility: compatibility,
+            messageEffort: messageEffort
         );
         // The system prompt leads `input` as a developer message rather than top-level
         // `instructions`, which newer models place after `input`, outside the cached prefix.

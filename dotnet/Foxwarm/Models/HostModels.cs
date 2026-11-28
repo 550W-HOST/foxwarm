@@ -286,7 +286,7 @@ internal sealed partial class HostModels
                     "idleCompactMinContextPercent",
                     "disallowEmptyResponse",
                     "keepReasoningOnError",
-                    AnthropicMessageEffort.Option,
+                    MessageEffort.Option,
                     "webSearch",
                     "imageGeneration",
                     "sameProviderAs",

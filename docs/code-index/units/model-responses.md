@@ -36,6 +36,16 @@ Enabled [text redaction](./model-text-redaction.md) restores ordinary progress, 
 
 Tool results become `function_call_output` text through `ProviderImageParts.GroupBlocks` and the shared [tool-result text](./shared-node-tools.md#d-tool-result-text), like every other provider serializer. [2026-11-19] The Responses-only `FormatToolResponsePayload` (raw JSON for recall pages and exec poll results, `error: {type, message}` for typed errors) was removed: it had no caller since the 2026-10-04 image-input rework and no decision recorded it.
 
+## Per-message effort
+
+`ResponsesRequestPlan.Build` replays the [destination leaf's effort changes](./model-configuration.md#per-message-effort) as `{"type":"configuration_update","reasoning":{"effort":E}}` at their original positions in `input`. The shared base effort goes in `reasoning.effort`. With the option off or current effort `none`, the existing top-level path applies. An explicit `extraFields.input` replaces the history, so it also uses the current top-level effort.
+
+Responses applies the update to the **next response**, even directly after `function_call_output` inside a tool loop. The response's `reasoning.effort` reports the request-level value. By contrast, [Anthropic](./model-anthropic-completions.md#d-anthropic-message-effort) waits for new user input in a tool loop. See the [Responses reasoning guide](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation).
+
+HTTP, WebSocket, detached BTW and compact-plan requests share this serializer. An unchanged WS envelope and earlier input allow `previous_response_id` chaining: the update travels once in the new suffix and becomes part of the stored prefix. Foxwarm's compact planner uses ordinary Responses requests; it does not call `/responses/compact`, generate `context_management` or enable native automatic truncation. Explicit provider `extraFields` keep their existing precedence; automatic truncation is incompatible with updates (see the [compaction guide](https://developers.openai.com/api/docs/guides/compaction#continue-with-configuration-updates-and-tools)).
+
+`ResponsesMessageEffortTests` covers configuration, item placement and fallbacks. `RequestPrefixTests` exercises real Session adoption and persistence, ordinary/BTW/compact replay, and incremental WS continuation against local peers.
+
 ## Replay and hosted output boundaries
 
 WebSocket state belongs to the concrete request/cache generation and its owned connection lease. The complete semantic body is prepared and its digest recorded before connection-specific suffix selection or reconnect. Reuse depends on compatible committed input and tool pairs, not merely a prior response ID. Malformed function arguments use the shared [per-call argument-error boundary](./session-domain.md#tool-argument-parsing), preserving valid siblings and safe replay instead of retrying the complete response. A reconnect sends the appropriate complete request rather than pretending a failed socket retained state.

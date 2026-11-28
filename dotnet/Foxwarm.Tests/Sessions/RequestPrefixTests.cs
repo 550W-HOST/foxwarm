@@ -9,15 +9,16 @@ namespace Foxwarm.Tests;
 public sealed partial class RequestPrefixTests
 {
     [Theory]
-    [InlineData(false, false, false, false)]
-    [InlineData(false, false, true, false)]
-    [InlineData(true, false, true, true)]
-    [InlineData(true, true, true, false)]
+    [InlineData(false, false, false, false, true)]
+    [InlineData(false, false, true, false, false)]
+    [InlineData(true, false, true, true, true)]
+    [InlineData(true, true, true, false, false)]
     public async Task Ordinary_and_committed_compaction_share_instructions_tools_and_older_wire_prefix(
         bool websocket,
         bool background,
         bool hostedTools,
-        bool overrideChoice
+        bool overrideChoice,
+        bool changeAfterSplit
     )
     {
         using var temp = new TempDirectory();
@@ -77,11 +78,16 @@ public sealed partial class RequestPrefixTests
             websocket: websocket,
             background: background,
             hostedTools: hostedTools,
-            overrideChoice: overrideChoice
+            overrideChoice: overrideChoice,
+            messageEffort: true
         );
         var owner = await manager.CreateNamedAsync("main", "prefix", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         await Append(owner, Text("older-a " + new string('a', 2500)));
+        var change = new EffortChangeRecord("synthetic/wire", "high", "low").ToRow();
+        if (!changeAfterSplit)
+            await Append(owner, change);
+        await owner.UpdateSettingsAsync(new JsonObject { ["effort"] = "low" }, false);
         await Append(owner, Text("older-b " + new string('b', 2500), "model"));
         await Append(
             owner,
@@ -127,6 +133,8 @@ public sealed partial class RequestPrefixTests
         await Append(owner, Text("older-e " + new string('e', 2500), "model"));
         await Append(owner, Text("recent-f"));
         await Append(owner, Text("recent-g", "model"));
+        if (changeAfterSplit)
+            await Append(owner, change);
         await Turn(owner);
         var before = owner.Entry.Snapshot();
         var memoryPath = Path.Combine(temp.Path, "work", "memory", "prefix.md");
@@ -189,6 +197,14 @@ public sealed partial class RequestPrefixTests
 
         var normal = captures[0]["input"]!.AsArray();
         var compact = captures[1]["input"]!.AsArray();
+        Assert.Equal("high", captures[0]["reasoning"]!["effort"]!.ToString());
+        Assert.Equal(captures[0]["reasoning"]!.ToJsonString(), captures[1]["reasoning"]!.ToJsonString());
+        static bool Update(JsonNode? item) => item?["type"]?.ToString() == "configuration_update";
+        Assert.Equal("low", Assert.Single(normal, Update)!["reasoning"]!["effort"]!.ToString());
+        if (changeAfterSplit)
+            Assert.DoesNotContain(compact, Update);
+        else
+            Assert.Single(compact, Update);
         Assert.True(compact.Count > 2 && compact.Count < normal.Count);
         for (var i = 0; i < compact.Count - 1; i++)
             Assert.True(JsonNode.DeepEquals(normal[i], compact[i]), $"Wire prefix differs at {i}.");
@@ -315,7 +331,8 @@ public sealed partial class RequestPrefixTests
         bool websocket = false,
         bool background = false,
         bool hostedTools = false,
-        bool overrideChoice = false
+        bool overrideChoice = false,
+        bool messageEffort = false
     )
     {
         var data = Path.Combine(root, "data");
@@ -353,6 +370,7 @@ public sealed partial class RequestPrefixTests
                         ["models"] = new JsonArray("wire"),
                         ["contextLimit"] = 200000,
                         ["asyncCompact"] = background,
+                        ["perMessageEffort"] = messageEffort,
                         ["webSearch"] = new JsonObject
                         {
                             ["enabled"] = hostedTools,

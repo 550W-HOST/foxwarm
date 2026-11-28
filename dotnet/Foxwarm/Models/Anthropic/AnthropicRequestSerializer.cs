@@ -220,7 +220,8 @@ internal static class AnthropicRequestSerializer
         ResponsesClientOptions options
     )
     {
-        var messageEffort = AnthropicMessageEffort.Applies(options);
+        var messageEffort =
+            MessageEffort.Applies(options) && !AnthropicMessageEffort.FixedThinking(options.ExtraFields);
         var body = new JsonObject
         {
             ["model"] = options.RequestModel,
@@ -278,11 +279,7 @@ internal static class AnthropicRequestSerializer
         else if (options.Effort is not null)
         {
             var output = body["output_config"] as JsonObject ?? new JsonObject();
-            // Recorded changes keep the top level at the effort in force before the first one.
-            var recordedBase = messageEffort
-                ? AnthropicMessageEffort.BaseEffort(history, options.ConcreteModelId!)
-                : null;
-            output["effort"] = recordedBase ?? options.Effort;
+            output["effort"] = messageEffort ? MessageEffort.TopLevel(options, history) : options.Effort;
             if (output.Parent is null)
                 body["output_config"] = output;
         }

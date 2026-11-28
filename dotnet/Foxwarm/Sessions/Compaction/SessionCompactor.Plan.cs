@@ -75,12 +75,10 @@ internal sealed partial class SessionCompactor
                 {
                     result = await requests.RequestAsync(
                         hosted.Id,
-                        catalog,
-                        routeKey,
-                        rawEffort,
+                        requests.Capture(catalog, routeKey, rawEffort),
                         cacheKey,
                         turnId,
-                        detached,
+                        RequestHistory.FromMutable(detached),
                         ResolvePrompt,
                         value =>
                         {
@@ -108,7 +106,8 @@ internal sealed partial class SessionCompactor
                         definitions,
                         null,
                         "compact-plan",
-                        round
+                        round,
+                        fullActiveHistory: snapshot.History
                     );
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

@@ -181,6 +181,7 @@ public sealed partial class AnthropicHostedSearchTests
                         ["models"] = new JsonArray("wire"),
                         ["webSearch"] = true,
                         ["asyncCompact"] = false,
+                        ["perMessageEffort"] = true,
                     },
                 },
             },
@@ -213,6 +214,10 @@ public sealed partial class AnthropicHostedSearchTests
                 .Registry.HostFor(owner.Id)
                 .AppendQueuedInputsAsync(owner.Entry.State.Queue.ToArray());
         }
+        // The planner excludes the newer rows, including this change, from its wire history.
+        await owner.UpdateSettingsAsync(new JsonObject { ["effort"] = "low" }, false);
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id,
+            QueueItem.Prebuilt(new EffortChangeRecord("a/wire", "high", "low").ToRow()));
         await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Normal request"));
         await await Task.WhenAny(owner.StartProcessing(), peerFailure.Task)
             .WaitAsync(TimeSpan.FromSeconds(20));
@@ -227,6 +232,9 @@ public sealed partial class AnthropicHostedSearchTests
         Assert.Equal(captures[0]["tools"]!.ToJsonString(), captures[1]["tools"]!.ToJsonString());
         var normal = captures[0]["messages"]!.AsArray();
         var compact = captures[1]["messages"]!.AsArray();
+        Assert.All(captures, body => Assert.Equal("high", body["output_config"]!["effort"]!.ToString()));
+        Assert.Contains(normal, message => message?["output_config"]?["effort"]?.ToString() == "low");
+        Assert.DoesNotContain(compact, message => message?["output_config"] is not null);
         for (var index = 0; index < compact.Count - 1; index++)
             Assert.Equal(normal[index]!.ToJsonString(), compact[index]!.ToJsonString());
         Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);

@@ -185,7 +185,8 @@ internal sealed class ModelRequestOwner(
             Task<RequestHistory?>
         >? adoptSelection = null,
         Func<JsonObject, bool, Task<JsonObject>>? commitAssistantSegment = null,
-        int maxAttempts = DefaultMaxAttempts
+        int maxAttempts = DefaultMaxAttempts,
+        SessionHistory? fullActiveHistory = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -319,6 +320,16 @@ internal sealed class ModelRequestOwner(
                     turnId,
                     journalPurpose
                 );
+                if (MessageEffort.Applies(options))
+                {
+                    var records = fullActiveHistory is null
+                        ? history.Messages.Select(EffortChangeRecord.Read)
+                        : fullActiveHistory.Select(EffortChangeRecord.Read);
+                    options = options with
+                    {
+                        HistoryBaseEffort = MessageEffort.BaseEffort(records, leaf.Key) ?? effort,
+                    };
+                }
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
