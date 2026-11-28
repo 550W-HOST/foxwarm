@@ -26,6 +26,10 @@ public sealed class EgressSourceRulesTests
     // Single constructs a type may use, with why.
     private static readonly Dictionary<(string Type, string Construct), string> Uses = new()
     {
+        [("Foxwarm.Hosted.Forwarding.CustomDomainDns", "new System.Net.Sockets.UdpClient")] =
+            "the operator queries its configured recursive nameservers for a domain challenge",
+        [("Foxwarm.Hosted.Forwarding.CustomDomainDns", "new System.Net.Sockets.TcpClient")] =
+            "the operator retries a truncated DNS answer at the same nameserver",
         [("Foxwarm.Hosted.Forwarding.MeshTransport", "HttpRequestMessage.Version")] =
             "a replica activation uses HTTP/2 on the deployment mesh",
         [("Foxwarm.Hosted.Forwarding.MeshTransport", "HttpRequestMessage.VersionPolicy")] =
