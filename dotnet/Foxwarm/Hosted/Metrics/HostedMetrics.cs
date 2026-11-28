@@ -43,7 +43,7 @@ internal static partial class HostedMetrics
         Sample("foxwarm_forward_requests_total", "counter", "Completed outbound mesh dispatch attempts.", forwardCount);
         Sample("foxwarm_forward_errors_total", "counter", "Mesh dispatch transport errors and admission refusals.", Interlocked.Read(ref forwardErrors));
         Sample("foxwarm_log_records_dropped_total", "counter", "Tenant log records dropped or not confirmed persisted.", LogsDropped);
-        Sample("foxwarm_indexed_records_total", "counter", "Records indexed by hosted background jobs.", Interlocked.Read(ref indexedRecords));
+        Sample("foxwarm_indexed_records_total", "counter", "Committed Activity sources and Vector documents indexed.", Interlocked.Read(ref indexedRecords));
         Sample("foxwarm_resident_tenants", "gauge", "Tenant grants held on this replica.", resident);
         Sample("foxwarm_active_tenants", "gauge", "Published tenant generations.", active);
         Sample("foxwarm_runtimes", "gauge", "Built tenant runtimes not yet disposed.", runtimes);

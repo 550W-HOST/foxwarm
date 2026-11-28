@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Hosted.Metrics;
 using Foxwarm.Sessions;
 using Foxwarm.Vector;
 using static Foxwarm.Vector.VectorText;
@@ -314,12 +315,16 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
         return vector;
     }
 
-    private void Commit(string id, string lane, List<Document> docs, Progress p, long rewind = 0) => database.Write(tx =>
+    private void Commit(string id, string lane, List<Document> docs, Progress p, long rewind = 0)
     {
-        if (rewind > 0) tx.Execute("DELETE FROM vector_documents WHERE session_id=$1 AND lane=$2 AND memory_kind='raw' AND start_seq>=$3", id, lane, rewind);
-        foreach (var doc in docs) Insert(tx, id, lane, doc);
-        return tx.Execute("INSERT INTO vector_checkpoints(session_id,lane,raw_seq,raw_tail,block_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,session_id,lane) DO UPDATE SET raw_seq=excluded.raw_seq,raw_tail=excluded.raw_tail,block_id=excluded.block_id", id, lane, p.Seq, p.Tail, p.Block);
-    });
+        database.Write(tx =>
+        {
+            if (rewind > 0) tx.Execute("DELETE FROM vector_documents WHERE session_id=$1 AND lane=$2 AND memory_kind='raw' AND start_seq>=$3", id, lane, rewind);
+            foreach (var doc in docs) Insert(tx, id, lane, doc);
+            return tx.Execute("INSERT INTO vector_checkpoints(session_id,lane,raw_seq,raw_tail,block_id) VALUES($1,$2,$3,$4,$5) ON CONFLICT (tenant_id,session_id,lane) DO UPDATE SET raw_seq=excluded.raw_seq,raw_tail=excluded.raw_tail,block_id=excluded.block_id", id, lane, p.Seq, p.Tail, p.Block);
+        });
+        HostedMetrics.IndexedRecords(docs.Count);
+    }
 
     // Bulk identity changes and failed creation already cascade from the branch to both SQL
     // tables. Reads reconstruct current IDs from the branch rather than stored JSON identities.

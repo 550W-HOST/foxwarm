@@ -4,6 +4,10 @@ using System.Text.RegularExpressions;
 using Foxwarm.Hosted;
 using Foxwarm.Hosted.Forwarding;
 using Foxwarm.Hosted.Lease;
+using Foxwarm.Hosted.Postgres;
+using Foxwarm.Hosted.Postgres.Archive;
+using Foxwarm.Hosted.Postgres.Vector;
+using Foxwarm.Vector;
 using Foxwarm.Hosted.Runtimes;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
@@ -49,6 +53,46 @@ public sealed class HostedMetricsTests
             Assert.Equal(cumulative.Order(), cumulative);
         }
         return samples;
+    }
+
+    [Fact]
+    public async Task IndexMetricCountsOnlyCommittedActivitySourcesAndVectorDocuments()
+    {
+        const string metric = "foxwarm_indexed_records_total";
+        const string slug = "metrics-tenant";
+        await using var replica = await Replica.StartAsync(slug);
+        var database = replica.Database;
+        var id = await database.TenantIdAsync(slug);
+        var db = new TenantDb(database.OpenApp(), id, await database.TakeLeaseAsync(id));
+        var before = (await Scrape(replica))[metric];
+        var archive = new PgArchiveStore(db);
+        var source = archive.ForSession(Fixture.SessionId);
+        source.EnsureBranch();
+        // The second live source fails after the first was projected. Both projections
+        // roll back to the savepoint, although the Archive commits both messages.
+        await database.ScalarAsync("ALTER TABLE archive_tool_effects ADD CHECK (seq<>3)");
+        source.WriteMessages([Fixture.Record(1, "indexed", 1000), HostedActivityTests.Tool(2), HostedActivityTests.Tool(3)]);
+        Assert.Equal(before, (await Scrape(replica))[metric]);
+        await archive.BackfillActivityAsync(10, () => { }, default);
+        Assert.Equal(before + 1, (await Scrape(replica))[metric]);
+        await database.ScalarAsync("ALTER TABLE archive_tool_effects DROP CONSTRAINT archive_tool_effects_seq_check");
+        source.WriteMessages([HostedActivityTests.Tool(4)]);
+        source.WriteMessages([HostedActivityTests.Tool(4)]); // Exact Archive replay.
+        await archive.BackfillActivityAsync(10, () => { }, default);
+        Assert.Equal(before + 3, (await Scrape(replica))[metric]);
+
+        await using var fixture = await VectorFixture.CreateAsync();
+        await using var index = new PgVectorOwner(db, archive, fixture.Configuration(lexical: true), VectorRuntime.EmbeddingsClient(), null);
+        await database.ScalarAsync("ALTER TABLE vector_checkpoints ADD CONSTRAINT reject_dense CHECK (lane<>'dense')");
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => index.ForceAsync(Fixture.SessionId, 4, 0));
+        long Documents() => db.Read(tx => (long)tx.Scalar("SELECT count(*) FROM vector_documents")!);
+        var lexical = Documents();
+        Assert.True(lexical > 0);
+        Assert.Equal(before + 3 + lexical, (await Scrape(replica))[metric]);
+        await database.ScalarAsync("ALTER TABLE vector_checkpoints DROP CONSTRAINT reject_dense");
+        await index.ForceAsync(Fixture.SessionId, 4, 0);
+        Assert.True(Documents() > lexical);
+        Assert.Equal(before + 3 + Documents(), (await Scrape(replica))[metric]);
     }
 
     [Fact]

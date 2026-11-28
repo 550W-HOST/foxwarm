@@ -10,12 +10,13 @@ internal static class PgActivityIndex
             (SELECT 1 FROM archive_effects_metadata c WHERE c.session_id=m.session_id AND c.seq=m.seq)
         """;
 
-    internal static bool RecordLive(PgTx tx, IReadOnlyList<ArchiveMessageRecord> messages)
+    internal static (bool NeedsRepair, int Indexed) RecordLive(PgTx tx, IReadOnlyList<ArchiveMessageRecord> messages)
     {
         if (!messages.Any(m => m.Role == "tool"))
-            return true;
+            return (false, 0);
         tx.Execute("SAVEPOINT activity_live");
-        var complete = true;
+        var repair = false;
+        var indexed = 0;
         try
         {
             foreach (var message in messages.Where(m => m.Role == "tool"))
@@ -23,27 +24,28 @@ internal static class PgActivityIndex
                 // Historical-format calls need their issuing model and initiating input. Let
                 // backfill do those reads after commit; never scan history on the save lane.
                 if (ArchiveToolEffects.SelfContained(message.Message) != (true, true))
-                    complete = false;
-                else
-                    Project(tx, message, infer: false);
+                    repair = true;
+                else if (Project(tx, message, infer: false))
+                    indexed++;
             }
         }
         catch (Exception error)
         {
             tx.Execute("ROLLBACK TO SAVEPOINT activity_live");
-            complete = false;
+            repair = true;
+            indexed = 0;
             Console.Error.WriteLine("Activity live indexing deferred: " + MainLog.SafeFailure(error));
         }
         tx.Execute("RELEASE SAVEPOINT activity_live");
-        return complete;
+        return (repair, indexed);
     }
 
-    internal static void Project(PgTx tx, ArchiveMessageRecord message, bool infer)
+    internal static bool Project(PgTx tx, ArchiveMessageRecord message, bool infer)
     {
         var id = message.SessionId;
         var seq = message.Seq;
         if (tx.Execute("INSERT INTO archive_effects_metadata (session_id,seq) VALUES ($1,$2) ON CONFLICT DO NOTHING", id, seq) == 0)
-            return;
+            return false;
         JsonObject? anchor = null;
         ToolEffectInitiator? initiator = null;
         var contained = ArchiveToolEffects.SelfContained(message.Message);
@@ -66,6 +68,7 @@ internal static class PgActivityIndex
                 Preview(row.Origin), Preview(row.Tool), Preview(row.Source), Preview(row.Server), Preview(row.Node), Preview(row.Action), Preview(row.Outcome), Preview(row.ErrorType),
                 Preview(row.Approval), Preview(row.Approver), Preview(row.Rules), Preview(row.Summary), row.InputSeq, Preview(row.InitiatorKind),
                 Preview(row.InitiatorId), Preview(row.InitiatorFrom), Preview(row.RunId), Preview(row.Refs));
+        return true;
     }
 
     private static readonly string Insert = $"INSERT INTO archive_tool_effects (session_id,seq,part,sub,{ArchiveToolEffects.Columns}) VALUES ({string.Join(',', Enumerable.Range(1, 25).Select(i => "$" + i))})";

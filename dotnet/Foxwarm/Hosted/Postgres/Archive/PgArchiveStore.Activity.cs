@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Hosted.Metrics;
 using Foxwarm.Sessions;
 using Npgsql;
 
@@ -11,7 +12,10 @@ internal sealed partial class PgArchiveStore : IActivityStore
     internal void PublishActivity(PgArchiveInserted inserted)
     {
         if (inserted.Messages.Any(m => m.Role == "tool"))
-            PublishActivity(inserted.ActivityNeedsRepair);
+        {
+            HostedMetrics.IndexedRecords(inserted.Activity.Indexed);
+            PublishActivity(inserted.Activity.NeedsRepair);
+        }
     }
 
     private void PublishActivity(bool repair)
@@ -53,8 +57,8 @@ internal sealed partial class PgArchiveStore : IActivityStore
                     try
                     {
                         var message = ArchiveMessageRecord.FromStored(row.Id, row.Agent, row.Seq, row.Time, row.Role, row.Json);
-                        PgActivityIndex.Project(tx, message, infer: true);
-                        completed++;
+                        if (PgActivityIndex.Project(tx, message, infer: true))
+                            completed++;
                     }
                     catch (Exception error) when (IsProjectionError(error))
                     {
@@ -81,6 +85,7 @@ internal sealed partial class PgArchiveStore : IActivityStore
             afterSeq = last.Seq;
             if (projected > 0)
             {
+                HostedMetrics.IndexedRecords(projected);
                 passMadeProgress = true;
                 changed();
             }
