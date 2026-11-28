@@ -12,7 +12,7 @@ internal sealed class OperatorProblem(int status, string message) : Exception(me
 }
 
 internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKey kek, Blobs.S3BlobSettings? deletionS3 = null,
-    DeploymentConfiguration? deployment = null)
+    DeploymentConfiguration? deployment = null, Forwarding.IDnsTxtResolver? dnsResolver = null)
 {
     internal static readonly TimeSpan SetupLifetime = TimeSpan.FromHours(24);
     internal const string Applied = "Applies within one lease renewal, usually at once. New requests use the new settings, and running work is allowed to finish.";
@@ -69,9 +69,10 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
             return new JsonObject { ["slug"] = slug, ["setupToken"] = setup };
         }, token);
 
-    private const string TenantJson = """
+    private const string TenantJson = $$"""
         SELECT jsonb_build_object('slug',name,'profile',profile,'state',state,'limits',limits,'journal',settings->'journal',
             'primaryHostname',(SELECT hostname FROM tenant_hostnames h WHERE h.tenant_id=t.tenant_id AND kind='primary'),
+            'customDomains',{{DomainsSummary}},
             'ceiling',(SELECT text FROM operator_documents d WHERE d.tenant_id=t.tenant_id AND d.name='ceiling')) || CASE WHEN t.state='deleting' AND coalesce((SELECT d.objects_pending FROM operator_deletions d WHERE d.tenant_id=t.tenant_id), $1) THEN '{"objectsPending":true}'::jsonb ELSE '{}'::jsonb END AS item FROM tenants t
         """;
 

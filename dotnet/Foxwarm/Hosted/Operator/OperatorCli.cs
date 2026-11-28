@@ -19,6 +19,7 @@ internal static class OperatorCli
           tenant create SLUG PROFILE HOSTNAME | tenant get SLUG | tenant rotate SLUG | tenant set SLUG JSON-FILE
           tenant suspend SLUG | tenant resume SLUG | tenant delete SLUG
           replica drain BOOT | tenant move SLUG TENANT-ID BOOT EPOCH | tenant release SLUG TENANT-ID BOOT EPOCH
+          domains list SLUG | domains add SLUG HOSTNAME | domains verify SLUG HOSTNAME | domains remove SLUG HOSTNAME
           grants list SLUG | grants set SLUG PROVIDER QUOTAS-FILE | grants remove SLUG PROVIDER
           ceiling get PROFILE | ceiling set PROFILE JSON-FILE
         """;
@@ -66,6 +67,11 @@ internal static class OperatorCli
     {
         static string Tenant(string slug) => TenantSlugs.IsValid(slug) ? "/tenants/" + slug : throw new ArgumentException("Tenant slug must be " + TenantSlugs.Rule + ".");
         static string Ceiling(string profile) => profile is "hosted" or "operator" ? "/profiles/" + profile + "/ceiling" : throw new ArgumentException("The profile must be hosted or operator.");
+        static string Domain(string name)
+        {
+            try { return OperatorStore.DomainName(name); }
+            catch (OperatorProblem problem) { throw new ArgumentException(problem.Message); }
+        }
         return args switch
         {
             ["tenants"] => (HttpMethod.Get, "/tenants", null),
@@ -83,6 +89,10 @@ internal static class OperatorCli
                     ? (HttpMethod.Post, Tenant(slug) + "/" + args[1], new JsonObject { ["tenantId"] = id, ["owner"] = boot, ["epoch"] = epoch }.ToJsonString())
                     : throw new ArgumentException("The tenant ID and epoch must be positive whole numbers."),
             ["deletions"] => (HttpMethod.Get, "/deletions", null),
+            ["domains", "list", var slug] => (HttpMethod.Get, Tenant(slug) + "/domains", null),
+            ["domains", "add", var slug, var host] => (HttpMethod.Post, Tenant(slug) + "/domains", new JsonObject { ["hostname"] = Domain(host) }.ToJsonString()),
+            ["domains", "verify", var slug, var host] => (HttpMethod.Post, Tenant(slug) + "/domains/" + Domain(host) + "/verify", null),
+            ["domains", "remove", var slug, var host] => (HttpMethod.Delete, Tenant(slug) + "/domains/" + Domain(host), null),
             ["grants", "list", var slug] => (HttpMethod.Get, Tenant(slug) + "/provider-grants", null),
             ["grants", "set", var slug, var id, var file] => (HttpMethod.Put, Tenant(slug) + "/provider-grants?providerId=" + Uri.EscapeDataString(id), await File.ReadAllTextAsync(file, token)),
             ["grants", "remove", var slug, var id] => (HttpMethod.Delete, Tenant(slug) + "/provider-grants?providerId=" + Uri.EscapeDataString(id), null),

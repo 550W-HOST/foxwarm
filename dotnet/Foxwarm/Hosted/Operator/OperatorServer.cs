@@ -120,7 +120,9 @@ internal static class OperatorServer
         }
         var segments = (remaining.Value ?? "").Trim('/').Split('/');
         var grantRoute = segments is ["tenants", _, "provider-grants"] && request.Method is "GET" or "PUT" or "DELETE";
-        if (!grantRoute && (request.Method, segments) is not ("GET", ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
+        var domainRoute = (request.Method, segments) is ("GET" or "POST", ["tenants", _, "domains"])
+            or ("POST", ["tenants", _, "domains", _, "verify"]) or ("DELETE", ["tenants", _, "domains", _]);
+        if (!domainRoute && !grantRoute && (request.Method, segments) is not ("GET", ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
             and not ("POST", ["replicas", "drain"] or ["tenants"] or ["tenants", _, "rotate" or "suspend" or "resume" or "move" or "release"]) and not ("DELETE", ["tenants", _]) and not ("PATCH", ["tenants", _]) and not ("PUT", ["profiles", _, "ceiling"]))
         {
             response.StatusCode = 404;
@@ -140,6 +142,18 @@ internal static class OperatorServer
             JsonNode result;
             switch (request.Method, segments)
             {
+                case ("GET", ["tenants", var slug, "domains"]): result = await store.ReadDomainsAsync(slug, ct); break;
+                case ("POST", ["tenants", var slug, "domains"]):
+                    var domain = await Body(request, ct);
+                    if (domain.Count != 1 || domain["hostname"] is not JsonValue hostValue || !hostValue.TryGetValue<string>(out var host))
+                        throw new OperatorProblem(400, "Enter a DNS hostname without a port, wildcard or path.");
+                    result = await store.AddDomainAsync(listener, slug, host, ct);
+                    response.StatusCode = StatusCodes.Status201Created;
+                    break;
+                case ("POST", ["tenants", var slug, "domains", var hostnameToVerify, "verify"]):
+                    result = await store.VerifyDomainAsync(listener, slug, hostnameToVerify, ct); break;
+                case ("DELETE", ["tenants", var slug, "domains", var hostnameToRemove]):
+                    result = await store.RemoveDomainAsync(slug, hostnameToRemove, ct); break;
                 case ("GET", ["deletions"]): result = await store.ReadDeletionsAsync(ct); break;
                 case ("GET", ["tenants", var slug, "provider-grants"]): result = await store.ReadGrantsAsync(slug, ct); break;
                 case ("PUT" or "DELETE", ["tenants", var slug, "provider-grants"]):
