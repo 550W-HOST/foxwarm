@@ -114,6 +114,21 @@ export async function mixed(env) {
   const before = await checkpoint(env, tenants, ['r1', 'r2'])
   assert(before.fronts.every(f => f.image === images.old.id) && new Set(before.paths.map(p => p.owner)).size === 2, 'two baseline owners')
   await env.upgradeControlPlane()
+  // A rolling-compatible reader must also boot afresh after the candidate migration.
+  await env.start('r3', { version: 'N' })
+  const cold = await until(async () => {
+    const status = await env.status('r3')
+    return status?.ready && status
+  }, 'baseline cold-starts against candidate schema')
+  const coldStart = { boot: cold.replica, image: await env.imageId('r3'),
+    schema: Number((await env.sql('SELECT max(version) FROM schema_migrations'))[0][0]), tenants: [] }
+  assert(coldStart.image === images.old.id, 'fresh baseline binary after migration')
+  for (const tenant of tenants) {
+    await read(await env.frontUrl('r3'), tenant)
+    coldStart.tenants.push(tenant.slug)
+  }
+  await env.terminate('r3')
+  assert((await env.waitExit('r3', 60000)).code === 0, 'fresh baseline stopped cleanly')
   const first = await replace(env, tenants, 'r1', 'r3')
   const overlap = await checkpoint(env, tenants, ['r2', 'r3'])
   for (const [from, to] of [[images.old, images.next], [images.next, images.old]])
@@ -138,5 +153,5 @@ export async function mixed(env) {
     const path = stage => stage.paths.find(p => p.slug === slug)
     assert(path(after).epoch > path(before).epoch, `${slug}: candidate acquired a newer generation`)
   }
-  return { images, before, first, overlap, second, after }
+  return { images, before, coldStart, first, overlap, second, after }
 }
