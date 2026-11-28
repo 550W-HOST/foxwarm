@@ -44,6 +44,10 @@ internal sealed class InstanceKeys
     internal const string TextRedactionStorePurpose = "text-redaction-store";
 
     private readonly byte[] master;
+    private byte[]? redactionIdentity;
+
+    internal InstanceKeys WithRedactionIdentity(byte[] identity) =>
+        new(FilePath, KeyId, master) { redactionIdentity = identity };
 
     internal string KeyId { get; }
     internal string FilePath { get; }
@@ -94,13 +98,18 @@ internal sealed class InstanceKeys
     internal byte[] Derive(string purpose, int length = 32)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
-        return HKDF.DeriveKey(
+        if (purpose == TextRedactionPlaceholderPurpose && length == 32 && redactionIdentity is not null)
+            return redactionIdentity[..32];
+        var derived = HKDF.DeriveKey(
             HashAlgorithmName.SHA256,
             master,
             length,
             salt: null,
             info: Encoding.UTF8.GetBytes("foxwarm/" + purpose + "/v1")
         );
+        if (purpose == TextRedactionStorePurpose && length == 64 && redactionIdentity is not null)
+            redactionIdentity.AsSpan(32).CopyTo(derived.AsSpan(32));
+        return derived;
     }
 
     internal static InstanceKeys Read(string path)

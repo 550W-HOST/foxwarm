@@ -281,6 +281,18 @@ internal abstract class TextRedactionRecordStore : ITextRedactionStore
 
     // Pending payloads are sealed by the backend at write time.
     private protected byte[] Seal(bool known, byte[] identity, byte[] id, byte[] payload)
+        => Seal(encryptionKey, known, identity, id, payload);
+
+    internal static byte[] Reseal(byte[] oldEncryptionKey, byte[] newEncryptionKey, bool known,
+        byte[] identity, byte[] id, byte[] data)
+    {
+        var plain = Unseal(oldEncryptionKey, known, identity, id, data)
+            ?? throw new InvalidDataException("The redaction record did not authenticate.");
+        try { return Seal(newEncryptionKey, known, identity, id, plain); }
+        finally { CryptographicOperations.ZeroMemory(plain); }
+    }
+
+    private static byte[] Seal(byte[] encryptionKey, bool known, byte[] identity, byte[] id, byte[] payload)
     {
         var data = new byte[NonceBytes + payload.Length + TagBytes];
         var nonce = data.AsSpan(0, NonceBytes);

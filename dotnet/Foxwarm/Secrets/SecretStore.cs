@@ -532,7 +532,7 @@ internal sealed partial class SecretStore
         return (encryptionKey, keyId);
     }
 
-    private static byte[] AssociatedData(string name, int version, string keyId) =>
+    internal static byte[] AssociatedData(string name, int version, string keyId) =>
         Encoding.UTF8.GetBytes(name + "\0" + version + "\0" + keyId);
 
     private (string Nonce, string Ciphertext) Encrypt(string name, int version, string value)
