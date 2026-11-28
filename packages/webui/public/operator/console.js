@@ -65,9 +65,11 @@ function signOut() {
   notice('')
 }
 async function api(path, method = 'GET', body) {
+  // Same-origin credentials let an SSO gateway in front of the operator see its own
+  // session cookie. The operator authenticates only the bearer and sets no cookies.
   const response = await fetch(`./operator/v1/${path}`, {
     method,
-    credentials: 'omit',
+    credentials: 'same-origin',
     redirect: 'error',
     cache: 'no-store',
     signal: session.signal,
