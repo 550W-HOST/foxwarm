@@ -14,7 +14,7 @@ using Xunit;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
-public sealed class HostedExportTests
+public sealed partial class HostedExportTests
 {
     [Fact]
     public async Task Exported_root_boots_file_Main_and_completes_a_turn_using_its_new_key()
@@ -78,8 +78,11 @@ public sealed class HostedExportTests
         Assert.Contains("Imported reply.", history!.ToJsonString());
         var owner = await main.Sessions.RequiredAsync(fixture.SessionId);
         await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Continue on the standalone installation."));
-        await owner.StartProcessing().WaitAsync(TimeSpan.FromSeconds(30));
-        Assert.Contains(owner.Entry.Snapshot().History.Materialize(), m => m.ToJsonString().Contains("Reply after export.", StringComparison.Ordinal));
+        _ = owner.StartProcessing(); // Ingress can already have scheduled the same owner.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        await peer.RequestAt(0).WaitAsync(timeout.Token);
+        while (!owner.Entry.Snapshot().History.Materialize().Any(m => m.ToJsonString().Contains("Reply after export.", StringComparison.Ordinal)))
+            await Task.Delay(25, timeout.Token);
     }
 
     private static long Rows(string root, string file, string table)

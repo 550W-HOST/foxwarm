@@ -218,6 +218,8 @@ internal sealed partial class ImportRun
     {
         await StepAsync("keys", () =>
         {
+            if (sourceKeys!.WrappedRedactionIdentity != null)
+                Db.Write(tx => tx.Scalar("SELECT foxwarm_require_crypto_reader()"));
             HostedKeyRing.Adopt(Db, sourceKeys!, databases.Kek);
             Hosted.KeyRing = new HostedKeyRing(Db, databases.Kek);
             return 1;

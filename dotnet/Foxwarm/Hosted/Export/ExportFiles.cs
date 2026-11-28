@@ -1,4 +1,6 @@
+using System.ComponentModel;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Foxwarm.Hosted.Blobs;
@@ -11,6 +13,23 @@ namespace Foxwarm.Hosted.Export;
 
 internal static class ExportFiles
 {
+    // POSIX rename may replace an existing *empty* directory. Give the final publication
+    // the same no-overwrite semantics as Windows Directory.Move, including a racing mkdir.
+    internal static void Publish(string staging, string destination)
+    {
+        if (OperatingSystem.IsWindows()) { Directory.Move(staging, destination); return; }
+        int result;
+        if (OperatingSystem.IsLinux()) result = RenameNoReplace(-100, staging, -100, destination, 1);
+        else if (OperatingSystem.IsMacOS()) result = RenameExclusive(staging, destination, 4);
+        else throw new PlatformNotSupportedException("Exclusive directory publication is unavailable on this platform.");
+        if (result != 0) throw new IOException("Cannot publish the exported directory.", new Win32Exception(Marshal.GetLastPInvokeError()));
+    }
+
+    [DllImport("libc", EntryPoint = "renameat2", SetLastError = true)]
+    private static extern int RenameNoReplace(int fromDirectory, string from, int toDirectory, string to, uint flags);
+    [DllImport("libc", EntryPoint = "renamex_np", SetLastError = true)]
+    private static extern int RenameExclusive(string from, string to, uint flags);
+
     // Never let a stored object key select a location outside its store on disk.
     internal static string PathBelow(string directory, string key)
     {
@@ -130,7 +149,7 @@ internal sealed partial class ExportRun
             }
             var prefix = S3Blobs.TenantRoot(identity) + name + "/";
             var request = new ListObjectsV2Request { BucketName = s3!.Bucket, Prefix = prefix };
-            do
+            while (true)
             {
                 var page = await client.ListObjectsV2Async(request, token);
                 foreach (var item in page.S3Objects ?? [])
@@ -138,8 +157,9 @@ internal sealed partial class ExportRun
                     if (!item.Key.StartsWith(prefix, StringComparison.Ordinal)) throw new IOException("Object list escaped the tenant prefix.");
                     yield return item.Key[prefix.Length..];
                 }
-                request.ContinuationToken = page.NextContinuationToken;
-            } while (request.ContinuationToken != null);
+                if (page.IsTruncated != true) yield break;
+                request.ContinuationToken = page.NextContinuationToken ?? throw new IOException("Incomplete object listing without a continuation token.");
+            }
         }
     }
 

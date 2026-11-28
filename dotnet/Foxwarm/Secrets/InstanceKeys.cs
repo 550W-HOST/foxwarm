@@ -49,6 +49,9 @@ internal sealed class InstanceKeys
     internal InstanceKeys WithRedactionIdentity(byte[] identity) =>
         new(FilePath, KeyId, master) { redactionIdentity = identity };
 
+    internal byte[] ImportFingerprint => importFingerprint ?? Derive("hosted-import-identity");
+    private byte[]? importFingerprint;
+
     internal byte[]? WrappedRedactionIdentity { get; private set; }
 
     internal string KeyId { get; }
@@ -151,6 +154,12 @@ internal sealed class InstanceKeys
                 var wrapped = Convert.FromBase64String(SessionWait.Text(document[RedactionContinuity.MetaKey]) ?? throw new InvalidDataException("The key file is missing its redaction continuity record."));
                 keys = RedactionContinuity.Apply(keys, wrapped);
                 keys.WrappedRedactionIdentity = wrapped;
+                if (document["importFingerprint"] is JsonNode field)
+                {
+                    var fingerprint = Convert.FromBase64String(field.GetValue<string>());
+                    if (fingerprint.Length != 32) throw new InvalidDataException("Invalid installation import fingerprint.");
+                    keys.importFingerprint = fingerprint;
+                }
             }
             catch (Exception error) when (error is FormatException or CryptographicException or InvalidOperationException)
             {
@@ -160,13 +169,13 @@ internal sealed class InstanceKeys
         return keys;
     }
 
-    internal static InstanceKeys CreateStandalone(string path, InstanceKeys? redactionSource)
+    internal static InstanceKeys CreateStandalone(string path, InstanceKeys? redactionSource, byte[]? importFingerprint)
     {
-        Create(path, redactionSource, allowExisting: false);
+        Create(path, redactionSource, importFingerprint, allowExisting: false);
         return Read(path);
     }
 
-    private static void Create(string path, InstanceKeys? redactionSource = null, bool allowExisting = true)
+    private static void Create(string path, InstanceKeys? redactionSource = null, byte[]? importFingerprint = null, bool allowExisting = true)
     {
         var directory = Path.GetDirectoryName(path)!;
         if (OperatingSystem.IsWindows())
@@ -186,6 +195,7 @@ internal sealed class InstanceKeys
         };
         if (redactionSource != null)
             document[RedactionContinuity.MetaKey] = Convert.ToBase64String(RedactionContinuity.Wrap(redactionSource, new InstanceKeys(path, keyId, master)));
+        if (redactionSource != null) document["importFingerprint"] = Convert.ToBase64String(importFingerprint ?? redactionSource.ImportFingerprint);
         var temporary = Path.Combine(
             directory,
             "." + Path.GetFileName(path) + "." + Guid.NewGuid().ToString("N") + ".tmp"

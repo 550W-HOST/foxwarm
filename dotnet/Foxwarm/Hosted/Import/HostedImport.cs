@@ -210,8 +210,17 @@ internal sealed partial class ImportRun : IAsyncDisposable
         report.Phase("snapshot", () =>
         {
             foreach (var file in ImportSource.SqliteFiles)
-                if (source.Snapshot(file, work) is { } copy)
-                    copies[file] = ImportSource.OpenCopy(copy);
+            {
+                var copy = source.Snapshot(file, work);
+                if (file == Models.TextRedactionStore.FileName && sourceKeys?.WrappedRedactionIdentity is { } wrapped)
+                {
+                    // The key file owns continuity even if the optional cache was removed or
+                    // recreated. Only the private snapshot used by copy and verification changes.
+                    copy ??= Path.Combine(work, "state", file);
+                    PrepareRedactionImport(copy, sourceKeys, wrapped);
+                }
+                if (copy != null) copies[file] = ImportSource.OpenCopy(copy);
+            }
             return copies.Count;
         }, count => count);
         CheckSourceIdentityRanges();
@@ -240,6 +249,22 @@ internal sealed partial class ImportRun : IAsyncDisposable
         if (exit == HostedImport.Imported)
             physicalFolders?.ReportPublishedLinks();
         return exit;
+    }
+
+    private static void PrepareRedactionImport(string path, InstanceKeys sourceKey, byte[] wrapped)
+    {
+        if (!File.Exists(path))
+        {
+            using var cache = Models.TextRedactionStore.Open(path, sourceKey.Derive(InstanceKeys.TextRedactionStorePurpose, 64), Models.TextRedactor.DefaultKnownBytes)
+                ?? throw new IOException("Cannot create the redaction cache snapshot.");
+        }
+        using var file = new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString());
+        file.Open();
+        using var meta = file.CreateCommand();
+        meta.CommandText = "INSERT OR REPLACE INTO meta(key,value) VALUES($name,$value)";
+        meta.Parameters.AddWithValue("$name", RedactionContinuity.MetaKey);
+        meta.Parameters.AddWithValue("$value", wrapped);
+        meta.ExecuteNonQuery();
     }
 
     private Task<int> ImportAsync(long? expectedEpoch) => LeasedImport.RunAsync(
@@ -309,7 +334,7 @@ internal sealed partial class ImportRun : IAsyncDisposable
             report.Refuse(
                 "keys/secrets.key is missing. The installation's key becomes the tenant data key (it decrypts the secrets, OAuth grants and the text-redaction cache), so the import needs it; restore it from the backup."
             );
-        sourceFingerprint = sourceKeys?.Derive("hosted-import-identity");
+        sourceFingerprint = sourceKeys?.ImportFingerprint;
     }
 
     // Checks that need the SQLite copies: the catalog schema, the documents of its members,

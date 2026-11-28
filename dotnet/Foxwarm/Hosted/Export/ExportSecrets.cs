@@ -9,21 +9,17 @@ namespace Foxwarm.Hosted.Export;
 
 internal sealed partial class ExportRun
 {
-    internal void WriteSecrets(InstanceKeys? current, bool versioned, byte[]? previousRedactionAes = null)
+    internal void WriteSecrets(InstanceKeys? current, byte[]? fingerprint, bool versioned, byte[]? previousRedactionAes = null)
     {
-        if (current == null && Database.Read(tx => tx.Scalar("SELECT foxwarm_tenant_has_encrypted_data()")) is true)
+        if (current == null && Database.Read(tx => tx.Scalar("SELECT foxwarm_tenant_has_encrypted_data() OR EXISTS (SELECT 1 FROM text_redaction_meta WHERE key=$1)", RedactionContinuity.MetaKey)) is true)
             throw new TenantKeysLockedException("The tenant has encrypted data but no data key.");
-        var dest = InstanceKeys.CreateStandalone(InstanceKeys.DefaultPath(root), current);
+        var dest = InstanceKeys.CreateStandalone(InstanceKeys.DefaultPath(root), current, fingerprint);
         var docs = new FileStateDocuments(root);
         if (source.Documents.Open(StateDocumentName.Secrets).ReadText() is { } secrets)
             docs.Open(StateDocumentName.Secrets).ReplaceText(DekRotationCipher.Secrets(secrets, current!, dest));
         // Hosted OAuth may be encrypted after DEK rotation. The native file reader uses private JSON.
-        if (Database.Read(tx => tx.Scalar("SELECT text FROM state_documents WHERE name='mcp-oauth'") as string) is { } oauth)
-        {
-            if (DekRotationCipher.IsSealedOAuth(oauth))
-                oauth = DekRotationCipher.OpenOAuth(current ?? throw new TenantKeysLockedException("Missing tenant key for the OAuth grants."), oauth);
-            docs.Open(StateDocumentName.McpOAuth).ReplaceText(oauth);
-        }
+        var oauthDocs = new PgStateDocuments(Database, () => current ?? throw new TenantKeysLockedException("Missing tenant key for the OAuth grants."));
+        if (oauthDocs.Open(StateDocumentName.McpOAuth).ReadText() is { } oauth) docs.Open(StateDocumentName.McpOAuth).ReplaceText(oauth);
         var sourceCredentials = new PgInstanceCredentials(Database, () => current!);
         var files = new FileInstanceCredentials(root);
         foreach (var name in Enum.GetValues<InstanceCredentialName>())

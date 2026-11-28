@@ -30,6 +30,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Hosted Agent store](../units/hosted-agent-store.md): Agent files in PostgreSQL rows and blobs, the store's write half, path rules and limits.
 - [Hosted Session authority](../units/hosted-session-authority.md): heads, immutable segments and envelope parts, the one-transaction commit with its Archive rows, and the segment policy.
 - [Hosted import](../units/hosted-import.md): `foxwarm hosted import`, copying a stopped file installation into an `importing` tenant, verifying it and activating it.
+- [Offline hosted export](../units/hosted-export.md): suspend and copy one tenant into a standalone file-mode installation.
 - [Hosted packaging and failover drills](../units/hosted-packaging.md): the `hosted` image target, the Compose stack, the Helm chart, `hosted token` and `hosted health`, and the drills and measurements.
 - [Skill resolution and runnable skills](../units/skills.md)
 - [Packed and loose HTTP resources](../units/http-assets.md)

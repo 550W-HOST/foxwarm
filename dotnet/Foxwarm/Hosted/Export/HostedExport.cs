@@ -55,20 +55,38 @@ internal static class HostedExport
         {
             var freshToken = await control.ClusterAsync(async (tx, ct) =>
             {
-                using var command = tx.Command("SELECT tenant_id, state, profile, min_reader_version, credential_version, object_identity FROM tenants WHERE name=$1 FOR UPDATE", tenant);
-                int id, floor; string profile, identity; bool versioned;
+                using var command = tx.Command("SELECT tenant_id, state, profile, min_reader_version, credential_version, object_identity, import_fingerprint FROM tenants WHERE name=$1 FOR UPDATE", tenant);
+                int id, floor;
+                string profile, identity;
+                bool versioned;
+                byte[]? fingerprint;
                 using (var row = await command.ExecuteReaderAsync(ct))
                 {
                     if (!await row.ReadAsync(ct)) throw new HostedBootstrapException($"Tenant {tenant} doesn't exist.");
                     id = row.GetInt32(0);
                     if (row.GetString(1) != "suspended") throw new HostedBootstrapException(Offline);
-                    profile = row.GetString(2); floor = row.GetInt32(3); versioned = row.GetInt64(4) != 0;
+                    profile = row.GetString(2);
+                    floor = row.GetInt32(3);
+                    versioned = row.GetInt64(4) != 0;
                     identity = row.IsDBNull(5) ? tenant : row.GetString(5);
+                    fingerprint = row.IsDBNull(6) ? null : (byte[])row[6];
                 }
                 if (floor > AgentCatalog.ReaderVersion) throw new HostedBootstrapException($"Tenant {tenant} requires installation reader level {floor}.");
                 using var lease = tx.Command("SELECT state='released' OR expires_at<=clock_timestamp() FROM tenant_leases WHERE tenant_id=$1 FOR UPDATE", id);
                 if (await lease.ExecuteScalarAsync(ct) is not true) throw new HostedBootstrapException(Offline);
-                var db = new TenantDb(app, id, 0);
+                // Offline scans stream whole tables into SQLite. The online per-statement
+                // budget would truncate large exports; no serving lease depends on these reads.
+                var db = new TenantDb(app, id, 0, statementTimeout: TimeSpan.Zero, idleTimeout: TimeSpan.Zero);
+                // Both URLs are independently configurable. An equal numeric tenant ID in a
+                // different installation would otherwise read a tenant whose writers never stopped.
+                var witness = "foxwarm-export-" + Guid.NewGuid().ToString("N");
+                tx.Scalar("SELECT set_config('application_name',$1,true)", witness);
+                var relation = tx.Scalar("SELECT 'tenant_leases'::regclass::oid::bigint");
+                if (db.Read(t => t.Scalar("""
+                    SELECT row_security_active('session_heads') AND 'tenant_leases'::regclass::oid::bigint=$2
+                        AND EXISTS(SELECT FROM pg_stat_activity WHERE datname=current_database() AND application_name=$1)
+                    """, witness, relation)) is not true)
+                    throw new HostedBootstrapException("The application and migration connections must use the same hosted database and schema, with tenant row security active.");
                 if (db.Read(t => t.Scalar("SELECT 1 FROM session_identity_pending_move")) != null)
                     throw new HostedBootstrapException("Complete the pending Session identity move before exporting.");
                 string? physical = null;
@@ -76,16 +94,18 @@ internal static class HostedExport
                 Import.HostedImport.CreatePrivateDirectory(staging);
                 created = true;
                 await using var source = new PostgresStorageContext(db, staging);
+                using var installation = InstallationLock.Acquire(staging);
                 var run = new ExportRun(source, staging, summary);
                 await run.WriteStoresAsync(journal, ct);
                 await run.WriteDocumentsAsync(floor, ct);
                 await run.WriteFilesAsync(blobs, identity, physical, ct);
-                var keys = new HostedKeyRing(db, current, previous).OpenExisting();
-                run.WriteSecrets(keys, versioned);
+                var ring = new HostedKeyRing(db, current, previous);
+                var keys = ring.Exists ? ring.OpenRotationReadKeys() : default;
+                run.WriteSecrets(keys.Current, fingerprint, versioned, keys.PreviousRedactionAes);
                 // A dropped lock connection must fail this transaction, before the tree is published.
                 return versioned;
             }, token);
-            try { Directory.Move(staging, destination); }
+            try { ExportFiles.Publish(staging, destination); }
             catch (IOException) when (Path.Exists(destination) || new DirectoryInfo(destination).LinkTarget != null) { throw new HostedBootstrapException(Existing); }
             created = false;
             foreach (var (name, count) in summary) await output.WriteLineAsync($"{name}: {count}");
