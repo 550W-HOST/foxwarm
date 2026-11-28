@@ -15,7 +15,7 @@ internal sealed class RouteDirectory(PgDatabase database)
         await using var connection = await database.OpenAsync(token).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
             "SELECT t.profile,t.pinned_role,t.state = 'active',l.draining_since IS NOT NULL,"
-            + "CASE WHEN l.state = 'active' AND l.expires_at > now() THEN l.owner_replica END,l.epoch,r.mesh_address,t.tenant_id,t.min_reader_version,CASE WHEN l.requested_action='move' THEN l.owner_replica END "
+            + "CASE WHEN l.state = 'active' AND l.expires_at > now() THEN l.owner_replica END,l.epoch,r.mesh_address,t.tenant_id,greatest(t.min_reader_version,l.min_reader_version),CASE WHEN l.requested_action='move' THEN l.owner_replica END "
             + "FROM tenants t JOIN tenant_leases l USING (tenant_id) LEFT JOIN replicas r ON r.replica_id=l.owner_replica "
             + "WHERE t.name=$1", connection);
         command.Parameters.Add(new NpgsqlParameter<string> { TypedValue = slug });

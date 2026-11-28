@@ -33,11 +33,10 @@ internal sealed class ReplicaPlacementRequests(PgDatabase database, LeaseTimings
             floor = reader.GetInt32(2);
         }
         var value = action == PlacementAction.Move ? "move" : "release";
-        // An Installation-document writer holds KEY SHARE on this lease while raising
-        // the tenant's reader floor. NO KEY UPDATE serializes placement operations without
-        // blocking that writer after we've already locked the tenant.
-        await using var lease = tx.Command("SELECT 1 FROM tenant_leases WHERE tenant_id=$1 FOR NO KEY UPDATE", expectedTenantId);
-        if (await lease.ExecuteScalarAsync(ct) is null) return PlacementRequestResult.Stale;
+        // Read the runtime floor under the lease lock that serializes it with placement.
+        await using var lease = tx.Command("SELECT min_reader_version FROM tenant_leases WHERE tenant_id=$1 FOR NO KEY UPDATE", expectedTenantId);
+        if (await lease.ExecuteScalarAsync(ct) is not int runtimeFloor) return PlacementRequestResult.Stale;
+        floor = Math.Max(floor, runtimeFloor);
         // Evaluate expiry *after* the row lock was granted, including for an idempotent retry.
         await using var current = tx.Command("SELECT requested_action FROM tenant_leases WHERE tenant_id=$1 AND owner_replica=$2 AND epoch=$3 AND state='active' AND expires_at>clock_timestamp()", expectedTenantId, expectedBoot, expectedEpoch);
         var pending = await current.ExecuteScalarAsync(ct);

@@ -25,7 +25,7 @@ Export writes to a private sibling directory and publishes it by exclusive renam
 | Images and artifacts | All keys in the tenant's PostgreSQL stores or S3 object-identity prefixes, copied to the native file layout. S3 export issues only LIST/GET; it does not probe writes. |
 | Config and state documents | Native file paths, including Agent metadata and isolation fields, installation reader floor, Node registry, channel bindings and cursors. Shared deployment endpoints, operator grants and ceiling policies are not tenant settings. |
 
-Hosted vectors and derived search checkpoints are omitted. File mode rebuilds its indexes from the exported Archive; there is no pgvector-to-LanceDB transfer. Cluster lease, operator, login, provider and log records have no file-mode authority in this copy.
+Hosted vectors and derived search checkpoints are omitted. When enabled, file mode rebuilds its indexes from the exported Archive; there is no pgvector-to-LanceDB transfer. If the hosted config has a legacy `llm.ollamaBaseUrl` but no `vector` setting, export writes `vector: false` so the standalone owner stays disabled. Cluster lease, operator, login, provider and log records have no file-mode authority in this copy.
 
 ### Keys and identity
 

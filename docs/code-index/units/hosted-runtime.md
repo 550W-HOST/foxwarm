@@ -13,7 +13,7 @@ Placement and the multi-tenant runtimes host are in [hosted runtimes host](./hos
 
 **User decision U17 (TTL 30 s, renew 5 s, self-fence at 20 s), with derived mechanics.**
 
-- **Acquire** (`TenantLease.TryAcquireAsync`). The lease can be taken when it's released, expired or already this replica's, the tenant is `active`, and the tenant's `min_reader_version` is at most this binary's installation reader level.
+- **Acquire** (`TenantLease.TryAcquireAsync`). The lease can be taken when it's released, expired or already this replica's, the tenant is `active`, and the greater of the tenant and lease `min_reader_version` values is at most this binary's installation reader level.
   - **Refusals.** A tenant marked for a newer reader throws `LeaseRefusedException`; that's a permanent refusal, not "held".
   - **Order of steps.** The replica checks first without a lock. That matters: a waiting `FOR UPDATE` would queue the owner's writers. Only then does it select the lease row `FOR UPDATE` under a `lock_timeout`, which waits for in-flight writers of the old epoch.
   - **Raising the epoch.** It rechecks, then raises `epoch`, sets the owner, `active` and `expires_at = now() + TTL`.
@@ -74,7 +74,7 @@ Both durations are histograms with fixed bounds. No sample carries a tenant, hos
   - **Storage.** One `state_documents` row per closed document name, with the text verbatim and a generation.
   - **Replacement.** A replacement is one fenced upsert. A lost `COMMIT` is resolved by checking for the written generation and text.
   - **What file mode's extras turn into.** Absence is "no row". `ReadFirstAvailable` reads the current version only: retained backups exist for torn files, and a transactional replace can't tear. `EnsureDurable` is a no-op.
-  - **Installation document.** Writing it raises `tenants.min_reader_version` in the same transaction through `foxwarm_raise_reader_version`, which checks the lease and never lowers the value.
+  - **Installation document.** Writing it raises `tenant_leases.min_reader_version` in the same transaction through `foxwarm_raise_reader_version`, which checks the lease and never lowers the value. This keeps runtime writes off the tenant row while the lease is locked. A runtime floor above 2 requires a serving binary at schema level 1205 or later; older binaries check only `tenants.min_reader_version`.
 - **Session catalog** (`PgSessionCatalog`, migration 0200): [hosted catalog](./hosted-session-catalog.md).
 
 ## D-hosted-runtime-ownership

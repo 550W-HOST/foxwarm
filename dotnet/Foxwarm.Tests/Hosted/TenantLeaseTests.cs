@@ -83,6 +83,25 @@ public sealed class TenantLeaseTests
     }
 
     [Fact]
+    public async Task RuntimeReaderFloorGatesAcquisitionIncludingOlderBinaries()
+    {
+        await using var database = await PrepareAsync();
+        var app = database.OpenApp();
+        var lease = Lease(app);
+        var first = (await TryAcquire(lease, "a", Slow))!;
+        var tenant = new TenantDb(app, first.TenantId, first.Epoch);
+        tenant.Write(tx => tx.Scalar("SELECT foxwarm_raise_reader_version(3)"));
+        await lease.ReleaseAsync(first, default);
+        var error = await Assert.ThrowsAsync<LeaseRefusedException>(() => TryAcquire(lease, "b", Slow));
+        Assert.Contains("installation level 3", error.Message);
+        // Even an acquisition that passes its client-side check must pass the database's binary gate.
+        await database.ExecuteOwnerAsync("UPDATE replicas SET binary_level=1202 WHERE replica_id='b'");
+        var newerReader = Lease(app, readerVersion: 3);
+        Assert.Null(await TryAcquire(newerReader, "b", Slow));
+        Assert.NotNull(await TryAcquire(newerReader, "c", Slow));
+    }
+
+    [Fact]
     public async Task TheMonitorKeepsTheLeaseAndFencesOnTakeover()
     {
         await using var database = await PrepareAsync();

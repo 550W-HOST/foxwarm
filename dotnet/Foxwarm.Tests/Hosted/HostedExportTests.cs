@@ -31,6 +31,10 @@ public sealed partial class HostedExportTests
         var models = JsonNode.Parse(await File.ReadAllTextAsync(modelsPath))!;
         models["providers"]!["synthetic"]!["baseUrl"] = peer.BaseUri.ToString();
         await File.WriteAllTextAsync(modelsPath, models.ToJsonString());
+        const string legacyUrl = "http://127.0.0.1:9";
+        // A legacy LLM endpoint without a Vector opt-in survives hosted import.
+        await File.WriteAllTextAsync(Path.Combine(fixture.DataRoot, "state/config.yaml"),
+            $"sessionAutoTitle: false\nllm: {{ollamaBaseUrl: '{legacyUrl}'}}\n");
         var sourceKey = InstanceKeys.Read(InstanceKeys.DefaultPath(fixture.DataRoot));
         var root = Path.Combine(temp.Path, "standalone");
         const string slug = "offboard";
@@ -40,6 +44,12 @@ public sealed partial class HostedExportTests
             var kek = InstanceKeys.OpenOrCreate(Path.Combine(temp.Path, "deployment-key"));
             var imported = await HostedImportTests.RunAsync(db, fixture.DataRoot, slug, temp.Path, kek: KeyEncryptionKey.From(kek));
             Assert.True(imported.Exit == 0, imported.Report.ToJsonString());
+            var tenantId = await db.TenantIdAsync(slug);
+            var hostedConfig = new PgConfigDocuments(new TenantDb(db.OpenApp(), tenantId, 0));
+            var bytes = await hostedConfig.ReadAsync(ConfigDocumentName.Config, default);
+            var app = ConfigurationYaml.Parse(ConfigDocumentText.Decode(bytes!), "hosted config");
+            Assert.Equal(legacyUrl, (string?)app["llm"]?["ollamaBaseUrl"]);
+            Assert.False(app.ContainsKey("vector"));
             await db.ExecuteOwnerAsync($"UPDATE tenants SET state='suspended' WHERE name='{slug}'");
             using var stdout = new StringWriter(); using var stderr = new StringWriter();
             var deployment = Path.Combine(temp.Path, "deployment.yaml");
@@ -74,6 +84,9 @@ public sealed partial class HostedExportTests
         await main.StartAsync();
         using var client = new HttpClient { BaseAddress = new Uri(main.App.Urls.Single()) };
         client.DefaultRequestHeaders.Authorization = new("Bearer", http.Token);
+        using var search = await client.GetAsync("api/history/search?query=imported&limit=1");
+        Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, search.StatusCode);
+        Assert.Equal("VECTOR_DISABLED", (string?)(await search.Content.ReadFromJsonAsync<JsonObject>())!["code"]);
         var history = await client.GetFromJsonAsync<JsonObject>($"api/sessions/{fixture.SessionId}/history");
         Assert.Contains("Imported reply.", history!.ToJsonString());
         var owner = await main.Sessions.RequiredAsync(fixture.SessionId);
@@ -83,6 +96,22 @@ public sealed partial class HostedExportTests
         await peer.RequestAt(0).WaitAsync(timeout.Token);
         while (!owner.Entry.Snapshot().History.Materialize().Any(m => m.ToJsonString().Contains("Reply after export.", StringComparison.Ordinal)))
             await Task.Delay(25, timeout.Token);
+    }
+
+    [Theory]
+    [InlineData("---\n  # retained 🦊\n  llm: &legacy {ollamaBaseUrl: 'http://example.test'}\n...\n")]
+    [InlineData("{\"llm\": {\"ollamaBaseUrl\": \"http://example.test\"}}")]
+    [InlineData("llm: {ollamaBaseUrl: 'http://example.test'}\nvector: {enabled: true}\n")]
+    public void StandaloneConfigPreservesTheLegacyEndpointAndExplicitVectorSettings(string text)
+    {
+        var bytes = Encoding.UTF8.GetBytes(text);
+        var expected = ConfigurationYaml.Parse(text, "config");
+        var exported = ExportRun.StandaloneAppConfig(bytes);
+        if (expected.ContainsKey("vector")) Assert.Equal(bytes, exported);
+        else expected["vector"] = false;
+        var actual = ConfigDocumentText.Decode(exported);
+        Assert.True(JsonNode.DeepEquals(expected, ConfigurationYaml.Parse(actual, "exported config")));
+        if (text.Contains("# retained")) Assert.Contains("# retained 🦊", actual);
     }
 
     private static long Rows(string root, string file, string table)

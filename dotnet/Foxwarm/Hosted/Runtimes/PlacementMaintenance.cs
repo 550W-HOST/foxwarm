@@ -61,7 +61,7 @@ internal sealed class PlacementMaintenance(PgDatabase database, string boot, Ten
         if (published.Count == 0) return work;
         List<Resident> residents = [];
         await using (var command = tx.Command("""
-            SELECT l.tenant_id,l.epoch,t.profile,t.pinned_role,t.min_reader_version,l.requested_action
+            SELECT l.tenant_id,l.epoch,t.profile,t.pinned_role,greatest(t.min_reader_version,l.min_reader_version),l.requested_action
             FROM tenant_leases l JOIN tenants t USING(tenant_id) WHERE t.state='active' AND l.owner_replica=$1
               AND l.state='active' AND l.expires_at>clock_timestamp() AND l.tenant_id=ANY($2) ORDER BY l.tenant_id
             """, boot, published.Keys.ToArray()))
@@ -115,7 +115,7 @@ internal sealed class PlacementMaintenance(PgDatabase database, string boot, Ten
             {
                 var live = await ReplicaRegistry.LiveAsync(tx, options.Timings.Ttl, ct);
                 await using (var command = tx.Command("""
-                    SELECT t.tenant_id,t.name,t.profile,t.pinned_role,t.min_reader_version,l.epoch FROM tenants t JOIN tenant_leases l USING(tenant_id)
+                    SELECT t.tenant_id,t.name,t.profile,t.pinned_role,greatest(t.min_reader_version,l.min_reader_version),l.epoch FROM tenants t JOIN tenant_leases l USING(tenant_id)
                     WHERE l.owner_replica=$1 AND l.state='active' AND l.expires_at>clock_timestamp() AND t.state='active'
                     """, boot))
                 await using (var rows = await command.ExecuteReaderAsync(ct).ConfigureAwait(false))

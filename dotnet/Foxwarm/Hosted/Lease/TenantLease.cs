@@ -314,7 +314,7 @@ internal sealed class TenantLease
     {
         await using var command = new NpgsqlCommand(
             """
-            SELECT t.state, t.min_reader_version,
+            SELECT t.state, greatest(t.min_reader_version,l.min_reader_version),
                    (l.state='released' OR l.expires_at<=now() OR l.owner_replica=$2)
                      AND NOT (l.requested_action IS NOT DISTINCT FROM 'move' AND l.owner_replica=$2)
                      AND (r.capacity->>'stopping') IS DISTINCT FROM 'true',
@@ -429,7 +429,7 @@ internal sealed class TenantLease
             // trigger locks the lease under the tenant row), so the two never wait on each other
             // in a cycle.
             await using (var tenantRow = new NpgsqlCommand(
-                "SELECT state, profile, min_reader_version, agent_import_plan = $2::jsonb FROM tenants WHERE name = $1 FOR UPDATE",
+                "SELECT state, profile, agent_import_plan = $2::jsonb FROM tenants WHERE name = $1 FOR UPDATE",
                 connection,
                 transaction
             ))
@@ -450,12 +450,11 @@ internal sealed class TenantLease
                     return null;
                 if (row.GetString(1) != TenantProfiles.Name(profile))
                     throw new LeaseRefusedException(ImportProfileMismatch(profile, Tenant));
-                RequireReader(row.GetInt32(2));
-                if (kind == ImportKind.Agents && state == "importing-agents" && (row.IsDBNull(3) || !row.GetBoolean(3)))
+                if (kind == ImportKind.Agents && state == "importing-agents" && (row.IsDBNull(2) || !row.GetBoolean(2)))
                     throw new LeaseRefusedException("The source plan differs from the incomplete Agent import. Retry with the original volume or abandon the incomplete import first.");
             }
             await using var current = new NpgsqlCommand(
-                "SELECT l.epoch, (l.state = 'released' OR l.expires_at <= now())"
+                "SELECT l.epoch, (l.state = 'released' OR l.expires_at <= now()), greatest(t.min_reader_version,l.min_reader_version)"
                     + " FROM tenant_leases l JOIN tenants t USING (tenant_id) WHERE t.name = $1 FOR UPDATE OF l",
                 connection,
                 transaction
@@ -464,6 +463,7 @@ internal sealed class TenantLease
             await using var reader = await current.ExecuteReaderAsync(token).ConfigureAwait(false);
             if (!await reader.ReadAsync(token).ConfigureAwait(false))
                 return null;
+            RequireReader(reader.GetInt32(2));
             epoch = reader.GetInt64(0);
             var free = reader.GetBoolean(1);
             if (epoch != (expectedEpoch ?? 0) || !free)
@@ -526,22 +526,27 @@ internal sealed class TenantLease
         await using var tx = await connection.BeginTransactionAsync();
         int id;
         await using (var target = new NpgsqlCommand(
-            "SELECT tenant_id, profile, state, min_reader_version FROM tenants WHERE name = $1 FOR UPDATE", connection, tx))
+            "SELECT tenant_id, profile, state FROM tenants WHERE name = $1 FOR UPDATE", connection, tx))
         {
             target.Parameters.Add(new NpgsqlParameter<string> { TypedValue = Tenant });
             await using var row = await target.ExecuteReaderAsync();
             if (!await row.ReadAsync() || row.GetString(1) != TenantProfiles.Name(profile) || row.GetString(2) != "importing")
                 throw new LeaseRefusedException($"Tenant '{Tenant}' has no unfinished full import for the {TenantProfiles.Name(profile)} profile.");
             id = row.GetInt32(0);
-            RequireReader(row.GetInt32(3));
         }
         await using var mark = new NpgsqlCommand(
             "UPDATE tenant_leases SET epoch = epoch + 1, deletion_epoch = epoch + 1, owner_replica = NULL,"
                 + " state = 'released', expires_at = now(), draining_since = now()"
-                + " WHERE tenant_id = $1 AND (state = 'released' OR expires_at <= now()) RETURNING epoch", connection, tx);
+                + " WHERE tenant_id = $1 AND (state = 'released' OR expires_at <= now()) RETURNING epoch, greatest(min_reader_version, (SELECT min_reader_version FROM tenants WHERE tenant_id=$1))", connection, tx);
         mark.Parameters.Add(new NpgsqlParameter<int> { TypedValue = id });
-        if (await mark.ExecuteScalarAsync() is not long epoch)
-            throw new LeaseRefusedException("This import is still running. Stop it, then abandon it.");
+        long epoch;
+        await using (var row = await mark.ExecuteReaderAsync())
+        {
+            if (!await row.ReadAsync())
+                throw new LeaseRefusedException("This import is still running. Stop it, then abandon it.");
+            RequireReader(row.GetInt32(1));
+            epoch = row.GetInt64(0);
+        }
         await using var change = new NpgsqlCommand("UPDATE tenants SET state = 'deleting' WHERE tenant_id = $1", connection, tx);
         change.Parameters.Add(new NpgsqlParameter<int> { TypedValue = id });
         await change.ExecuteNonQueryAsync();

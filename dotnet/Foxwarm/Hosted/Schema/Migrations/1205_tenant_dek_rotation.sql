@@ -3,7 +3,8 @@
 -- open the new secrets or read a cache of mixed ciphertext generations.
 ALTER TABLE tenants ADD COLUMN dek_request bigint NOT NULL DEFAULT 0;
 ALTER TABLE tenant_leases ADD COLUMN dek_due_at timestamptz,
-    ADD COLUMN requires_crypto_reader boolean NOT NULL DEFAULT false;
+    ADD COLUMN requires_crypto_reader boolean NOT NULL DEFAULT false,
+    ADD COLUMN min_reader_version integer NOT NULL DEFAULT 0 CHECK (min_reader_version >= 0);
 ALTER TABLE tenant_keys ADD COLUMN generation bigint NOT NULL DEFAULT 0,
     ADD COLUMN previous_dek bytea,
     ADD COLUMN origin_fingerprint bytea CHECK (octet_length(origin_fingerprint)=32);
@@ -15,13 +16,27 @@ CREATE TRIGGER foxwarm_notify_dek AFTER UPDATE OF dek_request ON tenants
     FOR EACH STATEMENT EXECUTE FUNCTION foxwarm_notify_tenants();
 
 DO $$ BEGIN
+    EXECUTE format('REVOKE UPDATE ON tenant_leases FROM %I',current_setting('foxwarm.app_role'));
+    EXECUTE format('GRANT UPDATE(owner_replica,epoch,state,acquired_at,expires_at,draining_since,requested_action) ON tenant_leases TO %I',current_setting('foxwarm.app_role'));
+    -- Installation documents are written under a lease lock. Raising their floor on
+    -- the same row avoids taking the tenant lock in reverse lifecycle order.
+    EXECUTE format($ddl$
+        CREATE OR REPLACE FUNCTION %1$I.foxwarm_raise_reader_version(level integer) RETURNS void
+        LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,%1$I,pg_temp AS $body$
+        BEGIN
+            PERFORM %1$I.foxwarm_require_lease();
+            UPDATE %1$I.tenant_leases SET min_reader_version = level
+             WHERE tenant_id = current_setting('foxwarm.tenant')::integer AND min_reader_version < level;
+        END $body$
+    $ddl$,current_schema());
     EXECUTE format('GRANT UPDATE(nonce,value) ON instance_credentials TO %I',current_setting('foxwarm.app_role'));
     EXECUTE format($ddl$
         CREATE OR REPLACE FUNCTION %1$I.foxwarm_require_serving_version() RETURNS trigger
         LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,%1$I,pg_temp AS $body$
         DECLARE required integer;
         BEGIN
-            SELECT CASE WHEN dek_request>0 OR NEW.requires_crypto_reader OR s3_gc_enabled THEN 1205 WHEN credential_version>0 OR object_identity IS NOT NULL THEN 1200 END
+            -- P2 reads installation levels through 2, but checks only the tenants row.
+            SELECT CASE WHEN NEW.min_reader_version>2 OR dek_request>0 OR NEW.requires_crypto_reader OR s3_gc_enabled THEN 1205 WHEN credential_version>0 OR object_identity IS NOT NULL THEN 1200 END
                 INTO required FROM tenants WHERE tenant_id=NEW.tenant_id AND state='active';
             IF required IS NOT NULL AND NOT EXISTS
                 (SELECT 1 FROM replicas WHERE replica_id=NEW.owner_replica AND binary_level>=required) THEN RETURN NULL; END IF;

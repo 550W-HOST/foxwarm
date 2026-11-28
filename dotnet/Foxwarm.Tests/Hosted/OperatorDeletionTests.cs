@@ -213,6 +213,39 @@ public sealed class OperatorDeletionTests
         }
     }
 
+    [Fact]
+    public async Task GarbageCollectionMarksRequeueFinalizationAndDrainInChunks()
+    {
+        await using var f = await Fixture.Create();
+        var store = f.Store;
+        var id = await f.Db.TenantIdAsync();
+        await f.Db.ExecuteOwnerAsync($"""
+            INSERT INTO operator_blob_gc(tenant_id,destination,store,key,token)
+            SELECT {id},'postgres','images',n::text,n::text FROM generate_series(1,300) n
+            """);
+        await store.SuspendAsync(PostgresServer.Tenant, default);
+        await store.DeleteAsync(PostgresServer.Tenant, default);
+        await f.Db.ExecuteOwnerAsync("UPDATE operator_deletions SET sql_done=true");
+        Assert.Equal(false, await f.Db.ScalarAsync("""
+            SELECT foxwarm_operator_finish_delete(tenant_id,deletion_epoch) FROM operator_deletions WHERE tenant_id=$1
+            """, id));
+        Assert.Equal(false, await f.Db.ScalarAsync("SELECT sql_done FROM operator_deletions WHERE tenant_id=$1", id));
+
+        using var done = new CancellationTokenSource();
+        var recovery = store.RunDeletionLoopAsync(done.Token);
+        try
+        {
+            await Until(async () => await f.Db.ScalarAsync("SELECT count(*) FROM operator_blob_gc WHERE tenant_id=$1", id) is 44L);
+            Assert.Equal("deleting", await f.Db.ScalarAsync("SELECT state FROM tenants WHERE tenant_id=$1", id));
+            await Until(async () => await f.Db.ScalarAsync("SELECT 1 FROM tenants WHERE tenant_id=$1", id) is null);
+        }
+        finally
+        {
+            done.Cancel();
+            await recovery;
+        }
+    }
+
     [Theory]
     [InlineData("importing")]
     [InlineData("importing-agents")]

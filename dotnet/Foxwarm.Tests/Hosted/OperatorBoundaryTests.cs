@@ -74,7 +74,7 @@ public sealed class OperatorBoundaryTests
                 foreach (
                     var (function, target) in new[]
                     {
-                        ("foxwarm_raise_reader_version", "tenants"),
+                        ("foxwarm_raise_reader_version", "tenant_leases"),
                         ("foxwarm_set_wakeup", "tenant_wakeups"),
                         ("foxwarm_clear_wakeup", "tenant_wakeups"),
                         ("foxwarm_wakeup_backoff", "tenant_wakeups"),

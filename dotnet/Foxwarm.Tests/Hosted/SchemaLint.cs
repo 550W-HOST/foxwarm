@@ -38,7 +38,7 @@ internal static class SchemaLint
     internal static readonly Dictionary<string, string[]> RuntimeClusterWrites = new()
     {
         ["replicas"] = ["INSERT", "UPDATE", "DELETE"],
-        ["tenant_leases"] = ["UPDATE"],
+        // Lease lifecycle writes have only column-level grants.
     };
 
     // Cluster tables the runtime role mustn't read.

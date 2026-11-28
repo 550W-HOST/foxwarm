@@ -37,7 +37,7 @@ What each surface does when `MasterNode` is false.
 - **Received files.** An accepted file or WebUI upload reaches the model as a descriptor in [the Agent folder](./hosted-agent-store.md#d-agent-store-attachments), and an image additionally reaches it inline.
 - **MCP.** Stdio servers are refused on update and on load, with a validation error naming the server (`McpConfiguration.StdioAvailable`). HTTP and SSE servers are unchanged.
 - **Claude Code runtime.** Creating a Session with it, and an external turn on it, are refused.
-- **Vector** is off whenever the Archive isn't the SQLite store; the Activity index already keeps only direct records off SQLite.
+- **Archive search and Activity.** A tenant can enable [hosted Vector](./hosted-vector.md) with an explicit `vector` setting. [Hosted Activity](./hosted-archive.md#hosted-activity) indexes tool effects from the tenant's Archive in PostgreSQL.
 - **Weixin.** Status and login output omit the configuration file path line.
 - **Logs.** Both hosted profiles have `LogsView` over [the tenant's own retained history](./dotnet-webui-logs.md#d-hosted-tenant-logs). The replica continues to emit masked, tenant-tagged JSON to stdout for its operator.
 
@@ -49,7 +49,7 @@ What each surface does when `MasterNode` is false.
 
 - No Agent docs: `docs/` and other Agent-folder files beyond memory and skills can't be read or written by any tool.
 - No configuration secret moves, no `set_config` or policy explanation from a candidate file, and no Node token or bootstrap files; administrators pair Nodes through the WebUI.
-- No stdio MCP, Claude Code runtime, Main terminals, Code workbench, Main browser or Vector.
+- No stdio MCP, Claude Code runtime, Main terminals, Code workbench or Main browser.
 
 ## Open Questions
 

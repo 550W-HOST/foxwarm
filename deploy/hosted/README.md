@@ -55,6 +55,7 @@ Keep the key-encryption key safe and backed up. The tenant's secrets are encrypt
 | `db status` | lists applied and pending migrations and which key-encryption key wraps each tenant's data key |
 | `hosted token [--tenant <name>]` | prints the tenant's sign-in token; needs the database URL and the key-encryption key |
 | `hosted import --data-root <dir> …` | copies a stopped file-mode installation into a new tenant |
+| `hosted export --tenant <slug> --data-root <new-dir> [--journal]` | copies a suspended tenant into a standalone installation; see [offline export](../../docs/code-index/units/hosted-export.md#d-hosted-export) |
 | `hosted health [--ready]` | the container health check |
 
 Create three database roles before the first migration: the schema owner, which `db migrate` connects as; the runtime role the replicas use (`foxwarm_app` by default, `NOSUPERUSER NOBYPASSRLS`); and the operator role that owns tenant administration (`foxwarm_operator` by default, also `NOBYPASSRLS`, without a login until the operator surface connects as it). `FOXWARM_APP_ROLE` and `FOXWARM_OPERATOR_ROLE` name other roles. A database keeps the roles it was first migrated with.

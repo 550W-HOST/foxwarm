@@ -69,6 +69,23 @@ public sealed class ClusterSchemaTests
     }
 
     [Fact]
+    public async Task AppCanUpdateOnlyLeaseLifecycleColumnsDirectly()
+    {
+        await using var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var writable = (string[])(await database.ScalarAsync("""
+            SELECT array_agg(attname::text ORDER BY attname)
+            FROM pg_attribute CROSS JOIN schema_info WHERE attrelid='tenant_leases'::regclass
+              AND attnum>0 AND NOT attisdropped AND has_column_privilege(app_role, attrelid, attnum, 'UPDATE')
+            """))!;
+        Assert.Equal(["acquired_at", "draining_since", "epoch", "expires_at", "owner_replica", "requested_action", "state"], writable);
+        foreach (var column in new[] { "requires_crypto_reader", "dek_due_at", "min_reader_version" })
+        {
+            var denied = await RefusedAsync(database.AppConnectionString, $"UPDATE tenant_leases SET {column}={column} WHERE false");
+            Assert.Equal(PostgresErrorCodes.InsufficientPrivilege, denied.SqlState);
+        }
+    }
+
+    [Fact]
     public async Task ProviderNamespaceRegistrationAndRetirementHaveSeparateDatabaseRights()
     {
         await using var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();

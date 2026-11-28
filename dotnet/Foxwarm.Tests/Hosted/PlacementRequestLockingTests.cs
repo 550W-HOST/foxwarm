@@ -1,6 +1,6 @@
 using Foxwarm.Hosted.Lease;
 using Foxwarm.Hosted.Postgres;
-using Foxwarm.Hosted.Schema;
+using Foxwarm.Storage;
 using Xunit;
 
 namespace Foxwarm.Tests.Hosted;
@@ -9,32 +9,20 @@ namespace Foxwarm.Tests.Hosted;
 public sealed class PlacementRequestLockingTests
 {
     [Fact]
-    public async Task PlacementDoesNotDeadlockAnInstallationWriterThatAlreadyHoldsLeaseKeyShare()
+    public async Task InstallationWriterCanRaiseItsFloorWhileTheOperatorHoldsTheTenantLock()
     {
         await using var test = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
-        await using var op = new PgDatabase(test.OperatorConnectionString, "placement-writer-order");
-        var id = await test.TenantIdAsync(PostgresServer.Tenant);
-        await test.RegisterBootsAsync("source");
-        var epoch = await test.TakeLeaseAsync(id,"source");
-        // The installation writer first validates its epoch (KEY SHARE on the lease), then
-        // updates tenants.min_reader_version. The operator takes the tenant lock first.
-        await using var writer = new Npgsql.NpgsqlConnection(test.OwnerConnectionString);
-        await writer.OpenAsync();
-        await using var tx = await writer.BeginTransactionAsync();
-        async Task Statement(string sql)
+        var id = await test.TenantIdAsync();
+        var tenant = new TenantDb(test.OpenApp(), id, await test.TakeLeaseAsync(id));
+        await using var op = new PgDatabase(test.OperatorConnectionString, "operator");
+        await op.ClusterAsync(async (tx, ct) =>
         {
-            await using var cmd = new Npgsql.NpgsqlCommand(sql,writer,tx);
-            cmd.Parameters.Add(PgTx.Parameter(id));
-            await cmd.ExecuteNonQueryAsync();
-        }
-        await Statement("SELECT 1 FROM tenant_leases WHERE tenant_id=$1 FOR KEY SHARE");
-        var request = new ReplicaPlacementRequests(op,LeaseTimings.Default).RequestTenantAsync(PostgresServer.Tenant,id,"source",epoch,PlacementAction.Release,default);
-        // Either the compatible request has finished, or the old implementation has taken
-        // the tenant lock and is blocked by this writer’s lease key-share lock.
-        await WaitUntilWaitingOrDone(test,request,"placement-writer-order");
-        await Statement("UPDATE tenants SET min_reader_version=greatest(min_reader_version,1) WHERE tenant_id=$1");
-        await tx.CommitAsync();
-        Assert.Equal(PlacementRequestResult.Accepted,await request);
+            await tx.ExecuteAsync("SELECT 1 FROM tenants WHERE tenant_id=$1 FOR UPDATE", ct, id);
+            var document = new PgStateDocuments(tenant).Open(StateDocumentName.Installation);
+            await Task.Run(() => document.ReplaceText("{\"minimumReaderVersion\":2}", ct)).WaitAsync(TimeSpan.FromSeconds(5));
+            return true;
+        }, default);
+        Assert.Equal(2, await test.ScalarAsync("SELECT min_reader_version FROM tenant_leases WHERE tenant_id=$1", id));
     }
 
     [Fact]

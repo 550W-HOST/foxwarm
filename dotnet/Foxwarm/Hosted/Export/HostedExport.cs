@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted.Blobs;
 using Foxwarm.Hosted.Postgres;
@@ -5,6 +6,8 @@ using Foxwarm.Hosted.Schema;
 using Foxwarm.Secrets;
 using Foxwarm.Sessions;
 using Foxwarm.Storage;
+using YamlDotNet.Core;
+using YamlDotNet.Core.Tokens;
 
 namespace Foxwarm.Hosted.Export;
 
@@ -71,9 +74,13 @@ internal static class HostedExport
                     identity = row.IsDBNull(5) ? tenant : row.GetString(5);
                     fingerprint = row.IsDBNull(6) ? null : (byte[])row[6];
                 }
+                using var lease = tx.Command("""
+                    SELECT greatest($2,min_reader_version) FROM tenant_leases
+                    WHERE tenant_id=$1 AND (state='released' OR expires_at<=clock_timestamp()) FOR UPDATE
+                    """, id, floor);
+                if (await lease.ExecuteScalarAsync(ct) is not int lockedFloor) throw new HostedBootstrapException(Offline);
+                floor = lockedFloor;
                 if (floor > AgentCatalog.ReaderVersion) throw new HostedBootstrapException($"Tenant {tenant} requires installation reader level {floor}.");
-                using var lease = tx.Command("SELECT state='released' OR expires_at<=clock_timestamp() FROM tenant_leases WHERE tenant_id=$1 FOR UPDATE", id);
-                if (await lease.ExecuteScalarAsync(ct) is not true) throw new HostedBootstrapException(Offline);
                 // A collector may already have committed a version-specific S3 delete claim
                 // and be finishing it outside its transaction. The tenant lock prevents new claims.
                 if (tx.Scalar("SELECT foxwarm_blob_gc_has_pending_deletes($1)", id) is true)
@@ -155,7 +162,11 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
         }
         var config = new FileConfigDocuments(root);
         foreach (var name in Enum.GetValues<ConfigDocumentName>())
-            if (await source.ConfigDocuments(null).ReadAsync(name, ct) is { } bytes) await config.ReplaceAsync(name, bytes, ct);
+        {
+            if (await source.ConfigDocuments(null).ReadAsync(name, ct) is not { } bytes) continue;
+            if (name == ConfigDocumentName.Config) bytes = StandaloneAppConfig(bytes);
+            await config.ReplaceAsync(name, bytes, ct);
+        }
         foreach (var id in Strings("SELECT session_id FROM session_heads ORDER BY session_id"))
         {
             if (!SessionIdentity.IsValid(id)) throw new InvalidDataException("Invalid stored Session ID.");
@@ -173,5 +184,28 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
             await scripts.WriteAsync(record, ct);
             counts["ToolScript runs"] = counts.GetValueOrDefault("ToolScript runs") + 1;
         }
+    }
+
+    // Only file mode treats the legacy LLM URL as an implicit Vector opt-in. Insert
+    // the explicit opt-out into the root mapping, preserving comments and YAML aliases.
+    internal static byte[] StandaloneAppConfig(byte[] bytes)
+    {
+        var text = ConfigDocumentText.Decode(bytes);
+        var app = ConfigurationYaml.Parse(text, "app config");
+        if (app.ContainsKey("vector") || app["llm"] is not JsonObject llm || !llm.ContainsKey("ollamaBaseUrl"))
+            return bytes;
+
+        var scanner = new Scanner(new StringReader(text));
+        while (scanner.MoveNext())
+        {
+            if (scanner.Current is FlowMappingStart flow)
+                return Encoding.UTF8.GetBytes(text.Insert((int)flow.Start.Index + 1, "\"vector\": false, "));
+            if (scanner.Current is BlockMappingStart block)
+            {
+                var indent = new string(' ', (int)block.Start.Column - 1);
+                return Encoding.UTF8.GetBytes(text.Insert((int)block.Start.Index, "vector: false\n" + indent));
+            }
+        }
+        throw new InvalidDataException("Expected a mapping in the tenant app config.");
     }
 }

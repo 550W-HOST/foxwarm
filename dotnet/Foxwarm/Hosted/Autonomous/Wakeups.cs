@@ -41,9 +41,9 @@ internal sealed class Wakeups(
                 )
                 SELECT t.tenant_id, t.name, now() >= {due} + make_interval(secs => $2) FROM {source}
                   JOIN tenants t ON t.tenant_id = l.tenant_id
-                WHERE t.state = 'active' AND {predicate} AND t.min_reader_version <= $5
+                WHERE t.state = 'active' AND {predicate} AND greatest(t.min_reader_version,l.min_reader_version) <= $5
                   AND (w.next_attempt_at IS NULL OR w.next_attempt_at <= now())
-                  AND EXISTS (SELECT FROM live r WHERE r.role=$4 AND (r.capacity->>'stopping') IS DISTINCT FROM 'true' AND (r.capacity->>'acceptingNew') IS DISTINCT FROM 'false' AND r.reader_version >= t.min_reader_version
+                  AND EXISTS (SELECT FROM live r WHERE r.role=$4 AND (r.capacity->>'stopping') IS DISTINCT FROM 'true' AND (r.capacity->>'acceptingNew') IS DISTINCT FROM 'false' AND r.reader_version >= greatest(t.min_reader_version,l.min_reader_version)
                     AND ((t.profile = 'hosted' AND t.pinned_role IS NULL AND r.role = 'general')
                       OR (t.profile = 'operator' AND r.role = 'master-host')))
                 ORDER BY {due}, t.tenant_id LIMIT $3

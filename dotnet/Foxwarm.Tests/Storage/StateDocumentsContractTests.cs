@@ -129,7 +129,7 @@ public sealed class PostgresStateDocumentsContractTests : StateDocumentsContract
         var installation = new PgStateDocuments(tenant).Open(StateDocumentName.Installation);
         async Task<int> Level() =>
             (int)(await database.ScalarAsync(
-                "SELECT min_reader_version FROM tenants WHERE tenant_id = $1",
+                "SELECT min_reader_version FROM tenant_leases WHERE tenant_id = $1",
                 tenant.TenantId
             ))!;
         installation.ReplaceText("{}");

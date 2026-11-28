@@ -213,12 +213,6 @@ internal sealed partial class OperatorStore
                     await using (var rows = await cmd.ExecuteReaderAsync(token))
                         while (await rows.ReadAsync(token))
                             tables.Add(rows.GetString(0));
-                    tables.AddRange([
-                        "provider_grants",
-                        "operator_documents",
-                        "tenant_hostnames",
-                        "tenant_wakeups",
-                    ]);
                     foreach (var table in tables)
                         if (
                             await Scalar(
