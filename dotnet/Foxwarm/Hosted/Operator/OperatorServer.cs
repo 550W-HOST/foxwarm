@@ -64,7 +64,7 @@ internal static class OperatorServer
         var listener = OperatorListener.From(bootstrap.RequireDeployment());
         await using var database = new PgDatabase(bootstrap.RequireDatabaseUrl(), "foxwarm-operator");
         await SchemaMigrator.RequireCompatibleAsync(database, token: token);
-        var store = new OperatorStore(database, bootstrap.RequireKeks().Current, listener.Deployment.Blobs.S3);
+        var store = new OperatorStore(database, bootstrap.RequireKeks().Current, listener.Deployment.Blobs.S3, listener.Deployment);
         await store.CheckRoleAsync(token);
         await store.RequireOperatorHostnameAsync(listener.Host, token);
         var builder = WebApplication.CreateSlimBuilder();
@@ -140,7 +140,7 @@ internal static class OperatorServer
             JsonNode result;
             switch (request.Method, segments)
             {
-                case ("GET", ["deletions"]): result = await store.ReadReceiptsAsync(ct); break;
+                case ("GET", ["deletions"]): result = await store.ReadDeletionsAsync(ct); break;
                 case ("GET", ["tenants", var slug, "provider-grants"]): result = await store.ReadGrantsAsync(slug, ct); break;
                 case ("PUT" or "DELETE", ["tenants", var slug, "provider-grants"]):
                     var ids = request.Query["providerId"];

@@ -62,7 +62,7 @@ public sealed class OperatorObjectDeletionTests
         var worker = store.RunDeletionLoopAsync(stop.Token);
         try
         {
-            await Until(async () => (await store.ReadReceiptsAsync(default)).AsArray().Count == 1);
+            await Until(async () => (await store.ReadDeletionsAsync(default)).AsArray().Count == 1);
         }
         finally
         {
@@ -71,7 +71,7 @@ public sealed class OperatorObjectDeletionTests
         }
         Assert.Equal(
             1,
-            (int)Assert.Single((await store.ReadReceiptsAsync(default)).AsArray())!["tenantId"]!
+            (int)Assert.Single((await store.ReadDeletionsAsync(default)).AsArray())!["tenantId"]!
         );
     }
 
@@ -292,7 +292,7 @@ public sealed class OperatorObjectDeletionTests
                 identity,
                 await db.ScalarAsync("SELECT object_identity FROM tenants WHERE name='alpha'")
             );
-            var pending = Assert.Single((await store.ReadReceiptsAsync(default)).AsArray())!;
+            var pending = Assert.Single((await store.ReadDeletionsAsync(default)).AsArray())!;
             Assert.Equal(id, (int)pending["tenantId"]!);
             Assert.True(
                 await db.ScalarAsync(
@@ -337,7 +337,7 @@ public sealed class OperatorObjectDeletionTests
             try
             {
                 await Until(async () =>
-                    (await store.ReadReceiptsAsync(default)).AsArray().Count == 0
+                    (await store.ReadDeletionsAsync(default)).AsArray().Count == 0
                 );
             }
             finally

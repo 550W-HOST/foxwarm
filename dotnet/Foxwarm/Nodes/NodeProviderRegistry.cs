@@ -404,7 +404,7 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidOperationException("Node exec capability is unavailable: " + node);
         if (environment && descriptor["execEnv"]?.GetValue<bool>() != true)
             throw new InvalidOperationException(ExecSecretEnvironment.Unsupported(node));
-        return ResolveExecBackend(node[..node.IndexOf('/')], node);
+        return new(RequiredProvider(node[..node.IndexOf('/')]), node, grantFiltered);
     }
 
     // Stopping a tracked command needs the Node's current declaration of exec-stop; a Node that
@@ -412,25 +412,26 @@ internal sealed partial class NodeProviderRegistry
     internal async Task<ProviderExecBackend?> ExecStopBackendAsync(
         string providerId,
         string node,
+        ProviderExecDestination? destination,
         CancellationToken token
     )
     {
+        ProviderExecBackend backend;
         JsonObject? descriptor;
         try
         {
+            backend = ResolveExecBackend(providerId, node, destination);
             descriptor = await ResolveAsync(node, token);
         }
-        catch (Exception error) when (error is NodeProviderException or IOException)
+        catch (Exception error) when (error is InvalidOperationException or IOException)
         {
             return null;
         }
-        return descriptor?["execStop"]?.GetValue<bool>() == true
-            ? ResolveExecBackend(providerId, node)
-            : null;
+        return descriptor?["execStop"]?.GetValue<bool>() == true ? backend : null;
     }
 
     // An admitted persistent reference belongs to the exact configured backend, not live discovery.
-    internal ProviderExecBackend ResolveExecBackend(string providerId, string node)
+    internal ProviderExecBackend ResolveExecBackend(string providerId, string node, ProviderExecDestination? destination)
     {
         ValidateId(node);
         if (
@@ -440,7 +441,9 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidOperationException(
                 "Execution provider is not configured: " + providerId
             );
-        return new(provider, node);
+        if ((grantFiltered && destination is null) || destination?.ResourceNamespace != provider.ResourceNamespace)
+            throw new InvalidOperationException("The execution's Provider destination is unavailable.");
+        return new(provider, node, grantFiltered);
     }
 
     internal async Task<ITargetFileOperations> FileOperationsAsync(

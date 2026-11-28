@@ -50,7 +50,8 @@ public sealed class OperatorProcessTests
         var port = ChildListenerPorts.Sample();
         var origin = $"http://127.0.0.1:{port}";
         var config = Path.Combine(root.Path, "deployment.yaml");
-        var providers = ProviderTenancyTests.Deployment(root.Path, ("pool", "broken", true), ("legacy", "legacy", false)).Root["nodeProviders"]!.ToJsonString();
+        var providers = ProviderTenancyTests.Deployment(root.Path, ("pool", "broken", true), ("legacy", "legacy", false),
+            ("managed", "extended", true)).Root["nodeProviders"]!.ToJsonString();
         var providerConfig = "nodeProviders: " + providers + "\n";
         Task WriteConfigAsync() => File.WriteAllTextAsync(config, $"url: 'https://{{slug}}.test'\nbot: {{httpHost: 127.0.0.1}}\nhealth: {{port: 3002}}\nblobs: {{backend: postgres}}\noperator: {{port: {port}, url: '{origin}'}}\n" + providerConfig);
         await WriteConfigAsync();
@@ -265,13 +266,27 @@ public sealed class OperatorProcessTests
             for (var generation = 0; generation < 2; generation++)
             {
                 var token = (string)(await Call(HttpMethod.Post, "/tenants", repeated)).Json["setupToken"]!;
+                if (generation == 0)
+                    Assert.Equal(HttpStatusCode.OK, (await Call(HttpMethod.Put, "/tenants/reused/provider-grants?providerId=managed", new JsonObject())).Status);
                 var served = await Send(client, HttpMethod.Post, front + "/api/auth", "reused.test", body:new JsonObject { ["token"] = token });
                 Assert.Equal(HttpStatusCode.OK, served.Status);
                 var current = await harness.EpochAsync("reused");
                 if (firstEpoch.HasValue) Assert.Equal(firstEpoch.Value, current);
                 else firstEpoch = current;
                 Assert.Equal(HttpStatusCode.OK,(await Call(HttpMethod.Post,"/tenants/reused/suspend")).Status);
+                var lost = Path.Combine(root.Path, "lose-retire-tenant");
+                if (generation == 0) File.WriteAllText(lost, "");
                 Assert.Equal(HttpStatusCode.Accepted,(await Call(HttpMethod.Delete,"/tenants/reused")).Status);
+                if (generation == 0)
+                {
+                    await Until(async () => (await Call(HttpMethod.Get, "/deletions")).Json.AsArray().Any(row => row?["reason"]?.ToString() == "cleanupUnconfirmed"));
+                    var pending = Assert.Single(JsonNode.Parse(await Cli("--url", origin, "--token-file", tokenFile, "deletions"))!.AsArray())!;
+                    Assert.Equal("providerCleanupPending", pending["status"]?.ToString());
+                    Assert.Equal(await db.TenantIdAsync("reused"), pending["tenantId"]!.GetValue<int>());
+                    Assert.Equal("managed", pending["providerId"]?.ToString());
+                    File.Delete(lost);
+                    await db.ExecuteOwnerAsync("UPDATE operator_provider_namespaces SET retry_after=now()");
+                }
                 await Until(async ()=>(await Call(HttpMethod.Get,"/tenants/reused")).Status == HttpStatusCode.NotFound);
             }
             Assert.Empty((await Call(HttpMethod.Get,"/deletions")).Json.AsArray());

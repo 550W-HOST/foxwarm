@@ -44,6 +44,34 @@ internal sealed partial class OperatorStore
             ct
         );
 
+    internal Task<JsonNode> ReadDeletionsAsync(CancellationToken ct) =>
+        database.ClusterAsync(
+            async (tx, token) =>
+                JsonNode.Parse(
+                    (string)
+                        (
+                            await Scalar(
+                                tx,
+                                """
+                                SELECT coalesce(jsonb_agg(item ORDER BY recheck_after,tenant_id,provider_id,resource_namespace),'[]')::text FROM (
+                                    SELECT tenant_id,recheck_after,NULL::text AS provider_id,NULL::text AS resource_namespace,
+                                        jsonb_build_object('tenantId',tenant_id,'slug',slug,'observedEmptyAt',observed_empty_at,
+                                            'status','lateWriteCheckPending','recheckAfter',recheck_after,'foundLateObjects',found_late_objects) AS item
+                                    FROM operator_object_receipts
+                                    UNION ALL
+                                    SELECT tenant_id,NULL,provider_id,resource_namespace,jsonb_build_object('tenantId',tenant_id,'slug',name,
+                                        'status','providerCleanupPending','providerId',provider_id,'resourceNamespace',resource_namespace,
+                                        'reason',coalesce(last_problem,'pending'))
+                                    FROM operator_provider_namespaces JOIN tenants USING(tenant_id) WHERE state='deleting'
+                                ) outstanding
+                                """,
+                                token
+                            )
+                        )!
+                )!,
+            ct
+        );
+
     private sealed record Job(
         int Id,
         long Epoch,
@@ -56,7 +84,7 @@ internal sealed partial class OperatorStore
     // One page or SQL chunk per tenant per round. IDs paginate the queue, so a retained
     // object or large tenant cannot stop work for another. Restart needs only the DB rows.
     internal Task RunDeletionLoopAsync(CancellationToken ct) =>
-        Task.WhenAll(RecoverSuspensionsAsync(ct), RecoverDeletionsAsync(ct),
+        Task.WhenAll(RecoverSuspensionsAsync(ct), RecoverDeletionsAsync(ct), RecoverProviderNamespacesAsync(ct),
             deletionS3 is null ? Task.CompletedTask : new AgentBlobMaintenance(database, deletionS3).RunAsync(ct));
 
     private async Task RecoverDeletionsAsync(CancellationToken ct)
@@ -82,6 +110,8 @@ internal sealed partial class OperatorStore
                                 LEFT JOIN operator_deletions d ON d.tenant_id=t.tenant_id AND d.deletion_epoch=l.epoch
                                 WHERE t.state='deleting' AND t.tenant_id>$1
                                     AND (d.settle_after IS NULL OR NOT d.objects_pending OR d.settle_after<=clock_timestamp())
+                                    AND (d.sql_done IS NOT TRUE OR d.objects_pending OR NOT EXISTS (
+                                        SELECT 1 FROM operator_provider_namespaces n WHERE n.tenant_id=t.tenant_id))
                                 ORDER BY t.tenant_id LIMIT 32
                                 """,
                                 after

@@ -373,7 +373,7 @@ public sealed class LocalExecRegistryTests
         )
         {
             Now = () => now,
-            ResolveProviderBackend = (_, _) =>
+            ResolveProviderBackend = (_, _, _) =>
             {
                 observations++;
                 throw new InvalidOperationException("Owned provider is absent.");

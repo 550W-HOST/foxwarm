@@ -120,6 +120,14 @@ internal sealed class ProviderGrants(DeploymentConfiguration deployment, Action<
                 removed = true;
             }
         } while (removed);
+        var scoped = selected.Drivers.Values.Where(driver => driver.ResourceNamespace is not null).ToArray();
+        if (scoped.Length != 0)
+            await database.WriteAsync(async (tx, ct) =>
+            {
+                foreach (var driver in scoped)
+                    await tx.ExecuteAsync("SELECT foxwarm_register_provider_namespace($1,$2)", ct, driver.Id, driver.ResourceNamespace);
+                return true;
+            }, token: token).ConfigureAwait(false);
         return selected;
     }
 
