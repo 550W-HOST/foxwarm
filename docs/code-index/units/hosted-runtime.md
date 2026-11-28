@@ -146,6 +146,7 @@ A runtime owns what its build started, so a retired or failed runtime releases i
 
 ## Tests
 
+- **`HostedChaosTests`** exercises a disconnect before or after an authority commit (append and compaction), interruption of a Task transaction, and a fenced identity move followed by startup recovery with Activity and Vector indexes. Its partition case follows a CLI Node write whose acknowledgement was withheld, shutdown of the old runtime’s timer scheduler, and a delayed SQL write that reaches PostgreSQL only after takeover.
 - **`TenantLeaseTests`** (`Backend=postgres`):
   - single ownership, hand-back and refusal of a superseded grant;
   - expiry;
