@@ -130,12 +130,16 @@ async function latency(owners, label) {
   })
 }
 
-try {
+async function measure(replicaLost) {
   await env.setup()
   const token = await env.cli(['operator','token','create'])
   assert(token.code === 0, 'operator token created')
   operator = token.stdout.trim()
-  for (const slot of slots) boots.set(slot, await env.start(slot))
+  for (const slot of slots) {
+    const boot = await env.start(slot)
+    boots.set(slot, boot)
+    boot.exited.then(exit => replicaLost(new Error(`${slot} exited: ${exit.signal ?? exit.code}`)))
+  }
   await until(async () => (await Promise.all(slots.map(s => env.status(s)))).every(s => s?.ready), 'three ready boots')
   for (const boot of boots.values()) assert(!readFileSync(`/proc/${boot.child.pid}/maps`, 'utf8').includes('libcoreclr.so'), 'replica is native')
   phase('empty')
@@ -237,6 +241,14 @@ try {
   await counters('after-retirement')
   phase('retired+15s')
   data.completed = true
+}
+
+try {
+  // A dead owner invalidates density measurements. Do not wait for all history reads,
+  // placement handoffs or model calls to time out before recording the observed exit.
+  let replicaLost
+  const exited = new Promise((_, reject) => { replicaLost = reject })
+  await Promise.race([exited, measure(replicaLost)])
 } catch (error) {
   data.failure = { stage, detail: error.message }
   sample()
