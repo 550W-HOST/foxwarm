@@ -28,7 +28,7 @@ def send(value):
 
 def node(name):
     return dict(id=name, type='fixture', availability='ready', filesystem='read', defaultCwd='/work',
-                exec=True, services={'vscode-fs': 1})
+                exec=True, execStop=True, services={'vscode-fs': 1})
 
 record(request)
 notes = root / ('stderr-' + str(tenant) + '-' + operation)
@@ -123,7 +123,10 @@ elif operation == 'exec-start':
                 pass_fds=(live.fileno(),))
             result['pid'] = child.pid
 elif operation == 'exec-poll':
-    result = dict(state='running')
+    result = dict(state='finished', exitCode=0) if (workspace / 'job-ended').exists() else dict(state='running')
+elif operation == 'exec-stop':
+    (workspace / 'job-ended').touch()
+    result = dict(state='stopped')
 elif operation == 'filesystem':
     result = dict(type='file', size=0)
 else:

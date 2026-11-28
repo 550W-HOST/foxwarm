@@ -59,6 +59,22 @@ public sealed class SchemaMigratorTests
     }
 
     [Fact]
+    public async Task ProviderRetirementRequiresMigrationButAllowsThePreviousReaderToRestart()
+    {
+        var old = SchemaMigrator.Embedded.Where(m => m.Version <= 1202).ToArray();
+        var retirement = SchemaMigrator.Embedded.Where(m => m.Version <= 1203).ToArray();
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync(migrated: false);
+        var owner = db.OpenOwner();
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, old);
+        var status = await SchemaMigrator.StatusAsync(db.OpenApp(), retirement);
+        Assert.Equal(1203, Assert.Single(status.Pending).Version);
+        Assert.NotNull(status.Refusal());
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, retirement);
+        await SchemaMigrator.RequireCompatibleAsync(db.OpenApp(), old);
+        await SchemaMigrator.RequireCompatibleAsync(db.OpenApp(), retirement);
+    }
+
+    [Fact]
     public async Task ConcurrentMigrationsApplyEachVersionOnce()
     {
         var server = await PostgresServer.SharedAsync();

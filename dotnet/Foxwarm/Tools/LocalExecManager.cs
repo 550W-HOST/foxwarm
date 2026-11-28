@@ -33,7 +33,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
     private volatile bool closing;
     internal Func<long> Now { get; init; } = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     internal Func<string, string, bool>? RemoteIdentityReserved { get; set; }
-    internal Func<string, string, ProviderExecBackend>? ResolveProviderBackend { get; set; }
+    internal Func<string, string, ProviderExecDestination?, ProviderExecBackend>? ResolveProviderBackend { get; set; }
 
     // Resolves exec.secretEnv values just before launch; set by the host when a store exists.
     internal Func<JsonObject, IReadOnlyDictionary<string, string>?>? SecretEnvironment { get; set; }
@@ -60,7 +60,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
         string? Reference = null,
         string? CompletionCapability = null,
         long? StopRequestedAt = null,
-        string? Summary = null
+        string? Summary = null,
+        ProviderExecDestination? Destination = null
     )
     {
         internal ExecObservation Observation { get; init; } = new();
@@ -94,11 +95,15 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             if (ProcessStartTicks is not null)
                 value["processStartTicks"] = ProcessStartTicks;
             if (ProviderId is not null)
+            {
                 value["backend"] = new JsonObject
                 {
                     ["providerId"] = ProviderId,
                     ["ref"] = Reference,
                 };
+                if (Destination is not null)
+                    value["backend"]!["resourceNamespace"] = Destination.ResourceNamespace;
+            }
             if (Observation.Cwd is string cwd)
                 value["resolvedCwd"] = cwd;
             if (CompletionCapability is not null)
@@ -205,6 +210,13 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             var backend = raw["backend"] as JsonObject;
             var provider = backend is null ? null : Text(backend, "providerId");
             var reference = backend is null ? null : Text(backend, "ref");
+            ProviderExecDestination? destination = null;
+            if (backend?.TryGetPropertyValue("resourceNamespace", out var binding) == true)
+            {
+                var resourceNamespace = SessionWait.Text(binding);
+                if (binding is not null && string.IsNullOrEmpty(resourceNamespace)) continue;
+                destination = new(resourceNamespace);
+            }
             var pid = SessionWait.Number(raw["pid"]);
             if (
                 id is null
@@ -256,7 +268,8 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                 && double.IsFinite(stopped)
                     ? (long)stopped
                     : null,
-                Text(raw, "summary")
+                Text(raw, "summary"),
+                destination
             );
             record.Observation.Cwd = Text(raw, "resolvedCwd");
             pending[id] = record;

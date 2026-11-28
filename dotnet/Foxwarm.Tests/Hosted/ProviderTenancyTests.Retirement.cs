@@ -12,6 +12,38 @@ namespace Foxwarm.Tests.Hosted;
 public sealed partial class ProviderTenancyTests
 {
     [Fact]
+    public async Task FirstRegistrationAndConcurrentRotationCompleteUnderTheLeaseLock()
+    {
+        using var temp = new TempDirectory();
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        const string application = "provider-rotation";
+        await using var op = new PgDatabase(db.OperatorConnectionString, application);
+        var store = new OperatorStore(op, KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(Path.Combine(temp.Path, "kek"))));
+        int id = await db.TenantIdAsync();
+        var tenant = new TenantDb(db.OpenApp(), id, await db.TakeLeaseAsync(id));
+        var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var registration = tenant.WriteAsync(async (tx, ct) =>
+        {
+            registered.SetResult(); // TenantDb holds KEY SHARE on the live lease.
+            await release.Task.WaitAsync(ct);
+            return await tx.ExecuteAsync("SELECT foxwarm_register_provider_namespace($1,$2)", ct, "pool", "store");
+        }, token: bound.Token);
+        await registered.Task.WaitAsync(bound.Token);
+        var rotation = store.RotateAsync(PostgresServer.Tenant, bound.Token);
+        try
+        {
+            while (await db.ScalarAsync("SELECT EXISTS(SELECT FROM pg_stat_activity WHERE application_name=$1 AND wait_event_type='Lock')", application) is not true)
+                await Task.Delay(20, bound.Token);
+        }
+        finally { release.TrySetResult(); }
+        await registration;
+        Assert.NotNull((await rotation)["setupToken"]);
+        Assert.Equal(1L, await db.ScalarAsync("SELECT count(*) FROM operator_provider_namespaces WHERE tenant_id=$1", id));
+    }
+
+    [Fact]
     public async Task ExpiredEpochCannotPublishOrRegisterAProviderNamespace()
     {
         if (!OperatingSystem.IsLinux()) return;

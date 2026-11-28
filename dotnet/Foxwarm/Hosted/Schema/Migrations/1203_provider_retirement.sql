@@ -1,8 +1,10 @@
--- reader-floor: 1203
+-- reader-floor: 1202
 -- Separate from grants: revocation and deployment changes do not dispose a backing store.
 -- A tenant cannot be finalized while any registered namespace remains unconfirmed.
 CREATE TABLE operator_provider_namespaces (
-    tenant_id integer NOT NULL REFERENCES tenants(tenant_id),
+    -- Registration already holds this lease. Referencing tenants here would reverse
+    -- the tenant-then-lease order used by rotation, suspension and finalization.
+    tenant_id integer NOT NULL REFERENCES tenant_leases(tenant_id),
     provider_id text COLLATE "C" NOT NULL,
     resource_namespace text COLLATE "C" NOT NULL,
     last_problem text COLLATE "C",

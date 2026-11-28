@@ -101,6 +101,13 @@ public sealed partial class ProviderTenancyTests
                     item?["status"]?.ToString() == "providerCleanupPending" && item["reason"]?.ToString() == "namespaceMismatch"))
                     await Task.Delay(50, stop.Token);
                 Assert.Equal("deleting", (await store.ReadAsync(slug, stop.Token))["state"]!.ToString());
+                // A baseline operator invokes the original SQL finalizer without
+                // considering the Provider queue. Its transaction must leave the key and lease.
+                var deletionEpoch = await db.ScalarAsync("SELECT deletion_epoch FROM tenant_leases WHERE tenant_id=$1", oldId);
+                var refused = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => op.ClusterAsync((tx, ct) =>
+                    tx.ExecuteAsync("SELECT foxwarm_operator_finish_delete($1,$2)", ct, oldId, deletionEpoch), stop.Token));
+                Assert.Equal(Npgsql.PostgresErrorCodes.ForeignKeyViolation, refused.SqlState);
+                Assert.Equal(1L, await db.ScalarAsync("SELECT count(*) FROM tenant_keys JOIN tenant_leases USING(tenant_id) WHERE tenant_id=$1", oldId));
                 Assert.True(File.Exists(Path.Combine(temp.Path, "stopped-" + oldId)));
                 await Assert.ThrowsAsync<NodeProviderException>(() => previous!.RunAsync("create", new() { ["nodeId"] = "late" }, default));
                 Assert.False(Directory.Exists(Path.Combine(temp.Path, oldId.ToString())));

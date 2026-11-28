@@ -5,10 +5,15 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Nodes;
 
+// A present binding with a null namespace means a known unscoped launch. Old records
+// without a binding cannot identify which kind of Provider a hosted generation admitted.
+internal sealed record ProviderExecDestination(string? ResourceNamespace);
+
 /// <summary>Core bridge to target process primitives; tracking and completion remain in LocalExecManager.</summary>
-internal sealed class ProviderExecBackend(ExecutableNodeProvider provider, string nodeId)
+internal sealed class ProviderExecBackend(ExecutableNodeProvider provider, string nodeId, bool hosted)
 {
     internal string ProviderId => provider.Id;
+    internal ProviderExecDestination? Destination => hosted ? new(provider.ResourceNamespace) : null;
     internal int? ConcurrentLimit => provider.Quotas?.Execs;
     internal string NodeId => nodeId;
     private string LocalId => nodeId[(provider.Id.Length + 1)..];
