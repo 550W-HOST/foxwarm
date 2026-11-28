@@ -60,7 +60,7 @@ function operatorFixture() {
     res.setHeader('content-type', 'application/json')
     if (path === 'tenants') {
       res.end(
-        `[{"slug":"alpha","state":"${op.state}","profile":"hosted","limits":${op.limits},"journal":{"enabled":${op.recording},"retentionDays":${op.retention}}}]`,
+        `[{"slug":"alpha","state":"${op.state}","profile":"hosted","customDomains":[{"hostname":"chat.example","status":"active"},{"hostname":"new.example","status":"pending"}],"limits":${op.limits},"journal":{"enabled":${op.recording},"retentionDays":${op.retention}}}]`,
       )
       return
     }
@@ -180,6 +180,9 @@ test('operator console signs in, edits limits and journal, follows placement and
     }
     assert.equal(await page.$eval('#tenantRows td:nth-child(3)', lineCount), 1)
     await page.click('#tenantRows button')
+    assert.deepEqual(await page.$$eval('#domains li', (items) => items.map((item) => item.textContent)), [
+      'chat.example · Active', 'new.example · Pending',
+    ])
     assert.deepEqual(await page.$$eval('#providerStatus li', (items) => items.map((item) => item.textContent)), [
       'pool: tenancy mismatch',
       'child: parent Provider not granted',

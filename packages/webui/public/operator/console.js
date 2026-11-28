@@ -56,6 +56,7 @@ function signOut() {
   $('token').value = ''
   $('name').textContent = ''
   $('identity').textContent = ''
+  $('domains').replaceChildren()
   $('providerStatus').textContent = ''
   $('leaseStatus').textContent = ''
   placementBySlug.clear()
@@ -110,6 +111,13 @@ function showTenant(tenant) {
   if (!tenant) return
   $('name').textContent = tenant.slug
   $('identity').textContent = [tenant.primaryHostname, tenant.profile, tenant.state].filter(Boolean).join(' · ')
+  const domains = tenant.customDomains ?? []
+  $('domainsSection').hidden = !domains.length
+  $('domains').replaceChildren(...domains.map(({ hostname, status }) => {
+    const item = document.createElement('li')
+    item.textContent = `${hostname} · ${status === 'pending' ? 'Pending' : 'Active'}`
+    return item
+  }))
   const sample = placementBySlug.get(tenant.slug)
   const active = tenant.state === 'active'
   $('placementActions').hidden = !active

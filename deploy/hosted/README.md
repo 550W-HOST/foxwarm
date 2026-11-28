@@ -78,6 +78,24 @@ Use `grants set SLUG PROVIDER QUOTAS-FILE` to give a tenant access to a configur
 
 Choose the Agent store at creation: hosted tenants use SQL Agent files, and the operator tenant uses Agent folders on the master host. `tenant set` refuses a profile edit that would switch stores.
 
+### Serve a tenant on a custom domain
+
+The tenant keeps its primary URL. To add `chat.customer.example` as another sign-in address for `alpha`:
+
+```sh
+op() { foxwarm operator --url https://control.example.net --token-file operator.token "$@"; }
+op domains add alpha chat.customer.example
+# Publish the returned txtValue as a TXT record at the returned txtName.
+op domains verify alpha chat.customer.example
+op domains list alpha
+```
+
+`add` reserves the hostname. Until verification succeeds it serves no tenant traffic. Create the TXT record directly at `_foxwarm.chat.customer.example`; `verify` checks that exact owner and value. Give the operator access to trusted recursive nameservers in `/etc/resolv.conf` on both UDP and TCP port 53. A DNS outage or a cached negative answer leaves the challenge pending: retry `verify` after DNS recovers or propagates. `list` shows the challenge again. Each tenant can hold up to 16 pending and active custom names combined.
+
+Point the custom domain's A/AAAA or CNAME record to the public ingress. Configure an **exact host** listener with its own valid TLS certificate and the same public scheme, port and deployment path as the tenant primary. On Kubernetes, set the Ingress `spec.rules[].host` and `spec.tls[].hosts` to the custom name, route the deployment path to the replica Service’s `http` port, and set `spec.tls[].secretName` to its TLS Secret. If using cert-manager, annotate the Ingress with `cert-manager.io/cluster-issuer` for your configured issuer or provision a `Certificate` for that Secret separately. Foxwarm neither provisions nor renews certificates. Keep certificate keys at the ingress. Preserve the incoming Host and path, support WebSocket upgrades, and route neither the operator nor private mesh or health ports through this listener. A wildcard certificate for the primary tenant domain does not cover a customer's unrelated hostname.
+
+Sign in on each hostname separately; browser credentials are host-local. New requests pick up the verified alias without a replica restart. Verification occurs at binding time. Before returning a domain to another party or changing its tenant, withdraw its public ingress, remove the binding (`op domains remove alpha chat.customer.example`), and confirm all fronts refuse the old hostname. Before handing a hostname to another operator or tenant, rotate or revoke credentials previously used there, including scoped access tokens: browsers can retain cookies and local storage on that origin. Remove the obsolete DNS records, certificate and TLS Secret as appropriate. Existing authenticated streams remain with their original tenant until they close.
+
 ### Move, release or drain
 
 Finish upgrading all participating replicas to a multi-tenant build with placement actions before using these controls. Run `placement` to find a tenant’s `tenantId`, exact `owner` boot ID and `epoch`; pass those values to `tenant move SLUG TENANT-ID BOOT EPOCH` or `tenant release SLUG TENANT-ID BOOT EPOCH`. A move needs another eligible replica. Release leaves the tenant idle until demand starts it again. If placement changed, read it again before deciding whether to retry.
@@ -313,6 +331,8 @@ For whole-deployment point-in-time recovery, keep a physical PostgreSQL base bac
 For S3, retain the object bytes and keys that the database referenced throughout the recovery window. The operator can permanently delete every version of an Agent object after its last file reference is removed. Bucket versioning alone cannot recover that file. Keep an independent copy outside the operator’s deletion authority, or enforce retention the operator cannot override. Versions held in the live bucket can continue to count against the tenant’s storage allowance.
 
 Rehearse in an isolated environment with a fresh database, bucket and volumes. The database records the S3 endpoint URI and bucket name for Agent-file inventory. Inside the recovery environment, map that same URI and bucket name to **separate storage**, with credentials scoped to the recovery destination. Never connect the restored operator or replicas to the live bucket. Isolate ingress, the replica mesh, Nodes and outbound connections before starting services: restored timers and channels can resume work.
+
+Before restoring public ingress, reconcile each restored active custom domain with current DNS ownership and its intended tenant. Recovery can reinstate a binding removed after the recovery point; remove stale aliases and require a fresh challenge for any uncertain assignment.
 
 If the deployment uses executable Providers, keep their definitions and backing-store mounts disconnected from restored replicas and the operator. This includes drivers available implicitly to the operator-profile tenant and the operator’s Provider deletion worker. Database recovery rewinds tenant ID allocation and the Provider namespace ledger; it does not rewind external Nodes, files, jobs or retirement fences. An ID missing at the recovery point may have been used later in the live store. Reconnect a driver only after reconciling its store, retirement records and tenant ID history with the restored database. Use isolated copies for the rehearsal.
 
