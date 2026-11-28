@@ -30,7 +30,8 @@ public sealed partial class TenantRuntimeConstructionTests
         {
             foreach (var (index, slug) in new[] { "alpha", "beta" }.Index())
             {
-                var runtime = await harness.BuildAsync(slug, leases[index], Deployment(null), server: front.Server(slug + ".test"));
+                var profile = slug == "alpha" ? TenantProfile.Operator : TenantProfile.Hosted;
+                var runtime = await harness.BuildAsync(slug, leases[index], Deployment(null), profile, front.Server(slug + ".test"));
                 tenants.Add(runtime);
                 ((MainHostRuntime)runtime).Host.App.MapGet("/test-log", () =>
                 {
@@ -46,6 +47,14 @@ public sealed partial class TenantRuntimeConstructionTests
                 using var client = front.Client(slug + ".test", sessions.Storage.Credentials.Read(InstanceCredentialName.HttpToken));
                 Assert.Equal("ok", await client.GetStringAsync("test-log"));
             }
+            // The operator tenant's Logs view reads its own generation's file. Both
+            // tenants have logged a request before taking the HTTP history snapshot.
+            var credentials = ((MainHostRuntime)tenants[0]).Host.Sessions.Storage.Credentials;
+            using var viewer = front.Client("alpha.test", credentials.Read(InstanceCredentialName.HttpToken));
+            var history = await viewer.GetStringAsync("api/webui/logs?direction=latest");
+            Assert.Contains("request diagnostic alpha", history);
+            Assert.DoesNotContain("request diagnostic beta", history);
+            Assert.DoesNotContain("unscoped process diagnostic", history);
             foreach (var (index, slug) in new[] { "alpha", "beta" }.Index())
             {
                 var logs = Path.Combine(harness.Scratch, "t", leases[index].Id.ToString(), "state", "logs", "foxwarm.log");

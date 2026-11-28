@@ -153,7 +153,10 @@ public sealed class ReplicaProcessTests(ITestOutputHelper output)
         {
             Assert.Equal(HttpStatusCode.Unauthorized, await ServeAsync(a, "alpha"));
             Assert.Equal(HttpStatusCode.Unauthorized, await ServeAsync(a, "beta"));
-            Assert.Equal(2, await TenantsAsync(a));
+            var health = await a.StatusAsync();
+            Assert.Equal(2, (int)health["tenants"]!);
+            Assert.DoesNotContain("alpha", health.ToJsonString());
+            Assert.DoesNotContain("beta", health.ToJsonString());
             var b = await harness.StartAsync("replica-b");
             var old = new Dictionary<string,ReplicaProcessHarness.LeaseRow>();
             foreach (var tenant in new[] { "alpha", "beta" }) old[tenant] = await harness.LeaseRowAsync(tenant);

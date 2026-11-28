@@ -97,13 +97,20 @@ public sealed class S3BlobStoreTests
         await using var bucket = await S3TestBucket.CreateAsync();
         await bucket.Store("images", true).CreateAsync("ab.png", new byte[] { 1 }, false, CancellationToken.None);
         await bucket.Store("artifacts", true).CreateAsync("art_x/1.json", new byte[] { 2 }, false, CancellationToken.None);
-        await bucket.Store("images", true, tenant: "other").CreateAsync("ab.png", new byte[] { 3 }, false, CancellationToken.None);
+        var other = bucket.Store("images", true, tenant: "other");
+        await other.CreateAsync("ab.png", new byte[] { 3 }, false, CancellationToken.None);
+        await other.CreateAsync("other.png", new byte[] { 4 }, false, CancellationToken.None);
+        await bucket.Store("agent-files", true).CreateAsync("main/content", new byte[] { 5 }, false, CancellationToken.None);
         Assert.Equal(
-            ["t/default/artifacts/art_x/1.json", "t/default/images/ab.png", "t/other/images/ab.png"],
+            ["t/default/agent-files/main/content", "t/default/artifacts/art_x/1.json", "t/default/images/ab.png", "t/other/images/ab.png", "t/other/images/other.png"],
             (await bucket.KeysAsync()).Order(StringComparer.Ordinal)
         );
         Assert.False(bucket.Store("artifacts", true).Exists("ab.png"));
-        Assert.Equal([3], await bucket.Store("images", true, tenant: "other").ReadAllAsync("ab.png", CancellationToken.None));
+        Assert.Equal(["ab.png", "other.png"], other.List(""));
+        Assert.Equal(["ab.png"], bucket.Store("images", true).List(""));
+        Assert.Empty(bucket.Store("agent-files", true, tenant: "other").List("main"));
+        Assert.Equal(["content"], bucket.Store("agent-files", true).List("main"));
+        Assert.Equal([3], await other.ReadAllAsync("ab.png", CancellationToken.None));
         Assert.Throws<ArgumentException>(() => bucket.Store("images", true, tenant: ".."));
     }
 
