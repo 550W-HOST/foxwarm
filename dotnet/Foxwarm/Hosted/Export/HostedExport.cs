@@ -74,6 +74,10 @@ internal static class HostedExport
                 if (floor > AgentCatalog.ReaderVersion) throw new HostedBootstrapException($"Tenant {tenant} requires installation reader level {floor}.");
                 using var lease = tx.Command("SELECT state='released' OR expires_at<=clock_timestamp() FROM tenant_leases WHERE tenant_id=$1 FOR UPDATE", id);
                 if (await lease.ExecuteScalarAsync(ct) is not true) throw new HostedBootstrapException(Offline);
+                // A collector may already have committed a version-specific S3 delete claim
+                // and be finishing it outside its transaction. The tenant lock prevents new claims.
+                if (tx.Scalar("SELECT foxwarm_blob_gc_has_pending_deletes($1)", id) is true)
+                    throw new HostedBootstrapException("Finish the pending blob collection before exporting the tenant.");
                 // Offline scans stream whole tables into SQLite. The online per-statement
                 // budget would truncate large exports; no serving lease depends on these reads.
                 var db = new TenantDb(app, id, 0, statementTimeout: TimeSpan.Zero, idleTimeout: TimeSpan.Zero);
@@ -101,7 +105,7 @@ internal static class HostedExport
                 await run.WriteFilesAsync(blobs, identity, physical, ct);
                 var ring = new HostedKeyRing(db, current, previous);
                 var keys = ring.Exists ? ring.OpenRotationReadKeys() : default;
-                run.WriteSecrets(keys.Current, fingerprint, versioned, keys.PreviousRedactionAes);
+                run.WriteSecrets(keys.Current, fingerprint ?? keys.OriginFingerprint, versioned, keys.PreviousRedactionAes);
                 // A dropped lock connection must fail this transaction, before the tree is published.
                 return versioned;
             }, token);

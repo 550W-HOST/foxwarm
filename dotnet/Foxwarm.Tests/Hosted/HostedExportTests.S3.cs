@@ -1,7 +1,9 @@
+using Foxwarm.Hosted;
 using Foxwarm.Hosted.Blobs;
 using Foxwarm.Hosted.Export;
 using Foxwarm.Hosted.Operator;
 using Foxwarm.Hosted.Postgres;
+using Foxwarm.Secrets;
 using Xunit;
 
 namespace Foxwarm.Tests.Hosted;
@@ -10,6 +12,54 @@ namespace Foxwarm.Tests.Hosted;
 [Trait("Backend", "s3")]
 public sealed class HostedExportS3Tests
 {
+    [Fact]
+    public async Task Pending_S3_delete_claim_refuses_export_until_collection_finishes()
+    {
+        using var temp = new TempDirectory();
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await using var bucket = await S3TestBucket.CreateAsync();
+        var s3 = await S3Server.SharedAsync();
+        var key = InstanceKeys.OpenOrCreate(Path.Combine(temp.Path, "kek"));
+        var settings = bucket.Settings;
+        var access = Path.Combine(temp.Path, "id");
+        var secret = Path.Combine(temp.Path, "secret");
+        await File.WriteAllTextAsync(access, s3.AccessKey);
+        await File.WriteAllTextAsync(secret, s3.SecretKey);
+        var deployment = Path.Combine(temp.Path, "deployment.yaml");
+        await File.WriteAllTextAsync(deployment, $"""
+            health:
+              port: 39001
+            blobs:
+              backend: s3
+              s3:
+                endpoint: {s3.Endpoint}
+                region: {S3Server.Region}
+                bucket: {settings.Bucket}
+                pathStyle: true
+                accessKeyIdFile: {access}
+                secretAccessKeyFile: {secret}
+            """);
+        var id = await db.TenantIdAsync();
+        await db.ExecuteOwnerAsync($"""
+            UPDATE tenants SET state='suspended' WHERE tenant_id={id};
+            INSERT INTO operator_blob_gc(tenant_id,destination,store,key,token,deleting_version)
+                VALUES ({id}, 'bucket', 'images', 'image.png', 'image', 'dispatched-version');
+            """);
+        var root = Path.Combine(temp.Path, "export");
+        var error = new StringWriter();
+        Task<int> Export() => HostedCli.RunAsync(["hosted", "export", "--tenant", PostgresServer.Tenant, "--data-root", root, "--deployment-config", deployment],
+            TextWriter.Null, error, new Dictionary<string, string>
+            {
+                ["FOXWARM_DATABASE_URL"] = db.AppConnectionString, ["FOXWARM_MIGRATE_DATABASE_URL"] = db.OwnerConnectionString, ["FOXWARM_KEK_FILE"] = key.FilePath,
+            });
+        Assert.Equal(78, await Export());
+        Assert.Contains("Finish the pending blob collection before exporting the tenant.", error.ToString());
+        Assert.False(Path.Exists(root));
+        await db.ExecuteOwnerAsync($"DELETE FROM operator_blob_gc WHERE tenant_id={id}");
+        Assert.Equal(0, await Export());
+        Assert.True(File.Exists(InstanceKeys.DefaultPath(root)));
+    }
+
     [Fact]
     public async Task Exports_only_the_tenants_namespace_including_S3_backed_Agent_files()
     {

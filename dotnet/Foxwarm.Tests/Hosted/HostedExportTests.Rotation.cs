@@ -14,6 +14,45 @@ namespace Foxwarm.Tests.Hosted;
 public sealed class HostedExportRotationTests
 {
     [Fact]
+    public async Task Native_exports_before_and_after_DEK_rotation_share_one_live_import_claim()
+    {
+        using var temp = new TempDirectory();
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        const string slug = "native";
+        var kek = HostedTestBackend.Kek;
+        var op = new OperatorStore(db.OpenApp(db.OperatorConnectionString), kek);
+        await op.CreateAsync(slug, "hosted", "native.example.test", default);
+        var id = await db.TenantIdAsync(slug);
+        var before = Path.Combine(temp.Path, "before");
+        var after = Path.Combine(temp.Path, "after");
+
+        async Task Export(string path)
+        {
+            await op.SuspendAsync(slug, default);
+            await HostedExport.RunAsync(db.OpenApp(), db.OpenOwner(), kek, null, slug, path, false, null, null, TextWriter.Null);
+        }
+
+        await Export(before);
+        var first = await HostedImportTests.RunAsync(db, before, "first-copy", temp.Path);
+        Assert.True(first.Exit == HostedImport.Imported, first.Report.ToJsonString());
+
+        await op.ResumeAsync(slug, default);
+        await op.RotateDekAsync(slug, default);
+        var tenant = new TenantDb(db.OpenApp(), id, await db.TakeLeaseAsync(id, "rotation-owner"));
+        var ring = new HostedKeyRing(tenant, kek);
+        _ = ring.OpenOrCreate();
+        Assert.False(ring.RotateBatch()); // No cache rows: the rotation is complete.
+        await db.ExecuteOwnerAsync($"UPDATE tenant_leases SET state='released',owner_replica=NULL WHERE tenant_id={id}");
+        await Export(after);
+        Assert.Equal(InstanceKeys.Read(InstanceKeys.DefaultPath(before)).ImportFingerprint,
+            InstanceKeys.Read(InstanceKeys.DefaultPath(after)).ImportFingerprint);
+        var second = await HostedImportTests.RunAsync(db, after, "second-copy", temp.Path);
+        Assert.Equal(HostedImport.Refused, second.Exit);
+        Assert.Contains(second.Report["refusals"]!.AsArray(), reason =>
+            ((string?)reason)?.Contains("already imported into tenant 'first-copy'", StringComparison.Ordinal) == true);
+    }
+
+    [Fact]
     public async Task Mixed_DEK_generations_export_and_reimport_with_continuity_after_source_deletion()
     {
         using var temp = new TempDirectory();
