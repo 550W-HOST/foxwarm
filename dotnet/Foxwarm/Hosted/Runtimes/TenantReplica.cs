@@ -189,8 +189,16 @@ internal sealed class TenantReplica
         // Cancellation is the monotonic SIGTERM latch, including while callbacks are in flight.
         string HealthState() => stop.IsCancellationRequested ? "stopping" : !serving.Task.IsCompletedSuccessfully
             ? "starting" : administrativelyDraining ? "draining" : "serving";
+        string MetricsReport()
+        {
+            var active = coordinator.Published().Count;
+            var resident = renewer.Count;
+            int runtimes;
+            lock (gate) runtimes = live.Count;
+            return Metrics.HostedMetrics.Render(resident, active, runtimes);
+        }
         await using var health = options.HealthEndpoint is { } healthAddress
-            ? new HealthEndpoint(healthAddress, () => new TenantReplicaHealth(HealthState(), Replica, options.Role, coordinator.Published().Count))
+            ? new HealthEndpoint(healthAddress, () => new TenantReplicaHealth(HealthState(), Replica, options.Role, coordinator.Published().Count), MetricsReport)
             : null;
         HealthPort = health?.Port;
         using var background = new CancellationTokenSource();

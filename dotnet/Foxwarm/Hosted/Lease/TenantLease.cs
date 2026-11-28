@@ -218,19 +218,24 @@ internal sealed class TenantLease
             await timeout.ExecuteScalarAsync(token).ConfigureAwait(false);
         }
         int lockedTenantId;
+        bool takeover, expired;
         try
         {
             await using (var locking = new NpgsqlCommand(
-                "SELECT l.tenant_id FROM tenant_leases l JOIN tenants t USING (tenant_id) WHERE t.name = $1 FOR UPDATE OF l",
+                "SELECT l.tenant_id, l.owner_replica IS NOT NULL AND l.owner_replica <> $2, l.state = 'active' AND l.expires_at <= now()"
+                    + " FROM tenant_leases l JOIN tenants t USING (tenant_id) WHERE t.name = $1 FOR UPDATE OF l",
                 connection,
                 transaction
             ))
             {
                 locking.Parameters.Add(new NpgsqlParameter<string> { TypedValue = Tenant });
-                if (await locking.ExecuteScalarAsync(token).ConfigureAwait(false) is not int lockedId
-                    || expectedTenantId is not null && expectedTenantId != lockedId)
-                    return null;
-                lockedTenantId = lockedId;
+                locking.Parameters.Add(new NpgsqlParameter<string> { TypedValue = replica });
+                await using var prior = await locking.ExecuteReaderAsync(token).ConfigureAwait(false);
+                if (!await prior.ReadAsync(token).ConfigureAwait(false)) return null;
+                lockedTenantId = prior.GetInt32(0);
+                if (expectedTenantId is not null && expectedTenantId != lockedTenantId) return null;
+                takeover = prior.GetBoolean(1);
+                expired = prior.GetBoolean(2);
             }
         }
         catch (PostgresException error) when (error.SqlState == "55P03")
@@ -285,6 +290,7 @@ internal sealed class TenantLease
                 : throw new LeaseRefusedException("limits.dbStatements must be a positive whole number.");
         }
         await transaction.CommitAsync(token).ConfigureAwait(false);
+        Metrics.HostedMetrics.Acquired(takeover, expired, acquisitionStart);
         return new(tenantId, Tenant, replica, epoch) { AcquisitionStart = acquisitionStart, Profile = profile, Role = Role, SettingsRevision = revision, CredentialVersion = credentialVersion, DbStatements = dbStatements };
     }
 

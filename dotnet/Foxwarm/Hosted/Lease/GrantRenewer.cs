@@ -230,7 +230,9 @@ internal sealed class GrantRenewer : IAsyncDisposable
     {
         lock (gate)
             live.Remove(handle);
-        if (handle.TryLose(reason) && log is { } write)
+        if (!handle.TryLose(reason)) return;
+        Metrics.HostedMetrics.Fenced();
+        if (log is { } write)
             ThreadPool.UnsafeQueueUserWorkItem(
                 _ => write($"[lease] Tenant {handle.Grant.Tenant} epoch {handle.Grant.Epoch} lost: {reason}"),
                 null
@@ -319,6 +321,7 @@ internal sealed class GrantRenewer : IAsyncDisposable
                 SettingsChanged?.Invoke(handle.Grant, outcome == RenewalOutcome.CredentialRotated);
                 goto case RenewalOutcome.Renewed;
             case RenewalOutcome.Renewed:
+                Metrics.HostedMetrics.Renewed();
                 // Decided against the deadline under the handle's lock: a success that arrives
                 // after it doesn't revive the grant.
                 if (!handle.Prove(stamp + Ticks(timings.FenceAfter)))

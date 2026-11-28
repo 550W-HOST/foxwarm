@@ -85,15 +85,30 @@ internal sealed class MeshTransport(MeshAuthentication authentication, HttpMessa
         using var boundary = new AttemptBoundary(budget, context.RequestAborted, endHold);
         using var end = WebSocketEnd.Observe(context.Features, boundary.ClientEof);
         var transform = new MeshTransform(authentication, route, tenant, boundary);
-        var error = await forwarder.SendAsync(context, route.MeshAddress!, client, Config, transform, boundary.Token)
-            .ConfigureAwait(false);
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        ForwarderError error;
+        try
+        {
+            error = await forwarder.SendAsync(context, route.MeshAddress!, client, Config, transform, boundary.Token)
+                .ConfigureAwait(false);
+        }
+        catch
+        {
+            Metrics.HostedMetrics.Forwarded(started, failed: true);
+            throw;
+        }
+        var completedResponse = transform.ResponseComplete && error is ForwarderError.RequestBodyCanceled
+            or ForwarderError.RequestBodyClient or ForwarderError.RequestBodyDestination;
+        var failed = error != ForwarderError.None && !completedResponse;
+        // YARP can abort the public request after an upstream stream fails. It is terminal
+        // for routing, but still a forwarder failure for the error counter.
+        Metrics.HostedMetrics.Forwarded(started, transform.Refused || failed);
         if (transform.Refused && !context.Response.HasStarted)
         {
             context.Response.Clear();
             return DispatchOutcome.Refused;
         }
-        if (error == ForwarderError.None || context.RequestAborted.IsCancellationRequested
-            || transform.ResponseComplete && error is ForwarderError.RequestBodyCanceled or ForwarderError.RequestBodyClient or ForwarderError.RequestBodyDestination)
+        if (!failed || context.RequestAborted.IsCancellationRequested)
             return DispatchOutcome.Completed;
         if (context.Response.HasStarted)
         {

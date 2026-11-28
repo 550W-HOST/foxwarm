@@ -12,11 +12,13 @@ internal sealed class HealthEndpoint : IAsyncDisposable
     private readonly TcpListener listener;
     private readonly CancellationTokenSource stopping = new();
     private readonly Func<IHealthReport> state;
+    private readonly Func<string> metrics;
     private readonly Task accepting;
 
-    internal HealthEndpoint(IPEndPoint endpoint, Func<IHealthReport> state)
+    internal HealthEndpoint(IPEndPoint endpoint, Func<IHealthReport> state, Func<string> metrics)
     {
         this.state = state;
+        this.metrics = metrics;
         listener = new TcpListener(endpoint);
         listener.Start();
         accepting = AcceptAsync();
@@ -74,7 +76,8 @@ internal sealed class HealthEndpoint : IAsyncDisposable
                     break;
             }
             var requestLine = Encoding.ASCII.GetString(buffer, 0, length).Split("\r\n")[0].Split(' ');
-            var (status, body) = requestLine is ["GET" or "HEAD", var target, ..]
+            var isMetrics = requestLine is ["GET" or "HEAD", var metricsTarget, ..] && metricsTarget.Split('?')[0] == "/metrics";
+            var (status, body) = isMetrics ? (200, metrics()) : requestLine is ["GET" or "HEAD", var target, ..]
                 ? Respond(target.Split('?')[0])
                 : (405, "{\"error\":\"method not allowed\"}");
             var payload = requestLine is ["HEAD", ..] ? "" : body;
@@ -85,12 +88,12 @@ internal sealed class HealthEndpoint : IAsyncDisposable
                 405 => "Method Not Allowed",
                 _ => "Service Unavailable",
             };
+            var contentType = isMetrics ? "text/plain; version=0.0.4; charset=utf-8" : "application/json";
             var response =
-                $"HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n"
+                $"HTTP/1.1 {status} {reason}\r\nContent-Type: {contentType}\r\nCache-Control: no-store\r\n"
                 + $"Content-Length: {Encoding.UTF8.GetByteCount(body)}\r\nConnection: close\r\n\r\n{payload}";
-            await client
-                .SendAsync(Encoding.UTF8.GetBytes(response), SocketFlags.None, timeout.Token)
-                .ConfigureAwait(false);
+            using var stream = new NetworkStream(client, ownsSocket: false);
+            await stream.WriteAsync(Encoding.UTF8.GetBytes(response), timeout.Token).ConfigureAwait(false);
         }
         catch { }
     }
