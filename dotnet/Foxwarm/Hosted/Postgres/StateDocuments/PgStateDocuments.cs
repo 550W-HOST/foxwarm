@@ -90,7 +90,7 @@ internal sealed class PgStateDocuments(TenantDb database, Func<InstanceKeys>? ke
             database.Write(
                 tx =>
                 {
-                    if (name == StateDocumentName.McpOAuth) tx.Scalar("SELECT foxwarm_require_sealed_oauth_reader()");
+                    if (name == StateDocumentName.McpOAuth) tx.Scalar("SELECT foxwarm_require_crypto_reader()");
                     written = (long)tx.Scalar(
                         "INSERT INTO state_documents (name, text) VALUES ($1, $2)"
                             + " ON CONFLICT (tenant_id, name) DO UPDATE SET text = excluded.text,"
