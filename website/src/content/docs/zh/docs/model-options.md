@@ -82,7 +82,7 @@ effort:
 
 输入框旁的推理强度菜单会显示当前模型允许的档位。如果路由选中的模型不接受所选档位，Foxwarm 会改用该模型的默认档位。
 
-如果模型支持，可以在服务商或模型上设置 `perMessageEffort: true`，让调整推理强度前的提示前缀保持不变。Foxwarm 会把每次调整记录在对话中，保留请求顶层的初始强度。[OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) 从下一次回复起使用新档位，即使模型还在连续调用工具。[Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) 则要等到有新的用户输入，因此当前的工具调用循环可能会按原档位完成。切换模型、切换到 `none` 或从 `none` 切回时，可能需要重新开始缓存。对于 Anthropic，如果在 `extraFields` 中把 `thinking.type` 设为 `between_tools` 或 `disabled`，按消息调整强度不会生效。
+推理强度是每个请求的一部分，所以修改它通常会让服务商重新处理整个对话，而不是从提示缓存读取。如果模型支持在对话中调整推理强度，可以在服务商或模型上设置 `perMessageEffort: true` 来保留提示缓存。Foxwarm 会把每次调整记录在对话中，请求顶层的推理强度保持不变。[OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) 从下一次回复起使用新档位，即使模型还在连续调用工具。[Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) 则要等到有新的用户输入，因此当前的工具调用循环可能会按原档位完成。切换模型、切换到 `none` 或从 `none` 切回时，可能需要重新开始缓存。对于 Anthropic，如果在 `extraFields` 中把 `thinking.type` 设为 `between_tools` 或 `disabled`，按消息调整强度不会生效。
 
 ## 单模型设置
 
