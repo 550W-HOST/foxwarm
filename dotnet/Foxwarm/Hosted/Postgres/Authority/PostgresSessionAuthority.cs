@@ -293,6 +293,7 @@ internal sealed class PostgresSessionAuthority : ISessionAuthority
         var head = result.Committed;
         known = new(history, new(head.Lifetime, head.Version, [], head.Parts, head.Layout));
         backend.Observe(result.Committed.Stats);
+        backend.ArchiveInserted?.Invoke(result.Inserted);
         return result.Inserted;
     }
 

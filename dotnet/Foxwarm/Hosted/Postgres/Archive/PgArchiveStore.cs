@@ -18,7 +18,7 @@ internal sealed partial class PgArchiveStore(TenantDb database) : IArchiveStore
     public IArchiveSession ForSession(string sessionId)
     {
         ArgumentException.ThrowIfNullOrEmpty(sessionId);
-        return new PgArchiveSession(database, sessionId);
+        return new PgArchiveSession(database, sessionId, PublishActivity);
     }
 
     public IAsyncDisposable AcquireWriter() => NoWriter.Instance;

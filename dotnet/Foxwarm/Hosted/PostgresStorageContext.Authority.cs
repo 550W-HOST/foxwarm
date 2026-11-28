@@ -10,6 +10,9 @@ internal sealed partial class PostgresStorageContext
     partial void CreateAuthority(ref ISessionAuthorityBackend? store)
     {
         if (archive is { } rows)
-            store = new PostgresSessionAuthorityBackend(Database, rows.ForSession, ScratchRoot, imageBlobs);
+            store = new PostgresSessionAuthorityBackend(Database, rows.ForSession, ScratchRoot, imageBlobs)
+            {
+                ArchiveInserted = rows is Postgres.Archive.PgArchiveStore pg ? pg.PublishActivity : null
+            };
     }
 }

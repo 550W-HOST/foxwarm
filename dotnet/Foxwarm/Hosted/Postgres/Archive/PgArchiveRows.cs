@@ -101,6 +101,7 @@ internal sealed record PgArchiveInserted(
     IReadOnlyList<ArchiveMessageRecord> Messages
 )
 {
+    internal bool ActivityNeedsRepair { get; init; }
     internal static readonly PgArchiveInserted None = new([], []);
 }
 
@@ -221,7 +222,10 @@ internal static partial class PgArchiveRows
         var messages = batch.Messages.Count == 0
             ? []
             : await InsertMessagesAsync(tx, batch.SessionId, batch.Messages, async, token).ConfigureAwait(false);
-        return new(blocks, messages);
+        return new(blocks, messages)
+        {
+            ActivityNeedsRepair = batch.Current && !PgActivityIndex.RecordLive(tx, messages)
+        };
     }
 
     private static async ValueTask<IReadOnlyList<ArchiveMessageRecord>> InsertMessagesAsync(

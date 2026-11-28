@@ -25,6 +25,8 @@ internal sealed class PostgresSessionAuthorityBackend : ISessionAuthorityBackend
         ImageBlobs = imageBlobs;
     }
 
+    internal Action<Archive.PgArchiveInserted>? ArchiveInserted { get; init; }
+
     internal TenantDb Database { get; }
 
     /// <summary>Opens one Session's Archive view; null while the build has no Archive store.</summary>

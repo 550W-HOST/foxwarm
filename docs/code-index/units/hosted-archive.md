@@ -1,6 +1,6 @@
 # Unit: Hosted Archive and identity ledger
 
-Files: `dotnet/Foxwarm/Hosted/Schema/Migrations/0300_archive.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0301_archive_direct_effects.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0302_identity_pending_move.sql`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveRows.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveRows.Identity.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveReads.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveSession.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveStore.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveStore.DirectEffects.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgIdentityLedger.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/ArchiveSequenceProjection.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Archive.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Identities.cs`, `dotnet/Foxwarm/Sessions/Storage/ArchiveRowAdmission.cs`
+Files: `dotnet/Foxwarm/Hosted/Schema/Migrations/0300_archive.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0301_archive_direct_effects.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0302_identity_pending_move.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0303_activity.sql`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveStore.Activity.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgActivityIndex.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveRows.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveRows.Identity.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveReads.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveSession.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveStore.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgArchiveStore.DirectEffects.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/PgIdentityLedger.cs`, `dotnet/Foxwarm/Hosted/Postgres/Archive/ArchiveSequenceProjection.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Archive.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Identities.cs`, `dotnet/Foxwarm/Sessions/Storage/ArchiveRowAdmission.cs`
 Tests: `dotnet/Foxwarm.Tests/Hosted/PgArchiveRowsTests.cs`, `dotnet/Foxwarm.Tests/Hosted/ArchiveSequenceProjectionTests.cs`, `dotnet/Foxwarm.Tests/Hosted/ArchiveGoldenComparisonTests.cs`, `dotnet/Foxwarm.Tests/Storage/ArchiveStoreContractTests.cs`, `dotnet/Foxwarm.Tests/Storage/IdentityLedgerContractTests.cs`, `dotnet/Foxwarm.Tests/Sessions/IdentityTestStorage.cs`
 
 ## Purpose
@@ -17,7 +17,7 @@ PostgreSQL implementation of the [Archive](./storage-context.md#archive) and the
 - **Extracted columns.** `archive_messages` carries two values computed from `message_json` at insert, replacing the JSON functions the SQLite readers run: `model_visible` (the `modelVisible` flag, for substantive windows) and `sequence_data` ([D-hosted-archive-sequence-projection](#d-hosted-archive-sequence-projection)).
 - **Grants.** The runtime role has `SELECT`, `INSERT` and `DELETE` (the exact rollback of rows an attempt inserted). `UPDATE` is granted only on the identity columns that an identity rename rewrites: `session_id` of messages and blocks, and `session_id`, `parent_session_id` and `updated_at` of branches. Reservations are insert-only.
 - **One reservation table.** `session_id_reservations` is the single authority for committed identity mappings. File mode keeps a JSONL ledger with a SQLite mirror; here there is nothing to mirror, so the mismatch recovery case doesn't exist.
-- **Not stored:** Vector checkpoints (`archive_checkpoints`), the derived activity index (`archive_tool_effects` and its metadata), the legacy import state, and the branch column `fork_block_raw_end_seq`, which older installations carry but no reader uses. Vector and the activity index are off in hosted P1 and are rebuilt from Archive rows when they arrive (P3).
+- **Not stored:** Vector checkpoints (`archive_checkpoints`), the legacy import state, and the branch column `fork_block_raw_end_seq`, which older installations carry but no reader uses. 
 
 ### D-hosted-archive-row-insert
 
@@ -55,6 +55,12 @@ PostgreSQL implementation of the [Archive](./storage-context.md#archive) and the
 ### D-hosted-archive-direct-effects
 
 **User decision (2026-11-26): hosted P1 stores the Activity direct effect records; import migrates them; the derived index and System › Activity stay in P3.** Migration 0301 creates `archive_direct_effects` with the file table's columns and an identity `id` for insertion order. `RecordDirectEffectAsync` appends one row in a fenced transaction; the runtime role has `SELECT`, `INSERT` and `UPDATE (session_id)` for renames, so records are never deleted. `ReadDirectEffects` reads them in insertion order for import checks and tests.
+
+### Hosted Activity
+
+Migration 0303 derives tenant-scoped `archive_tool_effects` from physical tool messages. `archive_effects_metadata` checkpoints each completed source, including messages with zero effects. Both tables follow exact compensation and identity moves through cascading composite foreign keys. The existing direct records stay independent. A writer projects newly inserted self-contained tool rows inside its Archive transaction's savepoint; a projection failure rolls back only that savepoint. The tenant's Activity listeners hear about the result after commit. Historical-format calls, imports, and earlier writers leave their sources for backfill.
+
+The backfill selects missing checkpoints in bounded batches and projects them with their original issuing model and initiating input where needed. Effects and checkpoint commit in the same fenced transaction. Ownership handoff resumes at the missing sources. The shared [Activity presentation](./activity-index.md) merges filtered SQL pages from both tables and delivers `activity-changed` to administrator clients. `HostedActivityTests` covers failed live projection, interrupted backfill and takeover, rename, filtering and cursor paging.
 
 ### D-hosted-identity-ledger
 

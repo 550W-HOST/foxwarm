@@ -37,6 +37,8 @@ public sealed class TenantTableIsolationTests
         new("archive_branches", "session_id, created_at, updated_at", "'s', 0, 0"),
         new("session_id_reservations", "session_id, canonical_session_id, created_at, updated_at", "'s', 's', 0, 0"),
         new("archive_direct_effects", "session_id, started_at, origin, tool, outcome", "'s', 0, 'session', 'read', 'success'"),
+        new("archive_effects_metadata", "session_id, seq", "'s', 1"),
+        new("archive_tool_effects", "session_id, seq, part, sub, started_at, origin, tool, outcome", "'s', 1, 0, 0, 0, 'model', 'read', 'ok'"),
         new("session_identity_pending_move", "record", "'{}'"),
         new("tasks", "id, title, status, \"createdAt\", \"updatedAt\"", "'task', 'fixture', 'open', 0, 0"),
         new("task_notes", "\"taskId\", text, \"createdAt\"", "'task', 'note', 0"),

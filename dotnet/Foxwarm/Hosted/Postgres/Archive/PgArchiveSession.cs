@@ -9,7 +9,7 @@ namespace Foxwarm.Hosted.Postgres.Archive;
 /// <see cref="SqliteArchiveMessageStore"/>. Every write is one fenced transaction; every read is
 /// one read transaction, so an effective read sees its whole lineage in one snapshot.
 /// </summary>
-internal sealed class PgArchiveSession(TenantDb database, string sessionId) : IArchiveSession
+internal sealed class PgArchiveSession(TenantDb database, string sessionId, Action<PgArchiveInserted>? committed = null) : IArchiveSession
 {
     public string SessionId => sessionId;
 
@@ -65,6 +65,7 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId) : IA
                 new PgWriteOptions(Verify: tx => PgArchiveRows.Stored(tx, sessionId, inserted))
             )
             .ConfigureAwait(false);
+        committed?.Invoke(inserted);
         return select(inserted);
     }
 
@@ -89,10 +90,12 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId) : IA
     private PgArchiveInserted Insert(PgArchiveBatch batch)
     {
         var inserted = PgArchiveInserted.None;
-        return database.Write(
+        database.Write(
             tx => inserted = PgArchiveRows.Insert(tx, batch),
             new PgWriteOptions(Verify: tx => PgArchiveRows.Stored(tx, sessionId, inserted))
         );
+        committed?.Invoke(inserted);
+        return inserted;
     }
 
     public void RollbackInsertedMessages(IReadOnlyList<ArchiveMessageRecord> records)
