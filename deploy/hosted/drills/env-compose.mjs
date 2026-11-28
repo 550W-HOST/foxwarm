@@ -3,7 +3,7 @@
 // the orchestrator: it kills, stops, starts and partitions containers (a partition disconnects
 // the replica from the backend network that holds PostgreSQL and the object store).
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { until, sleep, getJson } from './util.mjs'
@@ -22,7 +22,7 @@ function exec(file, args, { env = process.env, input } = {}) {
   })
 }
 
-export async function composeEnvironment() {
+export async function composeEnvironment({ chainTls = false } = {}) {
   const image = process.env.FOXWARM_HOSTED_IMAGE || 'foxwarm-hosted:local'
   const nextImage = process.env.FOXWARM_HOSTED_NEXT_IMAGE || image
   const project = process.env.FOXWARM_DRILL_PROJECT || 'foxwarm-drill'
@@ -42,9 +42,10 @@ export async function composeEnvironment() {
     FOXWARM_DRILL_SECRETS: secrets,
     FOXWARM_DRILL_PUBLIC_PORT: String(publicPort),
     FOXWARM_DRILL_MOCK_PORT: String(mockPort),
+    FOXWARM_DRILL_TLS_DIR: join(root, 'tls'),
   }
   const compose = (args, options = {}) =>
-    exec('docker', ['compose', '-p', project, '-f', join(deploy, 'compose.yaml'), '-f', join(here, 'compose.drill.yaml'), '--profile', 'drill', ...args], { env: { ...env, ...images }, ...options })
+    exec('docker', ['compose', '-p', project, '-f', join(deploy, 'compose.yaml'), '-f', join(here, 'compose.drill.yaml'), ...(chainTls ? ['-f', join(here, 'compose.tls.yaml')] : []), '--profile', 'drill', ...args], { env: { ...env, ...images }, ...options })
   const must = async (args, options) => {
     const result = await compose(args, options)
     if (result.code !== 0) throw new Error(`docker compose ${args.join(' ')} failed (${result.code}): ${result.stderr}${result.stdout}`)
@@ -72,8 +73,30 @@ export async function composeEnvironment() {
     // HAProxy's check interval (1 s) plus re-resolution (1 s) and a margin.
     entrySettleMs: 3000,
     compose,
+    frontUrl: async slot => `http://${await address(service(slot))}:3001`,
+    imageId: slot => inspect(service(slot), '{{.Image}}'),
+    async mixedImages() {
+      const identify = async tag => {
+        const info = await exec('docker', ['image', 'inspect', tag])
+        if (info.code !== 0) throw new Error(info.stderr)
+        const [item] = JSON.parse(info.stdout)
+        const revision = item.Config.Labels?.['org.opencontainers.image.revision']
+        if (!/^[0-9a-f]{40}$/.test(revision ?? '')) throw new Error(`${tag} needs a full source revision label`)
+        const hash = await exec('docker', ['run', '--rm', '--entrypoint', 'sha256sum', tag, '/app/Foxwarm'])
+        if (hash.code !== 0) throw new Error(`Reading Main executable from ${tag}: ${hash.stderr}`)
+        return { tag, id: item.Id, revision, binary: hash.stdout.split(/\s+/)[0] }
+      }
+      const old = await identify(image), next = await identify(nextImage)
+      if (old.revision === next.revision || old.binary === next.binary) throw new Error('Mixed qualification needs two different P2 Main builds')
+      return { old, next }
+    },
 
     async setup() {
+      if (chainTls) {
+        mkdirSync(env.FOXWARM_DRILL_TLS_DIR)
+        const pki = await exec('sh', [join(here, 'tls-certificates.sh'), env.FOXWARM_DRILL_TLS_DIR])
+        if (pki.code !== 0) throw new Error('Certificate fixture: ' + pki.stderr)
+      }
       const generated = await exec('sh', [join(deploy, 'generate-secrets.sh'), secrets])
       if (generated.code !== 0) throw new Error(generated.stderr)
       await must(['up', '-d', '--wait', 'postgres', 'versitygw', 'mock-llm', 'proxy'])
@@ -99,6 +122,12 @@ export async function composeEnvironment() {
     async token({ tenant } = {}) {
       const slot = slots.find(item => running.get(item))
       return await compose(['exec', '-T', service(slot), '/app/Foxwarm', 'hosted', 'token', ...(tenant ? ['--tenant', tenant] : [])])
+    },
+
+    async upgradeControlPlane() {
+      images.FOXWARM_HOSTED_IMAGE = nextImage
+      await must(['run', '--rm', '--no-deps', 'migrate'])
+      await must(['up', '-d', '--no-deps', 'operator'])
     },
 
     async startMaster() {

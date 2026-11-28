@@ -14,6 +14,7 @@
 // Usage: node mock-llm.mjs [--port <n>] [--host <address>]
 import { createServer } from 'node:http'
 import { fileURLToPath } from 'node:url'
+import { serveChains } from './tls-peer.mjs'
 
 const args = process.argv.slice(2)
 const option = (name, fallback) => {
@@ -23,6 +24,8 @@ const option = (name, fallback) => {
 const port = Number(option('--port', process.env.PORT || '8080'))
 const host = option('--host', '0.0.0.0')
 
+const tlsDir = option('--tls-dir')
+const tlsStats = tlsDir ? serveChains(tlsDir) : null
 const requests = []
 const rounds = new Map()
 const scripts = new Map()
@@ -71,6 +74,7 @@ async function readBody(req) {
 const server = createServer(async (req, res) => {
   try {
     if (req.url.startsWith('/__drill/')) {
+      if (tlsStats && req.method === 'GET' && req.url === '/__drill/tls') return json(res, 200, tlsStats)
       if (req.method === 'GET' && req.url === '/__drill/requests')
         return json(res, 200, requests.map(({ res: _res, ...row }) => row))
       const body = JSON.parse((await readBody(req)) || '{}')

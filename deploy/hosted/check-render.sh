@@ -35,6 +35,10 @@ docker compose -f "$work/stack/compose.yaml" --profile master config --format js
 echo "compose: compose.yaml renders"
 FOXWARM_DRILL_SECRETS="$work/secrets" docker compose -f "$work/stack/compose.yaml" -f "$work/stack/drills/compose.drill.yaml" --profile drill config --quiet
 echo "compose: compose.yaml with drills/compose.drill.yaml renders"
+FOXWARM_DRILL_SECRETS="$work/secrets" FOXWARM_DRILL_TLS_DIR="$work/tls" docker compose \
+  -f "$work/stack/compose.yaml" -f "$work/stack/drills/compose.drill.yaml" -f "$work/stack/drills/compose.tls.yaml" \
+  --profile drill config --quiet
+echo "compose: private issuer drill overlay renders"
 
 parse() { # $1: a deployment configuration file
   if [ -n "${FOXWARM_CHECK_BINARY:-}" ]; then

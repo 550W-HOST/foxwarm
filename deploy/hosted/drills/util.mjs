@@ -98,6 +98,7 @@ export function tenantRequest(base, token, authority) {
     if (token) headers.authorization = 'Bearer ' + token
     if (body) headers['content-type'] = 'application/json'
     const req = request(new URL(path, base), { method, headers, signal: AbortSignal.timeout(45000) }, res => {
+      res.once('error', reject)
       res.setEncoding('utf8')
       let text = ''
       res.on('data', data => { text += data })

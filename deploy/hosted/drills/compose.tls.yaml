@@ -1,0 +1,16 @@
+# Added only for the local issuer drill. Only the public root enters the replicas.
+services:
+  foxwarm-1:
+    environment:
+      SSL_CERT_FILE: /etc/foxwarm/drill-root.pem
+    volumes:
+      - ${FOXWARM_DRILL_TLS_DIR:?}/root.pem:/etc/foxwarm/drill-root.pem:ro
+  foxwarm-2:
+    environment:
+      SSL_CERT_FILE: /etc/foxwarm/drill-root.pem
+    volumes:
+      - ${FOXWARM_DRILL_TLS_DIR:?}/root.pem:/etc/foxwarm/drill-root.pem:ro
+  mock-llm:
+    command: ["node", "/drill/mock-llm.mjs", "--port", "8080", "--tls-dir", "/tls"]
+    volumes:
+      - ${FOXWARM_DRILL_TLS_DIR:?}/peer:/tls:ro

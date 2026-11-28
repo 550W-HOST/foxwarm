@@ -192,6 +192,10 @@ For an existing hosted tenant that used a separate Agents volume, stop its repli
 
 `drills/run.mjs` checks the failover contracts against local processes or this Compose stack: a turn interrupted by killing the owner, a database partition, the upgrade refusals, a rolling update and an import. CI runs them on the Compose stack with `check-render.sh`, which validates the Compose files and the Helm chart, and `kind/check.mjs`, which installs the chart on a kind cluster and checks the migration hook, the probes and a takeover after the owner pod is deleted. See [hosted packaging](../../docs/code-index/units/hosted-packaging.md).
 
+For a two-build qualification, dispatch **Tests** with `hosted_baseline` and `hosted_candidate` set to the full Git commits of an explicitly compatible P2 pair. Check the migration and reader floors, mesh protocol, ingress and driver contracts before choosing the pair. The `hosted-mixed` artifact identifies both images and the native Main executables and records the two tenants’ grants and verified histories through both generations. It covers ordinary tenants without scoped Provider resources; a deployment requiring a coordinated stop is outside this rolling scenario.
+
+The image checks also exercise guarded HTTPS through Setup. `--drills public-tls` sends an anonymous GET to the GitHub API and checks the upstream HTTP response using the stock CA store. `--drills chain-tls` runs separately with a disposable issuer and a counted certificate listener. Run each against a fresh Compose drill stack.
+
 ## The master host
 
 Enable the master host only if the deployment has an operator tenant. It runs trusted operator Agents with local exec, Code, terminals, the Main browser and stdio MCP. It carries the runtime database credentials and KEK, and serves only the operator profile. Set configuration through Setup or `ctl config`; the operator's structured configuration is stored in PostgreSQL.

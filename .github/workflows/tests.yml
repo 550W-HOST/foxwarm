@@ -5,6 +5,13 @@ on:
     branches: [testing, main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      hosted_baseline:
+        description: 'Optional: full baseline commit for a compatible two-build hosted rollout'
+        type: string
+      hosted_candidate:
+        description: 'Full candidate commit for that rollout (required with hosted_baseline)'
+        type: string
   schedule:
     - cron: '17 3 * * *'
 
@@ -314,7 +321,6 @@ jobs:
     timeout-minutes: 90
     env:
       FOXWARM_HOSTED_IMAGE: foxwarm-hosted:ci
-      FOXWARM_HOSTED_NEXT_IMAGE: foxwarm-hosted:ci-next
       FOXWARM_MASTER_IMAGE: foxwarm-master:ci
     steps:
       - name: Check out repository
@@ -354,9 +360,8 @@ jobs:
       - name: Build the hosted image
         id: image
         run: |
-          docker build --progress=plain --target hosted -t "$FOXWARM_HOSTED_IMAGE" .
-          # Version N+1 of the rolling-update drill: the same build under another tag.
-          docker tag "$FOXWARM_HOSTED_IMAGE" "$FOXWARM_HOSTED_NEXT_IMAGE"
+          docker build --progress=plain --target hosted --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$FOXWARM_HOSTED_IMAGE" .
+          docker image inspect -f '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$FOXWARM_HOSTED_IMAGE" | tee "$RUNNER_TEMP/hosted-image.txt"
           docker image ls "$FOXWARM_HOSTED_IMAGE" --format 'size {{.Size}}'
       - name: Qualify hosted decoder confinement and recovery from worker faults
         timeout-minutes: 2
@@ -401,6 +406,16 @@ jobs:
         run: deploy/hosted/check-render.sh
       - name: Compose drills
         run: node deploy/hosted/drills/run.mjs --env compose --drills smoke,partition,rolling,fence,import,master --report "$RUNNER_TEMP/hosted-drills.json"
+      - name: Guarded public HTTPS with the stock NativeAOT image trust store
+        run: |
+          if ! node deploy/hosted/drills/run.mjs --env compose --drills public-tls --report "$RUNNER_TEMP/hosted-public-tls.json"; then
+            # Diagnostic only: separate an upstream outage, DNS or public chain problem
+            # on this runner from a failed packaged-client check. Never substitute a pass.
+            curl --noproxy '*' --max-time 10 -sS -o /dev/null -w 'runner HTTPS status %{http_code}, TLS verify %{ssl_verify_result}\n' https://api.github.com/models || true
+            exit 1
+          fi
+      - name: Guarded HTTPS with an incomplete chain in the NativeAOT image
+        run: node deploy/hosted/drills/run.mjs --env compose --drills chain-tls --report "$RUNNER_TEMP/hosted-chain-tls.json"
       # The chart on Kubernetes: hook order, probes and a takeover.
       - name: Helm chart on kind
         if: ${{ !cancelled() && steps.image.outcome == 'success' }}
@@ -416,8 +431,55 @@ jobs:
           path: |
             ${{ runner.temp }}/hosted-drills.json
             ${{ runner.temp }}/hosted-kind.json
+            ${{ runner.temp }}/hosted-public-tls.json
+            ${{ runner.temp }}/hosted-chain-tls.json
             ${{ runner.temp }}/hosted-packages.txt
+            ${{ runner.temp }}/hosted-image.txt
           if-no-files-found: ignore
+          retention-days: 7
+
+  hosted-mixed:
+    if: ${{ github.event_name == 'workflow_dispatch' && (inputs.hosted_baseline != '' || inputs.hosted_candidate != '') }}
+    name: Compatible hosted Main builds under tenant traffic
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      BASELINE: ${{ inputs.hosted_baseline }}
+      CANDIDATE: ${{ inputs.hosted_candidate }}
+      FOXWARM_HOSTED_IMAGE: foxwarm-hosted:baseline
+      FOXWARM_HOSTED_NEXT_IMAGE: foxwarm-hosted:candidate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - name: Build the exact compatible revisions
+        run: |
+          set -eu
+          [[ "$BASELINE" =~ ^[0-9a-f]{40}$ && "$CANDIDATE" =~ ^[0-9a-f]{40}$ && "$BASELINE" != "$CANDIDATE" ]]
+          git merge-base --is-ancestor "$BASELINE" "$CANDIDATE"
+          git diff --name-status "$BASELINE" "$CANDIDATE" -- dotnet/Foxwarm Dockerfile > "$RUNNER_TEMP/hosted-product-delta.txt"
+          test -s "$RUNNER_TEMP/hosted-product-delta.txt"
+          build() {
+            git worktree add --detach "$RUNNER_TEMP/product" "$1"
+            docker build --target hosted --label "org.opencontainers.image.revision=$1" -t "$2" "$RUNNER_TEMP/product"
+            git worktree remove "$RUNNER_TEMP/product"
+          }
+          build "$BASELINE" "$FOXWARM_HOSTED_IMAGE"
+          build "$CANDIDATE" "$FOXWARM_HOSTED_NEXT_IMAGE"
+      - name: Serve and forward tenant-specific histories across the rollout
+        run: node deploy/hosted/drills/run.mjs --env compose --drills mixed --report "$RUNNER_TEMP/hosted-mixed.json"
+      - name: Upload mixed-version evidence
+        if: ${{ always() }}
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: hosted-mixed
+          path: |
+            ${{ runner.temp }}/hosted-product-delta.txt
+            ${{ runner.temp }}/hosted-mixed.json
           retention-days: 7
 
   chromium:

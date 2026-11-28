@@ -7,12 +7,15 @@
 //
 // Process environment: FOXWARM_TEST_PG_PREFIX, FOXWARM_TEST_VERSITYGW and a Foxwarm build
 // (FOXWARM_DRILL_BINARY, default the managed Debug build). Compose environment: a Docker
-// daemon, the hosted image in FOXWARM_HOSTED_IMAGE and its N+1 tag in FOXWARM_HOSTED_NEXT_IMAGE.
+// daemon and FOXWARM_HOSTED_IMAGE. `mixed` also needs a separately built P2-compatible
+// FOXWARM_HOSTED_NEXT_IMAGE, both with org.opencontainers.image.revision labels.
 import { writeFileSync } from 'node:fs'
 import { processEnvironment } from './env-process.mjs'
 import { composeEnvironment } from './env-compose.mjs'
 import * as drills from './drills.mjs'
 import {masterHost} from './master.mjs'
+import { mixed } from './mixed.mjs'
+import { publicTls, chainTls } from './tls.mjs'
 import { log, assert } from './util.mjs'
 
 const args = process.argv.slice(2)
@@ -22,9 +25,15 @@ const option = (name, fallback) => {
 }
 const selected = option('--drills', 'smoke,partition,rolling,fence,import').split(',')
 const kind = option('--env', 'process')
-const env = kind === 'compose' ? await composeEnvironment() : await processEnvironment()
+if (kind !== 'compose' && selected.some(name => ['mixed', 'chain-tls'].includes(name)))
+  throw new Error('The mixed and chain-tls drills require the packaged Compose environment')
+if (selected.includes('chain-tls') && selected.length !== 1) throw new Error('Run chain-tls alone with its private trust anchor')
+const env = kind === 'compose' ? await composeEnvironment({ chainTls: selected.includes('chain-tls') }) : await processEnvironment()
 const results = { environment: kind, started: new Date().toISOString(), drills: {} }
 const order = [
+  ['public-tls', publicTls],
+  ['chain-tls', chainTls],
+  ['mixed', mixed],
   ['smoke', drills.smoke],
   ['partition', drills.partition],
   ['fence', drills.upgradeFence],

@@ -103,8 +103,8 @@ async function psql(sql) {
   const { stdout } = await kubectl(['exec', 'deploy/postgres', '--', 'psql', '-U', 'postgres', '-d', 'foxwarm', '-tAc', sql])
   return stdout.trim()
 }
-async function lease() {
-  const row = await psql("SELECT l.owner_replica, l.epoch, l.state FROM tenant_leases l JOIN tenants t USING (tenant_id) WHERE t.name = 'default'")
+async function lease(slug = 'default') {
+  const row = await psql(`SELECT l.owner_replica, l.epoch, l.state FROM tenant_leases l JOIN tenants t USING (tenant_id) WHERE t.name = '${slug}'`)
   const [owner, epoch, state] = row.split('|')
   return { owner, epoch: Number(epoch), state }
 }
@@ -143,9 +143,9 @@ function ownershipMonitor() {
  * `seconds`. The PostgreSQL image has no HTTP client, so the request is written with bash's
  * /dev/tcp and the status line read back.
  */
-async function serviceProbe(token, seconds) {
+async function serviceProbe(token, seconds, slug = 'default') {
   const count = Math.round(seconds * 4)
-  const request = `GET /api/sessions HTTP/1.1\\r\\nHost: default.test\\r\\nAuthorization: Bearer %s\\r\\nConnection: close\\r\\n\\r\\n`
+  const request = `GET /api/sessions HTTP/1.1\\r\\nHost: ${slug}.test\\r\\nAuthorization: Bearer %s\\r\\nConnection: close\\r\\n\\r\\n`
   const script = [
     `for i in $(seq ${count}); do`,
     '  started=$(date +%s%3N)',
@@ -242,7 +242,7 @@ SQL`])
   await serviceProbe('',1)
   const roles = await until(async () => {
     const rows = await statuses(), grant = await lease()
-    const owner = rows.find(row => row.replica === grant.owner && row.ready && row.tenants === 1)
+    const owner = rows.find(row => row.replica === grant.owner && row.ready && row.tenants > 0)
     const peer = rows.find(row => row.replica !== grant.owner && row.ready)
     return owner && peer ? {owner,peer} : null
   }, 'both replicas ready with one published tenant',120000,500)
@@ -266,8 +266,22 @@ SQL`])
   // ---- takeover after the owner pod is deleted
   const token = (await kubectl(['exec', roles.owner.pod, '--', '/app/Foxwarm', 'hosted', 'token'])).stdout.trim()
   assert(token.length > 0, '`hosted token` prints the sign-in token')
+  // These fixture names prefer opposite ordinals. Qualify the other tenant's active
+  // generation through the Service while the first owner's ordinal is replaced.
+  const sibling = roles.peer.pod.endsWith('-1') ? 'companion' : 'coral'
+  await psql(`WITH t AS (INSERT INTO tenants(name) VALUES ('${sibling}') RETURNING tenant_id)
+    INSERT INTO tenant_leases(tenant_id) SELECT tenant_id FROM t;
+    INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'${sibling}.test','primary' FROM tenants WHERE name='${sibling}'`)
+  await serviceProbe('', 1, sibling)
+  const siblingBefore = await until(async () => {
+    const l = await lease(sibling)
+    return l.state === 'active' && l.owner === roles.peer.replica && l
+  }, 'companion tenant active on surviving ordinal')
+  const siblingToken = (await kubectl(['exec', roles.peer.pod, '--', '/app/Foxwarm', 'hosted', 'token', '--tenant', sibling])).stdout.trim()
+  assert(siblingToken && siblingToken !== token, 'separate tenant credentials')
+  assert((await serviceProbe(siblingToken, 1, sibling)).failed === 0, 'companion serves before the deletion')
   const monitor = ownershipMonitor()
-  const probing = serviceProbe(token, 30)
+  const probing = Promise.all([serviceProbe(token, 30), serviceProbe(siblingToken, 30, sibling)])
   // Evidence of the old owner's stop: its log with timestamps, its container's termination, and
   // the lease row.
   const ownerLog = stream(['logs', '-f', '--timestamps', roles.owner.pod])
@@ -290,7 +304,7 @@ SQL`])
   await kubectl(['delete', 'pod', roles.owner.pod, '--wait=false'])
   const next = await until(async () => {
     const grant = await lease()
-    const owner = (await statuses()).find(row => row.replica === grant.owner && row.ready && row.tenants === 1)
+    const owner = (await statuses()).find(row => row.replica === grant.owner && row.ready && row.tenants > 0)
     return owner && owner.pod !== roles.owner.pod && grant.epoch > before.epoch ? {...owner,epoch:grant.epoch} : null
   }, 'the standby owns the tenant at a higher epoch', 90000, 250)
   const takeoverMs = Date.now() - deletedAt
@@ -301,7 +315,11 @@ SQL`])
     const replaced = rows.find(row => row.ready && row.pod === roles.owner.pod && row.replica !== roles.owner.replica)
     return rows.length === 2 ? replaced : null
   }, 'the replacement pod stands by', 120000, 500)
-  const served = await probing
+  const [served, siblingServed] = await probing
+  const siblingAfter = await lease(sibling)
+  assert(siblingAfter.owner === siblingBefore.owner && siblingAfter.epoch === siblingBefore.epoch && siblingAfter.state === 'active', 'companion kept its active generation')
+  assert((await serviceProbe(siblingToken, 1, sibling)).failed === 0, 'companion serves after the deletion')
+  results.companion = { tenant: sibling, before: siblingBefore, after: siblingAfter, served: siblingServed }
   await monitor.stop()
   sampling = false
   await leaseLoop
