@@ -5,7 +5,7 @@ using static Foxwarm.Vector.VectorText;
 
 namespace Foxwarm.Vector;
 
-internal sealed partial class VectorRuntime : IAsyncDisposable
+internal sealed partial class VectorRuntime : IVectorOwner
 {
     private sealed class Batch
     {
@@ -20,12 +20,11 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
     private readonly string archivePath;
     private readonly string databaseRoot;
     private readonly VectorConfiguration config;
-    // Vector runs only in file mode (hosted mode has no Vector), so this client is unguarded.
     private readonly HttpClient embeddings = EmbeddingsClient();
 
-    internal static HttpClient EmbeddingsClient() =>
+    internal static HttpClient EmbeddingsClient(Foxwarm.Net.EgressPolicy? policy = null) =>
         Foxwarm.Net.EgressHttp.Client(
-            Foxwarm.Net.EgressPolicy.Unguarded,
+            policy ?? Foxwarm.Net.EgressPolicy.Unguarded,
             Foxwarm.Net.EgressPurpose.Model,
             new Foxwarm.Net.EgressHandlerOptions
             {
@@ -66,7 +65,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         catch { }
     }
 
-    internal async Task StartAsync(CancellationToken cancellationToken = default)
+    public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         await table.OpenAsync(databaseRoot);
@@ -97,7 +96,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         startup = StartupAsync();
     }
 
-    internal async Task WaitForStartupAsync()
+    public async Task WaitForStartupAsync()
     {
         await startup;
         await Lexical.WaitForStartupAsync();
@@ -154,18 +153,22 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
     }
 
     internal async Task<float[]> EmbeddingAsync(string text, bool query = false)
+        => await RequestEmbeddingAsync(embeddings, config, EmbeddingRedaction, text, query, default);
+
+    internal static async Task<float[]> RequestEmbeddingAsync(HttpClient client, VectorConfiguration config,
+        Func<string, string>? redact, string text, bool query, CancellationToken token)
     {
         var uri = new UriBuilder(config.BaseUrl!);
         uri.Path = uri.Path.TrimEnd('/') + "/embeddings";
-        if (EmbeddingRedaction is { } redact)
+        if (redact is not null)
             text = redact(text);
         var input = WellFormed(Truncate((query ? QueryPrefix : "") + text));
-        using var response = await embeddings.PostAsJsonAsync(
+        using var response = await client.PostAsJsonAsync(
             uri.Uri,
             new JsonObject { ["model"] = "qwen3-embedding:0.6b", ["input"] = input },
-            MainJsonContext.Text.JsonObject
+            MainJsonContext.Text.JsonObject, token
         );
-        var bodyText = await response.Content.ReadAsStringAsync();
+        var bodyText = await response.Content.ReadAsStringAsync(token);
         JsonObject? body;
         try
         {
@@ -208,7 +211,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
             );
     }
 
-    internal JsonObject Status(string id)
+    public JsonObject Status(string id)
     {
         var checkpoint = Archive(id).VectorCheckpoint();
         var maxima = Archive(id).LocalVectorStats();
@@ -286,7 +289,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         }
     }
 
-    internal void Schedule(string id, long seq, int tokens, long block)
+    public void Schedule(string id, long seq, int tokens, long block)
     {
         Lexical.Schedule(id, seq, block);
         lock (scheduling)
@@ -388,7 +391,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         return task;
     }
 
-    internal Task<long> ForceAsync(string id, long seq, long block)
+    public Task<long> ForceAsync(string id, long seq, long block)
     {
         Lexical.Force(id, seq, block);
         lock (scheduling)
@@ -473,7 +476,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         return next;
     }
 
-    internal async Task<int> IndexFactsAsync(ArchiveBlockRecord block)
+    public async Task<int> IndexFactsAsync(ArchiveBlockRecord block)
     {
         var rows = VectorRows.Facts(
             ArchiveContextReader.HydrateBlock(Archive(block.SessionId), block)
@@ -486,7 +489,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         return rows.Count;
     }
 
-    internal async Task RenameAsync(string oldId, string newId)
+    public async Task RenameAsync(string oldId, string newId)
     {
         await Lexical.RenameAsync(oldId, newId);
         lock (scheduling)
@@ -507,7 +510,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
         // Source moves progress/scheduler state, not persisted Lance row identities.
     }
 
-    internal async Task ForkAsync(string id)
+    public async Task ForkAsync(string id)
     {
         await Lexical.ForkAsync(id);
         if (Archive(id).ReadBranch() is { ParentSessionId: not null } branch)
@@ -519,7 +522,7 @@ internal sealed partial class VectorRuntime : IAsyncDisposable
                 );
     }
 
-    internal async Task ResetAsync(string id)
+    public async Task ResetAsync(string id)
     {
         await Lexical.ResetAsync(id);
         Task<long>? previous;

@@ -378,7 +378,25 @@ public sealed class OperatorDeletionTests
         await store.CreateAsync("dos", "hosted", "dos.test", default);
         var id = await f.Db.TenantIdAsync("dos");
         var epoch = await f.Db.TakeLeaseAsync(id);
-        await new TenantDb(f.Db.OpenApp(), id, epoch).WriteAsync(
+        var db = new TenantDb(f.Db.OpenApp(), id, epoch);
+        var archive = new Foxwarm.Hosted.Postgres.Archive.PgArchiveStore(db);
+        var record = HostedActivityTests.Tool(3);
+        var session = archive.ForSession(record.SessionId);
+        session.EnsureBranch();
+        session.WriteMessages([record]);
+        db.Write(tx => tx.Execute("INSERT INTO vector_checkpoints(session_id,lane,raw_seq,raw_tail,block_id) VALUES ($1,'dense',3,1,0)", session.SessionId));
+        db.Write(tx => tx.Execute("INSERT INTO vector_documents(session_id,id,lane,agent,memory_kind,start_seq,end_seq,payload) SELECT $1,n::text,'lexical','main','raw',n,n,'{}' FROM generate_series(1,300) n", session.SessionId));
+        var order = (string[])(await f.Db.ScalarAsync("SELECT array_agg(d::text ORDER BY ordinal) FROM foxwarm_deletion_tables() WITH ORDINALITY AS f(d,ordinal)"))!;
+        void Before(string child, string parent)
+        {
+            var childIndex = Array.IndexOf(order, child);
+            Assert.InRange(childIndex, 0, Array.IndexOf(order, parent) - 1);
+        }
+        Before("archive_tool_effects", "archive_effects_metadata");
+        Before("archive_effects_metadata", "archive_messages");
+        Before("vector_documents", "archive_branches");
+        Before("vector_checkpoints", "archive_branches");
+        await db.WriteAsync(
             (tx, ct) =>
                 tx.ExecuteAsync(
                     "INSERT INTO state_documents(name,text) SELECT 'doc'||n,'{}' FROM generate_series(1,600)n",

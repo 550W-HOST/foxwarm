@@ -14,7 +14,9 @@ internal sealed class VectorService : IAsyncDisposable
     private readonly CancellationToken pendingCallCancellation;
     internal VectorConfiguration Configuration { get; }
     private readonly object lifecycle = new();
-    private VectorRuntime? local;
+    private IVectorOwner? local;
+    private readonly IVectorOwnerFactory? factory;
+    private readonly Net.EgressPolicy? egress;
     private Task? starting;
     private Process? child;
     private NamedPipeServerStream? pipe;
@@ -57,6 +59,7 @@ internal sealed class VectorService : IAsyncDisposable
     }
     internal string Mode =>
         !Configuration.Enabled ? "disabled"
+        : factory is not null ? "postgres"
         : Configuration.DbWorkers ? "worker"
         : "local";
     internal Action<string, string>? Diagnostic { get; set; }
@@ -64,10 +67,14 @@ internal sealed class VectorService : IAsyncDisposable
     internal VectorService(
         string root,
         VectorConfiguration config,
-        CancellationToken pendingCallCancellation = default
+        CancellationToken pendingCallCancellation = default,
+        IVectorOwnerFactory? factory = null,
+        Net.EgressPolicy? egress = null
     )
     {
         this.root = Path.GetFullPath(root);
+        this.factory = factory;
+        this.egress = egress;
         this.pendingCallCancellation = pendingCallCancellation;
         Configuration = config;
         preinitLexical = new(
@@ -76,6 +83,17 @@ internal sealed class VectorService : IAsyncDisposable
             config,
             TimeProvider.System
         );
+    }
+
+    private IVectorOwner? HostedOwner
+    {
+        get
+        {
+            if (factory is null)
+                return null;
+            lock (lifecycle)
+                return local ??= factory.OpenVector(Configuration, egress!, EmbeddingRedaction);
+        }
     }
 
     internal Task StartAsync()
@@ -101,7 +119,12 @@ internal sealed class VectorService : IAsyncDisposable
         shutdown.Token.ThrowIfCancellationRequested();
         try
         {
-            if (Configuration.DbWorkers)
+            if (HostedOwner is { } owner)
+            {
+                await owner.StartAsync(shutdown.Token);
+                ready = !stopping;
+            }
+            else if (Configuration.DbWorkers)
                 await StartChildAsync();
             else
             {
@@ -410,7 +433,7 @@ internal sealed class VectorService : IAsyncDisposable
                     "VECTOR_UNAVAILABLE",
                     "Vector service is not ready."
                 );
-            if (Configuration.DbWorkers)
+            if (factory is null && Configuration.DbWorkers)
                 return ChildCallAsync(method, input);
             if (localCalls.Count >= 256)
                 throw new VectorUnavailableException(
@@ -519,6 +542,11 @@ internal sealed class VectorService : IAsyncDisposable
             return;
         if (!started)
         {
+            if (HostedOwner is { } owner)
+            {
+                await owner.RenameAsync(oldId, newId);
+                return;
+            }
             await preinitLexical.RenameAsync(oldId, newId);
             var old = Archive(oldId).VectorCheckpoint();
             var target = Archive(newId).VectorCheckpoint();
@@ -542,6 +570,11 @@ internal sealed class VectorService : IAsyncDisposable
             return;
         if (!started)
         {
+            if (HostedOwner is { } owner)
+            {
+                await owner.ForkAsync(id);
+                return;
+            }
             await preinitLexical.ForkAsync(id);
             if (Archive(id).ReadBranch() is { ParentSessionId: not null } branch)
                 Archive(id)
@@ -561,6 +594,11 @@ internal sealed class VectorService : IAsyncDisposable
             return;
         if (!started)
         {
+            if (HostedOwner is { } owner)
+            {
+                await owner.ResetAsync(id);
+                return;
+            }
             await preinitLexical.ResetAsync(id);
             Archive(id).SetVectorCheckpoint(0, 0, 0);
             return;

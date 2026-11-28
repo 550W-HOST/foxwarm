@@ -4,6 +4,12 @@ Hosted replicas serve tenants from a shared PostgreSQL database and blob store. 
 
 This directory has the container image instructions, a Docker Compose stack, a Helm chart and the failover drills.
 
+## PostgreSQL prerequisite
+
+Install pgvector on the PostgreSQL 18 server. Before `foxwarm db migrate`, a database administrator must run `CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public` in the Foxwarm database. This applies to existing databases even when no tenant enables Vector. The Compose and kind fixtures do this when initializing a new volume.
+
+Keep the migration and runtime roles unprivileged. During a rolling upgrade, wait until all eligible owners support hosted Vector before saving or importing tenant configuration containing `vector` or `vectorMaintenance`. Older owners reject these keys, even if disabled.
+
 ## Image
 
 Build the `hosted` target of the repository `Dockerfile` from the repository root:

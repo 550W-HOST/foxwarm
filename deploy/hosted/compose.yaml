@@ -38,7 +38,7 @@ x-replica-environment: &replica-environment
 
 services:
   postgres:
-    image: postgres:18.7-trixie
+    image: pgvector/pgvector:0.8.7-pg18-trixie
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres-password

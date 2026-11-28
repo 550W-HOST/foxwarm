@@ -86,7 +86,7 @@ public sealed class DeploymentConfigurationTests
     [InlineData("journal: {enabled: false}\n", "journal.enabled", "isn't a deployment setting")]
     [InlineData("sessionWorkers: {}\n", "sessionWorkers", "isn't available in hosted mode")]
     [InlineData("dbWorkers: true\n", "dbWorkers", "isn't available in hosted mode")]
-    [InlineData("vector: {enabled: false}\n", "vector", "isn't available in hosted mode")]
+    [InlineData("vector: {enabled: false}\n", "vector", "isn't a deployment setting")]
     [InlineData("claudeCode: {}\n", "claudeCode", "isn't available in hosted mode")]
     [InlineData("bot: {enableTUI: false}\n", "bot.enableTUI", "isn't available in hosted mode")]
     [InlineData("bot: {enableTrigger: true}\n", "bot.enableTrigger", "isn't available in hosted mode")]
@@ -253,7 +253,6 @@ public sealed class DeploymentConfigurationTests
                     "app config `nodeProviders` is a deployment setting; set it in the deployment configuration."),
                 ("url: https://fox.example\n",
                     "app config `url` is a deployment setting; set it in the deployment configuration."),
-                ("vector: false\n", "app config `vector` isn't available in hosted mode."),
                 ("paths: {agentsDir: /srv}\n", "app config `paths` isn't available in hosted mode."),
             })
                 Assert.Equal(message, TenantRefusal(text, profile));

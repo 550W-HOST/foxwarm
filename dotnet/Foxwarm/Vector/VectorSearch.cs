@@ -198,7 +198,7 @@ internal sealed partial class VectorRuntime
         return clauses.Count == 0 ? null : string.Join(" AND ", clauses);
     }
 
-    private JsonObject? ClipLineage(JsonObject row, VectorSearchOptions? options)
+    private static JsonObject? ClipLineage(JsonObject row, VectorSearchOptions? options, Func<string,IArchiveSession> archive)
     {
         var scope = options?.LineageSessions?.FirstOrDefault(entry =>
             entry.SessionId == Text(row["session_id"])
@@ -224,7 +224,7 @@ internal sealed partial class VectorRuntime
         var last = Integer(row["end_seq"] ?? row["seq"]);
         if (first > max || last <= max)
             return row;
-        var records = Archive(scope.SessionId)
+        var records = archive(scope.SessionId)
             .ReadMessagesRange(first, max)
             .Where(record => Message(record.Message).Length > 0)
             .ToArray();
@@ -262,7 +262,7 @@ internal sealed partial class VectorRuntime
         }
     }
 
-    internal async Task<VectorSearchResult> SearchAsync(
+    public async Task<VectorSearchResult> SearchAsync(
         string query,
         int limit,
         VectorSearchOptions? options
@@ -271,67 +271,74 @@ internal sealed partial class VectorRuntime
         var vector = await EmbeddingAsync(query, query: true);
         IReadOnlyList<JsonObject> hits;
         using (await operations.EnterAsync())
+            hits = await DenseCandidatesAsync(limit, options, count => table.SearchAsync(vector, Predicate(options), count), Archive);
+        return Combine(hits, await Lexical.QueryAsync(query, limit, options), limit);
+    }
+
+    internal static async Task<IReadOnlyList<JsonObject>> DenseCandidatesAsync(int limit, VectorSearchOptions? options,
+        Func<int,Task<IReadOnlyList<JsonObject>>> fetch, Func<string,IArchiveSession> archive)
+    {
+        var include = SearchRegex(options?.IncludeRegex, "includeRegex");
+        var exclude = SearchRegex(options?.ExcludeRegex, "excludeRegex");
+        var count = Math.Min(
+            1024,
+            Math.Max(limit * 8, 40)
+                * (
+                    include is not null || exclude is not null || options?.PreferBlocks == true
+                        ? 2
+                        : 1
+                )
+        );
+        while (true)
         {
-            var include = SearchRegex(options?.IncludeRegex, "includeRegex");
-            var exclude = SearchRegex(options?.ExcludeRegex, "excludeRegex");
-            var count = Math.Min(
-                1024,
-                Math.Max(limit * 8, 40)
-                    * (
-                        include is not null || exclude is not null || options?.PreferBlocks == true
-                            ? 2
-                            : 1
-                    )
-            );
-            while (true)
-            {
-                var fetched = await table.SearchAsync(vector, Predicate(options), count);
-                var rows = fetched
-                    .Where(row =>
-                        Text(row["text"]).Length > 0 && Text(row["session_id"]) != "__init__"
-                    )
-                    .Select(row =>
-                    {
-                        row["kind"] = SessionWait.Text(row["memory_kind"])
-                            is { Length: > 0 } memoryKind
-                            ? memoryKind
-                            : "raw";
-                        row["seq"] = (row["start_seq"] ?? row["seq"])?.DeepClone();
-                        var source = Text(row["source_kind"]);
-                        var role = Text(row["role"]).Split(':');
-                        row["fact_kind"] =
-                            source.StartsWith("memory_fact:", StringComparison.Ordinal)
-                            && source[12..]
-                                is "decision"
-                                    or "preference"
-                                    or "fact"
-                                    or "convention"
-                                    or "environment"
-                                ? source[12..]
-                                : null;
-                        row["attributed_to"] =
-                            role.Length >= 3
-                            && role[0] == "fact"
-                            && role[2] is "user" or "assistant" or "both"
-                                ? role[2]
-                                : null;
-                        return ClipLineage(row, options);
-                    })
-                    .OfType<JsonObject>()
-                    .Where(row =>
-                    {
-                        var text = Text(row["text"]) + "\n" + Text(row["chunk_text"]);
-                        return (include is null || include.IsMatch(text))
-                            && (exclude is null || !exclude.IsMatch(text));
-                    });
-                var selected = SelectSources(rows, limit, options?.PreferBlocks == true);
-                hits = selected.Selected;
-                if (selected.DiverseCount >= limit || fetched.Count < count || count >= 1024)
-                    break;
-                count = Math.Min(1024, count * 2);
-            }
+            var fetched = await fetch(count);
+            var rows = fetched
+                .Where(row =>
+                    Text(row["text"]).Length > 0 && Text(row["session_id"]) != "__init__"
+                )
+                .Select(row =>
+                {
+                    row["kind"] = SessionWait.Text(row["memory_kind"])
+                        is { Length: > 0 } memoryKind
+                        ? memoryKind
+                        : "raw";
+                    row["seq"] = (row["start_seq"] ?? row["seq"])?.DeepClone();
+                    var source = Text(row["source_kind"]);
+                    var role = Text(row["role"]).Split(':');
+                    row["fact_kind"] =
+                        source.StartsWith("memory_fact:", StringComparison.Ordinal)
+                        && source[12..]
+                            is "decision"
+                                or "preference"
+                                or "fact"
+                                or "convention"
+                                or "environment"
+                            ? source[12..]
+                            : null;
+                    row["attributed_to"] =
+                        role.Length >= 3
+                        && role[0] == "fact"
+                        && role[2] is "user" or "assistant" or "both"
+                            ? role[2]
+                            : null;
+                    return ClipLineage(row, options, archive);
+                })
+                .OfType<JsonObject>()
+                .Where(row =>
+                {
+                    var text = Text(row["text"]) + "\n" + Text(row["chunk_text"]);
+                    return (include is null || include.IsMatch(text))
+                        && (exclude is null || !exclude.IsMatch(text));
+                });
+            var selected = SelectSources(rows, limit, options?.PreferBlocks == true);
+            if (selected.DiverseCount >= limit || fetched.Count < count || count >= 1024)
+                return selected.Selected;
+            count = Math.Min(1024, count * 2);
         }
-        var lexical = await Lexical.QueryAsync(query, limit, options);
+    }
+
+    internal static VectorSearchResult Combine(IReadOnlyList<JsonObject> hits, VectorSearchResult lexical, int limit)
+    {
         var fused = lexical.Hits.Count > 0 ? Fuse(hits, lexical.Hits, limit) : hits;
         lexical.Lexical["used"] = fused.Any(hit =>
             Text(hit["lexical_lane"]) is "identifier" or "prose"

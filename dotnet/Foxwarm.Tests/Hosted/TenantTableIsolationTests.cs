@@ -63,6 +63,8 @@ public sealed class TenantTableIsolationTests
         new("blob_objects", "store, key, byte_length, chunk_count, sha256", "'images', 'key', 1, 1, sha256('x'::bytea)"),
         new("blob_manifest_intents", "destination,key,tokens,upload_id", "'test','key',ARRAY['root'],gen_random_uuid()"),
         new("blob_chunks", "store, key, chunk, data", "'images', 'key', 0, 'x'"),
+        new("vector_documents", "session_id, id, lane, agent, memory_kind, start_seq, end_seq, payload", "'s', 'raw:1', 'lexical', 'main', 'raw', 1, 1, '{}'"),
+        new("vector_checkpoints", "session_id, lane, raw_seq, raw_tail, block_id", "'s', 'lexical', 1, 0, 0"),
         new("agent_file_usage", "entries", "0"),
         new("agent_files", "agent, path, kind, generation", "'main', '', 'dir', 1"),
         new("agent_blob_reservations", "content_key, object_key, byte_length, state", "'content', 'object', 1, 'stored'"),

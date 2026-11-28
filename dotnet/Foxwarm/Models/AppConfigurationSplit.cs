@@ -67,8 +67,6 @@ internal static class AppConfigurationSplit
         "paths",
         "sessionWorkers",
         "dbWorkers",
-        "vector",
-        "vectorMaintenance",
         "claudeCode",
         "bot.enableTUI",
         "bot.enableTrigger",
@@ -88,6 +86,8 @@ internal static class AppConfigurationSplit
         "llm",
         "nodeTree",
         "sessionAutoTitle",
+        "vector",
+        "vectorMaintenance",
     ];
 
     /// <summary>The operator profile adds the settings of the features only it has.</summary>

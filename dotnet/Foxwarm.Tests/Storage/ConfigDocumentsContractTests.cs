@@ -331,7 +331,6 @@ public sealed class PostgresConfigDocumentsContractTests : ConfigDocumentsContra
                 ("nodeProviders: {}\n", "nodeProviders"),
                 ("health: {port: 1}\n", "health"),
                 ("claudeCode: {enabled: true}\n", "claudeCode"),
-                ("vector: {enabled: false}\n", "vector"),
                 ("bot:\n  enableTrigger: true\n", "bot.enableTrigger"),
                 ("paths:\n  agentsDir: /x\n", "paths"),
                 // Not a tenant setting of any profile.

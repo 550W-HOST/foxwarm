@@ -76,6 +76,7 @@ export async function processEnvironment(options = {}) {
       rmSync(join(root, 'pw'))
       run(join(pgBin, 'pg_ctl'), ['-D', join(root, 'pg'), '-l', join(root, 'logs', 'postgres.log'), '-w', '-t', '60', '-o', `-p ${pgPort} -k ${root} -c listen_addresses=127.0.0.1 -c max_connections=200 ${options.postgresOptions || ''}`, 'start'])
       environment.psql([`CREATE ROLE foxwarm_owner LOGIN PASSWORD '${ownerPassword}'`, `CREATE ROLE foxwarm_app LOGIN NOBYPASSRLS PASSWORD '${appPassword}'`, `CREATE ROLE foxwarm_operator LOGIN NOBYPASSRLS PASSWORD '${operatorPassword}'`, 'CREATE DATABASE foxwarm OWNER foxwarm_owner'], 'postgres')
+      environment.psql(['CREATE EXTENSION vector'], 'foxwarm')
       // VersityGW with a POSIX backend; a bucket is a directory.
       mkdirSync(join(root, 's3', 'foxwarm'), { recursive: true })
       s3Port = await freePort()

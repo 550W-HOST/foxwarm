@@ -422,11 +422,13 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Vector = new(
             this.root,
             Foxwarm.Vector.VectorConfiguration.Capture(
-                Storage.Archive is SqliteArchiveStore
+                Storage.Archive is SqliteArchiveStore || Storage is Foxwarm.Vector.IVectorOwnerFactory
                     ? models.ConfigurationOwner?.AppConfiguration
                     : null
             ),
-            admissionStop.Token
+            admissionStop.Token,
+            Storage as Foxwarm.Vector.IVectorOwnerFactory,
+            Capabilities.Egress
         );
         if (secrets is { } embeddingSecrets)
             Vector.EmbeddingRedaction = text => embeddingSecrets.Redact(text, "embedding");

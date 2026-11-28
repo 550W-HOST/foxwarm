@@ -79,14 +79,14 @@ public sealed partial class HostedImportTests : IAsyncLifetime
         Assert.Contains("name: import-fixture", tenantConfig);
         Assert.DoesNotContain("httpPort", tenantConfig);
         Assert.DoesNotContain("asrService", tenantConfig);
-        Assert.DoesNotContain("vector", tenantConfig);
+        Assert.Contains("vector", tenantConfig);
         Assert.DoesNotContain("enableTUI", tenantConfig);
         var draft = await File.ReadAllTextAsync(result.Report["configuration"]!["deploymentDraft"]!.ToString());
         Assert.Contains("  httpPort: 3999", draft);
         Assert.Contains("# Listener port: a deployment setting.", draft);
         Assert.Contains("asrService:", draft);
         var dropped = result.Report["configuration"]!["droppedSettings"]!.AsArray();
-        Assert.Equal(["bot.enableTUI", "vector", "mcp.servers.local"], Texts(dropped, "key"));
+        Assert.Equal(["bot.enableTUI", "mcp.servers.local"], Texts(dropped, "key"));
         Assert.Equal("false", dropped[0]!["value"]!.ToJsonString());
         Assert.DoesNotContain("stdio", await ConfigDocumentAsync(database, "synthetic", "mcp"));
 

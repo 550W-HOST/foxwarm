@@ -52,7 +52,7 @@ internal static class VectorWire
     }
 
     internal static async Task<JsonNode?> DispatchAsync(
-        VectorRuntime runtime,
+        IVectorOwner runtime,
         string method,
         JsonObject input
     )

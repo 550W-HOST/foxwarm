@@ -17,6 +17,7 @@ ubuntu=http://archive.ubuntu.com/ubuntu/pool/main
 # with libicu74, so the prefix also runs on hosts without ICU 74. Only release-pocket versions
 # are pinned: the archive drops superseded -updates files from its pool, never release ones.
 postgres=(
+  "https://apt-archive.postgresql.org/pub/repos/apt/pool/main/p/pgvector/postgresql-18-pgvector_0.8.7-1.pgdg24.04%2B2_amd64.deb 84047c6b936ca1f4e84d58b9ed91427b9b8c37feb636efecfca83fd1761903aa"
   "$pgdg/postgresql-18_18.7-1.pgdg24.04%2B2_amd64.deb 902e12bad8a7527199712b9f502b5ce14054289a8e138d1df9e85e86cecdaf1e"
   "$pgdg/postgresql-client-18_18.7-1.pgdg24.04%2B2_amd64.deb 2c102e1d6ab4ae0abf5bb1e55240feb2a2b7d81a2d0f78b29614611d88ed746e"
   "$pgdg/libpq5_18.7-1.pgdg24.04%2B2_amd64.deb c982d16d81c3dacba5b85797af37c5e6b34a73e20ddbbf41a61098276db53a3d"
@@ -35,7 +36,7 @@ trap 'rm -rf "$downloads"' EXIT
 extract() {
   local prefix=$1 marker=$2
   shift 2
-  if [ -x "$prefix/$marker" ]; then
+  if [ -f "$prefix/$marker" ]; then
     return
   fi
   local entry url sha file
@@ -55,7 +56,7 @@ extract() {
   mv "$prefix.partial" "$prefix"
 }
 
-extract "$root/postgresql" usr/lib/postgresql/18/bin/postgres "${postgres[@]}"
+extract "$root/postgresql" usr/share/postgresql/18/extension/vector.control "${postgres[@]}"
 # Fail here, naming the library, rather than at the first test's initdb.
 missing=$(LD_LIBRARY_PATH="$root/postgresql/usr/lib/x86_64-linux-gnu" \
   ldd "$root"/postgresql/usr/lib/postgresql/18/bin/{postgres,initdb,pg_ctl,psql} | grep 'not found' | sort -u || true)

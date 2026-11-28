@@ -103,6 +103,8 @@ internal sealed class PostgresServer
                 ? $"CREATE DATABASE {name} TEMPLATE {Template} OWNER {OwnerRole}"
                 : $"CREATE DATABASE {name} OWNER {OwnerRole}"
         );
+        if (!migrated)
+            await ExecuteAsync(Superuser(name), "CREATE EXTENSION vector");
         return new HostedTestDatabase(this, name);
     }
 
@@ -140,6 +142,7 @@ internal sealed class PostgresServer
             );
         await ExecuteAsync(admin, $"DROP DATABASE IF EXISTS {template} WITH (FORCE)");
         await ExecuteAsync(admin, $"CREATE DATABASE {template} OWNER {OwnerRole}");
+        await ExecuteAsync(server.Superuser(template), "CREATE EXTENSION vector");
         await using (var owner = new PgDatabase(server.Owner(template), "foxwarm-test-migrate"))
             await SchemaMigrator.MigrateAsync(owner, AppRole, OperatorRole);
         await ExecuteAsync(server.Owner(template), $"WITH t AS (INSERT INTO tenants(name) VALUES ('{Tenant}') RETURNING tenant_id) INSERT INTO tenant_leases(tenant_id) SELECT tenant_id FROM t");

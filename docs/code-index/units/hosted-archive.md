@@ -17,7 +17,7 @@ PostgreSQL implementation of the [Archive](./storage-context.md#archive) and the
 - **Extracted columns.** `archive_messages` carries two values computed from `message_json` at insert, replacing the JSON functions the SQLite readers run: `model_visible` (the `modelVisible` flag, for substantive windows) and `sequence_data` ([D-hosted-archive-sequence-projection](#d-hosted-archive-sequence-projection)).
 - **Grants.** The runtime role has `SELECT`, `INSERT` and `DELETE` (the exact rollback of rows an attempt inserted). `UPDATE` is granted only on the identity columns that an identity rename rewrites: `session_id` of messages and blocks, and `session_id`, `parent_session_id` and `updated_at` of branches. Reservations are insert-only.
 - **One reservation table.** `session_id_reservations` is the single authority for committed identity mappings. File mode keeps a JSONL ledger with a SQLite mirror; here there is nothing to mirror, so the mismatch recovery case doesn't exist.
-- **Not stored:** Vector checkpoints (`archive_checkpoints`), the legacy import state, and the branch column `fork_block_raw_end_seq`, which older installations carry but no reader uses. 
+- **File-only:** the legacy import state, and the branch column `fork_block_raw_end_seq`, which older installations carry but no reader uses. The hosted [Vector index](./hosted-vector.md) stores derived checkpoints separately.
 
 ### D-hosted-archive-row-insert
 
