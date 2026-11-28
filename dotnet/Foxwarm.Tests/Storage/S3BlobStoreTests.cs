@@ -223,7 +223,8 @@ public sealed class S3BlobStoreTests
         var server = await S3Server.SharedAsync();
         File.WriteAllText(Path.Combine(temp.Path, "id"), server.AccessKey);
         File.WriteAllText(Path.Combine(temp.Path, "secret"), server.SecretKey);
-        // No statement runs: the stores are only built.
+        // This S3-only wiring test writes an artifact resource. Manifest publication also
+        // needs the fenced database; BlobGcTestsS3 exercises that path with both fixtures.
         var database = new TenantDb(new Foxwarm.Hosted.Postgres.PgDatabase("Host=/nonexistent;Database=none", "test"), 1, 1);
         var postgres = new PostgresStorageContext(database, temp.Path);
         await postgres.OpenBlobsAsync(new BlobSettings(BlobBackend.Postgres, null), "default", CancellationToken.None);
@@ -253,13 +254,13 @@ public sealed class S3BlobStoreTests
         Assert.Empty(s3.Missing);
         await s3.AgentFileBlobs.CreateAsync("alpha/00", new byte[] { 1 }, false, CancellationToken.None);
         Assert.Contains("t/41-20261101T120000Z/agent-files/alpha/00", await bucket.KeysAsync());
-        await s3.ArtifactBlobs.CreateAsync("art_c/1.json", new byte[] { 1 }, false, CancellationToken.None);
-        Assert.Contains("t/41-20261101T120000Z/artifacts/art_c/1.json", await bucket.KeysAsync());
+        await s3.ArtifactBlobs.CreateAsync("art_c/resources/content", new byte[] { 1 }, false, CancellationToken.None);
+        Assert.Contains("t/41-20261101T120000Z/artifacts/art_c/resources/content", await bucket.KeysAsync());
         // The context owns the S3 client both stores share: disposing it closes the client.
         await s3.DisposeAsync();
         await postgres.DisposeAsync();
         await Assert.ThrowsAsync<ObjectDisposedException>(() =>
-            s3.ArtifactBlobs.CreateAsync("art_c/2.json", new byte[] { 1 }, false, CancellationToken.None)
+            s3.ArtifactBlobs.CreateAsync("art_c/resources/other", new byte[] { 1 }, false, CancellationToken.None)
         );
     }
 
