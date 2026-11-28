@@ -787,8 +787,19 @@ var TOOL_AUTHORIZATION_POLICY_SCHEMA = {
         then: operationRule,
         else: toolRule
       }
+    },
+    script: {
+      ...nonBlank,
+      description: "Deterministic ToolScript that returns the complete ordered rule list. Cannot be combined with `rules`."
+    },
+    data: {
+      description: "Static data passed to `script` as `data`. Requires `script`."
     }
-  }
+  },
+  allOf: [
+    { not: { required: ["rules", "script"] } },
+    { if: { required: ["data"] }, then: { required: ["script"] } }
+  ]
 };
 
 // ../../shared/src/agentRulesSchema.ts
@@ -806,14 +817,34 @@ var AGENT_RULES_SCHEMA = {
   $id: "https://foxwarm.dev/schemas/agent-rules.json",
   $schema: "http://json-schema.org/draft-07/schema#",
   title: "Foxwarm Agent rule layer",
-  description: "Ordered rules every tool call of this Agent and the Agents it creates must pass; a final rule with only `action: deny` makes the layer an allowlist.",
-  type: "array",
-  maxItems: TOOL_AUTHORIZATION_POLICY_SCHEMA.properties.rules.maxItems,
-  items: {
-    if: policyRule.if,
-    then: withoutCallerSelectors(policyRule.then),
-    else: withoutCallerSelectors(policyRule.else)
-  }
+  description: "Ordered rules every tool call of this Agent and the Agents it creates must pass, or a `{ script, data? }` generator; a final rule with only `action: deny` makes the layer an allowlist.",
+  oneOf: [
+    {
+      type: "array",
+      maxItems: TOOL_AUTHORIZATION_POLICY_SCHEMA.properties.rules.maxItems,
+      items: {
+        if: policyRule.if,
+        then: withoutCallerSelectors(policyRule.then),
+        else: withoutCallerSelectors(policyRule.else)
+      }
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["script"],
+      properties: {
+        script: {
+          type: "string",
+          minLength: 1,
+          pattern: "\\S",
+          description: "Deterministic ToolScript that returns this layer's ordered rule list."
+        },
+        data: {
+          description: "Static data passed to `script` as `data`."
+        }
+      }
+    }
+  ]
 };
 
 // ../../shared/src/configSchemas.ts
@@ -1009,7 +1040,7 @@ var modelOverrideProperties = {
     enum: ["reasoning_content", "reasoning"],
     description: "Assistant-history reasoning field used by this Chat Completions provider/model. Defaults to reasoning_content."
   },
-  perMessageEffort: { type: "boolean", description: "Anthropic Messages: send effort changes as per-message effort so they keep the prompt cache. Enable only for models that support it. Model entries override the provider default. Default false." },
+  perMessageEffort: { type: "boolean", description: "Anthropic Messages and OpenAI Responses: record effort changes in history to preserve the prompt prefix. Enable only for models that support it. Model entries override the provider default. Default false." },
   keepReasoningOnError: { type: "boolean", description: "Override the provider default for retaining completed encrypted reasoning after a failed normal Responses stream. False disables retention; this does not resume provider execution." },
   extraFields: { type: "object", additionalProperties: true, description: "Provider-specific request fields." },
   extraHeaders: { type: "object", additionalProperties: true, description: "Provider-specific HTTP headers. Values are passed through to the canonical backend loader." },
