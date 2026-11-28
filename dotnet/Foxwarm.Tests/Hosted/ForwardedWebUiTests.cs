@@ -188,6 +188,79 @@ public sealed class ForwardedWebUiTests
         }
     }
 
+    [Fact]
+    public async Task ForwardedNodeMcpAndWebhookCredentialsBelongToTheAddressedTenant()
+    {
+        await using var cluster = await ReplicaProcessHarness.CreateAsync();
+        string[] tenants = ["alpha", "beta"];
+        foreach (var tenant in tenants)
+            await cluster.AddTenantAsync(tenant);
+        var owner = await cluster.StartAsync("owner");
+        var nodeTokens = new Dictionary<string, string>();
+        foreach (var tenant in tenants)
+        {
+            using var warm = await owner.GetAsync(tenant);
+            Assert.Equal(HttpStatusCode.Unauthorized, warm.StatusCode);
+            using var admin = Public(owner, tenant, await cluster.SignInTokenAsync(tenant));
+            using var config = await admin.PostAsJsonAsync("api/setup/config", new { yaml = $$"""
+                access:
+                  identities:
+                    reader:
+                      token: synthetic-mcp-{{tenant}}
+                      surfaces:
+                        mcp: {}
+                    hook:
+                      token: synthetic-hook-{{tenant}}
+                      surfaces:
+                        webhook: {session: inbox, verify: bearer}
+                """ });
+            config.EnsureSuccessStatusCode();
+            using var inbox = await admin.PostAsJsonAsync("api/sessions", new { sessionId = "inbox" });
+            inbox.EnsureSuccessStatusCode();
+            using var node = await admin.PostAsJsonAsync("api/nodes/onboarding/create", new { nodeId = "worker", baseUrl = $"https://{tenant}.test" });
+            node.EnsureSuccessStatusCode();
+            nodeTokens[tenant] = (await node.Content.ReadFromJsonAsync<JsonObject>())!["authToken"]!.GetValue<string>();
+        }
+
+        var edge = await cluster.StartAsync("edge");
+        // The same identity names, routes and Node ID exist on both hosts. Only the
+        // credentials differ. Each credential must succeed on its own host and fail on its peer.
+        foreach (var caller in tenants)
+        foreach (var host in tenants)
+        {
+            var own = caller == host;
+            using var mcp = Public(edge, host, $"synthetic-mcp-{caller}");
+            mcp.DefaultRequestHeaders.Accept.ParseAdd("application/json, text/event-stream");
+            using var initialized = await mcp.PostAsJsonAsync("mcp", new
+            {
+                jsonrpc = "2.0", id = 1, method = "initialize",
+                @params = new { protocolVersion = "2025-06-18", capabilities = new JsonObject(), clientInfo = new { name = "fixture", version = "1" } },
+            });
+            Assert.Equal(own ? HttpStatusCode.OK : HttpStatusCode.Unauthorized, initialized.StatusCode);
+            using var hook = Public(edge, host, $"synthetic-hook-{caller}");
+            using var sent = await hook.PostAsync("webhooks/hook", new StringContent("fixture"));
+            Assert.Equal(own ? HttpStatusCode.Accepted : HttpStatusCode.Unauthorized, sent.StatusCode);
+
+            using var node = new ClientWebSocket();
+            node.Options.SetRequestHeader("Host", host + ".test");
+            using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var address = new Uri($"ws://127.0.0.1:{edge.FrontPort}/node_ws?id=worker&auth={Uri.EscapeDataString(nodeTokens[caller])}");
+            await node.ConnectAsync(address, bound.Token);
+            if (own)
+            {
+                var register = """{"type":"node_register","nodeType":"fixture","nodeProtocol":{"min":1,"max":3},"capabilities":{"tools":[]}}"""u8.ToArray();
+                await node.SendAsync(register, WebSocketMessageType.Text, true, bound.Token);
+                Assert.Equal("registered", (await Frame(node, bound.Token))["type"]!.ToString());
+            }
+            else
+            {
+                var refusal = await node.ReceiveAsync(new ArraySegment<byte>(new byte[1024]), bound.Token);
+                Assert.Equal(WebSocketCloseStatus.PolicyViolation, refusal.CloseStatus);
+            }
+            await node.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", bound.Token);
+        }
+    }
+
     private static HttpClient Public(ReplicaProcessHarness.Replica edge, string slug, string token)
     {
         var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{edge.FrontPort}/") };

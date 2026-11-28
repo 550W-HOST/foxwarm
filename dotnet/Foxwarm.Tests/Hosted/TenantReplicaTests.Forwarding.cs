@@ -149,7 +149,7 @@ public sealed partial class TenantReplicaTests
                 context.Response.StatusCode = 200;
                 return Task.CompletedTask;
             }, () => true, _ => {}, default);
-        async Task<int> Send(int id, bool activate)
+        async Task<int> Send(int id, bool activate, long epochOffset = 0)
         {
             var context = new DefaultHttpContext();
             var request = context.Request;
@@ -157,7 +157,7 @@ public sealed partial class TenantReplicaTests
             request.Host = new("alpha.test");
             context.Features.Get<IHttpRequestFeature>()!.RawTarget = "/";
             var signed = auth.Sign(activate ? "activate" : "dispatch", boot, "alpha", id,
-                activate ? null : oldEpoch, request.Method, "alpha.test", "/");
+                activate ? null : oldEpoch + epochOffset, request.Method, "alpha.test", "/");
             request.Headers[MeshAuthentication.Header] = signed.Header;
             await router.MeshAsync(context);
             if (context.Response.StatusCode == 421)
@@ -182,6 +182,12 @@ public sealed partial class TenantReplicaTests
         Assert.Equal(421, await Send(oldId, activate: false)); // Slug, epoch, boot and cached hostname all match.
         await hosts.RefreshAsync(default);
         Assert.Equal(421, await Send(oldId, activate: false)); // Now the receiver also sees the new hostname binding.
+        var unsigned = new DefaultHttpContext();
+        unsigned.Request.Host = new("alpha.test");
+        unsigned.Request.Method = "GET";
+        await router.MeshAsync(unsigned);
+        Assert.Equal(403, unsigned.Response.StatusCode);
+        Assert.Equal(421, await Send(newId, activate: false, epochOffset: 1));
         Assert.Equal(0, calls);
         Assert.Equal(200, await Send(newId, activate: false));
         Assert.Equal(1, calls);

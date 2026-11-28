@@ -260,6 +260,19 @@ public sealed class EgressMatrixTests
     }
 
     [Fact]
+    public async Task HostedCannotConnectToAMeshAddressInTheDeploymentDenySet()
+    {
+        await using var fixture = await EgressFixture.StartAsync();
+        // Some clusters advertise a routable replica IP. Only the deployment's deny
+        // rule distinguishes this fixture address from an ordinary public endpoint.
+        fixture.Name("mesh.example", EgressFixture.PublicV4);
+        var policy = fixture.Hosted(EgressRules.Parse(Yaml($"deny: [{EgressFixture.PublicV4}]")));
+        Assert.True(Denied(await GetAsync(policy, $"http://mesh.example:{fixture.Port}/ok")));
+        Assert.True(Denied(await WebSocketAsync(policy, $"ws://{EgressFixture.PublicV4}:{fixture.Port}/ws")));
+        Assert.Empty(fixture.Connects);
+    }
+
+    [Fact]
     public async Task AllowExceptionsApplyPerProfile()
     {
         await using var fixture = await EgressFixture.StartAsync();

@@ -216,6 +216,7 @@ public sealed class OperatorProcessTests
             Assert.Equal(HttpStatusCode.NotFound, (await AsAdmin(reusable, OperatorServer.Path + "/tenants")).Status);
             Assert.Equal(HttpStatusCode.NotFound, (await AsAdmin(reusable, "/operator/console.js")).Status);
             Assert.Equal(HttpStatusCode.Unauthorized, (await AsAdmin(op, "/api/auth/session")).Status);
+            Assert.Equal(HttpStatusCode.Unauthorized, (await Send(client, HttpMethod.Get, api + "/tenants", bearer: reusable)).Status);
             await Until(async () => (await Call(HttpMethod.Get, "/placement")).Json["tenants"]!.AsArray().Any(x => (string?)x?["slug"] == "alpha" && x["hot"] != null));
             var place = (await Call(HttpMethod.Get, "/placement")).Json;
             Assert.Equal("general", (string?)place["replicas"]![0]!["role"]);
