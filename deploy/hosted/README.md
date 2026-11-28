@@ -293,3 +293,13 @@ foxwarm operator --url https://control.example.net --token-file operator.token t
 Check the returned `primaryHostname`, then direct traffic for it to the tenant front. If the import reports `activation-unknown`, inspect the tenant state and the numeric directory named by its ID before taking recovery action. An unacknowledged commit may already have activated the tenant.
 
 If a full operator import failed after writing structured data, stop the import and run `foxwarm hosted import --profile operator --tenant <slug> --abandon`. Wait for the operator service to finish deleting it before importing again. Abandon leaves the source and any already published numeric directory intact.
+
+## Recovery
+
+For whole-deployment point-in-time recovery, keep a physical PostgreSQL base backup and a continuous WAL archive from that backup through the target. Back up the key-encryption keys separately from the database. After rotation, retain each old KEK for as long as a recoverable database state contains tenant keys wrapped with it. Include a matching backup of the [master-host volume](#the-master-host) if the deployment uses one.
+
+For S3, retain the object bytes and keys that the database referenced throughout the recovery window. The operator can permanently delete every version of an Agent object after its last file reference is removed. Bucket versioning alone cannot recover that file. Keep an independent copy outside the operator’s deletion authority, or enforce retention the operator cannot override. Versions held in the live bucket can continue to count against the tenant’s storage allowance.
+
+Rehearse in an isolated environment with a fresh database, bucket and volumes. The database records the S3 endpoint URI and bucket name for Agent-file inventory. Inside the recovery environment, map that same URI and bucket name to **separate storage**, with credentials scoped to the recovery destination. Never connect the restored operator or replicas to the live bucket. Isolate ingress, the replica mesh, Nodes and outbound connections before starting services: restored timers and channels can resume work.
+
+Replay WAL to the chosen point and restore the corresponding object bytes as the current contents at their recorded keys. Start the matching application build and sign in. Read Session history and open a large Agent file that was deleted from the source after the recovery point. Confirm a later change is absent, and exercise a recovered credential against an isolated test service. Repeat with the backups and access controls of the deployment you intend to recover.
