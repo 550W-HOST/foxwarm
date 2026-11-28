@@ -48,6 +48,26 @@ public sealed class CustomDomainTests
     }
 
     [Fact]
+    public async Task RepeatedSlugReservesTheExpandedPrimaryAndItsBaseIndependently()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await using var op = new PgDatabase(db.OperatorConnectionString, "domain-template");
+        using var root = new TempDirectory();
+        var store = new OperatorStore(op, KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(Path.Combine(root.Path, "kek"))));
+        var listener = Listener(suffix: "region.{slug}.example");
+        const string tenant = PostgresServer.Tenant;
+        foreach (var name in new[] { "region.alpha.example", "alpha.region.alpha.example" })
+        {
+            var error = await Assert.ThrowsAsync<OperatorProblem>(() => store.AddDomainAsync(listener, tenant, name, default));
+            Assert.Equal(400, error.Status);
+        }
+        Assert.Equal("pending", (string?)(await store.AddDomainAsync(listener, tenant, "chat.external.example", default))["status"]);
+        var repeated = Listener(suffix: "region.{slug}.zone-{slug}.example");
+        Assert.Equal(400, (await Assert.ThrowsAsync<OperatorProblem>(() => store.AddDomainAsync(repeated, tenant, "region.alpha.zone-alpha.example", default))).Status);
+        Assert.Equal("pending", (string?)(await store.AddDomainAsync(repeated, tenant, "region.alpha.zone-beta.example", default))["status"]);
+    }
+
+    [Fact]
     public async Task ReservationsIncludePendingNamesAndLimitsAndProtectTheVerificationInFlight()
     {
         await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();

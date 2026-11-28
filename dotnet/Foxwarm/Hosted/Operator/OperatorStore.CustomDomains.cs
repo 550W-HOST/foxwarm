@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted.Forwarding;
@@ -25,11 +26,44 @@ internal sealed partial class OperatorStore
 
     private static void RequireAvailableName(OperatorListener listener, string name)
     {
-        // The operator URL template starts with {slug}. and may repeat it later.
-        var label = name[..name.IndexOf('.')];
-        var primary = OperatorListener.CanonicalHost(new Uri(listener.Deployment.TenantOrigin(label)).IdnHost);
-        if (name == listener.Host || name == primary || name == primary[(primary.IndexOf('.') + 1)..])
+        if (name == listener.Host || MatchesTenantHostname(listener.Deployment, name))
             throw new OperatorProblem(400, "That hostname is reserved by this deployment.");
+    }
+
+    private static bool MatchesTenantHostname(DeploymentConfiguration deployment, string name)
+    {
+        var url = (string)deployment.Root["url"]!;
+        var authority = url[(url.IndexOf("://", StringComparison.Ordinal) + 3)..].Split([':', '/'], 2)[0];
+        var template = authority.TrimEnd('.').Split('.');
+        var labels = name.Split('.');
+        var start = template.Length - labels.Length;
+        if (start is not (0 or 1)) return false; // whole primary hostname, or its base
+
+        // Infer the slug from the first varying label in *this* pattern. In the
+        // base, even the first label can be a literal. A fixed base needs no slug.
+        const string placeholder = DeploymentConfiguration.SlugPlaceholder;
+        var index = Array.FindIndex(template, start, label => label.Contains(placeholder, StringComparison.Ordinal));
+        var slug = "tenant";
+        if (index >= 0)
+        {
+            var pieces = template[index].Split(placeholder, StringSplitOptions.None);
+            var label = labels[index - start];
+            if (template[index].Any(c => !char.IsAscii(c)))
+            {
+                try { label = new IdnMapping().GetUnicode(label); }
+                catch (ArgumentException) { return false; }
+            }
+            var length = label.Length - pieces.Sum(piece => piece.Length);
+            var copies = pieces.Length - 1;
+            if (length < copies || length % copies != 0) return false;
+            slug = label.Substring(pieces[0].Length, length / copies);
+            if (!TenantSlugs.IsValid(slug)) return false;
+        }
+        // Check every literal and repeated placeholder against the real expansion,
+        // using the same IDN hostname representation as primary provisioning.
+        if (!Uri.TryCreate(deployment.TenantOrigin(slug), UriKind.Absolute, out var origin)) return false;
+        var primary = OperatorListener.CanonicalHost(origin.IdnHost);
+        return name == (start == 0 ? primary : primary[(primary.IndexOf('.') + 1)..]);
     }
 
     private const string DomainsForTenant = """
