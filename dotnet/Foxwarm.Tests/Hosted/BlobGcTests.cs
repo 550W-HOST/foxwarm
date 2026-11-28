@@ -30,6 +30,38 @@ public sealed class BlobGcTests
     }
 
     [Fact]
+    public async Task LargeSessionPartWithNulCanBeMarkedReplacedAndUnlinked()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var id = await db.TenantIdAsync();
+        var tenant = new TenantDb(db.OpenApp(), id, await db.TakeLeaseAsync(id));
+        await using var op = new PgDatabase(db.OperatorConnectionString, "gc");
+        var gc = new OperatorStore(op, HostedTestBackend.Kek);
+        var referenced = new string('c', 64) + ".png";
+        var orphan = new string('b', 64) + ".png";
+        var blobs = new PgBlobStore(tenant, "images");
+        foreach (var key in new[] { referenced, orphan })
+            await blobs.CreateAsync(key, "image"u8.ToArray(), true, default);
+        var part = Encoding.UTF8.GetBytes(new string('π', 4096) + "\0" + referenced + "\0");
+        tenant.Write(tx =>
+            tx.Execute(
+                "INSERT INTO session_envelope_parts(lifetime_id,sha256,value) VALUES(gen_random_uuid(),'hash',$1)",
+                part
+            )
+        );
+        await gc.CollectBlobsAsync(PostgresServer.Tenant, default, markOnly: true);
+        Assert.Equal(orphan, await db.ScalarAsync("SELECT key FROM operator_blob_gc"));
+        // The runtime replaces immutable parts by deleting old ones. Also run the
+        // UPDATE trigger as schema owner with the same fenced tenant context.
+        await db.ExecuteOwnerAsync(
+            $"SET foxwarm.tenant='{id}'; SET foxwarm.epoch='{tenant.Epoch}'; UPDATE session_envelope_parts SET value=value"
+        );
+        tenant.Write(tx => tx.Execute("DELETE FROM session_envelope_parts"));
+        await gc.CollectBlobsAsync(PostgresServer.Tenant, default, markOnly: true);
+        Assert.Equal(2L, await db.ScalarAsync("SELECT count(*) FROM operator_blob_gc"));
+    }
+
+    [Fact]
     public async Task SweepRequiresSuspensionAndAFreshWindowAfterLastUnlink()
     {
         await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
@@ -162,9 +194,15 @@ public sealed class BlobGcTestsS3
         await db.ExecuteOwnerAsync(
             "UPDATE operator_blob_gc SET observed_at=now()-interval '31 days'"
         );
+        using var sender = S3Blobs.Client(
+            settings,
+            gateway.AccessKey,
+            gateway.SecretKey,
+            singleAttempt: true
+        );
         var store = new S3BlobStore(client, settings.Bucket, identity, "artifacts", true)
         {
-            ManifestDatabase = tenant,
+            ManifestUploads = (tenant, sender),
         };
         var body =
             "{\"receipt\":{\"artifactId\":\""
@@ -178,9 +216,17 @@ public sealed class BlobGcTestsS3
             false,
             default
         );
+        var sameBytes = store.CreateAsync(
+            art + "/1.json",
+            Encoding.UTF8.GetBytes(body),
+            false,
+            default
+        );
         try
         {
-            await proxy.PutArrived.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (proxy.ConditionalPuts < 2)
+                await Task.Delay(10, deadline.Token);
             await db.ExecuteOwnerAsync(
                 "UPDATE tenants SET state='suspended'; UPDATE tenant_leases SET state='released',owner_replica=NULL"
             );
@@ -194,9 +240,13 @@ public sealed class BlobGcTestsS3
             proxy.ReleasePut.TrySetResult();
         }
         await Assert.ThrowsAsync<TenantFencedException>(() => pending);
-        Assert.Equal(1L, await db.ScalarAsync("SELECT count(*) FROM blob_manifest_intents"));
+        await Assert.ThrowsAsync<TenantFencedException>(() => sameBytes);
+        Assert.Equal(2, proxy.ConditionalPuts);
+        Assert.Equal(2L, await db.ScalarAsync("SELECT count(*) FROM blob_manifest_intents"));
+        // Only the UUID in the single successful version proves which dispatch is finished.
+        // Equal bytes are not evidence about the second dispatch's uncertain outcome.
         await gc.CollectBlobsAsync(PostgresServer.Tenant, default);
-        Assert.Equal(0L, await db.ScalarAsync("SELECT count(*) FROM blob_manifest_intents"));
+        Assert.Equal(1L, await db.ScalarAsync("SELECT count(*) FROM blob_manifest_intents"));
         var versions = (
             await client.ListVersionsAsync(
                 new ListVersionsRequest { BucketName = settings.Bucket, Prefix = root }
@@ -333,6 +383,10 @@ public sealed class BlobGcTestsS3
         await db.ExecuteOwnerAsync(
             $"UPDATE operator_blob_gc SET deleting_version='{original.VersionId}'"
         );
+        Assert.Equal(
+            true,
+            await db.ScalarAsync("SELECT foxwarm_blob_gc_has_pending_deletes($1)", id)
+        );
         var blocked = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
             gc.ResumeAsync(PostgresServer.Tenant, default)
         );
@@ -353,6 +407,10 @@ public sealed class BlobGcTestsS3
             new ListVersionsRequest { BucketName = settings.Bucket, Prefix = full }
         );
         Assert.Equal(replacement.VersionId, Assert.Single(remaining.Versions).VersionId);
+        Assert.Equal(
+            false,
+            await db.ScalarAsync("SELECT foxwarm_blob_gc_has_pending_deletes($1)", id)
+        );
         await gc.ResumeAsync(PostgresServer.Tenant, default);
         await client.DeleteObjectAsync(
             new DeleteObjectRequest

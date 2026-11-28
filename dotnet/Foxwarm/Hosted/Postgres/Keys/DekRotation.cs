@@ -16,7 +16,11 @@ internal sealed partial class HostedKeyRing
             ? RedactionContinuity.Apply(keys, envelope)
             : keys;
 
-    internal (InstanceKeys Current, byte[]? PreviousRedactionAes) OpenRotationReadKeys()
+    internal (
+        InstanceKeys Current,
+        byte[]? PreviousRedactionAes,
+        byte[]? OriginFingerprint
+    ) OpenRotationReadKeys()
     {
         return database.Read(
             tx =>
@@ -24,7 +28,14 @@ internal sealed partial class HostedKeyRing
                 var keys =
                     OpenExisting()
                     ?? throw new TenantKeysLockedException("The tenant has no data key.");
-                return (RestoreIdentity(tx, keys), ReadPrevious(tx, keys));
+                return (
+                    RestoreIdentity(tx, keys),
+                    ReadPrevious(tx, keys),
+                    tx.Scalar(
+                        "SELECT origin_fingerprint FROM tenant_keys WHERE key_id=$1",
+                        keys.KeyId
+                    ) as byte[]
+                );
             },
             snapshot: true
         );
@@ -103,13 +114,19 @@ internal sealed partial class HostedKeyRing
             var (nonce, wrapped) = current.Wrap(tx.TenantId, next.KeyId, material);
             CryptographicOperations.ZeroMemory(material);
             tx.Execute(
-                "UPDATE tenant_keys SET key_id=$1,kek_id=$2,nonce=$3,wrapped=$4,generation=$5,previous_dek=$6",
+                """
+                UPDATE tenant_keys SET key_id=$1,kek_id=$2,nonce=$3,wrapped=$4,generation=$5,previous_dek=$6,
+                    origin_fingerprint=coalesce(origin_fingerprint,CASE WHEN NOT EXISTS (
+                        SELECT 1 FROM tenants WHERE tenant_id=tenant_keys.tenant_id AND import_fingerprint IS NOT NULL
+                    ) THEN $7::bytea END)
+                """,
                 next.KeyId,
                 current.KeyId,
                 nonce,
                 wrapped,
                 requested,
-                retained
+                retained,
+                keys.Derive("hosted-import-identity")
             );
             tx.Execute(
                 "INSERT INTO text_redaction_meta(key,value) VALUES($1,$2) ON CONFLICT(tenant_id,key) DO UPDATE SET value=excluded.value",

@@ -126,7 +126,7 @@ internal sealed partial class BlobGarbageCollector
         await using (var rows = await cmd.ExecuteReaderAsync(ct))
             while (await rows.ReadAsync(ct))
                 roots.Add(rows.GetString(0));
-        var pending = new Dictionary<string, List<byte[]>>(StringComparer.Ordinal);
+        var pending = new HashSet<(string Key, Guid Upload)>();
         if (client is not null && suspendedEpoch is not null)
         {
             using var cmd = tx.Command(
@@ -137,10 +137,7 @@ internal sealed partial class BlobGarbageCollector
             await using var rows = await cmd.ExecuteReaderAsync(ct);
             while (await rows.ReadAsync(ct))
             {
-                var key = rows.GetString(0);
-                if (!pending.TryGetValue(key, out var digests))
-                    pending[key] = digests = [];
-                digests.Add((byte[])rows[1]);
+                pending.Add((rows.GetString(0), rows.GetGuid(1)));
             }
         }
         // A revision stored by an artifact can reference images, other artifact families,
@@ -172,20 +169,23 @@ internal sealed partial class BlobGarbageCollector
                 using var bytes = new MemoryStream();
                 await obj.ResponseStream.CopyToAsync(bytes, ct);
                 var content = bytes.GetBuffer().AsMemory(0, checked((int)bytes.Length));
-                if (pending.TryGetValue(item.Key, out var digests))
-                {
-                    var sha = System.Security.Cryptography.SHA256.HashData(content.Span);
-                    if (digests.Any(d => d.AsSpan().SequenceEqual(sha)))
-                        await tx.ExecuteAsync(
-                            "SELECT foxwarm_blob_confirm_manifest($1,$2,$3,$4,$5)",
-                            ct,
-                            tenant,
-                            suspendedEpoch!.Value,
-                            destination,
-                            item.Key,
-                            sha
-                        );
-                }
+                // Only metadata from this exact object version can settle a lost PUT.
+                // Equal bytes can belong to a different owner, request or retry.
+                if (
+                    Guid.TryParse(
+                        obj.Metadata[S3BlobStore.ManifestUploadHeader],
+                        out var dispatched
+                    ) && pending.Contains((item.Key, dispatched))
+                )
+                    await tx.ExecuteAsync(
+                        "SELECT foxwarm_blob_confirm_manifest($1,$2,$3,$4,$5)",
+                        ct,
+                        tenant,
+                        suspendedEpoch!.Value,
+                        destination,
+                        item.Key,
+                        dispatched
+                    );
                 text = Strict.GetString(content.Span);
             }
             var document =

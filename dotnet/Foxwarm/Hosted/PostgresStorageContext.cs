@@ -73,7 +73,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
         {
             await logs.StopAsync().ConfigureAwait(false);
             s3Client?.Dispose();
-            agentBlobClient?.Dispose();
+            singleAttemptBlobClient?.Dispose();
         }
     }
 

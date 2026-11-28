@@ -32,7 +32,12 @@ internal sealed partial class OperatorStore
                 if (status is "idle" or "complete")
                 {
                     await tx.ExecuteAsync(
-                        "UPDATE tenants SET dek_request=dek_request+1,dek_due_at=clock_timestamp(),settings_revision=settings_revision+1 WHERE tenant_id=$1",
+                        "UPDATE tenants SET dek_request=dek_request+1,settings_revision=settings_revision+1 WHERE tenant_id=$1",
+                        ct,
+                        tenant.Id
+                    );
+                    await tx.ExecuteAsync(
+                        "UPDATE tenant_leases SET dek_due_at=clock_timestamp() WHERE tenant_id=$1",
                         ct,
                         tenant.Id
                     );

@@ -4,6 +4,7 @@ using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Foxwarm.Storage;
+using Foxwarm.Hosted.Postgres;
 
 namespace Foxwarm.Hosted.Blobs;
 
@@ -45,7 +46,9 @@ internal sealed class S3BlobStore : IBlobStore
     }
 
     // Only artifact revisions can publish cross-object references.
-    internal Foxwarm.Hosted.Postgres.TenantDb? ManifestDatabase { get; init; }
+    internal (TenantDb Database, IAmazonS3 Sender)? ManifestUploads { get; init; }
+
+    internal const string ManifestUploadHeader = "x-amz-meta-foxwarm-manifest-upload";
 
     /// <summary>Whether creates use <c>If-None-Match: *</c>; otherwise <c>HEAD</c> then <c>PUT</c>.</summary>
     internal bool ConditionalWrites { get; }
@@ -86,28 +89,6 @@ internal sealed class S3BlobStore : IBlobStore
         Action<long?> uncertain,
         CancellationToken token
     )
-    {
-        if (ManifestDatabase is not null && key.EndsWith(".json", StringComparison.Ordinal))
-        {
-            var upload = Guid.NewGuid();
-            var digest = System.Security.Cryptography.SHA256.HashData(content.Span);
-            var payload = new System.Text.UTF8Encoding(false, true).GetString(content.Span);
-            await ManifestDatabase.WriteAsync((tx, ct) => tx.ExecuteAsync("""
-                INSERT INTO blob_manifest_intents(destination,key,digest,tokens,upload_id)
-                SELECT $1,$2,$3,ARRAY(SELECT DISTINCT foxwarm_blob_tokens($4)), $5
-                ON CONFLICT DO NOTHING
-                """, ct, InventoryDestination, key, digest, payload, upload), token: token);
-            var created = await CreateObjectAsync(key, content, keepExisting, uncertain, token);
-            await ManifestDatabase.WriteAsync((tx, ct) => tx.ExecuteAsync(
-                "DELETE FROM blob_manifest_intents WHERE upload_id=$1",
-                ct, upload), token: token);
-            return created;
-        }
-        return await CreateObjectAsync(key, content, keepExisting, uncertain, token);
-    }
-
-    private async Task<bool> CreateObjectAsync(string key, ReadOnlyMemory<byte> content, bool keepExisting,
-        Action<long?> uncertain, CancellationToken token)
     {
         var name = root + key;
         long deadline = 0;
@@ -164,6 +145,8 @@ internal sealed class S3BlobStore : IBlobStore
             dispatch.CancelAfter(PutDeadline);
             try
             {
+                if (ManifestUploads is { } manifests && key.EndsWith(".json", StringComparison.Ordinal))
+                    return await DispatchManifestAsync(manifests.Database, manifests.Sender, key, content, conditional, dispatch.Token).ConfigureAwait(false);
                 return await PutAsync(name, content, conditional, dispatch.Token).ConfigureAwait(false);
             }
             catch (Exception error) when (error is IOException or HttpRequestException or OperationCanceledException
@@ -176,6 +159,32 @@ internal sealed class S3BlobStore : IBlobStore
                 throw;
             }
         }
+    }
+
+    // Exactly one network PUT per intent. A definite conflict can start another attempt
+    // with its own UUID. A lost response leaves this dispatch's intent in place even
+    // when the caller can satisfy its create from equal bytes already at the key.
+    private async Task<PutOutcome> DispatchManifestAsync(
+        TenantDb database,
+        IAmazonS3 sender,
+        string key,
+        ReadOnlyMemory<byte> content,
+        bool conditional,
+        CancellationToken token
+    )
+    {
+        if (sender.Config.MaxErrorRetry != 0)
+            throw new InvalidOperationException("Manifest uploads require a single-attempt client.");
+        var upload = Guid.NewGuid();
+        var payload = new System.Text.UTF8Encoding(false, true).GetString(content.Span);
+        await database.WriteAsync((tx, ct) => tx.ExecuteAsync("""
+            INSERT INTO blob_manifest_intents(destination,key,tokens,upload_id)
+            SELECT $1,$2,ARRAY(SELECT DISTINCT foxwarm_blob_tokens($3)),$4
+            """, ct, InventoryDestination, key, payload, upload), token: token);
+        var result = await S3Blobs.PutAsync(sender, bucket, root + key, content, conditional, token, upload);
+        await database.WriteAsync((tx, ct) => tx.ExecuteAsync(
+            "DELETE FROM blob_manifest_intents WHERE upload_id=$1", ct, upload), token: token);
+        return result;
     }
 
     public async Task<byte[]> ReadAllAsync(string key, CancellationToken token)
@@ -496,7 +505,8 @@ internal static class S3Blobs
         string name,
         ReadOnlyMemory<byte> content,
         bool conditional,
-        CancellationToken token
+        CancellationToken token,
+        Guid? manifestUpload = null
     )
     {
         var bytes = MemoryMarshal.TryGetArray(content, out var segment)
@@ -509,6 +519,8 @@ internal static class S3Blobs
             InputStream = new MemoryStream(bytes.Array!, bytes.Offset, bytes.Count, writable: false),
             ContentType = "application/octet-stream",
         };
+        if (manifestUpload is { } id)
+            request.Metadata.Add(S3BlobStore.ManifestUploadHeader, id.ToString("D"));
         if (conditional)
             request.IfNoneMatch = "*";
         try

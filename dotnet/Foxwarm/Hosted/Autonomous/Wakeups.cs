@@ -23,11 +23,11 @@ internal sealed class Wakeups(
     internal async Task<Candidate[]> ReadAsync(ActivationCause cause, CancellationToken token)
     {
         bool recovery = cause == ActivationCause.Recovery;
-        var due = recovery ? "l.expires_at" : "least(w.due_at,t.dek_due_at)";
+        var due = recovery ? "l.expires_at" : "least(w.due_at,l.dek_due_at)";
         const string source = "tenant_leases l LEFT JOIN tenant_wakeups w USING (tenant_id)";
         var predicate = recovery
             ? "l.state = 'active' AND l.expires_at <= now()"
-            : "l.state = 'released' AND least(w.due_at,t.dek_due_at) <= now() + make_interval(secs => $6)";
+            : "l.state = 'released' AND least(w.due_at,l.dek_due_at) <= now() + make_interval(secs => $6)";
         return await database.ClusterAsync(async (tx, ct) =>
         {
             object?[] parameters = recovery

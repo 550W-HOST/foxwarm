@@ -18,14 +18,13 @@ CREATE TABLE operator_blob_gc (
 CREATE INDEX operator_blob_gc_tokens ON operator_blob_gc(tenant_id,token);
 
 -- A manifest PUT can complete after its caller or owner has gone away. Keep outgoing
--- references as roots before dispatch; confirmed writes drop their intent. The content
--- digest distinguishes a late completion from another publication of the same key.
+-- references as roots before dispatch; confirmed writes drop their intent. The
+-- per-dispatch UUID also travels as object metadata, tying a completion to its own intent.
 CREATE TABLE blob_manifest_intents (
     tenant_id integer NOT NULL,
     destination text COLLATE "C" NOT NULL,
     key text COLLATE "C" NOT NULL,
     upload_id uuid NOT NULL,
-    digest bytea NOT NULL,
     tokens text[] COLLATE "C" NOT NULL,
     PRIMARY KEY (tenant_id,upload_id)
 );
@@ -60,7 +59,9 @@ BEGIN
     CASE TG_TABLE_NAME
     WHEN 'session_heads' THEN payload := convert_from(OLD.envelope,'UTF8');
     WHEN 'session_segments' THEN payload := convert_from(OLD.records,'UTF8');
-    WHEN 'session_envelope_parts' THEN payload := convert_from(OLD.value,'UTF8');
+    -- Parts are raw UTF-8 strings and can contain NUL. Escape formatting keeps
+    -- identifier ASCII intact and represents every binary byte as valid SQL text.
+    WHEN 'session_envelope_parts' THEN payload := encode(OLD.value,'escape');
     ELSE payload := row_to_json(OLD)::text;
     END CASE;
     DELETE FROM operator_blob_gc WHERE tenant_id=OLD.tenant_id AND deleting_version IS NULL
@@ -79,7 +80,7 @@ BEGIN
     RETURN QUERY SELECT DISTINCT foxwarm_blob_tokens(payload) FROM (
         SELECT convert_from(envelope,'UTF8') AS payload FROM session_heads
         UNION ALL SELECT convert_from(records,'UTF8') FROM session_segments
-        UNION ALL SELECT convert_from(value,'UTF8') FROM session_envelope_parts
+        UNION ALL SELECT encode(value,'escape') FROM session_envelope_parts
         UNION ALL SELECT metadata_json FROM session_catalog
         UNION ALL SELECT row_to_json(m)::text FROM archive_messages m
         UNION ALL SELECT row_to_json(b)::text FROM archive_blocks b
@@ -125,23 +126,29 @@ BEGIN
     PERFORM foxwarm_maintenance_lease(id,expected,false);
 END $$;
 
-CREATE FUNCTION foxwarm_blob_pending(id integer,dest text) RETURNS TABLE(key text,digest bytea)
+CREATE FUNCTION foxwarm_blob_pending(id integer,dest text) RETURNS TABLE(key text,upload_id uuid)
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM set_config('foxwarm.tenant',id::text,true);
-    RETURN QUERY SELECT i.key,i.digest FROM blob_manifest_intents i WHERE i.destination=dest;
+    RETURN QUERY SELECT i.key,i.upload_id FROM blob_manifest_intents i WHERE i.destination=dest;
 END $$;
-CREATE FUNCTION foxwarm_blob_confirm_manifest(id integer,expected bigint,dest text,manifest text,sha bytea) RETURNS void
+CREATE FUNCTION foxwarm_blob_confirm_manifest(id integer,expected bigint,dest text,manifest text,dispatched uuid) RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM foxwarm_blob_gc_begin(id,expected);
-    DELETE FROM blob_manifest_intents WHERE destination=dest AND key=manifest AND digest=sha;
+    DELETE FROM blob_manifest_intents WHERE destination=dest AND key=manifest AND upload_id=dispatched;
     PERFORM foxwarm_maintenance_lease(id,expected,false);
 END $$;
 
+-- Used under the caller's tenant control lock by resume and offline export. Expose
+-- the predicate without exposing the contents of the operator's claim table.
+CREATE FUNCTION foxwarm_blob_gc_has_pending_deletes(id integer) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER AS $$
+    SELECT EXISTS(SELECT 1 FROM operator_blob_gc WHERE tenant_id=id AND deleting_version IS NOT NULL)
+$$;
 CREATE FUNCTION foxwarm_blob_gc_resume() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
-    IF EXISTS(SELECT 1 FROM operator_blob_gc WHERE tenant_id=NEW.tenant_id AND deleting_version IS NOT NULL) THEN
+    IF foxwarm_blob_gc_has_pending_deletes(NEW.tenant_id) THEN
         RAISE EXCEPTION 'Finish the pending blob collection before resuming the tenant.' USING ERRCODE='FW002'; END IF;
     RETURN NEW;
 END $$;
@@ -149,11 +156,11 @@ CREATE TRIGGER foxwarm_blob_gc_resume BEFORE UPDATE OF state ON tenants FOR EACH
     WHEN (OLD.state='suspended' AND NEW.state='active') EXECUTE FUNCTION foxwarm_blob_gc_resume();
 
 DO $$ DECLARE op text:=current_setting('foxwarm.operator_role'); fn text; BEGIN
-    FOREACH fn IN ARRAY ARRAY['foxwarm_blob_tokens','foxwarm_blob_unlink','foxwarm_blob_pending','foxwarm_blob_confirm_manifest','foxwarm_blob_roots','foxwarm_blob_inventory','foxwarm_gc_manifest','foxwarm_blob_gc_begin','foxwarm_blob_gc_pg','foxwarm_blob_gc_resume'] LOOP
+    FOREACH fn IN ARRAY ARRAY['foxwarm_blob_tokens','foxwarm_blob_unlink','foxwarm_blob_pending','foxwarm_blob_confirm_manifest','foxwarm_blob_roots','foxwarm_blob_inventory','foxwarm_gc_manifest','foxwarm_blob_gc_begin','foxwarm_blob_gc_pg','foxwarm_blob_gc_resume','foxwarm_blob_gc_has_pending_deletes'] LOOP
         EXECUTE format('ALTER FUNCTION %I SET search_path TO pg_catalog,%I,pg_temp',fn,current_schema());
         EXECUTE format('REVOKE ALL ON FUNCTION %I FROM PUBLIC',fn);
     END LOOP;
     EXECUTE format('GRANT SELECT,INSERT,UPDATE,DELETE ON operator_blob_gc TO %I',op);
     EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_blob_tokens(text) TO %I',current_setting('foxwarm.app_role'));
-    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_blob_pending(integer,text),foxwarm_blob_confirm_manifest(integer,bigint,text,text,bytea),foxwarm_blob_inventory(integer),foxwarm_gc_manifest(integer,text),foxwarm_blob_tokens(text),foxwarm_blob_roots(integer),foxwarm_blob_gc_pg(integer,bigint,text,text) TO %I',op);
+    EXECUTE format('GRANT EXECUTE ON FUNCTION foxwarm_blob_pending(integer,text),foxwarm_blob_confirm_manifest(integer,bigint,text,text,uuid),foxwarm_blob_inventory(integer),foxwarm_gc_manifest(integer,text),foxwarm_blob_tokens(text),foxwarm_blob_roots(integer),foxwarm_blob_gc_pg(integer,bigint,text,text) TO %I',op);
 END $$;

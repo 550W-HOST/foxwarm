@@ -1,11 +1,12 @@
 -- reader-floor: 1202
 -- A requested rotation changes only this tenant's serving floor. No P2 owner can
 -- open the new secrets or read a cache of mixed ciphertext generations.
-ALTER TABLE tenants ADD COLUMN dek_request bigint NOT NULL DEFAULT 0,
-    ADD COLUMN dek_due_at timestamptz,
+ALTER TABLE tenants ADD COLUMN dek_request bigint NOT NULL DEFAULT 0;
+ALTER TABLE tenant_leases ADD COLUMN dek_due_at timestamptz,
     ADD COLUMN requires_crypto_reader boolean NOT NULL DEFAULT false;
 ALTER TABLE tenant_keys ADD COLUMN generation bigint NOT NULL DEFAULT 0,
-    ADD COLUMN previous_dek bytea;
+    ADD COLUMN previous_dek bytea,
+    ADD COLUMN origin_fingerprint bytea CHECK (octet_length(origin_fingerprint)=32);
 ALTER TABLE text_redaction_slots ADD COLUMN dek_generation bigint NOT NULL DEFAULT 0;
 ALTER TABLE text_redaction_known ADD COLUMN dek_generation bigint NOT NULL DEFAULT 0;
 CREATE INDEX text_redaction_slots_generation ON text_redaction_slots(tenant_id,dek_generation);
@@ -20,7 +21,7 @@ DO $$ BEGIN
         LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,%1$I,pg_temp AS $body$
         DECLARE required integer;
         BEGIN
-            SELECT CASE WHEN dek_request>0 OR requires_crypto_reader OR s3_gc_enabled THEN 1205 WHEN credential_version>0 OR object_identity IS NOT NULL THEN 1200 END
+            SELECT CASE WHEN dek_request>0 OR NEW.requires_crypto_reader OR s3_gc_enabled THEN 1205 WHEN credential_version>0 OR object_identity IS NOT NULL THEN 1200 END
                 INTO required FROM tenants WHERE tenant_id=NEW.tenant_id AND state='active';
             IF required IS NOT NULL AND NOT EXISTS
                 (SELECT 1 FROM replicas WHERE replica_id=NEW.owner_replica AND binary_level>=required) THEN RETURN NULL; END IF;
@@ -48,7 +49,7 @@ END $$;
 CREATE FUNCTION foxwarm_require_crypto_reader() RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM foxwarm_require_lease();
-    UPDATE tenants SET requires_crypto_reader=true WHERE tenant_id=current_setting('foxwarm.tenant')::integer AND NOT requires_crypto_reader;
+    UPDATE tenant_leases SET requires_crypto_reader=true WHERE tenant_id=current_setting('foxwarm.tenant')::integer AND NOT requires_crypto_reader;
 END $$;
 REVOKE ALL ON FUNCTION foxwarm_require_crypto_reader FROM PUBLIC;
 DO $$ BEGIN
@@ -59,7 +60,8 @@ END $$;
 CREATE FUNCTION foxwarm_finish_dek_rotation(g bigint) RETURNS void LANGUAGE plpgsql SECURITY DEFINER AS $$
 BEGIN
     PERFORM foxwarm_require_lease();
-    UPDATE tenants SET dek_due_at=NULL WHERE tenant_id=current_setting('foxwarm.tenant')::integer AND dek_request=g;
+    UPDATE tenant_leases l SET dek_due_at=NULL WHERE l.tenant_id=current_setting('foxwarm.tenant')::integer
+        AND EXISTS (SELECT 1 FROM tenants t WHERE t.tenant_id=l.tenant_id AND t.dek_request=g);
 END $$;
 REVOKE ALL ON FUNCTION foxwarm_finish_dek_rotation FROM PUBLIC;
 DO $$ BEGIN

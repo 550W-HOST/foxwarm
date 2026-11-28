@@ -20,7 +20,7 @@ internal sealed partial class PostgresStorageContext : Foxwarm.Limits.IBlobUsage
         return bytes;
     }
 
-    private Amazon.S3.AmazonS3Client? agentBlobClient;
+    private Amazon.S3.AmazonS3Client? singleAttemptBlobClient;
 
     internal const string ImageBlobsName = "images";
     internal const string ArtifactBlobsName = "artifacts";
@@ -56,11 +56,14 @@ internal sealed partial class PostgresStorageContext : Foxwarm.Limits.IBlobUsage
             .ConfigureAwait(false);
         s3Client = client;
         imageBlobs = new S3BlobStore(client, settings.Bucket, tenant, ImageBlobsName, conditional);
-        artifactBlobs = new S3BlobStore(client, settings.Bucket, tenant, ArtifactBlobsName, conditional) { ManifestDatabase = Database };
         var (user, secret) = settings.ReadCredentials();
-        agentBlobClient = S3Blobs.Client(settings, user, secret, singleAttempt: true);
+        singleAttemptBlobClient = S3Blobs.Client(settings, user, secret, singleAttempt: true);
+        artifactBlobs = new S3BlobStore(client, settings.Bucket, tenant, ArtifactBlobsName, conditional)
+        {
+            ManifestUploads = (Database, singleAttemptBlobClient),
+        };
         agentFileBlobs = new S3BlobStore(
-            agentBlobClient,
+            singleAttemptBlobClient,
             settings.Bucket,
             tenant,
             PgAgentFileStore.BlobStoreName,
