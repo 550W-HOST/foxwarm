@@ -47,16 +47,20 @@ public sealed partial class TenantRuntimeConstructionTests
                 using var client = front.Client(slug + ".test", sessions.Storage.Credentials.Read(InstanceCredentialName.HttpToken));
                 Assert.Equal("ok", await client.GetStringAsync("test-log"));
             }
-            // The operator tenant's Logs view reads its own generation's file. Both
-            // tenants have logged a request before taking the HTTP history snapshot.
-            var credentials = ((MainHostRuntime)tenants[0]).Host.Sessions.Storage.Credentials;
-            using var viewer = front.Client("alpha.test", credentials.Read(InstanceCredentialName.HttpToken));
-            var history = await viewer.GetStringAsync("api/webui/logs?direction=latest");
-            Assert.Contains("request diagnostic alpha", history);
-            Assert.DoesNotContain("request diagnostic beta", history);
-            Assert.DoesNotContain("unscoped process diagnostic", history);
             foreach (var (index, slug) in new[] { "alpha", "beta" }.Index())
             {
+                var credentials = ((MainHostRuntime)tenants[index]).Host.Sessions.Storage.Credentials;
+                using var viewer = front.Client(slug + ".test", credentials.Read(InstanceCredentialName.HttpToken));
+                using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                string history;
+                do
+                {
+                    history = await viewer.GetStringAsync("api/webui/logs?direction=latest", bound.Token);
+                    if (history.Contains("request diagnostic " + slug)) break;
+                    await Task.Delay(25, bound.Token);
+                } while (true);
+                Assert.DoesNotContain("request diagnostic " + (index == 0 ? "beta" : "alpha"), history);
+                Assert.DoesNotContain("unscoped process diagnostic", history);
                 var logs = Path.Combine(harness.Scratch, "t", leases[index].Id.ToString(), "state", "logs", "foxwarm.log");
                 var lines = File.ReadAllText(logs);
                 Assert.Contains("request diagnostic " + slug, lines);

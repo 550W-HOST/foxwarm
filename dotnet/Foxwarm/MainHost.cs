@@ -156,7 +156,10 @@ internal sealed class MainHost : IAsyncDisposable
         );
         // The process has one Console capture; this runtime's log is a sink of it, and work
         // started from here records into this sink.
-        var log = captureDiagnostics ? new MainLog(configuration, jsonStdoutLog, logTenant) : null;
+        var log = captureDiagnostics ? new MainLog(configuration, jsonStdoutLog, logTenant)
+        {
+            TenantLogs = logTenant is null ? null : storage as Channels.WebUi.ITenantLogStorage,
+        } : null;
         log?.UseFor();
         SessionManager sessions;
         try

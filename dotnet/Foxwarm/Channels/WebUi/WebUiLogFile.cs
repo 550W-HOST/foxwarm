@@ -26,6 +26,9 @@ internal sealed record LogWindow(
     bool Missing
 )
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public long EarliestOffset { get; init; }
+
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         Encoder = JsonText.Encoder,
@@ -38,21 +41,12 @@ internal sealed record LogWindow(
 
 // Source webuiLogs.ts: bounded byte windows, observed open-file lifetimes and a
 // subscriber-owned, non-overlapping timer. No file index or whole-file reads.
-internal sealed class WebUiLogFile(string filePath, int intervalMs = 250) : IDisposable
+internal sealed class WebUiLogFile(string filePath, int intervalMs = 250) : WebUiLogs(intervalMs)
 {
-    internal const int WindowBytes = 100 * 1024;
-    internal const int CatchupBytes = 2 * WindowBytes;
-    internal const int SocketBufferBytes = 512 * 1024;
     private readonly SemaphoreSlim reads = new(1);
     private string identity = "";
     private long generation;
     private long observedSize;
-    private readonly object gate = new();
-    private readonly HashSet<Subscriber> subscribers = [];
-    private Timer? timer;
-    private bool running;
-    private bool disposed;
-
     private string Identify(OpenFileMetadata metadata)
     {
         if (metadata.Identity != identity || metadata.Size < observedSize)
@@ -62,25 +56,7 @@ internal sealed class WebUiLogFile(string filePath, int intervalMs = 250) : IDis
         return identity + ":" + generation.ToString(CultureInfo.InvariantCulture);
     }
 
-    private static bool Continuation(byte value) => (value & 0xc0) == 0x80;
-
-    private static int Utf8End(byte[] buffer, int end)
-    {
-        if (end == 0)
-            return end;
-        var lead = end - 1;
-        while (lead > 0 && Continuation(buffer[lead]) && end - lead < 4)
-            lead--;
-        var value = buffer[lead];
-        var length =
-            value is >= 0xf0 and <= 0xf4 ? 4
-            : value is >= 0xe0 and <= 0xef ? 3
-            : value is >= 0xc2 and <= 0xdf ? 2
-            : 1;
-        return lead + length > end ? lead : end;
-    }
-
-    internal async Task<LogWindow> Read(
+    internal override async Task<LogWindow> Read(
         string direction = "latest",
         long? offset = null,
         string? fileId = null
@@ -158,24 +134,7 @@ internal sealed class WebUiLogFile(string filePath, int intervalMs = 250) : IDis
                     break;
                 count += next;
             }
-            var from = (int)(start - readStart);
-            while (from < count && Continuation(buffer[from]))
-                from++;
-            var to = Math.Max(from, Utf8End(buffer, count));
-            var content = buffer.AsSpan(from, to - from);
-            var lines = content.Count((byte)10) + (content.Length > 0 && content[^1] != 10 ? 1 : 0);
-            var result = new LogWindow(
-                current,
-                metadata.Size,
-                readStart + from,
-                readStart + to,
-                Encoding.UTF8.GetString(content),
-                lines,
-                readStart + from > 0 && (from == 0 || buffer[from - 1] != 10),
-                content.Length > 0 && content[^1] != 10,
-                end == metadata.Size ? Math.Max(0, count - to) : 0,
-                false
-            );
+            var result = ByteWindow(current, metadata.Size, start, end, readStart, buffer, count);
             var after = OpenFileMetadata.Read(stream.SafeFileHandle);
             if (after.Size < metadata.Size || Identify(after) != current)
                 throw new LogFileResetException(
@@ -246,7 +205,7 @@ internal sealed class WebUiLogFile(string filePath, int intervalMs = 250) : IDis
         return records;
     }
 
-    internal async Task<JsonObject> Seek(double time, string fileId)
+    internal override async Task<JsonObject> Seek(double time, string fileId)
     {
         if (!double.IsFinite(time))
             throw new InvalidDataException("Choose a valid date and time.");
@@ -315,205 +274,4 @@ internal sealed class WebUiLogFile(string filePath, int intervalMs = 250) : IDis
         };
     }
 
-    private sealed class Subscriber(
-        LogSubscription request,
-        Action<JsonObject> emit,
-        Func<bool> canSend
-    )
-    {
-        internal readonly LogSubscription Request = request;
-        internal readonly Action<JsonObject> Emit = emit;
-        internal readonly Func<bool> CanSend = canSend;
-        internal LogCursor? Cursor = request.Cursor;
-        internal bool Initial = true,
-            Stopped,
-            Gap;
-        internal long? LastSize;
-    }
-
-    internal Action Subscribe(LogSubscription request, Action<JsonObject> emit, Func<bool> canSend)
-    {
-        var subscriber = new Subscriber(request, emit, canSend);
-        lock (gate)
-        {
-            if (disposed)
-                return () => { };
-            subscribers.Add(subscriber);
-            Schedule(0);
-        }
-        return () =>
-        {
-            lock (gate)
-            {
-                subscriber.Stopped = true;
-                subscribers.Remove(subscriber);
-                CancelIfIdle();
-            }
-        };
-    }
-
-    private void Schedule(int? delay = null)
-    {
-        if (disposed || timer is not null || running || subscribers.Count == 0)
-            return;
-        timer = new Timer(_ => _ = Tick(), null, delay ?? intervalMs, Timeout.Infinite);
-    }
-
-    private async Task Tick()
-    {
-        Subscriber[] current;
-        lock (gate)
-        {
-            timer?.Dispose();
-            timer = null;
-            if (running || disposed)
-                return;
-            running = true;
-            current = subscribers.ToArray();
-        }
-        try
-        {
-            foreach (var subscriber in current)
-            {
-                lock (gate)
-                    if (subscriber.Stopped || disposed)
-                        continue;
-                if (!subscriber.CanSend())
-                {
-                    subscriber.Gap = true;
-                    continue;
-                }
-                if (subscriber.Gap)
-                {
-                    Emit(
-                        subscriber,
-                        "logs-gap",
-                        "Some logs were not displayed. Return to latest logs."
-                    );
-                    subscriber.Stopped = true;
-                    continue;
-                }
-                try
-                {
-                    if (subscriber.Initial && subscriber.Cursor is null)
-                    {
-                        var window = await Read();
-                        Emit(subscriber, "logs-snapshot", window: window);
-                        if (window.FileId is not null)
-                            subscriber.Cursor = new(window.FileId, window.EndOffset);
-                        subscriber.LastSize = window.Size;
-                        subscriber.Initial = false;
-                        continue;
-                    }
-                    if (subscriber.Cursor is null)
-                    {
-                        if (!(await Read()).Missing)
-                        {
-                            Emit(
-                                subscriber,
-                                "logs-reset",
-                                "The log file became available. Return to latest logs."
-                            );
-                            subscriber.Stopped = true;
-                        }
-                        continue;
-                    }
-                    var next = await Read(
-                        "after",
-                        subscriber.Cursor.Offset,
-                        subscriber.Cursor.FileId
-                    );
-                    if (next.Size - subscriber.Cursor.Offset > CatchupBytes)
-                    {
-                        Emit(
-                            subscriber,
-                            "logs-gap",
-                            "Some logs were not displayed. Return to latest logs."
-                        );
-                        subscriber.Stopped = true;
-                        continue;
-                    }
-                    if (
-                        next.EndOffset > subscriber.Cursor.Offset
-                        || subscriber.Initial
-                        || next.Size != subscriber.LastSize
-                    )
-                    {
-                        Emit(subscriber, "logs-delta", window: next);
-                        subscriber.Cursor = new(next.FileId!, next.EndOffset);
-                    }
-                    subscriber.LastSize = next.Size;
-                    subscriber.Initial = false;
-                }
-                catch (Exception error)
-                {
-                    Emit(
-                        subscriber,
-                        error is LogFileResetException ? "logs-reset" : "logs-error",
-                        error.Message
-                    );
-                    subscriber.Stopped = true;
-                }
-            }
-        }
-        finally
-        {
-            lock (gate)
-            {
-                running = false;
-                subscribers.RemoveWhere(s => s.Stopped);
-                Schedule();
-            }
-        }
-    }
-
-    private void Emit(
-        Subscriber subscriber,
-        string type,
-        string? message = null,
-        LogWindow? window = null
-    )
-    {
-        lock (gate)
-        {
-            if (disposed || subscriber.Stopped || !subscribers.Contains(subscriber))
-                return;
-            var frame = new JsonObject { ["type"] = type, ["logsId"] = subscriber.Request.Id };
-            if (message is not null)
-                frame["message"] = message;
-            if (window is not null)
-                frame["window"] = window.Json();
-            subscriber.Emit(frame);
-        }
-    }
-
-    private void CancelIfIdle()
-    {
-        if (subscribers.Count == 0)
-        {
-            timer?.Dispose();
-            timer = null;
-        }
-    }
-
-    internal int SubscriberCount
-    {
-        get
-        {
-            lock (gate)
-                return subscribers.Count;
-        }
-    }
-
-    public void Dispose()
-    {
-        lock (gate)
-        {
-            disposed = true;
-            foreach (var subscriber in subscribers)
-                subscriber.Stopped = true;
-            subscribers.Clear();
-            CancelIfIdle();
-        }
-    }
 }

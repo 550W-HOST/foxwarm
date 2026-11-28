@@ -8,7 +8,7 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Channels.WebUi;
 
 /// <summary>Revisioned list/session subscription union, installed before acknowledged snapshots and buffered events.</summary>
-internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs = null, int backlogLimit = 64 * 1024 * 1024)
+internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = null, int backlogLimit = 64 * 1024 * 1024)
 {
     // Match JsonNode.ToJsonString's writer depth, not the serializer's 64-level default.
     private static readonly JsonSerializerOptions SendJson = new()
@@ -300,7 +300,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                                         !lifetime.IsCancellationRequested
                                         && socket.State == WebSocketState.Open
                                         && Interlocked.Read(ref queuedBytes)
-                                            < WebUiLogFile.SocketBufferBytes
+                                            < WebUiLogs.SocketBufferBytes
                                 );
                             }
                         }

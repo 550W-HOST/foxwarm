@@ -36,6 +36,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
     internal PostgresStorageContext(TenantDb database, string scratchRoot)
     {
         Database = database;
+        logs = new(database);
         ScratchRoot = Path.GetFullPath(scratchRoot);
         CreateArchive(ref archive);
         CreateIdentities(ref identities);
@@ -69,6 +70,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
         }
         finally
         {
+            await logs.StopAsync().ConfigureAwait(false);
             s3Client?.Dispose();
             agentBlobClient?.Dispose();
         }

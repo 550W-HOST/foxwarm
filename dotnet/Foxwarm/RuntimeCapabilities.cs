@@ -17,8 +17,7 @@ namespace Foxwarm;
 /// <param name="ClaudeRuntime">The external Claude Code runtime for Sessions.</param>
 /// <param name="ExecutableProviders">Executable Node Providers from configuration.</param>
 /// <param name="LogsView">
-/// The WebUI Logs view (its history route and realtime topic) over this runtime's log file. A
-/// hosted replica's log is the operator's: it records every tenant the replica serves.
+/// The WebUI Logs view (its history route and realtime topic) over this runtime's own history.
 /// </param>
 internal sealed record RuntimeCapabilities(
     bool MasterNode,
@@ -46,9 +45,9 @@ internal sealed record RuntimeCapabilities(
 
     internal static RuntimeCapabilities File { get; } = new(true, true, true, true, true, true);
 
-    /// <summary>Hosted: only the deployment's executable Providers; no Logs view (U16(b)).</summary>
+    /// <summary>Hosted: deployment Providers and the tenant's own Logs view.</summary>
     internal static RuntimeCapabilities Hosted { get; } =
-        new(false, false, false, false, true, false)
+        new(false, false, false, false, true, true)
         {
             Egress = Net.EgressPolicy.Hosted(),
             Limits = Foxwarm.Limits.TenantLimits.Defaults,

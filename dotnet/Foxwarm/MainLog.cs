@@ -29,6 +29,7 @@ internal sealed class MainLog : IDisposable
     private static readonly AsyncLocal<MainLog?> current = new();
 
     internal string? Tenant => tenant;
+    internal Channels.WebUi.ITenantLogStorage? TenantLogs { private get; init; }
 
     // Typed lifecycle diagnostics are INFO only inside Main's capture. Outside Main, stderr
     // remains the diagnostic stream so CLI and private helper stdout framing stays intact.
@@ -239,21 +240,21 @@ internal sealed class MainLog : IDisposable
 
     private void Append(DateTimeOffset now, string line, bool isError, TextWriter stderr)
     {
+        var record = json
+            ? JsonLine(now, line, isError, tenant)
+            : "["
+                + now.ToString("yyyy-MM-dd HH:mm:ss.fff ", CultureInfo.InvariantCulture)
+                + now.ToString("zzz", CultureInfo.InvariantCulture).Replace(":", "")
+                + "] "
+                + (isError ? "ERROR" : "INFO")
+                + ": "
+                + line;
+        TenantLogs?.RecordLog(now, record);
         if (failed)
             return;
         try
         {
-            file.WriteLine(
-                json
-                    ? JsonLine(now, line, isError, tenant)
-                    : "["
-                        + now.ToString("yyyy-MM-dd HH:mm:ss.fff ", CultureInfo.InvariantCulture)
-                        + now.ToString("zzz", CultureInfo.InvariantCulture).Replace(":", "")
-                        + "] "
-                        + (isError ? "ERROR" : "INFO")
-                        + ": "
-                        + line
-            );
+            file.WriteLine(record);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

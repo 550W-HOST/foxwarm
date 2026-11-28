@@ -15,6 +15,7 @@ public sealed class TenantTableIsolationTests
     // inserting session_catalog updates the existing count rows through its real triggers.
     private static readonly Row[] Rows =
     [
+        new("tenant_logs", "sequence, end_offset, recorded_ms, line", "1, 1, 0, decode('0a','hex')"),
         new("state_documents", "name, text", "'agents', '{}'"),
         new("session_heads", "session_id, lifetime_id, doc_version, commit_id, envelope, parts, segment_ids, segment_counts",
             "'s', gen_random_uuid(), 1, gen_random_uuid(), '{}', '{}', '{}', '{}'"),

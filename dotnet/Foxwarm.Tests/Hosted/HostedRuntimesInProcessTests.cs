@@ -49,9 +49,9 @@ public sealed class HostedRuntimesInProcessTests(ITestOutputHelper output)
                 Assert.Same(captured, Console.Out);
             }
             Assert.NotSame(before, Console.Out);
-            // The replica's log records every tenant it serves; no tenant host serves it.
+            // This tenant serves its own history while the replica capture stays shared.
             var logs = await runtimes[1].Client.GetAsync("api/webui/logs?direction=latest");
-            Assert.Equal(System.Net.HttpStatusCode.NotFound, logs.StatusCode);
+            Assert.Equal(System.Net.HttpStatusCode.OK, logs.StatusCode);
             // Disposing one runtime leaves the shared capture to the others.
             await runtimes[0].DisposeAsync();
             runtimes.RemoveAt(0);

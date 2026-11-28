@@ -7,7 +7,7 @@ import { webUiRealtime } from '../realtime'
 type LogWindow = {
   fileId: string | null; size: number; startOffset: number; endOffset: number
   text: string; lineCount: number; startsMidLine: boolean; endsMidLine: boolean
-  pendingBytes: number; missing: boolean
+  pendingBytes: number; missing: boolean; earliestOffset?: number
 }
 
 const DISPLAY_BYTES = 200 * 1024
@@ -147,7 +147,7 @@ export default function LogsView({ onBack }: { onBack?: () => void }) {
       <div data-workbench-pane-drag-blank className="flex min-w-0 flex-wrap items-center gap-2">
         {tabHeader ? <WorkbenchTabClose className={buttonClass} iconClassName="h-4 w-4" /> : onBack && <button type="button" className={buttonClass} onClick={onBack} aria-label="Back"><ArrowLeft className="h-4 w-4" /></button>}
         <h2 className="mr-2 flex items-center gap-2 text-sm font-semibold"><WorkbenchTabIcon className="inline-flex items-center"><FileText className="h-4 w-4" /></WorkbenchTabIcon>Logs</h2>
-        <button type="button" className={buttonClass} disabled={busy || !first || first.startOffset === 0} onClick={() => void load('before')}>Older</button>
+        <button type="button" className={buttonClass} disabled={busy || !first || first.startOffset <= (last?.earliestOffset ?? 0)} onClick={() => void load('before')}>Older</button>
         <button type="button" className={buttonClass} disabled={busy || live || !last || last.endOffset >= last.size - last.pendingBytes} onClick={() => void load('after')}>Newer</button>
         <button type="button" className={buttonClass} onClick={latest}>Latest · Live</button>
         <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={event => { event.preventDefault(); void load('time') }}>
@@ -162,7 +162,7 @@ export default function LogsView({ onBack }: { onBack?: () => void }) {
     </WorkbenchHeaderDragArea>
     {error && <div role="alert" className="shrink-0 border-b border-fw-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">{error}</div>}
     {locatedTime && <div className="shrink-0 px-3 py-2 text-xs text-fw-text-muted">Located near {new Date(locatedTime).toLocaleString()} (approximate)</div>}
-    {first?.missing ? <div className="p-4 text-sm text-fw-text-muted">No log file yet.</div> : !busy && last?.size === 0 ? <div className="p-4 text-sm text-fw-text-muted">The log file is empty.</div> : null}
+    {first?.missing ? <div className="p-4 text-sm text-fw-text-muted">No log file yet.</div> : !busy && last && last.size === (last.earliestOffset ?? 0) ? <div className="p-4 text-sm text-fw-text-muted">The log file is empty.</div> : null}
     <pre ref={viewport} data-logs-text data-start-offset={first?.startOffset} data-end-offset={last?.endOffset} onScroll={() => {
       const element = viewport.current
       if (element) follow.current = element.scrollHeight - element.scrollTop - element.clientHeight < 4

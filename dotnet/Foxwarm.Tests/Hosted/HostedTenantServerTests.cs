@@ -75,7 +75,7 @@ public sealed class HostedTenantServerTests
     }
 
     [Fact]
-    public async Task TheWebUiSocketUpgradesThroughTheFrontAndTenantHostsHaveNoLogs()
+    public async Task TheWebUiSocketStreamsCommittedTenantLogsThroughTheFront()
     {
         await using var harness = await HostedRuntimeHarness.CreateAsync();
         await using var front = await TenantFront.StartAsync();
@@ -95,21 +95,37 @@ public sealed class HostedTenantServerTests
         };
         await socket.SendAsync(Encoding.UTF8.GetBytes(subscription.ToJsonString()), WebSocketMessageType.Text, true, CancellationToken.None);
         var buffer = new byte[64 * 1024];
-        string? error = null;
-        while (socket.State == WebSocketState.Open)
+        async Task<JsonNode> Next(string type)
         {
-            var received = await socket.ReceiveAsync(buffer, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
-            if (received.MessageType == WebSocketMessageType.Close)
-                break;
-            var frame = JsonNode.Parse(Encoding.UTF8.GetString(buffer, 0, received.Count));
-            if (frame?["type"]?.ToString() == "protocol-error")
-                error = frame["message"]?.ToString();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            while (true)
+            {
+                using var message = new MemoryStream();
+                WebSocketReceiveResult received;
+                do
+                {
+                    received = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), timeout.Token);
+                    Assert.Equal(WebSocketMessageType.Text, received.MessageType);
+                    message.Write(buffer, 0, received.Count);
+                } while (!received.EndOfMessage);
+                var frame = JsonNode.Parse(message.ToArray())!;
+                if (frame["type"]!.ToString() == type) return frame;
+            }
         }
-        Assert.Equal("Logs are unavailable.", error);
-        // The tenant's close status and reason reach the client through the front.
-        Assert.Equal(WebSocketCloseStatus.PolicyViolation, socket.CloseStatus);
-        Assert.Equal("Logs are unavailable.", socket.CloseStatusDescription);
-        Assert.Equal(HttpStatusCode.NotFound, (await alpha.Client.GetAsync("api/webui/logs?direction=latest")).StatusCode);
+        var snapshot = await Next("logs-snapshot");
+        Assert.Equal("logs-1", snapshot["logsId"]!.ToString());
+        alpha.Main.Log!.WriteErrorLine("tenant socket marker");
+        using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        while (!(await Next("logs-delta").WaitAsync(bound.Token))["window"]!["text"]!.ToString().Contains("tenant socket marker")) { }
+        Assert.Contains("tenant socket marker", await alpha.Client.GetStringAsync("api/webui/logs?direction=latest"));
+        subscription["revision"] = 2;
+        subscription["logs"] = new JsonObject { ["id"] = "" };
+        await socket.SendAsync(Encoding.UTF8.GetBytes(subscription.ToJsonString()), WebSocketMessageType.Text, true, bound.Token);
+        var error = await Next("protocol-error");
+        var close = await socket.ReceiveAsync(new ArraySegment<byte>(buffer), bound.Token);
+        Assert.Equal(WebSocketCloseStatus.PolicyViolation, close.CloseStatus);
+        Assert.Equal(error["message"]!.ToString(), close.CloseStatusDescription);
+        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, null, bound.Token);
     }
 
     [Fact]

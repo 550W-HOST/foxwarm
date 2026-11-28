@@ -17,10 +17,10 @@ internal sealed partial class WebUIChannel(
     WebUiDownloadSignatures downloads
 )
 {
-    // Null without the Logs view (RuntimeCapabilities.LogsView): a hosted replica's log mixes
-    // its tenants, so neither the history route nor the realtime topic exists there.
-    private readonly WebUiLogFile? logs = sessions.Capabilities.LogsView
-        ? new(MainLog.Destination(sessions.Models.ConfigurationOwner, sessions.DataRoot, hosted: sessions.Capabilities.Limits is not null))
+    private readonly WebUiLogs? logs = sessions.Capabilities.LogsView
+        ? (sessions.Storage as ITenantLogStorage)?.LogView
+            ?? (sessions.Capabilities.Limits is null
+                ? new WebUiLogFile(MainLog.Destination(sessions.Models.ConfigurationOwner, sessions.DataRoot)) : null)
         : null;
     private WebUiRealtime realtime = null!;
     private readonly Foxwarm.Terminal.TerminalRouter? terminalRouter = terminals is null

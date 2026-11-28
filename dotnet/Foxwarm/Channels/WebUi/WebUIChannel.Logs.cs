@@ -5,7 +5,7 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
-    private static void RegisterLogRoutes(WebUiLogFile logs, WebApplication app)
+    private static void RegisterLogRoutes(WebUiLogs logs, WebApplication app)
     {
         app.MapGet(
             "/api/webui/logs",
