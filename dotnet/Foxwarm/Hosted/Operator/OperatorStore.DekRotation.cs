@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Hosted.Postgres;
 
 namespace Foxwarm.Hosted.Operator;
 
@@ -14,15 +15,7 @@ internal sealed partial class OperatorStore
                         409,
                         "Only an active tenant can rotate its data key."
                     );
-                if (
-                    await Scalar(
-                        tx,
-                        "SELECT 1 FROM replicas WHERE binary_level<1205 AND heartbeat_at>clock_timestamp()-make_interval(secs=>$1) LIMIT 1",
-                        ct,
-                        Lease.LeaseTimings.Default.Ttl.TotalSeconds
-                    ) is int
-                    || await Scalar(tx, IncompatibleServingOwners + " LIMIT 1", ct, 1205) is int
-                )
+                if (await HasPre1205ReplicaAsync(tx, ct))
                     throw new OperatorProblem(
                         409,
                         "Finish upgrading all live replicas before rotating a tenant data key."
@@ -49,4 +42,13 @@ internal sealed partial class OperatorStore
             },
             token
         );
+
+    private static async Task<bool> HasPre1205ReplicaAsync(PgTx tx, CancellationToken ct) =>
+        await Scalar(
+            tx,
+            "SELECT 1 FROM replicas WHERE binary_level<1205 AND heartbeat_at>clock_timestamp()-make_interval(secs=>$1) LIMIT 1",
+            ct,
+            Lease.LeaseTimings.Default.Ttl.TotalSeconds
+        ) is int
+        || await Scalar(tx, IncompatibleServingOwners + " LIMIT 1", ct, 1205) is int;
 }

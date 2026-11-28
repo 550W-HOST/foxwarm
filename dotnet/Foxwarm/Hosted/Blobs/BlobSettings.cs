@@ -17,7 +17,7 @@ internal enum BlobBackend
 /// backend names its endpoint, region, bucket and addressing style, and the mounted files that
 /// hold its credentials; the credentials themselves never appear in the YAML.
 /// </summary>
-internal sealed record BlobSettings(BlobBackend Backend, S3BlobSettings? S3)
+internal sealed record BlobSettings(BlobBackend Backend, S3BlobSettings? S3, int GcRetentionDays = 30)
 {
     internal static BlobSettings Parse(JsonNode? node)
     {
@@ -26,7 +26,7 @@ internal sealed record BlobSettings(BlobBackend Backend, S3BlobSettings? S3)
         if (node is not JsonObject blobs)
             throw new InvalidDataException("`blobs` must be a mapping.");
         foreach (var (key, _) in blobs)
-            if (key is not ("backend" or "s3"))
+            if (key is not ("backend" or "s3" or "gcRetentionDays"))
                 throw new InvalidDataException($"`blobs.{key}` isn't a setting.");
         if (blobs["backend"] is null)
             throw new InvalidDataException("`blobs.backend` is required (`s3` or `postgres`).");
@@ -36,13 +36,20 @@ internal sealed record BlobSettings(BlobBackend Backend, S3BlobSettings? S3)
             "s3" => BlobBackend.S3,
             _ => throw new InvalidDataException("`blobs.backend` must be `s3` or `postgres`."),
         };
+        var retention = 30;
+        if (blobs.ContainsKey("gcRetentionDays"))
+        {
+            if (SessionWait.Number(blobs["gcRetentionDays"]) is not { } days || days < 1 || days > int.MaxValue || days != Math.Truncate(days))
+                throw new InvalidDataException("`blobs.gcRetentionDays` must be a positive integer.");
+            retention = (int)days;
+        }
         if (backend == BlobBackend.Postgres)
             return blobs.ContainsKey("s3")
                 ? throw new InvalidDataException(
                     "`blobs.s3` applies only with `blobs.backend: s3`."
                 )
-                : new(backend, null);
-        return new(backend, S3BlobSettings.Parse(blobs["s3"]));
+                : new(backend, null, retention);
+        return new(backend, S3BlobSettings.Parse(blobs["s3"]), retention);
     }
 }
 

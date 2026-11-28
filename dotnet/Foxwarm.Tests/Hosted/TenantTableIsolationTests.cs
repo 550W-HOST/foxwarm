@@ -59,6 +59,7 @@ public sealed class TenantTableIsolationTests
         new("tenant_keys", "key_id, kek_id, nonce, wrapped", "'key', 'kek', repeat('x', 12)::bytea, repeat('x', 48)::bytea"),
         new("instance_credentials", "name, nonce, value", "'http-token', repeat('x', 12)::bytea, 'fixture'"),
         new("blob_objects", "store, key, byte_length, chunk_count, sha256", "'images', 'key', 1, 1, sha256('x'::bytea)"),
+        new("blob_manifest_intents", "destination,key,digest,tokens,upload_id", "'test','key','digest',ARRAY['root'],gen_random_uuid()"),
         new("blob_chunks", "store, key, chunk, data", "'images', 'key', 0, 'x'"),
         new("agent_file_usage", "entries", "0"),
         new("agent_files", "agent, path, kind, generation", "'main', '', 'dir', 1"),

@@ -44,6 +44,9 @@ internal sealed class S3BlobStore : IBlobStore
         this.pageSize = pageSize;
     }
 
+    // Only artifact revisions can publish cross-object references.
+    internal Foxwarm.Hosted.Postgres.TenantDb? ManifestDatabase { get; init; }
+
     /// <summary>Whether creates use <c>If-None-Match: *</c>; otherwise <c>HEAD</c> then <c>PUT</c>.</summary>
     internal bool ConditionalWrites { get; }
 
@@ -83,6 +86,28 @@ internal sealed class S3BlobStore : IBlobStore
         Action<long?> uncertain,
         CancellationToken token
     )
+    {
+        if (ManifestDatabase is not null && key.EndsWith(".json", StringComparison.Ordinal))
+        {
+            var upload = Guid.NewGuid();
+            var digest = System.Security.Cryptography.SHA256.HashData(content.Span);
+            var payload = new System.Text.UTF8Encoding(false, true).GetString(content.Span);
+            await ManifestDatabase.WriteAsync((tx, ct) => tx.ExecuteAsync("""
+                INSERT INTO blob_manifest_intents(destination,key,digest,tokens,upload_id)
+                SELECT $1,$2,$3,ARRAY(SELECT DISTINCT foxwarm_blob_tokens($4)), $5
+                ON CONFLICT DO NOTHING
+                """, ct, InventoryDestination, key, digest, payload, upload), token: token);
+            var created = await CreateObjectAsync(key, content, keepExisting, uncertain, token);
+            await ManifestDatabase.WriteAsync((tx, ct) => tx.ExecuteAsync(
+                "DELETE FROM blob_manifest_intents WHERE upload_id=$1",
+                ct, upload), token: token);
+            return created;
+        }
+        return await CreateObjectAsync(key, content, keepExisting, uncertain, token);
+    }
+
+    private async Task<bool> CreateObjectAsync(string key, ReadOnlyMemory<byte> content, bool keepExisting,
+        Action<long?> uncertain, CancellationToken token)
     {
         var name = root + key;
         long deadline = 0;

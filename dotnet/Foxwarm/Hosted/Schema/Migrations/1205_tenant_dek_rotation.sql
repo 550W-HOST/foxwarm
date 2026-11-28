@@ -20,7 +20,7 @@ DO $$ BEGIN
         LANGUAGE plpgsql SECURITY INVOKER SET search_path=pg_catalog,%1$I,pg_temp AS $body$
         DECLARE required integer;
         BEGIN
-            SELECT CASE WHEN dek_request>0 OR requires_crypto_reader THEN 1205 WHEN credential_version>0 OR object_identity IS NOT NULL THEN 1200 END
+            SELECT CASE WHEN dek_request>0 OR requires_crypto_reader OR s3_gc_enabled THEN 1205 WHEN credential_version>0 OR object_identity IS NOT NULL THEN 1200 END
                 INTO required FROM tenants WHERE tenant_id=NEW.tenant_id AND state='active';
             IF required IS NOT NULL AND NOT EXISTS
                 (SELECT 1 FROM replicas WHERE replica_id=NEW.owner_replica AND binary_level>=required) THEN RETURN NULL; END IF;

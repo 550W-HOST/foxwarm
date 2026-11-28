@@ -123,7 +123,7 @@ internal static class OperatorServer
         var domainRoute = (request.Method, segments) is ("GET" or "POST", ["tenants", _, "domains"])
             or ("POST", ["tenants", _, "domains", _, "verify"]) or ("DELETE", ["tenants", _, "domains", _]);
         if (!domainRoute && !grantRoute && (request.Method, segments) is not ("GET", ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
-            and not ("POST", ["replicas", "drain"] or ["tenants"] or ["tenants", _, "rotate" or "rotate-dek" or "suspend" or "resume" or "move" or "release"]) and not ("DELETE", ["tenants", _]) and not ("PATCH", ["tenants", _]) and not ("PUT", ["profiles", _, "ceiling"]))
+            and not ("POST", ["replicas", "drain"] or ["tenants"] or ["tenants", _, "rotate" or "rotate-dek" or "collect-blobs" or "suspend" or "resume" or "move" or "release"]) and not ("DELETE", ["tenants", _]) and not ("PATCH", ["tenants", _]) and not ("PUT", ["profiles", _, "ceiling"]))
         {
             response.StatusCode = 404;
             return;
@@ -188,6 +188,11 @@ internal static class OperatorServer
                     break;
                 case ("POST", ["tenants", var slug, "suspend"]): result = await store.SuspendAsync(slug, ct); break;
                 case ("POST", ["tenants", var slug, "resume"]): result = await store.ResumeAsync(slug, ct); break;
+                case ("POST", ["tenants", var slug, "collect-blobs"]):
+                    if (request.Query.Count != 0 && (request.Query.Count != 1 || request.Query["markOnly"].ToString() != "true"))
+                        throw new OperatorProblem(400, "Use markOnly=true to record observations without deleting blobs.");
+                    result = await store.CollectBlobsAsync(slug, ct, request.Query.Count != 0);
+                    break;
                 case ("POST", ["tenants", var slug, "rotate-dek"]):
                     result = await store.RotateDekAsync(slug, ct);
                     response.StatusCode = StatusCodes.Status202Accepted;
@@ -232,6 +237,8 @@ internal static class OperatorServer
             await response.WriteAsync(result.ToJsonString(), ct);
         }
         catch (OperatorProblem problem) { await Error(response, problem.Status, problem.Message, ct); }
+        catch (Npgsql.PostgresException error) when (error.SqlState == "FW002")
+        { await Error(response, 409, "Finish the pending blob collection before resuming the tenant.", ct); }
         catch (JsonException) { await Error(response, 400, "The request body must be a JSON object.", ct); }
         catch (ArgumentException) { await Error(response, 400, "The request body must be a JSON object.", ct); }
         catch (InvalidDataException error) { await Error(response, 400, error.Message, ct); }

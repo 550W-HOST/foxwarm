@@ -56,7 +56,7 @@ internal sealed partial class PostgresStorageContext : Foxwarm.Limits.IBlobUsage
             .ConfigureAwait(false);
         s3Client = client;
         imageBlobs = new S3BlobStore(client, settings.Bucket, tenant, ImageBlobsName, conditional);
-        artifactBlobs = new S3BlobStore(client, settings.Bucket, tenant, ArtifactBlobsName, conditional);
+        artifactBlobs = new S3BlobStore(client, settings.Bucket, tenant, ArtifactBlobsName, conditional) { ManifestDatabase = Database };
         var (user, secret) = settings.ReadCredentials();
         agentBlobClient = S3Blobs.Client(settings, user, secret, singleAttempt: true);
         agentFileBlobs = new S3BlobStore(
