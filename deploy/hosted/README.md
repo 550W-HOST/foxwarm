@@ -57,7 +57,7 @@ A replica exits with 0 after a confirmed shutdown, 75 if it cannot confirm a sto
 
 ### Multi-tenant operator service
 
-`foxwarm operator serve` runs the control plane on its own database login and HTTP listener. It takes `FOXWARM_DATABASE_URL_FILE` for the operator role and `FOXWARM_KEK_FILE`, never the migration URL. In the deployment YAML, set `url: "https://{slug}.example.com"` and `operator: {url: "https://control.example.net", port: 3003}`. Route the operator host to this service and the wildcard tenant domain to the replicas. Preserve the public Host header, including any non-default port. Terminate TLS at ingress; keep the control plane internal where possible.
+`foxwarm operator serve` runs the control plane on its own database login and HTTP listener. It takes `FOXWARM_DATABASE_URL_FILE` for the operator role and `FOXWARM_KEK_FILE`, never the migration URL. In the deployment YAML, set `url: "https://{slug}.example.com"` and `operator: {url: "https://control.example.net", port: 3003}`. Route the operator host to this service and the wildcard tenant domain to the replicas. Preserve the public Host header, including any non-default port. Terminate TLS at ingress. Before admitting third-party tenants, keep the operator origin private or put it behind your SSO gateway. In the SSO configuration, the operator service must be reachable only through the gateway or a trusted private route. The chart and operator API do not provide SSO; operator API calls still require an operator token.
 
 Compose starts the operator by default with the local example in `deployment.operator.yaml`. The Helm chart also deploys the operator; set `operator.url` and `operator.existingSecret` (keys `database-url`, `kek.json`, and, for S3, the operator’s own `s3-access-key-id` and `s3-secret-access-key`). Fresh Compose credentials include the separate operator login and S3 identity. To upgrade an existing secrets directory, run `./generate-secrets.sh --operator secrets` before starting the stack; this preserves existing credentials. A one-shot job enables the separate database login, including on existing volumes. For Helm, provision the login in the external database.
 
@@ -285,7 +285,7 @@ spec:
         - {name: master, persistentVolumeClaim: {claimName: master-foxwarm-master-0}}
         - {name: source, persistentVolumeClaim: {claimName: operator-import-source, readOnly: true}}
         - name: config
-          configMap: {name: foxwarm-deployment, items: [{key: master.yaml, path: deployment.yaml}]}
+          configMap: {name: foxwarm-deployment, items: [{key: deployment.yaml, path: deployment.yaml}]}
         - {name: runtime, secret: {secretName: foxwarm-runtime, defaultMode: 0440}}
         - {name: migration, secret: {secretName: foxwarm-import-owner, defaultMode: 0440}}
 ```
