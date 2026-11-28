@@ -3,6 +3,7 @@ using Foxwarm.Hosted;
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Hosted.Postgres.Archive;
 using Foxwarm.Hosted.Schema;
+using Foxwarm.Hosted.Postgres.Vector;
 using Foxwarm.Net;
 using Foxwarm.Sessions;
 using Foxwarm.Vector;
@@ -24,6 +25,78 @@ public sealed class HostedVectorTests
         var message = VectorFixture.Message(text);
         message["__meta"] = new JsonObject { ["seq"] = seq, ["timestamp"] = seq * 1000 };
         source.WriteMessages([ArchiveMessageRecord.Create(id, id.Split('/')[0], seq, seq * 1000, message)]);
+    }
+
+    [Fact]
+    public async Task Startup_embedding_in_flight_recovers_when_its_branch_moves_behind_the_cursor()
+    {
+        await using var fixture = await VectorFixture.CreateAsync();
+        var (database, db) = await PgArchiveRowsTests.OpenAsync();
+        await using var _ = database;
+        await using var tenant = new PostgresStorageContext(db, fixture.Temp.Path);
+        var archive = (PgArchiveStore)tenant.Archive;
+        Append(archive, "main/z", 1, "move while embedding");
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        fixture.Peer.BeforeResponse = async _ => { entered.TrySetResult(); await release.Task; };
+        await using var owner = Open(tenant, fixture);
+        try
+        {
+            await owner.StartAsync();
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            archive.RenameIdentity("main/z", "main/a");
+            await owner.RenameAsync("main/z", "main/a").WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        finally { release.TrySetResult(); }
+        await owner.WaitForStartupAsync();
+        await VectorStorageTests.UntilAsync(() => db.Read(tx => tx.Scalar("SELECT raw_seq FROM vector_checkpoints WHERE session_id='main/a' AND lane='dense'")) is 1L);
+        Assert.Equal(1L, VectorRuntime.Integer((await owner.StatusAsync("main/a"))["lastIndexedSeq"]));
+    }
+
+    [Fact]
+    public async Task Repeated_literal_in_a_short_source_ranks_above_single_mentions_in_long_sources()
+    {
+        await using var fixture = await VectorFixture.CreateAsync();
+        var (database, db) = await PgArchiveRowsTests.OpenAsync();
+        await using var _ = database;
+        await using var tenant = new PostgresStorageContext(db, fixture.Temp.Path);
+        var archive = (PgArchiveStore)tenant.Archive;
+        foreach (var id in new[] { "main/a", "main/b" })
+            Append(archive, id, 1, "harbor " + string.Join(' ', Enumerable.Repeat("filler", 40)));
+        Append(archive, "main/z", 1, string.Join(' ', Enumerable.Repeat("harbor", 8)));
+        await using var owner = Open(tenant, fixture);
+        await owner.StartAsync();
+        await owner.WaitForStartupAsync();
+        var page = await owner.SearchAsync("harbor", 2);
+        var strong = Assert.Single(page.Hits, hit => (string?)hit["session_id"] == "main/z");
+        Assert.Equal(0, VectorRuntime.Integer(strong["lexical_rank"]));
+    }
+
+    [Fact]
+    public async Task Ordinary_appends_share_a_non_sliding_deadline_and_token_threshold_flushes_early()
+    {
+        await using var fixture = await VectorFixture.CreateAsync();
+        var (database, db) = await PgArchiveRowsTests.OpenAsync();
+        await using var _ = database;
+        var archive = new PgArchiveStore(db);
+        var clock = new ManualWsClock();
+        await using var owner = new PgVectorOwner(db, archive, fixture.Configuration(), VectorRuntime.EmbeddingsClient(), null, clock);
+        await owner.StartAsync(default);
+        await owner.WaitForStartupAsync();
+        const string id = "main/deferred";
+        Append(archive, id, 1, "first");
+        owner.Schedule(id, 1, 4, 0);
+        clock.Advance(TimeSpan.FromMinutes(4));
+        Append(archive, id, 2, "second");
+        owner.Schedule(id, 2, 4, 0);
+        Assert.Equal(300_000, VectorRuntime.Integer(owner.Status(id)["maxLatencyDeadline"]));
+        Assert.Empty(fixture.Peer.Requests);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await VectorStorageTests.UntilAsync(() => VectorRuntime.Integer(owner.Status(id)["lastIndexedSeq"]) == 2);
+        Append(archive, id, 3, "third");
+        owner.Schedule(id, 3, 8000, 0);
+        await VectorStorageTests.UntilAsync(() => VectorRuntime.Integer(owner.Status(id)["lastIndexedSeq"]) == 3);
+        Assert.Null(owner.Status(id)["maxLatencyDeadline"]);
     }
 
     [Fact]

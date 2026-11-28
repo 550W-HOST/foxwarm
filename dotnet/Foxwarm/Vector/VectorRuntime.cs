@@ -257,7 +257,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
     {
         if (state.Timer is not null || stopping)
             return;
-        state.Deadline = clock.GetUtcNow().AddMinutes(5).ToUnixTimeMilliseconds();
+        state.Deadline = clock.GetUtcNow().Add(MaxBatchLatency).ToUnixTimeMilliseconds();
         state.Timer = clock.CreateTimer(
             _ =>
             {
@@ -272,7 +272,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
                 _ = ObserveAsync(run, id);
             },
             null,
-            TimeSpan.FromMinutes(5),
+            MaxBatchLatency,
             Timeout.InfiniteTimeSpan
         );
     }
@@ -311,6 +311,11 @@ internal sealed partial class VectorRuntime : IVectorOwner
         }
     }
 
+    internal static readonly TimeSpan MaxBatchLatency = TimeSpan.FromMinutes(5);
+
+    internal static bool BatchDue(long pendingMessages, long pendingTokens, bool newBlock) =>
+        pendingMessages >= 50 || pendingTokens >= 8000 || newBlock;
+
     private void Plan(string id, Batch state)
     {
         var checkpoint = Archive(id).VectorCheckpoint();
@@ -323,11 +328,7 @@ internal sealed partial class VectorRuntime : IVectorOwner
             batches.Remove(id);
             return;
         }
-        if (
-            state.Seq - checkpoint.RawLastIndexedSeq >= 50
-            || state.Tokens >= 8000
-            || state.Block > checkpoint.LastIndexedBlockId
-        )
+        if (BatchDue(state.Seq - checkpoint.RawLastIndexedSeq, state.Tokens, state.Block > checkpoint.LastIndexedBlockId))
             _ = ObserveAsync(StartRun(id, state), id);
         else
             Arm(id, state);

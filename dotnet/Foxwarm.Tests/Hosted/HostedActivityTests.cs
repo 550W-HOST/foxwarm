@@ -8,15 +8,58 @@ namespace Foxwarm.Tests.Hosted;
 [Trait("Backend", "postgres")]
 public sealed class HostedActivityTests
 {
-    internal static ArchiveMessageRecord Tool(int seq, bool legacy = false)
+    internal static ArchiveMessageRecord Tool(int seq, bool legacy = false, string summary = "build")
     {
         var message = Fixture.Message(seq, "", 1000);
         message["role"] = "tool";
         message["parts"] = JsonNode.Parse("""
             [{"functionResponse":{"tool_use_id":"call","name":"exec","response":{"ok":true},"__meta":{"target":{"name":"exec","node":"worker","summary":"build"},"initiator":{"kind":"user","seq":1}}}}]
             """);
+        message["parts"]![0]!["functionResponse"]!["__meta"]!["target"]!["summary"] = summary;
         if (legacy) message["parts"]![0]!["functionResponse"]!.AsObject().Remove("__meta");
         return ArchiveMessageRecord.Create(Fixture.SessionId, "c1", seq, 1000, message);
+    }
+
+    [Fact]
+    public async Task Projection_replaces_embedded_nuls_in_previews_only_and_recovers_after_a_bad_source()
+    {
+        var (database, db) = await PgArchiveRowsTests.OpenAsync();
+        await using var _ = database;
+        var archive = new PgArchiveStore(db);
+        var session = archive.ForSession(Fixture.SessionId);
+        session.WriteMessages([Tool(2, summary: "before\0after"), Tool(3)]);
+        Assert.Equal(2, archive.ReadActivity(new(), 10).Count);
+        var message = Assert.Single(session.ReadMessagesRange(2, 2));
+        Assert.Equal("before\0after", message.Message["parts"]![0]!["functionResponse"]!["__meta"]!["target"]!["summary"]!.GetValue<string>());
+        db.Write(tx => tx.Execute("DELETE FROM archive_effects_metadata"));
+        // One failed projection leaves its source available for later repair, but the
+        // valid following source commits even when selected in the same batch.
+        await database.ScalarAsync("ALTER TABLE archive_tool_effects ADD CHECK (seq<>2)");
+        await archive.BackfillActivityAsync(10, () => { }, default).WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(3L, Assert.Single(archive.ReadActivity(new(), 10)).Row["seq"]!.GetValue<long>());
+        Assert.False(archive.ActivityCoverage()["complete"]!.GetValue<bool>());
+        await database.ScalarAsync("ALTER TABLE archive_tool_effects DROP CONSTRAINT archive_tool_effects_seq_check");
+        await archive.BackfillActivityAsync(10, () => { }, default);
+        Assert.Single(archive.ReadActivity(new(Text: "before\uFFFDafter"), 10));
+        Assert.True(archive.ActivityCoverage()["complete"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task Backfill_revisits_sources_moved_behind_its_cursor()
+    {
+        var (database, db) = await PgArchiveRowsTests.OpenAsync();
+        await using var _ = database;
+        var archive = new PgArchiveStore(db);
+        archive.ForSession(Fixture.SessionId).WriteMessages([Tool(2, legacy: true), Tool(3, legacy: true)]);
+        var moved = false;
+        await archive.BackfillActivityAsync(1, () =>
+        {
+            if (moved) return;
+            archive.RenameIdentity(Fixture.SessionId, "a/moved");
+            moved = true;
+        }, default);
+        Assert.Equal(2, archive.ReadActivity(new(Sessions: ["a/moved"]), 10).Count);
+        Assert.True(archive.ActivityCoverage()["complete"]!.GetValue<bool>());
     }
 
     [Fact]

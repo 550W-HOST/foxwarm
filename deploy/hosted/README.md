@@ -219,7 +219,7 @@ For an existing hosted tenant that used a separate Agents volume, stop its repli
 
 - A tenant has one owner at a time. General replicas share the work of hosting different tenants.
 - Failover is a restart: after a crash, an eligible replica takes over when the lease expires (up to 30 seconds) and resumes interrupted turns as a restarted file-mode Main does. Model streams and tool calls in flight are not continued.
-- There is no `master` Node: no commands, terminals, Code or browser on the replica. Connect Nodes for Agents to work on. Stdio MCP servers, Claude Code Sessions and Vector search aren't available.
+- There is no `master` Node: no commands, terminals, Code or browser on the replica. Connect Nodes for Agents to work on. Stdio MCP servers and Claude Code Sessions aren't available.
 - Agent folders live in the tenant’s Agent store. Replicas need no Agents volume.
 - The hosted image isn't published; build it from this repository.
 - Large imports need memory: importing a 64 MB Session document peaked at about 1.1 GB.

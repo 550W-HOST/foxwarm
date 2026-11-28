@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Npgsql;
 
 namespace Foxwarm.Hosted.Postgres.Archive;
 
@@ -10,40 +11,79 @@ internal sealed partial class PgArchiveStore : IActivityStore
     internal void PublishActivity(PgArchiveInserted inserted)
     {
         if (inserted.Messages.Any(m => m.Role == "tool"))
-        {
-            try { ActivityCommitted?.Invoke(inserted.ActivityNeedsRepair); }
-            catch (Exception error) { Console.Error.WriteLine("Activity notification failed: " + MainLog.SafeFailure(error)); }
-        }
+            PublishActivity(inserted.ActivityNeedsRepair);
     }
+
+    private void PublishActivity(bool repair)
+    {
+        try { ActivityCommitted?.Invoke(repair); }
+        catch (Exception error) { Console.Error.WriteLine("Activity notification failed: " + MainLog.SafeFailure(error)); }
+    }
+
+    // A bad historical value may fail Archive decoding, projection, or a SQL data or
+    // integrity check. Connection, cancellation, fencing and retryable transaction errors
+    // belong to the transaction owner, not to one source.
+    private static bool IsProjectionError(Exception error) =>
+        error is InvalidDataException or InvalidOperationException or ArgumentException or FormatException
+            or OverflowException or System.Text.Json.JsonException
+        || error is PostgresException pg && pg.SqlState[..2] is "22" or "23";
 
     public async Task BackfillActivityAsync(int batchSize, Action changed, CancellationToken token)
     {
         var afterSession = "";
         long afterSeq = 0;
+        var passMadeProgress = false;
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            var cursor = await database.WriteAsync((tx, cancel) =>
+            var (last, projected) = await database.WriteAsync((tx, cancel) =>
             {
-                // The shared row locks keep a rename/compensation from changing the source
-                // between this bounded read and its checkpoint in the same transaction.
-                var batch = new List<ArchiveMessageRecord>();
+                // Lock only this batch, not the branch or the whole scan. A later rename
+                // can move outstanding sources behind the cursor; recheck at pass end.
+                var batch = new List<(string Id, string Agent, long Seq, double Time, string Role, string Json)>();
                 using (var command = tx.Command("SELECT m.session_id,m.agent,m.seq,m.timestamp,m.role,m.message_json " + PgActivityIndex.Missing + " AND (m.session_id,m.seq)>($2,$3) ORDER BY m.session_id,m.seq LIMIT $1 FOR KEY SHARE OF m", batchSize, afterSession, afterSeq))
                 using (var reader = command.ExecuteReader())
                     while (reader.Read())
-                        batch.Add(ArchiveMessageRecord.FromStored(reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetDouble(3), reader.GetString(4), reader.GetString(5)));
-                foreach (var message in batch)
+                        batch.Add((reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetDouble(3), reader.GetString(4), reader.GetString(5)));
+                var completed = 0;
+                foreach (var row in batch)
                 {
                     cancel.ThrowIfCancellationRequested();
-                    PgActivityIndex.Project(tx, message, infer: true);
+                    tx.Execute("SAVEPOINT activity_source");
+                    try
+                    {
+                        var message = ArchiveMessageRecord.FromStored(row.Id, row.Agent, row.Seq, row.Time, row.Role, row.Json);
+                        PgActivityIndex.Project(tx, message, infer: true);
+                        completed++;
+                    }
+                    catch (Exception error) when (IsProjectionError(error))
+                    {
+                        // Keep coverage incomplete and retry on a future repair, but don't
+                        // let one unrepresentable historical row hold up the rest of the page.
+                        tx.Execute("ROLLBACK TO SAVEPOINT activity_source");
+                        Console.Error.WriteLine("Activity source projection deferred: " + MainLog.SafeFailure(error));
+                    }
+                    tx.Execute("RELEASE SAVEPOINT activity_source");
                 }
-                return Task.FromResult(batch.LastOrDefault());
+                return Task.FromResult((batch.LastOrDefault(), completed));
             }, new PgWriteOptions(Retryable: true), token).ConfigureAwait(false);
-            if (cursor is null)
-                return;
-            afterSession = cursor.SessionId;
-            afterSeq = cursor.Seq;
-            changed();
+            if (last.Id is null)
+            {
+                // A complete pass with no successes leaves only failed sources.
+                if (!passMadeProgress || !database.Read(tx => tx.Scalar("SELECT 1 " + PgActivityIndex.Missing + " LIMIT 1") is not null))
+                    return;
+                afterSession = "";
+                afterSeq = 0;
+                passMadeProgress = false;
+                continue;
+            }
+            afterSession = last.Id;
+            afterSeq = last.Seq;
+            if (projected > 0)
+            {
+                passMadeProgress = true;
+                changed();
+            }
         }
     }
 

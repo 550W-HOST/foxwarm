@@ -95,6 +95,7 @@ internal sealed partial class PgArchiveStore(TenantDb database) : IArchiveStore
                     is null
             )
         );
+        PublishActivity(repair: true);
     }
 
     static partial void RenameDirectEffects(PgTx tx, string fromId, string toId);

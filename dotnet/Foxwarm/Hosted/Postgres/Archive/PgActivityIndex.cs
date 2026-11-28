@@ -58,11 +58,14 @@ internal static class PgActivityIndex
                 if (JsonNode.Parse(reader.GetString(1)) is JsonObject input)
                     initiator = TurnInitiator.FromInput(reader.GetInt64(0), input);
         }
+        // Archive JSON preserves escaped NULs; PostgreSQL text cannot store the decoded
+        // character in an Activity preview. Change only presentation columns.
+        static string? Preview(string? value) => value?.Replace('\0', '\uFFFD');
         foreach (var row in ArchiveToolEffects.FromToolMessage(id, message.Agent, seq, message.Timestamp, message.Message, anchor, initiator))
-            tx.Execute(Insert, id, seq, row.Part, row.Sub, row.Agent, row.StartedAt, row.DurationMs,
-                row.Origin, row.Tool, row.Source, row.Server, row.Node, row.Action, row.Outcome, row.ErrorType,
-                row.Approval, row.Approver, row.Rules, row.Summary, row.InputSeq, row.InitiatorKind,
-                row.InitiatorId, row.InitiatorFrom, row.RunId, row.Refs);
+            tx.Execute(Insert, id, seq, row.Part, row.Sub, Preview(row.Agent), row.StartedAt, row.DurationMs,
+                Preview(row.Origin), Preview(row.Tool), Preview(row.Source), Preview(row.Server), Preview(row.Node), Preview(row.Action), Preview(row.Outcome), Preview(row.ErrorType),
+                Preview(row.Approval), Preview(row.Approver), Preview(row.Rules), Preview(row.Summary), row.InputSeq, Preview(row.InitiatorKind),
+                Preview(row.InitiatorId), Preview(row.InitiatorFrom), Preview(row.RunId), Preview(row.Refs));
     }
 
     private static readonly string Insert = $"INSERT INTO archive_tool_effects (session_id,seq,part,sub,{ArchiveToolEffects.Columns}) VALUES ({string.Join(',', Enumerable.Range(1, 25).Select(i => "$" + i))})";

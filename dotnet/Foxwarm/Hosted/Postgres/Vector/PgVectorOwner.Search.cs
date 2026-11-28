@@ -63,7 +63,10 @@ internal sealed partial class PgVectorOwner
     public async Task<VectorSearchResult> SearchAsync(string query, int limit, VectorSearchOptions? options)
     {
         var vector = await EmbedAsync(query, true);
-        var dense = await VectorRuntime.DenseCandidatesAsync(limit, options, count => DenseAsync(vector, options, count), archive.ForSession);
+        // Fuse candidate families before trimming the result page, so a dense tie does
+        // not discard a strong lexical match at the page boundary.
+        var candidateLimit = config.HybridSearch ? Math.Max(limit, Math.Clamp(limit * 4, 20, 200)) : limit;
+        var dense = await VectorRuntime.DenseCandidatesAsync(candidateLimit, options, count => DenseAsync(vector, options, count), archive.ForSession);
         var meta = new JsonObject
         {
             ["configured"] = config.HybridSearch,
@@ -74,11 +77,11 @@ internal sealed partial class PgVectorOwner
         IReadOnlyList<JsonObject> hits = [];
         if (config.HybridSearch)
         {
-            try { hits = Lexical(query, options, Math.Clamp(limit * 4, 20, 200)); }
+            try { hits = Lexical(query, options, candidateLimit); }
             catch (Exception error) when (error is not OperationCanceledException)
             { meta["errorCode"] = "LEXICAL_QUERY_FAILED"; }
         }
-        return VectorRuntime.Combine(dense, new(hits, meta), limit);
+        return VectorRuntime.Combine(hits.Count == 0 ? dense.Take(limit).ToArray() : dense, new(hits, meta), limit);
     }
 
     private Task<IReadOnlyList<JsonObject>> DenseAsync(float[] vector, VectorSearchOptions? options, int count) =>
@@ -128,10 +131,12 @@ internal sealed partial class PgVectorOwner
                     args.Add(literal);
                     var position = $"strpos(search_text,${args.Count})";
                     predicates.Add($"(tokens @> {gram} AND {position}>0)");
-                    ranks.Add($"CASE WHEN {position}>0 THEN 1 ELSE 0 END");
+                    // Count literal, non-overlapping occurrences; rank shorter matching
+                    // documents higher without changing identifier or Han substring semantics.
+                    ranks.Add($"(length(search_text)-length(replace(search_text,${args.Count},'')))::double precision / length(${args.Count})");
                 }
                 using var command = tx.Command("SELECT session_id,payload FROM vector_documents WHERE lane='lexical' AND tokens IS NOT NULL" + scope + " AND (" +
-                    string.Join(lane == "identifier" ? " OR " : " AND ", predicates) + ") ORDER BY (" + string.Join('+', ranks) + ") DESC,session_id,id LIMIT $1", args.ToArray());
+                    string.Join(lane == "identifier" ? " OR " : " AND ", predicates) + ") ORDER BY (" + string.Join('+', ranks) + ") / sqrt(greatest(length(search_text),1)) DESC,session_id,id LIMIT $1", args.ToArray());
                 using var reader = command.ExecuteReader();
                 var rank = 0;
                 var seen = new HashSet<string>(StringComparer.Ordinal);

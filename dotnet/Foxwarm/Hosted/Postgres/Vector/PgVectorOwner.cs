@@ -8,22 +8,34 @@ namespace Foxwarm.Hosted.Postgres.Vector;
 /// <summary>The tenant-local scheduler owns no persistent state. Archive provides the work,
 /// and each SQL batch publishes its derived rows and progress together under the owner epoch.</summary>
 internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore archive, VectorConfiguration config,
-    HttpClient embeddings, Func<string, string>? redact) : IVectorOwner
+    HttpClient embeddings, Func<string, string>? redact, TimeProvider? time = null) : IVectorOwner
 {
     private readonly SemaphoreSlim writer = new(1, 1);
     private readonly object gate = new();
-    private readonly Dictionary<string, (long Seq, long Block)> hints = new(StringComparer.Ordinal);
+    private readonly TimeProvider clock = time ?? TimeProvider.System;
+    private sealed class Hint(long seq, long block)
+    {
+        internal long Seq = seq;
+        internal long Block = block;
+        internal long Tokens;
+        internal bool Ready;
+        internal ITimer? Timer;
+        internal long? Deadline;
+    }
+    private readonly Dictionary<string, Hint> hints = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource stopping = new();
     private CancellationTokenRegistration lifetime;
     private Task scheduled = Task.CompletedTask;
     private Task startup = Task.CompletedTask;
     private bool draining;
+    private volatile bool started;
     private volatile string? lexicalError;
 
     public Task StartAsync(CancellationToken token)
     {
         lifetime = token.Register(stopping.Cancel);
         database.Read(tx => tx.Scalar("SELECT 1 FROM vector_documents LIMIT 1"));
+        started = true;
         startup = Task.Run(BackfillAsync);
         return Task.CompletedTask;
     }
@@ -64,30 +76,64 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
 
     public void Schedule(string id, long seq, int tokens, long block)
     {
+        var checkpoint = Checkpoint(id, "dense");
+        if (seq <= checkpoint.Seq && block <= checkpoint.Block)
+            return;
         lock (gate)
         {
             if (stopping.IsCancellationRequested) return;
-            var pending = hints.GetValueOrDefault(id);
-            hints[id] = (Math.Max(pending.Seq, seq), Math.Max(pending.Block, block));
-            if (draining) return;
-            draining = true;
-            scheduled = Task.Run(DrainHintsAsync);
+            if (!hints.TryGetValue(id, out var hint))
+                hints[id] = hint = new Hint(checkpoint.Seq, checkpoint.Block);
+            if (seq == hint.Seq + 1 && tokens > 0)
+                hint.Tokens += tokens;
+            hint.Seq = Math.Max(seq, hint.Seq);
+            hint.Block = Math.Max(block, hint.Block);
+            if (hint.Ready) return;
+            if (VectorRuntime.BatchDue(hint.Seq - checkpoint.Seq, hint.Tokens, hint.Block > checkpoint.Block))
+                Queue(hint);
+            else if (hint.Timer is null)
+            {
+                hint.Deadline = (clock.GetUtcNow() + VectorRuntime.MaxBatchLatency).ToUnixTimeMilliseconds();
+                hint.Timer = clock.CreateTimer(_ =>
+                {
+                    lock (gate)
+                        if (!stopping.IsCancellationRequested && hints.GetValueOrDefault(id) == hint)
+                            Queue(hint);
+                }, null, VectorRuntime.MaxBatchLatency, Timeout.InfiniteTimeSpan);
+            }
         }
+    }
+
+    // Called under gate. The timer and immediate thresholds enter the same serialized path.
+    private void Queue(Hint hint)
+    {
+        hint.Timer?.Dispose();
+        hint.Timer = null;
+        hint.Deadline = null;
+        hint.Ready = true;
+        if (draining) return;
+        draining = true;
+        scheduled = Task.Run(DrainHintsAsync);
+    }
+
+    private void RemoveHint(string id)
+    {
+        if (hints.Remove(id, out var hint)) hint.Timer?.Dispose();
     }
 
     private async Task DrainHintsAsync()
     {
         while (true)
         {
-            KeyValuePair<string, (long Seq, long Block)> next;
+            KeyValuePair<string, Hint> next;
             lock (gate)
             {
-                if (hints.Count == 0 || stopping.IsCancellationRequested)
+                next = hints.FirstOrDefault(pair => pair.Value.Ready);
+                if (next.Value is null || stopping.IsCancellationRequested)
                 {
                     draining = false;
                     return;
                 }
-                next = hints.First();
                 hints.Remove(next.Key);
             }
             try { await ForceAsync(next.Key, next.Value.Seq, next.Value.Block); }
@@ -126,6 +172,7 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
             ["pendingBlockCount"] = Math.Max(0, target.Block - p.Block),
         };
         var result = Lane(Checkpoint(id, "dense"));
+        lock (gate) result["maxLatencyDeadline"] = hints.GetValueOrDefault(id)?.Deadline;
         if (config.LexicalIndex)
         {
             var lexical = Lane(Checkpoint(id, "lexical"));
@@ -139,6 +186,9 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
 
     public async Task<long> ForceAsync(string id, long seq, long block)
     {
+        lock (gate)
+            if (hints.TryGetValue(id, out var hint) && seq >= hint.Seq && block >= hint.Block)
+                RemoveHint(id);
         await writer.WaitAsync(stopping.Token);
         try
         {
@@ -273,10 +323,30 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
 
     // Bulk identity changes and failed creation already cascade from the branch to both SQL
     // tables. Reads reconstruct current IDs from the branch rather than stored JSON identities.
-    public Task RenameAsync(string oldId, string newId) => Task.CompletedTask;
+    public Task RenameAsync(string oldId, string newId)
+    {
+        // A source may already be embedding outside SQL when the physical branch moves.
+        // Re-read its committed maxima at the destination, including work the startup scan
+        // has passed, without making an identity move wait for an embedding provider.
+        if (!started) return Task.CompletedTask; // Identity recovery precedes the initial Archive scan.
+        var target = Maxima(newId);
+        lock (gate)
+        {
+            RemoveHint(oldId);
+            if (!stopping.IsCancellationRequested && (target.Seq != 0 || target.Block != 0))
+            {
+                if (!hints.TryGetValue(newId, out var hint)) hints[newId] = hint = new Hint(0, 0);
+                hint.Seq = Math.Max(hint.Seq, target.Seq);
+                hint.Block = Math.Max(hint.Block, target.Block);
+                Queue(hint);
+            }
+        }
+        return Task.CompletedTask;
+    }
     public Task ForkAsync(string id) => ForceAsync(id, 0, 0);
     public async Task ResetAsync(string id)
     {
+        lock (gate) RemoveHint(id);
         await writer.WaitAsync(stopping.Token);
         try { database.Write(tx => { tx.Execute("DELETE FROM vector_documents WHERE session_id=$1", id); return tx.Execute("DELETE FROM vector_checkpoints WHERE session_id=$1", id); }); }
         finally { writer.Release(); }
@@ -293,7 +363,14 @@ internal sealed partial class PgVectorOwner(TenantDb database, IArchiveStore arc
     public async ValueTask DisposeAsync()
     {
         stopping.Cancel();
-        try { await Task.WhenAll(startup, scheduled); }
+        Task drain;
+        lock (gate)
+        {
+            foreach (var hint in hints.Values) hint.Timer?.Dispose();
+            hints.Clear();
+            drain = scheduled;
+        }
+        try { await Task.WhenAll(startup, drain); }
         catch (OperationCanceledException) { }
         finally { lifetime.Dispose(); embeddings.Dispose(); writer.Dispose(); stopping.Dispose(); }
     }

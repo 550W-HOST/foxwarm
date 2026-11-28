@@ -10,8 +10,10 @@ namespace Foxwarm.Tests.Hosted;
 
 public sealed partial class HostedStartupTests
 {
-    [Fact]
-    public async Task Hosted_history_search_uses_the_tenant_config_archive_and_embedding_policy()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Hosted_history_search_requires_explicit_Vector_configuration(bool enableVector)
     {
         await using var peer = await VectorEmbeddingPeer.StartAsync();
         await using var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
@@ -24,8 +26,10 @@ public sealed partial class HostedStartupTests
         {
             var config = seed.ConfigDocuments("seed");
             await config.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(LocalModels), default);
-            await config.ReplaceAsync(ConfigDocumentName.Config, Encoding.UTF8.GetBytes(
-                $"vector: {{enabled: true, baseUrl: '{peer.BaseUrl}', lexicalIndex: true, hybridSearch: true}}\nvectorMaintenance: false\n"), default);
+            var settings = enableVector
+                ? $"vector: {{enabled: true, baseUrl: '{peer.BaseUrl}', lexicalIndex: true, hybridSearch: true}}\nvectorMaintenance: false\n"
+                : $"llm: {{ollamaBaseUrl: '{peer.BaseUrl}'}}\n";
+            await config.ReplaceAsync(ConfigDocumentName.Config, Encoding.UTF8.GetBytes(settings), default);
             var archive = seed.Archive.ForSession(session);
             archive.EnsureBranch();
             archive.WriteMessages([ArchiveMessageRecord.Create(session, "main", 1, 1000, Fixture.Message(1, "violet archive documents", 1000))]);
@@ -36,12 +40,20 @@ public sealed partial class HostedStartupTests
         try
         {
             await replica.Activation.WaitAsync(TimeSpan.FromSeconds(60));
-            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
-            while (await database.ScalarAsync("SELECT count(*) FROM vector_checkpoints WHERE lane='dense' AND raw_seq=1") is not 1L)
-                await Task.Delay(50, wait.Token);
             using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{replica.PublicPort}") };
             client.DefaultRequestHeaders.Host = PostgresServer.Tenant + ".test";
             client.DefaultRequestHeaders.Authorization = new("Bearer", storage!.Credentials.Read(InstanceCredentialName.HttpToken));
+            if (!enableVector)
+            {
+                using var disabled = await client.GetAsync("api/history/search?query=violet&limit=1");
+                Assert.Equal(System.Net.HttpStatusCode.ServiceUnavailable, disabled.StatusCode);
+                Assert.Equal("VECTOR_DISABLED", (await disabled.Content.ReadFromJsonAsync<JsonObject>())!["code"]!.GetValue<string>());
+                Assert.Empty(peer.Requests);
+                return;
+            }
+            using var wait = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            while (await database.ScalarAsync("SELECT count(*) FROM vector_checkpoints WHERE lane='dense' AND raw_seq=1") is not 1L)
+                await Task.Delay(50, wait.Token);
             var page = await client.GetFromJsonAsync<JsonObject>("api/history/search?query=violet&limit=1");
             var hit = Assert.Single(page!["results"]!.AsArray())!;
             Assert.Equal(session, hit["sessionId"]!.GetValue<string>());
