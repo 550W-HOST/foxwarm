@@ -70,7 +70,7 @@ The WebSocket transport reuses an open connection for later requests. Foxwarm st
 
 ### WebSocket connections
 
-Set these options on an `openai-ws` model, on its provider, or under root `defaults`, in that order of precedence. These defaults affect only `openai-ws` models. All four options take integers up to 2147483647; the two time limits must be positive.
+Set these options on an `openai-ws` model, on its provider, or under root `defaults`, in that order of precedence. These defaults affect only `openai-ws` models. All four options take integers up to 2147483647; `wsIdleTimeoutMs` and `wsMaxAgeMs` must be positive.
 
 | Option | Default | What it controls |
 | --- | ---: | --- |
