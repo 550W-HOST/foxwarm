@@ -835,6 +835,8 @@ input, textarea, select { touch-action: manipulation; }
   }
 
   .foxwarm-tool-call-summary .foxwarm-tool-code-path-collapsed {
+    /* The fade measures this box, including when the path is outside a flex row. */
+    display: block;
     overflow: hidden;
     white-space: nowrap;
     overflow-wrap: normal;
