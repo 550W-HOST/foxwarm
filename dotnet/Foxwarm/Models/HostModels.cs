@@ -301,6 +301,7 @@ internal sealed partial class HostModels
                     "disallowEmptyResponse",
                     "keepReasoningOnError",
                     MessageEffort.Option,
+                    "messageThreads",
                     "webSearch",
                     "imageGeneration",
                     "sameProviderAs",

@@ -14,9 +14,12 @@ internal sealed class ModelRequestOwner(
     LlmRequestJournalStore? journal = null,
     ModelInteractionDiagnostics? diagnostics = null,
     Func<string, IReadOnlyList<int>>? retryIntervals = null,
-    Foxwarm.Secrets.InstanceSecrets? secrets = null
+    Foxwarm.Secrets.InstanceSecrets? secrets = null,
+    AnthropicThreadAvailability? threadAvailability = null
 )
 {
+    private readonly AnthropicMessageThreads threads = new(threadAvailability ?? new(), defaults.Clock);
+
     internal const int DefaultMaxAttempts = 6;
 
     internal const string RedactionFailoverRefused =
@@ -257,6 +260,9 @@ internal sealed class ModelRequestOwner(
                     throw new ModelPreparationException(
                         string.Format(RedactionFailoverRefused, leaf.Key)
                     );
+                var thread = scope == ModelRequestScope.Canonical && journalPurpose == "normal-turn"
+                    ? threads.Begin(leaf, sessionId, cacheKey)
+                    : null;
                 catalog.RequireSecrets(leaf);
                 var effort =
                     rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
@@ -335,6 +341,7 @@ internal sealed class ModelRequestOwner(
                     : new TextRedactionStats();
                 options = options with
                 {
+                    MessageThread = thread,
                     Images = images,
                     TextRedactorSource = secrets is null ? null : secrets.TextRedactor,
                     TextRedactionStats = redactionStats,

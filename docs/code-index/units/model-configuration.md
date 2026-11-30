@@ -65,6 +65,10 @@ Virtual selection resolves to a concrete provider before network I/O; failures a
 
 Between eligible retries, an explicitly changed raw model recaptures the live configuration, route generation and effort pair, even for a same-leaf alias. An effort-only edit or ordinary configuration reload does not replace the captured pair. The existing six-physical-attempt loop retains its remaining budget, prompt-cache lineage and committed history; a recapture or newly appended adoption notice refreshes request-owned history and journal/stream identity before serialization. Compact, background-compact and low-level/detached requests have no normal adoption callback. `ModelRequestOwner.RequestAsync` accepts an optional `maxAttempts` (default six); [automatic Session titles](./session-auto-title.md) pass one so a failed title costs a single attempt. Immutable history provenance and per-record journal preparation remain unchanged.
 
+### Message threads
+
+`messageThreads` is an optional boolean on `anthropic` providers and model objects. A model overrides its provider; omission defaults to `false`. Other concrete types and virtual providers reject it. The resolved flag participates in the routing fingerprint. Structured Setup drops it when converting a concrete provider to a virtual one. [Message threads](./model-anthropic-completions.md#message-threads) owns eligibility, recovery and the transport-only prefix contract.
+
 ### Per-message effort
 
 `perMessageEffort` is a boolean on `anthropic`, `openai`, `openai-responses` and `openai-ws`. A model object overrides its provider; the default is `false`. Other concrete types and virtual entries reject it. Structured Setup removes the option on conversion to a virtual provider. The resolved value participates in the routing fingerprint.

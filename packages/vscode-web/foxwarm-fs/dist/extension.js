@@ -1047,6 +1047,7 @@ var modelOverrideProperties = {
     enum: ["reasoning_content", "reasoning"],
     description: "Assistant-history reasoning field used by this Chat Completions provider/model. Defaults to reasoning_content."
   },
+  messageThreads: { type: "boolean", description: "Anthropic Messages: continue Session turns through a server-side message thread, sending only new messages. Needs a provider or relay that passes the message threads beta through. Not eligible for zero data retention. Model entries override the provider default. Default false." },
   perMessageEffort: { type: "boolean", description: "Anthropic Messages and OpenAI Responses: send effort changes within the conversation so they keep the prompt cache. Enable only for models that support it. Model entries override the provider default. Default false." },
   keepReasoningOnError: { type: "boolean", description: "Override the provider default for retaining completed encrypted reasoning after a failed normal Responses stream. False disables retention; this does not resume provider execution." },
   extraFields: { type: "object", additionalProperties: true, description: "Provider-specific request fields." },
@@ -1112,6 +1113,7 @@ var providerObjectEntry = {
     idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
     requestCompression: { enum: ["gzip", "br"], description: "Optional request-body compression." },
     disallowEmptyResponse: modelOverrideProperties.disallowEmptyResponse,
+    messageThreads: modelOverrideProperties.messageThreads,
     perMessageEffort: modelOverrideProperties.perMessageEffort,
     keepReasoningOnError: { type: "boolean", default: false, description: "Provider default for retaining completed encrypted reasoning after a failed normal Responses stream. Model entries may override it; this does not resume provider execution." },
     extraFields: modelOverrideProperties.extraFields,
@@ -1145,6 +1147,7 @@ var providerObjectEntry = {
         not: { anyOf: ["targets", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
+    restrictProviderFields("anthropic", ["messageThreads"]),
     restrictProviderFields("openai-completions", ["historyReasoningField"]),
     restrictProviderFields("openai-ws", Object.keys(wsConnectionProperties)),
     {

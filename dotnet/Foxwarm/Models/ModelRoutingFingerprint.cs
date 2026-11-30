@@ -47,6 +47,7 @@ internal static class ModelRoutingFingerprint
                 ["asyncCompact"] = !False(config["asyncCompact"]),
                 ["disallowEmptyResponse"] = True(config["disallowEmptyResponse"]),
                 ["keepReasoningOnError"] = True(config["keepReasoningOnError"]),
+                ["messageThreads"] = True(config["messageThreads"]),
                 [MessageEffort.Option] = True(config[MessageEffort.Option]),
                 ["effort"] = new JsonObject
                 {

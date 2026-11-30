@@ -158,6 +158,9 @@ providers:
     # Session's effort changes, on models that support per-message effort.
     # Model objects may override this, including false.
     # perMessageEffort: true
+    # Keep a server-side thread and send only new messages between requests.
+    # Needs a provider or relay that passes the beta through; not ZDR eligible.
+    # messageThreads: true
     models:
       - claude-opus-5-5
       - claude-fable-5-2

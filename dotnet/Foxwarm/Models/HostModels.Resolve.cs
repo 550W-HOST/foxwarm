@@ -122,6 +122,18 @@ internal sealed partial class HostModels
             ?? provider["keepReasoningOnError"]?.DeepClone()
             ?? JsonValue.Create(false);
         foreach (var scope in new[] { provider, model })
+            if (scope?.ContainsKey("messageThreads") == true)
+            {
+                if (type != "anthropic")
+                    throw new InvalidDataException("messageThreads is only supported on anthropic.");
+                if (scope["messageThreads"] is not JsonValue flag || !flag.TryGetValue<bool>(out _))
+                    throw new InvalidDataException("messageThreads must be boolean.");
+            }
+        config["messageThreads"] =
+            model?["messageThreads"]?.DeepClone()
+            ?? provider["messageThreads"]?.DeepClone()
+            ?? JsonValue.Create(false);
+        foreach (var scope in new[] { provider, model })
             if (scope?.ContainsKey(MessageEffort.Option) == true)
             {
                 if (

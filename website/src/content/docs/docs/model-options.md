@@ -81,6 +81,10 @@ Set these options on an `openai-ws` model, on its provider, or under root `defau
 
 Saving the model configuration takes effect without a restart. New connections use the saved heartbeat interval. The next release uses the saved idle timeout and pool size; existing idle timers keep their deadlines. The next request checks the saved maximum age before reusing a connection.
 
+## Anthropic message threads
+
+Set `messageThreads: true` on an Anthropic provider or model to keep the conversation on Anthropic's servers between requests. Foxwarm then sends only the new messages, during tool loops and across Session turns, which shortens the wait for the first token in long conversations. When the thread expires (five minutes after the last request) or earlier messages change, for example through compaction, Foxwarm sends the full conversation again. The default is `false`; a model setting overrides its provider. Message threads are a beta, need a provider or relay that passes the beta through, and are not eligible for zero data retention (ZDR).
+
 ## Reasoning effort
 
 Foxwarm recognizes `none`, `low`, `medium`, `high`, `xhigh` and `max`. Declare which levels your endpoint accepts and which to use by default:

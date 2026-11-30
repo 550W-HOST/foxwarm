@@ -329,7 +329,7 @@ test('models schema deliberately accepts current, legacy, custom, and backend-to
     {
       default: 'sticky',
       models: {
-        legacy: { provider: 'anthropic', model: 'model-a' },
+        legacy: { provider: 'anthropic', messageThreads: true, model: [{ id: 'model-a', messageThreads: false }] },
         sticky: { provider: 'session-hash', targets: ['legacy'] },
       },
     },
@@ -369,6 +369,9 @@ test('models schema deliberately accepts current, legacy, custom, and backend-to
     { providers: { invalid: { upstreamModelId: 'external', models: ['internal'] } } },
     { providers: { invalid: { providerType: 'session-hash', targets: ['leaf'], upstreamModelId: 'external' } } },
     ...['asyncCompact', 'disallowEmptyResponse'].map(field => ({ providers: { invalid: { models: [{ id: 'model', [field]: 'false' }] } } })),
+    { providers: { invalid: { providerType: 'openai', models: ['model'], messageThreads: true } } },
+    { providers: { invalid: { providerType: 'openai-responses', model: [{ id: 'model', messageThreads: false }] } } },
+    { providers: { invalid: { providerType: 'anthropic', models: [{ id: 'model', messageThreads: 'true' }] } } },
     { providers: { invalid: { providerType: 'openai-completions', models: ['model'], historyReasoningField: 'other' } } },
     { providers: { invalid: { providerType: 'openai-responses', models: ['model'], historyReasoningField: 'reasoning' } } },
     { providers: { invalid: { providerType: 'openai-responses', models: [{ id: 'model', historyReasoningField: 'reasoning' }] } } },

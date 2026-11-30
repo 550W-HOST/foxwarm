@@ -87,6 +87,7 @@ internal sealed partial class ModelConfiguration
                         "disallowEmptyResponse",
                         "keepReasoningOnError",
                         MessageEffort.Option,
+                        "messageThreads",
                         "sameProviderAs",
                     }.Concat(ResponsesWsSettings.Fields)
                 )

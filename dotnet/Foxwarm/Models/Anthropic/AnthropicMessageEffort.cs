@@ -37,7 +37,8 @@ internal static class AnthropicMessageEffort
     /// </summary>
     internal static ResponsesClientOptions MergeBetaHeader(
         IDictionary<string, string> headers,
-        ResponsesClientOptions options
+        ResponsesClientOptions options,
+        string beta = Beta
     )
     {
         var current = headers.TryGetValue(BetaHeader, out var value) ? value : null;
@@ -55,7 +56,7 @@ internal static class AnthropicMessageEffort
             ",",
             (current ?? "")
                 .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
-                .Append(Beta)
+                .Append(beta)
                 .Distinct(StringComparer.Ordinal)
         );
         return remaining is null ? options : options with { ExtraHeaders = remaining };

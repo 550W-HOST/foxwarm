@@ -204,10 +204,7 @@ internal static class AnthropicRequestSerializer
                 && SessionWait.Text(previous["role"]) == role
             )
             {
-                var merged = AsBlocks(previous["content"]);
-                foreach (var block in AsBlocks(content))
-                    merged.Add(block?.DeepClone());
-                previous["content"] = merged;
+                previous["content"] = MergeContent(previous["content"], content);
             }
             else
                 messages.Add(new JsonObject { ["role"] = role, ["content"] = content });
@@ -314,6 +311,14 @@ internal static class AnthropicRequestSerializer
             ) == true;
 
     private static JsonObject Text(string value) => new() { ["type"] = "text", ["text"] = value };
+
+    internal static JsonArray MergeContent(JsonNode? previous, JsonNode? next)
+    {
+        var merged = AsBlocks(previous);
+        foreach (var block in AsBlocks(next))
+            merged.Add(block?.DeepClone());
+        return merged;
+    }
 
     private static JsonArray AsBlocks(JsonNode? value) =>
         value is JsonArray array

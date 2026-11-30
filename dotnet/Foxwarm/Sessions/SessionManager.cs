@@ -52,6 +52,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
     internal TaskService Tasks { get; }
+    private readonly AnthropicThreadAvailability threadAvailability = new();
     private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
     internal ToolRegistry ToolRegistry => tools;
@@ -672,7 +673,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             journal: Journal,
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
-            secrets: secrets
+            secrets: secrets,
+            threadAvailability: threadAvailability
         );
         var chat = new SessionChatService(
             requests,

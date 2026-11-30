@@ -41,6 +41,7 @@ public sealed record ResponsesClientOptions(
     internal TimeProvider? Clock { get; init; }
     internal bool KeepReasoningOnError { get; init; }
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
+    internal AnthropicMessageThreads.Attempt? MessageThread { get; init; }
     internal bool PerMessageEffort { get; init; }
     internal string? HistoryBaseEffort { get; init; }
     internal ModelInteractionDiagnostics.Interaction.Attempt? Diagnostics { get; init; }
