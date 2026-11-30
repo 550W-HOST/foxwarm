@@ -139,6 +139,114 @@ public sealed partial class AnthropicMessageThreadsTests
     }
 
     [Fact]
+    public async Task Redacted_assistant_text_and_tool_arguments_restore_locally_and_continue_from_the_provider_reply()
+    {
+        const string email = "contact@example.invalid";
+        using var temp = new TempDirectory();
+        await using var detector = await TextDetectionPeer.StartAsync(email);
+        detector.Labels[email] = "private_email";
+        string? placeholder = null;
+        await using var peer = new ScriptedResponsesSequenceServer(
+            3,
+            async (i, stream, request) =>
+            {
+                var reply = Reply(i);
+                if (i == 0)
+                {
+                    placeholder = Regex
+                        .Match(
+                            request.Body,
+                            Regex.Escape(TextRedactor.Prefix) + @"[0-9a-f]{16}\]\]"
+                        )
+                        .Value;
+                    reply["stop_reason"] = "tool_use";
+                    reply["content"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["type"] = "text",
+                            ["text"] = "Creating task for " + placeholder,
+                        },
+                        new JsonObject
+                        {
+                            ["type"] = "tool_use",
+                            ["id"] = "create-task",
+                            ["name"] = "task",
+                            ["input"] = new JsonObject
+                            {
+                                ["action"] = "create",
+                                ["title"] = "Contact " + placeholder,
+                            },
+                        }
+                    );
+                }
+                await LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "application/json",
+                    Encoding.UTF8.GetBytes(reply.ToJsonString())
+                );
+            }
+        );
+        var provider = Provider();
+        provider["baseUrl"] = new Uri(peer.BaseUri, "/").AbsoluteUri;
+        provider["textRedaction"] = TextRedactionTests.Settings(detector.Endpoint);
+        var data = Path.Combine(temp.Path, "data");
+        var state = Directory.CreateDirectory(Path.Combine(data, "state")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(state, "config.yaml"), "vector: false\n");
+        await File.WriteAllTextAsync(
+            Path.Combine(state, "models.yaml"),
+            new JsonObject
+            {
+                ["default"] = Leaf,
+                ["providers"] = new JsonObject { ["a"] = provider },
+            }.ToJsonString()
+        );
+        var models = new HostModels(
+            new ModelConfiguration(HostPaths.ForDataRoot(data, temp.Path, environment: _ => null))
+        );
+        await using var manager = new SessionManager(
+            data,
+            Path.Combine(temp.Path, "work"),
+            new(peer.BaseUri, "wire", Leaf, "", "", 1024),
+            models,
+            Path.Combine(temp.Path, "skills")
+        );
+        await manager.LoadMainHostAsync();
+        var owner = await manager.CreateNamedAsync("main", "redacted-thread", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        foreach (var prompt in new[] { "Create a task for " + email, "Follow up." })
+        {
+            await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText(prompt));
+            await owner.StartProcessing().WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
+        }
+        var captured = await Task.WhenAll(Enumerable.Range(0, 3).Select(peer.RequestAt));
+        var bodies = captured.Select(r => Obj(r.Body)).ToArray();
+        Assert.StartsWith(TextRedactor.Prefix, placeholder);
+        Assert.All(captured, request => Assert.DoesNotContain(email, request.Body));
+        Assert.Equal("create", bodies[0]["thread"]!["type"]!.ToString());
+        Assert.Equal("reply-0", bodies[1]["thread"]!["previous_message_id"]!.ToString());
+        var suffix = Assert.Single(bodies[1]["messages"]!.AsArray())!;
+        Assert.Equal("tool_result", suffix["content"]![0]!["type"]!.ToString());
+        Assert.Equal("create-task", suffix["content"]![0]!["tool_use_id"]!.ToString());
+        Assert.Equal("reply-1", bodies[2]["thread"]!["previous_message_id"]!.ToString());
+        var parts = owner.History().SelectMany(row => row["parts"]!.AsArray()).ToArray();
+        Assert.Contains(parts, p => SessionWait.Text(p?["text"]) == "Creating task for " + email);
+        Assert.Contains(
+            parts,
+            p => SessionWait.Text(p?["functionCall"]?["args"]?["title"]) == "Contact " + email
+        );
+        var tasks = await manager.Tasks.ExecuteAsync(
+            new JsonObject { ["action"] = "list" },
+            owner.Id
+        );
+        Assert.Equal(
+            "Contact " + email,
+            Assert.Single(tasks.Payload["tasks"]!.AsArray())!["title"]!.ToString()
+        );
+    }
+
+    [Fact]
     public async Task Paused_turn_resumes_with_empty_messages_and_later_turn_matches_merged_assistants()
     {
         using var c = new Conversation();

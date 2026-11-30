@@ -200,9 +200,14 @@ internal sealed class AnthropicMessageThreads(
             {
                 if (rows is not { Count: 1 } || caller.IsCancellationRequested)
                     return;
+                // The redaction wrapper supplies the accepted row with the provider-form
+                // assistant parts substituted back in. An edited append can't extend an ID.
+                var row = rows[0];
+                if (!JsonNode.DeepEquals(row["parts"], assistant["parts"]))
+                    return;
                 var appended = AnthropicRequestSerializer.ConvertHistory(
                     ConcreteRequestHistory.Prepare(
-                        [assistant],
+                        rows,
                         options.ConcreteModelId,
                         options.HistoryCompatibility
                     ),
