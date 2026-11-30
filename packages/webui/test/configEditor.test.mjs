@@ -84,6 +84,20 @@ test('idle compaction schema validates models defaults and concrete overrides', 
   }
 })
 
+test('WebSocket settings validate in defaults and only on openai-ws providers and models', () => {
+  const settings = { wsKeepAliveMs: 0, wsIdleTimeoutMs: 10, wsMaxAgeMs: 100, wsMaxIdleConnections: 0 }
+  assert.equal(validateModelsSchema({ defaults: settings, providers: { p: {}, ws: { providerType: 'openai-ws', ...settings, models: [{ id: 'm', ...settings }] } } }), true)
+  for (const [field, value] of Object.entries(settings)) {
+    for (const provider of [
+      { [field]: value },
+      { providerType: 'openai-responses', models: [{ id: 'm', [field]: value }] },
+      { provider: 'anthropic', model: [{ id: 'm', [field]: value }] },
+      { providerType: 'session-hash', targets: ['leaf'], [field]: value },
+    ]) assert.equal(validateModelsSchema({ providers: { leaf: {}, p: provider } }), false)
+    assert.equal(validateModelsSchema({ defaults: { [field]: value === 0 ? -1 : 0 }, providers: { p: {} } }), false)
+  }
+})
+
 test('text redaction schema supports inherited options and concrete disablement', () => {
   const config = {
     defaults: { textRedaction: { enabled: true, endpoint: 'https://detector.example/classify', threshold: 0.5, knownLabels: ['private_email'] } },

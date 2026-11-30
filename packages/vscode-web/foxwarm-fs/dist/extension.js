@@ -1008,7 +1008,14 @@ var defaultTextRedaction = {
     }
   }]
 };
+var wsConnectionProperties = {
+  wsKeepAliveMs: { type: "integer", minimum: 0, maximum: 2147483647, default: 3e4, description: "Heartbeat interval in milliseconds for new openai-ws connections. Set to 0 to disable heartbeats." },
+  wsIdleTimeoutMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 6e5, description: "How long an openai-ws connection can stay idle after release, in milliseconds." },
+  wsMaxAgeMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 36e5, description: "Maximum age in milliseconds for reusing an openai-ws connection. OpenAI closes connections after 60 minutes." },
+  wsMaxIdleConnections: { type: "integer", minimum: 0, maximum: 2147483647, default: 5, description: "Maximum idle openai-ws connections to keep per concrete model. The least recently used are closed first. Set to 0 to disable reuse." }
+};
 var modelDefaultProperties = {
+  ...wsConnectionProperties,
   retryIntervalsMs: { type: "array", minItems: 1, items: { type: "integer", minimum: 0, maximum: 2147483647 }, default: [2e3, 5e3, 1e4, 2e4, 4e4, 6e4], description: "Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults. Saves apply to the next retry wait; an active wait keeps its deadline." },
   textRedaction,
   contextLimit: { ...positiveInteger, description: "Context limit in tokens." },
@@ -1064,13 +1071,18 @@ var modelItem = {
     }
   ]
 };
-var modelListContainsHistoryReasoningField = {
-  type: "array",
-  contains: {
-    type: "object",
-    required: ["historyReasoningField"]
-  }
-};
+function restrictProviderFields(providerType, fields) {
+  const present = fields.map((field) => ({ required: [field] }));
+  const modelList = { type: "array", contains: { type: "object", anyOf: present } };
+  return {
+    if: { not: effectiveProviderTypeIs(providerType) },
+    then: { not: { anyOf: [
+      ...present,
+      { required: ["models"], properties: { models: modelList } },
+      { required: ["model"], properties: { model: modelList } }
+    ] } }
+  };
+}
 var providerObjectEntry = {
   type: "object",
   additionalProperties: true,
@@ -1133,18 +1145,8 @@ var providerObjectEntry = {
         not: { anyOf: ["targets", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
-    {
-      if: { not: effectiveProviderTypeIs("openai-completions") },
-      then: {
-        not: {
-          anyOf: [
-            { required: ["historyReasoningField"] },
-            { required: ["models"], properties: { models: modelListContainsHistoryReasoningField } },
-            { required: ["model"], properties: { model: modelListContainsHistoryReasoningField } }
-          ]
-        }
-      }
-    },
+    restrictProviderFields("openai-completions", ["historyReasoningField"]),
+    restrictProviderFields("openai-ws", Object.keys(wsConnectionProperties)),
     {
       if: {
         anyOf: [

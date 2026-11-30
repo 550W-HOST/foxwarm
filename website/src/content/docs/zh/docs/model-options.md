@@ -68,6 +68,19 @@ providers:
 
 WebSocket 传输会在后续请求中复用已打开的连接。完整对话仍由 Foxwarm 自己保存，重启后连接缓存会重新建立。
 
+### WebSocket 连接
+
+以下选项按优先级从高到低依次读取 `openai-ws` 模型、所属服务商和根级 `defaults` 的设置。这些默认值只对 `openai-ws` 模型生效。四项设置都接受不超过 2147483647 的整数；空闲超时和最大年龄必须大于零。
+
+| 选项 | 默认值 | 作用 |
+| --- | ---: | --- |
+| `wsKeepAliveMs` | 30000 | 连接没有流量时发送心跳的间隔，单位为毫秒。设为 `0` 可关闭心跳。 |
+| `wsIdleTimeoutMs` | 600000 | 连接归还后允许闲置的毫秒数。超时仍未复用就关闭。 |
+| `wsMaxAgeMs` | 3600000 | 可复用连接的最大年龄，单位为毫秒。[OpenAI 会在 60 分钟后关闭连接](https://developers.openai.com/api/docs/guides/websocket-mode)。 |
+| `wsMaxIdleConnections` | 5 | 每个具体模型最多保留的空闲连接数。超出时先关闭最久未使用的连接；设为 `0` 可关闭复用。 |
+
+保存模型配置后无需重启：新建连接使用新的心跳间隔；下次归还连接时使用新的空闲超时和数量上限，已经开始的空闲计时保持原定期限。下次请求复用连接前会按新的最大年龄检查。
+
 ## 推理强度
 
 Foxwarm 支持 `none`、`low`、`medium`、`high`、`xhigh` 和 `max`。声明端点接受哪些档位，以及默认用哪一档：
@@ -98,7 +111,7 @@ effort:
 | `providerImageOutputFormat` | Foxwarm 发送前优化图片时使用的格式：`webp`（默认）或 `jpeg`。 |
 | `imageInput` | 纯文本模型设为 `false`。图片仍保存在会话中，但发给该模型的请求只带一句“未发送图片”的简短说明；切回支持图片的模型后会重新发送。默认 `true`。 |
 
-要统一修改所有模型，使用根级的 `defaults`。它只接受 `contextLimit`、`maxOutput`、`providerImageOutputFormat` 和 `imageInput`：
+要统一修改所有模型，使用根级的 `defaults`。例如，下面设置了上下文窗口和输出上限：
 
 ```yaml
 defaults:

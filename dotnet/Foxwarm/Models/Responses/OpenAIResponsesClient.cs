@@ -40,6 +40,7 @@ public sealed record ResponsesClientOptions(
     internal double? HardTimeoutMs { get; init; }
     internal TimeProvider? Clock { get; init; }
     internal bool KeepReasoningOnError { get; init; }
+    internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal bool PerMessageEffort { get; init; }
     internal string? HistoryBaseEffort { get; init; }
     internal ModelInteractionDiagnostics.Interaction.Attempt? Diagnostics { get; init; }

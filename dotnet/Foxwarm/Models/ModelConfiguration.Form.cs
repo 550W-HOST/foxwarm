@@ -88,7 +88,7 @@ internal sealed partial class ModelConfiguration
                         "keepReasoningOnError",
                         MessageEffort.Option,
                         "sameProviderAs",
-                    }
+                    }.Concat(ResponsesWsSettings.Fields)
                 )
                     config.Remove(field);
                 foreach (var field in new[] { "failureThreshold", "cooldownMs" })

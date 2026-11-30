@@ -77,7 +77,8 @@ internal sealed class ResponsesWsChatService(
                             : scope == ModelRequestScope.Canonical ? "chat"
                             : scope == ModelRequestScope.Btw ? "btw"
                             : "low-level",
-                        token
+                        token,
+                        options.WsSettings
                     )
                     .ConfigureAwait(false);
             }

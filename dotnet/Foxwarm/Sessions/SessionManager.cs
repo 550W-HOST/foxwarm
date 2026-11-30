@@ -52,7 +52,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
     internal TaskService Tasks { get; }
-    private readonly ResponsesWsTransport websockets = new();
+    private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
     internal ToolRegistry ToolRegistry => tools;
     internal Foxwarm.ToolScript.MainToolScript ToolScript { get; }
@@ -77,6 +77,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     )
     {
         this.hostPaths = hostPaths;
+        websockets = new(configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
         Storage =
             storage

@@ -114,7 +114,7 @@ public sealed class ModelConfigurationFormTests
     [Theory]
     [InlineData("session-hash")]
     [InlineData("failover")]
-    public async Task Structured_conversion_removes_native_history_provider_mapping_from_virtual_entries(
+    public async Task Structured_conversion_removes_concrete_settings_from_virtual_entries(
         string strategy
     )
     {
@@ -126,7 +126,8 @@ public sealed class ModelConfigurationFormTests
                 ["yaml"] = """
                 {"default":"b/m","providers":{
                   "a":{"models":["m","n"]},
-                  "b":{"sameProviderAs":"a","models":["m"]}
+                  "b":{"providerType":"openai-ws","sameProviderAs":"a","models":["m"],
+                       "wsKeepAliveMs":0,"wsIdleTimeoutMs":5000,"wsMaxAgeMs":6000,"wsMaxIdleConnections":2}
                 }}
                 """,
             }

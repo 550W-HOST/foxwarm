@@ -12,7 +12,8 @@ internal sealed partial class HostModels
         JsonObject provider,
         JsonObject? model,
         JsonObject defaults,
-        JsonObject llm
+        JsonObject llm,
+        ResponsesWsSettings wsSettings
     )
     {
         var key = id.Length == 0 ? providerKey : providerKey + "/" + id;
@@ -212,6 +213,7 @@ internal sealed partial class HostModels
             []
         )
         {
+            WsSettings = wsSettings.Overlay(model, type),
             RetryIntervalsMs = ReadRetryIntervals(
                 model,
                 ReadRetryIntervals(provider, ReadRetryIntervals(defaults))
@@ -251,16 +253,17 @@ internal sealed partial class HostModels
             foreach (var field in scope.Select(pair => pair.Key))
                 if (
                     field
-                    is not (
-                        "contextLimit"
-                        or "maxOutput"
-                        or "providerImageOutputFormat"
-                        or "imageInput"
-                        or "retryIntervalsMs"
-                        or "textRedaction"
-                        or "idleCompactMinutes"
-                        or "idleCompactMinContextPercent"
-                    )
+                        is not (
+                            "contextLimit"
+                            or "maxOutput"
+                            or "providerImageOutputFormat"
+                            or "imageInput"
+                            or "retryIntervalsMs"
+                            or "textRedaction"
+                            or "idleCompactMinutes"
+                            or "idleCompactMinContextPercent"
+                        )
+                    && !ResponsesWsSettings.Fields.Contains(field)
                 )
                     throw new InvalidDataException(label + " has unsupported field " + field + ".");
         if (modelsScope && scope.ContainsKey("retryIntervalsMs"))

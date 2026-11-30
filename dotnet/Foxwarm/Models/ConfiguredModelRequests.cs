@@ -93,6 +93,7 @@ internal static class ConfiguredModelRequests
             KeepReasoningOnError =
                 model.Configuration["keepReasoningOnError"]?.GetValue<bool>() == true,
             PerMessageEffort = MessageEffort.Configured(model),
+            WsSettings = model.WsSettings,
             BaseUri = model.BaseUri,
             RequestModel = model.UpstreamModelId,
             MaxOutputTokens = model.MaxOutput,

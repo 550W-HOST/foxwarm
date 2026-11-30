@@ -17,6 +17,11 @@ defaults:
   # Delays in milliseconds; later retries reuse the last entry.
   # Saves apply to the next retry wait; an active wait keeps its deadline.
   # retryIntervalsMs: [2000, 5000, 10000, 20000, 40000, 60000]
+  # WebSocket settings apply only to openai-ws models.
+  # wsKeepAliveMs: 30000       # Heartbeat on new connections; 0 disables it.
+  # wsIdleTimeoutMs: 600000    # Close after 10 minutes idle.
+  # wsMaxAgeMs: 3600000        # Maximum age for reuse. OpenAI closes connections at 60 minutes.
+  # wsMaxIdleConnections: 5    # Per concrete model; 0 disables reuse.
   contextLimit: 200000
   maxOutput: 32768
   providerImageOutputFormat: webp # or jpeg; transparent input images use PNG

@@ -68,6 +68,19 @@ Changing the model does not lose the conversation; the next request sends the sa
 
 The WebSocket transport reuses an open connection for later requests. Foxwarm still keeps the full conversation itself; the connection cache is simply rebuilt after a restart.
 
+### WebSocket connections
+
+Set these options on an `openai-ws` model, on its provider, or under root `defaults`, in that order of precedence. These defaults affect only `openai-ws` models. All four options take integers up to 2147483647; the two time limits must be positive.
+
+| Option | Default | What it controls |
+| --- | ---: | --- |
+| `wsKeepAliveMs` | 30000 | Milliseconds between heartbeats on a quiet connection. Set to `0` to disable heartbeats. |
+| `wsIdleTimeoutMs` | 600000 | Close a released connection after this many milliseconds without reuse. |
+| `wsMaxAgeMs` | 3600000 | Stop reusing a pooled connection at this age, in milliseconds. [OpenAI closes connections after 60 minutes](https://developers.openai.com/api/docs/guides/websocket-mode). |
+| `wsMaxIdleConnections` | 5 | Number of idle connections to keep for each concrete model. The least recently used are closed first. Set to `0` to disable reuse. |
+
+Saving the model configuration takes effect without a restart. New connections use the saved heartbeat interval. The next release uses the saved idle timeout and pool size; existing idle timers keep their deadlines. The next request checks the saved maximum age before reusing a connection.
+
 ## Reasoning effort
 
 Foxwarm recognizes `none`, `low`, `medium`, `high`, `xhigh` and `max`. Declare which levels your endpoint accepts and which to use by default:
@@ -98,7 +111,7 @@ These go on a model object (`- id: ...`) or, for all of a provider's models, on 
 | `providerImageOutputFormat` | Format for images Foxwarm optimizes before sending them: `webp` (default) or `jpeg`. |
 | `imageInput` | Set `false` for a text-only model. Images stay in the Session, but requests to this model carry a short note that the image was not sent. Switching back to an image-capable model sends them again. Default `true`. |
 
-To change a setting for every model, use the root `defaults` block. It accepts only `contextLimit`, `maxOutput`, `providerImageOutputFormat` and `imageInput`:
+To change a setting for every model, use the root `defaults` block. For example, to set default input and output limits:
 
 ```yaml
 defaults:

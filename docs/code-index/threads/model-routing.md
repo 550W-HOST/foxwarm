@@ -13,7 +13,7 @@ A model object's optional `upstreamModelId` changes the outgoing model name with
 The concrete `openai-ws` type uses OpenAI Responses request/event semantics over
 a provider WebSocket. It remains a concrete leaf for virtual routing; completed
 connection state is scoped to that exact selected leaf and cannot cross a
-failover or configuration boundary.
+failover to another leaf. Connection matching and the timing of live pool settings are owned by [WebSocket connection reuse](../units/model-responses.md#websocket-connection-reuse).
 
 A non-empty string value in the preferred `providers` map is alias shorthand. At provider expansion it becomes exactly one virtual `session-hash` entry targeting the trimmed string; it does not create a separate alias or routing mechanism. The legacy root `models` naturally uses the same entry reader, while generated examples use `providers`.
 

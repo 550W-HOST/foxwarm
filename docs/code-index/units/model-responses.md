@@ -36,6 +36,12 @@ Enabled [text redaction](./model-text-redaction.md) restores ordinary progress, 
 
 Tool results become `function_call_output` text through `ProviderImageParts.GroupBlocks` and the shared [tool-result text](./shared-node-tools.md#d-tool-result-text), like every other provider serializer. [2026-11-19] The Responses-only `FormatToolResponsePayload` (raw JSON for recall pages and exec poll results, `error: {type, message}` for typed errors) was removed: it had no caller since the 2026-10-04 image-input rework and no decision recorded it.
 
+## WebSocket connection reuse
+
+Each concrete leaf has its own idle connection limit (`wsMaxIdleConnections`), across its Sessions and connection keys. Release evicts that leaf’s least recently used idle connections; zero retains none. Each release starts a `wsIdleTimeoutMs` timer. Take checks `wsMaxAgeMs` against the chain age since its first committed completion, before prefix matching. OpenAI itself closes WebSocket connections after 60 minutes. `wsKeepAliveMs` controls the heartbeat on newly opened sockets (zero disables it); the transport does not impose a heartbeat response deadline.
+
+The transport uses the published leaf settings at take/open and again at release, so saving Models affects the next such operation even for a request already in flight. Existing idle timers retain their deadlines. If the original leaf is no longer configured as `openai-ws`, the in-flight request keeps its captured settings. See [configuration](./model-configuration.md#connection-routing-and-installation) for layering and defaults.
+
 ## Per-message effort
 
 `ResponsesRequestPlan.Build` replays the [destination leaf's effort changes](./model-configuration.md#per-message-effort) as `{"type":"configuration_update","reasoning":{"effort":E}}` at their original positions in `input`. The shared base effort goes in `reasoning.effort`. With the option off or current effort `none`, the existing top-level path applies. An explicit `extraFields.input` replaces the history, so it also uses the current top-level effort.
@@ -120,6 +126,8 @@ For outbound compatibility with older phase-less history, derive only the wire p
 `dotnet/Foxwarm.Tests/Models/ResponsesClientTests.cs`; `ResponsesStreamingTests.cs`; `ResponsesWsTests.cs` (including chained versus fresh requests for an unchanged versus changed system prompt); `HostedResponsesToolsTests.cs`; hosted WebSocket image tests; `ResponsesPrefixCommitTests.cs` (durable prefix/failure/Stop/retry, guarded reasoning, barriers, local failure, empty suffix and image replay); `HostedImageWatchdogParityTests.cs` (controlled-clock actual SSE/WS activity and hard deadline).
 
 `HostedImageEvidenceTests.cs` covers allowlisting, bounds, shared credential masking and interrupted-stream diagnostics. `ResponsesPrefixCommitTests.ImageFailures.cs` exercises durable mixed text/image failures over SSE and WebSocket, credential omission, next-request visibility and cache invalidation without redundant retry.
+
+`ResponsesWsSettingsTests.cs` covers layered WebSocket settings, protocol and integer validation, the per-model LRU and live Models saves at connection open, take and release using the manual clock and a loopback peer.
 
 `ResponsesWsCancellationTests.cs` holds linked-attempt propagation behind a real original-caller socket abort, distinguishes independent timeout/disconnect failures, and checks ordinary Stop journal classification, one send and idle owner settlement.
 
