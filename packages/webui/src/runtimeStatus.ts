@@ -58,14 +58,14 @@ export function describeRuntimeWaiting(runtime: SessionRuntimeState): { label: s
 }
 
 export const compactionTriggerLabels: Record<CompactionTrigger, string> = {
-  manual: 'Explicit request', threshold: 'Context threshold', idle: 'Idle timer', 'in-context': 'In-context plan',
+  manual: 'On request', threshold: 'Context threshold', idle: 'Idle timer', 'in-context': 'In-context plan',
 }
 
 const compactionStepLabels: Record<CompactionStep, string> = {
   preparing: 'Preparing context', 'waiting-for-model': 'Waiting for the model',
   'waiting-for-revision': 'Waiting for a revised plan', checking: 'Checking the plan',
   rejected: 'Plan rejected', repairing: 'Repairing the plan', 'waiting-for-tools': 'Waiting for tool results',
-  'waiting-to-apply': 'Waiting for a safe point', applying: 'Applying the plan', finishing: 'Finishing',
+  'waiting-to-apply': 'Waiting to apply', applying: 'Applying the plan', finishing: 'Finishing',
 }
 
 export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, fallbackBusy = false, now = Date.now()): RuntimeStatusView | null {
@@ -80,7 +80,7 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
     if (compact.trigger && compactionTriggerLabels[compact.trigger]) details.push(['Trigger', compactionTriggerLabels[compact.trigger]])
     if (compact.round) details.push(['Planner round', String(compact.round)])
     if (compact.retry) {
-      details.push(['Planner request retry', retryLabel(compact.retry, now)])
+      details.push(['Request retry', retryLabel(compact.retry, now)])
       if (compact.retry.reason) details.push(['Compaction error', compact.retry.reason])
     }
   }

@@ -217,9 +217,10 @@ test('completion details keep tool order and distinguish rejected calls from own
     call('3', 'edit'), response('3', 'edit', {output:'Compact repair failed: invalid edit'}),
     call('4', 'edit'), response('4', 'edit', {output:'Compact arguments file updated.'}),
     call('5', calls[4]),
-  ], usage: {inputTokens: 891, cachedTokens: 0} } })
+  ], usage: {inputTokens: 891, cachedTokens: 0, outputTokens: 27, reasoningTokens: 16} } })
   assert.deepEqual([...html.matchAll(/<code[^>]*>([^<]+)<\/code>/g)].map(m => m[1]), calls)
   assert.deepEqual([...html.matchAll(/data-planner-outcome="([^"]+)"/g)].map(m => m[1]), ['rejected','rejected','repair-failed','repair'])
+  assert.match(html, />27 \(16 [^)]*\)</)
   assert.match(html, />891</)
   assert.match(html, />0</)
   assert.doesNotMatch(html, /B#|invalid plan|wrong tool|invalid edit/)

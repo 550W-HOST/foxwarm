@@ -53,7 +53,7 @@ export function compactionSummary({ planner, blocks }: MessageCompaction): strin
   return counts.join(' · ')
 }
 
-const usageLabels = { inputTokens: 'Uncached input', cachedTokens: 'Cached input', outputTokens: 'Output', reasoningTokens: 'Reasoning (in output)' } as const
+const usageLabels = { inputTokens: 'Uncached input', cachedTokens: 'Cached input', outputTokens: 'Output' } as const
 
 function Detail({ label, children }: { label: string; children: ReactNode }) {
   return <div className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2 sm:grid-cols-[6rem_minmax(0,1fr)]">
@@ -66,7 +66,9 @@ export default function CompactionDetails({ compaction }: { compaction: MessageC
   const calls = planner ? plannerCalls(planner) : []
   const usage = Object.entries(usageLabels).flatMap(([field, label]) => {
     const value = planner?.usage?.[field as keyof typeof usageLabels]
-    return typeof value === 'number' ? [{ field, label, value }] : []
+    const reasoning = field === 'outputTokens' ? planner?.usage?.reasoningTokens : undefined
+    const counts = [value?.toLocaleString(), reasoning == null ? undefined : `(${reasoning.toLocaleString()} reasoning)`]
+    return value == null && reasoning == null ? [] : [{ field, label, value: counts.filter(Boolean).join(' ') }]
   })
   return <dl data-compaction-details className="space-y-2 py-2 text-xs leading-5 text-fw-text">
     {trigger && compactionTriggerLabels[trigger] && <Detail label="Trigger">{compactionTriggerLabels[trigger]}</Detail>}
@@ -80,7 +82,7 @@ export default function CompactionDetails({ compaction }: { compaction: MessageC
       {blocks.map(({ id, level }) => <li key={id} className="whitespace-nowrap"><strong>B#{id}</strong> · L{level}</li>)}
     </ul> : '0'}</Detail>}
     {usage.length > 0 && <Detail label="Tokens"><ul className="flex flex-wrap gap-x-4">
-      {usage.map(({ field, label, value }) => <li key={field}><span className="text-fw-text-muted">{label}</span> <span className="tabular-nums">{value.toLocaleString()}</span></li>)}
+      {usage.map(({ field, label, value }) => <li key={field}><span className="text-fw-text-muted">{label}</span> <span className="tabular-nums">{value}</span></li>)}
     </ul></Detail>}
   </dl>
 }
