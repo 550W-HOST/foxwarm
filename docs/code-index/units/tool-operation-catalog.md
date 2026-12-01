@@ -95,8 +95,8 @@ Notation:
 | `node:exec` | `env.exec(node, cwd)`; `[secret.use]` per `secretEnv` | P |
 | `node:browser_*`; custom Node tool; MCP tool | `env.browser`; `env.tool`; `mcp.call` | P |
 | `run_script`, `start_toolscript_run` | from a file: `env.read(source)`; inline: **Self** | P; S `node:read` of the file source (master and remote); N each `call_tool`/`ctl()`; R `model-request`: `model.request` per host call, assessed as this invocation |
-| `continue_script` | **Self** | N; R `model-request` |
-| `run_skill` | `agent.view(skill-agent)`: the skill subsystem discloses the entry, or with `script` another ToolScript file of the skill, as `skill load` discloses `SKILL.md` | P; N each `call_tool`/`ctl()`; R `model-request`, assessed as this invocation (with `script` among its raw arguments). No source-read sub-request. |
+| `continue_script` | **Self** | N; R `model-request`; S `grant-admission` rechecks the original `run_skill` request before a granted continuation |
+| `run_skill` | `agent.view(skill-agent)`: the skill subsystem discloses the entry, or with `script` another ToolScript file of the skill, as `skill load` discloses `SKILL.md` | P; N each `call_tool`/`ctl()`; R `model-request`, assessed as this invocation (with `script` among its raw arguments). Grant help checks the same primary request before returning the public schema. No source-read sub-request. |
 | `list/get/cancel_toolscript_run`, `cancel_transfer`, `wait`, `image_crop` | **Self** (owner-scoped) | — |
 | `submit_compact_plan` | **Self** | S `argsFilePath` read, invalid-plan save and repair edit as Node read/write/edit |
 | `ctl` | front end | resolves to the target capability |
@@ -150,13 +150,14 @@ From phase 3, inbound front ends map through the [adapter](./tool-operation-auth
 | `node select` | `node.select`, with the optional `get_default_cwd` sub-request |
 | Node tools, exec and exec result | `env.*` |
 | pairing | `node.trust` |
+| granted skill start, help, continuation | `skill.run_as` as the external caller's `run_skill` request |
 
 ## Coverage and conformance
 
 Phase-1 tests, which add no production rejection:
 
 1. **Registration coverage.** Every `ToolRegistry.Entries` item has a declaration, and **Self** is an explicit `None(reason)` naming its owner check. MCP and custom Node identities use the two opaque declarations.
-2. **Obligation inventory.** The test enumerates every `AuthorizeToolAsync`, `AuthorizeNodeFileAsync`, `AssessToolAsync` and creation-target call site outside the dispatch gate. Each must map to a declared obligation, and each declared obligation to a call site. Assessments whose outcome is only reported (explain's probe evaluations, `list_secrets` `usable`) are listed as report-only, not as obligations; the gate and its wrappers are listed as plumbing. Inbound MCP checks (`authorization.Require` and `RequireAsync`) are listed separately with the capability each checks, and only the shared assessment, `EffectiveDecision` and the inbound check call the evaluator directly, so a new inbound check or direct evaluator call fails the test. External denials keep the generic `Tool action is not permitted.` with no attribution.
+2. **Obligation inventory.** The test enumerates every `AuthorizeToolAsync`, `AuthorizeNodeFileAsync`, `AssessToolAsync` and creation-target call site outside the dispatch gate. This includes additional calls through the executor gate, such as a granted continuation's `run_skill` recheck. Each site maps to a declared obligation; `grant-runner-view` is optional and only gates runner details in an explain response. Assessments whose outcome is only reported (explain's probe evaluations, `list_secrets` `usable`) are listed as report-only, not as obligations; the gate and its wrappers are listed as plumbing. Inbound MCP checks (`authorization.Require` and `RequireAsync`) are listed separately with the capability each checks, and only the shared assessment, `EffectiveDecision` and the inbound check call the evaluator directly, so a new inbound check or direct evaluator call fails the test. External denials keep the generic `Tool action is not permitted.` with no attribution.
 3. **Derivation corpus.** `operation-conformance.json` extends the `ctl` corpus with resolved facts and expected effects, obligations, branches and subsumed work. It contains only supported branches.
 4. **Decision equality.** For global, local and external requests, attribution reports the same decision, deciding rule, secret outcome and approval options as the existing evaluator. The corpus includes:
    - correlated delivery: A → A allowed, A → B denied;

@@ -53,6 +53,8 @@ internal sealed partial record OperationPlan
         return when switch
         {
             "file-source" => ["code"],
+            "granted-run" => ["runId"],
+            "skill-grant-probe" => ["probes"],
             "file-action" => ["action"],
             "channel" => ["channelTargetId"],
             "agent-scope" => ["sessionId", "vector_query", "scope"],

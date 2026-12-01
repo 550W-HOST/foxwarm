@@ -38,6 +38,7 @@ internal static partial class OperationDeclarations
     private const string Output = "Tools/SessionToolExecutor.Output.cs";
     private const string Script = "Tools/SessionToolExecutor.ToolScript.cs";
     private const string ScriptModel = "Sessions/SessionManager.ToolScript.cs";
+    private const string Skills = "Tools/SessionToolExecutor.Skills.cs";
     private const string Executor = "Tools/SessionToolExecutor.cs";
     private const string Tool = "AuthorizeToolAsync";
     private const string File = "AuthorizeNodeFileAsync";
@@ -89,6 +90,28 @@ internal static partial class OperationDeclarations
         ),
         Site(Explain, "ExplainProbeAsync", 1, Tool, "builtin:explain_tool_authorization#probe-view"),
         Site(
+            Explain,
+            "ExplainSkillGrantAsync",
+            1,
+            Tool,
+            "builtin:explain_tool_authorization#grant-runner-view"
+        ),
+        // Help gates disclosure of the skill's schema on the same grant admission as run_skill.
+        Site(
+            "Sessions/SessionManager.SkillRunGrants.cs",
+            "GrantedSkillHelpAsync",
+            1,
+            Assess,
+            "builtin:run_skill#primary"
+        ),
+        Site(
+            Skills,
+            "ExecuteContinueScriptAsync",
+            1,
+            "AuthorizeAsync",
+            "builtin:continue_script#grant-admission"
+        ),
+        Site(
             "Sessions/SessionManager.ChannelDelivery.cs",
             "SendToChannelAsync",
             1,
@@ -103,13 +126,7 @@ internal static partial class OperationDeclarations
             "builtin:copy_between_nodes#transfer"
         ),
         Site("Sessions/SessionManager.FileDelivery.cs", "SendFileAsync", 1, Tool, "builtin:send_file#primary"),
-        Site(
-            "Tools/SessionToolExecutor.Skills.cs",
-            "CopySkillAsync",
-            1,
-            File,
-            "builtin:skill#target-write"
-        ),
+        Site(Skills, "CopySkillAsync", 1, File, "builtin:skill#target-write"),
         Site(
             "Sessions/SessionManager.FileDelivery.cs",
             "ExportImageAsync",
@@ -274,6 +291,14 @@ internal static partial class OperationDeclarations
             "builtin:node_pair_approve#primary"
         ),
         Site("McpInboundCatalog.cs", "PairAsync", 2, Require, "builtin:node_pair_approve#primary"),
+        // Start, help and continuation all authorize a run_skill request under the inbound identity.
+        Site(
+            "McpInboundCatalog.SkillRunGrants.cs",
+            "RequireExternalSkillGrant",
+            1,
+            Require,
+            "builtin:run_skill#primary"
+        ),
         Site("McpInboundNodes.cs", "CallAsync", 1, RequireAsync, "node:*#primary"),
         Site("McpInboundNodes.cs", "CallAsync", 2, Require, "node:*#primary"),
         Site("McpInboundNodes.cs", "ResultAsync", 1, RequireAsync, "node:*#primary"),
@@ -315,6 +340,16 @@ internal static partial class OperationDeclarations
             "the gate's assessment of each planned check, as its owner will check it"
         ),
         (Executor, "ExecuteCoreAsync", "dispatch of the invocation's own call"),
+        (
+            Executor,
+            "PrepareDirectExecAsync",
+            "the direct exec gate also runs during batch preparation"
+        ),
+        (
+            "Tools/ToolRegistry.cs",
+            "ExecuteAsync",
+            "the registry rechecks the invocation's own call before dispatch"
+        ),
         (Auth, "AuthorizeToolAsync", "enforcement of the shared assessment"),
         (Auth, "AuthorizeCreateSessionTargetAsync", "the creation-target probe itself"),
         (

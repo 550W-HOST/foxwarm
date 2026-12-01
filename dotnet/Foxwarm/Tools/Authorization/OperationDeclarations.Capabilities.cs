@@ -103,7 +103,17 @@ internal static partial class OperationDeclarations
         Declare(
             "builtin:continue_script",
             [SelfBranch("call", null, "continues a run owned by the caller")],
-            [Primary(), Nested("each call_tool or ctl() call under its own gate"), ModelRequest()]
+            [
+                Primary(),
+                Sub(
+                    "grant-admission",
+                    "builtin:run_skill",
+                    "fresh authorization of the original run_skill request when resuming a granted run",
+                    "granted-run"
+                ),
+                Nested("each call_tool or ctl() call under its own gate"),
+                ModelRequest(),
+            ]
         ),
         // A runnable skill's entry: the skill subsystem reads it (as `skill load` reads
         // SKILL.md), then it runs as the caller's inline script.
@@ -657,6 +667,13 @@ internal static partial class OperationDeclarations
                     "probe-view",
                     "builtin:view_session",
                     "view of each probed Session other than the caller's own"
+                ),
+                Sub(
+                    "grant-runner-view",
+                    "builtin:view_session",
+                    "view of another execution Session before disclosing its details for a matched grant",
+                    "skill-grant-probe",
+                    optional: true
                 ),
             ]
         ),

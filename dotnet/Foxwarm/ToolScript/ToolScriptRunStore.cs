@@ -31,9 +31,11 @@ internal sealed class ToolScriptRunStore(string root)
         public void Dispose() => lane.Release();
     }
 
+    internal const string GrantRunPrefix = "tsr_grant_";
+
     // Older readers cannot safely distinguish a granted snapshot from a runner-owned run.
     private static string RecordName(string id) =>
-        (id.StartsWith("tsr_grant_", StringComparison.Ordinal) ? "grants/" : "") + id + ".json";
+        (id.StartsWith(GrantRunPrefix, StringComparison.Ordinal) ? "grants/" : "") + id + ".json";
 
     internal string PathFor(string id)
     {

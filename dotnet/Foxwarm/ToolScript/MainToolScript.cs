@@ -250,7 +250,7 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         while (true)
         {
             var id =
-                (context.Grant is null ? "tsr_" : "tsr_grant_")
+                (context.Grant is null ? "tsr_" : ToolScriptRunStore.GrantRunPrefix)
                 + Now()
                 + "_"
                 + System
