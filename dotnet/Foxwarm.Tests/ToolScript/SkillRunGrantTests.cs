@@ -41,7 +41,8 @@ public sealed class SkillRunGrantTests
         SessionManager manager,
         SessionOwner runner,
         string code,
-        string name = "probe"
+        string name = "probe",
+        string argsSchema = ""
     )
     {
         var root = Path.Combine(manager.IdentityWorkspace(runner).ToolDirectory, "skills");
@@ -49,7 +50,8 @@ public sealed class SkillRunGrantTests
         return RunnableSkillTests.WriteSkill(
             root,
             name,
-            "run:\n  entry: scripts/run.py\n  effect: Collects one synthetic value.\n  timeoutSecs: 0.001\n",
+            "run:\n  entry: scripts/run.py\n  effect: Collects one synthetic value.\n  timeoutSecs: 0.001\n"
+                + argsSchema,
             code: code
         );
     }

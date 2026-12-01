@@ -63,7 +63,8 @@ public sealed class InboundSkillRunGrantTests
             success = 'node-synthetic-value' in result['output']
             answer = ask_agent('Continue the probe?')
             return {'probe': success, 'answered': answer == 'yes'}
-            """
+            """,
+            argsSchema: "  args:\n    type: object\n    properties:\n      kind: {type: string, enum: [probe, summary]}\n"
         );
         var credentials = host.Sessions.Nodes.Registry.Create("grant-cli");
         var nodeRoot = Path.Combine(temp.Path, "cli");
@@ -107,6 +108,20 @@ public sealed class InboundSkillRunGrantTests
             await online.Task.WaitAsync(TimeSpan.FromSeconds(15));
             await using var client = await Connect();
             await using var other = await Connect();
+            var invalid = SkillRunGrantTests.Invocation();
+            invalid["args"] = new JsonObject { ["kind"] = "unexpected" };
+            var invalidReply = await InboundMcpFixture.ConcreteAsync(
+                client,
+                "builtin:run_skill",
+                invalid
+            );
+            Assert.True(invalidReply["isError"]!.GetValue<bool>());
+            var error = invalidReply["structuredContent"]!.AsObject();
+            Assert.Equal("invalid_skill_arguments", error.FailureCode());
+            var message = error.FailureMessage();
+            Assert.Contains("`args.kind` must be one of \"probe\", \"summary\".", message);
+            Assert.Contains("ctl skill run probe --grant probe --help", message);
+            Assert.DoesNotContain("execution-only output", invalidReply.ToJsonString());
             var started = await InboundMcpFixture.CallAsync(
                 client,
                 "ctl",
@@ -124,24 +139,33 @@ public sealed class InboundSkillRunGrantTests
                 ["continuationId"] = paused["continuationId"]!.DeepClone(),
                 ["input"] = "yes",
             };
-            Assert.True(
-                (
-                    await InboundMcpFixture.ConcreteAsync(
-                        other,
-                        "builtin:get_toolscript_run",
-                        (JsonObject)reads.DeepClone()
-                    )
-                )["isError"]!.GetValue<bool>()
-            );
-            Assert.True(
-                (
-                    await InboundMcpFixture.ConcreteAsync(
-                        other,
-                        "builtin:continue_script",
-                        (JsonObject)next.DeepClone()
-                    )
-                )["isError"]!.GetValue<bool>()
-            );
+            foreach (
+                var (tool, call) in new[]
+                {
+                    ("get_toolscript_run", reads),
+                    ("continue_script", next),
+                }
+            )
+            {
+                var denied = await InboundMcpFixture.ConcreteAsync(
+                    other,
+                    "builtin:" + tool,
+                    (JsonObject)call.DeepClone()
+                );
+                var missingArgs = (JsonObject)call.DeepClone();
+                missingArgs["runId"] = "tsr_grant_0_00000000";
+                var missing = await InboundMcpFixture.ConcreteAsync(
+                    other,
+                    "builtin:" + tool,
+                    missingArgs
+                );
+                Assert.True(denied["isError"]!.GetValue<bool>());
+                Assert.True(JsonNode.DeepEquals(denied, missing));
+                Assert.Equal(
+                    "Granted run is unavailable.",
+                    SessionWait.Text(denied["content"]?[0]?["text"])
+                );
+            }
             var resumed = await InboundMcpFixture.ConcreteAsync(
                 client,
                 "builtin:continue_script",

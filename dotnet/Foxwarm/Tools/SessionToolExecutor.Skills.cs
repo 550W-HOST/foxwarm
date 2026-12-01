@@ -240,16 +240,7 @@ internal sealed partial class SessionToolExecutor
         else
         {
             entry = await sessions.SkillCatalog.ReadEntryAsync(name, agent, token);
-            try
-            {
-                Skills.ValidateArgs(entry.Run!.Args, input);
-            }
-            catch (InvalidDataException error)
-            {
-                throw new InvalidDataException(
-                    $"Invalid arguments for skill `{entry.Info.Name}`: {error.Message} `ctl skill run {entry.Info.Name} --help` lists them."
-                );
-            }
+            Skills.ValidateEntryArgs(entry, input);
         }
         var start = new JsonObject
         {

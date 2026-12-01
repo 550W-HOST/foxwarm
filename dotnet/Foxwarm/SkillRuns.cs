@@ -469,6 +469,21 @@ internal sealed partial class Skills
 
     // Checks run arguments against the skill's schema before any run exists. Errors name the
     // field and what it expects.
+    internal static void ValidateEntryArgs(SkillEntry entry, JsonNode? value, string? grant = null)
+    {
+        try
+        {
+            ValidateArgs(entry.Run!.Args, value);
+        }
+        catch (InvalidDataException error)
+        {
+            var grantFlag = grant is null ? "" : $" --grant {grant}";
+            throw new InvalidDataException(
+                $"Invalid arguments for skill `{entry.Info.Name}`: {error.Message} `ctl skill run {entry.Info.Name}{grantFlag} --help` lists them."
+            );
+        }
+    }
+
     internal static void ValidateArgs(JsonObject schema, JsonNode? value) =>
         CheckArgs(schema, value, "args");
 

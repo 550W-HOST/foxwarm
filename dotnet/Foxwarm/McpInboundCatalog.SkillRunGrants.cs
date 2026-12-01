@@ -95,9 +95,9 @@ internal sealed partial class McpInboundCatalog
         if (name == "get_toolscript_run")
             Keys(args, "runId");
         var runId = Text(args, "runId", true)!;
-        var record =
-            await manager.GrantedSkillRecordAsync(runId, requester, wait.Token)
-            ?? throw new McpInboundSafeException("Granted run is unavailable.");
+        var record = await manager.ToolScript.Store.ReadAsync(runId, wait.Token);
+        if (record is null || !GrantedToolScript.MayAccess(record, requester))
+            throw new McpInboundSafeException("Granted run is unavailable.");
         var metadata = record["skillRunGrant"]!;
         if (
             SessionWait.Text(metadata["grantId"]) is { } grantId

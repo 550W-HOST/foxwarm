@@ -103,12 +103,19 @@ internal sealed partial class SessionManager
             );
             admission.Token.ThrowIfCancellationRequested();
             var input = args["args"] ?? new JsonObject();
-            Skills.ValidateArgs(entry.Run!.Args, input);
+            try
+            {
+                Skills.ValidateEntryArgs(entry, input, grant.Id);
+            }
+            catch (InvalidDataException error)
+            {
+                return ToolFailure.Result(error.Message, "invalid_skill_arguments");
+            }
             var start = new JsonObject
             {
                 ["code"] = entry.Code,
                 ["args"] = input.DeepClone(),
-                ["mode"] = SessionWait.Text(args["mode"]) ?? entry.Run.Mode,
+                ["mode"] = SessionWait.Text(args["mode"]) ?? entry.Run!.Mode,
             };
             return await RunGrantedScriptAsync(
                 runner,

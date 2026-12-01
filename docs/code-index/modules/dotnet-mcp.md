@@ -10,7 +10,7 @@ The .NET MCP boundary owns ordinary inbound external contexts, explicit Session 
 - [Outbound MCP client](../units/mcp.md)
 - [Instance-shared outbound OAuth](../units/dotnet-mcp-oauth.md)
 
-**Inbound skill grants.** `foxwarm_call` exposes `run_skill`, `continue_script`, and `get_toolscript_run` for grants, with matching inbound `ctl` commands. Start and continuation require authenticated exact grant membership and an allow decision. Continuation and retrieval are bound to the same MCP context, whose release ends active delegated work. Clients can poll by run ID; an active notification receiver can also learn when a detached segment settles. See [the inbound adapter](../units/dotnet-inbound-mcp.md).
+**Inbound skill grants.** `foxwarm_call` exposes `run_skill`, `continue_script`, and `get_toolscript_run` for grants, with matching inbound `ctl` commands. Start and continuation require authenticated exact grant membership and an allow decision. Continuation and retrieval are bound to the same MCP context, whose release ends active delegated work. A missing run and a run owned by another context produce the same rejection. Clients can poll by run ID; an active notification receiver can also learn when a detached segment settles. See [the inbound adapter](../units/dotnet-inbound-mcp.md).
 
 ## Cross-module contract
 
