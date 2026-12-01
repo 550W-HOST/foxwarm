@@ -1,5 +1,6 @@
 import * as Diff from 'diff'
 import { isAppWindow, linkOpenConfirmation } from '../appWindow'
+import type { CompactionTrigger } from '../sessionRuntimeState'
 import type { ToolApprovalMeta } from '../sessionApprovals'
 import {
   Brain,
@@ -336,7 +337,19 @@ export type PatchPreviewOperation =
   | { action: 'add'; filePath: string; lines: string[] }
   | { action: 'delete'; filePath: string }
 
+export interface MessageCompaction {
+  trigger?: CompactionTrigger
+  blocks?: { id: number; level: number }[]
+  planner?: {
+    steps?: number
+    toolCalls?: string[]
+    messages?: Message[]
+    usage?: { inputTokens?: number; cachedTokens?: number; outputTokens?: number; reasoningTokens?: number }
+  }
+}
+
 export interface Message {
+  compaction?: MessageCompaction
   role: 'user' | 'model' | 'tool'
   modelVisible?: boolean
   parts: MessagePart[]

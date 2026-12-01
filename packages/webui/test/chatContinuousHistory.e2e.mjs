@@ -114,6 +114,34 @@ test('continuous Chat loads one recent page, retries earlier pages, bounds mount
   } finally { await chatPage.close() }
 })
 
+test('continuous history renders a planner completion from the archived row after its blocks were replaced', async () => {
+  const chatPage = await browser.newPage()
+  try {
+    await chatPage.goto(fixtureUrl)
+    await chatPage.waitForFunction(() => window.fixtureHistoryRequestCount === 1)
+    await chatPage.evaluate(() => {
+      window.fixtureArchive = [
+        {role:'user', parts:[{system:'<foxwarm-system kind="session-boundary" event="compact-completed" />'}],
+          __meta:{seq:1}, compaction:{blocks:[{id:15, level:1}], planner:{steps:1, toolCalls:['submit_compact_plan']}}},
+        {role:'model', parts:[{text:'Later reply'}], __meta:{seq:2}},
+      ]
+      const newerBlock = {role:'model', parts:[{text:'Later summary'}], __meta:{contextBlock:{id:19, level:1, sourceKind:'message', rawStartSeq:1, rawEndSeq:1}}}
+      window.resolveFixtureHistory(0, [newerBlock, window.fixtureArchive[1]], 1, { latestSeq:2 })
+    })
+    await chatPage.waitForSelector('[data-chat-message-anchor-key="seq-local-2"]')
+    await chatPage.evaluate(() => { window.fixtureHistoryMode = 'continuous'; window.renderFixtureChats() })
+    const button = '[data-system-message-kind="session-boundary"] button'
+    await chatPage.waitForSelector(button)
+    await chatPage.focus(button)
+    await chatPage.keyboard.press('Enter')
+    await chatPage.waitForSelector('[data-compaction-details]')
+    const details = await chatPage.$eval('[data-compaction-details]', el => el.textContent)
+    assert.match(details, /B#15/)
+    assert.doesNotMatch(details, /B#19/)
+    assert.match(details, /submit_compact_plan/)
+  } finally { await chatPage.close() }
+})
+
 test('continuous Chat preserves raw reading anchors through a concurrent compact and live append', async () => {
   const chatPage = await openContinuousChat()
   try {

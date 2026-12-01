@@ -18,6 +18,10 @@ await writeFile(fixturePath, `
   import { renderToStaticMarkup } from 'react-dom/server'
   import ProcessingStatus, { QueuedMessageStatus } from ${JSON.stringify(path.join(webuiRoot, 'src/components/ProcessingStatus.tsx'))}
 
+  import CompactionDetails from ${JSON.stringify(path.join(webuiRoot, 'src/components/CompactionDetails.tsx'))}
+  export function renderCompaction(compaction) {
+    return renderToStaticMarkup(createElement(CompactionDetails, { compaction }))
+  }
   export function renderProcessingStatus(props) {
     return renderToStaticMarkup(createElement('div', null,
       createElement(ProcessingStatus, props),
@@ -37,7 +41,7 @@ await esbuild.build({
   logLevel: 'silent',
 })
 
-const { renderProcessingStatus } = await import(pathToFileURL(bundledPath).href)
+const { renderProcessingStatus, renderCompaction } = await import(pathToFileURL(bundledPath).href)
 const baseProps = {
   sessionBusy: false,
   sessionQueueLength: 0,
@@ -200,4 +204,28 @@ test('the owner activity follows the current runtime style and yields to critica
     { runtimeState: activeRuntimeState('llm-failed', { activity }) },
     { runtimeState: activeRuntimeState('idle', { activity }) },
   ]) assert.doesNotMatch(render({ runtimeState: request, ...override }), /Doing A/)
+})
+
+
+test('completion details keep tool order and distinguish rejected calls from owned repairs', () => {
+  const call = (id, name) => ({role:'model', parts:[{functionCall:{id, name, args:{}}}]})
+  const response = (id, name, response) => ({role:'tool', parts:[{functionResponse:{tool_use_id:id, name, response}}]})
+  const calls = ['submit_compact_plan', 'edit', 'edit', 'edit', 'submit_compact_plan']
+  const html = renderCompaction({ planner: { steps: 5, toolCalls: calls, messages: [
+    call('1', calls[0]), response('1', calls[0], {error:'invalid plan'}),
+    call('2', 'edit'), response('2', 'edit', {error:'wrong tool'}),
+    call('3', 'edit'), response('3', 'edit', {output:'Compact repair failed: invalid edit'}),
+    call('4', 'edit'), response('4', 'edit', {output:'Compact arguments file updated.'}),
+    call('5', calls[4]),
+  ], usage: {inputTokens: 891, cachedTokens: 0} } })
+  assert.deepEqual([...html.matchAll(/<code[^>]*>([^<]+)<\/code>/g)].map(m => m[1]), calls)
+  assert.deepEqual([...html.matchAll(/data-planner-outcome="([^"]+)"/g)].map(m => m[1]), ['rejected','rejected','repair-failed','repair'])
+  assert.match(html, />891</)
+  assert.match(html, />0</)
+  assert.doesNotMatch(html, /B#|invalid plan|wrong tool|invalid edit/)
+  const older = renderCompaction({planner:{steps:1, toolCalls:['edit']}})
+  assert.doesNotMatch(older, /data-planner-outcome|B#|>0</)
+  const inContext = renderCompaction({trigger:'in-context', blocks:[{id:23, level:2}]})
+  assert.match(inContext, /B#23/)
+  assert.doesNotMatch(inContext, /<ol|>0</)
 })

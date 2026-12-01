@@ -527,6 +527,37 @@ test('Actual Chat leaves compact-only maintenance unclocked both at the complete
   }
 })
 
+test('completion details survive a merged Conversation activity and the Detailed view', async () => {
+  const message = { ...compactMessage(false), compaction: {
+    trigger:'threshold', blocks:[{id:21, level:2}, {id:22, level:1}],
+    planner:{steps:3, toolCalls:['submit_compact_plan', 'edit', 'submit_compact_plan'], messages:[
+      {role:'model',parts:[{functionCall:{id:'a',name:'submit_compact_plan',args:{}}}]},
+      {role:'tool',parts:[{functionResponse:{tool_use_id:'a',name:'submit_compact_plan',response:{error:'Invalid plan'}}}]},
+      {role:'model',parts:[{functionCall:{id:'b',name:'edit',args:{}}}]},
+      {role:'tool',parts:[{functionResponse:{tool_use_id:'b',name:'edit',response:{output:'Compact arguments file updated.'}}}]},
+      {role:'model',parts:[{functionCall:{id:'c',name:'submit_compact_plan',args:{}}}]},
+    ],usage:{inputTokens:26198,cachedTokens:14871,outputTokens:3521,reasoningTokens:1186}},
+  }}
+  const request = {startedAt:compactEpoch+12000, completedAt:compactEpoch+14000, durationMs:2000}
+  const reasoning = {role:'model',parts:[{thinking:'Checking the result'}],__meta:{seq:303,timestamp:compactEpoch+13000,llmRequestId:'review',llmSegment:{complete:false},llmRequestTiming:request}}
+  const completed = {role:'model',parts:[],__meta:{seq:304,timestamp:compactEpoch+14000,llmRequestId:'review',llmSegment:{complete:true},llmRequestTiming:request}}
+  message.__meta = {seq:305,timestamp:compactEpoch+15000}
+  await showCompact([compactStart,compactReply,reasoning,completed,message], 20)
+  await page.click('[aria-label="Expand activity"]')
+  for (const view of ['conversation','detailed']) {
+    if (view === 'detailed') await page.evaluate(() => window.fixture.setTimelineView('detailed'))
+    const card = `${view === 'conversation' ? '[data-activity-details] ' : ''}[data-system-message-kind="session-boundary"]`
+    await page.waitForSelector(card)
+    await page.focus(`${card} button`)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${card} [data-compaction-details]`)
+    const detail = await page.$eval(`${card} [data-compaction-details]`, el => el.textContent)
+    assert.match(detail, /B#21.*L2.*B#22.*L1/)
+    assert.deepEqual(await page.$$eval(`${card} ol code`, nodes => nodes.map(el => el.textContent)), message.compaction.planner.toolCalls)
+    assert.equal(await page.$$eval(`${card} [data-planner-outcome]`, nodes => nodes.length), 2)
+  }
+})
+
 test('Actual Chat retains real idle coordination timing through maintenance and does not ignore mixed or authored content',async()=>{
   const incoming={role:'user',parts:[{system:'<foxwarm-message type="inter-agent" sourceSessionId="fixture/worker">\nREAL_COORDINATION\n</foxwarm-message>'}],__meta:{seq:305,timestamp:compactEpoch+15000}}
   const request={startedAt:compactEpoch+15000,completedAt:compactEpoch+17000,durationMs:2000}
