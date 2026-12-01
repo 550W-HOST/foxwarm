@@ -272,17 +272,29 @@ internal sealed partial class SessionOwner
         string operationId,
         string phase,
         bool background,
-        JsonObject? retry
+        JsonObject? retry,
+        string trigger,
+        int? round,
+        string step
     )
     {
         lock (runtimeGate)
-            compactRuntime = new JsonObject
+        {
+            var next = new JsonObject
             {
                 ["operationId"] = operationId,
                 ["phase"] = phase,
                 ["background"] = background,
                 ["retry"] = retry?.DeepClone(),
+                ["trigger"] = trigger,
+                ["step"] = step,
             };
+            if (round.HasValue)
+                next["round"] = round.Value;
+            if (JsonNode.DeepEquals(compactRuntime, next))
+                return;
+            compactRuntime = next;
+        }
         PublishStateChanged();
     }
 

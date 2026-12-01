@@ -30,7 +30,8 @@ internal sealed partial class SessionCompactor
         HostModels catalog,
         double keep,
         bool background,
-        bool standalone
+        bool standalone,
+        string trigger
     )
     {
         internal readonly SessionSnapshot Snapshot = snapshot;
@@ -49,7 +50,10 @@ internal sealed partial class SessionCompactor
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         internal readonly string OperationId = Guid.NewGuid().ToString("N");
+        internal readonly string Trigger = trigger;
         internal string Phase = "planning";
+        internal string PlanningStep = "preparing";
+        internal int? Round;
         internal JsonObject? Retry;
         internal bool PruneTools;
         internal bool Committed,
@@ -135,7 +139,8 @@ internal sealed partial class SessionCompactor
         HostModels catalog,
         double keep,
         bool background,
-        bool standalone
+        bool standalone,
+        string trigger
     )
     {
         lock (gate)
@@ -145,7 +150,7 @@ internal sealed partial class SessionCompactor
                 return null;
             if (active is not null)
                 return null;
-            var run = new CompactRun(snapshot, catalog, keep, background, standalone);
+            var run = new CompactRun(snapshot, catalog, keep, background, standalone, trigger);
             active = run;
             CancelIdleSchedule();
             lifetimes[run] = run.Completion.Task;
@@ -157,8 +162,21 @@ internal sealed partial class SessionCompactor
     private void PublishRuntime(CompactRun run)
     {
         lock (gate)
-            if (ReferenceEquals(active, run))
-                hosted.SetCompactRuntime(run.OperationId, run.Phase, run.Background, run.Retry);
+        {
+            if (!ReferenceEquals(active, run))
+                return;
+            var step = run.Phase switch
+            {
+                "planning" => run.PlanningStep,
+                "awaiting-tool-response" => "waiting-for-tools",
+                _ when run.Plan is null => "finishing",
+                "committing" => "applying",
+                _ => "waiting-to-apply",
+            };
+            hosted.SetCompactRuntime(
+                run.OperationId, run.Phase, run.Background, run.Retry, run.Trigger, run.Round, step
+            );
+        }
     }
 
     private void Report(Exception error)
@@ -261,7 +279,8 @@ internal sealed partial class SessionCompactor
                     catalog,
                     keepPercent ?? catalog.CompactKeepFraction,
                     background,
-                    !background
+                    !background,
+                    idle ? "idle" : "manual"
                 );
                 if (started is not null && idleDue is not null)
                 {
@@ -364,7 +383,7 @@ internal sealed partial class SessionCompactor
             return false;
         var snapshot = hosted.Entry.Snapshot();
         var background = SupportsBackground(snapshot, catalog);
-        var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false);
+        var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
         if (run is null)
             return false;
         var handedOff = false;
@@ -808,7 +827,8 @@ internal sealed partial class SessionCompactor
                         run.Snapshot,
                         run.Candidates!,
                         run.Plan!,
-                        archiveMaximum
+                        archiveMaximum,
+                        run.Trigger
                     );
                 },
                 run.Cancellation.Token,

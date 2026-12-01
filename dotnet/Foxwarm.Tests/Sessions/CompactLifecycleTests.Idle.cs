@@ -22,6 +22,7 @@ public sealed partial class CompactLifecycleTests
         clock.AdvanceTo(anchor.AddMinutes(55));
         await owner.Compactor.DrainIdleAsync().WaitAsync(TimeSpan.FromSeconds(8));
         await fixture.Peer.PlanReached.Task.WaitAsync(TimeSpan.FromSeconds(8));
+        Assert.Equal("idle", SessionWait.Text(owner.RuntimeSnapshot()["compaction"]?["trigger"]));
         Assert.Equal(background ? false : true, owner.Entry.WithState(state => state.Busy));
         fixture.Peer.ReleasePlan();
         await owner.DrainAsync().WaitAsync(TimeSpan.FromSeconds(8));

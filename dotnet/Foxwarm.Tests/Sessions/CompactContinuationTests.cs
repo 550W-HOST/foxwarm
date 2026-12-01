@@ -258,6 +258,8 @@ public sealed partial class CompactLifecycleTests
         Assert.False(fixture.Continuation!.IsCompleted);
         var runtime = fixture.Owner.RuntimeSnapshot();
         Assert.Equal("compaction", runtime["active"]!["phase"]!.GetValue<string>());
+        Assert.Equal("threshold", SessionWait.Text(runtime["compaction"]!["trigger"]));
+        Assert.Equal(1, runtime["compaction"]!["round"]!.GetValue<int>());
         Assert.Equal("planning", runtime["compaction"]!["phase"]!.GetValue<string>());
         Assert.True(runtime["compaction"]!["background"]!.GetValue<bool>());
         Assert.Null(runtime["tool"]);
