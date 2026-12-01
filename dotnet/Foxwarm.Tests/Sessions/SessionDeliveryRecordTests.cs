@@ -10,6 +10,7 @@ namespace Foxwarm.Tests;
 
 // UI-only evidence of each committed Session-sourced delivery a call causes: sends, a child's
 // initial message and Task notifications, directly and from ToolScript.
+[Trait("Backend", "neutral")]
 public sealed class SessionDeliveryRecordTests
 {
     private static bool MontySupported => OperatingSystem.IsLinux() && MontyWorker.IsSupported;
@@ -645,7 +646,7 @@ public sealed class SessionDeliveryRecordTests
         );
         var result = new SessionSequenceProjection(
             new SessionRuntime(f.Manager),
-            f.Manager.ArchiveDatabase
+            f.Manager.Storage.Archive
         ).BuildPage(new(), null);
         var previews = (result["links"] as JsonArray)!
             .OfType<JsonObject>()

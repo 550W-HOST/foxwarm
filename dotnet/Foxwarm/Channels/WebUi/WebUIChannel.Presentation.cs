@@ -62,11 +62,7 @@ internal sealed partial class WebUIChannel
                             throw new InvalidDataException($"{key} is too long.");
                         settings[key] = normalized;
                     }
-                    await sessions.ConfigDocuments.ReplaceAsync(
-                        ConfigDocumentName.WebUi,
-                        new System.Text.UTF8Encoding(false).GetBytes(settings.ToJsonText()),
-                        CancellationToken.None
-                    );
+                    await SaveSettingsAsync(settings);
                     return Results.Ok(
                         new JsonObject
                         {
@@ -136,9 +132,7 @@ internal sealed partial class WebUIChannel
         {
             var settings = ReadSettings();
             settings["sendKeyDefault"] = "enter";
-            new AtomicJsonFile(sessions.DataRoot, Path.Combine("state", "webui.json")).WritePayload(
-                settings
-            );
+            await SaveSettingsAsync(settings);
         }
         catch (Exception error)
         {
@@ -163,6 +157,13 @@ internal sealed partial class WebUIChannel
         presented["sendKeyDefault"] ??= "modEnter";
         return presented;
     }
+
+    private Task SaveSettingsAsync(JsonObject settings) =>
+        sessions.ConfigDocuments.ReplaceAsync(
+            ConfigDocumentName.WebUi,
+            new System.Text.UTF8Encoding(false).GetBytes(settings.ToJsonText()),
+            CancellationToken.None
+        );
 
     private JsonObject ReadSettings()
     {

@@ -150,6 +150,7 @@ public sealed class ResponsesWsSettingsTests
             leaf,
             options,
             "lineage",
+            Foxwarm.Net.EgressPolicy.Unguarded,
             websockets: transport,
             scope: ModelRequestScope.Canonical
         );
@@ -177,7 +178,7 @@ public sealed class ResponsesWsSettingsTests
             sockets.Add(socket);
             return socket;
         }
-        await using var transport = new ResponsesWsTransport(clock, Open, _ => { }, configuration);
+        await using var transport = new ResponsesWsTransport(Foxwarm.Net.EgressPolicy.Unguarded, clock, Open, _ => { }, configuration);
         using var http = new HttpClient();
         var service = Service(http, configuration.Capture().Resolve("ws/m"), transport);
         var history = new List<JsonObject>();
@@ -230,7 +231,7 @@ public sealed class ResponsesWsSettingsTests
         provider["models"]![1]!["wsMaxAgeMs"] = 1;
         var catalog = HostModels.Parse(document, new JsonObject());
         var clock = new ManualWsClock();
-        await using var transport = new ResponsesWsTransport(clock, diagnostics: _ => { });
+        await using var transport = new ResponsesWsTransport(Foxwarm.Net.EgressPolicy.Unguarded, clock, diagnostics: _ => { });
         using var http = new HttpClient();
         var a = Service(http, catalog.Resolve("ws/inherit"), transport);
         var b = Service(http, catalog.Resolve("ws/m"), transport);

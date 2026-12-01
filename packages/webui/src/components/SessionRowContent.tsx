@@ -188,7 +188,7 @@ export default function SessionRowContent({
         key: field,
         node: <span {...hook('data-session-field', 'model')} title={`Model: ${modelKey}`}>{modelKey}</span>,
       })
-    } else if (field === 'node') {
+    } else if (field === 'node' && (session.currentNode !== null || session.runtimeState?.tool?.executionNode)) {
       fieldItems.push({
         key: field,
         node: (

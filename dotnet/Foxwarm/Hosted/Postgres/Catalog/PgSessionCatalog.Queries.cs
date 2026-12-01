@@ -181,7 +181,7 @@ internal sealed partial class PgSessionCatalog
             if (after is not null)
                 terms.Add(Keyset(args, columns, after, "c."));
             var sql =
-                "SELECT c.metadata_json,c.busy,c.queue_length,c.managed_pending_count FROM session_catalog c"
+                "SELECT c.metadata_json,c.busy,c.queue_length,c.managed_pending_count,c.last_reply_excerpt FROM session_catalog c"
                 + (
                     forest
                         ? " LEFT JOIN session_catalog parent ON parent.session_id=c.parent_session_id"
@@ -246,7 +246,7 @@ internal sealed partial class PgSessionCatalog
                         using var reader = command.ExecuteReader();
                         while (reader.Read())
                         {
-                            var parent = reader.GetString(4);
+                            var parent = reader.GetString(5);
                             if (!grouped.TryGetValue(parent, out var group))
                                 grouped[parent] = group = [];
                             group.Add(ReadRow(reader));
@@ -501,21 +501,35 @@ internal sealed partial class PgSessionCatalog
             });
     }
 
-    public JsonArray AgentCounts()
+    public Dictionary<string, double> AgentLastActivity()
     {
         using (ReadGate())
             return Read(tx =>
             {
-                using var command = Command(tx, 
-                    "SELECT agent,session_count FROM catalog_agent_count ORDER BY agent"
-                );
+                using var command = Command(tx, "SELECT agent,MIN(recent_rank) FROM session_catalog GROUP BY agent");
+                using var reader = command.ExecuteReader();
+                var result = new Dictionary<string, double>(StringComparer.Ordinal);
+                while (reader.Read()) result[reader.GetString(0)] = -reader.GetDouble(1);
+                return result;
+            });
+    }
+
+    public JsonArray NodeCounts() => CountsBy("node", "SELECT current_node,session_count FROM catalog_node_count ORDER BY current_node");
+    public JsonArray AgentCounts() => CountsBy("agent", "SELECT agent,session_count FROM catalog_agent_count ORDER BY agent");
+
+    private JsonArray CountsBy(string key, string sql)
+    {
+        using (ReadGate())
+            return Read(tx =>
+            {
+                using var command = Command(tx, sql);
                 using var reader = command.ExecuteReader();
                 var result = new JsonArray();
                 while (reader.Read())
                     result.Add(
                         new JsonObject
                         {
-                            ["agent"] = reader.GetString(0),
+                            [key] = reader.GetString(0),
                             ["count"] = reader.GetInt64(1),
                         }
                     );
@@ -565,10 +579,10 @@ internal sealed partial class PgSessionCatalog
                 {
                     rows.Add(ReadRow(reader));
                     for (var index = 0; index < keys.Length; index++)
-                        summary[keys[index]] = reader.GetInt64(index + 4);
-                    costCount = reader.GetInt64(11);
+                        summary[keys[index]] = reader.GetInt64(index + 5);
+                    costCount = reader.GetInt64(12);
                     if (costCount > 0)
-                        summary["cost"] = reader.GetDouble(10);
+                        summary["cost"] = reader.GetDouble(11);
                 }
                 return (summary, rows.ToArray(), costCount);
             });

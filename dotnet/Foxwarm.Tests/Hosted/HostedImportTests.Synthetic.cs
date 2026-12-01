@@ -136,6 +136,29 @@ public sealed partial class HostedImportTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ImportOfACatalogWithoutExcerptsUpgradesOnlyTheStagingCopy()
+    {
+        var path = Path.Combine(fixture.DataRoot, "state", "catalog.sqlite");
+        using (var file = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Pooling=False"))
+        {
+            file.Open();
+            using var command = file.CreateCommand();
+            command.CommandText = "ALTER TABLE session_catalog DROP COLUMN last_reply_excerpt; "
+                + "UPDATE catalog_metadata SET value='3' WHERE key='schema_version'; PRAGMA user_version=3";
+            command.ExecuteNonQuery();
+        }
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var result = await RunAsync(db, fixture.DataRoot, "legacy-catalog", Reports);
+        Assert.True(result.Exit == HostedImport.Imported, result.Report.ToJsonString());
+        Assert.Equal(0L, await db.ScalarAsync("SELECT count(last_reply_excerpt) FROM session_catalog"));
+        using var source = new Microsoft.Data.Sqlite.SqliteConnection($"Data Source={path};Mode=ReadOnly;Pooling=False");
+        source.Open();
+        using var version = source.CreateCommand();
+        version.CommandText = "PRAGMA user_version";
+        Assert.Equal(3L, version.ExecuteScalar());
+    }
+
+    [Fact]
     public async Task A_dry_run_writes_nothing()
     {
         var server = await PostgresServer.SharedAsync();

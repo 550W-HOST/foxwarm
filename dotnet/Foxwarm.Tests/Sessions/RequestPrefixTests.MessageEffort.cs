@@ -70,10 +70,8 @@ public sealed partial class RequestPrefixTests
             new EffortChangeRecord("synthetic/wire", "high", "low"),
             EffortChangeRecord.Read(record)
         );
-        var persisted = await File.ReadAllTextAsync(
-            Path.Combine(temp.Path, "data/state/sessions/effort.json")
-        );
-        Assert.Equal(1, persisted.Split("\"effortChange\"").Length - 1);
+        var persisted = (await manager.Storage.Authority.ReadRawAsync(owner.Id))!.Document!;
+        Assert.Equal(1, persisted.ToJsonString().Split("\"effortChange\"").Length - 1);
 
         async Task<JsonObject> Request(int index) =>
             ws is null

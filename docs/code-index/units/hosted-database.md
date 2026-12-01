@@ -96,7 +96,7 @@ Migrations create these by calling `foxwarm_tenant_table(table, privileges)` rig
 
 - **Migration files.** Each migration is an embedded `NNNN_<name>.sql` resource whose first line is `-- reader-floor: N`.
   - N is the lowest binary schema level that can still run against a database with this migration applied. Expand-only migrations keep the floor of the schema before them.
-  - The binary's level is its highest migration version.
+  - The binary's level is its highest migration version. The additive [catalog v4 column](./hosted-session-catalog.md) has floor 1; it does not raise the installation reader level. Scripted Agent rule layers raise that separate, tenant-specific floor to 3 through the installation document.
 - **Applying.** The migrator applies missing versions in version order, each in its own transaction under `pg_advisory_xact_lock`. Version numbers are reserved per track and may merge out of order.
   - Each applied migration is recorded with its SHA-256 and reader floor.
   - A changed applied migration is refused.

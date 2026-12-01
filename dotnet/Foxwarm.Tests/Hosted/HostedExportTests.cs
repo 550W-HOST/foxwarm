@@ -21,6 +21,11 @@ public sealed partial class HostedExportTests
     {
         using var temp = new TempDirectory();
         var fixture = await ImportFixture.BuildAsync(Path.Combine(temp.Path, "source"));
+        var sourceAgents = new AgentCatalog(fixture.DataRoot, Path.Combine(fixture.DataRoot, "agents"), canonicalLayout: true);
+        await sourceAgents.CreateAsync("scripted", rules: new JsonObject
+        {
+            ["script"] = "return [{'id':'restricted', 'action':'deny'}]",
+        });
         var large = new byte[PgAgentFileStore.InlineBytes + 81];
         new Random(12).NextBytes(large);
         await File.WriteAllBytesAsync(Path.Combine(fixture.DataRoot, "agents/main/docs/large"), large);
@@ -45,7 +50,10 @@ public sealed partial class HostedExportTests
             var imported = await HostedImportTests.RunAsync(db, fixture.DataRoot, slug, temp.Path, kek: KeyEncryptionKey.From(kek));
             Assert.True(imported.Exit == 0, imported.Report.ToJsonString());
             var tenantId = await db.TenantIdAsync(slug);
-            var hostedConfig = new PgConfigDocuments(new TenantDb(db.OpenApp(), tenantId, 0));
+            var tenantDb = new TenantDb(db.OpenApp(), tenantId, 0);
+            using var hostedCatalog = new PgSessionCatalog(tenantDb);
+            Assert.Equal("Imported reply.", (string?)hostedCatalog.Get(fixture.SessionId)?["lastReplyExcerpt"]);
+            var hostedConfig = new PgConfigDocuments(tenantDb);
             var bytes = await hostedConfig.ReadAsync(ConfigDocumentName.Config, default);
             var app = ConfigurationYaml.Parse(ConfigDocumentText.Decode(bytes!), "hosted config");
             Assert.Equal(legacyUrl, (string?)app["llm"]?["ollamaBaseUrl"]);
@@ -61,6 +69,11 @@ public sealed partial class HostedExportTests
             Assert.Equal("suspended", await db.ScalarAsync("SELECT state FROM tenants WHERE name=$1", slug));
             File.Delete(kek.FilePath);
         }
+        using (var exportedCatalog = new SessionCatalog(root))
+            Assert.Equal("Imported reply.", (string?)exportedCatalog.Get(fixture.SessionId)?["lastReplyExcerpt"]);
+        var exportedAgents = new AgentCatalog(root, Path.Combine(root, "agents"), canonicalLayout: true);
+        Assert.Equal(3, exportedAgents.MinimumReaderVersion());
+        Assert.Equal("restricted", (string?)exportedAgents.RuleLayers("scripted").Single().PreviewRules[0]?["id"]);
         var key = InstanceKeys.Read(InstanceKeys.DefaultPath(root));
         Assert.NotEqual(sourceKey.KeyId, key.KeyId);
         Assert.NotEqual(sourceKey.Derive(InstanceKeys.SecretStorePurpose), key.Derive(InstanceKeys.SecretStorePurpose));

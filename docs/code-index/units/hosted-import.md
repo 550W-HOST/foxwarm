@@ -26,7 +26,7 @@ Each names the cause and the operator's next step:
 
 - Main holds the lock, or `main.lock` is missing.
 - A Session identity move is pending (`state/session-id-move-pending.json`).
-- The data directory isn't at the current file format (the SQLite-only Archive migration hasn't completed), the catalog isn't at schema 3, or an authority document has no supported `sessionStateVersion`.
+- The data directory isn't at the current file format (the SQLite-only Archive migration hasn't completed), the catalog is neither schema 3 nor 4, or an authority document has no supported `sessionStateVersion`.
 - `state/installation.json` requires a newer reader than this binary.
 - `keys/secrets.key` is missing or unreadable. The installation key becomes the tenant data key ([hosted configuration](./hosted-config.md)), so secrets, OAuth grants and the text-redaction cache stay readable without re-encryption.
 - The identity ledger (`state/session-id-reservations.jsonl`) and its SQLite mirror differ.

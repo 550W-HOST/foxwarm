@@ -344,9 +344,9 @@ internal sealed partial class ImportRun : IAsyncDisposable
         if (copies.TryGetValue("catalog.sqlite", out var catalog))
         {
             var version = ImportTables.Count(catalog, "PRAGMA user_version");
-            if (version != SessionCatalogVersion)
+            if (version is not (3 or SessionCatalogVersion))
                 report.Refuse(
-                    $"state/catalog.sqlite is at schema {version}, not {SessionCatalogVersion}. Start and stop Main once with this version, then import."
+                    $"state/catalog.sqlite is at schema {version}, expected 3 or {SessionCatalogVersion}. Start and stop Main once with this version, then import."
                 );
             else
                 sourceCatalog = new SessionCatalog(work);
@@ -407,7 +407,7 @@ internal sealed partial class ImportRun : IAsyncDisposable
     }
 
     /// <summary>The file catalog's schema version this build reads without migrating.</summary>
-    internal const long SessionCatalogVersion = 3;
+    internal const long SessionCatalogVersion = 4;
 
     private ConfigSplitResult? SplitConfiguration()
     {

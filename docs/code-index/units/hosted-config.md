@@ -31,6 +31,7 @@ The runtimes host owns the deployment `mesh.port` and reads `FOXWARM_ADVERTISE_A
 **Approved plan §7 (P0 tool-authorization constraint).**
 
 - **Storage.** `config_documents(name, text, generation, sha256, updated_at, updated_by)`, one row per closed name. `text` is the document's bytes decoded as strict UTF-8, a byte order mark included, so a read returns the installed bytes. Text that isn't UTF-8 or holds NUL is refused. A replacement is one fenced upsert raising the generation; a lost `COMMIT` is resolved by checking generation and SHA-256. Create-if-absent is `ON CONFLICT DO NOTHING`. `updated_by` is the writing replica's name.
+- **Setup and scripts.** Authorization editing and preview use the tenant’s config-document store. Compiled global policies and Agent layers are cached by their respective runtime owners. [Policy scripts](./tool-authorization.md#policy-scripts) use the packaged Monty worker; evaluation does not write a script or policy into scratch. The first-run send-key default is saved to the tenant’s `webui` document.
 - **Tool-authorization guarantees:**
 
   | File-mode guarantee | Hosted equivalent |

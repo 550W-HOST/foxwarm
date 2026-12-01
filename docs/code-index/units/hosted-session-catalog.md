@@ -1,6 +1,6 @@
 # Unit: Hosted Session catalog
 
-Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.Queries.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Catalog.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0200_session_catalog.sql`
+Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.Queries.cs`, `dotnet/Foxwarm/Hosted/PostgresStorageContext.Catalog.cs`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0200_session_catalog.sql`, `dotnet/Foxwarm/Hosted/Schema/Migrations/0201_session_catalog_reply_excerpt.sql`
 
 ## Purpose
 
@@ -13,6 +13,7 @@ Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Fox
 **Derived from the approved plan (2026-11-26, catalog row).**
 
 - **Schema.** Migration 0200 is the file catalog's schema version 3 with its additive grouping and activity objects, per tenant. The file schema's generated columns and its indexes exist here, each led by `tenant_id`. The JSON fields the SQLite queries read with `json_extract` are extracted into columns when a row is written: the open and approval question counts, and whether the wait ID is a string. Booleans stay 0/1 integers because they are sort keys.
+- **Reply excerpt.** Migration 0201 adds the nullable v4 `last_reply_excerpt` column. The projection keeps it outside `metadata_json` and active authority. When a cold owner already has its history in memory, it can fill a missing excerpt with a fenced conditional update. Only an actual update advances the revision and notifies listeners; startup and list reads never scan history.
 - **Counts and activity.** The eleven SQLite count triggers and the three subtree-activity triggers become one PL/pgSQL function per row event. Each branch keeps the SQLite expression, including the order of the floating-point cost arithmetic, and runs when the SQLite trigger's columns and condition select it. `session_catalog_refresh_subtree` recomputes an ancestor chain like the file catalog's refresh statement. The per-tenant summary row is created by the first insert; a tenant without it reads as zero.
 - **Order.** Text columns use byte collation (`"C"`), like SQLite's BINARY. The order keys, keyset comparisons and batch limits are the SQLite ones, so a cursor means the same row on both backends. Cursor parts bind with their column's type, so the row comparison stays an index condition. Selections the file catalog returns without an order (restart, approval and wait IDs, sequence rows) are in Session ID order.
 - **Indexes.** Where a SQLite query names an index with `INDEXED BY`, the matching index exists. An `EXPLAIN` test checks the plans. The all-Sessions Flat page has no index on either backend.
@@ -34,6 +35,7 @@ Presentation route entry and cold identity admission await canonical resolution.
 
 ## Tests
 
+- `HostedPresentationPolicyTests` checks that a committed reply appears on a list row after owner re-admission and that a late fill cannot replace it.
 - `CatalogStarvationTests` drives concurrent presentation updates with a capped worker pool and verifies that queued list and Task reads yield while the tenant's only statement slot is occupied. `HostedRuntimesInProcessTests` requests an exact WebUI row with PostgreSQL-backed model configuration and checks the configured default model.
 
 - **`SessionCatalogContractTests`** (abstract) runs as `FileSessionCatalogContractTests` and `PostgresSessionCatalogContractTests` (`Backend=postgres`). It was extracted from the `SessionCatalog*Tests` classes, which keep only file-only behavior: SQLite plans and statement observation, upgrades of earlier layouts, writers that bypass the store and SQLite lock failures. The maintained-value checks compare the stored count and activity tables with a full recomputation after every step.

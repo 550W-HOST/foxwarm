@@ -6,9 +6,9 @@ using Npgsql;
 namespace Foxwarm.Hosted.Postgres;
 
 /// <summary>
-/// <see cref="ISessionCatalogStore"/> in the tenant's catalog tables (migration 0200). Rows,
+/// <see cref="ISessionCatalogStore"/> in the tenant's catalog tables (migrations 0200–0201). Rows,
 /// aliases, the maintained counts and subtree activity follow the file catalog's schema
-/// version 3: the counts and activity are kept by PL/pgSQL triggers, and the queries are the
+/// version 4: the counts and activity are kept by PL/pgSQL triggers, and the queries are the
 /// SQLite ones with byte-ordered text and the same keyset order. The presentation, deletion
 /// and identity rules are <see cref="SessionCatalogRules"/>, shared with the file catalog.
 /// </summary>
@@ -35,7 +35,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
     : ISessionCatalogStore,
         ICatalogRowView
 {
-    private const string Columns = "metadata_json,busy,queue_length,managed_pending_count";
+    private const string Columns = "metadata_json,busy,queue_length,managed_pending_count,last_reply_excerpt";
 
     private static readonly string[] Fields =
     [
@@ -59,6 +59,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         "input_tokens",
         "output_tokens",
         "cost",
+        "last_reply_excerpt",
         "metadata_json",
         "question_open",
         "question_approvals",
@@ -216,6 +217,10 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         row["busy"] = reader.GetInt64(offset + 1) == 1;
         row["queueLength"] = reader.GetInt64(offset + 2);
         row["managedPendingCount"] = reader.GetInt64(offset + 3);
+        if (!reader.IsDBNull(offset + 4))
+            row["lastReplyExcerpt"] = reader.GetString(offset + 4);
+        else
+            row.Remove("lastReplyExcerpt");
         return row;
     }
 
@@ -413,7 +418,7 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         using var reader = command.ExecuteReader();
         var rows = new List<(JsonObject, string?)>();
         while (reader.Read())
-            rows.Add((ReadRow(reader), reader.IsDBNull(4) ? null : reader.GetString(4)));
+            rows.Add((ReadRow(reader), reader.IsDBNull(5) ? null : reader.GetString(5)));
         return rows;
     }
 
@@ -450,6 +455,12 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
         var meta = row["meta"] as JsonObject;
         var questions = meta?["questions"] as JsonObject;
         var waitId = (meta?["wait"] as JsonObject)?["id"];
+        var metadata = row;
+        if (row.ContainsKey("lastReplyExcerpt"))
+        {
+            metadata = (JsonObject)row.DeepClone();
+            metadata.Remove("lastReplyExcerpt");
+        }
         var values = new object?[]
         {
             id,
@@ -472,7 +483,8 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             Integer(SessionCatalog.Number(row["stats"]?["totalInputTokens"]) ?? 0),
             Integer(SessionCatalog.Number(row["stats"]?["totalOutputTokens"]) ?? 0),
             Value(SessionCatalog.Number(row["stats"]?["totalCost"])),
-            row.ToJsonText(),
+            Text(row["lastReplyExcerpt"]) is { Length: > 0 } excerpt ? excerpt : null,
+            metadata.ToJsonText(),
             Value(SessionCatalog.Number(questions?["open"])),
             Value(SessionCatalog.Number(questions?["approvals"])),
             waitId is JsonValue wait && wait.GetValueKind() == JsonValueKind.String,
@@ -586,6 +598,16 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
             throw new InvalidOperationException("Session catalog membership is no longer current.");
         WriteRows(tx, [SessionCatalog.Project(authority)]);
         return true;
+    }
+
+    public async Task<bool> SetLastReplyExcerptIfNullAsync(string id, string excerpt)
+    {
+        if (string.IsNullOrEmpty(excerpt) || !Storable(id)) return false;
+        var changed = await WriteAsync(tx => tx.Execute(
+            "UPDATE session_catalog SET last_reply_excerpt=$1 WHERE session_id=$2 AND last_reply_excerpt IS NULL",
+            excerpt, id) > 0, written => written).ConfigureAwait(false);
+        if (changed) Changed?.Invoke();
+        return changed;
     }
 
     public void Rename(string id, string? name)

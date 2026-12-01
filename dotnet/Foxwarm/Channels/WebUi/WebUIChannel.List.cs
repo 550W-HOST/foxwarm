@@ -452,13 +452,16 @@ internal sealed partial class WebUIChannel
                     );
                     foreach (var child in children)
                         child.Remove("reset");
+                    var nodeCounts = await view.NodeCountsAsync();
+                    if (!sessions.Capabilities.MasterNode && nodeCounts.FirstOrDefault(row => (string?)row?["node"] == "master") is { } unassigned)
+                        nodeCounts.Remove(unassigned);
                     return new JsonObject
                     {
                         ["version"] = 1,
                         ["revision"] = view.Revision,
                         ["summary"] = await view.GlobalSummaryAsync(),
                         ["agentCounts"] = await view.AgentCountsAsync(),
-                        ["nodeCounts"] = await view.NodeCountsAsync(),
+                        ["nodeCounts"] = nodeCounts,
                         ["agent"] = agent,
                         ["roots"] = roots,
                         ["children"] = new JsonArray(

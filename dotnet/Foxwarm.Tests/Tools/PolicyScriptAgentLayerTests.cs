@@ -90,7 +90,7 @@ public sealed class PolicyScriptAgentLayerTests
 
         var catalog = new AgentCatalog(data, workspace);
         Assert.Equal(3, AgentCatalog.ReaderVersion);
-        Assert.Null(AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Null(catalog.MinimumReaderVersion());
 
         // Plain array layer leaves minimumReaderVersion unset.
         await catalog.CreateAsync(
@@ -100,7 +100,7 @@ public sealed class PolicyScriptAgentLayerTests
                 new JsonObject { ["id"] = "deny-all", ["action"] = "deny" },
             }
         );
-        Assert.Null(AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Null(catalog.MinimumReaderVersion());
 
         // Array layer with op rule raises minimumReaderVersion to 2 (not 3).
         await catalog.CreateAsync(
@@ -116,7 +116,7 @@ public sealed class PolicyScriptAgentLayerTests
                 },
             }
         );
-        Assert.Equal(2, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Equal(2, catalog.MinimumReaderVersion());
 
         // Scripted object layer raises minimumReaderVersion to 3.
         await catalog.CreateAsync(
@@ -126,7 +126,7 @@ public sealed class PolicyScriptAgentLayerTests
                 ["script"] = "return [{'id': 'deny-all', 'action': 'deny'}]",
             }
         );
-        Assert.Equal(3, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Equal(3, catalog.MinimumReaderVersion());
 
         // A binary seeing minimumReaderVersion > ReaderVersion refuses startup cleanly.
         await File.WriteAllTextAsync(
@@ -221,7 +221,7 @@ public sealed class PolicyScriptAgentLayerTests
         definitions.Add(ToolAuthorizationToolDefinition.ExplainDefinition());
         foreach (var d in UnifiedToolDefinitions.All())
             definitions.Add(d?.DeepClone());
-        await using var mcp = new Foxwarm.McpClient(data);
+        await using var mcp = new Foxwarm.McpClient(Foxwarm.Net.EgressPolicy.Unguarded, data);
         var registry = SessionToolExecutor.CreateRegistry(
             definitions,
             mcp,

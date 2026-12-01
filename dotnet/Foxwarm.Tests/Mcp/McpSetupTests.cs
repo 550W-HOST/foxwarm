@@ -100,7 +100,7 @@ public sealed class McpSetupTests
     public async Task Replace_and_remove_go_through_the_lane_and_refusals_change_nothing()
     {
         using var temp = new TempDirectory();
-        await using var mcp = new McpClient(temp.Path);
+        await using var mcp = new McpClient(Foxwarm.Net.EgressPolicy.Unguarded, temp.Path);
         var file = Path.Combine(temp.Path, "state", "mcp.json");
         await mcp.ReplaceServerAsync(
             "peer",

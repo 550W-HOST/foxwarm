@@ -78,6 +78,9 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject Summary(out long costCount);
     Dictionary<string, (int Total, int Active, int Queued)> AgentActivityCounts();
     JsonArray AgentCounts();
+    JsonArray NodeCounts();
+    Dictionary<string, double> AgentLastActivity();
+    Task<bool> SetLastReplyExcerptIfNullAsync(string id, string excerpt);
     (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
         string id,
         int limit

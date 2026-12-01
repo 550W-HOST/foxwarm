@@ -17,7 +17,7 @@ Export writes to a private sibling directory and publishes it by exclusive renam
 | Hosted authority | File reader |
 |---|---|
 | Session heads, parts and immutable segments | Raw assembled JSON at `state/sessions/<id>.json`; includes authority without a catalog row |
-| Catalog, aliases | `catalog.sqlite` rows, preserving projection-only metadata; SQLite maintains its own grouping and activity objects |
+| Catalog, aliases | `catalog.sqlite` rows, preserving projection-only metadata including the v4 reply excerpt; SQLite maintains its own grouping and activity objects |
 | Archive messages, blocks, branches, direct effects; committed identity reservations | `archive-store.sqlite` and matching `session-id-reservations.jsonl`; both SQLite authority markers and `migrationVersion.json` are written |
 | Tasks and notes, timers, ToolScript runs | `tasks.sqlite`, `timers.json`, individual run JSON files |
 | Request journal | Usage and redaction ledgers always; `--journal` adds objects, requests, starts, results and usage-ledger coverage with equivalent SQLite rowids |

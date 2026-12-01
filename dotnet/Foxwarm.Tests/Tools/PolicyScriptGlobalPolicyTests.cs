@@ -547,7 +547,7 @@ public sealed class PolicyScriptGlobalPolicyTests
             definitions.Add(d.DeepClone());
         definitions.Add(ToolAuthorizationToolDefinition.Definition());
         definitions.Add(ToolAuthorizationToolDefinition.ExplainDefinition());
-        await using var mcp = new Foxwarm.McpClient(data);
+        await using var mcp = new Foxwarm.McpClient(Foxwarm.Net.EgressPolicy.Unguarded, data);
         var registry = SessionToolExecutor.CreateRegistry(
             definitions,
             mcp,

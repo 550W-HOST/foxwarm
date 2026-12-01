@@ -465,11 +465,12 @@ internal sealed class ToolAuthorizationAuthority
 
     // The active policy file as stored (null when absent) with its revision, for editors that
     // replace the complete policy. It is not parsed: an invalid file is still returned.
-    internal async Task<(byte[]? Bytes, string Revision)> ReadActiveFileAsync(
+    internal async Task<(byte[]? Bytes, string Revision)> ReadActiveDocumentAsync(
         CancellationToken token = default
     )
     {
-        var bytes = await documents.ReadAsync(ConfigDocumentName.ToolAuthorization, token);
+        // Editors may repair an invalid (even oversized) policy but still require a regular file.
+        var bytes = await documents.ReadBoundedAsync(ConfigDocumentName.ToolAuthorization, int.MaxValue, token);
         return (bytes, Revision(bytes));
     }
 
@@ -506,7 +507,10 @@ internal sealed class ToolAuthorizationAuthority
             Invalidate();
             compiledPolicy = policy;
             compiledRevision = digest;
-            StorePolicy(policy);
+            // Tenant checks reread their installed document after invalidation. Matching
+            // bytes can reuse the expansion without starting a second worker.
+            if (documents.DirectEdits)
+                StorePolicy(policy);
         }
     }
 }

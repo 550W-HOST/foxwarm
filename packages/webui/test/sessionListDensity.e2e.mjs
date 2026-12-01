@@ -852,7 +852,7 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
         lastMessageTime: now - 2 * 60_000,
         messageCount: 14,
         modelKey: 'opus',
-        currentNode: 'master',
+        currentNode: null,
         cwd: '/srv/deploy',
         tokenUsage: { cachedTokens: 12000, inputTokens: 4000, outputTokens: 900, cost: 0.42 },
         questions: { open: 1, waiting: true, revision: 1 },
@@ -992,6 +992,7 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
     const fieldKeys = id => page.$$eval(`${row(id)} [data-session-field]`, els => els.map(e => e.dataset.sessionField))
     assert.deepEqual(await fieldKeys('parent'), ['model', 'node', 'cost', 'children'])
     assert.deepEqual(await fieldKeys('idle'), ['model', 'node', 'cost'])
+    assert.equal(await page.$(`${row('question')} [data-session-field="node"]`), null)
     assert.equal(await page.$eval(`${row('parent')} [data-session-field="children"]`, el => el.textContent.trim()), '2 children·1 active')
     assert.equal(await page.$eval(`${row('idle')} [data-session-field="node"]`, el => el.textContent.trim()), 'master')
     assert.equal(await page.$eval(`${row('idle')} [data-session-field="cost"]`, el => el.textContent.trim()), '$0.27')

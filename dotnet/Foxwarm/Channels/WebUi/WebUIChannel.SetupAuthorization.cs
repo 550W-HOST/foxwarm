@@ -31,7 +31,7 @@ internal sealed partial class WebUIChannel
             {
                 try
                 {
-                    var (bytes, revision) = await authority.ReadActiveFileAsync(token);
+                    var (bytes, revision) = await authority.ReadActiveDocumentAsync(token);
                     var result = PolicyState(bytes, revision);
                     if (bytes is not null)
                         try
@@ -84,7 +84,7 @@ internal sealed partial class WebUIChannel
                         // Inside the installer's lane, which every policy installation shares.
                         async current =>
                         {
-                            var active = (await authority.ReadActiveFileAsync(current)).Revision;
+                            var active = (await authority.ReadActiveDocumentAsync(current)).Revision;
                             if (active != expected)
                                 throw new PolicyRevisionConflictException(active);
                         },

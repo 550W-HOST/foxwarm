@@ -38,7 +38,7 @@ PostgreSQL implementation of the [Archive](./storage-context.md#archive) and the
 
 - It reproduces SQLite's conversions: a boolean read as a scalar is 1 or 0; a number read as a scalar is its double value; objects and arrays are copied unchanged; a list over a missing path is empty, over a present non-container value one entry; text is cut by code points.
 - **One difference.** Where SQLite fails the whole read because a delivery or subcall list contains a bare string, the projection gives that entry null fields.
-- **Maintenance rule.** A change to the SQLite sequence `Select` needs the same change here, and stored rows keep the projection they were inserted with. `ArchiveSequenceProjectionTests` compares both over rows covering every extracted field.
+- **Maintenance rule.** A change to the SQLite sequence `Select` needs the same change here, and stored rows keep the projection they were inserted with. ToolScript subcalls project every listed Session delivery; earlier single-delivery fields remain readable. `ArchiveSequenceProjectionTests` compares both over rows covering every extracted field.
 
 ### D-hosted-archive-store
 

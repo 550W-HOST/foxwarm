@@ -418,7 +418,10 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
     }
 
     // Fills the nullable excerpt column once on owner load without touching Session authority.
-    internal bool SetLastReplyExcerptIfNull(string id, string excerpt)
+    public Task<bool> SetLastReplyExcerptIfNullAsync(string id, string excerpt) =>
+        Task.FromResult(SetLastReplyExcerptIfNull(id, excerpt));
+
+    private bool SetLastReplyExcerptIfNull(string id, string excerpt)
     {
         if (string.IsNullOrEmpty(excerpt))
             return false;

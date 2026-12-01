@@ -50,7 +50,7 @@ internal sealed class PostgresCatalogFixture : IDisposable
             "\n",
             new[]
             {
-                "SELECT session_id,metadata_json,parent_session_id,subtree_time FROM session_catalog ORDER BY session_id",
+                "SELECT session_id,metadata_json,last_reply_excerpt,parent_session_id,subtree_time FROM session_catalog ORDER BY session_id",
                 "SELECT alias,session_id,ordinal FROM session_alias ORDER BY alias,session_id",
                 "SELECT * FROM catalog_count",
                 "SELECT * FROM catalog_agent_count ORDER BY agent",
@@ -104,6 +104,7 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
         ("Upsert", catalog => catalog.Upsert([Row("new", 9)])),
         ("PublishAuthority", catalog => catalog.PublishAuthority(Row("a", 50, "root"))),
         ("PublishAuthority insert", catalog => catalog.PublishAuthority(Row("new", 9), allowInsert: true)),
+        ("Fill reply excerpt", catalog => catalog.SetLastReplyExcerptIfNullAsync("a", "late").GetAwaiter().GetResult()),
         ("Rename", catalog => catalog.Rename("a", "Named")),
         ("RenameIfUnnamed", catalog => catalog.RenameIfUnnamed("a", "Named")),
         ("RewriteIdentity", catalog => catalog.RewriteIdentity("a", "beta/a", "beta", ["a"])),

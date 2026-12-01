@@ -129,16 +129,7 @@ internal static class ArchiveSequenceProjection
                         : null,
                     ["failed"] = failed ? 1 : 0,
                     ["canceled"] = Scalar(Path(response, "response", "canceled")),
-                    ["deliveries"] = Each(
-                        Path(response, "__meta", "sessionMessages"),
-                        Exists(Path(response, "__meta"), "sessionMessages"),
-                        value => new JsonObject
-                        {
-                            ["target"] = Scalar(Path(value, "targetSessionId")),
-                            ["deliverySeq"] = Scalar(Path(value, "deliverySeq")),
-                            ["message"] = Text(Path(value, "message"), PreviewLength),
-                        }
-                    ),
+                    ["deliveries"] = Deliveries(Path(response, "__meta")),
                     ["subCalls"] = Each(
                         Path(response, "__meta", "toolScriptSubCalls"),
                         Exists(Path(response, "__meta"), "toolScriptSubCalls"),
@@ -151,6 +142,7 @@ internal static class ArchiveSequenceProjection
                             ["target"] = Scalar(Path(value, "sessionMessage", "targetSessionId")),
                             ["deliverySeq"] = Scalar(Path(value, "sessionMessage", "deliverySeq")),
                             ["message"] = Text(Path(value, "sessionMessage", "message"), PreviewLength),
+                            ["deliveries"] = Deliveries(value),
                         }
                     ),
                 }
@@ -158,6 +150,14 @@ internal static class ArchiveSequenceProjection
         }
         return new JsonObject { ["responses"] = responses };
     }
+
+    private static JsonArray Deliveries(JsonNode? parent) =>
+        Each(Path(parent, "sessionMessages"), Exists(parent, "sessionMessages"), delivery => new JsonObject
+        {
+            ["target"] = Scalar(Path(delivery, "targetSessionId")),
+            ["deliverySeq"] = Scalar(Path(delivery, "deliverySeq")),
+            ["message"] = Text(Path(delivery, "message"), PreviewLength),
+        });
 
     private static JsonObject Other(JsonObject message, JsonNode?[] parts)
     {

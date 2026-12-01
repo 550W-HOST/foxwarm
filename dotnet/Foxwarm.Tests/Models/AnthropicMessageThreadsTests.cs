@@ -90,7 +90,8 @@ public sealed partial class AnthropicMessageThreadsTests
                 {
                     Clock = Clock,
                 },
-                new()
+                new(),
+                Foxwarm.Net.EgressPolicy.Unguarded
             );
         }
 

@@ -309,7 +309,7 @@ public sealed class SessionReplyExcerptTests
         // Column holds the excerpt; metadata_json does not duplicate it; authority JSON never stores it.
         using (
             var db = new SqliteConnection(
-                $"Data Source={manager.Catalog.FilePath};Mode=ReadOnly;Pooling=False"
+                $"Data Source={((SessionCatalog)manager.Catalog).FilePath};Mode=ReadOnly;Pooling=False"
             )
         )
         {
@@ -361,7 +361,7 @@ public sealed class SessionReplyExcerptTests
         await using (var first = new SessionManager(data, work, options, models))
         {
             await first.LoadAsync();
-            catalogPath = first.Catalog.FilePath;
+            catalogPath = ((SessionCatalog)first.Catalog).FilePath;
             var owner = await first.CreateNamedAsync("main", "legacy-row", null, null);
             await owner.Entry.SaveLane.CommitCanonicalAppendAsync(
                 state =>
