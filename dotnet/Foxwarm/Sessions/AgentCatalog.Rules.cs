@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Tools;
 
@@ -93,23 +95,77 @@ internal sealed partial class AgentCatalog
     internal ToolAuthorizationPolicy[] RuleLayers(string name) =>
         NamedRuleLayers(name).Select(layer => layer.Policy).ToArray();
 
+    private static string RuleLayerDigest(JsonNode? raw)
+    {
+        if (raw is null || raw is JsonArray { Count: 0 })
+            return "empty";
+        var json = raw.ToJsonString();
+        return Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(json)));
+    }
+
     internal (string Agent, ToolAuthorizationPolicy Policy)[] NamedRuleLayers(string name)
     {
+        (string Agent, JsonNode? RawRules)[] chain;
         lock (stateGate)
         {
             var snapshot = MetadataSnapshot();
-            return CreatorChain(name, snapshot)
+            chain = CreatorChain(name, snapshot)
                 .Select(agent =>
-                {
-                    var policy = AgentRulePolicy.Parse(
+                    (
+                        agent,
                         snapshot[agent] is JsonObject row && row.ContainsKey("rules")
-                            ? row["rules"]
-                            : new JsonArray()
-                    );
-                    ToolAuthorizationPolicy.Report("rules of Agent " + agent, policy);
-                    return (agent, policy);
-                })
+                            ? row["rules"]?.DeepClone()
+                            : null
+                    )
+                )
                 .ToArray();
+        }
+        return chain
+            .Select(entry => (entry.Agent, ResolveCachedRuleLayer(entry.Agent, entry.RawRules)))
+            .ToArray();
+    }
+
+    internal ToolAuthorizationPolicy ResolveCachedRuleLayer(string agent, JsonNode? rawRules)
+    {
+        var digest = RuleLayerDigest(rawRules);
+        if (ruleLayerCache.TryGetValue(agent, out var cached) && cached.Digest == digest)
+            return cached.Policy;
+        if (ruleLayerErrorCache.TryGetValue(agent, out var failed) && failed.Digest == digest)
+            throw new InvalidDataException(failed.Error);
+        try
+        {
+            var policy = AgentRulePolicy.Parse(rawRules ?? new JsonArray());
+            ToolAuthorizationPolicy.Report("rules of Agent " + agent, policy);
+            ruleLayerCache[agent] = (digest, policy);
+            ruleLayerErrorCache.TryRemove(agent, out _);
+            return policy;
+        }
+        catch (InvalidDataException error) when (!PolicyScriptRunner.IsTransient(error))
+        {
+            ruleLayerErrorCache[agent] = (digest, error.Message);
+            throw;
+        }
+    }
+
+    internal int ExpandedRuleCount(string agent)
+    {
+        JsonNode? raw;
+        lock (stateGate)
+            raw = metadata[agent] is JsonObject row && row.ContainsKey("rules")
+                ? row["rules"]?.DeepClone()
+                : null;
+        if (raw is null)
+            return 0;
+        if (raw is JsonArray array)
+            return array.Count;
+        try
+        {
+            var policy = ResolveCachedRuleLayer(agent, raw);
+            return (policy.Value["rules"] as JsonArray)?.Count ?? 0;
+        }
+        catch (InvalidDataException)
+        {
+            return 0;
         }
     }
 
@@ -210,12 +266,12 @@ internal sealed partial class AgentCatalog
 
     internal async Task SetRulesAsync(
         string name,
-        JsonArray rules,
+        JsonNode rules,
         Func<string>? caller = null,
         Func<Task>? authorize = null
     )
     {
-        _ = AgentRulePolicy.Parse(rules);
+        var parsed = await AgentRulePolicy.ParseAsync(rules);
         await createGate.WaitAsync();
         try
         {
@@ -238,6 +294,7 @@ internal sealed partial class AgentCatalog
                 marker["confirmedDigest"] = IsolationMigrationRules.Digest(rules);
                 marker["fenceDigest"] = IsolationMigrationRules.FenceDigest(row);
             }
+            var digest = RuleLayerDigest(rules);
             try
             {
                 AtomicIndexWrite(
@@ -249,10 +306,15 @@ internal sealed partial class AgentCatalog
             {
                 lock (stateGate)
                     metadata = next;
+                ruleLayerCache[name] = (digest, parsed);
+                ruleLayerErrorCache.TryRemove(name, out _);
                 throw;
             }
             lock (stateGate)
                 metadata = next;
+            ToolAuthorizationPolicy.Report("rules of Agent " + name, parsed);
+            ruleLayerCache[name] = (digest, parsed);
+            ruleLayerErrorCache.TryRemove(name, out _);
         }
         finally
         {

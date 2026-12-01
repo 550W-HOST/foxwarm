@@ -3,6 +3,7 @@ import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
 import { AskUserToolCard, isQuestionAnswerMarker, isStructuredQuestionAnswer, QuestionAnswerBubble } from './QuestionCard'
+import CompactionDetails, { compactionSummary } from './CompactionDetails'
 import SystemEventCard from './SystemEventCard'
 import { getImageGenerationNotice, getSessionNotice } from '../sessionNotices'
 import ReplyFileGrid, { replyFileGalleryEntry } from './ReplyFileGrid'
@@ -24,7 +25,6 @@ import {
   isLightweightSystemTextLine,
   isSystemLikeText,
   parseFoxwarmMetadataLine,
-  renderAssistantMarkdownSegments,
   handleMarkdownLinkClick,
   renderSystemTextWithSessionLinks,
   SessionHashLink,
@@ -40,6 +40,7 @@ import ReasoningCard from './ReasoningCard'
 import { getReasoningRuns, type ReasoningRunPart, type ReasoningBadgeInfo, type ReasoningPresentation } from './reasoningParts'
 import ReasoningTokenBadge from './ReasoningTokenBadge'
 import MarkdownHtmlSegment from './MarkdownHtmlSegment'
+import { renderCachedAssistantMarkdownSegments } from './markdownRenderer'
 import WebSearchCard from './WebSearchCard'
 import { uniqueWebSearchCitations, type CitationRenderOptions } from './webSearchCitations'
 import { getPartWebSearchAction, type WebSearchAction } from '../webSearchAction'
@@ -111,7 +112,34 @@ interface ChatTimelineProps {
   nestedDepth?: number
   searchTarget?: SessionSearchMatch | null
   renderMessageFooter?: (alignment: 'left' | 'right') => ReactNode
+  /** Top-level only: mount this window of the derived rows. Omitted mounts every row. */
+  renderWindow?: TimelineRenderWindow
+  /** Receives the mounted window after each commit. */
+  renderWindowState?: { current: TimelineRenderWindowState }
 }
+
+/**
+ * A DOM window over the derived top-level items (rows, counted groups and Activities).
+ * `key` names a source message by stable or viewport-anchor key; null is the position after
+ * the last item and TIMELINE_WINDOW_START the first item, including a prompt snapshot. The
+ * window mounts `before` items before the keyed item through `after` items after it, or
+ * through the last item when `after` is omitted. A key that no loaded message carries mounts
+ * every item.
+ */
+export const TIMELINE_WINDOW_START = ''
+
+export type TimelineRenderWindow = { readonly key: string | null; readonly before: number; readonly after?: number }
+
+export type TimelineRenderWindowState = {
+  /** Derived items above and below the mounted window. */
+  hiddenBefore: number
+  hiddenAfter: number
+  mounted: number
+  /** Stable key of the first source message owned by the first mounted item. */
+  firstKey: string | null
+}
+
+export const EMPTY_TIMELINE_RENDER_WINDOW_STATE: Readonly<TimelineRenderWindowState> = { hiddenBefore: 0, hiddenAfter: 0, mounted: 0, firstKey: null }
 
 const getUsageTotalTokens = (usage: NormalizedTokenUsage) => (
   usage.cachedTokens + usage.inputTokens + usage.outputTokens
@@ -383,15 +411,25 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   )
 })
 
-const MarkdownContent = memo(function MarkdownContent({ text, className, artifactSessionId, streaming, citations, linkBase, onOpenCodeFile }: { text: string; className: string; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onOpenCodeFile?: OpenCodeFileHandler }) {
+function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElement>) {
+  return <div {...props} className="foxwarm-assistant-message-markdown" />
+}
+
+const communicationMarkdown = (text: string) => (
+  <MessageMarkdownSurface><MarkdownContent citations={false} text={text} /></MessageMarkdownSurface>
+)
+
+const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onOpenCodeFile }: { text: string; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onOpenCodeFile?: OpenCodeFileHandler }) {
   // File links need the app's Code handler; without one, links keep their ordinary rendering.
   const fileLinks = !!onOpenCodeFile
-  const segments = useMemo(() => renderAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations, fileLinks ? codeFileLinkRenderer(linkBase) : undefined), [text, artifactSessionId, streaming, citations, fileLinks, linkBase])
+  // A revisit reuses this browser context's sanitized output for the same complete inputs.
+  const segments = useMemo(() => renderCachedAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations,
+    fileLinks ? { key: JSON.stringify(linkBase ?? null), render: codeFileLinkRenderer(linkBase) } : undefined), [text, artifactSessionId, streaming, citations, fileLinks, linkBase])
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!handleRenderedCodeLinkClick(event, onOpenCodeFile)) handleMarkdownLinkClick(event)
   }, [onOpenCodeFile])
   return (
-    <div className={`min-w-0 max-w-full ${className}`} onClick={handleClick}>
+    <div className="min-w-0 max-w-full foxwarm-markdown prose prose-sm dark:prose-invert max-w-none prose-pre:bg-fw-assistant-code-surface prose-pre:text-fw-assistant-code-text prose-p:my-2 prose-headings:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0" onClick={handleClick}>
       {segments.map((segment) => {
         if (segment.kind === 'artifact') return artifactSessionId ? <div key={`markdown-token-${segment.tokenIndex}-${segment.reference.artifactId}-${segment.reference.revision}`} data-search-exclude className="not-prose"><ArtifactView reference={segment.reference} sessionId={artifactSessionId} /></div> : null
         if (segment.kind === 'html') {
@@ -721,6 +759,7 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
     return []
   }), [msg.parts])
 
+  const isSyntheticSnapshot = msg.__meta?.synthetic === 'persistentMemorySnapshot'
   const messageKind = useMemo(() => getSystemMessagePreviewDescriptor(msg), [msg])
   const renderedText = messageKind.bodyText ?? allLines.join('\n')
   const renderedLines = useMemo(() => renderedText.split(/\r\n|\r|\n/), [renderedText])
@@ -730,13 +769,21 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
       : ''
   ), [allLines, messageKind.kind, messageKind.previewSessionId])
   const preview = useMemo(() => {
-    const bodyLine = allLines.find((line) => line.trim() && !isSystemLikeText(line))
-    const body = messageKind.bodyText?.split(/\r\n|\r|\n/)[0]?.trim()
-      || bodyLine?.trim()
+    const bodyLine = isSyntheticSnapshot
+      ? renderedLines.find((line) => line.trim())
+      : allLines.find((line) => line.trim() && !isSystemLikeText(line))
+    const body = (isSyntheticSnapshot
+      ? bodyLine?.trim()
+      : messageKind.bodyText?.split(/\r\n|\r|\n/)[0]?.trim() || bodyLine?.trim())
       || renderedText.trim()
       || messageKind.kind
     return `${messageKind.previewPrefix}${body}`
-  }, [allLines, messageKind.bodyText, messageKind.kind, messageKind.previewPrefix, renderedText])
+  }, [allLines, isSyntheticSnapshot, messageKind.bodyText, messageKind.kind, messageKind.previewPrefix, renderedLines, renderedText])
+  const compaction = msg.compaction
+  const compactPreview = compaction && compactionSummary(compaction)
+  // A completion can share its message with a searchable goal reminder.
+  const marker = compaction && messageKind.completionMarker
+  const bodyLines = marker ? renderedLines.filter(line => line.trim() !== marker.line) : renderedLines
   const completionEvent = messageKind.kind === 'event' && msg.parts.some(part => part.system?.includes('type="background-process-finished"'))
   const completionLine = completionEvent ? renderedLines.findIndex(line => line.trim() && !isSystemLikeText(line)) : -1
   const surfaceClass = 'bg-fw-system-surface/55 dark:bg-fw-system-surface/10 text-fw-system-text'
@@ -764,12 +811,12 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
           className={`foxwarm-system-message-header -ml-2 -mr-2 ${THREAD_CARD_HEADER_ROW_CLASS} px-2 py-1 ${headerClass} ${expanded ? `mb-1 cursor-pointer ${headerHoverClass}` : ''}`}
           onClick={expanded ? (event) => { event.stopPropagation(); toggle() } : undefined}
         >
-          <ToolTag name="system" iconName={`system-${messageKind.kind}`} label={messageKind.kind === 'llm error' ? `LLM error ×${messageKind.lineCount || 1}` : `${messageKind.kind}${messageKind.lineCount ? ` ×${messageKind.lineCount}` : ''}`} tone="system" className="foxwarm-system-message-tag" />
+          <ToolTag name="system" iconName={`system-${messageKind.kind}`} label={compaction ? 'Compaction completed' : messageKind.kind === 'llm error' ? `LLM error ×${messageKind.lineCount || 1}` : `${messageKind.kind}${messageKind.lineCount ? ` ×${messageKind.lineCount}` : ''}`} tone="system" className="foxwarm-system-message-tag" />
           {!expanded && (
-            <span ref={headerFade.ref} {...headerFade.overflowFadeProps} className={`foxwarm-system-message-preview ${THREAD_CARD_HEADER_PREVIEW_CLASS}`} title={messageKind.kind === 'inter-agent' && messageKind.previewSessionId ? `From ${messageKind.previewSessionId}:` : preview}>
-              {messageKind.previewSessionId ? (
+            <span ref={headerFade.ref} {...headerFade.overflowFadeProps} className={`foxwarm-system-message-preview ${THREAD_CARD_HEADER_PREVIEW_CLASS}`} title={messageKind.kind === 'inter-agent' && messageKind.previewSessionId ? `From ${messageKind.previewSessionId}:` : compactPreview ?? preview}>
+              {compactPreview ?? (messageKind.previewSessionId ? (
                 <>From <span onClick={(event) => event.stopPropagation()}><SessionHashLink sessionId={messageKind.previewSessionId} /></span>:{messageKind.kind !== 'inter-agent' ? ` ${preview.slice(messageKind.previewPrefix.length)}` : null}</>
-              ) : completionEvent ? <>{messageKind.previewPrefix}{withLeadingExecLink(preview.slice(messageKind.previewPrefix.length), 'completion', rest => rest)}</> : preview}
+              ) : completionEvent ? <>{messageKind.previewPrefix}{withLeadingExecLink(preview.slice(messageKind.previewPrefix.length), 'completion', rest => rest)}</> : preview)}
             </span>
           )}
         </div>
@@ -778,9 +825,12 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
             {interAgentPreview}
           </div>
         )}
-        {expanded && (
+        {expanded && compaction && <CompactionDetails compaction={compaction} placement={marker} />}
+        {expanded && bodyLines.length > 0 && (
           <pre data-search-surface="system" className="foxwarm-system-message-body max-w-full whitespace-pre-wrap break-words font-sans text-sm" style={{ lineHeight: '1.5em' }}>
-            {renderedLines.map((line, lineIdx, lines) => {
+            {isSyntheticSnapshot ? (
+              <span style={{ opacity: 0.92 }}>{renderedText}</span>
+            ) : bodyLines.map((line, lineIdx, lines) => {
               const isPrefix = isSystemLikeText(line)
               const nextIsPrefix = lineIdx < lines.length - 1 && isSystemLikeText(lines[lineIdx + 1])
               return (
@@ -900,7 +950,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
         </div> : null}
 
         {displayedViewMode === 'rendered' ? (
-          <div data-search-surface="model" data-search-part-index={searchPartIndex} className="foxwarm-assistant-message-markdown">
+          <MessageMarkdownSurface data-search-surface="model" data-search-part-index={searchPartIndex}>
             {renderedSegments.map((segment, index) => segment.kind === 'markdown' ? (
               <MarkdownContent
                 key={`markdown-${index}`}
@@ -910,7 +960,6 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
                 streaming={!!message.__meta?.streaming}
                 linkBase={linkBase}
                 onOpenCodeFile={onOpenCodeFile}
-                className="foxwarm-markdown prose prose-sm dark:prose-invert max-w-none prose-pre:bg-fw-assistant-code-surface prose-pre:text-fw-assistant-code-text prose-p:my-2 prose-headings:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0"
               />
             ) : segment.kind === 'commit' ? (
               <div key={`commit-${index}-${segment.target.commitId}`} data-search-exclude className="contents"><CommitMarkerCard target={segment.target} onOpen={onOpenCodeCommit} /></div>
@@ -920,7 +969,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
               </pre>
             ))}
             <div data-search-exclude className="contents"><WebSearchCitationLinks annotations={annotations} /></div>
-          </div>
+          </MessageMarkdownSurface>
         ) : (
           <pre className="foxwarm-assistant-message-raw max-w-full whitespace-pre-wrap break-words font-mono text-sm text-fw-text-strong">{text}</pre>
         )}
@@ -1079,7 +1128,7 @@ const MessageRow = memo(function MessageRow({
             : ''
         }`}
       >
-        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'}><MarkdownContent citations={false} text={row.communication.message} className="prose prose-sm dark:prose-invert max-w-none break-words text-fw-text" /></SessionMessageCard> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
+        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
           <SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} />
         ) : msg.role === 'user' ? (
           <>
@@ -1399,7 +1448,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   return { entries, keys }
 }
 
-const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter }: ChatTimelineProps) {
+const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState }: ChatTimelineProps) {
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
@@ -1566,13 +1615,71 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   const lastRow = lastGroup?.rows[lastGroup.rows.length - 1]
   const footerAlignment = lastRow?.msg.role === 'user' && !lastRow.systemLikeMessage && !lastRow.activity && !lastGroup.group ? 'right' : 'left'
 
+  // Only the DOM is windowed: rows, groups, Activity, usage and reply files above are derived
+  // from every loaded message, so a mounted row renders exactly as in the complete timeline.
+  const windowed = !!renderWindow && nestedDepth === 0 && !activityDetails
+  const itemSources = useMemo(() => {
+    if (!windowed) return null
+    const indices = new Map(messages.map((message, index) => [message, index]))
+    const keys = new Map<string, number>()
+    messages.forEach((message, index) => {
+      const stable = getMessageStableKey(message, 0)
+      if (!keys.has(stable)) keys.set(stable, index)
+      const anchor = getMessageViewportAnchorKey(message)
+      if (anchor && !keys.has(anchor)) keys.set(anchor, index)
+    })
+    const ranges = groupedRows.map(item => {
+      let first = Infinity
+      let last = -1
+      for (const row of item.rows) {
+        for (const message of [row.msg, ...(row.activity?.sources || []), ...(row.pairedToolResponse ? [row.pairedToolResponse] : [])]) {
+          const index = indices.get(message)
+          if (index === undefined) continue
+          first = Math.min(first, index)
+          last = Math.max(last, index)
+        }
+      }
+      return { first, last }
+    })
+    return { keys, ranges }
+  }, [windowed, messages, groupedRows])
+  let windowStart = 0
+  let windowEnd = groupedRows.length - 1
+  if (windowed && itemSources && renderWindow && groupedRows.length) {
+    const { key, before, after } = renderWindow
+    const sourceIndex = key === null ? messages.length : key === TIMELINE_WINDOW_START ? 0 : itemSources.keys.get(key)
+    if (sourceIndex !== undefined) {
+      let item = key === null ? groupedRows.length : key === TIMELINE_WINDOW_START ? 0 : itemSources.ranges.findIndex(range => range.last >= sourceIndex)
+      if (item < 0) item = groupedRows.length - 1
+      windowStart = Math.max(0, item - Math.max(0, before))
+      windowEnd = key === null || after === undefined ? groupedRows.length - 1 : Math.min(groupedRows.length - 1, item + Math.max(0, after))
+    }
+    // A selected Search or exec target is always mounted.
+    const targetItem = searchTarget ? groupedRows.findIndex(candidate => candidate.rows.some(row => row.key === searchTarget.rowKey)) : -1
+    if (targetItem >= 0) {
+      windowStart = Math.min(windowStart, targetItem)
+      windowEnd = Math.max(windowEnd, targetItem)
+    }
+  }
+  const firstSource = itemSources?.ranges[windowStart]?.first
+  const windowFirstKey = firstSource !== undefined && Number.isFinite(firstSource) ? getMessageStableKey(messages[firstSource], 0) : null
+  useLayoutEffect(() => {
+    if (!renderWindowState) return
+    renderWindowState.current = {
+      hiddenBefore: groupedRows.length ? windowStart : 0,
+      hiddenAfter: groupedRows.length ? groupedRows.length - 1 - windowEnd : 0,
+      mounted: groupedRows.length ? windowEnd - windowStart + 1 : 0,
+      firstKey: windowFirstKey,
+    }
+  })
+
   const rowProps = { hideMetrics, conversationDetails: activityDetails, neutralToolSuccess: timelineView === 'grouped', expandedTools, onToolToggle: handleToolToggle, isMobile, showUserMessageMetadata, sessionId, nestedDepth, onOpenCodeFile, onOpenCodeCommit, renderNestedMessages, searchTarget }
 
   const timeline = (
     <div className="foxwarm-chat-timeline min-w-0 max-w-full">
-      {renderReplyFiles(-1)}
-      {renderArtifacts(-1)}
-      {groupedRows.flatMap((item, index) => [
+      {windowStart === 0 && renderReplyFiles(-1)}
+      {windowStart === 0 && renderArtifacts(-1)}
+      {groupedRows.flatMap((item, index) => index < windowStart || index > windowEnd ? [] : [
         ...(item.rows[0].timeMarker ? [<TimelineTimeSeparator key={`${item.key}-time`} marker={item.rows[0].timeMarker} />] : []),
         item.rows[0].activity
           ? <TimelineActivity key={activityKeys.get(item.key) || item.key} identityKey={activityKeys.get(item.key) || item.key} row={item.rows[0]} rowProps={rowProps} expanded={expandedToolGroups.has(activityKeys.get(item.key) || item.key)} onToggle={handleGroupToggle} />
@@ -1582,7 +1689,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
         ...renderReplyFiles(index),
         ...renderArtifacts(index),
       ])}
-      {renderMessageFooter?.(footerAlignment)}
+      {windowEnd === groupedRows.length - 1 && renderMessageFooter?.(footerAlignment)}
     </div>
   )
   const content = ownsImageGallery ? <ImageGalleryContext.Provider value={imageGalleryStore}>{timeline}</ImageGalleryContext.Provider> : timeline

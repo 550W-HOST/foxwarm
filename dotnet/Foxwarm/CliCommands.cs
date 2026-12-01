@@ -77,7 +77,7 @@ internal static class CliCommands
         await using var journal = new LlmRequestJournalStore(root);
         await SqliteOnlyArchivesMigration.RunAsync(root, journal);
         using var http = ProviderHttpRequest.CreateClient();
-        await using var websockets = new ResponsesWsTransport();
+        await using var websockets = new ResponsesWsTransport(configuration: configuration);
         var defaults = new ResponsesClientOptions(
             new Uri("http://localhost"),
             "",

@@ -35,7 +35,7 @@ internal sealed partial class SessionCompactor
         );
         var plan = CompactPlanValidator.Validate(args, candidates);
         var run =
-            Begin(snapshot, models.Capture(), 0, background: false, standalone: false)
+            Begin(snapshot, models.Capture(), 0, background: false, standalone: false, trigger: "in-context")
             ?? throw new InvalidOperationException("A compaction operation is already pending.");
         run.Submission = new InContextSubmission(assistantSeq, callId);
         run.Candidates = candidates;

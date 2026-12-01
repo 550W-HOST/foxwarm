@@ -787,8 +787,19 @@ var TOOL_AUTHORIZATION_POLICY_SCHEMA = {
         then: operationRule,
         else: toolRule
       }
+    },
+    script: {
+      ...nonBlank,
+      description: "Deterministic ToolScript that returns the complete ordered rule list. Cannot be combined with `rules`."
+    },
+    data: {
+      description: "Static data passed to `script` as `data`. Requires `script`."
     }
-  }
+  },
+  allOf: [
+    { not: { required: ["rules", "script"] } },
+    { if: { required: ["data"] }, then: { required: ["script"] } }
+  ]
 };
 
 // ../../shared/src/agentRulesSchema.ts
@@ -806,14 +817,34 @@ var AGENT_RULES_SCHEMA = {
   $id: "https://foxwarm.dev/schemas/agent-rules.json",
   $schema: "http://json-schema.org/draft-07/schema#",
   title: "Foxwarm Agent rule layer",
-  description: "Ordered rules every tool call of this Agent and the Agents it creates must pass; a final rule with only `action: deny` makes the layer an allowlist.",
-  type: "array",
-  maxItems: TOOL_AUTHORIZATION_POLICY_SCHEMA.properties.rules.maxItems,
-  items: {
-    if: policyRule.if,
-    then: withoutCallerSelectors(policyRule.then),
-    else: withoutCallerSelectors(policyRule.else)
-  }
+  description: "Ordered rules every tool call of this Agent and the Agents it creates must pass, or a `{ script, data? }` generator; a final rule with only `action: deny` makes the layer an allowlist.",
+  oneOf: [
+    {
+      type: "array",
+      maxItems: TOOL_AUTHORIZATION_POLICY_SCHEMA.properties.rules.maxItems,
+      items: {
+        if: policyRule.if,
+        then: withoutCallerSelectors(policyRule.then),
+        else: withoutCallerSelectors(policyRule.else)
+      }
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["script"],
+      properties: {
+        script: {
+          type: "string",
+          minLength: 1,
+          pattern: "\\S",
+          description: "Deterministic ToolScript that returns this layer's ordered rule list."
+        },
+        data: {
+          description: "Static data passed to `script` as `data`."
+        }
+      }
+    }
+  ]
 };
 
 // ../../shared/src/configSchemas.ts
@@ -977,7 +1008,14 @@ var defaultTextRedaction = {
     }
   }]
 };
+var wsConnectionProperties = {
+  wsKeepAliveMs: { type: "integer", minimum: 0, maximum: 2147483647, default: 3e4, description: "Heartbeat interval in milliseconds for new openai-ws connections. Set to 0 to disable heartbeats." },
+  wsIdleTimeoutMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 6e5, description: "How long an openai-ws connection can stay idle after release, in milliseconds." },
+  wsMaxAgeMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 36e5, description: "Maximum age in milliseconds for reusing an openai-ws connection. OpenAI closes connections after 60 minutes." },
+  wsMaxIdleConnections: { type: "integer", minimum: 0, maximum: 2147483647, default: 5, description: "Maximum idle openai-ws connections to keep per concrete model. The least recently used are closed first. Set to 0 to disable reuse." }
+};
 var modelDefaultProperties = {
+  ...wsConnectionProperties,
   retryIntervalsMs: { type: "array", minItems: 1, items: { type: "integer", minimum: 0, maximum: 2147483647 }, default: [2e3, 5e3, 1e4, 2e4, 4e4, 6e4], description: "Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults. Saves apply to the next retry wait; an active wait keeps its deadline." },
   textRedaction,
   contextLimit: { ...positiveInteger, description: "Context limit in tokens." },
@@ -1009,7 +1047,8 @@ var modelOverrideProperties = {
     enum: ["reasoning_content", "reasoning"],
     description: "Assistant-history reasoning field used by this Chat Completions provider/model. Defaults to reasoning_content."
   },
-  perMessageEffort: { type: "boolean", description: "Anthropic Messages: send effort changes as per-message effort so they keep the prompt cache. Enable only for models that support it. Model entries override the provider default. Default false." },
+  messageThreads: { type: "boolean", description: "Anthropic Messages: continue Session turns through a server-side message thread, sending only new messages. Needs a provider or relay that passes the message threads beta through. Not eligible for zero data retention. Model entries override the provider default. Default false." },
+  perMessageEffort: { type: "boolean", description: "Anthropic Messages and OpenAI Responses: send effort changes within the conversation so they keep the prompt cache. Enable only for models that support it. Model entries override the provider default. Default false." },
   keepReasoningOnError: { type: "boolean", description: "Override the provider default for retaining completed encrypted reasoning after a failed normal Responses stream. False disables retention; this does not resume provider execution." },
   extraFields: { type: "object", additionalProperties: true, description: "Provider-specific request fields." },
   extraHeaders: { type: "object", additionalProperties: true, description: "Provider-specific HTTP headers. Values are passed through to the canonical backend loader." },
@@ -1033,13 +1072,18 @@ var modelItem = {
     }
   ]
 };
-var modelListContainsHistoryReasoningField = {
-  type: "array",
-  contains: {
-    type: "object",
-    required: ["historyReasoningField"]
-  }
-};
+function restrictProviderFields(providerType, fields) {
+  const present = fields.map((field) => ({ required: [field] }));
+  const modelList = { type: "array", contains: { type: "object", anyOf: present } };
+  return {
+    if: { not: effectiveProviderTypeIs(providerType) },
+    then: { not: { anyOf: [
+      ...present,
+      { required: ["models"], properties: { models: modelList } },
+      { required: ["model"], properties: { model: modelList } }
+    ] } }
+  };
+}
 var providerObjectEntry = {
   type: "object",
   additionalProperties: true,
@@ -1069,6 +1113,7 @@ var providerObjectEntry = {
     idleCompactMinContextPercent: modelOverrideProperties.idleCompactMinContextPercent,
     requestCompression: { enum: ["gzip", "br"], description: "Optional request-body compression." },
     disallowEmptyResponse: modelOverrideProperties.disallowEmptyResponse,
+    messageThreads: modelOverrideProperties.messageThreads,
     perMessageEffort: modelOverrideProperties.perMessageEffort,
     keepReasoningOnError: { type: "boolean", default: false, description: "Provider default for retaining completed encrypted reasoning after a failed normal Responses stream. Model entries may override it; this does not resume provider execution." },
     extraFields: modelOverrideProperties.extraFields,
@@ -1102,18 +1147,9 @@ var providerObjectEntry = {
         not: { anyOf: ["targets", "failureThreshold", "cooldownMs"].map((field) => ({ required: [field] })) }
       }
     },
-    {
-      if: { not: effectiveProviderTypeIs("openai-completions") },
-      then: {
-        not: {
-          anyOf: [
-            { required: ["historyReasoningField"] },
-            { required: ["models"], properties: { models: modelListContainsHistoryReasoningField } },
-            { required: ["model"], properties: { model: modelListContainsHistoryReasoningField } }
-          ]
-        }
-      }
-    },
+    restrictProviderFields("anthropic", ["messageThreads"]),
+    restrictProviderFields("openai-completions", ["historyReasoningField"]),
+    restrictProviderFields("openai-ws", Object.keys(wsConnectionProperties)),
     {
       if: {
         anyOf: [

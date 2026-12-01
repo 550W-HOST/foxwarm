@@ -16,9 +16,12 @@ internal sealed class ModelRequestOwner(
     ModelInteractionDiagnostics? diagnostics = null,
     Func<string, IReadOnlyList<int>>? retryIntervals = null,
     Foxwarm.Secrets.InstanceSecrets? secrets = null,
-    FoxwarmTraces? traces = null
+    FoxwarmTraces? traces = null,
+    AnthropicThreadAvailability? threadAvailability = null
 )
 {
+    private readonly AnthropicMessageThreads threads = new(threadAvailability ?? new(), defaults.Clock);
+
     internal const int DefaultMaxAttempts = 6;
 
     internal const string RedactionFailoverRefused =
@@ -187,7 +190,9 @@ internal sealed class ModelRequestOwner(
             Task<RequestHistory?>
         >? adoptSelection = null,
         Func<JsonObject, bool, Task<JsonObject>>? commitAssistantSegment = null,
-        int maxAttempts = DefaultMaxAttempts
+        int maxAttempts = DefaultMaxAttempts,
+        SessionHistory? fullActiveHistory = null,
+        CompactPlannerHistory? plannerHistory = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -258,6 +263,9 @@ internal sealed class ModelRequestOwner(
                     throw new ModelPreparationException(
                         string.Format(RedactionFailoverRefused, leaf.Key)
                     );
+                var thread = scope == ModelRequestScope.Canonical && journalPurpose == "normal-turn"
+                    ? threads.Begin(leaf, sessionId, cacheKey)
+                    : null;
                 catalog.RequireSecrets(leaf);
                 var effort =
                     rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
@@ -297,6 +305,13 @@ internal sealed class ModelRequestOwner(
                     {
                         Tools = definitions(),
                     };
+                if (plannerHistory?.NeedsShorterInput(leaf, instructions, requestDefaults.Tools) == true)
+                {
+                    history = plannerHistory.OmitTail();
+                    // This attempt may have selected a smaller failover leaf.
+                    journalRequestId = null;
+                    journalAttempt = 0;
+                }
                 if (secrets is not null)
                 {
                     // Stage S runs before the journal manifest, text redaction and serialization.
@@ -321,11 +336,22 @@ internal sealed class ModelRequestOwner(
                     turnId,
                     journalPurpose
                 );
+                if (MessageEffort.Applies(options))
+                {
+                    var records = fullActiveHistory is null
+                        ? history.Messages.Select(EffortChangeRecord.Read)
+                        : fullActiveHistory.Select(EffortChangeRecord.Read);
+                    options = options with
+                    {
+                        HistoryBaseEffort = MessageEffort.BaseEffort(records, leaf.Key) ?? effort,
+                    };
+                }
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
                 options = options with
                 {
+                    MessageThread = thread,
                     Images = images,
                     TextRedactorSource = secrets is null ? null : secrets.TextRedactor,
                     TextRedactionStats = redactionStats,
@@ -700,6 +726,22 @@ internal sealed class ModelRequestOwner(
                         result?.FinalizeHistory(null, warning);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
+                if (
+                    plannerHistory?.IncludesTail == true
+                    && failure.Cause is null
+                    && failure.Kind != "text-redaction"
+                    && RequestSizeDiagnostics.IsSizeFailure(failure)
+                )
+                {
+                    // Preserve the route and redaction requirement. The rejected input is already
+                    // journaled; the next physical attempt needs a manifest for the shorter form.
+                    history = plannerHistory.OmitTail();
+                    journalRequestId = null;
+                    journalAttempt = 0;
+                    if (attempt == maxAttempts)
+                        maxAttempts++;
+                    continue;
+                }
                 // Key, access and model-ID rejections do not improve by repeating the same
                 // target. A failover route moves to its next target; otherwise the turn ends.
                 var cause =

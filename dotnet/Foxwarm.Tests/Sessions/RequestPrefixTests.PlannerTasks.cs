@@ -89,8 +89,8 @@ public sealed partial class RequestPrefixTests
         Assert.DoesNotContain(header, captures[0].ToJsonString());
         var normal = captures[0]["input"]!.AsArray();
         var compact = captures[1]["input"]!.AsArray();
-        Assert.True(compact.Count > 2 && compact.Count < normal.Count);
-        for (var i = 0; i < compact.Count - 1; i++)
+        Assert.Equal(normal.Count + 2, compact.Count);
+        for (var i = 0; i < normal.Count; i++)
             Assert.True(JsonNode.DeepEquals(normal[i], compact[i]), $"Wire prefix differs at {i}.");
         Assert.Equal(
             compact.Count - 1,

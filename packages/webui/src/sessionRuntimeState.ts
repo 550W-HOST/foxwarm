@@ -11,9 +11,15 @@ export interface SessionRuntimeRetryDetails {
   reason?: string
 }
 
+export type CompactionTrigger = 'manual' | 'threshold' | 'idle' | 'in-context'
+export type CompactionStep = 'preparing' | 'waiting-for-model' | 'waiting-for-revision' | 'checking' | 'rejected' | 'repairing' | 'waiting-for-tools' | 'waiting-to-apply' | 'applying' | 'finishing'
+
 export interface SessionRuntimeCompactionDetails {
   operationId: string
-  phase: 'planning' | 'enqueueing' | 'ready' | 'committing'
+  phase: 'planning' | 'enqueueing' | 'ready' | 'committing' | 'awaiting-tool-response'
+  trigger?: CompactionTrigger
+  step?: CompactionStep
+  round?: number
   background: boolean
   retry?: SessionRuntimeRetryDetails
 }

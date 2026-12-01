@@ -8,13 +8,11 @@ namespace Foxwarm.Models;
 internal sealed class ResponsesWsTransport(
     TimeProvider? clock = null,
     Func<ClientWebSocket>? socketFactory = null,
-    Action<JsonObject>? diagnostics = null
+    Action<JsonObject>? diagnostics = null,
+    ModelConfiguration? configuration = null
 ) : IAsyncDisposable
 {
     internal TimeProvider Clock { get; } = clock ?? TimeProvider.System;
-    internal const int IdleLimit = 5;
-    internal const int IdleTimeoutMs = 600000;
-    internal const int MaxAgeMs = 3600000;
     private readonly object gate = new();
     private readonly List<Chain> idle = [];
     private readonly HashSet<ResponsesWsResource> resources = [];
@@ -23,6 +21,7 @@ internal sealed class ResponsesWsTransport(
 
     private sealed record Chain(
         ResponsesWsResource Resource,
+        string ConcreteIdentity,
         string Connection,
         string Invariant,
         WsPrefix Expected,
@@ -130,7 +129,12 @@ internal sealed class ResponsesWsTransport(
         }
     }
 
-    private Chain? Take(string connection, WsFingerprint fingerprint)
+    private Chain? Take(
+        string concreteIdentity,
+        string connection,
+        WsFingerprint fingerprint,
+        int maxAgeMs
+    )
     {
         var now = Clock.GetUtcNow();
         Chain? chosen;
@@ -140,7 +144,8 @@ internal sealed class ResponsesWsTransport(
             if (disposed)
                 throw new ObjectDisposedException(nameof(ResponsesWsTransport));
             expired = idle.Where(chain =>
-                    now - chain.Created >= TimeSpan.FromMilliseconds(MaxAgeMs)
+                    chain.ConcreteIdentity == concreteIdentity
+                    && now - chain.Created >= TimeSpan.FromMilliseconds(maxAgeMs)
                 )
                 .ToArray();
             foreach (var old in expired)
@@ -168,7 +173,7 @@ internal sealed class ResponsesWsTransport(
         return chosen;
     }
 
-    private void Release(Chain chain)
+    private void Release(Chain chain, ResponsesWsSettings settings)
     {
         Chain[] evicted;
         var admitted = false;
@@ -177,8 +182,11 @@ internal sealed class ResponsesWsTransport(
             if (!disposed && chain.Resource.Phase == WsPhase.Idle)
             {
                 idle.Add(chain);
-                idle.Sort((left, right) => right.LastUsed.CompareTo(left.LastUsed));
-                evicted = idle.Skip(IdleLimit).ToArray();
+                // Release order is LRU order, including releases with the same timestamp.
+                evicted = idle.Where(old => old.ConcreteIdentity == chain.ConcreteIdentity)
+                    .Reverse()
+                    .Skip(settings.MaxIdleConnections)
+                    .ToArray();
                 foreach (var old in evicted)
                     idle.Remove(old);
                 admitted = idle.Contains(chain);
@@ -203,7 +211,7 @@ internal sealed class ResponsesWsTransport(
                     Close(chain.Resource, "idle-timeout");
             },
             null,
-            TimeSpan.FromMilliseconds(IdleTimeoutMs),
+            TimeSpan.FromMilliseconds(settings.IdleTimeoutMs),
             Timeout.InfiniteTimeSpan
         );
         bool keepTimer;
@@ -227,7 +235,9 @@ internal sealed class ResponsesWsTransport(
         CancellationToken caller,
         string? sessionId = null,
         string purpose = "low-level",
-        CancellationToken? lifetimeCaller = null
+        CancellationToken? lifetimeCaller = null,
+        ResponsesWsSettings? capturedSettings = null,
+        bool backgroundPlanner = false
     )
     {
         caller.ThrowIfCancellationRequested();
@@ -251,10 +261,16 @@ internal sealed class ResponsesWsTransport(
                 ["url"] = uri.ToString(),
                 ["headers"] = headerData,
                 ["concreteIdentity"] = concreteIdentity,
+                ["backgroundPlanner"] = backgroundPlanner,
             }
         );
         var fingerprint = ResponsesWsState.Fingerprint(body);
-        var matched = Take(connection, fingerprint);
+        ResponsesWsSettings Settings() =>
+            configuration?.PublishedWsSettings(concreteIdentity)
+            ?? capturedSettings
+            ?? ResponsesWsSettings.Default;
+        var settings = Settings();
+        var matched = Take(concreteIdentity, connection, fingerprint, settings.MaxAgeMs);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(caller);
         using var watchdog = new StreamActivityWatchdog(deadline, inactivityMs, Clock);
         var watched = new ResponsesStreamCallbacks
@@ -286,7 +302,10 @@ internal sealed class ResponsesWsTransport(
             if (resource is null)
             {
                 var socket = socketFactory?.Invoke() ?? new ClientWebSocket();
-                socket.Options.KeepAliveInterval = Timeout.InfiniteTimeSpan;
+                socket.Options.KeepAliveInterval =
+                    settings.KeepAliveMs == 0
+                        ? Timeout.InfiniteTimeSpan
+                        : TimeSpan.FromMilliseconds(settings.KeepAliveMs);
                 socket.Options.DangerousDeflateOptions = new WebSocketDeflateOptions();
                 socket.Options.CollectHttpResponseDetails = true;
                 foreach (var (name, value) in headers)
@@ -427,13 +446,15 @@ internal sealed class ResponsesWsTransport(
                     Release(
                         new Chain(
                             captured,
+                            concreteIdentity,
                             connection,
                             fingerprint.Invariant,
                             expected!,
                             responseId.Trim(),
                             matched?.Created ?? now,
                             now
-                        )
+                        ),
+                        Settings()
                     );
                 }
             );

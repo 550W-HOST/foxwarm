@@ -30,7 +30,48 @@ internal sealed class AnthropicMessagesService(
         var body = AnthropicRequestSerializer.BuildRequest(history, options);
         if (options.AttemptPrepared is not null)
             await options.AttemptPrepared(body).ConfigureAwait(false);
-        var endpoint = new Uri(options.BaseUri.AbsoluteUri.TrimEnd('/') + "/v1/messages");
+        var thread = options.MessageThread;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (headers, requestOptions) = Headers(body, thread is not null);
+            var wire = thread?.Prepare(body, headers["anthropic-beta"], requestOptions);
+            if (thread is not null && wire is null)
+            {
+                // The full request still belongs to the user (including extraFields).
+                // Send it unchanged when its breakpoints exceed the thread limit.
+                thread = null;
+                continue;
+            }
+            try
+            {
+                return await SendAsync(
+                        sessionId,
+                        history,
+                        body,
+                        wire ?? body,
+                        requestOptions,
+                        headers,
+                        thread,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false);
+            }
+            catch (AnthropicMessageThreads.ThreadError error) when (thread is not null)
+            {
+                if (!thread.Recover(error, out var plain))
+                    throw error.Failure;
+                if (plain)
+                    thread = null;
+            }
+        }
+    }
+
+    private (Dictionary<string, string> Headers, ResponsesClientOptions Options) Headers(
+        JsonObject body,
+        bool threaded
+    )
+    {
         var headers = new Dictionary<string, string>
         {
             ["Content-Type"] = "application/json",
@@ -40,10 +81,38 @@ internal sealed class AnthropicMessagesService(
         };
         if (!string.IsNullOrEmpty(options.Token))
             headers["x-api-key"] = options.Token;
-        var requestOptions = AnthropicMessageEffort.Uses(body)
+        // Reserve this beta at create time: adding it only on the first effort change
+        // would break the fixed beta set, even though output_config stays unchanged.
+        var effort =
+            AnthropicMessageEffort.Uses(body)
+            || threaded
+                && MessageEffort.Applies(options)
+                && !AnthropicMessageEffort.FixedThinking(options.ExtraFields);
+        var requestOptions = effort
             ? AnthropicMessageEffort.MergeBetaHeader(headers, options)
             : options;
-        using var request = ProviderHttpRequest.Create(endpoint, body, requestOptions, headers);
+        if (threaded)
+            requestOptions = AnthropicMessageEffort.MergeBetaHeader(
+                headers,
+                requestOptions,
+                AnthropicMessageThreads.Beta
+            );
+        return (headers, requestOptions);
+    }
+
+    private async Task<ChatResult> SendAsync(
+        string sessionId,
+        IReadOnlyList<JsonObject> history,
+        JsonObject body,
+        JsonObject wire,
+        ResponsesClientOptions requestOptions,
+        Dictionary<string, string> headers,
+        AnthropicMessageThreads.Attempt? thread,
+        CancellationToken cancellationToken
+    )
+    {
+        var endpoint = new Uri(options.BaseUri.AbsoluteUri.TrimEnd('/') + "/v1/messages");
+        using var request = ProviderHttpRequest.Create(endpoint, wire, requestOptions, headers);
         using var activity = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var streaming = body["stream"]!.GetValue<bool>();
         var reasoning = false;
@@ -124,6 +193,7 @@ internal sealed class AnthropicMessagesService(
                         success,
                         response.Content.Headers.ContentEncoding.LastOrDefault(),
                         (int)response.StatusCode,
+                        thread is not null,
                         activity,
                         cancellationToken
                     )
@@ -222,6 +292,13 @@ internal sealed class AnthropicMessagesService(
                 throw ModelAttemptFailure.Empty();
             return new ChatResult(assistant, usage)
             {
+                HistoryAppend = thread?.Completion(
+                    body,
+                    responseBody,
+                    assistant,
+                    options,
+                    cancellationToken
+                ),
                 ContinueTurn = paused,
                 ProviderContinuationPending =
                     paused
@@ -289,6 +366,7 @@ internal sealed class AnthropicMessagesService(
         bool success,
         string? encoding,
         int statusCode,
+        bool threaded,
         CancellationTokenSource activity,
         CancellationToken cancellationToken
     )
@@ -325,6 +403,10 @@ internal sealed class AnthropicMessagesService(
                 JsonValue.Create(diagnostic.Body),
                 diagnostic.Truncated
             );
+            if (
+                threaded && AnthropicMessageThreads.ThreadError.Parse(statusCode, text) is { } error
+            )
+                throw error;
             throw ModelAttemptFailure.Http(statusCode, text);
         }
         try

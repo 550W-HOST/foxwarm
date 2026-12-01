@@ -13,7 +13,8 @@ internal sealed partial class SessionCompactor
         SessionSnapshot original,
         CompactCandidates candidates,
         CompactPlan plan,
-        long archiveMaximum
+        long archiveMaximum,
+        string trigger
     )
     {
         if (
@@ -158,8 +159,18 @@ internal sealed partial class SessionCompactor
             ["__meta"] = new JsonObject { ["seq"] = live.NextMessageSeq, ["timestamp"] = now },
         };
         InputWrapperMetadata.StampSequence(completion);
+        var compaction = new JsonObject
+        {
+            ["trigger"] = trigger,
+            ["blocks"] = new JsonArray(operations.Select(item => new JsonObject
+            {
+                ["id"] = item.Record.Id,
+                ["level"] = item.Record.Level,
+            }).ToArray()),
+        };
         if (plan.Planner is not null)
-            completion["compaction"] = new JsonObject { ["planner"] = plan.Planner.ToJson() };
+            compaction["planner"] = plan.Planner.ToJson();
+        completion["compaction"] = compaction;
         history.Add(HistoryMessage.FromJson(completion));
         var frozenHistory = SessionHistory.FromMessages(history);
         var envelope = (JsonObject)live.AuthorityEnvelope.DeepClone();

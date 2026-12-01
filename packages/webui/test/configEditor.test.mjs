@@ -84,6 +84,20 @@ test('idle compaction schema validates models defaults and concrete overrides', 
   }
 })
 
+test('WebSocket settings validate in defaults and only on openai-ws providers and models', () => {
+  const settings = { wsKeepAliveMs: 0, wsIdleTimeoutMs: 10, wsMaxAgeMs: 100, wsMaxIdleConnections: 0 }
+  assert.equal(validateModelsSchema({ defaults: settings, providers: { p: {}, ws: { providerType: 'openai-ws', ...settings, models: [{ id: 'm', ...settings }] } } }), true)
+  for (const [field, value] of Object.entries(settings)) {
+    for (const provider of [
+      { [field]: value },
+      { providerType: 'openai-responses', models: [{ id: 'm', [field]: value }] },
+      { provider: 'anthropic', model: [{ id: 'm', [field]: value }] },
+      { providerType: 'session-hash', targets: ['leaf'], [field]: value },
+    ]) assert.equal(validateModelsSchema({ providers: { leaf: {}, p: provider } }), false)
+    assert.equal(validateModelsSchema({ defaults: { [field]: value === 0 ? -1 : 0 }, providers: { p: {} } }), false)
+  }
+})
+
 test('text redaction schema supports inherited options and concrete disablement', () => {
   const config = {
     defaults: { textRedaction: { enabled: true, endpoint: 'https://detector.example/classify', threshold: 0.5, knownLabels: ['private_email'] } },
@@ -252,10 +266,15 @@ test('Agent rule layer schema accepts policy rules without caller selectors', ()
     [],
     [{ id: 'no-exec', tool: 'exec', action: 'deny', reason: 'No commands.' }],
     [{ id: 'build', tool: ['exec', 'write'], node: ['build-linux'], action: 'allow' }, { id: 'rest', action: 'deny' }],
+    { script: 'return [{"id": "deny-all", "action": "deny"}]' },
+    { data: { ops: ['env.read'] }, script: 'return [{"id": o, "op": o, "action": "allow"} for o in data["ops"]]' },
   ]
   for (const document of valid) assert.equal(validate(document), true, `${JSON.stringify(document)}: ${JSON.stringify(validate.errors)}`)
   const invalid = [
     { rules: [] },
+    { data: { a: 1 } },
+    { script: '   ' },
+    { script: 'return []', extra: true },
     [{ id: 'x', tool: 'exec', action: 'maybe' }],
     [{ id: 'x', agent: 'main', action: 'deny' }],
     [{ id: 'x', session: 'main/main', action: 'deny' }],
@@ -310,7 +329,7 @@ test('models schema deliberately accepts current, legacy, custom, and backend-to
     {
       default: 'sticky',
       models: {
-        legacy: { provider: 'anthropic', model: 'model-a' },
+        legacy: { provider: 'anthropic', messageThreads: true, model: [{ id: 'model-a', messageThreads: false }] },
         sticky: { provider: 'session-hash', targets: ['legacy'] },
       },
     },
@@ -350,6 +369,9 @@ test('models schema deliberately accepts current, legacy, custom, and backend-to
     { providers: { invalid: { upstreamModelId: 'external', models: ['internal'] } } },
     { providers: { invalid: { providerType: 'session-hash', targets: ['leaf'], upstreamModelId: 'external' } } },
     ...['asyncCompact', 'disallowEmptyResponse'].map(field => ({ providers: { invalid: { models: [{ id: 'model', [field]: 'false' }] } } })),
+    { providers: { invalid: { providerType: 'openai', models: ['model'], messageThreads: true } } },
+    { providers: { invalid: { providerType: 'openai-responses', model: [{ id: 'model', messageThreads: false }] } } },
+    { providers: { invalid: { providerType: 'anthropic', models: [{ id: 'model', messageThreads: 'true' }] } } },
     { providers: { invalid: { providerType: 'openai-completions', models: ['model'], historyReasoningField: 'other' } } },
     { providers: { invalid: { providerType: 'openai-responses', models: ['model'], historyReasoningField: 'reasoning' } } },
     { providers: { invalid: { providerType: 'openai-responses', models: [{ id: 'model', historyReasoningField: 'reasoning' }] } } },

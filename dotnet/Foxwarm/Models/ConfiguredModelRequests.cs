@@ -92,7 +92,8 @@ internal static class ConfiguredModelRequests
             TextRedactionOmitsOversized = purpose == "compact-plan",
             KeepReasoningOnError =
                 model.Configuration["keepReasoningOnError"]?.GetValue<bool>() == true,
-            PerMessageEffort = AnthropicMessageEffort.Configured(model),
+            PerMessageEffort = MessageEffort.Configured(model),
+            WsSettings = model.WsSettings,
             BaseUri = model.BaseUri,
             RequestModel = model.UpstreamModelId,
             MaxOutputTokens = model.MaxOutput,

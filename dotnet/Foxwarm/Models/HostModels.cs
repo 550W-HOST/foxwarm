@@ -27,6 +27,7 @@ internal sealed record ConcreteHostModel(
     internal bool ImageInput => !ModelRoutingFingerprint.False(Configuration["imageInput"]);
     internal IReadOnlyList<int> RetryIntervalsMs { get; init; } =
         HostModels.DefaultRetryIntervalsMs;
+    internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
     internal Uri BaseUri =>
         new(
@@ -187,6 +188,7 @@ internal sealed partial class HostModels
                 ?? throw new InvalidDataException("Models defaults must be an object.")
             : new JsonObject();
         ValidateDefaults(defaults, "defaults", rejectUnknown: true);
+        var wsDefaults = ResponsesWsSettings.Default.Overlay(defaults, "openai-ws");
         ValidateDefaults(llm, "llm", modelsScope: false);
         foreach (var (providerKey, raw) in source)
         {
@@ -226,6 +228,9 @@ internal sealed partial class HostModels
                     throw new InvalidDataException(
                         "Concrete provider forbids routing field " + key + "."
                     );
+            var wsSettings = (
+                type == "openai-ws" ? wsDefaults : ResponsesWsSettings.Default
+            ).Overlay(provider, type);
             var members = Members(provider);
             if (members.Length > 0 && provider.ContainsKey("pricing"))
                 throw new InvalidDataException(
@@ -233,7 +238,16 @@ internal sealed partial class HostModels
                 );
             if (members.Length == 0)
             {
-                models[providerKey] = Build(providerKey, "", type, provider, null, defaults, llm);
+                models[providerKey] = Build(
+                    providerKey,
+                    "",
+                    type,
+                    provider,
+                    null,
+                    defaults,
+                    llm,
+                    wsSettings
+                );
                 display.Add(providerKey);
             }
             foreach (var member in members)
@@ -247,7 +261,7 @@ internal sealed partial class HostModels
                     : Text(item, "id")?.Trim() ?? "";
                 if (item is not null && id.Length == 0)
                     throw new InvalidDataException("Model object requires a nonempty id.");
-                var leaf = Build(providerKey, id, type, provider, item, defaults, llm);
+                var leaf = Build(providerKey, id, type, provider, item, defaults, llm, wsSettings);
                 var key = providerKey + "/" + id;
                 models[key] = leaf;
                 if (members.Length == 1)
@@ -286,11 +300,12 @@ internal sealed partial class HostModels
                     "idleCompactMinContextPercent",
                     "disallowEmptyResponse",
                     "keepReasoningOnError",
-                    AnthropicMessageEffort.Option,
+                    MessageEffort.Option,
+                    "messageThreads",
                     "webSearch",
                     "imageGeneration",
                     "sameProviderAs",
-                }
+                }.Concat(ResponsesWsSettings.Fields)
             )
                 if (config.ContainsKey(forbidden))
                     throw new InvalidDataException("Virtual provider forbids " + forbidden + ".");
@@ -443,17 +458,25 @@ internal sealed partial class HostModels
             : throw new InvalidDataException(label + " must be a positive integer.");
     }
 
-    internal static int Positive(JsonNode? data, int fallback, string label)
+    internal static int Positive(JsonNode? data, int fallback, string label) =>
+        data is null ? fallback : Integer(data, label, 1);
+
+    internal static int Integer(JsonNode? data, string label, int minimum)
     {
-        if (data is null)
-            return fallback;
         var number = SessionWait.Number(data);
         return
-            number is > 0
+            number >= minimum
             && number <= int.MaxValue
             && double.IsFinite(number.Value)
             && Math.Floor(number.Value) == number.Value
             ? (int)number.Value
-            : throw new InvalidDataException(label + " must be a positive integer.");
+            : throw new InvalidDataException(
+                label
+                    + (
+                        minimum == 1
+                            ? " must be a positive integer."
+                            : " must be a nonnegative integer."
+                    )
+            );
     }
 }

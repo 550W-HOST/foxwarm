@@ -1,0 +1,49 @@
+using System.Text.Json.Nodes;
+using Foxwarm.Images;
+using Foxwarm.Models;
+
+namespace Foxwarm.Sessions;
+
+// The inherited prefix is never part of the planner transcript or its completion diagnostic.
+internal sealed class CompactPlannerHistory(CompactCandidates candidates)
+{
+    private long? snapshotTokens;
+    internal List<JsonObject> PlannerMessages { get; } = [];
+    internal bool IncludesTail { get; private set; } = candidates.Split < candidates.History.Count;
+
+    internal RequestHistory ForRequest()
+    {
+        var count = IncludesTail ? candidates.History.Count : candidates.Split;
+        return RequestHistory.FromMutable(
+            candidates.History.Take(count).Concat(PlannerMessages).ToArray()
+        );
+    }
+
+    internal RequestHistory OmitTail()
+    {
+        IncludesTail = false;
+        return ForRequest();
+    }
+
+    internal bool NeedsShorterInput(ConcreteHostModel leaf, string instructions, JsonArray? tools)
+    {
+        if (!IncludesTail)
+            return false;
+        snapshotTokens ??= candidates.History.Sum(EstimatedTokens);
+        var estimate = snapshotTokens.Value
+            + CompactCandidateBuilder.Tokens(instructions)
+            + (tools is { Count: > 0 } ? CompactCandidateBuilder.Tokens(tools.ToJsonText()) : 0)
+            + PlannerMessages.Sum(EstimatedTokens);
+        // Leave 5% for estimation error, wire overhead and the planner's response.
+        return estimate > leaf.ContextLimit * .95;
+    }
+
+    private static long EstimatedTokens(JsonObject row)
+    {
+        if (!CanonicalMessage.IsVisible(row))
+            return 0;
+        var estimate = ImageTokenEstimate.Message(row);
+        // Resolution, detail and provider affect the actual cost of an image.
+        return estimate.Tokens + 1600L * estimate.Images;
+    }
+}

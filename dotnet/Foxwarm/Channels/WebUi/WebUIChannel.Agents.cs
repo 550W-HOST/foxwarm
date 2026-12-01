@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 using Microsoft.AspNetCore.Http.Features;
 
 namespace Foxwarm.Channels.WebUi;
@@ -137,12 +138,14 @@ internal sealed partial class WebUIChannel
                                     $"Agent '{inherit}' is not inheritable and cannot be used as an inherit source.",
                             }
                         );
-                    if (body.ContainsKey("rules") && body["rules"] is not JsonArray)
-                        throw new InvalidDataException("rules must be an array.");
+                    if (body.ContainsKey("rules") && body["rules"] is not (JsonArray or JsonObject))
+                        throw new InvalidDataException(
+                            "rules must be an array or a { script, data? } object."
+                        );
                     var created = await sessions.CreateAgentAsync(
                         name.Trim(),
                         inherit: string.IsNullOrEmpty(inherit) ? null : inherit,
-                        rules: body["rules"] as JsonArray,
+                        rules: body["rules"],
                         defaultNode: body["defaultNode"]?.GetValue<string>(),
                         defaultCwd: body["defaultCwd"]?.GetValue<string>()
                     );
@@ -367,6 +370,46 @@ internal sealed partial class WebUIChannel
                 }
             }
         );
+        app.MapPost(
+            "/api/agents/rules/preview",
+            async (HttpRequest request, CancellationToken token) =>
+            {
+                try
+                {
+                    var body =
+                        await JsonNode.ParseAsync(request.Body, cancellationToken: token)
+                            as JsonObject
+                        ?? throw new InvalidDataException("Agent rules preview needs an object.");
+                    ToolRegistry.Keys(body, ["rules"]);
+                    if (body["rules"] is not (JsonArray or JsonObject))
+                        throw new InvalidDataException(
+                            "rules must be an array or a { script, data? } object."
+                        );
+                    var policy = await AgentRulePolicy.ParseAsync(body["rules"], token);
+                    var result = new JsonObject
+                    {
+                        ["scripted"] = policy.FromScript,
+                        ["expandedRules"] = policy.PreviewRules,
+                    };
+                    if (policy.Warnings.Count > 0)
+                        result["warnings"] = Warnings(policy);
+                    return Results.Ok(result);
+                }
+                catch (Exception error)
+                    when (error is JsonException or InvalidDataException or InvalidOperationException)
+                {
+                    return Results.BadRequest(
+                        new JsonObject
+                        {
+                            ["error"] =
+                                error is JsonException
+                                    ? "Agent rules preview input must be JSON."
+                                    : error.Message,
+                        }
+                    );
+                }
+            }
+        );
         app.MapPut(
             "/api/agents/{agentId}",
             async (string agentId, HttpRequest request) =>
@@ -402,11 +445,14 @@ internal sealed partial class WebUIChannel
                     if (!sessions.Agents().Contains(agentId))
                         return Results.NotFound(new JsonObject { ["error"] = "Agent not found." });
                     if (body.ContainsKey("rules"))
-                        await sessions.SetAgentRulesAsync(
-                            agentId,
-                            body["rules"] as JsonArray
-                                ?? throw new InvalidDataException("rules must be an array.")
-                        );
+                    {
+                        var replacement = body["rules"];
+                        if (replacement is not (JsonArray or JsonObject))
+                            throw new InvalidDataException(
+                                "rules must be an array or a { script, data? } object."
+                            );
+                        await sessions.SetAgentRulesAsync(agentId, replacement);
+                    }
                     if (body.ContainsKey("defaultNode") || body.ContainsKey("defaultCwd"))
                         await sessions.SetAgentDefaultPlacementAsync(
                             agentId,

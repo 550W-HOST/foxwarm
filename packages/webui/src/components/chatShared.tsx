@@ -1,5 +1,6 @@
 import * as Diff from 'diff'
 import { isAppWindow, linkOpenConfirmation } from '../appWindow'
+import type { CompactionTrigger } from '../sessionRuntimeState'
 import type { ToolApprovalMeta } from '../sessionApprovals'
 import {
   Brain,
@@ -144,7 +145,7 @@ export interface FunctionResponse {
   __meta?: {
     resolvedPaths?: Array<{ raw: string; resolved: string; nodeId: string }>
     toolScriptSubCalls?: ToolScriptSubCall[]
-    sessionMessages?: Array<{ id: string; targetSessionId: string; message: string; truncated?: boolean }>
+    sessionMessages?: SessionDeliveryRecord[]
     approval?: ToolApprovalMeta
     /** What the call resolved to; `node` is its execution Node for `source: 'node'`. */
     target?: { source?: string; name?: string; node?: string }
@@ -230,8 +231,20 @@ export interface MessagePart {
   }
 }
 
+/** UI-only evidence of one committed Session-sourced delivery; `task` describes a Task notification. */
+export interface SessionDeliveryRecord {
+  id: string
+  targetSessionId: string
+  message: string
+  truncated?: boolean
+  deliverySeq?: string
+  task?: { taskId: string; event: string; title?: string; recipient: string }
+}
+
 export interface ToolScriptSubCall {
+  /** Rows written before delivery lists kept one delivery. */
   sessionMessage?: { targetSessionId: string; message: string; truncated?: boolean };
+  sessionMessages?: SessionDeliveryRecord[];
   id: string
   name: string
   status: 'running' | 'completed' | 'failed'
@@ -324,7 +337,19 @@ export type PatchPreviewOperation =
   | { action: 'add'; filePath: string; lines: string[] }
   | { action: 'delete'; filePath: string }
 
+export interface MessageCompaction {
+  trigger?: CompactionTrigger
+  blocks?: { id: number; level: number }[]
+  planner?: {
+    steps?: number
+    toolCalls?: string[]
+    messages?: Message[]
+    usage?: { inputTokens?: number; cachedTokens?: number; outputTokens?: number; reasoningTokens?: number }
+  }
+}
+
 export interface Message {
+  compaction?: MessageCompaction
   role: 'user' | 'model' | 'tool'
   modelVisible?: boolean
   parts: MessagePart[]
@@ -355,6 +380,7 @@ export interface SystemMessagePreviewDescriptor extends SystemMessageKind {
   previewSessionId?: string
   /** Presentation-only body for message kinds whose source text contains a transport prefix. */
   bodyText?: string
+  completionMarker?: { line: string; currentNode?: string; cwd?: string }
   /** Count of logical body lines for a counted thread-card tag. */
   lineCount?: number
 }
@@ -594,6 +620,15 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
     }
   }
 
+  if (message.__meta?.synthetic === 'persistentMemorySnapshot') {
+    return {
+      kind: 'snapshot',
+      source: 'foxwarm-system',
+      previewPrefix: '',
+      bodyText: message.parts.map(part => part.text ?? '').join(''),
+    }
+  }
+
   // Its body follows the opening tag on the same line, so the line-based scan below cannot classify it.
   if (isTaskReminderMessage(message)) {
     const system = message.parts[0].system!
@@ -623,7 +658,11 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
               : kind === 'external-input' && getSystemMessagePreviewAttribute(tag.attrs.webhook)
                 ? [tag.attrs.webhook, tag.attrs.event].map(getSystemMessagePreviewAttribute).filter(Boolean).join(' · ')
                 : ''
-          return { kind, source: 'foxwarm-system', previewPrefix: previewValue ? `${previewValue}: ` : '' }
+          return {
+            kind, source: 'foxwarm-system', previewPrefix: previewValue ? `${previewValue}: ` : '',
+            ...(kind === 'session-boundary' && previewValue === 'compact-completed'
+              ? { completionMarker: { line: line.trim(), currentNode: tag.attrs.currentNode, cwd: tag.attrs.cwd } } : {}),
+          }
         }
       }
 

@@ -38,12 +38,12 @@ A Session works from a prompt snapshot assembled from:
 ## Where knowledge belongs
 
 1. **Framework prompt:** rules for every Agent. Keep it small and generic.
-2. **Agent memory:** what every Session of the Agent needs: stable rules, user preferences, environment facts, confirmed decisions and short pointers.
+2. **Agent memory:** what every Session of the Agent needs: stable rules, user preferences, environment facts, confirmed decisions that bind work beyond the task they came from, and short pointers.
 3. **Agent docs:** analysis, runbooks, history and deliverables, read when needed.
 4. **Skills:** reusable procedures. Only the catalog entry is visible until the skill is loaded.
 5. **Skill resources:** references, scripts and examples inside a skill directory, read only when the skill or task needs them.
 
-Judge by relevance and reading cost, not line count. Session history, its summaries and `recall` already preserve progress, so memory is not a progress log. A directory containing `SKILL.md` is one skill; nested `SKILL.md` files inside its resources are not separate catalog entries.
+Judge by relevance and reading cost, not line count. Session history, its summaries and `recall` already preserve progress, so memory is not a progress log or a status board. The state of ongoing work (phases, approvals, branches, review results, owners) and decisions that only shape that work stay with the Session doing it and in the work's docs or Tasks. A directory containing `SKILL.md` is one skill; nested `SKILL.md` files inside its resources are not separate catalog entries.
 
 ### Framework prompt files
 
@@ -84,7 +84,7 @@ There is no tool to write another Agent's memory. After creating an Agent, write
 
 Restriction has two independent parts:
 
-1. **A local rule layer** decides which tools the Agent's Sessions can use. The global policy decides first, then every layer from the top of the creator chain down to the Agent's own must pass. A call that matches no rule passes a layer, so a layer that ends with `{"action":"deny"}` is an allowlist. Syntax and evaluation: "Agent-local layers" in the `access-control` skill (`ctl skill load access-control references/tool-policy.md`).
+1. **A local rule layer** decides which tools the Agent's Sessions can use. The global policy decides first, then every layer from the top of the creator chain down to the Agent's own must pass. A call that matches no rule passes a layer, so a layer that ends with `{"action":"deny"}` is an allowlist. A layer can be a plain JSON rule array or a `{ "script": "...", "data": ... }` deterministic generator object directly in `rules`, instead of keeping an external generator script beside the Agent. Syntax, scripts and evaluation: "Agent-local layers" and "Policy scripts" in the `access-control` skill (`ctl skill load access-control references/tool-policy.md`).
 2. **A Node** decides where its file and exec tools run. Containment, network access and resource limits come from that environment, for example a container from the `node-setup` skill's container Provider (`ctl skill load node-setup examples/container/README.md`), a VM or a dedicated machine.
 
 Create a restricted Agent with its rules in one call, so no Session runs without them:
