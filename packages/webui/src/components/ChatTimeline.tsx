@@ -118,8 +118,6 @@ interface ChatTimelineProps {
   renderWindowState?: { current: TimelineRenderWindowState }
 }
 
-const communicationMarkdown = (text: string) => <MarkdownContent citations={false} text={text} className="prose prose-sm dark:prose-invert max-w-none break-words text-fw-text" />
-
 /**
  * A DOM window over the derived top-level items (rows, counted groups and Activities).
  * `key` names a source message by stable or viewport-anchor key; null is the position after
@@ -413,7 +411,15 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   )
 })
 
-const MarkdownContent = memo(function MarkdownContent({ text, className, artifactSessionId, streaming, citations, linkBase, onOpenCodeFile }: { text: string; className: string; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onOpenCodeFile?: OpenCodeFileHandler }) {
+function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElement>) {
+  return <div {...props} className="foxwarm-assistant-message-markdown" />
+}
+
+const communicationMarkdown = (text: string) => (
+  <MessageMarkdownSurface><MarkdownContent citations={false} text={text} /></MessageMarkdownSurface>
+)
+
+const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onOpenCodeFile }: { text: string; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onOpenCodeFile?: OpenCodeFileHandler }) {
   // File links need the app's Code handler; without one, links keep their ordinary rendering.
   const fileLinks = !!onOpenCodeFile
   // A revisit reuses this browser context's sanitized output for the same complete inputs.
@@ -423,7 +429,7 @@ const MarkdownContent = memo(function MarkdownContent({ text, className, artifac
     if (!handleRenderedCodeLinkClick(event, onOpenCodeFile)) handleMarkdownLinkClick(event)
   }, [onOpenCodeFile])
   return (
-    <div className={`min-w-0 max-w-full ${className}`} onClick={handleClick}>
+    <div className="min-w-0 max-w-full foxwarm-markdown prose prose-sm dark:prose-invert max-w-none prose-pre:bg-fw-assistant-code-surface prose-pre:text-fw-assistant-code-text prose-p:my-2 prose-headings:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0" onClick={handleClick}>
       {segments.map((segment) => {
         if (segment.kind === 'artifact') return artifactSessionId ? <div key={`markdown-token-${segment.tokenIndex}-${segment.reference.artifactId}-${segment.reference.revision}`} data-search-exclude className="not-prose"><ArtifactView reference={segment.reference} sessionId={artifactSessionId} /></div> : null
         if (segment.kind === 'html') {
@@ -944,7 +950,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
         </div> : null}
 
         {displayedViewMode === 'rendered' ? (
-          <div data-search-surface="model" data-search-part-index={searchPartIndex} className="foxwarm-assistant-message-markdown">
+          <MessageMarkdownSurface data-search-surface="model" data-search-part-index={searchPartIndex}>
             {renderedSegments.map((segment, index) => segment.kind === 'markdown' ? (
               <MarkdownContent
                 key={`markdown-${index}`}
@@ -954,7 +960,6 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
                 streaming={!!message.__meta?.streaming}
                 linkBase={linkBase}
                 onOpenCodeFile={onOpenCodeFile}
-                className="foxwarm-markdown prose prose-sm dark:prose-invert max-w-none prose-pre:bg-fw-assistant-code-surface prose-pre:text-fw-assistant-code-text prose-p:my-2 prose-headings:my-2 prose-ul:my-2 prose-ol:my-2 prose-li:my-0"
               />
             ) : segment.kind === 'commit' ? (
               <div key={`commit-${index}-${segment.target.commitId}`} data-search-exclude className="contents"><CommitMarkerCard target={segment.target} onOpen={onOpenCodeCommit} /></div>
@@ -964,7 +969,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
               </pre>
             ))}
             <div data-search-exclude className="contents"><WebSearchCitationLinks annotations={annotations} /></div>
-          </div>
+          </MessageMarkdownSurface>
         ) : (
           <pre className="foxwarm-assistant-message-raw max-w-full whitespace-pre-wrap break-words font-mono text-sm text-fw-text-strong">{text}</pre>
         )}
