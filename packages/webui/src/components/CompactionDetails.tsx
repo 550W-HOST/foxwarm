@@ -59,17 +59,13 @@ const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 
 function tokenFacts({ inputTokens, cachedTokens, outputTokens, reasoningTokens }: Usage, compact: boolean) {
   const format = compact ? compactCount : exactCount
   const facts: string[] = []
+  if (cachedTokens != null) {
+    const total = inputTokens != null ? cachedTokens + inputTokens : 0
+    const share = !compact && total > 0 ? ` (${Math.round(100 * cachedTokens / total)}%)` : ''
+    facts.push(compact ? `${format(cachedTokens)} cached` : `Cached ${format(cachedTokens)}${share}`)
+  }
   if (inputTokens != null) {
-    const total = inputTokens + (cachedTokens ?? 0)
-    const percent = cachedTokens != null && total > 0 ? `${Math.round(100 * cachedTokens / total)}%` : undefined
-    if (compact) {
-      facts.push([`${format(total)} input`, percent && `${percent} cached`].filter(Boolean).join(', '))
-    } else {
-      const cached = cachedTokens != null ? [`${format(cachedTokens)} cached`, percent].filter(Boolean).join(', ') : ''
-      facts.push(`Input ${format(total)}` + (cached ? ` (${cached})` : ''))
-    }
-  } else if (cachedTokens != null) {
-    facts.push(`${format(cachedTokens)} cached`)
+    facts.push(compact ? `${format(inputTokens)} input` : `Input ${format(inputTokens)}`)
   }
   if (outputTokens != null) {
     const reasoning = reasoningTokens != null ? ` (${format(reasoningTokens)} reasoning)` : ''
