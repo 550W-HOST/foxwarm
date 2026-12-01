@@ -10,6 +10,7 @@ using static Foxwarm.Tests.SessionAuthorityContractTests;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
+[Collection("Process console")]
 public sealed partial class HostedChaosTests
 {
     // Disconnect after all the statements of the write, either before COMMIT is sent or
@@ -124,6 +125,7 @@ public sealed partial class HostedChaosTests
     {
         await using var cluster = await HostedRuntimeHarness.CreateAsync();
         const string slug = "identity";
+        var originalOut = Console.Out;
         var old = await cluster.StartAsync(slug);
         try
         {
@@ -167,7 +169,13 @@ public sealed partial class HostedChaosTests
         {
             // The retired manager cannot flush an unavailable identity under the old grant.
             try { await old.DisposeAsync(); }
-            catch (SessionIdentityUnavailableException) { }
+            catch (SessionIdentityUnavailableException)
+            {
+                // The simulated failed replica would exit. Its shutdown stopped before
+                // closing this sink; the rest of the tests share the still-running process.
+                old.Main.Log!.Dispose();
+            }
         }
+        Assert.Same(originalOut, Console.Out);
     }
 }

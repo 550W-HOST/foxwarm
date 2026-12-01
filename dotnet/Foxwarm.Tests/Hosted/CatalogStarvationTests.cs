@@ -14,18 +14,12 @@ using Xunit;
 
 namespace Foxwarm.Tests.Hosted;
 
-/// <summary>
-/// Runs alone: it caps the process's worker threads.
-/// </summary>
-[CollectionDefinition("Capped thread pool", DisableParallelization = true)]
-public sealed class CappedThreadPoolCollection;
-
 // Npgsql's synchronous reads on Linux wait for a socket completion that a pool thread delivers.
 // A burst of catalog writers blocking pool threads on a gate whose holder reads synchronously
 // starved that delivery until the server ended the holder's transaction (25P03). A small,
 // fixed worker pool reproduces that schedule without depending on pool growth heuristics.
 [Trait("Backend", "postgres")]
-[Collection("Capped thread pool")]
+[Collection("Process console")]
 public sealed class CatalogStarvationTests
 {
     private static ResponsesClientOptions Options =>

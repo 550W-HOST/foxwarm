@@ -5,6 +5,7 @@ using Foxwarm.Hosted.Postgres;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
+[Collection("Process console")]
 public sealed class HostedPresentationPolicyTests
 {
     [Fact]

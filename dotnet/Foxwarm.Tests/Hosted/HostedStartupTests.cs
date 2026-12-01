@@ -5,6 +5,7 @@ using Foxwarm.Hosted.Runtimes;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
+[Collection("Process console")]
 public sealed partial class HostedStartupTests
 {
     private sealed record Replica(TenantReplica Inner, Task<int> Run, CancellationTokenSource Stop,

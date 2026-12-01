@@ -12,6 +12,7 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
+[Collection("Process console")]
 public sealed partial class WakeupLifecycleTests
 {
     [Theory]

@@ -8,6 +8,7 @@ using Foxwarm.Models;
 
 namespace Foxwarm.Tests;
 
+[Collection("Process console")]
 public sealed class StartupDiagnosticsTests
 {
     [Theory]
