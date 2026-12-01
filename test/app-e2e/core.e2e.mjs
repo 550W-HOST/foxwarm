@@ -438,7 +438,7 @@ test('browser attachment upload and long pasted text reach the provider, persist
   await page.waitForFunction(() => document.body.textContent?.includes('long paste accepted'), { timeout: 15_000 })
 }))
 
-test('WS compact planning and BTW use purpose-scoped request keys without replacing persisted cache identity', async () => scenario('compact-btw', async () => {
+test('WS planning shares the Session cache key while BTW keeps its own key', async () => scenario('compact-btw', async () => {
   const syncId = 'core-compact-sync'
   const syncBefore = JSON.parse(await fs.readFile(path.join(dataRoot, 'state', 'sessions', `${syncId}.json`), 'utf8'))
   await openSession(syncId)
@@ -493,6 +493,6 @@ test('WS compact planning and BTW use purpose-scoped request keys without replac
   const background = state.wsRequests.find(entry => entry.marker === 'COMPACT_BACKGROUND')
   const btw = state.wsRequests.find(entry => entry.marker === 'BTW')
   assert.equal(sync.body.prompt_cache_key, crypto.createHash('sha256').update(syncId).digest('hex'))
-  assert.equal(background.body.prompt_cache_key, crypto.createHash('sha256').update(`${backgroundId}--compact-plan`).digest('hex'))
+  assert.equal(background.body.prompt_cache_key, crypto.createHash('sha256').update(backgroundId).digest('hex'))
   assert.equal(btw.body.prompt_cache_key, crypto.createHash('sha256').update(`${btwId}--btw`).digest('hex'))
 }))

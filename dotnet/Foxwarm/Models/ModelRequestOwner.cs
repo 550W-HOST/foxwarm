@@ -189,7 +189,8 @@ internal sealed class ModelRequestOwner(
         >? adoptSelection = null,
         Func<JsonObject, bool, Task<JsonObject>>? commitAssistantSegment = null,
         int maxAttempts = DefaultMaxAttempts,
-        SessionHistory? fullActiveHistory = null
+        SessionHistory? fullActiveHistory = null,
+        CompactPlannerHistory? plannerHistory = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -302,6 +303,13 @@ internal sealed class ModelRequestOwner(
                     {
                         Tools = definitions(),
                     };
+                if (plannerHistory?.NeedsShorterInput(leaf, instructions, requestDefaults.Tools) == true)
+                {
+                    history = plannerHistory.OmitTail();
+                    // This attempt may have selected a smaller failover leaf.
+                    journalRequestId = null;
+                    journalAttempt = 0;
+                }
                 if (secrets is not null)
                 {
                     // Stage S runs before the journal manifest, text redaction and serialization.
@@ -686,6 +694,22 @@ internal sealed class ModelRequestOwner(
                         result?.FinalizeHistory(null, warning);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
+                if (
+                    plannerHistory?.IncludesTail == true
+                    && failure.Cause is null
+                    && failure.Kind != "text-redaction"
+                    && RequestSizeDiagnostics.IsSizeFailure(failure)
+                )
+                {
+                    // Preserve the route and redaction requirement. The rejected input is already
+                    // journaled; the next physical attempt needs a manifest for the shorter form.
+                    history = plannerHistory.OmitTail();
+                    journalRequestId = null;
+                    journalAttempt = 0;
+                    if (attempt == maxAttempts)
+                        maxAttempts++;
+                    continue;
+                }
                 // Key, access and model-ID rejections do not improve by repeating the same
                 // target. A failover route moves to its next target; otherwise the turn ends.
                 var cause =

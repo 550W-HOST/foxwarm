@@ -236,7 +236,8 @@ internal sealed class ResponsesWsTransport(
         string? sessionId = null,
         string purpose = "low-level",
         CancellationToken? lifetimeCaller = null,
-        ResponsesWsSettings? capturedSettings = null
+        ResponsesWsSettings? capturedSettings = null,
+        bool backgroundPlanner = false
     )
     {
         caller.ThrowIfCancellationRequested();
@@ -260,6 +261,7 @@ internal sealed class ResponsesWsTransport(
                 ["url"] = uri.ToString(),
                 ["headers"] = headerData,
                 ["concreteIdentity"] = concreteIdentity,
+                ["backgroundPlanner"] = backgroundPlanner,
             }
         );
         var fingerprint = ResponsesWsState.Fingerprint(body);

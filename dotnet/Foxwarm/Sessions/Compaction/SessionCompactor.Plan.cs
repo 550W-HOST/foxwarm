@@ -19,11 +19,8 @@ internal sealed partial class SessionCompactor
         CompactRun run
     )
     {
-        var detached = snapshot
-            .History.Take(Math.Max(0, candidates.Split))
-            .Select(row => row.ToJson())
-            .ToList();
-        var plannerHistoryStart = detached.Count;
+        var history = new CompactPlannerHistory(candidates);
+        var detached = history.PlannerMessages;
         var plannerToolCalls = new List<string>();
         JsonObject? plannerUsage = null;
         var taskSource = sessions;
@@ -90,7 +87,7 @@ internal sealed partial class SessionCompactor
                         requests.Capture(catalog, routeKey, rawEffort),
                         cacheKey,
                         turnId,
-                        RequestHistory.FromMutable(detached),
+                        history.ForRequest(),
                         ResolvePrompt,
                         value =>
                         {
@@ -117,7 +114,8 @@ internal sealed partial class SessionCompactor
                         null,
                         "compact-plan",
                         round,
-                        fullActiveHistory: snapshot.History
+                        fullActiveHistory: snapshot.History,
+                        plannerHistory: history
                     );
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -285,7 +283,7 @@ internal sealed partial class SessionCompactor
                         acceptOverBudget: budgetRejections >= 2
                     );
                     var messages = new JsonArray();
-                    foreach (var message in detached.Skip(plannerHistoryStart))
+                    foreach (var message in detached)
                     {
                         messages.Add(message.DeepClone());
                     }

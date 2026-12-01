@@ -1484,6 +1484,8 @@ public sealed partial class CompactLifecycleTests
             FailForegroundOnce;
         internal int NormalRequests;
         internal int PlannerRequests;
+        internal bool RejectFullHistory;
+        internal readonly List<string> PlannerBodies = [];
         internal int? NextUsage;
         internal bool NextTool;
         internal readonly TaskCompletionSource NextNormalReached = new(
@@ -1530,6 +1532,16 @@ public sealed partial class CompactLifecycleTests
                         Content = new StringContent("temporary planner failure"),
                     };
                 }
+                PlannerBodies.Add(body);
+                if (RejectFullHistory && body.Contains("seed 6 xxx", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"context_length_exceeded\"}}}\n\n",
+                            Encoding.UTF8,
+                            "text/event-stream"
+                        ),
+                    };
                 if (FailPlan)
                     return new HttpResponseMessage(HttpStatusCode.BadRequest)
                     {

@@ -13,7 +13,7 @@ public sealed partial class RequestPrefixTests
     [InlineData(false, false, true, false, false)]
     [InlineData(true, false, true, true, true)]
     [InlineData(true, true, true, false, false)]
-    public async Task Ordinary_and_committed_compaction_share_instructions_tools_and_older_wire_prefix(
+    public async Task Ordinary_and_committed_compaction_share_instructions_tools_and_full_history_prefix(
         bool websocket,
         bool background,
         bool hostedTools,
@@ -146,7 +146,15 @@ public sealed partial class RequestPrefixTests
         await owner.Compactor.DrainAsync().WaitAsync(TimeSpan.FromSeconds(25));
 
         Assert.Equal(2, captures.Count);
-        Assert.Equal(Instructions(captures[0]), Instructions(captures[1]));
+        // Awaited planning can extend the ordinary connection; the background planner cannot.
+        var chained = captures[1]["previous_response_id"] is not null;
+        if (chained)
+        {
+            Assert.True(websocket && !background);
+            Assert.Equal("synthetic-reply", captures[1]["previous_response_id"]!.ToString());
+        }
+        else
+            Assert.Equal(Instructions(captures[0]), Instructions(captures[1]));
         Assert.True(JsonNode.DeepEquals(captures[0]["tools"], captures[1]["tools"]));
         Assert.True(JsonNode.DeepEquals(captures[0]["tool_choice"], captures[1]["tool_choice"]));
         var tools = captures[1]["tools"]!.AsArray();
@@ -184,16 +192,12 @@ public sealed partial class RequestPrefixTests
         }
         else
             Assert.All(tools, tool => Assert.Equal("function", tool!["type"]!.GetValue<string>()));
+        Assert.Equal(
+            captures[0]["prompt_cache_key"]!.ToJsonString(),
+            captures[1]["prompt_cache_key"]!.ToJsonString()
+        );
         if (websocket && background)
-            Assert.NotEqual(
-                captures[0]["prompt_cache_key"]!.ToJsonString(),
-                captures[1]["prompt_cache_key"]!.ToJsonString()
-            );
-        else
-            Assert.Equal(
-                captures[0]["prompt_cache_key"]!.ToJsonString(),
-                captures[1]["prompt_cache_key"]!.ToJsonString()
-            );
+            Assert.Equal(2, wsPeer!.Connections);
 
         var normal = captures[0]["input"]!.AsArray();
         var compact = captures[1]["input"]!.AsArray();
@@ -201,18 +205,16 @@ public sealed partial class RequestPrefixTests
         Assert.Equal(captures[0]["reasoning"]!.ToJsonString(), captures[1]["reasoning"]!.ToJsonString());
         static bool Update(JsonNode? item) => item?["type"]?.ToString() == "configuration_update";
         Assert.Equal("low", Assert.Single(normal, Update)!["reasoning"]!["effort"]!.ToString());
-        if (changeAfterSplit)
-            Assert.DoesNotContain(compact, Update);
+        if (chained)
+            Assert.Single(compact);
         else
-            Assert.Single(compact, Update);
-        Assert.True(compact.Count > 2 && compact.Count < normal.Count);
-        for (var i = 0; i < compact.Count - 1; i++)
-            Assert.True(JsonNode.DeepEquals(normal[i], compact[i]), $"Wire prefix differs at {i}.");
+        {
+            Assert.Equal(normal.Count + 2, compact.Count);
+            for (var i = 0; i < normal.Count; i++)
+                Assert.Equal(normal[i]!.ToJsonString(), compact[i]!.ToJsonString());
+            Assert.Contains("Synthetic completed reply.", compact[^2]!.ToJsonString());
+        }
         Assert.Contains("sourceStart", compact[^1]!.ToJsonString());
-        Assert.Contains(
-            "historical-read",
-            string.Join("", compact.Select(row => row!.ToJsonString()))
-        );
         Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
         Assert.Contains(
             "Refreshed memory after compact commit.",

@@ -25,13 +25,7 @@ internal static class ProviderPromptCache
                 .ToHexString(
                     SHA256.HashData(
                         Encoding.UTF8.GetBytes(
-                            sessionId
-                                + (
-                                    scope == ModelRequestScope.Btw ? "--btw"
-                                    : scope == ModelRequestScope.BackgroundCompactPlan
-                                        ? "--compact-plan"
-                                    : ""
-                                )
+                            scope == ModelRequestScope.Btw ? sessionId + "--btw" : sessionId
                         )
                     )
                 )
