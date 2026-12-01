@@ -188,6 +188,11 @@ internal sealed partial class SessionManager
             BindMutations(owner);
             if (recoveringBusy || expired.Length > 0)
                 await owner.Entry.SaveLane.SaveStrictAsync(token);
+            else if (
+                SessionCatalog.Text(row["lastReplyExcerpt"]) is null
+                && SessionReplyExcerpt.FromHistory(snapshot.History) is { } excerpt
+            )
+                Catalog.SetLastReplyExcerptIfNull(id, excerpt);
             PublishOwner(owner, slot, acceptedTimer);
             if (servicesReady && !IsDeletionClaimed(owner.Id))
                 WaitTransition(owner.Id);

@@ -24,11 +24,12 @@ internal sealed partial class SessionCatalog
             );
             connection.Open();
             var version = Convert.ToInt32(Scalar(connection, "PRAGMA user_version"));
-            if (version is not (1 or 2 or 3))
+            if (version is not (1 or 2 or 3 or 4))
                 throw new InvalidDataException("Unsupported Session catalog schema version.");
+            var columns = version >= 4 ? Columns : LegacyColumns;
             return Rows(
                     connection,
-                    $"SELECT {Columns} FROM session_catalog ORDER BY recent_rank,session_id"
+                    $"SELECT {columns} FROM session_catalog ORDER BY recent_rank,session_id"
                 )
                 .Select(row => new SessionCatalogInspectionRow(row))
                 .ToArray();

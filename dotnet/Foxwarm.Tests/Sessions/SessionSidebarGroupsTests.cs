@@ -253,7 +253,7 @@ public sealed class SessionSidebarGroupsTests
                 reopened.GroupCounts("node", false)
             );
         AssertNodeCountsExact(file);
-        Assert.Equal(3L, Scalar(file, "PRAGMA user_version"));
+        Assert.Equal(4L, Scalar(file, "PRAGMA user_version"));
     }
 
     [Fact]
@@ -310,7 +310,7 @@ public sealed class SessionSidebarGroupsTests
                 "SELECT count(*) FROM pragma_table_info('session_catalog') WHERE name='sidebar_parent'"
             )
         );
-        Assert.Equal(3L, Scalar(file, "PRAGMA user_version"));
+        Assert.Equal(4L, Scalar(file, "PRAGMA user_version"));
         // Reopening is idempotent.
         using (var again = new SessionCatalog(temp.Path))
             Assert.Equal(["beta/main"], Ids(again.Page("time", 10, null, true, null).Rows));
