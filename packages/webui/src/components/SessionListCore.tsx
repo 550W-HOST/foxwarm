@@ -16,6 +16,11 @@ import type { SessionCreationRequest } from './AgentCreationMenu'
 import { GROUP_PAGE_STEP, type BoundedSessionGroupView } from '../boundedSessionList'
 import { shouldActivateSessionListDrag, shouldEnableSessionListDrag } from '../sessionListDrag'
 import { useSessionListCompact } from '../sessionListDensity'
+import {
+  SESSION_LIST_DETAILED_FIELDS,
+  SESSION_LIST_DETAILED_FIELD_LABELS,
+  useSessionListDetailedFields,
+} from '../sessionListFields'
 import { dispatchSessionIdleDeleted } from '../sessionIdleAttention'
 import { getSessionQuestionAttention, type SessionQuestionsProjection } from '../sessionQuestions'
 
@@ -37,6 +42,8 @@ export interface Session {
   runtimeState?: SessionRuntimeState
   /** Background commands still tracked for this Session. */
   runningExecs?: number
+  /** Plain-text first line of the latest committed model reply, from the Main catalog. */
+  lastReplyExcerpt?: string | null
   runtime?: 'foxwarm' | 'claude-code'
   displayName?: string
   archived?: boolean
@@ -487,6 +494,15 @@ function DraggableSessionRow({
 export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onSearchMessages, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, bounded }: SessionListCoreProps) {
   const { active } = useDndContext()
   const [compact, toggleCompact] = useSessionListCompact()
+  const [detailedFields, toggleDetailedField] = useSessionListDetailedFields()
+  const [detailedNow, setDetailedNow] = useState(() => Date.now())
+  const hasRunningDetailedSession = !compact && sessions.some(s => typeof s.busyStartedAt === 'number' && s.busyStartedAt > 0)
+  useEffect(() => {
+    if (compact) return
+    setDetailedNow(Date.now())
+    const timer = window.setInterval(() => setDetailedNow(Date.now()), hasRunningDetailedSession ? 1000 : 60_000)
+    return () => window.clearInterval(timer)
+  }, [compact, hasRunningDetailedSession])
   const primaryPointerCoarse = usePrimaryPointerCoarse()
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
   const [visibleChildCounts, setVisibleChildCounts] = useState<Map<string, number>>(new Map())
@@ -1338,40 +1354,41 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       // A drop across groups would change a Session's Agent or Node.
       || !!draggingSessionId && rowGroupKeys.get(session.id) !== rowGroupKeys.get(draggingSessionId)
 
-    const disclosure = (
-      hasChildren && (
-        <div className={compact ? "session-compact-disclosure w-4 shrink-0 flex items-center" : "mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-fw-text-muted"}>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation()
-              toggleExpand(session.id)
-            }}
-            onPointerDown={(e) => e.stopPropagation()}
-            onKeyDown={(e) => e.stopPropagation()}
-            onDoubleClick={(e) => e.stopPropagation()}
-            className={`${compact ? 'h-6 w-4 justify-center' : '-ml-1 -my-1 gap-x-1.5 gap-y-0.5 px-1 py-1'} inline-flex items-center rounded text-left text-fw-text-muted hover:text-fw-text focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:text-fw-text-strong`}
-            title={`${isExpanded ? 'Collapse' : 'Expand'} child sessions · ${childTotal ?? 'Unknown'} children${descendantBusyCount ? ` · ${descendantBusyCount} active` : ''}`}
-            aria-label={isExpanded ? 'Collapse child sessions' : 'Expand child sessions'}
-            aria-expanded={isExpanded}
-          >
-            <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              {isExpanded ? (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-              ) : (
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-              )}
-            </svg>
-            <span className={compact ? "sr-only" : undefined}>{childTotal} {childTotal === 1 ? 'child' : 'children'}</span>
-            {!compact && descendantBusyCount > 0 && (
-              <>
-                <span>•</span>
-                <span className="text-fw-accent dark:text-fw-accent">{descendantBusyCount} active</span>
-              </>
-            )}
-          </button>
-        </div>
-      )
+    const disclosureButton = hasChildren && (
+      <button
+        type="button"
+        onClick={(e) => {
+          e.stopPropagation()
+          toggleExpand(session.id)
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => e.stopPropagation()}
+        onDoubleClick={(e) => e.stopPropagation()}
+        className={`${compact ? 'inline-flex h-6 w-4 items-center justify-center' : 'inline px-0.5 py-0.5'} rounded text-left text-fw-text-muted hover:text-fw-text focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:text-fw-text-strong`}
+        title={`${isExpanded ? 'Collapse' : 'Expand'} child sessions · ${childTotal ?? 'Unknown'} children${descendantBusyCount ? ` · ${descendantBusyCount} active` : ''}`}
+        aria-label={isExpanded ? 'Collapse child sessions' : 'Expand child sessions'}
+        aria-expanded={isExpanded}
+      >
+        <svg className={compact ? "w-4 h-4" : "mr-0.5 inline-block h-3.5 w-3.5 align-[-0.1875em]"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          {isExpanded ? (
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+          ) : (
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
+          )}
+        </svg>
+        <span className={compact ? "sr-only" : undefined}>{childTotal} {childTotal === 1 ? 'child' : 'children'}</span>
+        {!compact && descendantBusyCount > 0 && (
+          <>
+            <span className="mx-1 opacity-60">·</span>
+            <span className="text-fw-accent dark:text-fw-accent">{descendantBusyCount} active</span>
+          </>
+        )}
+      </button>
+    )
+    const disclosure = hasChildren && (
+      compact
+        ? <div className="session-compact-disclosure w-4 shrink-0 flex items-center">{disclosureButton}</div>
+        : disclosureButton
     )
 
     // Tree lines: every expanded branch has one continuous vertical line under its parent's
@@ -1428,7 +1445,20 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           dragEnabled={sessionDragEnabled}
           preview={
             <div className={`session-row ${compact ? 'session-row-compact' : ''} pointer-events-none flex w-full items-center rounded bg-fw-surface shadow-lg ring-1 ring-fw-border`}>
-              <SessionRowContent preview session={session} title={title} compact={compact} agentTag={agentTag} paddingLeft="12px" displayId={displayId} />
+              <SessionRowContent
+                preview
+                session={session}
+                title={title}
+                compact={compact}
+                agentTag={agentTag}
+                paddingLeft="12px"
+                displayId={displayId}
+                detailedFields={detailedFields}
+                now={detailedNow}
+                childTotal={hasChildren ? childTotal : null}
+                isExpanded={isExpanded}
+                descendantBusyCount={descendantBusyCount}
+              />
             </div>
           }
         >
@@ -1450,6 +1480,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 displayId={displayId}
                 leading={compact ? (hasChildren ? disclosure : viewMode !== 'flat-time' && !isFiltering ? <span className="session-compact-disclosure w-4 shrink-0" aria-hidden="true" /> : null) : undefined}
                 disclosure={compact ? undefined : disclosure}
+                detailedFields={detailedFields}
+                now={detailedNow}
                 unread={unreadSessionIds.has(session.id)}
                 descendantBusyCount={descendantBusyCount}
                 mobileList={mobileList}
@@ -1629,6 +1661,18 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     ] : []),
     {key: 'head-rows', type: 'header', label: 'Rows'},
     {key: 'density', label: 'Detailed rows', checked: !compact, onSelect: toggleCompact},
+    {
+      key: 'detailed-fields',
+      label: 'Detailed fields',
+      disabled: compact,
+      submenu: SESSION_LIST_DETAILED_FIELDS.map(field => ({
+        key: `field-${field}`,
+        label: SESSION_LIST_DETAILED_FIELD_LABELS[field],
+        checked: detailedFields[field],
+        keepOpen: true,
+        onSelect: () => toggleDetailedField(field),
+      })),
+    },
   ]
 
 

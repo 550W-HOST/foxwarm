@@ -8,7 +8,8 @@ Owns the mutation edges around the Main catalog: authority publication, identity
 
 ## Stable methods and callers
 
-- `PublishAuthority` merges a staged authority snapshot with current Main fields and commits the projection only after active JSON has been durably written.
+- `PublishAuthority` merges a staged authority snapshot with current Main fields and commits the projection only after active JSON has been durably written. It updates `last_reply_excerpt` from committed model text (preserving an existing excerpt across compaction when no uncompacted model text remains, and clearing it when history has no replies or context blocks) without writing it into Session authority JSON.
+- `SetLastReplyExcerptIfNull` fills a null `last_reply_excerpt` column once when an owner already loads a Session's history, without touching authority JSON or scanning cold Sessions.
 - Identity helpers update canonical IDs/aliases and parent normalization while preserving alias ambiguity and reserved-ID rules.
 - Presentation helpers commit display name/parent/pinned/sidebar/channel-facing fields without entering Session authority validation.
 - Deletion helpers remove projection rows, aliases, counts, and dependent catalog metadata after the manager has completed its lifecycle claim.

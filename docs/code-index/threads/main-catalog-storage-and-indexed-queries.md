@@ -13,7 +13,7 @@ Session runtime/list consumers and future bounded WebUI navigation.
 state/catalog.sqlite
 ```
 
-The catalog (schema version 3) contains only Session catalog rows, ambiguity-preserving
+The catalog (schema version 4) contains only Session catalog rows (including the nullable `last_reply_excerpt` presentation column added in v4), ambiguity-preserving
 aliases, canonical parent projections, additive Sidebar grouping indexes, and
 maintained counts. Session semantic
 state remains in one authoritative JSON file per Session.
