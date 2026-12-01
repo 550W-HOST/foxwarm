@@ -313,9 +313,14 @@ internal sealed partial class MainToolScript
         return result;
     }
 
-    private static JsonObject Project(JsonObject record, bool lean, string? stdoutDelta = null)
+    private static JsonObject Project(
+        JsonObject record,
+        bool lean,
+        string? stdoutDelta = null,
+        bool executionOwner = false
+    )
     {
-        if (record["skillRunGrant"] is not null)
+        if (record["skillRunGrant"] is not null && !executionOwner)
             return GrantedToolScript.Project(record);
         _ = new ToolScriptStdout(Text(record["stdout"]) ?? "");
         var budget = new ToolScriptDataBudget();

@@ -92,9 +92,8 @@ internal sealed class ToolScriptRunStore(string root)
                 var record = await budget.ReadRecordAsync(file, token);
                 if (
                     (
-                        record["skillRunGrant"] is not null
-                            ? requester is null || !GrantedToolScript.MayAccess(record, requester)
-                            : record["ownerSessionId"]?.GetValue<string>() != owner
+                        record["ownerSessionId"]?.GetValue<string>() != owner
+                        && (requester is null || !GrantedToolScript.MayAccess(record, requester))
                     )
                     || status is not null
                         && (

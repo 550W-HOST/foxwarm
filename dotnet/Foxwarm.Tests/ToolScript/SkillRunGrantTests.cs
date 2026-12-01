@@ -118,6 +118,23 @@ public sealed class SkillRunGrantTests
         Assert.Contains("private stdout", SessionWait.Text(record["stdout"]));
         var proj = await f.Call("get_toolscript_run", new() { ["runId"] = id });
         Assert.True(JsonNode.DeepEquals(run, proj), proj.ToJsonString());
+        var ownerProjection = await CallAs(
+            f,
+            runner,
+            "get_toolscript_run",
+            new() { ["runId"] = id }
+        );
+        Assert.Contains("private stdout", SessionWait.Text(ownerProjection["stdout"]));
+        Assert.NotEmpty(ownerProjection["subCalls"]!.AsArray());
+        var ownerList = await CallAs(f, runner, "list_toolscript_runs", new());
+        Assert.True(
+            JsonNode.DeepEquals(ownerProjection, Assert.Single(ownerList["runs"]!.AsArray()))
+        );
+        var requesterList = await f.Call("list_toolscript_runs", new());
+        var requesterSummary = Assert.Single(requesterList["runs"]!.AsArray())!.AsObject();
+        Assert.Equal(id, SessionWait.Text(requesterSummary["runId"]));
+        Assert.False(requesterSummary.ContainsKey("stdout"));
+        Assert.False(requesterSummary.ContainsKey("subCalls"));
         var path = Path.Combine(directory, "scripts", "run.py");
         await File.WriteAllTextAsync(path, "return 'updated'\n");
         Assert.Equal(
@@ -127,6 +144,29 @@ public sealed class SkillRunGrantTests
         var target = Path.Combine(directory, "elsewhere.py");
         File.Move(path, target);
         File.CreateSymbolicLink(path, target);
+        Assert.Equal(
+            "skill_run_grant_failed",
+            (await f.Call("run_skill", Invocation())).FailureCode()
+        );
+    }
+
+    [Fact]
+    public async Task A_link_in_the_data_path_is_allowed_but_a_link_in_the_skill_is_rejected()
+    {
+        if (!MontyWorker.IsSupported || !OperatingSystem.IsLinux())
+            return;
+        await using var f = await ScriptFixture.Create(linkedDataRoot: true);
+        var runner = await RunnerAsync(f);
+        var skill = InstallSkill(f.Manager, runner, "return 'linked-data'\n");
+        await f.Manager.Authorization.InstallAsync(Encoding.UTF8.GetBytes(Policy), default);
+        Assert.Equal(
+            "linked-data",
+            SessionWait.Text((await f.Call("run_skill", Invocation()))["result"])
+        );
+        var nested = Path.Combine(skill, "scripts");
+        var backing = Path.Combine(skill, "backing");
+        Directory.Move(nested, backing);
+        Directory.CreateSymbolicLink(nested, backing);
         Assert.Equal(
             "skill_run_grant_failed",
             (await f.Call("run_skill", Invocation())).FailureCode()
@@ -156,6 +196,16 @@ public sealed class SkillRunGrantTests
             ["input"] = "yes",
         };
         Assert.NotNull((await CallAs(f, runner, "continue_script", args))["error"]);
+        Assert.NotNull(
+            (
+                await CallAs(
+                    f,
+                    runner,
+                    "cancel_toolscript_run",
+                    new() { ["runId"] = paused["runId"]!.DeepClone() }
+                )
+            )["error"]
+        );
         await f.Manager.Authorization.InstallAsync(
             Encoding.UTF8.GetBytes(
                 Policy + "\n  - {action: deny, agent: main, op: skill.run_as}\n"

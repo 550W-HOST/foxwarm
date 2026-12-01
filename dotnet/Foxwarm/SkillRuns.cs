@@ -101,9 +101,21 @@ internal sealed partial class Skills
     )
     {
         ValidateName(name);
-        var root = Path.Combine(agents.SourceDirectory(agent), "skills");
+        var agentRoot = agents.SourceDirectory(agent);
+        var segments = name.Split('/');
+        var manifest = Contained(
+            agentRoot,
+            ["skills", .. segments, "SKILL.md"],
+            directoryLast: false,
+            skipNames: false
+        );
+        if (manifest is null || !Tools.WorkspaceTools.RegularFile(manifest))
+            throw new InvalidDataException(
+                "The local skill manifest must be a regular, unlinked file."
+            );
+        var root = Path.Combine(agentRoot, "skills");
         var directory = root;
-        foreach (var segment in name.Split('/'))
+        foreach (var segment in segments)
         {
             if (directory != root && File.Exists(Path.Combine(directory, "SKILL.md")))
                 throw new InvalidDataException(
@@ -111,14 +123,13 @@ internal sealed partial class Skills
                 );
             directory = Path.Combine(directory, segment);
         }
-        var manifest = Path.Combine(directory, "SKILL.md");
-        RequirePaths(manifest);
         var content = await File.ReadAllTextAsync(manifest, new UTF8Encoding(false, true), token);
         var (run, error) = Run(content, directory);
         if (run is null)
             throw new InvalidDataException(error ?? "The local skill has no runnable entry.");
         var path = EntryPath(directory, run.Entry);
-        RequirePaths(path);
+        if (!Tools.WorkspaceTools.RegularFile(path))
+            throw new InvalidDataException("The local skill entry must be a regular file.");
         var (code, hash) = await ReadSourceAsync(path, "Skill entry", token);
         return new(
             new SkillInfo(
@@ -138,17 +149,6 @@ internal sealed partial class Skills
             code,
             hash
         );
-
-        static void RequirePaths(string path)
-        {
-            if (!Tools.WorkspaceTools.RegularFile(path))
-                throw new InvalidDataException("Skill files must be regular files.");
-            for (var item = path; item is not null; item = Path.GetDirectoryName(item))
-                if ((File.GetAttributes(item) & FileAttributes.ReparsePoint) != 0)
-                    throw new InvalidDataException(
-                        "Linked skill paths are unavailable for a grant."
-                    );
-        }
     }
 
     // Another ToolScript file of a skill, for `skill run <name> --script <path>`: resolved as

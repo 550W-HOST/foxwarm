@@ -137,9 +137,10 @@ internal sealed partial class MainToolScript : IAsyncDisposable
             case "continue_script":
                 return await ContinueAsync(args, context, token);
             case "get_toolscript_run":
-                return Project(
-                    await RequiredAsync(Required(args, "runId"), context, token),
-                    lean: false
+                return await ReadOwnedRunAsync(
+                    Required(args, "runId"),
+                    context.LiteralOwner,
+                    token
                 );
             case "list_toolscript_runs":
                 var count = Number(args["limit"], 20);
@@ -154,12 +155,17 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     token,
                     SkillRunRequester.For(context.Owner)
                 );
-                // One compact row per run; script get returns a run's full record.
+                // Granted entries include diagnostics when listed by their execution owner.
                 var output = new JsonArray();
                 foreach (var row in rows)
                 {
                     if (row["skillRunGrant"] is not null)
                     {
+                        if (Text(row["ownerSessionId"]) == context.LiteralOwner)
+                        {
+                            output.Add(Project(row, lean: false, executionOwner: true));
+                            continue;
+                        }
                         var grant = GrantedToolScript.Project(row);
                         output.Add(
                             new JsonObject
@@ -467,6 +473,8 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         var record =
             await store.ReadAsync(runId, token)
             ?? throw new InvalidDataException("ToolScript run not found: " + runId);
+        if (Text(record["ownerSessionId"]) == owner)
+            return Project(record, lean: false, executionOwner: true);
         if (record["skillRunGrant"] is not null)
             ToolScriptRunStore.RequireGrantRequester(
                 record,

@@ -44,7 +44,8 @@ internal sealed partial class McpInboundCatalog
         McpExternalContext context,
         string name,
         JsonObject args,
-        CancellationToken token
+        CancellationToken token,
+        Action<string, string> recordGrant
     )
     {
         var requester = SkillRunRequester.For(context);
@@ -80,6 +81,7 @@ internal sealed partial class McpInboundCatalog
         {
             var policy = await manager.Authorization.LoadAsync(wait.Token);
             var grant = RequireExternalSkillGrant(context, policy, args);
+            recordGrant(grant.Id, grant.RunAs);
             return await manager.StartGrantedSkillAsync(
                 grant,
                 requester,
@@ -96,6 +98,12 @@ internal sealed partial class McpInboundCatalog
         var record =
             await manager.GrantedSkillRecordAsync(runId, requester, wait.Token)
             ?? throw new McpInboundSafeException("Granted run is unavailable.");
+        var metadata = record["skillRunGrant"]!;
+        if (
+            SessionWait.Text(metadata["grantId"]) is { } grantId
+            && SessionWait.Text(record["ownerSessionId"]) is { } runAs
+        )
+            recordGrant(grantId, runAs);
         if (name == "get_toolscript_run")
             return GrantedToolScript.Project(record);
         var original = manager.GrantedSkillInvocation(record);

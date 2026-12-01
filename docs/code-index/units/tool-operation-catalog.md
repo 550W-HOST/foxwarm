@@ -134,7 +134,7 @@ Notation:
 | `mcp_config` | `mcp.manage(server)`, `[secret.use]` | P |
 | `mcp_notifications` | `mcp.subscribe(server, action)` | P; R reception recheck |
 
-The granted branch of `run_skill` derives `skill.run_as` from the policy's execution Agent and grant ID. Granted records use requester-scoped ownership for `continue_script`, `list_toolscript_runs`, `get_toolscript_run`, and `cancel_toolscript_run`. A granted continuation crosses the original `run_skill` gate before resuming as the execution Session. Ordinary run operations remain owner-scoped.
+The granted branch of `run_skill` derives `skill.run_as` from the policy's execution Agent and grant ID. For granted records, `list_toolscript_runs` and `get_toolscript_run` expose diagnostics to the execution Session and a safe projection to the requester. Only the requester may use `continue_script` or `cancel_toolscript_run`. Continuation crosses the original `run_skill` gate before resuming as the execution Session. Ordinary run operations remain owner-scoped.
 
 ## Inbound adapter mapping
 

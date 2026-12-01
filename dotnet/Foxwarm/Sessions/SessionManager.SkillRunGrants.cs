@@ -110,7 +110,7 @@ internal sealed partial class SessionManager
                 ["args"] = input.DeepClone(),
                 ["mode"] = SessionWait.Text(args["mode"]) ?? entry.Run.Mode,
             };
-            var result = await RunGrantedScriptAsync(
+            return await RunGrantedScriptAsync(
                 runner,
                 "run_skill",
                 start,
@@ -119,8 +119,6 @@ internal sealed partial class SessionManager
                 entry,
                 token
             );
-            RecordGrantedSkillCall(grant, requester, "run_skill", started, result);
-            return result;
         }
         catch (OperationCanceledException)
             when (!token.IsCancellationRequested && !lifetime.IsCancellationRequested)
@@ -176,7 +174,6 @@ internal sealed partial class SessionManager
         CancellationToken token
     )
     {
-        var started = DateTimeOffset.UtcNow;
         try
         {
             ToolRegistry.Keys(args, ["runId", "continuationId", "input", "timeoutSecs"]);
@@ -200,7 +197,7 @@ internal sealed partial class SessionManager
             );
             await context.RequireAsync(token);
             var runner = await RequiredGrantRunnerAsync(grant, token);
-            var result = await RunGrantedScriptAsync(
+            return await RunGrantedScriptAsync(
                 runner,
                 "continue_script",
                 args,
@@ -209,8 +206,6 @@ internal sealed partial class SessionManager
                 null,
                 token
             );
-            RecordGrantedSkillCall(grant, requester, "continue_script", started, result);
-            return result;
         }
         catch (OperationCanceledException)
             when (GrantedToolScript.Expired(record) && !token.IsCancellationRequested)
@@ -237,35 +232,6 @@ internal sealed partial class SessionManager
             );
         }
     }
-
-    private void RecordGrantedSkillCall(
-        SkillRunGrant grant,
-        SkillRunRequester requester,
-        string invocation,
-        DateTimeOffset started,
-        JsonObject result
-    ) =>
-        Activity.RecordDirect(() =>
-            ArchiveToolEffects.FromDirectCall(
-                requester.Session,
-                requester.Agent,
-                "grant-request",
-                started.ToUnixTimeMilliseconds(),
-                new JsonObject
-                {
-                    ["source"] = "builtin",
-                    ["grantId"] = grant.Id,
-                    ["requester"] = requester.ToJson(),
-                    ["runAs"] = grant.RunAs,
-                },
-                invocation,
-                null,
-                result,
-                null,
-                null,
-                SessionWait.Text(result["runId"])
-            )
-        );
 
     private GrantedToolScript MakeGrantedContext(
         SkillRunGrant grant,

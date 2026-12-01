@@ -156,6 +156,7 @@ internal sealed partial class McpInboundCatalog
                 {
                     var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     JsonObject? called = null;
+                    (string Id, string RunAs)? grant = null;
                     try
                     {
                         Keys(args, "toolId", "args");
@@ -167,7 +168,15 @@ internal sealed partial class McpInboundCatalog
                         var (source, scope, tool, valid) = ToolIdParts(toolId);
                         if (!valid)
                             throw new McpInboundSafeException("Invalid tool ID.");
-                        return called = await CallConcreteAsync(context, source!, scope, tool, callArgs, token);
+                        return called = await CallConcreteAsync(
+                            context,
+                            source!,
+                            scope,
+                            tool,
+                            callArgs,
+                            token,
+                            (id, runAs) => grant = (id, runAs)
+                        );
                     }
                     finally
                     {
@@ -181,7 +190,8 @@ internal sealed partial class McpInboundCatalog
                                 tool,
                                 args["args"] as JsonObject ?? new JsonObject(),
                                 started,
-                                called
+                                called,
+                                grant
                             );
                         }
                     }
@@ -304,7 +314,8 @@ internal sealed partial class McpInboundCatalog
         string tool,
         JsonObject callArgs,
         long started,
-        JsonObject? result
+        JsonObject? result,
+        (string Id, string RunAs)? grant
     )
     {
         try
@@ -314,7 +325,8 @@ internal sealed partial class McpInboundCatalog
             var runId = SessionWait.Text(result?["structuredContent"]?["runId"]);
             if (source == "builtin" && ExternalSkillRun(tool))
             {
-                target["grantId"] = SessionWait.Text(callArgs["grant"]);
+                target["grantId"] = grant?.Id ?? SessionWait.Text(callArgs["grant"]);
+                target["runAs"] = grant?.RunAs;
                 target["requester"] = SkillRunRequester.For(context).ToJson();
             }
             if (source is not null)
@@ -389,13 +401,22 @@ internal sealed partial class McpInboundCatalog
     {
         var started = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         JsonObject? called = null;
+        (string Id, string RunAs)? grant = null;
         try
         {
-            return called = await CallConcreteAsync(context, source, scope, name, callArgs, token);
+            return called = await CallConcreteAsync(
+                context,
+                source,
+                scope,
+                name,
+                callArgs,
+                token,
+                (id, runAs) => grant = (id, runAs)
+            );
         }
         finally
         {
-            RecordExternal(context, source, scope, name, callArgs, started, called);
+            RecordExternal(context, source, scope, name, callArgs, started, called, grant);
         }
     }
 
@@ -405,12 +426,19 @@ internal sealed partial class McpInboundCatalog
         string? scope,
         string name,
         JsonObject callArgs,
-        CancellationToken token
+        CancellationToken token,
+        Action<string, string> recordGrant
     )
     {
         if (source == "builtin" && scope is null && ExternalSkillRun(name))
         {
-            var granted = await CallExternalSkillRunAsync(context, name, callArgs, token);
+            var granted = await CallExternalSkillRunAsync(
+                context,
+                name,
+                callArgs,
+                token,
+                recordGrant
+            );
             context.Require();
             var reply = Result(granted);
             if (granted.ContainsKey("error"))

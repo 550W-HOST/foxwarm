@@ -169,7 +169,30 @@ public sealed class InboundSkillRunGrantTests
                 "alpha",
                 SessionWait.Text(record["skillRunGrant"]?["requester"]?["externalId"])
             );
-            Assert.NotNull(SessionWait.Text(record["skillRunGrant"]?["requester"]?["contextId"]));
+            var binding = SessionWait.Text(record["skillRunGrant"]?["requester"]?["contextId"]);
+            Assert.NotNull(binding);
+            await host.Sessions.Activity.PendingDirect.WaitAsync(TimeSpan.FromSeconds(10));
+            var entries = ActivityIndexTests.Items(
+                host.Sessions.Activity.Query(new ActivityQuery(Kind: "all"))
+            );
+            Assert.DoesNotContain(
+                entries,
+                row => SessionWait.Text(row["origin"]) == "grant-request"
+            );
+            foreach (var tool in new[] { "run_skill", "continue_script", "get_toolscript_run" })
+            {
+                var inbound = Assert.Single(
+                    entries,
+                    row =>
+                        SessionWait.Text(row["origin"]) == "external-mcp"
+                        && SessionWait.Text(row["tool"]) == tool
+                        && SessionWait.Text(row["outcome"]) == "ok"
+                );
+                var metadata = inbound["refs"]?["skillRunGrant"];
+                Assert.Equal("probe", SessionWait.Text(metadata?["grantId"]));
+                Assert.Equal("runner/main", SessionWait.Text(metadata?["runAs"]));
+                Assert.Equal(binding, SessionWait.Text(metadata?["requester"]?["contextId"]));
+            }
             // The background path outlasts a request's ordinary 15-second waiting period.
             await File.WriteAllTextAsync(
                 Path.Combine(skill, "scripts", "run.py"),

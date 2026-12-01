@@ -11,7 +11,7 @@ public sealed class MainToolScriptTests
     internal sealed class Fixture : IAsyncDisposable
     {
         internal readonly TempDirectory Temp = new();
-        internal string Data => Path.Combine(Temp.Path, "data");
+        internal string Data { get; private set; } = null!;
         internal string Work => Path.Combine(Temp.Path, "work");
         internal SessionManager Manager = null!;
         internal SessionOwner Owner = null!;
@@ -22,13 +22,22 @@ public sealed class MainToolScriptTests
 
         internal static async Task<Fixture> Create(
             string? skillsRoot = null,
-            ResponsesClientOptions? suppliedOptions = null
+            ResponsesClientOptions? suppliedOptions = null,
+            bool linkedDataRoot = false
         )
         {
             var f = new Fixture();
             Console.WriteLine("Owned ToolScript fixture=" + f.Temp.Path);
             try
             {
+                f.Data = Path.Combine(f.Temp.Path, "data");
+                if (linkedDataRoot)
+                {
+                    var backing = Directory.CreateDirectory(Path.Combine(f.Temp.Path, "backing"));
+                    var link = Path.Combine(f.Temp.Path, "linked");
+                    Directory.CreateSymbolicLink(link, backing.FullName);
+                    f.Data = Path.Combine(link, "data");
+                }
                 var options =
                     suppliedOptions
                     ?? new ResponsesClientOptions(
