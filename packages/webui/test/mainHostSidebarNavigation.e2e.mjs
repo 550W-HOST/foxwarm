@@ -44,10 +44,10 @@ try {
   await page.waitForSelector('[data-session-id="worker"]')
   await shot(page, 'sidebar-ungrouped.png', sidebarClip)
 
-  // One display menu with headers, radio choices, a toggle and the Detailed fields submenu.
+  // One display menu with headers, radio choices, a toggle and the Fields submenu.
   await page.click('button[aria-label="Session display options"]')
   await page.waitForSelector('[role="menu"]')
-  assert.deepEqual(await menuLabels(page), ['presentation:View', 'menuitemradio:Default ✓', 'menuitemradio:Time', 'menuitemradio:Flat', 'presentation:Group by', 'menuitemradio:No grouping ✓', 'menuitemradio:By Agent', 'menuitemradio:By Node', 'presentation:Rows', 'menuitemcheckbox:Detailed rows', 'menuitem:Detailed fields'])
+  assert.deepEqual(await menuLabels(page), ['presentation:View', 'menuitemradio:Default ✓', 'menuitemradio:Time', 'menuitemradio:Flat', 'presentation:Group by', 'menuitemradio:No grouping ✓', 'menuitemradio:By Agent', 'menuitemradio:By Node', 'presentation:Rows', 'menuitemcheckbox:Detailed rows', 'menuitem:Fields'])
   assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.disabled), true)
   await shot(page, 'display-options-menu.png', { x: 0, y: 0, width: 520, height: 720 })
   await page.keyboard.press('Escape')

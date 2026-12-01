@@ -1663,7 +1663,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     {key: 'density', label: 'Detailed rows', checked: !compact, onSelect: toggleCompact},
     {
       key: 'detailed-fields',
-      label: 'Detailed fields',
+      label: 'Fields',
       disabled: compact,
       submenu: SESSION_LIST_DETAILED_FIELDS.map(field => ({
         key: `field-${field}`,

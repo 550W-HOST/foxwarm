@@ -52,7 +52,7 @@ before(async () => {
         { key: 'compact', label: 'Compact', checked: false, onSelect() {} },
         {
           key: 'fields',
-          label: 'Detailed fields',
+          label: 'Fields',
           submenu: [
             { key: 'sub-a', label: 'Model', checked: subA, keepOpen: true, onSelect() { setSubA(v => !v) } },
           ],

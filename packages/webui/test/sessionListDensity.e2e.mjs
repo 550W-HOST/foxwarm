@@ -959,9 +959,10 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
     await other.evaluate(sessions => window.fixtureSetSessions(sessions), richSessions)
     await page.waitForSelector(row('idle'))
 
-    // In Normal density, Detailed fields submenu trigger is disabled and does not open.
+    // In Normal density, Fields submenu trigger is disabled and does not open.
     await page.click(toggle)
     await page.waitForSelector('[role="menu"]')
+    assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.textContent.trim()), 'Fields')
     assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.disabled), true)
     await page.click('[data-context-menu-submenu="detailed-fields"]')
     assert.equal(await page.$('[data-context-menu-submenu-panel="detailed-fields"]'), null)
@@ -1007,7 +1008,7 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
       await page.evaluate(() => new Promise(resolve => { window.fixtureTheme({ themeId: 'foxwarm.default', colorMode: 'light' }); setTimeout(resolve, 250) }))
     }
 
-    // Open display-options menu and the Detailed fields submenu.
+    // Open display-options menu and the Fields submenu.
     await page.click(toggle)
     await page.waitForSelector('[role="menu"]')
     assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.disabled), false)
@@ -1095,6 +1096,12 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
         return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
       })
       assert.ok(subBox.left >= 0 && subBox.right <= 390 && subBox.top >= 0 && subBox.bottom <= 740, `submenu fits phone viewport: ${JSON.stringify(subBox)}`)
+      // Switching mobile from default Flat mode to Default tree mode renders the children disclosure field on phone too.
+      await phone.keyboard.press('Escape')
+      await phone.waitForFunction(() => !document.querySelector('[role="menu"]'))
+      await chooseDisplayOption(phone, 'Default')
+      await phone.waitForSelector(`${row('parent')} [data-session-field="children"]`)
+      assert.equal(await phone.$eval(`${row('parent')} [data-session-field="children"]`, el => el.textContent.trim()), '2 children·1 active')
     } finally { await phone.close() }
   } finally { await page.close(); await other.close() }
 })
