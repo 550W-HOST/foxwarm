@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.ToolScript;
 
@@ -33,7 +34,21 @@ internal sealed partial class MainToolScript : IAsyncDisposable
             RecordOwner = Required(record, "ownerSessionId");
             // Foreground cancellation fences host effects; explicit run/shutdown cancellation owns the VM lifetime.
             Caller = token;
-            Cancel = new CancellationTokenSource();
+            if (context.Grant is { } granted)
+            {
+                Cancel = CancellationTokenSource.CreateLinkedTokenSource(
+                    context.Owner.Entry.IdentityLossToken,
+                    granted.Lifetime,
+                    token
+                );
+                var left = granted.Deadline - Now();
+                if (left <= 0)
+                    Cancel.Cancel();
+                else
+                    Cancel.CancelAfter(TimeSpan.FromMilliseconds(left));
+            }
+            else
+                Cancel = new CancellationTokenSource();
             hostCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, Cancel.Token);
             Token = hostCancellation.Token;
             CommittedStatus = record["snapshotBase64"] is not null ? "waiting" : null;
@@ -132,11 +147,29 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     ? (int)Math.Clamp(Math.Truncate(count), 1, 200)
                     : 20;
                 var status = Text(args["status"]);
-                var rows = await store.ListAsync(context.LiteralOwner, limit, status, token);
+                var rows = await store.ListAsync(
+                    context.LiteralOwner,
+                    limit,
+                    status,
+                    token,
+                    SkillRunRequester.For(context.Owner)
+                );
                 // One compact row per run; script get returns a run's full record.
                 var output = new JsonArray();
                 foreach (var row in rows)
                 {
+                    if (row["skillRunGrant"] is not null)
+                    {
+                        var grant = GrantedToolScript.Project(row);
+                        output.Add(
+                            new JsonObject
+                            {
+                                ["runId"] = grant["runId"]?.DeepClone(),
+                                ["status"] = grant["status"]?.DeepClone(),
+                            }
+                        );
+                        continue;
+                    }
                     var summary = new JsonObject();
                     foreach (
                         var key in new[]
@@ -211,7 +244,7 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         while (true)
         {
             var id =
-                "tsr_"
+                (context.Grant is null ? "tsr_" : "tsr_grant_")
                 + Now()
                 + "_"
                 + System
@@ -247,6 +280,8 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                 ["updatedAt"] = now,
                 ["startedAt"] = now,
             };
+            if (context.Grant is { } grant)
+                record["skillRunGrant"] = grant.Record();
             if (sourceNode is not null)
                 record["sourceNode"] = sourceNode;
             if (context.SourceSkill is { } skill)
@@ -319,6 +354,15 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         {
             var record = await RequiredAsync(id, context, token);
             ToolScriptRunStore.RequireUnmanaged(record);
+            if (record["skillRunGrant"] is not null)
+            {
+                if (context.Grant is null)
+                    throw new InvalidDataException(
+                        "A granted run must be continued by its requester."
+                    );
+                if (GrantedToolScript.Expired(record))
+                    return GrantedToolScript.Project(record);
+            }
             var waiting = record["waiting"] as JsonObject;
             if (
                 Text(record["status"]) != "waiting"
@@ -377,7 +421,11 @@ internal sealed partial class MainToolScript : IAsyncDisposable
             )
             {
                 string? warning = null;
-                if (args["timeoutSecs"] is not null && Text(args["timeoutSecs"]) != "")
+                if (
+                    context.Grant is null
+                    && args["timeoutSecs"] is not null
+                    && Text(args["timeoutSecs"]) != ""
+                )
                 {
                     (var seconds, warning) = DetachWait(args["timeoutSecs"], DefaultDetachWait);
                     record["timeoutSecs"] = seconds;
@@ -395,7 +443,11 @@ internal sealed partial class MainToolScript : IAsyncDisposable
                     snapshot
                 );
             }
-            record["timeoutSecs"] = Timeout(args["timeoutSecs"], Number(record["timeoutSecs"], 30));
+            if (context.Grant is null)
+                record["timeoutSecs"] = Timeout(
+                    args["timeoutSecs"],
+                    Number(record["timeoutSecs"], 30)
+                );
             return await RunAsync(record, context, token, null, null, resume, snapshot);
         }
         finally
@@ -415,7 +467,13 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         var record =
             await store.ReadAsync(runId, token)
             ?? throw new InvalidDataException("ToolScript run not found: " + runId);
-        ToolScriptRunStore.RequireOwned(record, owner);
+        if (record["skillRunGrant"] is not null)
+            ToolScriptRunStore.RequireGrantRequester(
+                record,
+                new(SessionIdentity.Agent(owner), owner)
+            );
+        else
+            ToolScriptRunStore.RequireOwned(record, owner);
         return Project(record, lean: false);
     }
 
@@ -428,7 +486,13 @@ internal sealed partial class MainToolScript : IAsyncDisposable
         var record =
             await store.ReadAsync(id, token)
             ?? throw new InvalidDataException("ToolScript run not found: " + id);
-        ToolScriptRunStore.RequireOwned(record, context.LiteralOwner);
+        if (record["skillRunGrant"] is not null)
+            ToolScriptRunStore.RequireGrantRequester(
+                record,
+                context.Grant?.Requester ?? SkillRunRequester.For(context.Owner)
+            );
+        else
+            ToolScriptRunStore.RequireOwned(record, context.LiteralOwner);
         return record;
     }
 
@@ -440,7 +504,11 @@ internal sealed partial class MainToolScript : IAsyncDisposable
     {
         if (active.TryGetValue(id, out var run))
         {
-            if (run.RecordOwner != context.LiteralOwner)
+            if (
+                run.Context.Grant is { } grant
+                    ? grant.Requester != SkillRunRequester.For(context.Owner)
+                    : run.RecordOwner != context.LiteralOwner
+            )
                 throw new InvalidDataException("ToolScript run is not owned by this session.");
             run.RequestCancel();
             return new JsonObject

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.Telemetry;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Tools;
 
@@ -14,7 +15,8 @@ internal sealed partial class SessionToolExecutor(
     // What started an unattended dispatcher, as approval requests name it: timer or webhook.
     string unattendedOrigin = "timer",
     // The timer or webhook ID, for the activity record of an unattended run.
-    string? unattendedOriginId = null
+    string? unattendedOriginId = null,
+    GrantedToolScript? grantExecution = null
 ) : ITurnToolExecutor, ITurnToolControl
 {
     private int finishPending;
@@ -192,7 +194,13 @@ internal sealed partial class SessionToolExecutor(
                     ? "runtime"
                 : "turn",
             invocation.Value?.CallId,
-            scriptScope.Value?.RunId
+            scriptScope.Value?.RunId,
+            grantExecution?.Grant.Id ?? invocation.Value?.SkillGrant?.Id,
+            grantExecution?.Requester
+                ?? (
+                    invocation.Value?.SkillGrant is not null ? SkillRunRequester.For(hosted) : null
+                ),
+            grantExecution?.Grant.RunAs ?? invocation.Value?.SkillGrant?.RunAs
         );
 
     // While a foreground call waits, the Session's runtime state names the pending approval.
@@ -903,6 +911,19 @@ internal sealed partial class SessionToolExecutor(
                 }
                 if (invocation.Value is { } authorized)
                     authorized.Resolved = resolved;
+                if (
+                    resolved is { Source: "builtin", Name: "run_skill" }
+                    && resolved.Args.ContainsKey("grant")
+                )
+                {
+                    var grant = await sessions.RequireSkillRunGrantAsync(
+                        hosted,
+                        resolved.Args,
+                        cancellationToken
+                    );
+                    if (invocation.Value is { } grantCall)
+                        grantCall.SkillGrant = grant;
+                }
                 await AuthorizeAsync(resolved, cancellationToken, invocation.Value?.Target);
                 if (identity == hosted.Id)
                     break;
@@ -910,6 +931,8 @@ internal sealed partial class SessionToolExecutor(
             cancellationToken.ThrowIfCancellationRequested();
             if (!unattended)
                 hosted.Registry.Runner.AssertCanContinue();
+            if (grantExecution is not null)
+                await grantExecution.RequireAsync(cancellationToken);
             BroadcastVerboseToolStart(functionCall);
             dispatched = true;
             span?.SetTag("foxwarm.tool.started", true);
@@ -926,6 +949,7 @@ internal sealed partial class SessionToolExecutor(
                 // values are never altered.
                 if (
                     !Programmatic
+                    && invocation.Value?.SkillGrant is null
                     && ToolApprovalScope.Current?.Grants is { } grants
                     && string.Join(
                         "\n",
@@ -1419,7 +1443,6 @@ internal sealed partial class SessionToolExecutor(
             {
                 "run_script",
                 "start_toolscript_run",
-                "continue_script",
                 "list_toolscript_runs",
                 "get_toolscript_run",
                 "cancel_toolscript_run",
@@ -1427,6 +1450,8 @@ internal sealed partial class SessionToolExecutor(
         )
             handlers[name] = (owner, args, token) =>
                 owner.ExecuteToolScriptAsync(name, args, token);
+        handlers["continue_script"] = (owner, args, token) =>
+            owner.ExecuteContinueScriptAsync(args, token);
         handlers["run_skill"] = (owner, args, token) => owner.ExecuteRunSkillAsync(args, token);
         handlers["skill"] = (owner, args, token) => owner.ExecuteSkillAsync(args, token);
         foreach (
@@ -1631,6 +1656,7 @@ internal sealed class TurnToolInvocation(string callId)
     internal string? Cwd { get; set; }
     internal WorkspaceTools? Files { get; set; }
     internal WorkspaceTools? ExecFiles { get; set; }
+    internal SkillRunGrant? SkillGrant { get; set; }
     internal ToolScriptSourcePlacement? ScriptSource { get; set; }
     internal JsonObject? Timing { get; set; }
     internal JsonArray? ResolvedPaths { get; set; }

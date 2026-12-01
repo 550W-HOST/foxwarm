@@ -1,6 +1,6 @@
 # Unit: Tool authorization
 
-Files: `dotnet/Foxwarm/Tools/Authorization/AgentRulePolicy.cs`, `dotnet/Foxwarm/Tools/Authorization/IsolatedToolCompatibility.cs`, `dotnet/Foxwarm/Tools/Authorization/PolicyScriptRunner.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationAuthority.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationEvaluation.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationExplain.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationPolicy.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationToolDefinition.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationYaml.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationYamlGraph.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AuthorizationExplain.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolApprovalScope.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Approvals.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.SetupAuthorization.cs`
+Files: `dotnet/Foxwarm/Tools/Authorization/AgentRulePolicy.cs`, `dotnet/Foxwarm/Tools/Authorization/IsolatedToolCompatibility.cs`, `dotnet/Foxwarm/Tools/Authorization/PolicyScriptRunner.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationAuthority.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationEvaluation.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationExplain.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationPolicy.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationToolDefinition.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationYaml.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationYamlGraph.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AuthorizationExplain.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolApprovalScope.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Approvals.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.SetupAuthorization.cs`, `dotnet/Foxwarm/Tools/Authorization/SkillRunGrant.cs`, `dotnet/Foxwarm/Sessions/SessionManager.SkillRunGrants.cs`
 
 ## Purpose
 
@@ -144,6 +144,10 @@ The caller needs the generic grant for the builtin plus `node:master/read` of th
 - `AgentCatalog` parses and expands scripted layers asynchronously outside `stateGate`, pre-warms its per-Agent SHA-256 `ruleLayerCache` on create/update, caches deterministic parse errors per digest, and never caches transient failures.
 - Save paths (Setup → Authorization, `set_config` `tool-rules`, `POST`/`PUT /api/agents`, `create_agent`, `set_agent_rules`, `ctl agent create`/`set-rules`) expand and validate before writing, leaving the active policy unchanged on error. `set_config` surfaces the parser/script error for `tool-rules` while keeping `config`/`models` secret-silent.
 - An invalid scripted policy found at load fails closed like any invalid policy. `explain_tool_authorization` evaluates the expanded rules; converting between hand-written rules and an equivalent `script` yields an empty `ruleDiff`.
+
+## Skill run grants
+
+The global policy can declare static `skillRunGrants` alongside either rule source. A grant names a skill, an existing canonical execution Session, an absolute-duration budget in seconds, and exact Agent/Session or `externalId` callers. Admission requires membership and a caller-policy decision. An inbound caller needs allow. Runner-side calls use the execution Session's current policy and approval path. Continuation repeats caller admission on the original normalized `run_skill` arguments and checks the persisted grant and deadline. `explain-auth` reports grant matching alongside its existing policy evaluation and reports candidate changes in `grantDiff`. Runner details require runner inspection authority.
 
 ## Operation rules
 

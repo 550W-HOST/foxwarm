@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.ToolScript;
 
@@ -30,6 +31,10 @@ internal sealed class ToolScriptRunStore(string root)
         public void Dispose() => lane.Release();
     }
 
+    // Older readers cannot safely distinguish a granted snapshot from a runner-owned run.
+    private static string RecordName(string id) =>
+        (id.StartsWith("tsr_grant_", StringComparison.Ordinal) ? "grants/" : "") + id + ".json";
+
     internal string PathFor(string id)
     {
         if (
@@ -39,7 +44,7 @@ internal sealed class ToolScriptRunStore(string root)
             || id.Contains('\0')
         )
             throw new InvalidDataException("Invalid ToolScript runId.");
-        return Path.Combine(directory, id + ".json");
+        return Path.Combine(directory, RecordName(id));
     }
 
     internal bool Exists(string id) => File.Exists(PathFor(id));
@@ -65,13 +70,18 @@ internal sealed class ToolScriptRunStore(string root)
         string owner,
         int limit,
         string? status,
-        CancellationToken token
+        CancellationToken token,
+        SkillRunRequester? requester = null
     )
     {
         if (!Directory.Exists(directory))
             return [];
         var records = new List<JsonObject>();
-        foreach (var file in Directory.EnumerateFiles(directory, "*.json"))
+        var files = Directory.EnumerateFiles(directory, "*.json");
+        var grants = Path.Combine(directory, "grants");
+        if (requester is not null && Directory.Exists(grants))
+            files = files.Concat(Directory.EnumerateFiles(grants, "*.json"));
+        foreach (var file in files)
         {
             token.ThrowIfCancellationRequested();
             try
@@ -81,8 +91,18 @@ internal sealed class ToolScriptRunStore(string root)
                     budget.JsonValue(retained);
                 var record = await budget.ReadRecordAsync(file, token);
                 if (
-                    record["ownerSessionId"]?.GetValue<string>() != owner
-                    || status is not null && record["status"]?.GetValue<string>() != status
+                    (
+                        record["skillRunGrant"] is not null
+                            ? requester is null || !GrantedToolScript.MayAccess(record, requester)
+                            : record["ownerSessionId"]?.GetValue<string>() != owner
+                    )
+                    || status is not null
+                        && (
+                            GrantedToolScript.Expired(record)
+                            && SessionWait.Text(record["status"]) is "waiting" or "running"
+                                ? "cancelled"
+                                : SessionWait.Text(record["status"])
+                        ) != status
                 )
                     continue;
                 records.Add(record);
@@ -121,7 +141,7 @@ internal sealed class ToolScriptRunStore(string root)
         // Existing durability primitive; streaming avoids whole-record escaped UTF-16/UTF-8 copies.
         var writer = new AtomicJsonFile(
             root,
-            "state/toolscript-runs/" + id + ".json",
+            "state/toolscript-runs/" + RecordName(id),
             stage =>
             {
                 if (StageForTests is { } hook)
@@ -145,6 +165,12 @@ internal sealed class ToolScriptRunStore(string root)
     {
         if (record["ownerSessionId"]?.GetValue<string>() != owner)
             throw new InvalidDataException("ToolScript run is not owned by this session.");
+    }
+
+    internal static void RequireGrantRequester(JsonObject record, SkillRunRequester requester)
+    {
+        if (!GrantedToolScript.MayAccess(record, requester))
+            throw new InvalidDataException("The granted run is unavailable to this caller.");
     }
 
     internal static void RequireUnmanaged(JsonObject record)

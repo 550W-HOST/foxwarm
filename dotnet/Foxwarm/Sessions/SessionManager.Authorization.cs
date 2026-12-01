@@ -441,7 +441,10 @@ internal sealed partial class SessionManager
         if (operations is not null)
             request = request with { Operations = operations };
         else if (layers.Any(layer => layer.Policy.HasOperationRules))
-            request = request with { Operations = AuthorizationOperations(owner, resolved, request, files) };
+            request = request with
+            {
+                Operations = AuthorizationOperations(owner, resolved, request, files, policy),
+            };
         return new(
             request,
             layers

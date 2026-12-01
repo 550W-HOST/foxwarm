@@ -82,11 +82,36 @@ internal sealed partial class SessionToolExecutor
                 var request = new CtlHelpRequest(skillHelp.Command.Noun, skillHelp.Command.Verb);
                 if (
                     CtlHelp.Render(request, visible) is not { } commandHelp
-                    || !sessions.ToolVisible(hosted, "builtin", "run_skill", fixedArgs: skillHelp.Args)
+                    || (
+                        !skillHelp.Args.ContainsKey("grant")
+                        && !sessions.ToolVisible(
+                            hosted,
+                            "builtin",
+                            "run_skill",
+                            fixedArgs: skillHelp.Args
+                        )
+                    )
                 )
                     return CtlFailure(CtlHelp.Unknown(request), visible);
                 try
                 {
+                    if (skillHelp.Args.ContainsKey("grant"))
+                    {
+                        var entry = await sessions.GrantedSkillHelpAsync(
+                            hosted,
+                            skillHelp.Args,
+                            token
+                        );
+                        return new JsonObject
+                        {
+                            ["output"] = CtlHelp.Skill(
+                                commandHelp,
+                                entry.Info,
+                                entry.Run!,
+                                granted: true
+                            ),
+                        };
+                    }
                     var info = await sessions.SkillCatalog.RunnableAsync(
                         SessionWait.Text(skillHelp.Args["skillName"])!.Trim(),
                         Skills.RequestedAgent(SessionWait.Text(skillHelp.Args["agentName"]), hosted.Agent)
@@ -96,6 +121,8 @@ internal sealed partial class SessionToolExecutor
                 catch (Exception error)
                     when (error is InvalidDataException or IOException or UnauthorizedAccessException)
                 {
+                    if (skillHelp.Args.ContainsKey("grant"))
+                        return ToolFailure.Result("The granted skill is unavailable.");
                     if (Programmatic)
                         throw new InvalidDataException(error.Message);
                     return ToolFailure.Result(error.Message);

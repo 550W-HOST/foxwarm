@@ -1,6 +1,6 @@
 # Unit: .NET ordinary inbound MCP
 
-Files: `dotnet/Foxwarm/McpInboundHttp.cs`, `dotnet/Foxwarm/McpInboundCatalog.Ctl.cs`, `dotnet/Foxwarm/McpNodeFileDownload.cs`, `dotnet/Foxwarm/McpAttachedResponseStream.cs`, `dotnet/Foxwarm/McpExternalContext.cs`, `dotnet/Foxwarm/McpInboundCatalog.cs`, `dotnet/Foxwarm/McpInboundTools.json`, `dotnet/Foxwarm/McpInboundSessions.cs`, `dotnet/Foxwarm/McpInboundNodes.cs`, `dotnet/Foxwarm/Nodes/ExternalExecOwnership.cs`, `dotnet/Foxwarm/Nodes/NodeConnectionHub.External.cs`
+Files: `dotnet/Foxwarm/McpInboundHttp.cs`, `dotnet/Foxwarm/McpInboundCatalog.Ctl.cs`, `dotnet/Foxwarm/McpNodeFileDownload.cs`, `dotnet/Foxwarm/McpAttachedResponseStream.cs`, `dotnet/Foxwarm/McpExternalContext.cs`, `dotnet/Foxwarm/McpInboundCatalog.cs`, `dotnet/Foxwarm/McpInboundTools.json`, `dotnet/Foxwarm/McpInboundSessions.cs`, `dotnet/Foxwarm/McpInboundNodes.cs`, `dotnet/Foxwarm/Nodes/ExternalExecOwnership.cs`, `dotnet/Foxwarm/Nodes/NodeConnectionHub.External.cs`, `dotnet/Foxwarm/McpInboundCatalog.SkillRunGrants.cs`, `dotnet/Foxwarm.Tests/Mcp/InboundSkillRunGrantTests.cs`
 Secondary files: `dotnet/Foxwarm/HttpServer.cs`, `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm/McpClient.External.cs`, `dotnet/Foxwarm/McpClient.ExternalResults.cs`, `dotnet/Foxwarm/Nodes/RemoteExecAuthority.cs`, `dotnet/Foxwarm/Sessions/SessionRuntime.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionIngress.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Wait.cs`
 
 ## Purpose and Source ownership map
@@ -35,6 +35,8 @@ A per-POST `CancellationToken` flows through the public SDK request execution co
 `McpAttachedResponseStream` is a small public-API attachment seam for the SDK's one logical unsolicited GET writer. A real GET attaches its response body, flushes headers and only then becomes physically ready. A disconnected physical GET does not end the SDK task or initialized context; the same context can attach a successor without `Last-Event-ID` or initialize. Resumption headers are rejected because there is no event store. The application must distinguish this physical attachment from the existence of the SDK GET task.
 
 The seam intentionally depends on SDK 2.2.0 writing each complete SSE event in one `WriteAsync`. Attachment generation is captured before waiting on the SDK writer, so a stale queued send cannot acquire a successor response. Detachment clears body references immediately and tracks genuine in-flight write drain; write/flush/cancellation failure detaches only that physical attachment without poisoning the SDK writer. Sends with no ready attachment are dropped. It does not parse frames, retain an offline queue/event store, offer replay/retry, patch/fork/reflect into the SDK or create a general relay. `McpAttachmentTests` qualifies complete Unicode frames, held partial failures, stale sends and actual retirement drain against the real official SDK and the framework SSE reader; rerun it for SDK upgrades.
+
+The grant-only builtin entries are `run_skill`, `continue_script`, and `get_toolscript_run`. Their shared requester uses the authenticated external ID and current MCP context ID. A context release ends active delegated work. Ordinary Node exec and Session ownership use their established inbound adapters.
 
 ## Concrete catalog and retained effects
 

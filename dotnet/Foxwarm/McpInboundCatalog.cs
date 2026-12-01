@@ -311,6 +311,12 @@ internal sealed partial class McpInboundCatalog
         {
             var failed = result is null || result["isError"]?.GetValue<bool>() == true;
             var target = new JsonObject { ["name"] = tool };
+            var runId = SessionWait.Text(result?["structuredContent"]?["runId"]);
+            if (source == "builtin" && ExternalSkillRun(tool))
+            {
+                target["grantId"] = SessionWait.Text(callArgs["grant"]);
+                target["requester"] = SkillRunRequester.For(context).ToJson();
+            }
             if (source is not null)
                 target["source"] = source;
             if (source == "mcp" && scope is not null)
@@ -336,8 +342,13 @@ internal sealed partial class McpInboundCatalog
                         ? ToolFailure.Result("The external call failed.", "external_call_failed")
                         : new JsonObject(),
                     SessionToolExecutor.ActivitySummary(manager, tool, callArgs, null),
-                    new(0, "mcp-client", context.ExternalId),
-                    null
+                    new(
+                        0,
+                        "mcp-client",
+                        context.ExternalId,
+                        source == "builtin" && ExternalSkillRun(tool) ? context.Id : null
+                    ),
+                    runId
                 )
             );
         }
@@ -361,6 +372,7 @@ internal sealed partial class McpInboundCatalog
             : id;
         var valid =
             id is "builtin:node_pair_list" or "builtin:node_pair_approve"
+            || source == "builtin" && scope is null && ExternalSkillRun(name)
             || colon > 0 && slash > colon + 1 && slash < id.Length - 1;
         return (source, scope, name, valid);
     }
@@ -396,6 +408,15 @@ internal sealed partial class McpInboundCatalog
         CancellationToken token
     )
     {
+        if (source == "builtin" && scope is null && ExternalSkillRun(name))
+        {
+            var granted = await CallExternalSkillRunAsync(context, name, callArgs, token);
+            context.Require();
+            var reply = Result(granted);
+            if (granted.ContainsKey("error"))
+                reply["isError"] = true;
+            return reply;
+        }
         if (source == "builtin" && scope is null && name is "node_pair_list" or "node_pair_approve")
             return Result(await PairAsync(context, name, callArgs, token));
         if (scope is null)
@@ -489,6 +510,16 @@ internal sealed partial class McpInboundCatalog
                 )
                     tools.Add(("builtin", "", definition));
             }
+        if (
+            sources.Contains("builtin")
+            && ExternalSkillRunVisible(context, await manager.Authorization.LoadAsync(token))
+        )
+            foreach (var definition in ToolScriptToolDefinitions.Definitions().OfType<JsonObject>())
+                if (
+                    SessionWait.Text(definition["name"]) is { } capability
+                    && ExternalSkillRun(capability)
+                )
+                    tools.Add(("builtin", "", definition));
         if (sources.Contains("mcp"))
             foreach (
                 var server in mcp.ExternalServers()

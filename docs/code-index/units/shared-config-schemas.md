@@ -24,6 +24,8 @@ The package exports these through `@foxwarm/shared/configSchemas`; browser bundl
 - No schema endpoint, remote reference, file association, editor model URI, or dynamic completion logic lives here.
 - WebUI owns its in-memory URI/file-match wrappers and unsaved-document completion provider. Code's filesystem extension owns exact authoritative master-URI association and supplies serialized local content to Red Hat YAML.
 
+The authorization schema includes static `skillRunGrants` beside either rule source. Agent-local rule schemas continue to describe rule layers.
+
 ## Tests and integration
 
 - `toolAuthorizationPolicySchema.fixtures.json` is a corpus of policies with the parser's verdict. `ToolAuthorizationSchemaParityTests` (Main server) asserts each verdict and that `TOOL_AUTHORIZATION_OPERATIONS` equals the operation catalog; `configEditor.test.mjs` asserts the schema accepts every valid policy and rejects every invalid one not marked `server-only` or `yaml-syntax`. A grammar change updates the corpus with both sides.

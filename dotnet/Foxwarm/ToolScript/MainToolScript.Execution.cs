@@ -54,6 +54,7 @@ internal sealed partial class MainToolScript
         var oldSnapshot = Text(record["snapshotBase64"]);
         var persistenceFailure = false;
         var slice = Stopwatch.StartNew();
+        var pauseAtSliceLimit = detach is null && context.Grant is null;
         // Time spent waiting for approval decisions does not count toward the slice limit.
         var approvalWait = new ToolApprovalWaitMeter();
         using var approvalMeter = ToolApprovalWaitMeter.Enter(approvalWait);
@@ -113,7 +114,7 @@ internal sealed partial class MainToolScript
                 // A detachable run has no execution-time budget, like a background exec.
                 var configured = await worker.ConfigureAsync(
                     Required(record, "scriptName"),
-                    detach is null ? Number(record["timeoutSecs"], 30) : null,
+                    pauseAtSliceLimit ? Number(record["timeoutSecs"], 30) : null,
                     Budget(),
                     run.Cancel.Token
                 );
@@ -207,8 +208,12 @@ internal sealed partial class MainToolScript
                     );
                     // A run begun before image admission keeps the old promotion (no
                     // resultImages) for the result it eventually produces.
-                    if (record.ContainsKey("producedImages"))
-                        record["resultImages"] = AdmitResultImages(context.Owner, record, completed);
+                    if (context.Grant is null && record.ContainsKey("producedImages"))
+                        record["resultImages"] = AdmitResultImages(
+                            context.Owner,
+                            record,
+                            completed
+                        );
                     record["lastResult"] = completed;
                     record["status"] = "completed";
                     record["completedAt"] = Now();
@@ -325,6 +330,8 @@ internal sealed partial class MainToolScript
                 if (call.FunctionName == "ask_agent")
                 {
                     run.RequireHostAdmission();
+                    if (context.Grant is { } grant)
+                        await grant.RequireAsync(run.Token);
                     var question = positional.Count > 0 ? positional[0] : kwargs["question"];
                     hostBudget.JsonValue(question);
                     var text =
@@ -346,6 +353,8 @@ internal sealed partial class MainToolScript
                 JsonObject outcome;
                 try
                 {
+                    if (context.Grant is { } grant)
+                        await grant.RequireAsync(run.Token);
                     var value = await HostCallAsync(
                         call.FunctionName,
                         positional,
@@ -370,7 +379,10 @@ internal sealed partial class MainToolScript
                 run.Cancel.Token.ThrowIfCancellationRequested();
                 context.Owner.Entry.RequireIdentityAuthority();
                 // Detachable segments do not pause at the time limit; only their caller's wait ends.
-                if (detach is null && Elapsed().TotalSeconds >= Number(record["timeoutSecs"], 30))
+                if (
+                    pauseAtSliceLimit
+                    && Elapsed().TotalSeconds >= Number(record["timeoutSecs"], 30)
+                )
                 {
                     await WaitAsync("timeout", null, outcome);
                     return ProjectSlice();
@@ -398,7 +410,7 @@ internal sealed partial class MainToolScript
                 var rest = until - DateTimeOffset.UtcNow;
                 var pause = false;
                 // Detachable segments have no time limit, like a background exec.
-                if (detach is null)
+                if (pauseAtSliceLimit)
                 {
                     var remaining = TimeSpan.FromSeconds(Number(record["timeoutSecs"], 30)) - Elapsed();
                     if (rest > remaining)
@@ -483,7 +495,8 @@ internal sealed partial class MainToolScript
                 throw;
             record["status"] = run.CommittedStatus ?? "failed";
             var result = ProjectSlice();
-            result["error"] = error.Message;
+            if (context.Grant is null)
+                result["error"] = error.Message;
             if (persistenceFailure)
                 result["recordPersistenceFailed"] = true;
             return result;

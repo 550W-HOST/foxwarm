@@ -6,7 +6,14 @@ namespace Foxwarm.Sessions;
 
 // Where a waiting call came from: a model turn, a ToolScript run, a timer slice or the Claude
 // Code runtime. Unattended slices always get a finite deadline.
-internal sealed record ToolApprovalOrigin(string Kind, string? ToolCallId, string? RunId);
+internal sealed record ToolApprovalOrigin(
+    string Kind,
+    string? ToolCallId,
+    string? RunId,
+    string? GrantId = null,
+    SkillRunRequester? Requester = null,
+    string? RunAs = null
+);
 
 internal sealed record PendingToolApproval(
     string Id,
@@ -91,6 +98,12 @@ internal sealed partial class SessionManager
             ["tool"] = RecordTool(resolved),
             ["summary"] = SessionToolExecutor.ToolArgsPreview(resolved.Name, shown),
         };
+        if (origin.GrantId is not null)
+        {
+            record["grantId"] = origin.GrantId;
+            record["requester"] = origin.Requester?.ToJson();
+            record["runAs"] = origin.RunAs;
+        }
         if (required.Stage == ToolApprovalStage.Input)
             record["stage"] = "input";
         if (timeout is long seconds)

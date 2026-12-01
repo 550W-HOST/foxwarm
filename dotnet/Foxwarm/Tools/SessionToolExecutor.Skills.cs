@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Tools;
 
@@ -199,11 +200,29 @@ internal sealed partial class SessionToolExecutor
     // the caller's authority. Every nested call keeps its own gate.
     private async Task<JsonObject> ExecuteRunSkillAsync(JsonObject args, CancellationToken token)
     {
-        ToolRegistry.Keys(args, ["skillName", "args", "mode", "timeoutSecs", "agentName", "script"]);
-        var name =
-            SessionWait.Text(args["skillName"])?.Trim() is { Length: > 0 } skillName
-                ? skillName
-                : throw new InvalidDataException("skillName is required.");
+        if (args.ContainsKey("grant"))
+        {
+            var grant =
+                invocation.Value?.SkillGrant
+                ?? throw new InvalidOperationException("Skill run grant admission is unavailable.");
+            var result = await sessions.StartGrantedSkillAsync(
+                grant,
+                SkillRunRequester.For(hosted),
+                args,
+                hosted.Entry.IdentityLossToken,
+                hosted.Entry.RequireIdentityAuthority,
+                GrantedDetach(),
+                token
+            );
+            return result;
+        }
+        ToolRegistry.Keys(
+            args,
+            ["skillName", "args", "mode", "timeoutSecs", "agentName", "script"]
+        );
+        var name = SessionWait.Text(args["skillName"])?.Trim() is { Length: > 0 } skillName
+            ? skillName
+            : throw new InvalidDataException("skillName is required.");
         var agent = Skills.RequestedAgent(SessionWait.Text(args["agentName"]), hosted.Agent);
         var input = args["args"] ?? new JsonObject();
         SkillEntry entry;
@@ -243,5 +262,86 @@ internal sealed partial class SessionToolExecutor
         else if (entry.Run?.TimeoutSecs is { } seconds)
             start["timeoutSecs"] = seconds;
         return await ExecuteToolScriptAsync("run_skill", start, token, entry);
+    }
+
+    private ToolScriptDetach? GrantedDetach() =>
+        !Programmatic && !unattended
+            ? new()
+            {
+                Finished = (outcome, _) =>
+                    sessions.DeliverToolScriptRunEventAsync(
+                        hosted,
+                        SafeGrantedOutcome(outcome),
+                        Guid.NewGuid().ToString("N"),
+                        grant: true
+                    ),
+            }
+            : null;
+
+    internal static JsonObject SafeGrantedOutcome(JsonObject outcome)
+    {
+        if (SessionWait.Text(outcome["status"]) != "failed")
+            return outcome;
+        return new JsonObject
+        {
+            ["status"] = "failed",
+            ["runId"] = outcome["runId"]?.DeepClone(),
+            ["error"] = "The granted skill run failed.",
+        };
+    }
+
+    private async Task<JsonObject> ExecuteContinueScriptAsync(
+        JsonObject args,
+        CancellationToken token
+    )
+    {
+        if (
+            SessionWait.Text(args["runId"]) is not { } id
+            || await sessions.GrantedSkillRecordAsync(id, SkillRunRequester.For(hosted), token)
+                is not { } record
+        )
+            return await ExecuteToolScriptAsync("continue_script", args, token);
+        var original = sessions.GrantedSkillInvocation(record);
+        var grant = await sessions.RequireSkillRunGrantAsync(hosted, original, token);
+        if (invocation.Value is { } current)
+            current.SkillGrant = grant;
+        if (GrantedToolScript.Expired(record))
+            return GrantedToolScript.Project(record);
+        using var admission = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var deadline = (long)MainToolScript.Number(record["skillRunGrant"]!["deadlineAt"], 0);
+        admission.CancelAfter(
+            TimeSpan.FromMilliseconds(
+                Math.Max(0, deadline - DateTimeOffset.UtcNow.ToUnixTimeMilliseconds())
+            )
+        );
+        try
+        {
+            await AuthorizeAsync(
+                new("run_skill", "builtin", "run_skill", original),
+                admission.Token,
+                invocation.Value?.Target
+            );
+        }
+        catch (OperationCanceledException)
+            when (admission.IsCancellationRequested && !token.IsCancellationRequested)
+        {
+            return new JsonObject
+            {
+                ["runId"] = id,
+                ["status"] = "cancelled",
+                ["error"] = "The skill run grant deadline expired.",
+            };
+        }
+        var result = await sessions.ContinueGrantedSkillAsync(
+            record,
+            grant,
+            SkillRunRequester.For(hosted),
+            args,
+            hosted.Entry.IdentityLossToken,
+            hosted.Entry.RequireIdentityAuthority,
+            GrantedDetach(),
+            token
+        );
+        return result;
     }
 }

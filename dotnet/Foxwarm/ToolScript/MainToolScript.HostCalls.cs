@@ -315,6 +315,8 @@ internal sealed partial class MainToolScript
 
     private static JsonObject Project(JsonObject record, bool lean, string? stdoutDelta = null)
     {
+        if (record["skillRunGrant"] is not null)
+            return GrantedToolScript.Project(record);
         _ = new ToolScriptStdout(Text(record["stdout"]) ?? "");
         var budget = new ToolScriptDataBudget();
         budget.JsonValue(record);

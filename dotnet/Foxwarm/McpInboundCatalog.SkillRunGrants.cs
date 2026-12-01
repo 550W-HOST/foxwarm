@@ -1,0 +1,145 @@
+using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
+using Foxwarm.Tools;
+using Foxwarm.ToolScript;
+
+namespace Foxwarm;
+
+internal sealed partial class McpInboundCatalog
+{
+    private static bool ExternalSkillRun(string name) =>
+        name is "run_skill" or "continue_script" or "get_toolscript_run";
+
+    private SkillRunGrant RequireExternalSkillGrant(
+        McpExternalContext context,
+        ToolAuthorizationPolicy policy,
+        JsonObject args
+    )
+    {
+        context.Require();
+        SkillRunGrant grant;
+        try
+        {
+            grant = manager.RequireSkillRunGrant(policy, SkillRunRequester.For(context), args);
+        }
+        catch (ToolAuthorizationDeniedException error)
+        {
+            throw new McpInboundSafeException(error.Message);
+        }
+        var request = authorization.Request(context, "builtin", "run_skill", args);
+        var resolved = new ResolvedTool("run_skill", "builtin", "run_skill", args);
+        request = request with
+        {
+            Operations = OperationPlan.AuthorizationOperations(
+                resolved,
+                request,
+                new("master") { SkillGrantAgent = id => manager.GrantAgent(policy, id) }
+            ),
+        };
+        authorization.Require(context, request, policy);
+        return grant;
+    }
+
+    private async Task<JsonObject> CallExternalSkillRunAsync(
+        McpExternalContext context,
+        string name,
+        JsonObject args,
+        CancellationToken token
+    )
+    {
+        var requester = SkillRunRequester.For(context);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(
+            token,
+            context.Lifetime.Token
+        );
+        var lifetime = context.Lifetime.Token;
+        var detach = new ToolScriptDetach
+        {
+            Finished = async (outcome, _) =>
+            {
+                if (
+                    !context.Available
+                    || context.ReplyChannel is not { } channel
+                    || SessionWait.Text(outcome["runId"]) is not { } id
+                )
+                    return;
+                try
+                {
+                    await channel.NotifyAsync(
+                        $"Granted skill run `{id}` settled. Use `ctl script get {id}` to retrieve its status or result.",
+                        lifetime
+                    );
+                }
+                catch (McpInboundSafeException)
+                {
+                    // The connection may have no notification receiver. Retrieval remains available.
+                }
+            },
+        };
+        if (name == "run_skill")
+        {
+            var policy = await manager.Authorization.LoadAsync(wait.Token);
+            var grant = RequireExternalSkillGrant(context, policy, args);
+            return await manager.StartGrantedSkillAsync(
+                grant,
+                requester,
+                args,
+                lifetime,
+                context.Require,
+                detach,
+                wait.Token
+            );
+        }
+        if (name == "get_toolscript_run")
+            Keys(args, "runId");
+        var runId = Text(args, "runId", true)!;
+        var record =
+            await manager.GrantedSkillRecordAsync(runId, requester, wait.Token)
+            ?? throw new McpInboundSafeException("Granted run is unavailable.");
+        if (name == "get_toolscript_run")
+            return GrantedToolScript.Project(record);
+        var original = manager.GrantedSkillInvocation(record);
+        var resumed = RequireExternalSkillGrant(
+            context,
+            await manager.Authorization.LoadAsync(wait.Token),
+            original
+        );
+        return await manager.ContinueGrantedSkillAsync(
+            record,
+            resumed,
+            requester,
+            args,
+            lifetime,
+            context.Require,
+            detach,
+            wait.Token
+        );
+    }
+
+    private bool ExternalSkillRunVisible(McpExternalContext context, ToolAuthorizationPolicy policy)
+    {
+        var requester = SkillRunRequester.For(context);
+        foreach (var grant in policy.SkillRunGrants.Values)
+        {
+            if (!grant.Callers.Any(caller => caller.Matches(requester)))
+                continue;
+            var args = new JsonObject { ["skillName"] = grant.Skill, ["grant"] = grant.Id };
+            // An argument-constrained rule can still permit a concrete call. Discovery does
+            // not disclose the grant or its source; concrete help and calls check their facts.
+            var request = authorization.Request(context, "builtin", "run_skill", args) with
+            {
+                Operations =
+                [
+                    new(
+                        "skill.run_as",
+                        new() { ["targetAgent"] = manager.GrantAgent(policy, grant.Id) },
+                        new() { ["grant"] = grant.Id }
+                    ),
+                ],
+            };
+            if (ToolAuthorizationEvaluation.Visible(policy, request))
+                return true;
+        }
+        return false;
+    }
+}

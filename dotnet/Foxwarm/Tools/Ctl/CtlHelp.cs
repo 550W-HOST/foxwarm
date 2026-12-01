@@ -320,18 +320,23 @@ internal static class CtlHelp
 
     // `skill run <name> --help`: the command's help, then what running that skill does and the
     // arguments --args takes, read from its run schema.
-    internal static string Skill(string commandHelp, SkillInfo info, SkillRun run)
+    internal static string Skill(
+        string commandHelp,
+        SkillInfo info,
+        SkillRun run,
+        bool granted = false
+    )
     {
         var builder = new StringBuilder(commandHelp.TrimEnd())
             .Append("\n\nSkill `")
             .Append(info.Name)
-            .Append("` (")
-            .Append(info.SourceLabel)
-            .Append(")\nEffect: ")
-            .Append(run.Effect)
-            .Append("\nMode: ")
-            .Append(run.Mode);
-        if (run.TimeoutSecs is { } seconds)
+            .Append('`');
+        if (!granted)
+            builder.Append(" (").Append(info.SourceLabel).Append(')');
+        builder.Append("\nEffect: ").Append(run.Effect);
+        if (!granted)
+            builder.Append("\nMode: ").Append(run.Mode);
+        if (!granted && run.TimeoutSecs is { } seconds)
             builder
                 .Append(", time budget ")
                 .Append(seconds.ToString(System.Globalization.CultureInfo.InvariantCulture))

@@ -10,6 +10,8 @@ The .NET MCP boundary owns ordinary inbound external contexts, explicit Session 
 - [Outbound MCP client](../units/mcp.md)
 - [Instance-shared outbound OAuth](../units/dotnet-mcp-oauth.md)
 
+**Inbound skill grants.** `foxwarm_call` and inbound `ctl` can start, continue, or retrieve an explicitly granted skill run. Start and continuation require authenticated exact grant membership and an allow decision. Continuation and retrieval are bound to the same MCP context. Clients can poll by run ID; an active notification receiver can also learn when a detached segment settles. See [the inbound adapter](../units/dotnet-inbound-mcp.md).
+
 ## Cross-module contract
 
 Tool resolution and authorization remain canonical in [Tools, permissions, and exec](../threads/tools-permissions-and-exec.md); this module supplies both the client side and the separately authorized external-context entry.

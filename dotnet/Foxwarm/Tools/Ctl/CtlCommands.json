@@ -2645,15 +2645,22 @@
     {
       "path": "skill run",
       "summary": "Run a skill's entry script without loading the skill.",
-      "help": "Without --script, only a skill listed with a `<run>` element can be run; `ctl skill run <name> --help` shows what running it does and the arguments --args takes. --script runs another ToolScript file of the skill instead, and its --args are passed unchecked. Either way it runs as an ordinary ToolScript run: it returns the script's result, pauses for `continue_script` at its time budget, and each tool call it makes is checked as yours.",
+      "help": "Without --script, only a skill listed with a `<run>` element can be run; `ctl skill run <name> --help` shows what running it does and the arguments --args takes. --script runs another ToolScript file of the skill instead, and its --args are passed unchecked. Ordinary runs use your authority. Use --grant to request a configured delegation with its own deadline.",
       "ingress": [
-        "model"
+        "model",
+        "external"
       ],
       "target": {
         "source": "builtin",
         "name": "run_skill"
       },
       "params": [
+        {
+          "name": "grant",
+          "type": "string",
+          "kind": "flag",
+          "help": "Run the skill using this installation grant."
+        },
         {
           "name": "skillName",
           "type": "string",
@@ -3725,11 +3732,24 @@
       ]
     },
     {
+      "path": "script continue",
+      "summary": "Resume a paused granted run.",
+      "help": "Pass the continuation ID from the run's question, and optionally answer with --input @input.",
+      "ingress": ["external"],
+      "target": { "source": "builtin", "name": "continue_script" },
+      "params": [
+        { "name": "runId", "type": "string", "kind": "positional", "required": true, "help": "Run ID." },
+        { "name": "continuationId", "type": "string", "kind": "positional", "required": true, "help": "Question's continuation ID." },
+        { "name": "input", "type": "json", "kind": "flag", "help": "Answer supplied to the script." }
+      ]
+    },
+    {
       "path": "script get",
       "summary": "Inspect a ToolScript run.",
       "help": "Shows its status, pause details, accumulated output and tool activity.",
       "ingress": [
-        "model"
+        "model",
+        "external"
       ],
       "target": {
         "source": "builtin",

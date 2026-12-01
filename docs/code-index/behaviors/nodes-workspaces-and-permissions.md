@@ -60,6 +60,8 @@ Legacy isolation is retired: formerly isolated Agents are migrated at startup to
 
 Restricted text ingress must classify commands consistently with the actual dispatcher: alternate supported whitespace or mention forms cannot grant management effects, and ordinary non-command text must remain ordinary input. This concerns the [scoped WebUI entry boundary](../modules/webui.md#d-webui-identity-session-scope), not administrator selected-Session authority. The concrete admission and command paths are in [WebUI](../units/dotnet-webui-core.md) and [Router ingress](../units/message-routing.md).
 
+A [skill run grant](./automation-and-scheduled-work.md#run-a-skill-as-a-configured-session) admits one delegated invocation. The execution Session's live policy and each resolved Node's service boundaries govern its effects.
+
 ### Discoverable is not necessarily invocable
 
 Discovery, default schema injection, strict authorization, and execution are separate stages:

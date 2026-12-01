@@ -8,6 +8,7 @@ namespace Foxwarm.Tools;
 internal sealed record PlanContext(string CurrentNode)
 {
     internal string? PolicyPath { get; init; }
+    internal Func<string, string?>? SkillGrantAgent { get; init; }
 
     // The authorization subtree of a Node, the Node first (node_remove cascades).
     internal Func<string, IReadOnlyList<string>?>? Subtree { get; init; }
@@ -849,6 +850,11 @@ internal sealed partial record OperationPlan(
                     return value is not null;
                 case "agent-or-caller":
                     value = ChildAgent();
+                    return value is not null;
+                case "skill-grant-agent":
+                    value = Text("grant") is { } grant
+                        ? context.SkillGrantAgent?.Invoke(grant)
+                        : null;
                     return value is not null;
                 case "skill-agent":
                     value = facts?.Agent is string skillCaller

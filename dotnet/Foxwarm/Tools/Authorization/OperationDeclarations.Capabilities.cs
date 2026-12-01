@@ -109,7 +109,18 @@ internal static partial class OperationDeclarations
         // SKILL.md), then it runs as the caller's inline script.
         Declare(
             "builtin:run_skill",
-            [Call(Op("agent.view", "targetAgent=skill-agent"))],
+            [
+                Call(Op("agent.view", "targetAgent=skill-agent")) with
+                {
+                    When = "!arg:grant",
+                },
+                new(
+                    "grant",
+                    null,
+                    [Op("skill.run_as", "targetAgent=skill-grant-agent", "with.grant=arg:grant")],
+                    When: "arg:grant"
+                ),
+            ],
             [Primary(), Nested("each call_tool or ctl() call under its own gate"), ModelRequest()]
         ),
         Declare(

@@ -460,7 +460,7 @@ internal static class IsolationMigrationRules
                 ["agentName"] = agentName.DeepClone(),
             };
             Add("skill", skill);
-            // Skill scripts run as the Session: every call they make meets this layer.
+            // Ordinary skill scripts run as the Session. An explicit installation grant may select another execution Session after caller admission.
             var run = Builtin("run_skill");
             run["args"] = new JsonObject { ["agentName"] = agentName.DeepClone() };
             Add("skill-run", run);

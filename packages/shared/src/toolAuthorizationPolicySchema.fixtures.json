@@ -2,6 +2,21 @@
   "description": "Tool authorization policies with the Main server parser's verdict. The shared schema must accept every valid policy and reject every invalid one except those marked server-only (rules the parser checks across fields) or yaml-syntax.",
   "cases": [
     {
+      "name": "skill-run-grants",
+      "yaml": "version: 1\nrules: []\nskillRunGrants:\n  - id: probe\n    skill: inspection/probe\n    runAs: worker/main\n    timeoutSecs: 120\n    callers: [{agent: review, session: review/main}, {externalId: example-client}]\n",
+      "valid": true
+    },
+    {
+      "name": "scripted-skill-run-grants",
+      "yaml": "version: 1\nscript: return []\nskillRunGrants:\n  - id: probe\n    skill: inspection/probe\n    runAs: worker/main\n    timeoutSecs: 120\n    callers: [{agent: review, session: review/main}, {externalId: example-client}]\n",
+      "valid": true
+    },
+    {
+      "name": "skill-run-grants-mixed-caller-selector",
+      "yaml": "version: 1\nskillRunGrants:\n  - id: probe\n    skill: inspection/probe\n    runAs: worker/main\n    timeoutSecs: 120\n    callers: [{agent: review, session: review/main}, {agent: review, externalId: example-client}]\n",
+      "valid": false
+    },
+    {
       "name": "minimal",
       "yaml": "version: 1\n",
       "valid": true

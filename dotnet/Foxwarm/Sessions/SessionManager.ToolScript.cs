@@ -64,14 +64,15 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         JsonObject outcome,
         string segment,
-        IReadOnlyList<JsonObject>? deliveries = null
+        IReadOnlyList<JsonObject>? deliveries = null,
+        bool grant = false
     )
     {
         var runId = SessionWait.Text(outcome["runId"]) ?? "";
         return CommitBackgroundEventAsync(
             owner,
             runId,
-            ToolScriptRunEvent(outcome),
+            ToolScriptRunEvent(outcome, grant),
             "toolscript-run:" + runId + ":" + segment,
             // UI-only evidence of what the run delivered after it was handed off.
             deliveries is { Count: > 0 }
@@ -82,7 +83,7 @@ internal sealed partial class SessionManager
 
     private const int ToolScriptEventValueLimit = 1000;
 
-    internal static string ToolScriptRunEvent(JsonObject outcome)
+    internal static string ToolScriptRunEvent(JsonObject outcome, bool grant = false)
     {
         static string Bounded(string text) =>
             text.Length <= ToolScriptEventValueLimit
@@ -122,7 +123,8 @@ internal sealed partial class SessionManager
                     );
             if (SessionWait.Text(outcome["error"]) is { } error)
                 text.Append("\nerror: ").Append(Line(error));
-            text.Append("\nget_toolscript_run returns the full output and result.");
+            if (!grant)
+                text.Append("\nget_toolscript_run returns the full output and result.");
         }
         return text.Append("\n</foxwarm-system>").ToString();
     }

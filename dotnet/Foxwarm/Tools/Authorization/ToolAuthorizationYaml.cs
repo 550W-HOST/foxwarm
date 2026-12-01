@@ -37,6 +37,10 @@ internal static class ToolAuthorizationYaml
         ScalarList,
         ScalarOrList,
         Data,
+        SkillRunGrants,
+        SkillRunGrant,
+        SkillRunCallers,
+        SkillRunCaller,
     }
 
     private const int MaxDataDepth = 32;
@@ -119,11 +123,9 @@ internal static class ToolAuthorizationYaml
             : throw new InvalidDataException("Tool policy `script` must be a string.");
         if (string.IsNullOrWhiteSpace(script))
             throw new InvalidDataException("Tool policy `script` must be a non-empty string.");
-        var normalizedRoot = new JsonObject
-        {
-            ["version"] = 1,
-            ["defaultAction"] = defaultAction,
-        };
+        var normalizedRoot = new JsonObject { ["version"] = 1, ["defaultAction"] = defaultAction };
+        if (root.ContainsKey("skillRunGrants"))
+            normalizedRoot["skillRunGrants"] = root["skillRunGrants"]?.DeepClone();
         return (script, root["data"], normalizedRoot);
     }
 
@@ -201,6 +203,8 @@ internal static class ToolAuthorizationYaml
                     shape
                     is not (
                         Shape.Rules
+                        or Shape.SkillRunGrants
+                        or Shape.SkillRunCallers
                         or Shape.Matcher
                         or Shape.Argument
                         or Shape.Tool
@@ -213,7 +217,13 @@ internal static class ToolAuthorizationYaml
                 var maximum = shape == Shape.Rules ? 256 : 64;
                 if (sequence.Count > maximum)
                     throw new InvalidDataException("Policy sequence exceeds its item limit.");
-                var child = shape == Shape.Rules ? Shape.Rule : Shape.Scalar;
+                var child = shape switch
+                {
+                    Shape.Rules => Shape.Rule,
+                    Shape.SkillRunGrants => Shape.SkillRunGrant,
+                    Shape.SkillRunCallers => Shape.SkillRunCaller,
+                    _ => Shape.Scalar,
+                };
                 var list = new JsonArray();
                 foreach (var item in sequence)
                     list.Add(Convert(item, child, active, ref dataNodes, depth + 1));
@@ -228,9 +238,19 @@ internal static class ToolAuthorizationYaml
             // A rule with `op` is an operation rule, with its own selector shapes.
             if (shape == Shape.Rule && keys.Any(pair => pair.Key == "op"))
                 shape = Shape.OperationRule;
-            var allowed = shape switch
+            string[]? allowed = shape switch
             {
-                Shape.Root => new[] { "version", "defaultAction", "rules", "script", "data" },
+                Shape.Root =>
+                [
+                    "version",
+                    "defaultAction",
+                    "rules",
+                    "script",
+                    "data",
+                    "skillRunGrants",
+                ],
+                Shape.SkillRunGrant => ["id", "callers", "skill", "runAs", "timeoutSecs"],
+                Shape.SkillRunCaller => ["agent", "session", "externalId"],
                 Shape.Rule =>
                 [
                     "id",
@@ -301,6 +321,8 @@ internal static class ToolAuthorizationYaml
                 {
                     Shape.Root when pair.Key == "rules" => Shape.Rules,
                     Shape.Root when pair.Key == "data" => Shape.Data,
+                    Shape.Root when pair.Key == "skillRunGrants" => Shape.SkillRunGrants,
+                    Shape.SkillRunGrant when pair.Key == "callers" => Shape.SkillRunCallers,
                     Shape.OperationRule => pair.Key switch
                     {
                         "op" or "session" or "channel" or "nodeTool" or "model" =>

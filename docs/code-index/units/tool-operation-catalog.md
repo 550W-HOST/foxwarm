@@ -33,6 +33,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `history.search` | target Agent (always the caller's own) | — | vector `recall` with `scope: current-agent`; `recall` rejects `agentName` |
 | `agent.list` | — | — | rows filtered |
 | `agent.view` | target Agent | — | `skill` and `run_skill` (an omitted target is the caller's Agent); the inherited Agent of `create_agent` / `set_agent_inherit` |
+| `skill.run_as` | target Agent | `grant` | `run_skill` using an explicit installation grant |
 | `agent.create` | prospective Agent | — | `create_agent`, `move_session(createAgent)` |
 | `agent.manage` | target Agent | `change: rules\|inherit` | `set_agent_rules`, `set_agent_inherit` |
 | `task.create` | — | `assigned` | normalized `task` action and owner presence |
@@ -132,6 +133,8 @@ Notation:
 | `list_secrets` / `list_mcp_servers` | `secret.list` / `mcp.list` | P |
 | `mcp_config` | `mcp.manage(server)`, `[secret.use]` | P |
 | `mcp_notifications` | `mcp.subscribe(server, action)` | P; R reception recheck |
+
+The granted branch of `run_skill` derives `skill.run_as` from the policy's execution Agent and grant ID. Granted records use requester-scoped ownership for `continue_script`, `list_toolscript_runs`, `get_toolscript_run`, and `cancel_toolscript_run`. A granted continuation crosses the original `run_skill` gate before resuming as the execution Session. Ordinary run operations remain owner-scoped.
 
 ## Inbound adapter mapping
 

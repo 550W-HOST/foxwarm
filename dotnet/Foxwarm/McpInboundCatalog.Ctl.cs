@@ -40,6 +40,25 @@ internal sealed partial class McpInboundCatalog
                     return Error("Give the MCP server with --server or in the tool ID.");
                 return await ToolHelpAsync(context, target, token);
             }
+            case CtlSkillHelp skillHelp:
+            {
+                var policy = await manager.Authorization.LoadAsync(token);
+                var grant = RequireExternalSkillGrant(context, policy, skillHelp.Args);
+                var agent = manager.GrantAgent(policy, grant.Id)!;
+                var entry = await manager.SkillCatalog.ReadGrantedEntryAsync(
+                    grant.Skill,
+                    agent,
+                    token
+                );
+                var request = new CtlHelpRequest(skillHelp.Command.Noun, skillHelp.Command.Verb);
+                var skillUsage =
+                    CtlHelp.Render(request, visible, Ingress) ?? skillHelp.Command.Summary;
+                return Result(
+                    JsonValue.Create(
+                        CtlHelp.Skill(skillUsage, entry.Info, entry.Run!, granted: true)
+                    )
+                );
+            }
             case CtlCall call:
                 if (CtlParser.DescribeCall(call.Descriptor) is not { } described)
                     return Error(CtlHelp.Error(new CtlError("Invalid tool ID.", call.Command), visible, Ingress));
@@ -79,6 +98,7 @@ internal sealed partial class McpInboundCatalog
                         return await CallAsync(context, "foxwarm_session", mapped, token);
                     case "node list" or "node status" or "node select":
                         return await CallAsync(context, "foxwarm_node", mapped, token);
+                    case "skill run" or "script continue" or "script get":
                     case "node pending" or "node approve":
                         return await CallTargetAsync(context, "builtin", null, target.Name, mapped, token);
                 }
@@ -113,13 +133,19 @@ internal sealed partial class McpInboundCatalog
     // commands are filtered by discovery itself.
     private bool CtlVisible(McpExternalContext context, CtlCommand command) =>
         command.Source != "builtin"
-        || authorization.Visible(
-            context,
-            authorization.Request(
-                context,
-                "builtin",
-                command.Name!,
-                command.Fixed is { } fixedArgs ? (JsonObject)fixedArgs.DeepClone() : new JsonObject()
-            )
+        || (
+            ExternalSkillRun(command.Name!)
+                ? ExternalSkillRunVisible(context, manager.Authorization.Load())
+                : authorization.Visible(
+                    context,
+                    authorization.Request(
+                        context,
+                        "builtin",
+                        command.Name!,
+                        command.Fixed is { } fixedArgs
+                            ? (JsonObject)fixedArgs.DeepClone()
+                            : new JsonObject()
+                    )
+                )
         );
 }

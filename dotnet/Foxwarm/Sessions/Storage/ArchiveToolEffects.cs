@@ -328,6 +328,16 @@ internal static class ArchiveToolEffects
     private static string? Refs(JsonObject? meta, JsonObject? subcall)
     {
         var refs = new JsonObject();
+        if (
+            subcall?["target"] is JsonObject targetInfo
+            && Text(targetInfo["grantId"]) is { } grantId
+        )
+            refs["skillRunGrant"] = new JsonObject
+            {
+                ["grantId"] = Bounded(grantId, MaxText),
+                ["runAs"] = Bounded(Text(targetInfo["runAs"]), MaxText),
+                ["requester"] = targetInfo["requester"]?.DeepClone(),
+            };
         if (meta?["resolvedPaths"] is JsonArray paths)
         {
             var resolved = new JsonArray(
@@ -570,7 +580,7 @@ internal static class ArchiveToolEffects
         string? fallbackNode = null
     )
     {
-        var subcall = new JsonObject();
+        var subcall = new JsonObject { ["target"] = target?.DeepClone() };
         if (exec is not null)
             subcall["exec"] = exec.DeepClone();
         if (deliveries is { Count: > 0 })

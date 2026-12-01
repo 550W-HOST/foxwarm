@@ -13,13 +13,14 @@ internal sealed partial class SessionManager
         SessionOwner owner,
         ResolvedTool resolved,
         ToolAuthorizationRequest request,
-        WorkspaceTools? files = null
+        WorkspaceTools? files = null,
+        ToolAuthorizationPolicy? policy = null
     )
     {
         var operations = OperationPlan.AuthorizationOperations(
             resolved,
             request,
-            OperationContext(owner, files)
+            OperationContext(owner, files, policy: policy)
         );
         // Agents this call creates: every operation on them targets a new descendant.
         var created = operations
@@ -36,11 +37,14 @@ internal sealed partial class SessionManager
     internal PlanContext OperationContext(
         SessionOwner owner,
         WorkspaceTools? files,
-        AuthorizationAssessment? assessment = null
+        AuthorizationAssessment? assessment = null,
+        ToolAuthorizationPolicy? policy = null
     ) =>
         new(CurrentNode(owner))
         {
             PolicyPath = authorization.PolicyPath,
+            SkillGrantAgent = id =>
+                GrantAgent(policy ?? assessment?.Layers.FirstOrDefault()?.Policy, id),
             Subtree = id =>
             {
                 try

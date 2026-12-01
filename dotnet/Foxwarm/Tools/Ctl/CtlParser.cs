@@ -678,7 +678,11 @@ internal static partial class CtlParser
             if (command is { Source: "builtin", Name: "run_skill" } && assigned.ContainsKey("skillName"))
             {
                 var skill = new JsonObject();
-                foreach (var parameter in command.Parameters.Where(parameter => parameter.Name is "skillName" or "agentName"))
+                foreach (
+                    var parameter in command.Parameters.Where(parameter =>
+                        parameter.Name is "skillName" or "agentName" or "grant"
+                    )
+                )
                     if (assigned.TryGetPropertyValue(parameter.Name, out var value))
                         SetPath(skill, parameter.Arg, value?.DeepClone());
                 return new CtlSkillHelp(command, skill);

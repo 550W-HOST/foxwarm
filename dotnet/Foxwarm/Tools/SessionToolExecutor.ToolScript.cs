@@ -87,22 +87,42 @@ internal sealed partial class SessionToolExecutor
                 );
         }
     }
+
+    private static JsonObject GrantActivityTarget(JsonObject? target, GrantedToolScript grant)
+    {
+        var result = target is null ? new JsonObject() : (JsonObject)target.DeepClone();
+        result["grantId"] = grant.Grant.Id;
+        result["requester"] = grant.Requester.ToJson();
+        result["runAs"] = grant.Grant.RunAs;
+        return result;
+    }
+
     internal ToolScriptDataBudget? ScriptBudget => scriptScope.Value?.Budget;
 
     // A detached run's calls no longer belong to the turn that started it.
     private bool ScriptDetached => scriptScope.Value?.Detach?.Detached == true;
 
-    private async Task<JsonObject> ExecuteToolScriptAsync(
+    internal async Task<JsonObject> ExecuteToolScriptAsync(
         string name,
         JsonObject args,
         CancellationToken token,
         // A runnable skill's entry, for run_skill: inline source plus provenance.
-        SkillEntry? skill = null
+        SkillEntry? skill = null,
+        GrantedToolScript? grant = null,
+        ToolScriptDetach? grantDetach = null
     )
     {
         var rootCall = invocation.Value;
         // The slice's own invocation and approval scope: model requests are assessed as it.
-        var slice = rootCall?.Resolved ?? new ResolvedTool(name, "builtin", name, args);
+        var sliceArgs = grant is null
+            ? args
+            : new JsonObject
+            {
+                ["skillName"] = grant.Grant.Skill,
+                ["args"] = grant.Invocation["args"]?.DeepClone(),
+                ["mode"] = grant.Invocation["mode"]?.DeepClone(),
+            };
+        var slice = rootCall?.Resolved ?? new ResolvedTool(name, "builtin", name, sliceArgs);
         var sliceScope =
             ToolApprovalScope.Current is { } owned && ReferenceEquals(owned.Owner, hosted)
                 ? owned
@@ -115,20 +135,23 @@ internal sealed partial class SessionToolExecutor
         // Only an attended top-level call can hand a background run off; timer, webhook and
         // nested runs keep the slice contract.
         var detach =
-            !nested && !unattended && name is "run_script" or "continue_script" or "run_skill"
-                ? new ToolScriptDetach
-                {
-                    // One event identity per detached segment; a run can detach again after
-                    // an ask_agent continuation.
-                    Finished = (outcome, deliveries) =>
-                        sessions.DeliverToolScriptRunEventAsync(
-                            hosted,
-                            outcome,
-                            Guid.NewGuid().ToString("N"),
-                            deliveries
-                        ),
-                }
-                : null;
+            grantDetach
+            ?? (
+                !nested && !unattended && name is "run_script" or "continue_script" or "run_skill"
+                    ? new ToolScriptDetach
+                    {
+                        // One event identity per detached segment; a run can detach again after
+                        // an ask_agent continuation.
+                        Finished = (outcome, deliveries) =>
+                            sessions.DeliverToolScriptRunEventAsync(
+                                hosted,
+                                outcome,
+                                Guid.NewGuid().ToString("N"),
+                                deliveries
+                            ),
+                    }
+                    : null
+            );
         // A run nested in a detached run is detached from the turn as well.
         var effectiveDetach = detach ?? scriptScope.Value?.Detach;
         ToolScriptContext context = null!;
@@ -216,7 +239,9 @@ internal sealed partial class SessionToolExecutor
                                 hosted.Agent,
                                 unattended ? unattendedOrigin + "-script" : "model",
                                 effectStarted,
-                                execution.Target,
+                                grantExecution is null
+                                    ? execution.Target
+                                    : GrantActivityTarget(execution.Target, grantExecution),
                                 resolved.Name,
                                 execution.ExecPlacement,
                                 execution.Response,
@@ -280,6 +305,8 @@ internal sealed partial class SessionToolExecutor
                     unknown = error;
                 }
                 await AuthorizeModelRequestAsync(slice, sliceScope, sliceFiles, key, currentToken);
+                if (grantExecution is not null)
+                    await grantExecution.RequireAsync(currentToken);
                 if (unknown is not null)
                     throw unknown;
                 return await sessions.RequestToolScriptModelAsync(
@@ -410,6 +437,7 @@ internal sealed partial class SessionToolExecutor
             WaitScope = waitScope,
             Detach = detach,
             SourceSkill = skill,
+            Grant = grant,
         };
         try
         {
@@ -438,7 +466,7 @@ internal sealed partial class SessionToolExecutor
                 if (armed.Response is JsonObject response && response["error"] is not null)
                     return response;
             }
-            return result;
+            return grant is null ? result : SafeGrantedOutcome(result);
         }
         catch
         {
