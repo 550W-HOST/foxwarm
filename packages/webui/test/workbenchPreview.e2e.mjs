@@ -221,7 +221,7 @@ async function clickReadyControl(page, selector) {
 async function state(page) {
   return page.evaluate(() => {
     const { state } = JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4'))
-    return { tabsById: state.tabsById, root: state.root, hash: decodeURIComponent(location.hash), active: state.root.kind === 'pane' ? state.root.activeTabId : state.root.children.map(pane => pane.activeTabId) }
+    return { tabsById: state.tabsById, root: state.root, focusedPaneId: state.focusedPaneId, hash: decodeURIComponent(location.hash), active: state.root.kind === 'pane' ? state.root.activeTabId : state.root.children.map(pane => pane.activeTabId) }
   })
 }
 
@@ -642,7 +642,7 @@ test('whole-pane dragging preserves its tabs and selection across splits, includ
     assert.ok(await page.evaluate(() => window.__paneMoveChats.every(root => root.isConnected)), 'whole-pane movement keeps both existing Chat roots')
     assert.equal(await page.evaluate(() => window.__historyReads.length), await page.evaluate(() => window.__paneMoveHistory), 'whole-pane movement does not initialize history again')
     const moved = await state(page)
-    assert.deepEqual(findFixturePane(moved.root, 'pane-main'), { ...layout.children[0], collapsed: false })
+    assert.deepEqual(findFixturePane(moved.root, 'pane-main'), findFixturePane(initial.root, 'pane-main'))
     assert.deepEqual(moved.tabsById, initial.tabsById, 'moving a pane does not replace, promote, close, or duplicate its tabs')
     assert.equal(moved.root.children[1].direction, 'row')
     assert.deepEqual(moved.root.children[1].children.map(pane => pane.id), ['pane-inner-bottom', 'pane-main'])
@@ -1078,10 +1078,10 @@ test('Workbench tab restore, keyboard Close and active-close fallback retain nor
     await assertTabVisible(page, 'chat:scroll-b-9')
     const close = await (await page.$('[data-tab-id="chat:scroll-b-9"] button[title="Close tab"]')).boundingBox()
     await mousePressAt(page, { x: close.x + close.width / 2, y: close.y + close.height / 2 })
-    await assertTabVisible(page, 'chat:scroll-b-10')
+    await assertTabVisible(page, 'chat:scroll-b-11')
     const snapshot = await state(page)
-    assert.equal(snapshot.root.children[1].activeTabId, 'chat:scroll-b-10')
-    assert.equal(snapshot.hash, '#tab/chat:scroll-b-10')
+    assert.equal(snapshot.root.children[1].activeTabId, 'chat:scroll-b-11')
+    assert.equal(snapshot.hash, '#tab/chat:scroll-b-11')
     assert.equal(snapshot.tabsById['chat:scroll-b-9'], undefined)
   } finally { await page.close() }
 })
@@ -2317,7 +2317,7 @@ test('Tasks and Nodes popup entries close the preview and activate singleton pag
     await page.reload({ waitUntil: 'domcontentloaded' })
     await waitForWebUiReady(page)
     await page.waitForSelector('[data-node-surface]')
-    assert.deepEqual(await page.$$eval('.foxwarm-system-tab', buttons => buttons.map(button => button.textContent)), ['Agents', 'Sessions', 'Nodes', 'Timers', 'Webhooks', 'Usage', 'Activity'])
+    assert.deepEqual(await page.$$eval('.foxwarm-system-tab', buttons => buttons.map(button => button.textContent)), ['Agents', 'Sessions', 'Nodes', 'Timers', 'Usage', 'Activity'])
     await workbenchScreenshot(page, 'system-tabs.png')
     await page.click('[data-system-tab="agents"]')
     await page.waitForSelector('[data-system-summary="agents"]')
@@ -2529,6 +2529,23 @@ test('Footer Terminal is a reusable bottom pane that collapses without PTY delet
 })
 
 
+// Scrolls Chat with the wheel, as a reader does, until `reached` holds in the page. The timeline
+// mounts rows as the reader approaches them and keeps the reading row in place, so a target
+// reached this way stays where it is. Each step waits for the scroll position or content to change.
+async function wheelChatUntil(page, deltaY, reached) {
+  const box = await (await page.$('.foxwarm-chat-messages')).boundingBox()
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  for (let step = 0; step < 60 && !await page.evaluate(reached); step++) {
+    const before = await page.$eval('.foxwarm-chat-messages', element => `${element.scrollTop}:${element.scrollHeight}`)
+    await page.mouse.wheel({ deltaY })
+    await page.waitForFunction(before => {
+      const element = document.querySelector('.foxwarm-chat-messages')
+      return `${element.scrollTop}:${element.scrollHeight}` !== before
+    }, {}, before)
+  }
+  assert.ok(await page.evaluate(reached), 'the wheel reached the target')
+}
+
 test('visible Chat keeps its DOM and initialization across split and normalization', async () => {
   const chatMessages = Array.from({ length: 35 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Lifecycle message ' + index + '\n\n' + 'Retained timeline content. '.repeat(10) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
   chatMessages[24] = { role: 'model', parts: [{ functionCall: { id: 'retained-call', name: 'read', args: { filePath: 'fixture.txt' } } }], __meta: { seq: 25, timestamp: 1700000000024 } }
@@ -2553,10 +2570,17 @@ test('visible Chat keeps its DOM and initialization across split and normalizati
     await page.click('[role="textbox"][aria-label="Message"]')
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control'); await page.keyboard.press('Backspace')
     await page.keyboard.type('retained draft')
-    await page.$eval('.foxwarm-chat-messages', element => { element.scrollTop = 0; element.dispatchEvent(new Event('scroll')) })
-    await page.waitForFunction(() => !document.body.textContent.includes('Scroll upward to load'))
-    await page.waitForSelector('button[aria-label="Expand tool group"]')
-    await page.$eval('button[aria-label="Expand tool group"]', button => button.scrollIntoView({ block: 'center' }))
+    // Read up to the first row and back down to the tool group with the wheel. A programmatic
+    // jump leaves an attached reader following the latest row, so the next window commit would
+    // pin it back to the bottom and take the tool group out of view.
+    await wheelChatUntil(page, -1500, () => document.querySelector('.foxwarm-chat-messages').scrollTop === 0
+      && !!document.querySelector('[data-chat-message-anchor-key="seq-local-1"]'))
+    assert.equal(await page.evaluate(() => document.body.textContent.includes('Scroll upward to load')), false)
+    await wheelChatUntil(page, 200, () => {
+      const viewport = document.querySelector('.foxwarm-chat-messages').getBoundingClientRect()
+      const button = document.querySelector('button[aria-label="Expand tool group"]')?.getBoundingClientRect()
+      return !!button && button.top >= viewport.top && button.bottom <= viewport.bottom
+    })
     await page.click('button[aria-label="Expand tool group"]')
     await page.waitForSelector('[data-tool-group-expanded="true"]')
     await page.waitForFunction(() => !document.querySelector('[data-tool-group-expanded="true"]').style.height)
@@ -2823,7 +2847,7 @@ async function openIdleViewportChat({ reading = false, popup = false } = {}) {
     tabs: [system, chat('e2e-a', false)],
     hash: popup ? '?foxwarmPopup=chat&foxwarmPopupVersion=1&sessionId=e2e-a' : '#tab/chat:e2e-a',
   })
-  await page.waitForFunction(() => document.querySelectorAll('[data-chat-message-anchor-key]').length === 55)
+  await page.waitForSelector('[data-chat-message-anchor-key="seq-local-55"]')
   await settleIdleViewport(page)
   await wheelIdleViewport(page, -700)
   await clickReadyControl(page, '[aria-label="Scroll to bottom"]')
@@ -3112,7 +3136,7 @@ test('Imported V3 theme independently binds workbench chrome and accent foregrou
 async function openConversationScrollFixture(phase) {
   const page = await openFixture({ responsiveChat: true, chatMessages: idleViewportMessages,
     timelineView: 'conversation', height: 1100, hash: '#tab/chat:e2e-a', tabs: [chat('e2e-a', false)] })
-  await page.waitForFunction(() => document.querySelectorAll('[data-chat-message-anchor-key]').length === 55)
+  await page.waitForSelector('[data-chat-message-anchor-key="seq-local-55"]')
   await page.evaluate(phase => {
     let sequence = 0
     let paragraphs = 160
@@ -3236,7 +3260,7 @@ for (const deltaY of [-160, -3]) {
         { id: 'pane-other', kind: 'pane', tabIds: [system.id], activeTabId: system.id },
       ] } })
     try {
-      await page.waitForFunction(() => document.querySelectorAll('[data-chat-message-anchor-key]').length === 55)
+      await page.waitForSelector('[data-chat-message-anchor-key="seq-local-55"]')
       await waitForIdleBottom(page)
       const bounds = await (await page.$('.foxwarm-chat-messages')).boundingBox()
       await page.mouse.move(bounds.x + 100, bounds.y + 120)
@@ -3298,8 +3322,9 @@ test('status popups keep full Node connectivity counts and compact theme-visible
       await page.waitForSelector(`${nodesTrigger}[title="Nodes: 9 online, 15 total"]`)
       assert.equal(await page.$eval(`${nodesTrigger} span:last-child`, element => element.textContent), '9/15')
       assert.match(await page.$eval('[data-node-surface]', element => element.textContent), /Online 9 · Total 15/)
-      assert.equal(await page.$$eval('[data-node-surface] article', cards => cards.length), 15)
-      assert.match(await page.$eval('[data-node-surface] article:nth-child(4)', card => card.textContent), /Online.*Upgrade required/)
+      assert.equal(await page.$$eval('[data-node-surface] [data-system-node-id]', rows => rows.length), 15)
+      // An online Node that needs an upgrade shows both.
+      assert.match(await page.$eval('[data-node-surface] [data-system-node-id="fixture-node-03"]', row => row.textContent), /Online.*Upgrade required/)
       await workbenchScreenshot(page, `nodes-page-${label}.png`)
       const nodePageBadge = await badgePresentation(page, '[data-node-surface] [data-status="online"]')
       assert.deepEqual({ font: nodePageBadge.font, line: nodePageBadge.line, padding: nodePageBadge.padding, radius: nodePageBadge.radius, gap: nodePageBadge.gap, dot: nodePageBadge.dot.slice(0, 3) }, { font: '11px', line: '18px', padding: '3px 7px', radius: '5px', gap: '5px', dot: ['5px', '5px', '50%'] })
@@ -3985,4 +4010,82 @@ test('Code tabs admit and retain one independent frame per Node and migrate a le
     await page.waitForFunction(() => !document.querySelector('[data-code-node="development/review"]'))
     assert(await page.evaluate(() => window.masterCode === document.querySelector('[data-code-node="master"]')))
   } finally { await page.close() }
+})
+
+test('closing active tabs returns to the previously active tab across strip Close, middle-click, keyboard, reload, and sole-tab header Close', async () => {
+  const tabs = [
+    { id: 'chat:e2e-a', type: 'chat', sessionId: 'e2e-a', title: 'e2e-a' },
+    { id: 'chat:e2e-b', type: 'chat', sessionId: 'e2e-b', title: 'e2e-b' },
+    { id: 'chat:e2e-c', type: 'chat', sessionId: 'e2e-c', title: 'e2e-c' },
+    { id: 'system:agents', type: 'agents', title: 'System' },
+    { id: 'system:logs', type: 'logs', title: 'Logs' },
+  ]
+  const page = await openFixture({ tabs, activeTabId: 'chat:e2e-a', hash: '#tab/chat:e2e-a' })
+  try {
+    // Visit order: e2e-a -> system:logs -> chat:e2e-c -> system:agents -> chat:e2e-b.
+    for (const tabId of ['system:logs', 'chat:e2e-c', 'system:agents', 'chat:e2e-b']) {
+      await page.click(`[data-tab-id="${tabId}"]`)
+      await page.waitForFunction(id => document.querySelector(`[data-tab-id="${id}"]`)?.dataset.tabActive === 'true', {}, tabId)
+    }
+
+    // Close inactive chat:e2e-c so MRU skips it later.
+    await page.click('[data-tab-id="chat:e2e-c"] button[title="Close tab"]')
+    await page.waitForFunction(() => !document.querySelector('[data-tab-id="chat:e2e-c"]'))
+    assert.equal((await state(page)).root.activeTabId, 'chat:e2e-b')
+
+    // 1. Reload preserves MRU history; strip Close on chat:e2e-b returns to system:agents (not neighbor chat:e2e-a).
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
+    await page.waitForSelector('[data-tab-id="chat:e2e-b"][data-tab-active="true"]')
+    await page.click('[data-tab-id="chat:e2e-b"] button[title="Close tab"]')
+    await page.waitForFunction(() => document.querySelector('[data-tab-id="system:agents"]')?.dataset.tabActive === 'true')
+    assert.equal((await state(page)).hash, '#tab/system:agents')
+
+    // 2. Middle-click Close on active system:agents skips closed chat:e2e-c and returns to system:logs.
+    const agentsBox = await (await page.$('[data-tab-id="system:agents"]')).boundingBox()
+    await page.mouse.click(agentsBox.x + agentsBox.width / 2, agentsBox.y + agentsBox.height / 2, { button: 'middle' })
+    await page.waitForFunction(() => document.querySelector('[data-tab-id="system:logs"]')?.dataset.tabActive === 'true')
+    assert.equal((await state(page)).hash, '#tab/system:logs')
+
+    // 3. Keyboard Close (Enter on focused Close button) on active system:logs returns to chat:e2e-a.
+    await page.focus('[data-tab-id="system:logs"] button[title="Close tab"]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => !document.querySelector('[data-tab-id="system:logs"]'))
+    assert.equal((await state(page)).root.activeTabId, 'chat:e2e-a')
+    assert.equal((await state(page)).hash, '#tab/chat:e2e-a')
+  } finally { await page.close() }
+
+  // 4. Multi-pane sole-tab content-header Close returns focus to the previously focused pane (pane-2, not pane-main).
+  const multiLayout = {
+    id: 'split-mru',
+    kind: 'split',
+    direction: 'row',
+    sizes: [33, 33, 34],
+    children: [
+      { id: 'pane-main', kind: 'pane', tabIds: ['chat:e2e-a'], activeTabId: 'chat:e2e-a', collapsed: false },
+      { id: 'pane-2', kind: 'pane', tabIds: ['chat:e2e-b'], activeTabId: 'chat:e2e-b', collapsed: false },
+      { id: 'pane-3', kind: 'pane', tabIds: ['system:logs'], activeTabId: 'system:logs', collapsed: false },
+    ],
+  }
+  const multiPage = await openFixture({
+    layout: multiLayout,
+    tabs: [
+      { id: 'chat:e2e-a', type: 'chat', sessionId: 'e2e-a', title: 'e2e-a' },
+      { id: 'chat:e2e-b', type: 'chat', sessionId: 'e2e-b', title: 'e2e-b' },
+      { id: 'system:logs', type: 'logs', title: 'Logs' },
+    ],
+    hash: '#tab/chat:e2e-a',
+  })
+  try {
+    // Focus pane-2, then focus pane-3, then close pane-3 via its sole-tab content-header Close button.
+    await multiPage.click('[data-workbench-content-pane="pane-2"]')
+    await multiPage.waitForFunction(() => decodeURIComponent(location.hash) === '#tab/chat:e2e-b')
+    await multiPage.click('[data-workbench-content-pane="pane-3"]')
+    await multiPage.waitForFunction(() => decodeURIComponent(location.hash) === '#tab/system:logs')
+    await multiPage.click('[data-workbench-content-pane="pane-3"] [data-workbench-tab-close]')
+    await multiPage.waitForFunction(() => !document.querySelector('[data-workbench-content-pane="pane-3"]'))
+    const afterClose = await state(multiPage)
+    assert.equal(afterClose.focusedPaneId, 'pane-2', 'closing the sole tab in pane-3 returns focus to previously focused pane-2')
+    assert.equal(afterClose.hash, '#tab/chat:e2e-b')
+  } finally { await multiPage.close() }
 })

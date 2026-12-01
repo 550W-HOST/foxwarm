@@ -60,7 +60,12 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 Execute(connection, MigrateV2Sql);
                 version = 3;
             }
-            if (version != 3)
+            if (version == 3)
+            {
+                Execute(connection, MigrateV3Sql);
+                version = 4;
+            }
+            if (version != 4)
                 throw new InvalidDataException(
                     $"Unsupported Session catalog schema version {version}."
                 );
@@ -140,13 +145,22 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
                 row["queueLength"] = reader.GetInt64(2);
                 row["managedPendingCount"] = reader.GetInt64(3);
             }
+            if (reader.FieldCount > 4)
+            {
+                if (reader.IsDBNull(4))
+                    row.Remove("lastReplyExcerpt");
+                else
+                    row["lastReplyExcerpt"] = reader.GetString(4);
+            }
             rows.Add(row);
         }
         QueryObserved?.Invoke(sql, rows.Count);
         return rows;
     }
 
-    private const string Columns = "metadata_json,busy,queue_length,managed_pending_count";
+    private const string LegacyColumns = "metadata_json,busy,queue_length,managed_pending_count";
+    private const string Columns =
+        "metadata_json,busy,queue_length,managed_pending_count,last_reply_excerpt";
 
     // Each ordinary exact read leases its own provider-pooled connection. The writer's
     // connection and transaction remain exclusively owned by gate, including nested reads.
@@ -403,6 +417,32 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
         return true;
     }
 
+    // Fills the nullable excerpt column once on owner load without touching Session authority.
+    internal bool SetLastReplyExcerptIfNull(string id, string excerpt)
+    {
+        if (string.IsNullOrEmpty(excerpt))
+            return false;
+        var updated = false;
+        lock (gate)
+        {
+            EnsureInitialized();
+            using var command = Command(
+                db!,
+                "UPDATE session_catalog SET last_reply_excerpt=$p0 WHERE session_id=$p1 AND last_reply_excerpt IS NULL",
+                excerpt,
+                id
+            );
+            if (command.ExecuteNonQuery() > 0)
+            {
+                revision++;
+                updated = true;
+            }
+        }
+        if (updated)
+            Changed?.Invoke();
+        return updated;
+    }
+
     private static void Insert(SqliteConnection connection, JsonObject row)
     {
         var fields = new[]
@@ -427,9 +467,19 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             "input_tokens",
             "output_tokens",
             "cost",
+            "last_reply_excerpt",
             "metadata_json",
         };
         var id = Text(row["id"])!;
+        var excerpt = Text(row["lastReplyExcerpt"]);
+        JsonObject metadata;
+        if (row.ContainsKey("lastReplyExcerpt"))
+        {
+            metadata = (JsonObject)row.DeepClone();
+            metadata.Remove("lastReplyExcerpt");
+        }
+        else
+            metadata = row;
         var values = new object?[]
         {
             id,
@@ -452,7 +502,8 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             Number(row["stats"]?["totalInputTokens"]) ?? 0,
             Number(row["stats"]?["totalOutputTokens"]) ?? 0,
             Number(row["stats"]?["totalCost"]),
-            row.ToJsonText(),
+            string.IsNullOrEmpty(excerpt) ? null : excerpt,
+            metadata.ToJsonText(),
         };
         Execute(
             connection,

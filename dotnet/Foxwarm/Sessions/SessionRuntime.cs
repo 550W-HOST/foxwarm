@@ -52,7 +52,9 @@ internal sealed record SessionMetadata(
     bool LlmFailed = false,
     string Runtime = "foxwarm",
     JsonObject? ExternalRuntime = null,
-    JsonObject? Questions = null
+    JsonObject? Questions = null,
+    string? LastReplyExcerpt = null,
+    bool PreserveCatalogReplyExcerpt = false
 );
 
 /// <summary>Session-semantic in-process API. Channels receive cloned projections, never mutable owners.</summary>
@@ -322,6 +324,25 @@ internal sealed class SessionRuntime(SessionManager manager)
 internal sealed partial class SessionOwner
 {
     internal Func<SessionMetadata, SessionMetadata>? MainMetadata { get; init; }
+    private readonly object replyExcerptGate = new();
+    private SessionHistory? replyExcerptHistory;
+    private string? replyExcerpt;
+    private bool replyExcerptHasContextBlock;
+
+    private (string? Excerpt, bool HasContextBlock) ReplyExcerptState(SessionHistory history)
+    {
+        lock (replyExcerptGate)
+        {
+            if (ReferenceEquals(history, replyExcerptHistory))
+                return (replyExcerpt, replyExcerptHasContextBlock);
+            var excerpt = SessionReplyExcerpt.FromHistory(history);
+            var hasBlock = excerpt is null && SessionReplyExcerpt.HasContextBlock(history);
+            replyExcerptHistory = history;
+            replyExcerpt = excerpt;
+            replyExcerptHasContextBlock = hasBlock;
+            return (excerpt, hasBlock);
+        }
+    }
 
     internal string ExecutionNode(JsonObject authority) =>
         SessionManager.ResolveExecutionNode(authority);
@@ -342,6 +363,7 @@ internal sealed partial class SessionOwner
     internal SessionMetadata AuthorityMetadata() => Entry.WithState(state =>
         {
             var envelope = state.AuthorityEnvelope;
+            var (excerpt, hasContextBlock) = ReplyExcerptState(state.History.Snapshot());
             static string? Text(JsonNode? node) =>
                 node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
             static double Number(JsonNode? node) => SessionWait.Number(node) ?? 0;
@@ -387,7 +409,9 @@ internal sealed partial class SessionOwner
                 LlmFailed: Flag(state.Meta["llmFailed"]),
                 Runtime: Text(envelope["runtime"]) ?? "foxwarm",
                 ExternalRuntime: external,
-                Questions: SessionQuestions.Projection(state.Meta)
+                Questions: SessionQuestions.Projection(state.Meta),
+                LastReplyExcerpt: excerpt,
+                PreserveCatalogReplyExcerpt: hasContextBlock
             );
         });
 

@@ -185,7 +185,7 @@ internal sealed partial class SessionCatalog
                         + ")"
                 );
             var sql =
-                "SELECT c.metadata_json,c.busy,c.queue_length,c.managed_pending_count FROM session_catalog c"
+                "SELECT c.metadata_json,c.busy,c.queue_length,c.managed_pending_count,c.last_reply_excerpt FROM session_catalog c"
                 + (
                     forest
                         ? " LEFT JOIN session_catalog parent ON parent.session_id=c.parent_session_id"
@@ -260,13 +260,17 @@ internal sealed partial class SessionCatalog
             using (var reader = command.ExecuteReader())
                 while (reader.Read())
                 {
-                    var parent = reader.GetString(4);
+                    var parent = reader.GetString(5);
                     if (!grouped.TryGetValue(parent, out var group))
                         grouped[parent] = group = [];
                     var row = JsonNode.Parse(reader.GetString(0))!.AsObject();
                     row["busy"] = reader.GetInt64(1) == 1;
                     row["queueLength"] = reader.GetInt64(2);
                     row["managedPendingCount"] = reader.GetInt64(3);
+                    if (reader.IsDBNull(4))
+                        row.Remove("lastReplyExcerpt");
+                    else
+                        row["lastReplyExcerpt"] = reader.GetString(4);
                     group.Add(row);
                     count++;
                 }
@@ -509,6 +513,49 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
         }
     }
 
+    /// <summary>Latest message time of each Agent's Sessions (milliseconds), from the agent/recency index.</summary>
+    public Dictionary<string, double> AgentLastActivity()
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            var result = new Dictionary<string, double>(StringComparer.Ordinal);
+            using var command = Command(
+                db!,
+                "SELECT agent,MIN(recent_rank) FROM session_catalog GROUP BY agent"
+            );
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                if (!reader.IsDBNull(1))
+                    result[reader.GetString(0)] = -reader.GetDouble(1);
+            return result;
+        }
+    }
+
+    /// <summary>Sessions per current Node, from the maintained node count table.</summary>
+    public JsonArray NodeCounts()
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            const string sql =
+                "SELECT current_node,session_count FROM catalog_node_count ORDER BY current_node";
+            using var command = Command(db!, sql);
+            using var reader = command.ExecuteReader();
+            var result = new JsonArray();
+            while (reader.Read())
+                result.Add(
+                    new JsonObject
+                    {
+                        ["node"] = reader.GetString(0),
+                        ["count"] = reader.GetInt64(1),
+                    }
+                );
+            QueryObserved?.Invoke(sql, result.Count);
+            return result;
+        }
+    }
+
     public JsonArray AgentCounts()
     {
         lock (gate)
@@ -572,12 +619,16 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
                 row["busy"] = reader.GetInt64(1) == 1;
                 row["queueLength"] = reader.GetInt64(2);
                 row["managedPendingCount"] = reader.GetInt64(3);
+                if (reader.IsDBNull(4))
+                    row.Remove("lastReplyExcerpt");
+                else
+                    row["lastReplyExcerpt"] = reader.GetString(4);
                 rows.Add(row);
                 for (var index = 0; index < keys.Length; index++)
-                    summary[keys[index]] = reader.GetInt64(index + 4);
-                costCount = reader.GetInt64(11);
+                    summary[keys[index]] = reader.GetInt64(index + 5);
+                costCount = reader.GetInt64(12);
                 if (costCount > 0)
-                    summary["cost"] = reader.GetDouble(10);
+                    summary["cost"] = reader.GetDouble(11);
             }
             QueryObserved?.Invoke(sql, rows.Count);
             return (summary, rows.ToArray(), costCount);

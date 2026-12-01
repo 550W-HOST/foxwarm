@@ -155,7 +155,7 @@ internal sealed partial class SessionManager
                     owned.Active,
                     owned.Queued,
                     agents.CreatedBy(name),
-                    (agents.MetadataSnapshot()[name]?["rules"] as JsonArray)?.Count ?? 0,
+                    agents.ExpandedRuleCount(name),
                     agents.DefaultNode(name),
                     agents.DefaultCwd(name)
                 );
@@ -165,9 +165,64 @@ internal sealed partial class SessionManager
 
     internal AgentMemoryManifest AgentManifest(string name) => memory.Manifest(name);
 
+    // Root-first creator ancestry ending with the Agent, or null when it cannot be resolved.
+    private JsonNode? CreatorChainOrNull(string name)
+    {
+        try
+        {
+            return JsonData.Node(agents.CreatorChainOf(name));
+        }
+        catch (InvalidDataException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The installation additions file every Agent's prompt includes after the framework prompt.</summary>
+    internal JsonObject PromptSources() =>
+        new()
+        {
+            ["installation"] = memory.InstallationPromptSource(),
+        };
+
+    /// <summary>
+    /// The framework prompt text new Sessions receive, filtered for the installation's default
+    /// model. Agents have no default model of their own, so the text is the same for every Agent;
+    /// a virtual default model (failover, session hash) is followed to its first target.
+    /// </summary>
+    internal async Task<JsonObject> FrameworkPromptViewAsync(CancellationToken token)
+    {
+        string? defaultKey = null,
+            modelKey = null;
+        if (models.All.Count > 0)
+        {
+            var selected = models.Resolve(null);
+            defaultKey = selected.Key;
+            var concrete = selected;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (
+                concrete.IsVirtual
+                && concrete.Targets.Length > 0
+                && seen.Add(concrete.Key)
+                && models.Contains(concrete.Targets[0])
+            )
+                concrete = models.Resolve(concrete.Targets[0]);
+            modelKey = concrete.IsVirtual ? null : concrete.Key;
+        }
+        var view = await memory.FrameworkPromptAsync(modelKey ?? "", token);
+        return new JsonObject
+        {
+            ["text"] = view?.Text,
+            ["modelDependent"] = view?.ModelDependent ?? false,
+            ["model"] = modelKey,
+            ["defaultModel"] = defaultKey,
+        };
+    }
+
     internal object[] AgentRegistry()
     {
         var counts = Catalog.AgentActivityCounts();
+        var lastActivity = Catalog.AgentLastActivity();
         var local = LocalProjections();
         var persisted = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         foreach (var chunk in local.Select(row => SessionCatalog.Text(row["id"])!).Chunk(200))
@@ -176,6 +231,9 @@ internal sealed partial class SessionManager
         foreach (var row in local)
         {
             var current = Metadata(row);
+            // A live row can be newer than its persisted catalog entry.
+            if (SessionCatalog.Number(row["lastMessageTime"]) is { } time && time > lastActivity.GetValueOrDefault(current.Agent))
+                lastActivity[current.Agent] = time;
             var previous = persisted.GetValueOrDefault(current.Id) is { } old
                 ? Metadata(old)
                 : null;
@@ -193,43 +251,74 @@ internal sealed partial class SessionManager
             {
                 var manifest = AgentManifest(name);
                 var owned = counts.GetValueOrDefault(name);
-                return (object)
-                    new JsonObject
-                    {
-                        ["id"] = name,
-                        ["inherit"] = AgentInherit(name),
-                        ["inheritanceChain"] = JsonData.Node(AgentChain(name)),
-                        ["createdBy"] = agents.CreatedBy(name),
-                        ["ruleCount"] =
-                            (agents.MetadataSnapshot()[name]?["rules"] as JsonArray)?.Count ?? 0,
-                        ["defaultNode"] = agents.DefaultNode(name),
-                        ["defaultCwd"] = agents.DefaultCwd(name),
-                        ["inheritable"] = agents.Inheritable(name),
-                        ["restricted"] = RestrictedLayer(
-                            agents.MetadataSnapshot()[name]?["rules"] as JsonArray
-                        ),
-                        ["isolationMigration"] = IsolationMigrationSummary(name),
-                        ["sessionCount"] = owned.Total,
-                        ["activeSessionCount"] = owned.Active,
-                        ["queuedSessionCount"] = owned.Queued,
-                        ["memoryRoot"] = manifest.MemoryRoot,
-                        ["memoryFileCount"] = manifest.Files.Count,
-                        ["memoryLastModified"] =
-                            manifest.Files.Count == 0
-                                ? (double?)null
-                                : manifest.Files.Max(file => file.ModifiedAt),
-                    };
+                var rawRules = agents.MetadataSnapshot()[name]?["rules"];
+                var (expandedRules, rulesError) = ExpandedLayer(name, rawRules);
+                var row = new JsonObject
+                {
+                    ["id"] = name,
+                    ["inherit"] = AgentInherit(name),
+                    ["inheritanceChain"] = JsonData.Node(AgentChain(name)),
+                    ["createdBy"] = agents.CreatedBy(name),
+                    ["creatorChain"] = CreatorChainOrNull(name),
+                    ["rules"] = rawRules?.DeepClone() ?? new JsonArray(),
+                    ["expandedRules"] = expandedRules,
+                    ["ruleCount"] = expandedRules.Count,
+                    ["defaultNode"] = agents.DefaultNode(name),
+                    ["defaultCwd"] = agents.DefaultCwd(name),
+                    ["inheritable"] = agents.Inheritable(name),
+                    ["restricted"] = RestrictedLayer(name, rawRules),
+                    ["isolationMigration"] = IsolationMigrationSummary(name),
+                    ["sessionCount"] = owned.Total,
+                    ["lastActivity"] =
+                        lastActivity.GetValueOrDefault(name) is > 0 and var last
+                            ? last
+                            : (double?)null,
+                    ["activeSessionCount"] = owned.Active,
+                    ["queuedSessionCount"] = owned.Queued,
+                    ["memoryRoot"] = manifest.MemoryRoot,
+                    ["memoryFileCount"] = manifest.Files.Count,
+                    ["memoryLastModified"] =
+                        manifest.Files.Count == 0
+                            ? (double?)null
+                            : manifest.Files.Max(file => file.ModifiedAt),
+                };
+                if (rulesError is not null)
+                    row["rulesError"] = rulesError;
+                return (object)row;
             })
             .ToArray();
     }
 
-
-    // A layer that does not parse fails every call of the Agent, so it is restricted too.
-    private static bool RestrictedLayer(JsonArray? rules)
+    private (JsonArray Rules, string? Error) ExpandedLayer(string name, JsonNode? rawRules)
     {
+        if (rawRules is null)
+            return (new JsonArray(), null);
         try
         {
-            return IsolationMigrationRules.EndsInDeny(rules);
+            var policy = agents.ResolveCachedRuleLayer(name, rawRules);
+            return (policy.PreviewRules, null);
+        }
+        catch (InvalidDataException error)
+        {
+            return (new JsonArray(), error.Message);
+        }
+    }
+
+
+    // A layer that does not parse fails every call of the Agent, so it is restricted too.
+    private bool RestrictedLayer(string name, JsonNode? rules)
+    {
+        if (rules is null)
+            return false;
+        try
+        {
+            var policy = agents.ResolveCachedRuleLayer(name, rules);
+            var normalized = policy.Value["rules"] as JsonArray;
+            return normalized?.LastOrDefault() is JsonObject last
+                && !OperationRules.IsOperationRule(last)
+                && last["enabled"]?.GetValue<bool>() == true
+                && last["action"]?.GetValue<string>() == "deny"
+                && last["match"] is JsonObject { Count: 0 };
         }
         catch (InvalidDataException)
         {

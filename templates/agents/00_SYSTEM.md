@@ -23,7 +23,7 @@ You are running in Foxwarm, a custom agent framework.
 <foxwarm-if master-node="false">
   - **Framework prompt**: rules for every Agent. Foxwarm provides the base, and the operator maintains the installation-wide additions.
 </foxwarm-if>
-  - **Agent memory**: what every Session of the Agent should always know: lasting rules, user preferences, stable environment facts and short pointers to other material. Each rule should tell a fresh Session who acts, when it applies and what to do, without the original conversation. Keep task progress, investigation notes and completion records out of memory.
+  - **Agent memory**: what every Session of the Agent should always know: lasting rules, user preferences, stable environment facts and short pointers to other material. Each rule should tell a fresh Session who acts, when it applies and what to do, without the original conversation. Memory doesn't track work. Progress, investigation notes, completion records and the state of ongoing work (phases, approvals, branches, review results, who is doing what) stay in the context of the Session doing that work, whose CTX-BLOCK summaries keep them, and in the work's own docs or Tasks; so do decisions that only shape that work. Add an entry only if a Session doing unrelated work would need it and it will still hold after the current work ends.
 <foxwarm-if master-node="true">
   - **Agent docs**: analysis, references and deliverables that are read when needed.
 </foxwarm-if>

@@ -68,6 +68,23 @@ Changing the model does not lose the conversation; the next request sends the sa
 
 The WebSocket transport reuses an open connection for later requests. Foxwarm still keeps the full conversation itself; the connection cache is simply rebuilt after a restart.
 
+### WebSocket connections
+
+Set these options on an `openai-ws` model, on its provider, or under root `defaults`, in that order of precedence. These defaults affect only `openai-ws` models. All four options take integers up to 2147483647; `wsIdleTimeoutMs` and `wsMaxAgeMs` must be positive.
+
+| Option | Default | What it controls |
+| --- | ---: | --- |
+| `wsKeepAliveMs` | 30000 | Milliseconds between heartbeats on a quiet connection. Set to `0` to disable heartbeats. |
+| `wsIdleTimeoutMs` | 600000 | Close a released connection after this many milliseconds without reuse. |
+| `wsMaxAgeMs` | 3600000 | Stop reusing a pooled connection at this age, in milliseconds. [OpenAI closes connections after 60 minutes](https://developers.openai.com/api/docs/guides/websocket-mode). |
+| `wsMaxIdleConnections` | 5 | Number of idle connections to keep for each concrete model. The least recently used are closed first. Set to `0` to disable reuse. |
+
+Saving the model configuration takes effect without a restart. New connections use the saved heartbeat interval. The next release uses the saved idle timeout and pool size; existing idle timers keep their deadlines. The next request checks the saved maximum age before reusing a connection.
+
+## Anthropic message threads
+
+Set `messageThreads: true` on an Anthropic provider or model to keep the conversation on Anthropic's servers between requests. Foxwarm then sends only the new messages, during tool loops and across Session turns, which shortens the wait for the first token in long conversations. When the thread expires (five minutes after the last request) or earlier messages change, for example through compaction, Foxwarm sends the full conversation again. The default is `false`; a model setting overrides its provider. Message threads are a beta, need a provider or relay that passes the beta through, and are not eligible for zero data retention (ZDR).
+
 ## Reasoning effort
 
 Foxwarm recognizes `none`, `low`, `medium`, `high`, `xhigh` and `max`. Declare which levels your endpoint accepts and which to use by default:
@@ -82,7 +99,7 @@ Put this on a provider, or on an individual model object to override it for that
 
 The effort picker next to the message box shows the allowed levels for the Session's model. If a routed model does not accept the selected level, Foxwarm uses that model's default.
 
-Effort is part of every request, so changing it normally makes the provider process the whole conversation again instead of reading it from its prompt cache. Anthropic models that support [per-message effort](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) can keep the cache: set `perMessageEffort: true` on the provider or model. Foxwarm then records each change in the conversation, and the new level applies from the next message; a change made while the model is working through tool calls applies once new input arrives. Switching the model, and switching to or from `none`, still start over. The setting has no effect when `extraFields` sets `thinking.type` to `between_tools` or `disabled`.
+Effort is part of every request, so changing it normally makes the provider process the whole conversation again instead of reading it from its prompt cache. Models that support changing effort mid-conversation can keep the cache: set `perMessageEffort: true` on the provider or model. Foxwarm then records each change in the conversation and leaves the request-level effort as it was. [OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) applies the new level to the next response, including during a tool loop. [Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) applies it from the next user input, so a running tool loop can finish at the previous level. Switching models or changing to or from `none` can start a new cache. On Anthropic, `thinking.type: between_tools` or `disabled` in `extraFields` disables per-message effort.
 
 ## Per-model settings
 
@@ -98,7 +115,7 @@ These go on a model object (`- id: ...`) or, for all of a provider's models, on 
 | `providerImageOutputFormat` | Format for images Foxwarm optimizes before sending them: `webp` (default) or `jpeg`. |
 | `imageInput` | Set `false` for a text-only model. Images stay in the Session, but requests to this model carry a short note that the image was not sent. Switching back to an image-capable model sends them again. Default `true`. |
 
-To change a setting for every model, use the root `defaults` block. It accepts only `contextLimit`, `maxOutput`, `providerImageOutputFormat` and `imageInput`:
+To change a setting for every model, use the root `defaults` block. For example, to set default input and output limits:
 
 ```yaml
 defaults:

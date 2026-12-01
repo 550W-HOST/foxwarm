@@ -458,6 +458,7 @@ internal sealed partial class WebUIChannel
                         ["revision"] = view.Revision,
                         ["summary"] = await view.GlobalSummaryAsync(),
                         ["agentCounts"] = await view.AgentCountsAsync(),
+                        ["nodeCounts"] = await view.NodeCountsAsync(),
                         ["agent"] = agent,
                         ["roots"] = roots,
                         ["children"] = new JsonArray(

@@ -1,4 +1,4 @@
-import type { SessionRuntimeState, SessionRuntimeRetryDetails } from './sessionRuntimeState'
+import type { CompactionStep, CompactionTrigger, SessionRuntimeState, SessionRuntimeRetryDetails } from './sessionRuntimeState'
 import type { RuntimeFoxKind } from './components/RuntimeFox'
 
 export interface RuntimeStatusView {
@@ -57,6 +57,17 @@ export function describeRuntimeWaiting(runtime: SessionRuntimeState): { label: s
   return { label: 'Waiting for wake-up', details }
 }
 
+export const compactionTriggerLabels: Record<CompactionTrigger, string> = {
+  manual: 'On request', threshold: 'Context threshold', idle: 'Idle timer', 'in-context': 'In-context plan',
+}
+
+const compactionStepLabels: Record<CompactionStep, string> = {
+  preparing: 'Preparing context', 'waiting-for-model': 'Waiting for the model',
+  'waiting-for-revision': 'Waiting for a revised plan', checking: 'Checking the plan',
+  rejected: 'Plan rejected', repairing: 'Repairing the plan', 'waiting-for-tools': 'Waiting for tool results',
+  'waiting-to-apply': 'Waiting to apply', applying: 'Applying the plan', finishing: 'Finishing',
+}
+
 export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, fallbackBusy = false, now = Date.now()): RuntimeStatusView | null {
   const state = runtime?.state || (fallbackBusy ? 'requesting-model' : 'idle')
   const details: Array<[string, string]> = []
@@ -64,9 +75,12 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
   if (runtime?.note) details.push(['State', runtime.note])
   const compact = runtime?.compaction
   if (compact) {
-    details.push(['Compaction', `${compact.background ? 'Background · ' : ''}${compact.phase}`])
+    const step = compact.step && compactionStepLabels[compact.step]
+    details.push(['Compaction', `${compact.background ? 'Background · ' : ''}${step || compact.phase}`])
+    if (compact.trigger && compactionTriggerLabels[compact.trigger]) details.push(['Trigger', compactionTriggerLabels[compact.trigger]])
+    if (compact.round) details.push(['Planner round', String(compact.round)])
     if (compact.retry) {
-      details.push(['Compaction retry', retryLabel(compact.retry, now)])
+      details.push(['Request retry', retryLabel(compact.retry, now)])
       if (compact.retry.reason) details.push(['Compaction error', compact.retry.reason])
     }
   }

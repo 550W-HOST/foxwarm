@@ -35,7 +35,9 @@ after(async () => {
 
 test('static config schemas are distinct, permissive, and omit the removed models path field', () => {
   assert.notEqual(schemas.MODELS_YAML_MODEL_URI, schemas.APP_CONFIG_YAML_MODEL_URI)
-  assert.equal(schemas.YAML_CONFIG_SCHEMAS.length, 2)
+  // Models, configuration, tool authorization and Agent rule layers.
+  assert.equal(schemas.YAML_CONFIG_SCHEMAS.length, 4)
+  assert.equal(new Set([schemas.MODELS_YAML_MODEL_URI, schemas.APP_CONFIG_YAML_MODEL_URI, schemas.TOOL_AUTHORIZATION_YAML_MODEL_URI]).size, 3)
   assert.equal(schemas.MODELS_CONFIG_SCHEMA.additionalProperties, true)
   assert.equal(schemas.APP_CONFIG_SCHEMA.additionalProperties, true)
   const providerObject = schemas.MODELS_CONFIG_SCHEMA.properties.providers.additionalProperties.oneOf.find((entry) => entry.type === 'object')
@@ -79,6 +81,20 @@ test('idle compaction schema validates models defaults and concrete overrides', 
   }
   for (const field of Object.keys(options)) {
     assert.equal(validateModelsSchema({ providers: { leaf: {}, route: { providerType: 'session-hash', targets: ['leaf'], [field]: options[field] } } }), false)
+  }
+})
+
+test('WebSocket settings validate in defaults and only on openai-ws providers and models', () => {
+  const settings = { wsKeepAliveMs: 0, wsIdleTimeoutMs: 10, wsMaxAgeMs: 100, wsMaxIdleConnections: 0 }
+  assert.equal(validateModelsSchema({ defaults: settings, providers: { p: {}, ws: { providerType: 'openai-ws', ...settings, models: [{ id: 'm', ...settings }] } } }), true)
+  for (const [field, value] of Object.entries(settings)) {
+    for (const provider of [
+      { [field]: value },
+      { providerType: 'openai-responses', models: [{ id: 'm', [field]: value }] },
+      { provider: 'anthropic', model: [{ id: 'm', [field]: value }] },
+      { providerType: 'session-hash', targets: ['leaf'], [field]: value },
+    ]) assert.equal(validateModelsSchema({ providers: { leaf: {}, p: provider } }), false)
+    assert.equal(validateModelsSchema({ defaults: { [field]: value === 0 ? -1 : 0 }, providers: { p: {} } }), false)
   }
 })
 
@@ -219,6 +235,55 @@ test('WebUI schema wrappers reuse the shared canonical schema objects without a 
   assert.doesNotMatch(wrapperSource, /Foxwarm models configuration|providerEntry|channelEntry/)
 })
 
+test('tool authorization schema agrees with the Main server parser on its corpus', async () => {
+  const { parse } = await import('yaml')
+  const corpus = JSON.parse(await readFile(path.resolve(webuiRoot, '../shared/src/toolAuthorizationPolicySchema.fixtures.json'), 'utf8'))
+  assert.deepEqual(schemas.TOOL_AUTHORIZATION_POLICY_SCHEMA, sharedSchemas.TOOL_AUTHORIZATION_POLICY_SCHEMA)
+  const validate = new Ajv({ allErrors: true, strict: false }).compile(schemas.TOOL_AUTHORIZATION_POLICY_SCHEMA)
+  let checked = 0
+  for (const entry of corpus.cases) {
+    if (entry.schema === 'yaml-syntax') {
+      assert.throws(() => parse(entry.yaml), entry.name)
+      continue
+    }
+    const document = parse(entry.yaml)
+    const expected = entry.valid || entry.schema === 'server-only'
+    assert.equal(validate(document), expected, `${entry.name}: ${JSON.stringify(validate.errors)}`)
+    checked += 1
+  }
+  assert(checked > 30)
+  const schema = schemas.TOOL_AUTHORIZATION_POLICY_SCHEMA
+  assert.deepEqual(schema.required, ['version'])
+  assert.equal(schema.additionalProperties, false)
+  assert(schema.properties.rules.items.then.properties.op.anyOf[0].enum.includes('env.*'))
+  assert(schema.properties.rules.items.then.properties.op.anyOf[0].enum.includes('secret.use'))
+})
+
+test('Agent rule layer schema accepts policy rules without caller selectors', () => {
+  assert.deepEqual(schemas.AGENT_RULES_SCHEMA, sharedSchemas.AGENT_RULES_SCHEMA)
+  const validate = new Ajv({ allErrors: true, strict: false }).compile(schemas.AGENT_RULES_SCHEMA)
+  const valid = [
+    [],
+    [{ id: 'no-exec', tool: 'exec', action: 'deny', reason: 'No commands.' }],
+    [{ id: 'build', tool: ['exec', 'write'], node: ['build-linux'], action: 'allow' }, { id: 'rest', action: 'deny' }],
+    { script: 'return [{"id": "deny-all", "action": "deny"}]' },
+    { data: { ops: ['env.read'] }, script: 'return [{"id": o, "op": o, "action": "allow"} for o in data["ops"]]' },
+  ]
+  for (const document of valid) assert.equal(validate(document), true, `${JSON.stringify(document)}: ${JSON.stringify(validate.errors)}`)
+  const invalid = [
+    { rules: [] },
+    { data: { a: 1 } },
+    { script: '   ' },
+    { script: 'return []', extra: true },
+    [{ id: 'x', tool: 'exec', action: 'maybe' }],
+    [{ id: 'x', agent: 'main', action: 'deny' }],
+    [{ id: 'x', session: 'main/main', action: 'deny' }],
+    [{ id: 'x', tool: 'exec', match: { sessionPattern: 'main/*' }, action: 'deny' }],
+  ]
+  for (const document of invalid) assert.equal(validate(document), false, JSON.stringify(document))
+  assert.equal(schemas.agentRulesYamlModelUri('docs writer'), 'inmemory://foxwarm/system/agents/docs%20writer/foxwarm-agent-rules.yaml')
+})
+
 test('models schema accepts complete image pricing at provider and model level and rejects partial or extra rates', () => {
   const pricing = { input: 5, imageInput: 8, output: 30 }
   const provider = (imageGeneration, model = 'model-a') => ({ providers: { p: { providerType: 'openai-ws', models: [model], imageGeneration } } })
@@ -264,7 +329,7 @@ test('models schema deliberately accepts current, legacy, custom, and backend-to
     {
       default: 'sticky',
       models: {
-        legacy: { provider: 'anthropic', model: 'model-a' },
+        legacy: { provider: 'anthropic', messageThreads: true, model: [{ id: 'model-a', messageThreads: false }] },
         sticky: { provider: 'session-hash', targets: ['legacy'] },
       },
     },
@@ -304,6 +369,9 @@ test('models schema deliberately accepts current, legacy, custom, and backend-to
     { providers: { invalid: { upstreamModelId: 'external', models: ['internal'] } } },
     { providers: { invalid: { providerType: 'session-hash', targets: ['leaf'], upstreamModelId: 'external' } } },
     ...['asyncCompact', 'disallowEmptyResponse'].map(field => ({ providers: { invalid: { models: [{ id: 'model', [field]: 'false' }] } } })),
+    { providers: { invalid: { providerType: 'openai', models: ['model'], messageThreads: true } } },
+    { providers: { invalid: { providerType: 'openai-responses', model: [{ id: 'model', messageThreads: false }] } } },
+    { providers: { invalid: { providerType: 'anthropic', models: [{ id: 'model', messageThreads: 'true' }] } } },
     { providers: { invalid: { providerType: 'openai-completions', models: ['model'], historyReasoningField: 'other' } } },
     { providers: { invalid: { providerType: 'openai-responses', models: ['model'], historyReasoningField: 'reasoning' } } },
     { providers: { invalid: { providerType: 'openai-responses', models: [{ id: 'model', historyReasoningField: 'reasoning' }] } } },

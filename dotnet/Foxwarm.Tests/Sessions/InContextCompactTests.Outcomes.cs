@@ -29,7 +29,13 @@ public sealed partial class InContextCompactTests
         fixture.Owner.Entry.BeforeCanonicalNotification = async () =>
         {
             if (fixture.Owner.Compactor.Phase == "awaiting-tool-response")
+            {
+                var compact = fixture.Owner.RuntimeSnapshot()["compaction"]!;
+                Assert.Equal("in-context", SessionWait.Text(compact["trigger"]));
+                Assert.Equal("waiting-for-tools", SessionWait.Text(compact["step"]));
+                Assert.Null(compact["round"]);
                 cancelled = await fixture.Owner.Compactor.StopAsync();
+            }
         };
         await fixture.RunAsync();
         Assert.True(cancelled.Cancelled);

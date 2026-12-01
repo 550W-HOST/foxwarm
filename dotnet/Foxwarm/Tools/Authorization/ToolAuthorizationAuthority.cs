@@ -143,6 +143,10 @@ internal sealed class ToolAuthorizationAuthority
     private readonly Func<CancellationToken, Task>? retryDelay;
     private readonly object cacheGate = new();
     private ToolAuthorizationPolicy? cached;
+    private ToolAuthorizationPolicy? compiledPolicy;
+    private string? compiledRevision;
+    private string? failedRevision;
+    private string? failedMessage;
     private long loadedAt;
     // The operator ceiling as last read; ceilingRead tells "no ceiling applies" from "not read".
     private ToolAuthorizationPolicy? ceiling;
@@ -325,6 +329,8 @@ internal sealed class ToolAuthorizationAuthority
         lock (cacheGate)
         {
             revision++;
+            compiledPolicy = null;
+            compiledRevision = failedRevision = failedMessage = null;
             cached = null;
             ceiling = null;
             ceilingRead = false;
@@ -375,15 +381,55 @@ internal sealed class ToolAuthorizationAuthority
 
     // An absent policy is the compatibility policy; anything that can't be read as one bounded
     // value throws, and two failures in a row deny (ToolAuthorizationUnavailableException).
-    private ToolAuthorizationPolicy Read() => Parse(documents.ReadBounded(ConfigDocumentName.ToolAuthorization, ToolAuthorizationPolicy.MaxBytes));
+    private ToolAuthorizationPolicy Read() => ParseStoredAsync(
+        documents.ReadBounded(ConfigDocumentName.ToolAuthorization, ToolAuthorizationPolicy.MaxBytes)
+    ).GetAwaiter().GetResult();
 
-    private ToolAuthorizationPolicy Parse(byte[]? bytes)
+    internal ToolAuthorizationPolicy? CachedForBytes(byte[] bytes)
+    {
+        var digest = Revision(bytes);
+        lock (cacheGate)
+            return compiledRevision == digest ? compiledPolicy : null;
+    }
+
+    internal async Task<ToolAuthorizationPolicy> ParseOrCachedAsync(
+        byte[] bytes, string digest, CancellationToken token = default)
+    {
+        lock (cacheGate)
+        {
+            if (compiledRevision == digest && compiledPolicy is not null)
+                return compiledPolicy;
+            if (failedRevision == digest)
+                throw new InvalidDataException(failedMessage);
+        }
+        return await ToolAuthorizationYaml.ParseAsync(bytes, token).ConfigureAwait(false);
+    }
+
+    private async Task<ToolAuthorizationPolicy> ParseStoredAsync(byte[]? bytes)
     {
         if (bytes is null)
             return ToolAuthorizationPolicy.Compatibility();
-        var policy = ToolAuthorizationYaml.Parse(bytes);
-        loadWarnings.Report("policy", policy);
-        return policy;
+        var digest = Revision(bytes);
+        try
+        {
+            var policy = await ParseOrCachedAsync(bytes, digest).ConfigureAwait(false);
+            lock (cacheGate)
+            {
+                compiledRevision = digest;
+                compiledPolicy = policy;
+            }
+            loadWarnings.Report("policy", policy);
+            return policy;
+        }
+        catch (InvalidDataException error) when (!PolicyScriptRunner.IsTransient(error))
+        {
+            lock (cacheGate)
+            {
+                failedRevision = digest;
+                failedMessage = error.Message;
+            }
+            throw;
+        }
     }
 
     internal ToolAuthorizationPolicy Load()
@@ -403,13 +449,34 @@ internal sealed class ToolAuthorizationAuthority
         // synchronous evaluation path.
         await LoadCeilingAsync(cancellationToken);
         return await ReadSharedAsync(policyRead, () => { var found = Hit(); return (found is not null, found!); },
-            async () => Parse(await documents.ReadBoundedAsync(ConfigDocumentName.ToolAuthorization,
+            async () => await ParseStoredAsync(await documents.ReadBoundedAsync(ConfigDocumentName.ToolAuthorization,
                 ToolAuthorizationPolicy.MaxBytes, CancellationToken.None).ConfigureAwait(false)), StorePolicy, cancellationToken);
+    }
+
+    // The revision of an absent policy file. A present file's revision is the SHA-256 of its
+    // bytes, so any change by any writer, including a direct file edit, changes it.
+    internal const string AbsentRevision = "absent";
+
+    internal static string Revision(byte[]? bytes) =>
+        bytes is null
+            ? AbsentRevision
+            : "sha256:"
+                + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes));
+
+    // The active policy file as stored (null when absent) with its revision, for editors that
+    // replace the complete policy. It is not parsed: an invalid file is still returned.
+    internal async Task<(byte[]? Bytes, string Revision)> ReadActiveFileAsync(
+        CancellationToken token = default
+    )
+    {
+        var bytes = await documents.ReadAsync(ConfigDocumentName.ToolAuthorization, token);
+        return (bytes, Revision(bytes));
     }
 
     internal async Task InstallAsync(byte[] bytes, CancellationToken token)
     {
-        _ = ToolAuthorizationYaml.Parse(bytes);
+        var digest = Revision(bytes);
+        var policy = await ParseOrCachedAsync(bytes, digest, token).ConfigureAwait(false);
         try
         {
             await documents.ReplaceAsync(
@@ -433,7 +500,14 @@ internal sealed class ToolAuthorizationAuthority
                 error.InnerException!
             );
         }
-        Invalidate();
+        loadWarnings.Report("policy", policy);
+        lock (cacheGate)
+        {
+            Invalidate();
+            compiledPolicy = policy;
+            compiledRevision = digest;
+            StorePolicy(policy);
+        }
     }
 }
 

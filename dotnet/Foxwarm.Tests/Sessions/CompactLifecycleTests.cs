@@ -156,6 +156,34 @@ public sealed partial class CompactLifecycleTests
     }
 
     [Fact]
+    public async Task A_retried_planner_request_keeps_its_round_until_it_has_a_result()
+    {
+        await using var fixture = await CompactFixture.CreateAsync();
+        await fixture.SeedAsync();
+        var retries = new System.Collections.Concurrent.ConcurrentQueue<JsonObject>();
+        fixture.Owner.Changed += _ =>
+        {
+            if (fixture.Owner.RuntimeSnapshot()["compaction"] is JsonObject compact
+                && compact["retry"] is JsonObject)
+                retries.Enqueue(compact);
+        };
+        fixture.Peer.RetryPlanOnce = true;
+        fixture.Peer.ReleasePlan();
+        await fixture.Owner.Compactor.StartManualAsync();
+        await fixture.Owner.DrainAsync().WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Equal(2, fixture.Peer.PlannerRequests);
+        Assert.NotEmpty(retries);
+        Assert.All(retries, compact =>
+        {
+            Assert.Equal(1, compact["round"]!.GetValue<int>());
+            Assert.Equal(2, compact["retry"]!["nextAttempt"]!.GetValue<int>());
+            Assert.Equal("waiting-for-model", SessionWait.Text(compact["step"]));
+        });
+        var completion = Assert.Single(fixture.Owner.Archive.ReadMessages(), row => row.Message["compaction"] is not null);
+        Assert.Equal(1, completion.Message["compaction"]!["planner"]!["steps"]!.GetValue<int>());
+    }
+
+    [Fact]
     public void Compact_plan_schema_allows_direct_or_repaired_file_submission()
     {
         var definition = CompactPrompt.ToolDefinition();
@@ -375,6 +403,12 @@ public sealed partial class CompactLifecycleTests
             state.Meta["messageCount"] = 8;
         });
         await owner.Entry.SaveLane.SaveStrictAsync();
+        var observed = new System.Collections.Concurrent.ConcurrentQueue<(int?, string?)>();
+        owner.Changed += _ =>
+        {
+            if (owner.RuntimeSnapshot()["compaction"] is JsonObject progress)
+                observed.Enqueue((progress["round"]?.GetValue<int>(), SessionWait.Text(progress["step"])));
+        };
         var before = owner.Entry.Snapshot().History.Count;
         var admission = await owner.Compactor.StartManualAsync();
         Assert.True(admission.Started);
@@ -425,6 +459,17 @@ public sealed partial class CompactLifecycleTests
             owner.Entry.Snapshot().History.Materialize(),
             row => row["compaction"]?["planner"] is JsonObject
         );
+        Assert.Contains((1, "waiting-for-model"), observed);
+        Assert.Contains((2, "rejected"), observed);
+        Assert.Contains((3, "waiting-for-revision"), observed);
+        Assert.Contains((8, "repairing"), observed);
+        Assert.Contains((9, "waiting-to-apply"), observed);
+        Assert.Contains((9, "applying"), observed);
+        Assert.Equal("manual", SessionWait.Text(completion["compaction"]!["trigger"]));
+        var created = Assert.Single(completion["compaction"]!["blocks"]!.AsArray());
+        var block = Assert.Single(owner.Archive.ReadBlocks());
+        Assert.Equal(block.Id, created!["id"]!.GetValue<long>());
+        Assert.Equal(block.Level, created["level"]!.GetValue<int>());
         var planner = completion["compaction"]!["planner"]!.AsObject();
         Assert.Equal(9, planner["steps"]!.GetValue<int>());
         Assert.Equal(
@@ -751,6 +796,31 @@ public sealed partial class CompactLifecycleTests
         await fixture.Owner.DrainForegroundAsync();
         Assert.Single(fixture.Store.Archive.ReadBlocks());
         Assert.False(fixture.Owner.Entry.Snapshot().Busy);
+    }
+
+    [Theory]
+    [InlineData(false, "currentNode=\"master\"")]
+    [InlineData(true, "currentNode=\"build/worker\" cwd=\"/src/a  &amp; b\"")]
+    public async Task Completion_records_the_owner_placement_at_commit(bool switchNode, string placement)
+    {
+        await using var fixture = await CompactFixture.CreateAsync();
+        await fixture.SeedAsync();
+        await fixture.Owner.Compactor.StartManualAsync();
+        await fixture.Peer.PlanReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        if (switchNode)
+        {
+            await fixture.Owner.Entry.SaveLane.CommitNodeAsync("build/worker");
+            await fixture.Owner.UpdateCwdAsync("/src/a  & b");
+        }
+        fixture.Peer.ReleasePlan();
+        await fixture.Owner.Compactor.DrainAsync();
+        await fixture.Owner.DrainForegroundAsync();
+
+        var stored = (await fixture.Store.LoadAsync("s"))!;
+        var row = Assert.Single(stored.History.Materialize(), CompactCandidateBuilder.Completion);
+        var marker = row["parts"]![0]!["system"]!.GetValue<string>();
+        Assert.Contains($" currentSessionId=\"s\" {placement} time=", marker);
+        Assert.Equal(marker, OpenAIRequestText.System(marker));
     }
 
     [Fact]
@@ -1550,10 +1620,13 @@ public sealed partial class CompactLifecycleTests
             foreground = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal string? PlanRequestModel,
             PlanInstructions;
-        internal bool FailPlan,
+        internal bool RetryPlanOnce,
+            FailPlan,
             FailForegroundOnce;
         internal int NormalRequests;
         internal int PlannerRequests;
+        internal bool RejectFullHistory;
+        internal readonly List<string> PlannerBodies = [];
         internal int? NextUsage;
         internal bool NextTool;
         internal readonly TaskCompletionSource NextNormalReached = new(
@@ -1592,6 +1665,24 @@ public sealed partial class CompactLifecycleTests
                 PlanInstructions = ResponsesRequestShape.SystemPrompt(owned);
                 PlanReached.TrySetResult();
                 await plan.Task.WaitAsync(cancellationToken);
+                if (RetryPlanOnce)
+                {
+                    RetryPlanOnce = false;
+                    return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                    {
+                        Content = new StringContent("temporary planner failure"),
+                    };
+                }
+                PlannerBodies.Add(body);
+                if (RejectFullHistory && body.Contains("seed 6 xxx", StringComparison.Ordinal))
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(
+                            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"message\":\"context_length_exceeded\"}}}\n\n",
+                            Encoding.UTF8,
+                            "text/event-stream"
+                        ),
+                    };
                 if (FailPlan)
                     return new HttpResponseMessage(HttpStatusCode.BadRequest)
                     {

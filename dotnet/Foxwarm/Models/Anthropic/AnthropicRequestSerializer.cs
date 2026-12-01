@@ -204,10 +204,7 @@ internal static class AnthropicRequestSerializer
                 && SessionWait.Text(previous["role"]) == role
             )
             {
-                var merged = AsBlocks(previous["content"]);
-                foreach (var block in AsBlocks(content))
-                    merged.Add(block?.DeepClone());
-                previous["content"] = merged;
+                previous["content"] = MergeContent(previous["content"], content);
             }
             else
                 messages.Add(new JsonObject { ["role"] = role, ["content"] = content });
@@ -220,7 +217,8 @@ internal static class AnthropicRequestSerializer
         ResponsesClientOptions options
     )
     {
-        var messageEffort = AnthropicMessageEffort.Applies(options);
+        var messageEffort =
+            MessageEffort.Applies(options) && !AnthropicMessageEffort.FixedThinking(options.ExtraFields);
         var body = new JsonObject
         {
             ["model"] = options.RequestModel,
@@ -278,11 +276,7 @@ internal static class AnthropicRequestSerializer
         else if (options.Effort is not null)
         {
             var output = body["output_config"] as JsonObject ?? new JsonObject();
-            // Recorded changes keep the top level at the effort in force before the first one.
-            var recordedBase = messageEffort
-                ? AnthropicMessageEffort.BaseEffort(history, options.ConcreteModelId!)
-                : null;
-            output["effort"] = recordedBase ?? options.Effort;
+            output["effort"] = messageEffort ? MessageEffort.TopLevel(options, history) : options.Effort;
             if (output.Parent is null)
                 body["output_config"] = output;
         }
@@ -317,6 +311,14 @@ internal static class AnthropicRequestSerializer
             ) == true;
 
     private static JsonObject Text(string value) => new() { ["type"] = "text", ["text"] = value };
+
+    internal static JsonArray MergeContent(JsonNode? previous, JsonNode? next)
+    {
+        var merged = AsBlocks(previous);
+        foreach (var block in AsBlocks(next))
+            merged.Add(block?.DeepClone());
+        return merged;
+    }
 
     private static JsonArray AsBlocks(JsonNode? value) =>
         value is JsonArray array

@@ -65,6 +65,8 @@ internal sealed partial class SessionListQueries
 
     public Task<JsonArray> AgentCountsAsync() => Catalog.QueryAsync(Catalog.AgentCounts);
 
+    public Task<JsonArray> NodeCountsAsync() => Catalog.QueryAsync(Catalog.NodeCounts);
+
     public Task<Dictionary<string, int>> DescendantActivityAsync(string[] ids)
     {
         var local = runtime.LocalProjections();

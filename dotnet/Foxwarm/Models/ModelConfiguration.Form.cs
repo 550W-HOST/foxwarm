@@ -86,9 +86,10 @@ internal sealed partial class ModelConfiguration
                         "idleCompactMinContextPercent",
                         "disallowEmptyResponse",
                         "keepReasoningOnError",
-                        AnthropicMessageEffort.Option,
+                        MessageEffort.Option,
+                        "messageThreads",
                         "sameProviderAs",
-                    }
+                    }.Concat(ResponsesWsSettings.Fields)
                 )
                     config.Remove(field);
                 foreach (var field in new[] { "failureThreshold", "cooldownMs" })

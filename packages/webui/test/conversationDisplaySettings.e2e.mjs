@@ -44,7 +44,7 @@ before(async () => {
     const longBody = ${JSON.stringify(longBody)}
     let messages = original
     const sessionId = 'fixture/display'
-    window.fixture = { requests: [], navigations: [], original, longBody }
+    window.fixture = { requests: [], navigations: [], original, longBody, setThemeSelection }
     document.addEventListener('click', event => {const link=event.target.closest?.('a.foxwarm-session-hash-link');if(link){event.preventDefault();window.fixture.navigations.push(decodeURIComponent(link.hash.slice(9)))}})
     window.fixture.rows = (messages, options = {}) => buildTimelineRows({messages,historyMessages:messages,currentHistoryMessages:messages,isMobile:false,timelineView:'conversation',showUsageBadge:true,showTimeDividers:true,nestedDepth:0,expandedGroupKeys:new Set(),...options}).rows
     window.fetch = async input => {
@@ -536,4 +536,35 @@ test('Chat folds unmarked linked commentary off/on, retaining final replies and 
   await search('INFERRED_EARLIER'); await hits('1/1')
   await closeSearch()
   await screenshot('unmarked-commentary-on')
+})
+
+test('communication previews and expanded bodies use the same Markdown typography as replies', async () => {
+  const markdown = [
+    '## Validation summary', 'Both checks passed for `displayMode`.',
+    '- Light theme\n- Dark theme', '```js\nconst modes = ["light", "dark"];\n```',
+    '| Check | Result |\n| --- | --- |\n| Layout | Passed |',
+  ].join('\n\n')
+  await page.evaluate(messages => {
+    window.fixture.prefs.setTimelineView('conversation')
+    window.fixture.prefs.setShowInterAgentMessages(true)
+    window.fixture.replace(messages)
+  }, [incoming(markdown), { role: 'model', parts: [{ text: markdown, phase: 'final_answer' }] }]
+    .map((message, index) => ({ ...message, __meta: { seq: 300 + index } })))
+  const card = '[data-session-communication="received"]'
+  const reply = '.foxwarm-conversation-reply'
+  await page.waitForSelector(`${card} [aria-label="Expand message"]`)
+  const typography = selector => page.$eval(selector, root => Object.fromEntries(
+    ['h2', 'p', 'ul', 'li', 'p code', 'pre', 'table', 'td'].map(selector => {
+      const style = getComputedStyle(root.querySelector(selector))
+      return [selector, [style.fontSize, style.lineHeight, style.marginBlock, style.color, style.backgroundColor]]
+    })
+  ))
+  assert.deepEqual(await typography(card), await typography(reply), 'clamped preview')
+  await page.click(`${card} [aria-label="Expand message"]`)
+  await page.waitForFunction(selector => document.querySelector(`${selector} [aria-label="Collapse message"]`) && !document.querySelector(selector).style.height, {}, card)
+  for (const colorMode of ['light', 'dark']) {
+    await page.evaluate(colorMode => window.fixture.setThemeSelection({ colorMode }), colorMode)
+    assert.deepEqual(await typography(card), await typography(reply), colorMode)
+    await screenshot(`communication-markdown-${colorMode}`)
+  }
 })

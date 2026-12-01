@@ -52,6 +52,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly IAsyncDisposable archiveWriter;
     internal TaskService Tasks { get; }
+    private readonly AnthropicThreadAvailability threadAvailability = new();
     private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
     internal ToolRegistry ToolRegistry => tools;
@@ -107,8 +108,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         // The model client and Responses WebSockets are the tenant's: the egress guard is on
         // their handlers, and no connection is shared with another runtime.
         http = ProviderHttpRequest.CreateClient(Capabilities.Egress);
-        websockets = new(egress: Capabilities.Egress);
         this.hostPaths = hostPaths;
+        websockets = new(egress: Capabilities.Egress, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
         Storage =
             storage
@@ -953,7 +954,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             journal: Journal,
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
-            secrets: secrets
+            secrets: secrets,
+            threadAvailability: threadAvailability
         );
         var chat = new SessionChatService(
             requests,

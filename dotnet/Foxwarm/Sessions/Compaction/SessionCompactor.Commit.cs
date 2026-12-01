@@ -13,7 +13,8 @@ internal sealed partial class SessionCompactor
         SessionSnapshot original,
         CompactCandidates candidates,
         CompactPlan plan,
-        long archiveMaximum
+        long archiveMaximum,
+        string trigger
     )
     {
         if (
@@ -149,8 +150,7 @@ internal sealed partial class SessionCompactor
                 new JsonObject
                 {
                     ["system"] = CompletionMarker(
-                        live.Id,
-                        SessionWait.Text(live.AuthorityEnvelope["parentSessionId"]),
+                        live,
                         CompactedSkillNames(consumed),
                         now
                     ),
@@ -159,8 +159,18 @@ internal sealed partial class SessionCompactor
             ["__meta"] = new JsonObject { ["seq"] = live.NextMessageSeq, ["timestamp"] = now },
         };
         InputWrapperMetadata.StampSequence(completion);
+        var compaction = new JsonObject
+        {
+            ["trigger"] = trigger,
+            ["blocks"] = new JsonArray(operations.Select(item => new JsonObject
+            {
+                ["id"] = item.Record.Id,
+                ["level"] = item.Record.Level,
+            }).ToArray()),
+        };
         if (plan.Planner is not null)
-            completion["compaction"] = new JsonObject { ["planner"] = plan.Planner.ToJson() };
+            compaction["planner"] = plan.Planner.ToJson();
+        completion["compaction"] = compaction;
         history.Add(HistoryMessage.FromJson(completion));
         var frozenHistory = SessionHistory.FromMessages(history);
         var envelope = (JsonObject)live.AuthorityEnvelope.DeepClone();
@@ -302,13 +312,13 @@ internal sealed partial class SessionCompactor
     }
 
     private static string CompletionMarker(
-        string id,
-        string? parent,
+        SessionState state,
         IReadOnlyList<string> skills,
         long now
     )
     {
         static string Attribute(string value) => LocalSessionTurnHost.EscapeFoxwarmAttribute(value);
+        var parent = SessionWait.Text(state.AuthorityEnvelope["parentSessionId"]);
         var hint =
             skills.Count == 0
                 ? ""
@@ -319,6 +329,6 @@ internal sealed partial class SessionCompactor
                             + ". If you still need them, run `ctl skill load <name>` again."
                     )
                     + "\"";
-        return $"<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" parentSessionId=\"{Attribute(string.IsNullOrEmpty(parent) ? "(none)" : parent)}\" currentSessionId=\"{Attribute(id)}\" time=\"{ArchiveBlockRecord.LocalTimestamp(now)}\"{hint} />";
+        return $"<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" parentSessionId=\"{Attribute(string.IsNullOrEmpty(parent) ? "(none)" : parent)}\" currentSessionId=\"{Attribute(state.Id)}\"{SessionBoundary.Placement(state)} time=\"{ArchiveBlockRecord.LocalTimestamp(now)}\"{hint} />";
     }
 }

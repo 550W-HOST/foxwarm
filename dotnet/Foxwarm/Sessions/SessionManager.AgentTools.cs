@@ -11,7 +11,7 @@ internal sealed partial class SessionManager
         string name,
         JsonObject? args,
         CancellationToken cancellationToken = default,
-        Action<string, string>? sessionMessageDelivered = null,
+        Action<SessionDelivery>? sessionMessageDelivered = null,
         string? toolScriptRunId = null,
         string? modelCallId = null,
         string? scriptRootCallId = null
@@ -41,7 +41,7 @@ internal sealed partial class SessionManager
         SessionOwner source,
         string name,
         JsonObject? args,
-        Action<string, string>? sessionMessageDelivered,
+        Action<SessionDelivery>? sessionMessageDelivered,
         string? toolScriptRunId,
         string? modelCallId,
         string? scriptRootCallId
@@ -93,11 +93,13 @@ internal sealed partial class SessionManager
                 case "set_agent_rules":
                 {
                     Keys(args, ["agentName", "rules"], ["agentName", "rules"]);
-                    if (args["rules"] is not JsonArray replacement)
-                        throw new InvalidDataException("rules must be an array.");
+                    if (args["rules"] is not (JsonArray or JsonObject))
+                        throw new InvalidDataException(
+                            "rules must be an array or a { script, data? } object."
+                        );
                     await SetAgentRulesAsync(
                         RequiredString(args, "agentName"),
-                        replacement,
+                        args["rules"]!,
                         source
                     );
                     return (Output("Agent rules replaced."), false);
@@ -120,10 +122,12 @@ internal sealed partial class SessionManager
                         ["agentName"]
                     );
                     var nameValue = RequiredString(args, "agentName");
-                    if (args.ContainsKey("rules") && args["rules"] is not JsonArray)
-                        throw new InvalidDataException("rules must be an array.");
-                    var localRules = args["rules"] as JsonArray;
-                    _ = AgentRulePolicy.Parse(localRules ?? new JsonArray());
+                    if (args.ContainsKey("rules") && args["rules"] is not (JsonArray or JsonObject))
+                        throw new InvalidDataException(
+                            "rules must be an array or a { script, data? } object."
+                        );
+                    var localRules = args["rules"];
+                    _ = await AgentRulePolicy.ParseAsync(localRules ?? new JsonArray());
                     var defaultNode = OptionalString(args, "defaultNode");
                     if (defaultNode is not null)
                         Foxwarm.Nodes.NodeProviderRegistry.ValidateId(defaultNode);
@@ -362,7 +366,8 @@ internal sealed partial class SessionManager
                             ),
                             creatorCallId: modelCallId,
                             model: suggestedModel,
-                            scriptRootCallId: scriptRootCallId
+                            scriptRootCallId: scriptRootCallId,
+                            delivered: sessionMessageDelivered
                         );
                     if (taskId is null)
                     {
@@ -385,7 +390,8 @@ internal sealed partial class SessionManager
                                 callVisible = created.CallVisible;
                                 return created.Child;
                             },
-                            () => callVisible ? null : initialMessage
+                            () => callVisible ? null : initialMessage,
+                            sessionMessageDelivered
                         );
                         child = attached.Child;
                         delivered = attached.AssignmentDelivered;
@@ -442,16 +448,9 @@ internal sealed partial class SessionManager
                         source,
                         requested,
                         RequiredString(args, "message"),
-                        toolScriptRunId: toolScriptRunId
+                        toolScriptRunId: toolScriptRunId,
+                        delivered: sessionMessageDelivered
                     );
-                    try
-                    {
-                        sessionMessageDelivered?.Invoke(target, RequiredString(args, "message"));
-                    }
-                    catch (Exception error)
-                    {
-                        source.Entry.RecordBestEffortFailure(error);
-                    }
                     return (
                         Output(
                             target == requested

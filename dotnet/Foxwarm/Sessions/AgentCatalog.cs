@@ -1,6 +1,10 @@
+using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
 
@@ -24,6 +28,14 @@ internal sealed partial class AgentCatalog
     private JsonObject metadata = new();
     private readonly HashSet<string> known = new(StringComparer.Ordinal) { "main" };
     private readonly IAgentStore? store;
+    private readonly ConcurrentDictionary<
+        string,
+        (string Digest, ToolAuthorizationPolicy Policy)
+    > ruleLayerCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<
+        string,
+        (string Digest, string Error)
+    > ruleLayerErrorCache = new(StringComparer.Ordinal);
 
     public AgentCatalog(
         string dataRoot,
@@ -235,7 +247,7 @@ internal sealed partial class AgentCatalog
         string? inherit = null,
         string? initialSoul = null,
         string? createdBy = null,
-        JsonArray? rules = null,
+        JsonNode? rules = null,
         string? defaultNode = null,
         string? defaultCwd = null,
         string? preparationName = null,
@@ -256,19 +268,42 @@ internal sealed partial class AgentCatalog
         if (store is not null && preparationName is not null)
             ValidatePreparationName(preparationName);
         await createGate.WaitAsync();
+        Foxwarm.Tools.ToolAuthorizationPolicy? parsedRules = null;
         var createdDirectory = false;
         var publishedDirectory = false;
         var committed = false;
         JsonObject? initialMetadata = null;
-        // The state gate is held from the existence check through the metadata commit, so no
-        // other metadata change interleaves, and in the file layout through the directory's
-        // publication. The store creates the Agent's files after the gate is released: a
-        // monitor can't be held across that await, and until the root exists the Agent isn't
-        // a member, as before a directory's publication.
-        var holdState = true;
-        Monitor.Enter(stateGate);
+        var entered = false;
         try
         {
+            // Expand and validate local rules outside stateGate so scripted layers never block
+            // catalog readers while running the Monty worker.
+            var previewSnapshot = MetadataSnapshot();
+            var previewPrevious = previewSnapshot[name] as JsonObject;
+            JsonNode? rulesToParse;
+            if (restoreRetained)
+            {
+                if (previewPrevious is null)
+                    throw new InvalidDataException(
+                        "No retained Agent metadata exists for this name."
+                    );
+                rulesToParse = previewPrevious.ContainsKey("rules")
+                    ? previewPrevious["rules"] is JsonArray or JsonObject
+                        ? previewPrevious["rules"]
+                        : throw new InvalidDataException(
+                            "Retained Agent rules must be an array or a { script, data? } object."
+                        )
+                    : null;
+            }
+            else
+                rulesToParse = rules;
+            parsedRules = await Foxwarm.Tools.AgentRulePolicy.ParseAsync(
+                rulesToParse ?? new JsonArray()
+            );
+
+            RequireStoreRoots(name, parsedRules);
+            Monitor.Enter(stateGate);
+            entered = true;
             if (
                 (!restoreRetained && Exists(name))
                 || store is null && (Directory.Exists(directory) || File.Exists(directory))
@@ -299,8 +334,11 @@ internal sealed partial class AgentCatalog
                 createdBy = Creator(MetadataSnapshot(), name);
                 inherit = SessionWait.Text(previous["inherit"]);
                 rules = previous.ContainsKey("rules")
-                    ? previous["rules"] as JsonArray
-                        ?? throw new InvalidDataException("Retained Agent rules must be an array.")
+                    ? previous["rules"] is JsonArray or JsonObject
+                        ? previous["rules"]
+                        : throw new InvalidDataException(
+                            "Retained Agent rules must be an array or a { script, data? } object."
+                        )
                     : null;
             }
             if (
@@ -312,8 +350,6 @@ internal sealed partial class AgentCatalog
                     "This name has retained Agent authority. Use administrator restoration or explicit retained-record cleanup."
                 );
             ValidateCreatorAdmission(createdBy, MetadataSnapshot(), unlimitedChildren);
-            _ = Foxwarm.Tools.AgentRulePolicy.Parse(rules ?? new JsonArray());
-            RequireStoreRoots(name, rules);
             ValidateDefaultNode(defaultNode ?? DefaultNode(name));
             ValidateDefaultCwd(defaultCwd ?? DefaultCwd(name));
             ValidateInheritance(name, inherit);
@@ -382,7 +418,7 @@ internal sealed partial class AgentCatalog
                 if (initialMetadata is { Count: > 0 })
                     metadata[name] = initialMetadata.DeepClone();
                 Monitor.Exit(stateGate);
-                holdState = false;
+                entered = false;
                 BeforeStoreCreation?.Invoke(name);
                 // The root, the memory directory, the initial memory and the identity proof
                 // appear together, after the metadata, as the published directory does.
@@ -414,6 +450,11 @@ internal sealed partial class AgentCatalog
                 if (initialMetadata is { Count: > 0 })
                     metadata[name] = initialMetadata.DeepClone();
             }
+            if (parsedRules is not null)
+            {
+                ruleLayerCache[name] = (RuleLayerDigest(rules), parsedRules);
+                ruleLayerErrorCache.TryRemove(name, out _);
+            }
             if (durabilityFailure is not null)
                 throw durabilityFailure;
         }
@@ -425,6 +466,11 @@ internal sealed partial class AgentCatalog
                     known.Add(name);
                 if (initialMetadata is { Count: > 0 })
                     metadata[name] = initialMetadata.DeepClone();
+            }
+            if (parsedRules is not null)
+            {
+                ruleLayerCache[name] = (RuleLayerDigest(rules), parsedRules);
+                ruleLayerErrorCache.TryRemove(name, out _);
             }
             throw;
         }
@@ -465,7 +511,7 @@ internal sealed partial class AgentCatalog
         }
         finally
         {
-            if (holdState)
+            if (entered)
                 Monitor.Exit(stateGate);
             createGate.Release();
             publication?.Invoke(publishedDirectory);

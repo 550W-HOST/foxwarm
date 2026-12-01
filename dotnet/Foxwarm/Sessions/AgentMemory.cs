@@ -43,6 +43,40 @@ internal sealed partial class AgentMemory(
         && ProfileCurrent(envelope);
 
     private readonly IAgentFileStore files = files ?? new FileAgentFiles(agents);
+    private (string? Agent, string Path)? FrameworkReplacement()
+    {
+        const string mainCopy = "memory/" + FrameworkPrompt.FileName;
+        if (files.FileExists(null, FrameworkPrompt.FileName)) return (null, FrameworkPrompt.FileName);
+        if (files.FileExists("main", mainCopy)) return ("main", mainCopy);
+        return null;
+    }
+
+    internal JsonObject InstallationPromptSource() => new()
+    {
+        ["path"] = files.Locator(null, FrameworkPrompt.LocalFileName),
+        ["exists"] = files.FileExists(null, FrameworkPrompt.LocalFileName),
+    };
+
+    /// <summary>
+    /// The framework prompt text an Agent's Sessions receive for <paramref name="modelId"/>, as
+    /// <see cref="BuildAsync"/> places it before the installation additions. Null when there is none.
+    /// </summary>
+    internal async Task<(string Text, bool ModelDependent)?> FrameworkPromptAsync(
+        string modelId,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var source = FrameworkReplacement() is { } replacement
+            ? await files.ReadTextAsync(replacement.Agent, replacement.Path, cancellationToken)
+            : File.Exists(frameworkTemplatePath) ? await File.ReadAllTextAsync(frameworkTemplatePath, cancellationToken) : null;
+        if (source is null) return null;
+        var text = ConditionalMemory.FilterConditionalMemorySource(source, modelId, ConditionalMemory.FoxwarmRuntime, masterNode);
+        // Model conditions are `<foxwarm-if model-id="...">` blocks; runtime-only blocks are not.
+        return (
+            text,
+            Regex.IsMatch(source, "<foxwarm-if[^>]* model-id=\"", RegexOptions.CultureInvariant)
+        );
+    }
 
     public async Task<string> BuildAsync(
         string agentName,
@@ -68,13 +102,7 @@ internal sealed partial class AgentMemory(
         else
         {
             // A legacy copy still present at startup was edited and keeps replacing the bundled base.
-            const string mainCopy = "memory/" + FrameworkPrompt.FileName;
-            var (replacementAgent, replacement) =
-                files.FileExists(null, FrameworkPrompt.FileName)
-                    ? ((string?)null, (string?)FrameworkPrompt.FileName)
-                : files.FileExists("main", mainCopy) ? ("main", mainCopy)
-                : (null, null);
-            if (replacement is not null)
+            if (FrameworkReplacement() is (var replacementAgent, var replacement))
                 AppendBlock(
                     blocks,
                     replacementAgent ?? "framework",

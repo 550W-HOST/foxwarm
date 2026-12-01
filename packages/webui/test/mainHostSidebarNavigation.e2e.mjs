@@ -14,7 +14,7 @@ await writeModelFixture(fixture.data, { default: 'r', providers: { r: { provider
 const shots = process.env.FOXWARM_SIDEBAR_SCREENSHOT_DIR
 const shot = async (page, name, clip) => { if (shots) await page.screenshot({ path: join(shots, name), captureBeyondViewport: false, ...(clip ? { clip } : {}) }) }
 const sidebarClip = { x: 0, y: 0, width: 300, height: 640 }
-const menuLabels = page => page.$$eval('[role="menu"] :is([role="menuitemradio"], [role="menuitemcheckbox"], [data-context-menu-header])', items => items.map(item => `${item.getAttribute('role') || 'header'}:${item.textContent.trim()}${item.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`))
+const menuLabels = page => page.$$eval('[role="menu"] :is([role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"], [data-context-menu-header])', items => items.map(item => `${item.getAttribute('role') || 'header'}:${item.textContent.trim()}${item.getAttribute('aria-checked') === 'true' ? ' ✓' : ''}`))
 const chooseDisplay = async (page, label) => {
   await page.click('button[aria-label="Session display options"]')
   await page.waitForSelector('[role="menu"]')
@@ -44,10 +44,11 @@ try {
   await page.waitForSelector('[data-session-id="worker"]')
   await shot(page, 'sidebar-ungrouped.png', sidebarClip)
 
-  // One display menu with headers, radio choices and a toggle.
+  // One display menu with headers, radio choices, a toggle and the Fields submenu.
   await page.click('button[aria-label="Session display options"]')
   await page.waitForSelector('[role="menu"]')
-  assert.deepEqual(await menuLabels(page), ['presentation:View', 'menuitemradio:Default ✓', 'menuitemradio:Time', 'menuitemradio:Flat', 'presentation:Group by', 'menuitemradio:No grouping ✓', 'menuitemradio:By Agent', 'menuitemradio:By Node', 'presentation:Rows', 'menuitemcheckbox:Detailed rows'])
+  assert.deepEqual(await menuLabels(page), ['presentation:View', 'menuitemradio:Default ✓', 'menuitemradio:Time', 'menuitemradio:Flat', 'presentation:Group by', 'menuitemradio:No grouping ✓', 'menuitemradio:By Agent', 'menuitemradio:By Node', 'presentation:Rows', 'menuitemcheckbox:Detailed rows', 'menuitem:Fields'])
+  assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.disabled), true)
   await shot(page, 'display-options-menu.png', { x: 0, y: 0, width: 520, height: 720 })
   await page.keyboard.press('Escape')
   await chooseDisplay(page, 'By Agent')

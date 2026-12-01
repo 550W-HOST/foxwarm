@@ -276,6 +276,11 @@ internal sealed partial class SessionManager
             BindMutations(owner);
             if (recoveringBusy || expired.Length > 0)
                 await owner.Entry.SaveLane.SaveStrictAsync(token);
+            else if (
+                SessionCatalog.Text(row["lastReplyExcerpt"]) is null
+                && SessionReplyExcerpt.FromHistory(snapshot.History) is { } excerpt
+            )
+                await Catalog.SetLastReplyExcerptIfNullAsync(id, excerpt);
             // The charge becomes the resident owner's at its registry insertion.
             PublishOwner(owner, slot, acceptedTimer, charge);
             charge = null;

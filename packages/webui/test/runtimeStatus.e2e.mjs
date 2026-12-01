@@ -23,9 +23,9 @@ before(async () => {
       const examples = [
         ['request', active('requesting-model', {active: {phase: 'normal-turn', modelKey: 'Demo model'}})],
         // The owner publishes the call's summary as activity; argsPreview stays the details evidence.
-        ['tool', active('running-tool', {activity: {tool: 'Benchmark the parser', latest: 'tool'}, tool: {name: 'exec', source: 'node', executionNode: 'compute-node', argsPreview: 'python benchmark.py', startedAt: 1, index: 0, total: 2}})],
+        ['tool', active('running-tool', {compaction:{operationId:'background', phase:'planning', background:true, trigger:'threshold', round:4, step:'waiting-for-model', retry:{attempt:1, nextAttempt:2, maxAttempts:5}}, activity: {tool: 'Benchmark the parser', latest: 'tool'}, tool: {name: 'exec', source: 'node', executionNode: 'compute-node', argsPreview: 'python benchmark.py', startedAt: 1, index: 0, total: 2}})],
         ['read', active('running-tool', {tool: {name: 'read', source: 'node', target: 'report.md', executionNode: 'master', argsPreview: 'docs/report.md', startedAt: 1}})],
-        ['compact', active('requesting-model', {active: {phase: 'compaction'}, compaction: {operationId: 'demo', phase: 'planning', background: false}})],
+        ['compact', active('requesting-model', {active: {phase: 'compaction'}, compaction: {operationId: 'demo', phase: 'planning', background: false, trigger: 'manual', round: 3, step: 'waiting-for-revision'}})],
         ['waiting', active('waiting', {waiting: {waitId: 'demo-wait', waitingFor: 'all-sessions', waitAllSessions: ['analysis','review'], satisfiedSessions: [], pendingSessions: ['analysis','review'], reason: 'Review results'}})],
         ['retry', active('requesting-model', {retry: {attempt: 1, nextAttempt: 2, maxAttempts: 6, retryAt: Date.now()+60000, reason: 'Temporary connection error'}})],
         ['stopping', active('running-tool', {stopping: true})],
@@ -90,10 +90,15 @@ test('runtime details work by keyboard, keep real tool identity, cancel explicit
  try{
   await page.focus('[data-example="tool"] button[aria-haspopup="dialog"]');await page.keyboard.press('Enter');await page.waitForSelector('[data-runtime-details]')
   const content=await page.$eval('[data-runtime-details]',el=>el.innerText);assert.match(content,/compute-node/);assert.match(content,/python benchmark.py/);assert.match(content,/1\/2/)
+  const backgroundFacts = await page.$$eval('[data-runtime-details] dd', nodes => nodes.map(el => el.innerText))
+  assert.ok(backgroundFacts.includes('4')); assert.ok(backgroundFacts.some(value => value.includes('2/5')))
   await page.waitForFunction(()=>document.activeElement===document.querySelector('[data-runtime-details]'))
   assert.equal(await page.$eval('[data-runtime-details]',el=>document.activeElement===el),true)
   await page.keyboard.press('Escape');assert.equal(await page.$('[data-runtime-details]'),null);assert.equal(await page.$eval('[data-example="tool"] button',el=>document.activeElement===el),true)
-  await page.click('[data-example="compact"] button');await page.waitForSelector('[data-runtime-details]');await page.click('[data-runtime-details] button');assert.equal(await page.evaluate(()=>window.fixture.cancels),1)
+  await page.click('[data-example="compact"] button');await page.waitForSelector('[data-runtime-details]');
+  const facts = await page.$$eval('[data-runtime-details] dd', nodes => nodes.map(el => el.innerText))
+  assert.ok(facts.includes('3'))
+  await page.click('[data-runtime-details] button');assert.equal(await page.evaluate(()=>window.fixture.cancels),1)
  }finally{await page.close()}
 })
 

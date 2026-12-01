@@ -70,7 +70,7 @@ before(async () => {
         window.fixtureSetDescendantBusy = entries => setDescendantBusy(new Map(entries))
         window.fixtureSetSessions = setFixtureSessions
         const noop = () => {}
-        const bounded = location.search === '?descendants' ? {
+        const bounded = location.search === '?descendants' || location.search === '?phone' ? {
           serverOrdered: true, hasMoreRoots: false,
           childPages: new Map(fixtureSessions.map(s => [s.id, { ids: fixtureSessions.filter(c => c.parentSessionId === s.id).map(c => c.id), total: fixtureSessions.filter(c => c.parentSessionId === s.id).length, nextCursor: null }])),
           branchLoadStates: new Map(), descendantBusy, invalidationVersion: 0,
@@ -80,7 +80,7 @@ before(async () => {
         window.fixtureSetPinned = (id, pinned) => setFixtureSessions(previous => previous.map(s => s.id === id ? { ...s, pinned } : s))
         const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
         return <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={event => window.fixtureDrops.push(event.over?.data.current)}>
-          <div style={{ width: 'min(340px, 100vw)', height: '100vh' }} className="bg-fw-surface border-r border-fw-border">
+          <div style={{ width: location.search === '?phone' ? '100vw' : 'min(340px, 100vw)', height: '100vh' }} className="bg-fw-surface border-r border-fw-border">
             <div className="p-4 text-fw-text-strong font-bold border-b border-fw-border">Foxwarm · Demo sessions</div>
             <div style={{ height: 'calc(100% - 57px)' }}><Core bounded={bounded} sessions={fixtureSessions} currentSession={current} unreadSessionIds={new Set(['demo/idle', 'demo/wait', ...(location.search === '?activity' ? ['demo/main'] : [])])} onSelectSession={id => { window.fixtureSelected = id; setCurrent(id) }} /></div>
           </div>
@@ -118,7 +118,7 @@ async function open(mobile = false) {
   await page.setViewport({ width: mobile ? 390 : 1000, height: 700, isMobile: mobile, hasTouch: mobile })
   await page.goto(url)
   await page.waitForSelector(toggle)
-  await page.evaluate(() => { localStorage.removeItem('foxwarm_session_list_compact_v1'); localStorage.removeItem('foxwarm_session_list_view_mode_v1'); localStorage.removeItem('foxwarm_session_list_mobile_view_mode_v1') })
+  await page.evaluate(() => { localStorage.removeItem('foxwarm_session_list_compact_v1'); localStorage.removeItem('foxwarm_session_list_detailed_fields_v1'); localStorage.removeItem('foxwarm_session_list_view_mode_v1'); localStorage.removeItem('foxwarm_session_list_mobile_view_mode_v1') })
   await page.reload()
   await page.waitForSelector(row('child'))
   return page
@@ -210,7 +210,9 @@ test('default normal rows, detailed toggle, persistence, canonical status, theme
     await page.waitForSelector('[data-session-list-density="detailed"]')
     assert.equal(await detailedPressed(page), 'true')
     assert.ok(await page.$eval(row('main'), e => e.getBoundingClientRect().height) > 40)
-    assert.equal(await page.$eval(row('main'), e => e.textContent.includes('12 msgs')), true)
+    assert.equal(await page.$eval(row('main'), e => e.textContent.includes('12 msgs')), false)
+    assert.ok(await page.$(`${row('main')} [data-session-fields]`))
+    assert.ok(await page.$(`${row('main')} [data-session-activity-time]`))
     for (const id of ['main', 'child', 'legacy']) assert.ok(await page.$(`${row(id)} .runtime-busy-spinner`))
     for (const id of ['wait', 'idle', 'archive']) assert.equal(await page.$(`${row(id)} .runtime-busy-spinner`), null)
     assert.equal(await page.$('.session-row .animate-bounce'), null)
@@ -316,7 +318,8 @@ test('the legacy explicit false value keeps detailed rows across refresh', async
     await page.reload()
     await page.waitForSelector('[data-session-list-density="detailed"]')
     assert.equal(await detailedPressed(page), 'true')
-    assert.equal(await page.$eval(row('main'), e => e.textContent.includes('12 msgs')), true)
+    assert.equal(await page.$eval(row('main'), e => e.textContent.includes('12 msgs')), false)
+    assert.ok(await page.$(`${row('main')} [data-session-fields]`))
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_session_list_compact_v1')), 'false')
   } finally { await page.close() }
 })
@@ -585,25 +588,28 @@ test('remote node indicator shows only for non-master sessions in both densities
     await toggleDetailed(page)
     await page.waitForSelector('[data-session-list-density="detailed"]')
     assert.equal(await page.$('.session-compact-pin'), null)
-    assert.equal(await page.$(row('main') + ' [data-session-node]'), null)
+    // Detailed rows show the Node name for every Node, including master, in the Field line.
+    assert.deepEqual(await page.$eval(`${row('main')} [data-session-node]`, e => [e.dataset.sessionNode, e.textContent.trim()]), ['master', 'master'])
     const metadata = await page.$eval(`${row('tool')} [data-session-node]`, node => {
       const row = node.closest('[data-session-id]')
       const title = row.querySelector('[data-session-title]')
-      const line = node.parentElement
-      return { inTitleRow: title.contains(node) || title.parentElement.contains(node), sameLine: line === title.parentElement.parentElement.children[2],
+      const fields = row.querySelector('[data-session-fields]')
+      const status = row.querySelector('[data-session-status-line]')
+      return {
+        inTitleRow: title.contains(node) || title.parentElement.contains(node),
+        inFieldsLine: !!fields?.contains(node),
+        nodeText: node.textContent.trim(),
+        stateText: status?.textContent?.trim(),
         nodes: row.querySelectorAll('[data-session-node]').length,
-        separator: node.nextElementSibling?.textContent, stateText: node.nextElementSibling?.nextElementSibling?.textContent,
-        iconSize: node.querySelector('svg').getBoundingClientRect().width,
-        followsSeparator: node.nextElementSibling?.textContent, overflow: row.scrollWidth > row.clientWidth,
-        ellipsis: getComputedStyle(title).textOverflow }
+        overflow: row.scrollWidth > row.clientWidth,
+        ellipsis: getComputedStyle(title).textOverflow,
+      }
     })
     assert.equal(metadata.inTitleRow, false)
-    assert.equal(metadata.sameLine, true)
-    assert.equal(metadata.separator, '•')
+    assert.equal(metadata.inFieldsLine, true)
+    assert.equal(metadata.nodeText, 'gpu-box-2')
     assert.equal(metadata.stateText, 'Executing exec · gpu-box-2')
     assert.equal(metadata.nodes, 1)
-    assert.equal(metadata.iconSize, 14)
-    assert.equal(metadata.followsSeparator, '•')
     assert.equal(metadata.overflow, false)
     assert.equal(metadata.ellipsis, 'ellipsis')
   } finally { await page.close() }
@@ -810,7 +816,7 @@ test('live activity replaces the runtime label in detailed rows and joins the no
     assert.equal((await summary('approval')).text, 'Waiting for approval · exec')
     assert.equal((await summary('wait')).text, 'Waiting for input')
     assert.equal(await page.$('[data-fox-thinking-copy]'), null, 'the list never shows decorative thinking text')
-    assert.equal(await page.$eval(row('tool'), e => e.textContent.includes('80 msgs')), true)
+    assert.equal(await page.$eval(row('tool'), e => e.textContent.includes('80 msgs')), false)
     // The reasoning heading is always eligible in the list, and a later value replaces the text immediately.
     await page.evaluate(sessions => window.fixtureSetSessions(sessions), cases({ reasoning: 'Reviewing the diff', tool: 'Doing A', latest: 'reasoning' }))
     await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Reviewing the diff', {}, `${row('tool')} [data-session-activity]`)
@@ -827,4 +833,275 @@ test('live activity replaces the runtime label in detailed rows and joins the no
       await page.screenshot({ path: path.join(output, 'sidebar-detailed-activity.png'), clip: { x: 0, y: 0, width: 340, height: 700 } })
     }
   } finally { await page.close() }
+})
+
+test('detailed rows render title/status/field lines, obey the fields submenu, sync across tabs, and fit phone width', async () => {
+  const page = await open()
+  const other = await open()
+  await page.bringToFront()
+  page.setDefaultTimeout(5000)
+  other.setDefaultTimeout(5000)
+  try {
+    const now = Date.now()
+    const richSessions = [
+      {
+        id: 'demo/question',
+        displayName: 'Deploy release candidate',
+        agent: 'ops',
+        parentSessionId: null,
+        lastMessageTime: now - 2 * 60_000,
+        messageCount: 14,
+        modelKey: 'opus',
+        currentNode: 'master',
+        cwd: '/srv/deploy',
+        tokenUsage: { cachedTokens: 12000, inputTokens: 4000, outputTokens: 900, cost: 0.42 },
+        questions: { open: 1, waiting: true, revision: 1 },
+        lastReplyExcerpt: 'Should be hidden while waiting for your answer.',
+      },
+      {
+        id: 'demo/running',
+        displayName: 'Build worker bundle',
+        agent: 'worker',
+        parentSessionId: null,
+        lastMessageTime: now - 30_000,
+        messageCount: 9,
+        busy: true,
+        busyStartedAt: now - 83_000,
+        queueLength: 2,
+        modelKey: 'neon',
+        currentNode: 'dev-build-01',
+        cwd: '/work/foxwarm',
+        runningExecs: 2,
+        tokenUsage: { cachedTokens: 8000, inputTokens: 2500, outputTokens: 600, cost: 0.18 },
+        runtimeState: {
+          state: 'running-tool',
+          busy: true,
+          queueLength: 2,
+          tool: { name: 'exec', executionNode: 'dev-build-01', startedAt: now - 83_000 },
+          activity: { tool: 'Running integration test suite', latest: 'tool' },
+        },
+      },
+      {
+        id: 'demo/failed',
+        displayName: 'Nightly sync job',
+        agent: 'ops',
+        parentSessionId: null,
+        lastMessageTime: now - 12 * 60_000,
+        messageCount: 6,
+        modelKey: 'sol',
+        currentNode: 'master',
+        cwd: '/var/sync',
+        tokenUsage: { cachedTokens: 2000, inputTokens: 800, outputTokens: 120, cost: 0.03 },
+        runtimeState: { state: 'llm-failed', busy: false, queueLength: 0, note: 'Provider returned 502' },
+        lastReplyExcerpt: 'Earlier reply hidden by failure.',
+      },
+      {
+        id: 'demo/parent',
+        displayName: 'Coordinator thread',
+        agent: 'main',
+        parentSessionId: null,
+        childSessions: ['demo/child-a', 'demo/child-b'],
+        childTotal: 2,
+        lastMessageTime: now - 5 * 60_000,
+        messageCount: 30,
+        modelKey: 'opus',
+        currentNode: 'master',
+        cwd: '/home/dev/foxwarm',
+        tokenUsage: { cachedTokens: 45000, inputTokens: 12000, outputTokens: 3200, cost: 1.25 },
+        lastReplyExcerpt: 'Assigned the catalog migration and WebUI redesign to two workers.',
+      },
+      {
+        id: 'demo/child-a',
+        displayName: 'Catalog migration',
+        agent: 'worker',
+        parentSessionId: 'demo/parent',
+        lastMessageTime: now - 45_000,
+        messageCount: 4,
+        busy: true,
+        busyStartedAt: now - 25_000,
+        modelKey: 'neon',
+        currentNode: 'dev-build-01',
+        runtimeState: { state: 'requesting-model', busy: true, queueLength: 0, active: { phase: 'normal-turn' } },
+      },
+      {
+        id: 'demo/child-b',
+        displayName: 'Docs cleanup',
+        agent: 'worker',
+        parentSessionId: 'demo/parent',
+        lastMessageTime: now - 40 * 60_000,
+        messageCount: 3,
+        modelKey: 'worker',
+        currentNode: 'master',
+        tokenUsage: { cachedTokens: 1000, inputTokens: 400, outputTokens: 200, cost: 0.01 },
+        lastReplyExcerpt: 'Updated the schema unit and ran the index check.',
+      },
+      {
+        id: 'demo/idle',
+        displayName: 'Release notes draft',
+        agent: 'main',
+        parentSessionId: null,
+        lastMessageTime: now - 3 * 3600_000,
+        messageCount: 18,
+        modelKey: 'opus',
+        currentNode: 'master',
+        cwd: '/home/dev/docs',
+        tokenUsage: { cachedTokens: 9000, inputTokens: 3100, outputTokens: 1400, cost: 0.27 },
+        lastReplyExcerpt: 'Summarized the v4 catalog changes and highlighted the new sidebar options.',
+      },
+    ]
+
+    await page.goto(url + '?descendants')
+    await page.waitForSelector('[data-session-list-density="normal"]')
+    await page.evaluate(sessions => {
+      window.fixtureSetSessions(sessions)
+      window.fixtureSetDescendantBusy([['demo/parent', 1]])
+    }, richSessions)
+    await other.evaluate(sessions => window.fixtureSetSessions(sessions), richSessions)
+    await page.waitForSelector(row('idle'))
+
+    // In Normal density, Fields submenu trigger is disabled and does not open.
+    await page.click(toggle)
+    await page.waitForSelector('[role="menu"]')
+    assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.textContent.trim()), 'Fields')
+    assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.disabled), true)
+    await page.click('[data-context-menu-submenu="detailed-fields"]')
+    assert.equal(await page.$('[data-context-menu-submenu-panel="detailed-fields"]'), null)
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+
+    // Switch to Detailed density.
+    await toggleDetailed(page)
+    await page.waitForSelector('[data-session-list-density="detailed"]')
+    await other.waitForSelector('[data-session-list-density="detailed"]')
+
+    // Verify title line has relative last-activity time, and N msgs / separate Session ID line are removed.
+    assert.ok(await page.$eval(`${row('idle')} [data-session-activity-time]`, el => el.textContent.trim().length > 0))
+    assert.equal(await page.$eval(row('idle'), el => el.textContent.includes('18 msgs')), false)
+    assert.equal(await page.$(`${row('idle')} [data-session-field="sessionId"]`), null)
+
+    // Verify status line for all cases.
+    assert.equal(await page.$eval(`${row('question')} [data-session-status-line]`, el => [el.dataset.sessionStatusLine, el.textContent.trim()].join('|')), 'question-waiting|Waiting for your answer')
+    assert.equal(await page.$eval(`${row('failed')} [data-session-status-line]`, el => [el.dataset.sessionStatusLine, el.textContent.trim()].join('|')), 'llm-failed|Request failed')
+    assert.equal(await page.$eval(`${row('running')} [data-session-status-line]`, el => el.dataset.sessionStatusLine), 'runtime')
+    assert.equal(await page.$eval(`${row('running')} [data-session-activity]`, el => el.textContent.trim()), 'Running integration test suite')
+    assert.match(await page.$eval(`${row('running')} [data-session-elapsed]`, el => el.textContent.trim()), /^1m \d+s$/)
+    assert.equal(await page.$eval(`${row('running')} [data-session-queued]`, el => el.textContent.trim()), '2 queued')
+    assert.equal(await page.$eval(`${row('idle')} [data-session-reply-excerpt]`, el => el.textContent.trim()), 'Summarized the v4 catalog changes and highlighted the new sidebar options.')
+
+    // Verify default field line order: model, node (including master!), cost, children (cwd/runningExecs/sessionId off).
+    const fieldKeys = id => page.$$eval(`${row(id)} [data-session-field]`, els => els.map(e => e.dataset.sessionField))
+    assert.deepEqual(await fieldKeys('parent'), ['model', 'node', 'cost', 'children'])
+    assert.deepEqual(await fieldKeys('idle'), ['model', 'node', 'cost'])
+    assert.equal(await page.$eval(`${row('parent')} [data-session-field="children"]`, el => el.textContent.trim()), '2 children·1 active')
+    assert.equal(await page.$eval(`${row('idle')} [data-session-field="node"]`, el => el.textContent.trim()), 'master')
+    assert.equal(await page.$eval(`${row('idle')} [data-session-field="cost"]`, el => el.textContent.trim()), '$0.27')
+
+    // Capture desktop light and dark screenshots before toggling fields.
+    const shotDir = process.env.FOXWARM_DETAILED_SCREENSHOT_DIR
+    if (shotDir) {
+      await mkdir(shotDir, { recursive: true })
+      await page.mouse.move(800, 650)
+      await page.evaluate(() => new Promise(resolve => { window.fixtureTheme({ themeId: 'foxwarm.default', colorMode: 'light' }); setTimeout(resolve, 250) }))
+      await page.screenshot({ path: path.join(shotDir, 'detailed-light.png'), clip: { x: 0, y: 0, width: 340, height: 690 }, captureBeyondViewport: false })
+      await page.evaluate(() => new Promise(resolve => { window.fixtureTheme({ themeId: 'foxwarm.default', colorMode: 'dark' }); setTimeout(resolve, 250) }))
+      await page.screenshot({ path: path.join(shotDir, 'detailed-dark.png'), clip: { x: 0, y: 0, width: 340, height: 690 }, captureBeyondViewport: false })
+      await page.evaluate(() => new Promise(resolve => { window.fixtureTheme({ themeId: 'foxwarm.default', colorMode: 'light' }); setTimeout(resolve, 250) }))
+    }
+
+    // Open display-options menu and the Fields submenu.
+    await page.click(toggle)
+    await page.waitForSelector('[role="menu"]')
+    assert.equal(await page.$eval('[data-context-menu-submenu="detailed-fields"]', el => el.disabled), false)
+    await page.click('[data-context-menu-submenu="detailed-fields"]')
+    await page.waitForSelector('[data-context-menu-submenu-panel="detailed-fields"]')
+
+    const submenuState = () => page.$$eval('[data-context-menu-submenu-panel="detailed-fields"] button', buttons =>
+      buttons.map(button => [button.textContent.trim(), button.getAttribute('aria-checked')]))
+    assert.deepEqual(await submenuState(), [
+      ['Model', 'true'],
+      ['Node', 'true'],
+      ['Working directory', 'false'],
+      ['Cost', 'true'],
+      ['Running commands', 'false'],
+      ['Children', 'true'],
+      ['Session ID', 'false'],
+    ])
+
+    if (shotDir) {
+      await page.screenshot({ path: path.join(shotDir, 'detailed-submenu-light.png'), clip: { x: 0, y: 0, width: 620, height: 660 }, captureBeyondViewport: false })
+    }
+
+    // Toggle Working directory, Running commands, and Session ID on while menu stays open.
+    for (const label of ['Working directory', 'Running commands', 'Session ID']) {
+      await page.evaluate(text => {
+        [...document.querySelectorAll('[data-context-menu-submenu-panel="detailed-fields"] button')]
+          .find(button => button.textContent.trim() === text).click()
+      }, label)
+    }
+    assert.ok(await page.$('[data-context-menu-submenu-panel="detailed-fields"]'), 'submenu stays open for multi-toggle')
+    assert.deepEqual(await fieldKeys('running'), ['model', 'node', 'cwd', 'cost', 'runningExecs', 'sessionId'])
+    assert.equal(await page.$eval(`${row('running')} [data-session-field="runningExecs"]`, el => el.textContent.trim()), '2 running commands')
+    assert.equal(await page.$eval(`${row('running')} [data-session-field="cwd"]`, el => el.textContent.trim()), '/work/foxwarm')
+    assert.equal(await page.$eval(`${row('running')} [data-session-field="sessionId"]`, el => el.textContent.trim()), 'demo/running')
+    assert.equal(await page.$eval(row('running'), el => el.scrollWidth <= el.clientWidth), true, 'long field line truncates cleanly without overflow')
+
+    // Hide Model and Cost; verify no gap and cross-tab sync + reload persistence.
+    for (const label of ['Model', 'Cost']) {
+      await page.evaluate(text => {
+        [...document.querySelectorAll('[data-context-menu-submenu-panel="detailed-fields"] button')]
+          .find(button => button.textContent.trim() === text).click()
+      }, label)
+    }
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+    assert.deepEqual(await fieldKeys('running'), ['node', 'cwd', 'runningExecs', 'sessionId'])
+    // Other tab receives storage synchronization.
+    await other.waitForFunction(() => !!document.querySelector('[data-session-id="demo/running"] [data-session-field="sessionId"]'))
+    assert.deepEqual(await other.$$eval(`${row('running')} [data-session-field]`, els => els.map(e => e.dataset.sessionField)), ['node', 'cwd', 'runningExecs', 'sessionId'])
+
+    // Reload preserves saved field selection.
+    await page.reload()
+    await page.waitForSelector('[data-session-list-density="detailed"]')
+    await page.evaluate(sessions => window.fixtureSetSessions(sessions), richSessions)
+    await page.waitForSelector(`${row('running')} [data-session-field="sessionId"]`)
+    assert.deepEqual(await fieldKeys('running'), ['node', 'cwd', 'runningExecs', 'sessionId'])
+
+    // Phone width rendering and submenu fit within viewport.
+    const phone = await browser.newPage()
+    try {
+      await phone.setViewport({ width: 390, height: 740, isMobile: true, hasTouch: true })
+      await phone.goto(url + '?phone')
+      await phone.waitForSelector(toggle)
+      await phone.evaluate(() => {
+        localStorage.setItem('foxwarm_session_list_compact_v1', 'false')
+        localStorage.removeItem('foxwarm_session_list_detailed_fields_v1')
+      })
+      await phone.reload()
+      await phone.waitForSelector('[data-session-list-density="detailed"]')
+      await phone.evaluate(sessions => {
+        window.fixtureSetSessions(sessions)
+        window.fixtureSetDescendantBusy([['demo/parent', 1]])
+      }, richSessions)
+      await phone.waitForSelector(row('idle'))
+      assert.equal(await phone.$eval(row('running'), el => el.scrollWidth <= el.clientWidth), true)
+      if (shotDir) {
+        await phone.screenshot({ path: path.join(shotDir, 'detailed-phone-light.png'), clip: { x: 0, y: 0, width: 390, height: 700 }, captureBeyondViewport: false })
+      }
+      await phone.click(toggle)
+      await phone.waitForSelector('[data-context-menu-submenu="detailed-fields"]')
+      await phone.click('[data-context-menu-submenu="detailed-fields"]')
+      await phone.waitForSelector('[data-context-menu-submenu-panel="detailed-fields"]')
+      const subBox = await phone.$eval('[data-context-menu-submenu-panel="detailed-fields"]', el => {
+        const r = el.getBoundingClientRect()
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom }
+      })
+      assert.ok(subBox.left >= 0 && subBox.right <= 390 && subBox.top >= 0 && subBox.bottom <= 740, `submenu fits phone viewport: ${JSON.stringify(subBox)}`)
+      // Switching mobile from default Flat mode to Default tree mode renders the children disclosure field on phone too.
+      await phone.keyboard.press('Escape')
+      await phone.waitForFunction(() => !document.querySelector('[role="menu"]'))
+      await chooseDisplayOption(phone, 'Default')
+      await phone.waitForSelector(`${row('parent')} [data-session-field="children"]`)
+      assert.equal(await phone.$eval(`${row('parent')} [data-session-field="children"]`, el => el.textContent.trim()), '2 children·1 active')
+    } finally { await phone.close() }
+  } finally { await page.close(); await other.close() }
 })

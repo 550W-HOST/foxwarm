@@ -179,7 +179,7 @@ internal sealed class SessionChatService(
                     var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
                         current,
                         failover,
-                        AnthropicMessageEffort.Records(leaf)
+                        MessageEffort.Records(leaf)
                     );
                     var rebuild = changed || selectionRecaptured;
                     selectionRecaptured = false;

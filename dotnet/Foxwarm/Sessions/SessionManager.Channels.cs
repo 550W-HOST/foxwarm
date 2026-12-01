@@ -375,11 +375,10 @@ internal sealed partial class SessionManager
         }
         if (!agents.Exists(template))
             throw new GuestPolicyDenied("Guest template Agent does not exist: " + template);
-        var metadata = agents.MetadataSnapshot();
         if (
             !agents
-                .CreatorChainOf(template)
-                .Any(name => metadata[name]?["rules"] is JsonArray { Count: > 0 })
+                .NamedRuleLayers(template)
+                .Any(layer => (layer.Policy.Value["rules"] as JsonArray)?.Count > 0)
         )
             throw new GuestPolicyDenied("Guest template Agent has no rules: " + template);
         if (!inherited)

@@ -39,7 +39,7 @@ async function createSession(name) {
 async function openSession(sessionId) {
   scenarioSessions.add(sessionId)
   await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
-  await page.waitForFunction(id => (document.querySelector('.foxwarm-chat-root')?.textContent || '').includes(`session ${id}`), { timeout: 15_000 }, sessionId)
+  await page.waitForFunction(id => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === id, { timeout: 15_000 }, sessionId)
   await page.waitForSelector('[role="textbox"][aria-label="Message"]', { timeout: 15_000 })
 }
 
@@ -99,6 +99,15 @@ async function waitForAuthority(sessionId, predicate, timeout = 20_000) {
     await new Promise(resolve => setTimeout(resolve, 50))
   }
   throw new Error(`Timed out waiting for ${sessionId} authority`)
+}
+
+async function waitForHistory(sessionId, predicate, timeout = 10_000) {
+  const deadline = Date.now() + timeout
+  while (Date.now() < deadline) {
+    if (predicate(await history(sessionId))) return
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  throw new Error(`Timed out waiting for ${sessionId} history`)
 }
 
 function assertCommittedCompaction(authority, before, summary) {
@@ -429,7 +438,7 @@ test('browser attachment upload and long pasted text reach the provider, persist
   await page.waitForFunction(() => document.body.textContent?.includes('long paste accepted'), { timeout: 15_000 })
 }))
 
-test('WS compact planning and BTW use purpose-scoped request keys without replacing persisted cache identity', async () => scenario('compact-btw', async () => {
+test('WS planning shares the Session cache key while BTW keeps its own key', async () => scenario('compact-btw', async () => {
   const syncId = 'core-compact-sync'
   const syncBefore = JSON.parse(await fs.readFile(path.join(dataRoot, 'state', 'sessions', `${syncId}.json`), 'utf8'))
   await openSession(syncId)
@@ -449,7 +458,8 @@ test('WS compact planning and BTW use purpose-scoped request keys without replac
   const raw = await api(`/api/sessions/${encodeURIComponent(syncId)}/history/continuous`)
   assert.deepEqual(raw.messages.slice(0, 20).map(message => message.__meta.seq), Array.from({ length: 20 }, (_, index) => index + 1))
   assert.equal(raw.messages.some(message => message.__meta?.contextBlock), false)
-  assert.equal((await history(syncId)).messages[0].__meta.contextBlock.id, 1)
+  // The authority file can hold the commit a moment before the history route serves it.
+  await waitForHistory(syncId, value => value.messages[0]?.__meta?.contextBlock?.id === 1)
   assert.equal(await page.$('[aria-label="Expand CTX-BLOCK B#1"]'), null)
   await page.click('[aria-label="Open session options"]')
   await page.$$eval('[role="radio"]', buttons => buttons.find(button => button.textContent === 'Detailed').click())
@@ -483,6 +493,6 @@ test('WS compact planning and BTW use purpose-scoped request keys without replac
   const background = state.wsRequests.find(entry => entry.marker === 'COMPACT_BACKGROUND')
   const btw = state.wsRequests.find(entry => entry.marker === 'BTW')
   assert.equal(sync.body.prompt_cache_key, crypto.createHash('sha256').update(syncId).digest('hex'))
-  assert.equal(background.body.prompt_cache_key, crypto.createHash('sha256').update(`${backgroundId}--compact-plan`).digest('hex'))
+  assert.equal(background.body.prompt_cache_key, crypto.createHash('sha256').update(backgroundId).digest('hex'))
   assert.equal(btw.body.prompt_cache_key, crypto.createHash('sha256').update(`${btwId}--btw`).digest('hex'))
 }))

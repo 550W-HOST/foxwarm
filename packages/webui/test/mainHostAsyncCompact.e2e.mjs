@@ -85,7 +85,7 @@ async function seed(id, label) { for (let i = 0; i < 7; i++) await send(id, `see
 const command = (id, text) => fixture.api('POST', route(id) + '/message', { text })
 async function selectSession(page, id) {
   await page.evaluate(value => window.foxwarmTest.switchToSession(value), id)
-  await page.waitForFunction(value => document.querySelector('[data-session-header-subtitle]')?.textContent.includes('session ' + value), {}, id)
+  await page.waitForSelector(`[data-workbench-content-tab=${JSON.stringify('chat:' + id)}] .foxwarm-chat-root[data-chat-connection-state="connected"]`, { visible: true })
 }
 try {
   await fixture.start(); const main = await create(); const page = await fixture.openApp(); await saveModelsInOriginalApp(page, yaml.dump(config()), fixture.modelPath)
@@ -94,8 +94,10 @@ try {
   await page.evaluate(() => window.foxwarmTest.sendMessage('CASE:self-tool'))
   await until(() => held.has('plan'), 'busy-self real handler background planner'); const planner = held.get('plan')
   await until(async () => (await readFile(join(fixture.work, 'gate-started'), 'utf8').catch(() => '')) === 'started', 'actual held exec')
-  assert.equal(planner.body.prompt_cache_key, sha(main + '--compact-plan')); assert(!planner.body.previous_response_id)
-  assert(!JSON.stringify(planner.full).includes('"call_id":"self-compact"'), 'positive configured retention forces the active call tail; tool zero selects that configured default')
+  assert.equal(planner.body.prompt_cache_key, sha(main)); assert(!planner.body.previous_response_id)
+  // The executing exchange stays outside the operations even when present in read-only context.
+  const callRow = (await history(main)).messages.find(row => row.parts?.some(part => part.functionCall?.id === 'self-compact'))
+  assert(planner.operations.every(op => op.sourceKind !== 'message' || op.sourceEnd < callRow.__meta.seq))
   assert((await history(main)).session.busy); assert(!(await history(main)).messages.some(row => row.__meta?.contextBlock))
   await command(main, 'QUEUED-A'); planner.invalid(); await until(() => records.filter(row => row.planning).length === 2, 'real invalid feedback round')
   await until(async () => (await authority(main)).queue.some(item => item.type === 'compact-commit'), 'ready signal saved behind A while tool held')
@@ -112,7 +114,7 @@ try {
   const stopped = await create(); await seed(stopped, 'stopped'); await selectSession(page, stopped)
   await page.evaluate(() => window.foxwarmTest.sendMessage('CASE:held-foreground')); await until(() => held.has('held-foreground'), 'held genuine foreground'); await until(async () => (await page.evaluate(() => document.body.innerText)).includes('VISIBLE-FOREGROUND'), 'original draft')
   held.delete('plan'); assert.equal((await command(stopped, '/compact')).status, 200); await until(() => held.has('plan'), 'independent busy manual planner'); const background = held.get('plan'), beforeStop = (await history(stopped)).messages
-  assert.equal(background.body.prompt_cache_key, sha(stopped + '--compact-plan')); assert.notEqual(background.connection.id, held.get('held-foreground').connection.id)
+  assert.equal(background.body.prompt_cache_key, sha(stopped)); assert.equal(background.body.prompt_cache_key, held.get('held-foreground').body.prompt_cache_key); assert.notEqual(background.connection.id, held.get('held-foreground').connection.id); assert(!background.body.previous_response_id)
   const time = Date.now(); assert.equal((await fixture.api('POST', route(stopped) + '/stop')).status, 200); assert(Date.now() - time < 2500, 'Stop does not wait for held background')
   assert(!background.connection.closed); assert(!(await history(stopped)).session.busy)
   assert.equal((await command(stopped, '/stop --compaction')).body.success, true); await until(() => background.connection.closed, 'compact-only provider cancellation'); assert.deepEqual((await history(stopped)).messages, beforeStop)
@@ -129,7 +131,7 @@ try {
   awaited.valid(); await until(async () => !(await history(synced)).session.busy && (await history(synced)).messages.some(row => row.__meta?.contextBlock), 'awaited owned release')
 
   const target = await create(); await seed(target, 'target'); const caller = await create(); crossTarget = target
-  held.delete('plan'); await send(caller, 'cross-tool'); await until(() => held.has('plan'), 'cross idle existing target'); assert.equal(held.get('plan').body.prompt_cache_key, sha(target + '--compact-plan')); await command(target, '/stop --compaction')
+  held.delete('plan'); await send(caller, 'cross-tool'); await until(() => held.has('plan'), 'cross idle existing target'); assert.equal(held.get('plan').body.prompt_cache_key, sha(target)); await command(target, '/stop --compaction')
   await command(target, 'CASE:held-target'); await until(() => held.has('held-target'), 'busy cross target'); const crossBefore = records.filter(row => row.planning).length
   const rejectedCaller = await create(); await send(rejectedCaller, 'cross-tool'); assert.equal(records.filter(row => row.planning).length, crossBefore); assert((await history(rejectedCaller)).messages.some(row => row.parts?.some(part => part.functionResponse?.response?.error?.includes?.('must be idle')))); await fixture.api('POST', route(target) + '/stop')
   const countBeforeMissing = (await fixture.api('GET', '/api/sessions')).body.sessions.length; await send(caller, 'missing-tool'); assert.equal((await fixture.api('GET', '/api/sessions')).body.sessions.length, countBeforeMissing)
@@ -152,18 +154,18 @@ try {
   const captured = await create(); await seed(captured, 'captured'); await command(captured, 'CASE:held-captured'); await until(() => held.has('held-captured'), 'captured foreground')
   held.delete('plan'); await command(captured, '/compact'); await until(() => held.has('plan'), 'captured background admission'); const capturedPlan = held.get('plan'), capturedCount = records.filter(row => row.planning).length
   await fixture.save(config(false, 'two')); mode = 'reload'; capturedPlan.invalid(); await until(() => records.filter(row => row.planning).length > capturedCount, 'fresh planning outer after reload')
-  const reloaded = records.filter(row => row.planning).at(-1); assert.equal(reloaded.body.prompt_cache_key, sha(captured + '--compact-plan')); assert.equal(reloaded.headers['x-generation'], 'two'); assert.equal((await history(captured)).session.runtimeState.state, 'requesting-model')
+  const reloaded = records.filter(row => row.planning).at(-1); assert.equal(reloaded.body.prompt_cache_key, sha(captured)); assert.equal(reloaded.headers['x-generation'], 'two'); assert.equal((await history(captured)).session.runtimeState.state, 'requesting-model')
   await until(async () => (await authority(captured)).queue.some(item => item.type === 'compact-commit'), 'captured background ready'); await fixture.api('POST', route(captured) + '/stop')
   assert((await history(captured)).messages.some(row => row.__meta?.contextBlock)); mode = 'hold'
 
   const wsAwaited = await create(); await seed(wsAwaited, 'ws-awaited'); held.delete('plan'); await command(wsAwaited, '/compact'); await until(() => held.has('plan'), 'actual awaited WS operation')
-  const awaitedWsPlan = held.get('plan'); assert.equal(awaitedWsPlan.body.prompt_cache_key, sha(wsAwaited)); assert.notEqual(awaitedWsPlan.body.prompt_cache_key, sha(wsAwaited + '--compact-plan')); assert((await history(wsAwaited)).session.busy)
+  const awaitedWsPlan = held.get('plan'); assert.equal(awaitedWsPlan.body.prompt_cache_key, sha(wsAwaited)); assert((await history(wsAwaited)).session.busy)
   assert.equal((await fixture.api('POST', route(wsAwaited) + '/stop')).body.stoppedCurrent, false); assert(!awaitedWsPlan.connection.closed)
   assert.equal((await command(wsAwaited, '/stop --compaction')).body.success, true); await until(() => awaitedWsPlan.connection.closed, 'awaited compact-only cancellation'); assert(!(await history(wsAwaited)).session.busy)
   await fixture.save(config())
 
   const autoBackground = await create(); await seed(autoBackground, 'auto-background'); held.delete('plan'); await send(autoBackground, 'auto-tool'); await until(() => held.has('plan'), 'real usage-triggered tool-loop background planner')
-  assert.equal(held.get('plan').body.prompt_cache_key, sha(autoBackground + '--compact-plan')); assert(!(await history(autoBackground)).session.busy, 'foreground tool continuation does not await background plan')
+  assert.equal(held.get('plan').body.prompt_cache_key, sha(autoBackground)); assert(!(await history(autoBackground)).session.busy, 'foreground tool continuation does not await background plan')
   held.get('plan').valid(); await until(async () => (await history(autoBackground)).messages.some(row => row.__meta?.contextBlock), 'automatic background ready apply')
   await fixture.save(config(false)); const autoAwaited = await create(); await seed(autoAwaited, 'auto-awaited'); held.delete('plan'); const awaitedStart = records.length
   await command(autoAwaited, 'CASE:auto-tool'); await until(() => held.has('plan'), 'real usage-triggered awaited tool-loop planner')
