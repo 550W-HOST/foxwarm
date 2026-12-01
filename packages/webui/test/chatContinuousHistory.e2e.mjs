@@ -138,7 +138,8 @@ test('continuous history renders a planner completion from the archived row afte
     const details = await chatPage.$eval('[data-compaction-details]', el => el.textContent)
     assert.match(details, /B#15/)
     assert.doesNotMatch(details, /B#19/)
-    assert.match(details, /submit_compact_plan/)
+    assert.match(details, /1 round/)
+    assert.doesNotMatch(details, /submit_compact_plan/)
   } finally { await chatPage.close() }
 })
 

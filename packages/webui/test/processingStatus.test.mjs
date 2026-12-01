@@ -18,7 +18,8 @@ await writeFile(fixturePath, `
   import { renderToStaticMarkup } from 'react-dom/server'
   import ProcessingStatus, { QueuedMessageStatus } from ${JSON.stringify(path.join(webuiRoot, 'src/components/ProcessingStatus.tsx'))}
 
-  import CompactionDetails from ${JSON.stringify(path.join(webuiRoot, 'src/components/CompactionDetails.tsx'))}
+  import CompactionDetails, { compactionSummary } from ${JSON.stringify(path.join(webuiRoot, 'src/components/CompactionDetails.tsx'))}
+  export { compactionSummary }
   export function renderCompaction(compaction) {
     return renderToStaticMarkup(createElement(CompactionDetails, { compaction }))
   }
@@ -41,7 +42,7 @@ await esbuild.build({
   logLevel: 'silent',
 })
 
-const { renderProcessingStatus, renderCompaction } = await import(pathToFileURL(bundledPath).href)
+const { renderProcessingStatus, renderCompaction, compactionSummary } = await import(pathToFileURL(bundledPath).href)
 const baseProps = {
   sessionBusy: false,
   sessionQueueLength: 0,
@@ -220,13 +221,23 @@ test('completion details keep tool order and distinguish rejected calls from own
   ], usage: {inputTokens: 891, cachedTokens: 0, outputTokens: 27, reasoningTokens: 16} } })
   assert.deepEqual([...html.matchAll(/<code[^>]*>([^<]+)<\/code>/g)].map(m => m[1]), calls)
   assert.deepEqual([...html.matchAll(/data-planner-outcome="([^"]+)"/g)].map(m => m[1]), ['rejected','rejected','repair-failed','repair'])
-  assert.match(html, />27 \(16 [^)]*\)</)
-  assert.match(html, />891</)
-  assert.match(html, />0</)
+  assert.match(html, /891 \(0 [^)]*0%\).*27 \(16 [^)]*\)/)
   assert.doesNotMatch(html, /B#|invalid plan|wrong tool|invalid edit/)
   const older = renderCompaction({planner:{steps:1, toolCalls:['edit']}})
-  assert.doesNotMatch(older, /data-planner-outcome|B#|>0</)
+  assert.doesNotMatch(older, /data-planner-outcome|B#|>edit</)
   const inContext = renderCompaction({trigger:'in-context', blocks:[{id:23, level:2}]})
   assert.match(inContext, /B#23/)
-  assert.doesNotMatch(inContext, /<ol|>0</)
+  assert.doesNotMatch(inContext, /submit_compact_plan|[0-9] rounds?/)
+})
+
+test('completion headers abbreviate the input total, cache share and output independently of missing metadata', () => {
+  const summary = usage => compactionSummary({planner: {steps: 1, usage}})
+  assert.match(summary({inputTokens:218939, cachedTokens:32218, outputTokens:5579}), /^251k .*13%.*5\.6k [^·]+$/)
+  assert.match(summary({inputTokens:999, outputTokens:32111}), /^999 [^%]*32k/)
+  assert.match(summary({outputTokens:1234000}), /^1\.2M/)
+  assert.doesNotMatch(summary({inputTokens:0, cachedTokens:0}), /NaN|Infinity|%/)
+  assert.equal(summary(undefined), '')
+  const partial = renderCompaction({planner:{usage:{cachedTokens:32, reasoningTokens:7}}})
+  assert.match(partial, /32 .*7 /)
+  assert.doesNotMatch(partial, /%/)
 })

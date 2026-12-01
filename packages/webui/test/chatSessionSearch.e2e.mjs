@@ -491,7 +491,7 @@ test('Conversation preserves literal channel bodies and Search indices for compl
 })
 
 const compactEpoch = 1700000000000
-const compactMarker = '<foxwarm-system kind="session-boundary" event="compact-completed" parentSessionId="none" currentSessionId="fixture/main" />'
+const compactMarker = '<foxwarm-system kind="session-boundary" event="compact-completed" parentSessionId="none" currentSessionId="fixture/main" currentNode="build-node" cwd="/workspace/design &amp; tests" />'
 const compactPart = {system:compactMarker}
 const compactGoal = {system:'<foxwarm-system kind="goal-reminder">\nKeep the requested outcome in mind.\n</foxwarm-system>'}
 const compactMessage = paired => ({role:'user',parts:paired?[compactPart,compactGoal]:[compactPart],__meta:{seq:303,timestamp:compactEpoch+11000,...paired?{goalReminder:true,goalReminderKind:'compact-completion'}:{}}})
@@ -548,14 +548,40 @@ test('completion details survive a merged Conversation activity and the Detailed
     if (view === 'detailed') await page.evaluate(() => window.fixture.setTimelineView('detailed'))
     const card = `${view === 'conversation' ? '[data-activity-details] ' : ''}[data-system-message-kind="session-boundary"]`
     await page.waitForSelector(card)
+    const summary = await page.$eval(`${card} .foxwarm-system-message-preview`, el => el.textContent)
+    assert.match(summary, /2 .*41k .*36%.*3\.5k .*3 /)
     await page.focus(`${card} button`)
     await page.keyboard.press('Enter')
     await page.waitForSelector(`${card} [data-compaction-details]`)
     const detail = await page.$eval(`${card} [data-compaction-details]`, el => el.textContent)
     assert.match(detail, /B#21.*L2.*B#22.*L1/)
-    assert.deepEqual(await page.$$eval(`${card} ol code`, nodes => nodes.map(el => el.textContent)), message.compaction.planner.toolCalls)
+    assert.match(detail, /41,069 .*14,871 .*36%.*3,521 .*1,186/)
+    assert.match(detail, /build-node.*\/workspace\/design & tests/)
+    assert.doesNotMatch(await page.$eval(card, el => el.textContent), /foxwarm-system|fixture\/main/)
+    assert.deepEqual(await page.$$eval(`${card} dd:has([data-planner-outcome]) code`, nodes => nodes.map(el => el.textContent)), message.compaction.planner.toolCalls)
     assert.equal(await page.$$eval(`${card} [data-planner-outcome]`, nodes => nodes.length), 2)
   }
+})
+
+test('older completion summaries use planner usage and preserve search for an accompanying reminder', async () => {
+  const message = { ...compactMessage(true), compaction: { planner: { steps:1, toolCalls:['submit_compact_plan'],
+    usage:{inputTokens:218939, cachedTokens:32218, outputTokens:5579, reasoningTokens:2493},
+  } } }
+  await showCompact([compactStart, compactReply, message], 20)
+  await page.evaluate(() => window.fixture.setTimelineView('detailed'))
+  const card = '[data-system-message-kind="session-boundary"]'
+  await page.waitForSelector(`${card} .foxwarm-system-message-preview`)
+  const summary = await page.$eval(`${card} .foxwarm-system-message-preview`, el => el.textContent)
+  assert.match(summary, /^251k .*13%.*5\.6k [^·]+$/)
+  await page.click('[aria-label="Find in chat"]')
+  await query('requested outcome')
+  await page.waitForFunction(() => [...CSS.highlights].some(([name, highlight]) => name.startsWith('foxwarm-chat-search-') && [...highlight].some(range => range.toString() === 'requested outcome')))
+  const detail = await page.$eval(`${card} [data-compaction-details]`, el => el.textContent)
+  assert.match(detail, /251,157 .*32,218 .*13%.*5,579 .*2,493/)
+  assert.doesNotMatch(detail, /B#|submit_compact_plan/)
+  await query('currentSessionId')
+  await page.waitForFunction(() => document.querySelector('[role="search"] [aria-live]')?.textContent === '0/0')
+  await page.click('[aria-label="Close search"]')
 })
 
 test('Actual Chat retains real idle coordination timing through maintenance and does not ignore mixed or authored content',async()=>{

@@ -380,6 +380,7 @@ export interface SystemMessagePreviewDescriptor extends SystemMessageKind {
   previewSessionId?: string
   /** Presentation-only body for message kinds whose source text contains a transport prefix. */
   bodyText?: string
+  completionMarker?: { line: string; currentNode?: string; cwd?: string }
   /** Count of logical body lines for a counted thread-card tag. */
   lineCount?: number
 }
@@ -657,7 +658,11 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
               : kind === 'external-input' && getSystemMessagePreviewAttribute(tag.attrs.webhook)
                 ? [tag.attrs.webhook, tag.attrs.event].map(getSystemMessagePreviewAttribute).filter(Boolean).join(' · ')
                 : ''
-          return { kind, source: 'foxwarm-system', previewPrefix: previewValue ? `${previewValue}: ` : '' }
+          return {
+            kind, source: 'foxwarm-system', previewPrefix: previewValue ? `${previewValue}: ` : '',
+            ...(kind === 'session-boundary' && previewValue === 'compact-completed'
+              ? { completionMarker: { line: line.trim(), currentNode: tag.attrs.currentNode, cwd: tag.attrs.cwd } } : {}),
+          }
         }
       }
 

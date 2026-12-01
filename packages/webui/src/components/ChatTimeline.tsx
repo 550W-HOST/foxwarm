@@ -775,6 +775,9 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
   }, [allLines, isSyntheticSnapshot, messageKind.bodyText, messageKind.kind, messageKind.previewPrefix, renderedLines, renderedText])
   const compaction = msg.compaction
   const compactPreview = compaction && compactionSummary(compaction)
+  // A completion can share its message with a searchable goal reminder.
+  const marker = compaction && messageKind.completionMarker
+  const bodyLines = marker ? renderedLines.filter(line => line.trim() !== marker.line) : renderedLines
   const completionEvent = messageKind.kind === 'event' && msg.parts.some(part => part.system?.includes('type="background-process-finished"'))
   const completionLine = completionEvent ? renderedLines.findIndex(line => line.trim() && !isSystemLikeText(line)) : -1
   const surfaceClass = 'bg-fw-system-surface/55 dark:bg-fw-system-surface/10 text-fw-system-text'
@@ -804,8 +807,8 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
         >
           <ToolTag name="system" iconName={`system-${messageKind.kind}`} label={compaction ? 'Compaction completed' : messageKind.kind === 'llm error' ? `LLM error ×${messageKind.lineCount || 1}` : `${messageKind.kind}${messageKind.lineCount ? ` ×${messageKind.lineCount}` : ''}`} tone="system" className="foxwarm-system-message-tag" />
           {!expanded && (
-            <span ref={headerFade.ref} {...headerFade.overflowFadeProps} className={`foxwarm-system-message-preview ${THREAD_CARD_HEADER_PREVIEW_CLASS}`} title={messageKind.kind === 'inter-agent' && messageKind.previewSessionId ? `From ${messageKind.previewSessionId}:` : compactPreview || preview}>
-              {compactPreview || (messageKind.previewSessionId ? (
+            <span ref={headerFade.ref} {...headerFade.overflowFadeProps} className={`foxwarm-system-message-preview ${THREAD_CARD_HEADER_PREVIEW_CLASS}`} title={messageKind.kind === 'inter-agent' && messageKind.previewSessionId ? `From ${messageKind.previewSessionId}:` : compactPreview ?? preview}>
+              {compactPreview ?? (messageKind.previewSessionId ? (
                 <>From <span onClick={(event) => event.stopPropagation()}><SessionHashLink sessionId={messageKind.previewSessionId} /></span>:{messageKind.kind !== 'inter-agent' ? ` ${preview.slice(messageKind.previewPrefix.length)}` : null}</>
               ) : completionEvent ? <>{messageKind.previewPrefix}{withLeadingExecLink(preview.slice(messageKind.previewPrefix.length), 'completion', rest => rest)}</> : preview)}
             </span>
@@ -816,12 +819,12 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
             {interAgentPreview}
           </div>
         )}
-        {expanded && compaction && <CompactionDetails compaction={compaction} />}
-        {expanded && (
+        {expanded && compaction && <CompactionDetails compaction={compaction} placement={marker} />}
+        {expanded && bodyLines.length > 0 && (
           <pre data-search-surface="system" className="foxwarm-system-message-body max-w-full whitespace-pre-wrap break-words font-sans text-sm" style={{ lineHeight: '1.5em' }}>
             {isSyntheticSnapshot ? (
               <span style={{ opacity: 0.92 }}>{renderedText}</span>
-            ) : renderedLines.map((line, lineIdx, lines) => {
+            ) : bodyLines.map((line, lineIdx, lines) => {
               const isPrefix = isSystemLikeText(line)
               const nextIsPrefix = lineIdx < lines.length - 1 && isSystemLikeText(lines[lineIdx + 1])
               return (
