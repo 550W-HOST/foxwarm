@@ -21,7 +21,9 @@ const browser = await puppeteer.launch({
   executablePath: input.chromium,
   headless: true,
   userDataDir: input.profile,
-  args: [`--host-resolver-rules=MAP ${input.host} 127.0.0.1`, '--disable-gpu', '--no-first-run'],
+  // The front is local: connect directly whatever proxy the environment names (the test
+  // runner sets a dead one, which doesn't exempt the tenant's host name).
+  args: [`--host-resolver-rules=MAP ${input.host} 127.0.0.1`, '--no-proxy-server', '--disable-gpu', '--no-first-run'],
 })
 const output = {}
 let page
