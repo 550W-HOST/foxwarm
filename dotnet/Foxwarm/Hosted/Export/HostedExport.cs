@@ -144,6 +144,21 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
         return values;
     });
 
+    // Each Node's workspace becomes the file a file-mode runtime opens for it, byte for byte.
+    private void WriteCodeWorkspaces(string? text, CancellationToken ct)
+    {
+        var directory = Path.Combine(State, "vscode-web");
+        foreach (var (nodeId, entry) in Foxwarm.Code.CodeWorkspaceDocument.Parse(text))
+        {
+            ct.ThrowIfCancellationRequested();
+            var name = Foxwarm.Code.CodeWorkspaceDocument.Name(nodeId);
+            if (Foxwarm.Code.CodeWorkspaceDocument.NodeOf(name) != nodeId)
+                throw new InvalidDataException("Invalid stored Code workspace Node.");
+            Directory.CreateDirectory(directory);
+            new AtomicJsonFile(directory, name).WriteTextPayload(entry.Text, ct);
+        }
+    }
+
     internal async Task WriteDocumentsAsync(int floor, CancellationToken ct)
     {
         var docs = new FileStateDocuments(root);
@@ -151,6 +166,11 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
         {
             if (name is StateDocumentName.Secrets or StateDocumentName.McpOAuth) continue;
             var text = await source.Documents.Open(name).ReadTextAsync(ct);
+            if (name == StateDocumentName.CodeWorkspaces)
+            {
+                WriteCodeWorkspaces(text, ct);
+                continue;
+            }
             if (name == StateDocumentName.Installation && floor > 0)
             {
                 var document = text == null ? new JsonObject() : JsonNode.Parse(text)!.AsObject();

@@ -245,6 +245,7 @@ internal sealed partial class ImportRun
         await StepAsync("node registry and tokens", ImportNodes);
         await StepAsync("channel bindings", () => CopyDocument(StateDocumentName.Channels, "state/channels.json"));
         await StepAsync("channel cursors", () => CopyDocument(StateDocumentName.ChannelCursors, "state/channel-cursors.json"));
+        await StepAsync("code workspaces", ImportCodeWorkspaces);
         await StepAsync("blobs and artifacts", ImportBlobsAsync);
     }
 
@@ -281,6 +282,41 @@ internal sealed partial class ImportRun
             return 0;
         Hosted.Documents.Open(name).ReplaceText(text, Token);
         return 1;
+    }
+
+    // File mode keeps one workspace file per Node; a hosted runtime keeps them in one document.
+    // A legacy mixed-Node workspace that file mode never migrated is left out.
+    private long ImportCodeWorkspaces()
+    {
+        var entries = SourceCodeWorkspaces(source);
+        if (source.Exists("state/vscode-web/foxwarm.code-workspace"))
+            report.NotImported(
+                "legacy Code workspace (state/vscode-web/foxwarm.code-workspace)",
+                1,
+                "Never split into per-Node workspaces by file mode; open Code once in file mode before importing to keep it."
+            );
+        if (entries.Count == 0)
+            return 0;
+        Hosted.Documents.Open(StateDocumentName.CodeWorkspaces).ReplaceText(
+            Foxwarm.Code.CodeWorkspaceDocument.Serialize(entries),
+            Token
+        );
+        return entries.Count;
+    }
+
+    internal static Dictionary<string, Foxwarm.Code.CodeWorkspaceDocument.Entry> SourceCodeWorkspaces(ImportSource source)
+    {
+        var entries = new Dictionary<string, Foxwarm.Code.CodeWorkspaceDocument.Entry>(StringComparer.Ordinal);
+        foreach (var file in source.Files("state/vscode-web", recurse: false))
+        {
+            if (Foxwarm.Code.CodeWorkspaceDocument.NodeOf(Path.GetFileName(file)) is not { } nodeId)
+                continue;
+            if (source.ReadText(file) is not { } text)
+                continue;
+            var time = new DateTimeOffset(File.GetLastWriteTimeUtc(source.PathOf(file))).ToUnixTimeMilliseconds();
+            entries[nodeId] = new(text, time, time);
+        }
+        return entries;
     }
 
     private long ImportCatalog()

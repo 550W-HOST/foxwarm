@@ -338,6 +338,22 @@ internal sealed partial class ImportRun
                 report.Fail($"State document {name} differs after import.");
             count++;
         }
+        var workspaces = SourceCodeWorkspaces(source);
+        if (workspaces.Count > 0)
+        {
+            var imported = Foxwarm.Code.CodeWorkspaceDocument.Parse(
+                Hosted.Documents.Open(StateDocumentName.CodeWorkspaces).ReadText()
+            );
+            var equal =
+                imported.Count == workspaces.Count
+                && workspaces.All(item =>
+                    imported.TryGetValue(item.Key, out var entry) && entry.Text == item.Value.Text
+                );
+            documents.Add(new JsonObject { ["document"] = StateDocumentName.CodeWorkspaces.ToString(), ["entries"] = workspaces.Count, ["equal"] = equal });
+            if (!equal)
+                report.Fail("Code workspaces differ after import.");
+            count++;
+        }
         var config = Hosted.ConfigDocuments(null);
         foreach (var (name, expected) in new (ConfigDocumentName, byte[]?)[]
         {
