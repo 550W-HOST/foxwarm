@@ -180,7 +180,7 @@ test('a zh browser gets the Sidebar, Nodes menu and Session list in Simplified C
     assert.ok((await uiStrings(page, '[role="menu"]')).includes('按时间'))
     await shot(page, 'session-display-menu-zh.png', { x: 0, y: 0, width: 520, height: 520 })
     // Normal rows carry their status and markers in tooltips and labels.
-    await page.evaluate(() => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === '详细信息').click())
+    await page.evaluate(() => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === '显示详细信息').click())
     await page.waitForSelector('[data-session-list-density="normal"]')
     assert.deepEqual(untranslated(await uiStrings(page, '.foxwarm-sidebar-panel')), [])
     await shot(page, 'sidebar-zh-256-normal.png', sidebarClip)
