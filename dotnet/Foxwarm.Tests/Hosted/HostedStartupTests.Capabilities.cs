@@ -151,15 +151,16 @@ public sealed partial class HostedStartupTests
         var saved = await client.PostAsJsonAsync("api/setup/models", new { yaml = models });
         Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
 
-        // No Main-local terminals or Code: the terminal registry is empty and unsupported, and
-        // the Code routes don't exist.
+        // No Main-local terminals: the registry lists only Node terminals (none here), and Code
+        // has no master roots or YAML associations.
         var terminals = await client.GetFromJsonAsync<JsonNode>("api/terminals");
-        Assert.False(terminals!["supported"]!.GetValue<bool>());
+        Assert.True(terminals!["supported"]!.GetValue<bool>());
         Assert.Empty(terminals["terminals"]!.AsArray());
-        Assert.Equal(
-            HttpStatusCode.NotFound,
-            (await client.GetAsync("api/vscode-web/fs/workspace-roots")).StatusCode
-        );
+        var roots = await client.GetFromJsonAsync<JsonObject>("api/vscode-web/fs/workspace-roots");
+        Assert.Empty(roots!["roots"]!.AsObject());
+        Assert.Null(roots["configFiles"]);
+        using (var master = await client.PostAsJsonAsync("api/terminals", new { nodeId = "master", cwd = "/" }))
+            Assert.Equal(HttpStatusCode.BadRequest, master.StatusCode);
 
         var created = await client.PostAsJsonAsync("api/sessions", new { agentId = "main", sessionId = "turn" });
         Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());

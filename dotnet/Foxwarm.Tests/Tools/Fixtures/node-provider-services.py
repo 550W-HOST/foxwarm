@@ -3,6 +3,9 @@
 
 Usage: node-provider-services.py ROOT [MODE]
 
+Mode `per-tenant` declares hosted per-tenant tenancy with a fixed resource namespace. Every
+response echoes the request's tenant and namespace identity, as a hosted Provider must.
+
 One-shot operations (describe, list) answer one request and exit. `connect` keeps stdin/stdout
 open and serves the node_service_* frames as NDJSON until stdin reaches EOF. Every process start
 and every service frame is appended to ROOT/channel.jsonl so tests can assert launch counts.
@@ -66,6 +69,11 @@ def descriptors():
     return nodes
 
 
+def identity(request):
+    keys = ("protocol", "providerId", "requestId", "operation", "tenantId", "resourceNamespace")
+    return {key: request[key] for key in keys if key in request}
+
+
 class ServiceError(Exception):
     def __init__(self, code, message, status=500):
         super().__init__(message)
@@ -76,13 +84,17 @@ class ServiceError(Exception):
 def one_shot(request):
     operation = request["operation"]
     log({"oneShot": operation})
-    response = {key: request[key] for key in ("protocol", "providerId", "requestId", "operation")}
+    response = identity(request)
     if operation == "describe":
         response.update(ok=True, result={
             "label": "Service fixture",
             "description": "Fixture with persistent Code services.",
             "lifecycle": [],
         })
+        if mode == "per-tenant":
+            response["result"]["tenancy"] = "per-tenant"
+            if "tenantId" in request:
+                response["result"]["resourceNamespace"] = "fixture-namespace"
     elif operation == "list":
         response.update(ok=True, result={"nodes": descriptors()})
     else:
@@ -342,7 +354,7 @@ def pipe_to_cli(request, node_id):
                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     ready = json.loads(child.stdout.readline())
     log({"connect": node_id, "pid": os.getpid(), "cliPid": child.pid})
-    response = {key: request[key] for key in ("protocol", "providerId", "requestId", "operation")}
+    response = identity(request)
     response.update(ok=True, result={"nodeId": node_id, "services": ready["services"]})
     emit(response)
 
@@ -378,10 +390,10 @@ def connect(request):
     if mode == "connect-exit":
         sys.exit(3)
     if mode == "connect-error":
-        emit({**{k: request[k] for k in ("protocol", "providerId", "requestId", "operation")},
+        emit({**identity(request),
               "ok": False, "error": {"code": "NO_SERVICES", "message": "Target environment is not reachable.", "retryable": True}})
         return
-    response = {key: request[key] for key in ("protocol", "providerId", "requestId", "operation")}
+    response = identity(request)
     if mode == "connect-identity":
         response["requestId"] = "different"
     confirmed = "other-node" if mode == "connect-wrong-node" else node_id

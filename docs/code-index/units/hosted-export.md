@@ -1,6 +1,6 @@
 # Unit: Offline hosted tenant export
 
-Files: `dotnet/Foxwarm/Hosted/Export/HostedExport.cs`, `dotnet/Foxwarm/Hosted/Export/ExportTables.cs`, `dotnet/Foxwarm/Hosted/Export/ExportFiles.cs`, `dotnet/Foxwarm/Hosted/Export/ExportSecrets.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.Operator.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.Fence.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.Rotation.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.S3.cs`
+Files: `dotnet/Foxwarm/Hosted/Export/HostedExport.cs`, `dotnet/Foxwarm/Hosted/Export/ExportTables.cs`, `dotnet/Foxwarm/Hosted/Export/ExportFiles.cs`, `dotnet/Foxwarm/Hosted/Export/ExportSecrets.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.CodeWorkspaces.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.Operator.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.Fence.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.Rotation.cs`, `dotnet/Foxwarm.Tests/Hosted/HostedExportTests.S3.cs`
 
 Secondary files: `dotnet/Foxwarm/Hosted/HostedCli.cs`, `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm/Secrets/InstanceKeys.cs`, `dotnet/Foxwarm/Secrets/RedactionContinuity.cs`, `dotnet/Foxwarm/Hosted/Import/HostedImport.cs`, `dotnet/Foxwarm/Hosted/Import/ImportRun.Phases.cs`
 
@@ -24,6 +24,7 @@ Export writes to a private sibling directory and publishes it by exclusive renam
 | Agent files and directories | `agents/`, including installation-level files and large referenced blobs. The operator profile copies only `<FOXWARM_AGENTS_DIR>/<tenant_id>`; literal symlink targets and Unix permission bits are retained. Links are not followed. Special files refuse export. |
 | Images and artifacts | All keys in the tenant's PostgreSQL stores or S3 object-identity prefixes, copied to the native file layout. S3 export issues only LIST/GET; it does not probe writes. |
 | Config and state documents | Native file paths, including Agent metadata and isolation fields, installation reader floor, Node registry, channel bindings and cursors. Shared deployment endpoints, operator grants and ceiling policies are not tenant settings. |
+| Code workspaces | Each entry of the `code-workspaces` document as `state/vscode-web/node-<escaped id>.code-workspace`, its text byte for byte ([D-code-workspace-document](./code-services.md#d-code-workspace-document)) |
 
 Hosted vectors and derived search checkpoints are omitted. When enabled, file mode rebuilds its indexes from the exported Archive; there is no pgvector-to-LanceDB transfer. If the hosted config has a legacy `llm.ollamaBaseUrl` but no `vector` setting, export writes `vector: false` so the standalone owner stays disabled. Cluster lease, operator, login, provider and log records have no file-mode authority in this copy.
 

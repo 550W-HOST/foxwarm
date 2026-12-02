@@ -501,7 +501,7 @@ public sealed class HostedCapabilityProfileTests
     public void A_stored_profile_selects_its_capabilities()
     {
         static object Features(RuntimeCapabilities set) =>
-            (set.MasterNode, set.MainTerminalsAndCode, set.StdioMcp, set.ClaudeRuntime, set.ExecutableProviders, set.LogsView);
+            (set.MasterNode, set.CodeWorkbench, set.MainTerminals, set.StdioMcp, set.ClaudeRuntime, set.ExecutableProviders, set.LogsView);
         // The deployment's egress rules go into each profile's own egress policy.
         var rules = Foxwarm.Net.EgressRules.Parse(
             System.Text.Json.Nodes.JsonNode.Parse("""{"deny": ["10.0.0.0/8"], "allow": {"hosted": ["10.0.0.4"], "operator": ["10.0.0.5"]}}""")
@@ -509,6 +509,10 @@ public sealed class HostedCapabilityProfileTests
         var hosted = RuntimeCapabilities.For(TenantProfiles.Parse("hosted"), rules);
         var @operator = RuntimeCapabilities.For(TenantProfiles.Parse("operator"), rules);
         Assert.Equal(Features(RuntimeCapabilities.Hosted), Features(hosted));
+        // Hosted keeps the Code workbench and Node terminals, without Main-local PTYs.
+        Assert.True(hosted.CodeWorkbench);
+        Assert.False(hosted.MainTerminals);
+        Assert.True(@operator.CodeWorkbench && @operator.MainTerminals);
         Assert.Equal(Features(RuntimeCapabilities.Operator), Features(@operator));
         Assert.Equal(Foxwarm.Net.EgressProfile.Hosted, hosted.Egress.Profile);
         Assert.Equal(Foxwarm.Net.EgressProfile.Operator, @operator.Egress.Profile);

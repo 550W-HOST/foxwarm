@@ -40,6 +40,9 @@ internal sealed class ReplicaProcessHarness : IAsyncDisposable
 
     internal HostedTestDatabase Database { get; }
 
+    /// <summary>The scratch directory of the replica started with this name.</summary>
+    internal string ScratchOf(string name) => Path.Combine(temp.Path, name, "scratch");
+
     internal static async Task<ReplicaProcessHarness> CreateAsync()
     {
         var server = await PostgresServer.SharedAsync();

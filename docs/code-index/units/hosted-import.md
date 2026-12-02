@@ -35,7 +35,9 @@ Each names the cause and the operator's next step:
 
 ## Phases
 
-In dependency order: keys (the source key is adopted as the tenant key), Agent metadata and folders, catalog, Session authority documents (`ReplaceRaw` through the segment planner of the [hosted authority](./hosted-session-authority.md)), Archive rows (`PgArchiveRows.Insert`), identity ledger, Tasks (parents first) and notes, timers, ToolScript runs, Activity direct effects, the LLM journal, the text-redaction cache, secrets and OAuth grants (byte for byte), configuration documents, the Node registry and instance credentials, channel bindings, and blobs.
+In dependency order: keys (the source key is adopted as the tenant key), Agent metadata and folders, catalog, Session authority documents (`ReplaceRaw` through the segment planner of the [hosted authority](./hosted-session-authority.md)), Archive rows (`PgArchiveRows.Insert`), identity ledger, Tasks (parents first) and notes, timers, ToolScript runs, Activity direct effects, the LLM journal, the text-redaction cache, secrets and OAuth grants (byte for byte), configuration documents, the Node registry and instance credentials, channel bindings, Code workspaces, and blobs.
+
+- **Code workspaces.** Every `state/vscode-web/node-<escaped id>.code-workspace` whose name is exactly one Node's becomes that Node's entry of the `code-workspaces` document, text verbatim, with the file's time ([D-code-workspace-document](./code-services.md#d-code-workspace-document)). A legacy mixed `foxwarm.code-workspace` that file mode never split is listed in `notImported`; other files there are ignored. Verification compares every entry's text.
 
 - **Catalog rows are copied, not re-projected.** Re-projecting from the authority documents would drop `meta.waitLivenessFingerprints`, which only the row holds; verification compares every row and reports how many carry fingerprints.
 - **Tables** are copied in batches over the columns both sides have; a source column the hosted table lacks is listed in `notImported`. Identity sequences are advanced past the copied maximum.

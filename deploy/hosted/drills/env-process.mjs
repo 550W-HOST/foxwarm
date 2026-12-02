@@ -160,6 +160,8 @@ export async function processEnvironment(options = {}) {
         'egress:',
         '  allow:',
         "    hosted: ['127.0.0.1']",
+        // Additional deployment keys of a caller, such as its nodeProviders.
+        ...(options.deploymentExtra ? [options.deploymentExtra] : []),
         '',
       ].join('\n'))
       return path
