@@ -505,11 +505,17 @@ test('Terminal disconnect puts a compact red reconnect action after PID and rest
     assert.equal(await page.$eval(action, button => button.disabled), false, 'a failed reconnect can be retried')
     assert.doesNotMatch(await page.$eval('[data-terminal-header]', header => header.textContent), /status error/)
     assert.deepEqual(await page.evaluate(() => window.__terminalCreates), [])
+    await page.focus('.xterm-helper-textarea')
+    await page.keyboard.type('discarded') // no reconnect attempt is active
     await page.evaluate(() => { window.__holdTerminalReady = true })
     await page.click(action)
     await page.waitForFunction(() => window.__terminalConnections.length === 2)
     assert.equal(await page.$eval(action, button => button.disabled), true)
     assert.doesNotMatch(await page.$eval('[data-terminal-header]', header => header.textContent), /status connecting/)
+    const reconnectInput = () => page.evaluate(() => window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).flatMap(socket => socket.sent.filter(message => message.type === 'input').map(message => message.data)))
+    await page.focus('.xterm-helper-textarea')
+    await page.keyboard.type('abc')
+    assert.deepEqual(await reconnectInput(), [], 'no input reaches an open socket before ready')
     await page.evaluate(terminal => {
       const previous = window.__disconnectedSocket
       previous.onclose?.({})
@@ -524,10 +530,10 @@ test('Terminal disconnect puts a compact red reconnect action after PID and rest
     assert.equal(await page.evaluate(() => window.__reconnectTextarea === document.querySelector('.xterm-helper-textarea')), true, 'reconnect reuses xterm')
     assert.deepEqual(await page.evaluate(() => window.__terminalConnections.map(url => new URL(url).searchParams.get('terminalId'))), [terminal.id, terminal.id])
     assert.deepEqual(await page.evaluate(() => window.__terminalCreates), [], 'reconnect never creates a second surviving PTY')
-    assert.deepEqual(await page.evaluate(() => window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).at(-1).sent.filter(message => message.type === 'input')), [], 'backlog query replies stay suppressed')
+    assert.equal((await reconnectInput()).join(''), 'abc', 'the new attempt flushes its keys without the backlog query reply')
     await page.focus('.xterm-helper-textarea')
     await page.keyboard.type('x')
-    assert.deepEqual(await page.evaluate(() => window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).flatMap(socket => socket.sent.filter(message => message.type === 'input'))), [{ type: 'input', data: 'x' }], 'one key sends once after reconnect')
+    assert.equal((await reconnectInput()).join(''), 'abcx', 'live input follows queued input exactly once')
     await page.waitForFunction(wideCols => {
       const current = window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).at(-1)
       return current.sent.some(message => message.type === 'resize' && message.cols > 0 && message.cols < wideCols)

@@ -335,9 +335,8 @@ test('integrated mode keys and the header control cover Web, Native, and Collaps
   assert.equal(await page.$eval('[data-terminal-keyboard-mode]', element => element.dataset.terminalKeyboardMode), 'web')
 })
 
-test('TerminalView keeps xterm onData as the canonical WebSocket input route', async () => {
+test('TerminalView supplies the keyboard with the xterm instance and pane-local styling', async () => {
   const source = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/components/TerminalView.tsx', import.meta.url), 'utf8'))
-  assert.match(source, /term\.onData\(\(input\) => \{\s*forwardInput\(input\)/)
   assert.match(source, /<TerminalVirtualKeyboard[\s\S]*terminal=\{terminalInstance\}/)
   const component = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/components/TerminalVirtualKeyboard.tsx', import.meta.url), 'utf8'))
   const styles = await import('node:fs/promises').then(fs => fs.readFile(new URL('../src/components/TerminalVirtualKeyboard.css', import.meta.url), 'utf8'))
