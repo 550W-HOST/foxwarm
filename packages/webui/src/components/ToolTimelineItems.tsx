@@ -36,8 +36,8 @@ import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
 import { formatToolArguments, formatToolArgumentValue, formatToolResponsePayload, formatToolScriptExecutionResponse } from '../../../shared/src/toolResponseFormatting'
 import ImageParts from './ImageParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
-import { buildAgentFileDownloadUrl, buildPathDownloadUrl, requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
-import { parseFileDeliveryArtifact } from '../../../shared/src/fileDelivery'
+import { requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
+import { getSendFileDownload, type ToolDownload } from './sendFileDownload'
 import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
 import { withLeadingExecLink } from './execLinks'
@@ -199,40 +199,6 @@ const getToolInvocationDuration = (timing: FunctionResponse['executionTiming']):
     || typeof timing.completedAt !== 'number' || !Number.isFinite(timing.completedAt) || timing.completedAt < timing.startedAt
     || typeof timing.durationMs !== 'number' || !Number.isFinite(timing.durationMs) || timing.durationMs < 0) return null
   return timing.durationMs
-}
-
-interface ToolDownload { url: string; fileName?: string; agentFile?: boolean }
-
-const getSendFileDownload = (call: FunctionCall | undefined, resp: FunctionResponse): ToolDownload | null => {
-  if (resp.name !== 'send_file') {
-    return null
-  }
-
-  const response = resp.response
-  // A copy kept in the receiving Agent's store downloads from there.
-  const receipt = response && typeof response === 'object' && !Array.isArray(response)
-    ? parseFileDeliveryArtifact((response as { fileDelivery?: unknown }).fileDelivery)
-    : undefined
-  if (receipt?.location) {
-    return { url: buildAgentFileDownloadUrl(receipt.location.agent, receipt.location.path, { fileName: receipt.fileName }), fileName: receipt.fileName, agentFile: true }
-  }
-  const fullPath = response && typeof response === 'object' && !Array.isArray(response)
-    ? (response as { fullPath?: unknown }).fullPath
-    : undefined
-
-  const resolvedPath = typeof fullPath === 'string' && fullPath.trim()
-    ? fullPath.trim()
-    : (typeof call?.args?.filePath === 'string' && call.args.filePath.trim() ? call.args.filePath.trim() : null)
-
-  if (!resolvedPath) {
-    return null
-  }
-
-  const fileName = resolvedPath.split(/[\\/]/).filter(Boolean).pop()
-  return {
-    url: buildPathDownloadUrl(resolvedPath),
-    fileName,
-  }
 }
 
 const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName, agentFile }: ToolDownload) {

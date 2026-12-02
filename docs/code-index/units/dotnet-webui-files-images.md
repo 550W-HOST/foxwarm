@@ -30,6 +30,10 @@ Path downloads retain regular-file/open-handle checks and streaming disposal. Fi
 
 Removed browser workspace routes stay removed. File downloads support explicit tool/file actions but do not recreate a general browser filesystem editor.
 
+## Open Questions
+
+- **Streaming one store version.** The Agent-store download route reads the whole committed version into memory (`IAgentStore.ReadAsync`), bounded by the store's per-file limit (64 MiB by default); accepted for now (coordinator, 2026-12-03). Large files would need a streaming read of a single version with its length and digest verified at the end.
+
 ## Tests
 
 `AsrRoutesTests.Uploads.cs` covers actual temporary upload/preparation, the actual chunked 1 GiB file and next-byte boundary, header-only early rejection, scoped ownership and incomplete-body revocation; `WebUiUploadedFilesTests.cs`; `ImagePipelineTests.cs`; `ImageCodecTests.cs`; `ImageIdentityGuidanceTests.cs`; file-delivery and upload limit tests; `packages/webui/test/mainHostNodeFiles.e2e.mjs` qualifies original remote picker ingress, canonical images and tool-row downloads through real hosts/CLI clients.

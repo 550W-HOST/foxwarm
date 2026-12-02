@@ -1,6 +1,6 @@
 # Unit: webui-tool-timeline
 
-Files: packages/webui/src/toolCallActivity.ts, packages/webui/src/codeFileLinks.ts, packages/webui/src/components/CodeFileLink.tsx, packages/webui/test/codeFileLinks.test.mjs, packages/webui/test/chatCodeFileLinks.e2e.mjs, packages/webui/src/components/ToolCallActivityContext.tsx, packages/webui/test/toolCallRunning.e2e.mjs, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ToolExecText.tsx, packages/webui/src/components/ToolScriptProgressContext.tsx, packages/webui/src/components/legacyEditCounts.ts, packages/webui/test/toolCollapsedOverflow.e2e.mjs, packages/webui/test/toolResolvedPathNavigation.e2e.mjs, packages/webui/test/toolScriptActivity.e2e.mjs, packages/webui/test/toolArgsHeader.e2e.mjs, packages/webui/test/toolMissingPath.e2e.mjs, packages/webui/test/legacyEditCounts.test.mjs, packages/webui/test/legacyEditCounts.e2e.mjs, packages/webui/test/ctlToolCallArgs.e2e.mjs
+Files: packages/webui/src/toolCallActivity.ts, packages/webui/src/codeFileLinks.ts, packages/webui/src/components/CodeFileLink.tsx, packages/webui/test/codeFileLinks.test.mjs, packages/webui/test/chatCodeFileLinks.e2e.mjs, packages/webui/src/components/ToolCallActivityContext.tsx, packages/webui/test/toolCallRunning.e2e.mjs, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/sendFileDownload.ts, packages/webui/test/sendFileDownload.test.mjs, packages/webui/src/components/ToolExecText.tsx, packages/webui/src/components/ToolScriptProgressContext.tsx, packages/webui/src/components/legacyEditCounts.ts, packages/webui/test/toolCollapsedOverflow.e2e.mjs, packages/webui/test/toolResolvedPathNavigation.e2e.mjs, packages/webui/test/toolScriptActivity.e2e.mjs, packages/webui/test/toolArgsHeader.e2e.mjs, packages/webui/test/toolMissingPath.e2e.mjs, packages/webui/test/legacyEditCounts.test.mjs, packages/webui/test/legacyEditCounts.e2e.mjs, packages/webui/test/ctlToolCallArgs.e2e.mjs
 Secondary files: packages/webui/test/threadCardSurfaces.e2e.mjs, packages/webui/src/components/ChatTimeline.tsx, packages/webui/test/keepExpandedGroupWebSearch.e2e.mjs, packages/webui/test/chatHistoryLoading.e2e.mjs
 
 ## Purpose
@@ -26,8 +26,8 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 | Function | Lines (approx) | Description (one phrase) |
 |----------|------|-------------|
 | `formatToolResponseText(resp)` | ~1 | Full-result text: `formatToolResponsePayload`, the text the model receives ([D-tool-result-text](./shared-node-tools.md#d-tool-result-text)), or the ToolScript execution sections |
-| `getSendFileDownload(call, resp)` | ~20 | Extracts download URL/filename for send_file tool responses |
-| `ToolDownloadButton({ url, fileName })` | ~35 | Requests an action-local signed URL before native download, with pending/error state |
+| `getSendFileDownload(call, resp)` | ~30 | (`sendFileDownload.ts`) The expanded send_file row's download from the location its result names ([rule](../threads/webui-attachment-presentation.md#d-reply-file-deliveries)) |
+| `ToolDownloadButton({ url, fileName, agentFile })` | ~35 | Requests an action-local signed URL before native download, with pending/error state |
 | `ToolGroupSummaryCard({ items, onExpand, expanded?, children? })` | ~15 | Neutral Tool-style group card with a persistent counted-tag header (`exec ×4`; failures separate, most frequent first), shared header/line toggle, and nested member body when expanded |
 | `getToolDisplayLabel(call)` | ~1 | Formats a human-readable label for a tool call |
 | `getToolPairStatus(responses, imageParts)` | ~7 | Derives tone (success/error/neutral) for a call-response pair |
