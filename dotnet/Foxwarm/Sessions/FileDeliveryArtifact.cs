@@ -50,7 +50,7 @@ internal static class FileDeliveryArtifact
         };
     }
 
-    private static string Mime(string name) =>
+    internal static string Mime(string name) =>
         Path.GetExtension(name).ToLowerInvariant() switch
         {
             ".jpg" or ".jpeg" => "image/jpeg",

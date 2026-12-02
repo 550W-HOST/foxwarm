@@ -71,41 +71,43 @@ internal sealed partial class SessionManager
                     .ToArray();
         if (destinations.Length == 0)
             throw new InvalidDataException($"Session `{target}` has no attached channels.");
-        string path;
-        string name;
-        string? mimeType = null;
-        if (node == "master")
+        string? stagingToRemove = null;
+        try
         {
-            RequireMasterNode();
-            path = files.Paths.FilePath(raw);
-            if (!WorkspaceTools.RegularFile(path))
-                throw new InvalidDataException("Not a regular file: " + raw);
-            name = Path.GetFileName(path);
-        }
-        else
-        {
-            await using var file = await OpenNodeReadAsync(
-                owner,
-                node,
-                raw,
-                files,
-                token,
-                sessionCwd
-            );
-            mimeType = file.MimeType;
-            name = Foxwarm.Nodes.NodeConnectionHub.RemoteFileName(file.Name);
-            if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
-                throw new InvalidDataException("Node file name is invalid.");
-            var directory = Path.Combine(
-                AgentDirectory(owner.Agent),
-                ".temp",
-                "file-delivery",
-                Guid.NewGuid().ToString("N")
-            );
-            Directory.CreateDirectory(directory);
-            path = Path.Combine(directory, name);
-            try
+            string path;
+            string name;
+            string? mimeType = null;
+            if (node == "master")
             {
+                RequireMasterNode();
+                path = files.Paths.FilePath(raw);
+                if (!WorkspaceTools.RegularFile(path))
+                    throw new InvalidDataException("Not a regular file: " + raw);
+                name = Path.GetFileName(path);
+            }
+            else
+            {
+                await using var file = await OpenNodeReadAsync(
+                    owner,
+                    node,
+                    raw,
+                    files,
+                    token,
+                    sessionCwd
+                );
+                mimeType = file.MimeType;
+                name = Foxwarm.Nodes.NodeConnectionHub.RemoteFileName(file.Name);
+                if (string.IsNullOrWhiteSpace(name) || name is "." or "..")
+                    throw new InvalidDataException("Node file name is invalid.");
+                var directory = Path.Combine(
+                    Capabilities.MasterNode ? AgentDirectory(owner.Agent) : root,
+                    ".temp",
+                    "file-delivery",
+                    Guid.NewGuid().ToString("N")
+                );
+                Directory.CreateDirectory(directory);
+                stagingToRemove = directory;
+                path = Path.Combine(directory, name);
                 await using (
                     var staging = new FileStream(
                         path,
@@ -129,125 +131,133 @@ internal sealed partial class SessionManager
                     IdentityWorkspace(owner),
                     token
                 );
+                // A master download receipt keeps its file after dispatch.
+                if (Capabilities.MasterNode)
+                    stagingToRemove = null;
             }
-            catch
+            var mime = string.IsNullOrEmpty(mimeType) ? FileDeliveryArtifact.Mime(name) : mimeType;
+            var artifact = Capabilities.MasterNode
+                ? FileDeliveryArtifact.Create(
+                    target is null ? "channel" : "session",
+                    target ?? direct,
+                    name,
+                    new FileInfo(path).Length,
+                    path,
+                    node,
+                    mime
+                )
+                : null;
+            var delivered = new List<string>();
+            var skipped = new JsonArray();
+            var failed = new JsonArray();
+            foreach (var destination in destinations)
             {
-                Directory.Delete(directory, recursive: true);
-                throw;
-            }
-        }
-        var artifact = FileDeliveryArtifact.Create(
-            target is null ? "channel" : "session",
-            target ?? direct,
-            name,
-            new FileInfo(path).Length,
-            path,
-            node,
-            mimeType
-        );
-        var delivered = new List<string>();
-        var skipped = new JsonArray();
-        var failed = new JsonArray();
-        foreach (var destination in destinations)
-        {
-            token.ThrowIfCancellationRequested();
-            var colon = destination.IndexOf(':');
-            if (colon <= 0 || colon == destination.Length - 1)
-                throw new InvalidDataException(
-                    "Invalid channelTargetId format. Use <channel-instance-id>:<conversation-id>."
-                );
-            if (
-                direct.Length == 0
-                && SessionCatalog.Text(bindings[destination]?["mode"]) == "send-only"
-            )
-            {
-                skipped.Add(DeliveryOutcome(destination, "send-only"));
-                continue;
-            }
-            try
-            {
-                owner.Entry.RequireIdentityAuthority();
-                if (!IsCurrentOwner(owner))
-                    throw new InvalidOperationException(
-                        "File source Session is no longer current."
+                token.ThrowIfCancellationRequested();
+                var colon = destination.IndexOf(':');
+                if (colon <= 0 || colon == destination.Length - 1)
+                    throw new InvalidDataException(
+                        "Invalid channelTargetId format. Use <channel-instance-id>:<conversation-id>."
                     );
-                var conversation = destination[(colon + 1)..];
-                if (destination[..colon] == "webui")
+                if (
+                    direct.Length == 0
+                    && SessionCatalog.Text(bindings[destination]?["mode"]) == "send-only"
+                )
                 {
-                    var bound = SessionCatalog.Text(bindings[destination]?["sessionId"]);
-                    _ = FileSession(bound ?? conversation);
-                    var handler =
-                        Volatile.Read(ref webUiFileDelivery)
-                        ?? throw new InvalidOperationException(
-                            "WebUI file delivery is unavailable."
-                        );
-                    handler(conversation, path, caption.Length > 0 ? caption : null);
+                    skipped.Add(DeliveryOutcome(destination, "send-only"));
+                    continue;
                 }
-                else
+                try
                 {
-                    var channel =
-                        ChannelRegistry.Get(destination[..colon])
-                        ?? throw new InvalidOperationException(
-                            "Channel instance is unavailable: " + destination[..colon]
+                    owner.Entry.RequireIdentityAuthority();
+                    if (!IsCurrentOwner(owner))
+                        throw new InvalidOperationException(
+                            "File source Session is no longer current."
                         );
-                    if (channel.SendFile is null)
+                    var conversation = destination[(colon + 1)..];
+                    if (destination[..colon] == "webui")
                     {
-                        if (direct.Length > 0)
-                            throw new InvalidOperationException(
-                                "Channel does not support file delivery."
+                        var bound = SessionCatalog.Text(bindings[destination]?["sessionId"]);
+                        _ = FileSession(bound ?? conversation);
+                        if (!Capabilities.MasterNode)
+                            throw new InvalidOperationException("Files cannot be delivered to the WebUI in this deployment.");
+                        var handler =
+                            Volatile.Read(ref webUiFileDelivery)
+                            ?? throw new InvalidOperationException(
+                                "WebUI file delivery is unavailable."
                             );
-                        skipped.Add(DeliveryOutcome(destination, "no file support"));
-                        continue;
+                        handler(conversation, path, caption.Length > 0 ? caption : null);
                     }
-                    var mime = SessionWait.Text(artifact["mimeType"]);
-                    await channel.SendFile(
-                        conversation,
-                        new Foxwarm.Channels.ChannelFile(
-                            path,
-                            name,
-                            mime,
-                            mime?.StartsWith("image/", StringComparison.Ordinal) == true
-                        ),
-                        caption.Length > 0 ? caption : null,
-                        token
-                    );
+                    else
+                    {
+                        var channel =
+                            ChannelRegistry.Get(destination[..colon])
+                            ?? throw new InvalidOperationException(
+                                "Channel instance is unavailable: " + destination[..colon]
+                            );
+                        if (channel.SendFile is null)
+                        {
+                            if (direct.Length > 0)
+                                throw new InvalidOperationException(
+                                    "Channel does not support file delivery."
+                                );
+                            skipped.Add(DeliveryOutcome(destination, "no file support"));
+                            continue;
+                        }
+                        await channel.SendFile(
+                            conversation,
+                            new Foxwarm.Channels.ChannelFile(
+                                path,
+                                name,
+                                mime,
+                                mime.StartsWith("image/", StringComparison.Ordinal)
+                            ),
+                            caption.Length > 0 ? caption : null,
+                            token
+                        );
+                    }
+                    delivered.Add(destination);
                 }
-                delivered.Add(destination);
+                catch (Exception error)
+                    when (error is not OperationCanceledException || !token.IsCancellationRequested)
+                {
+                    if (direct.Length > 0)
+                        throw;
+                    failed.Add(DeliveryOutcome(destination, error.Message));
+                }
             }
-            catch (Exception error)
-                when (error is not OperationCanceledException || !token.IsCancellationRequested)
+            if (delivered.Count == 0)
             {
-                if (direct.Length > 0)
-                    throw;
-                failed.Add(DeliveryOutcome(destination, error.Message));
+                var lines = new List<string>
+                {
+                    $"File `{name}` is ready for session `{target ?? direct}`.",
+                    "Delivered: 0",
+                };
+                if (skipped.Count > 0)
+                    lines.Add("Skipped: " + DeliveryOutcomeText(skipped));
+                if (failed.Count > 0)
+                    lines.Add("Failed: " + DeliveryOutcomeText(failed));
+                throw new InvalidOperationException(string.Join("\n", lines));
             }
-        }
-        if (delivered.Count == 0)
-        {
-            var lines = new List<string>
+            var result = new JsonObject();
+            if (artifact is not null)
             {
-                $"File `{name}` is ready for session `{target ?? direct}`.",
-                "Delivered: 0",
-            };
-            if (skipped.Count > 0)
-                lines.Add("Skipped: " + DeliveryOutcomeText(skipped));
-            if (failed.Count > 0)
-                lines.Add("Failed: " + DeliveryOutcomeText(failed));
-            throw new InvalidOperationException(string.Join("\n", lines));
-        }
-        var result = new JsonObject
-        {
-            ["fullPath"] = path,
-            ["fileDelivery"] = artifact,
-            ["delivered"] = new JsonArray(
+                result["fullPath"] = path;
+                result["fileDelivery"] = artifact;
+            }
+            result["delivered"] = new JsonArray(
                 delivered.Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
-            ),
-        };
-        if (skipped.Count > 0)
-            result["skipped"] = skipped;
-        if (failed.Count > 0)
-            result["failed"] = failed;
-        return result;
+            );
+            if (skipped.Count > 0)
+                result["skipped"] = skipped;
+            if (failed.Count > 0)
+                result["failed"] = failed;
+            return result;
+        }
+        finally
+        {
+            if (stagingToRemove is not null)
+                Directory.Delete(stagingToRemove, recursive: true);
+        }
     }
 
     private static JsonObject DeliveryOutcome(string channelTargetId, string reason) =>

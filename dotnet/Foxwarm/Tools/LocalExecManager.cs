@@ -470,12 +470,12 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             return Error(error.Message);
         }
         ct.ThrowIfCancellationRequested();
-        paths ??= MainNativePaths.Default(workspaceForSession(sessionId));
         if (backend is not null && string.IsNullOrWhiteSpace(command))
             return Error("exec requires command.");
         string? cwd = Text(args, "cwd") ?? providerCwd;
         if (backend is null)
         {
+            paths ??= MainNativePaths.Default(workspaceForSession(sessionId));
             Directory.CreateDirectory(Path.Combine(paths.AgentDirectory, "tmp"));
             try
             {
@@ -516,7 +516,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
                     id,
                     command,
                     cwd!,
-                    paths,
+                    paths!,
                     Text(args, "cwd"),
                     ct,
                     beforeLaunch,
@@ -566,7 +566,7 @@ internal sealed partial class LocalExecManager : IAsyncDisposable
             record.LogPath
         );
         placement["nodeId"] = record.NodeId;
-        if ((backend is null ? paths.SessionCwd : providerCwd) is string suppliedCwd)
+        if ((backend is null ? paths!.SessionCwd : providerCwd) is string suppliedCwd)
             placement["sessionCwd"] = suppliedCwd;
         var clock = Stopwatch.StartNew();
         var status = await WaitAsync(record, seconds, ct, hardCancellation);
