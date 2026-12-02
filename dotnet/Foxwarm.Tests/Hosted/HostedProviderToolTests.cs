@@ -153,7 +153,9 @@ public sealed class HostedProviderToolTests
         Assert.False(File.Exists(staged));
         f.Manager.AttachWebUi(f.Inner.Owner.Id, f.Inner.Owner);
         var refused = await f.Call("send_file", new() { ["filePath"] = "export.png" });
-        Assert.Contains("cannot be delivered to the WebUI", refused.FailureMessage());
+        // Without a running WebUI there is no delivery, and nothing is kept for one.
+        Assert.Contains("WebUI file delivery is unavailable", refused.FailureMessage());
+        Assert.Empty(f.Store.List("main", ".temp/sent-files/webui"));
         var stagingRoot = Path.Combine(f.Manager.DataRoot, ".temp", "file-delivery");
         Assert.Empty(Directory.EnumerateFileSystemEntries(stagingRoot));
 

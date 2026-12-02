@@ -48,6 +48,10 @@ if mode == "inherited":
     subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3)"], stdin=subprocess.DEVNULL)
 
 response = {k: request[k] for k in ("protocol", "providerId", "requestId", "operation")}
+# A per-tenant deployment declaration adds the tenant identity, echoed as a per-tenant Provider does.
+for key in ("tenantId", "resourceNamespace"):
+    if key in request:
+        response[key] = request[key]
 if mode == "identity":
     response["requestId"] = "different"
 
@@ -86,6 +90,8 @@ try:
                           dataRetention="Destroy removes discovery; target files remain.")
         if (root / "description.json").exists():
             result = json.loads((root / "description.json").read_text())
+        if "tenantId" in request:
+            result.update(tenancy="per-tenant", resourceNamespace="fixture-namespace")
     elif operation == "list":
         if (root / "list-unavailable").exists():
             raise OSError(errno.EIO, "Directory temporarily unavailable")

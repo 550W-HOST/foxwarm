@@ -119,7 +119,11 @@ internal sealed partial class SessionManager
     );
 
     // `.temp/channel-files/<platform>/<storage name>` of a received file.
-    internal static string ChannelFileRelativePath(string platform, string filename, string mime)
+    internal static string ChannelFileRelativePath(string platform, string filename, string mime) =>
+        TemporaryFileRelativePath("channel-files", platform, filename, mime);
+
+    // `<folder>/<platform>/<storage name>` under `.temp`, with a unique storage name.
+    private static string TemporaryFileRelativePath(string folder, string platform, string filename, string mime)
     {
         var segment = Regex.Replace(platform.Trim(), "[^a-zA-Z0-9._-]+", "_").TrimStart('.');
         if (segment.Length == 0)
@@ -130,7 +134,7 @@ internal sealed partial class SessionManager
             DateTimeOffset.UtcNow.ToString("yyyy-MM-ddTHH-mm-ss-fffZ"),
             Convert.ToHexStringLower(System.Security.Cryptography.RandomNumberGenerator.GetBytes(4))
         );
-        return ".temp/channel-files/" + segment + "/" + name;
+        return ".temp/" + folder + "/" + segment + "/" + name;
     }
 
     // A received file in the Agent store, written once; the folder path the model reads it by.

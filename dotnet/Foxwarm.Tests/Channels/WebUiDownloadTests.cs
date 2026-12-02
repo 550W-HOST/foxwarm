@@ -142,6 +142,33 @@ public sealed class WebUiDownloadTests
         Assert.False(signer.Verify("path", "/tmp/文.txt", parsed));
     }
 
+    [Fact]
+    public void Agent_file_grants_bind_the_Agent_and_store_path_in_their_own_namespace()
+    {
+        long clock = 1700000000;
+        var signer = new WebUiDownloadSignatures("tenant-key", () => clock);
+        const string path = ".temp/sent-files/webui/report.pdf";
+        var issued = signer.Issue("agent-file", path, new JsonObject { ["filename"] = "report.pdf" }, "main");
+        var query = Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(issued.Query);
+        Assert.Equal(path, query["path"]);
+        var parsed = new QueryCollection(query);
+        Assert.True(signer.Verify("agent-file", path, parsed, "main"));
+        Assert.False(signer.Verify("agent-file", path, parsed, "reader"));
+        Assert.False(signer.Verify("agent-file", path, parsed));
+        Assert.False(signer.Verify("agent-file", ".temp/sent-files/webui/other.pdf", parsed, "main"));
+        // Neither a path grant nor a Session blob grant with the same values.
+        Assert.False(signer.Verify("path", path, parsed));
+        Assert.False(signer.Verify("blob", path, parsed, "main"));
+        var physical = new QueryCollection(
+            Microsoft.AspNetCore.WebUtilities.QueryHelpers.ParseQuery(
+                signer.Issue("path", path, new JsonObject { ["filename"] = "report.pdf" }).Query
+            )
+        );
+        Assert.False(signer.Verify("agent-file", path, physical, "main"));
+        clock = issued.ExpiresAt;
+        Assert.False(signer.Verify("agent-file", path, parsed, "main"));
+    }
+
     public static TheoryData<string, string, string?, string?, string> SourceMacCases =>
         new()
         {

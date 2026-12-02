@@ -257,8 +257,7 @@ internal sealed partial class WebUIChannel(
         RegisterRedactionRoutes(app);
         RegisterActivityRoutes(app);
         RegisterUploadAndImageRoutes(app);
-        if (sessions.Capabilities.MasterNode)
-            RegisterFileRoutes(app);
+        RegisterFileRoutes(app);
         RegisterArtifactRoutes(app);
         RegisterQuestionRoutes(app);
         RegisterApprovalRoutes(app);

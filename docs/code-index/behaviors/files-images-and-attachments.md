@@ -70,13 +70,14 @@ Draft and timeline attachments use a grid plus compact FILE references at author
 
 `send_file` explicitly prepares and delivers an existing file. Its optional Node selects the source, not the destination Channel's filesystem. Remote source bytes are prepared in Main's delivery cache; the receipt records source provenance and the actual Main download resource. Changing Session Node later must not reroute that download. Destination Session and exact Channel target are mutually exclusive; omission uses the caller Session. File preparation alone is not successful delivery, though WebUI's supported download fallback can supply the deliverable without a Channel-native file send.
 
-Successful deliveries addressed to the current Session or its exact WebUI target appear in a reply-file grid outside process disclosure. Ordinary file writes, failures, model-authored links, and deliveries elsewhere do not qualify. Delivery IDs deduplicate replay, not filenames. The UI reconstructs from loaded receipts without adding messages or fetching all history; this is not an immutable file store, so a later missing source/cache file can make a download unavailable. See [file delivery](../units/shared-file-delivery.md) and [reply-file qualification](../threads/webui-attachment-presentation.md#d-reply-file-deliveries).
+Successful deliveries addressed to the current Session or its exact WebUI target appear in a reply-file grid outside process disclosure. Ordinary file writes, failures, model-authored links, and deliveries elsewhere do not qualify. Delivery IDs deduplicate replay, not filenames. The UI reconstructs from loaded receipts without adding messages or fetching all history; this is not an immutable file store, so a later missing source/cache file can make a download unavailable. Without master the delivered file is a copy in the receiving Agent's store, kept until deleted through `@agent`. See [file delivery](../units/shared-file-delivery.md) and [reply-file qualification](../threads/webui-attachment-presentation.md#d-reply-file-deliveries).
 
 ### Resource-bound browser downloads
 
 | Resource/action | Authorization boundary |
 | --- | --- |
 | Filesystem signature issuance / unsigned download | Administrator-only; path must be absolute and name a file. A scoped identity cannot mint arbitrary-path grants. |
+| Agent-store file issuance / unsigned download (no master) | Administrator-only; the Agent name and store path must name a file. A scoped identity can't read or mint grants for Agent files. |
 | Global blob signature issuance | Administrator-only. Global blob reads accept administrator authority or a valid resource signature. |
 | Session blob signature issuance / unsigned read | Administrator Session access, or scoped WebUI Session access with a committed active reference or sequence-proven effective Archive reference. A scoped caller's knowledge of a blob ID alone is insufficient. |
 | Native browser download from a signed URL | A short-lived resource grant for GET/HEAD, not a new login, general API token, or right to mint further grants. |

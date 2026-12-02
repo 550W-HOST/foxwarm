@@ -36,7 +36,8 @@ import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
 import { formatToolArguments, formatToolArgumentValue, formatToolResponsePayload, formatToolScriptExecutionResponse } from '../../../shared/src/toolResponseFormatting'
 import ImageParts from './ImageParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
-import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
+import { buildAgentFileDownloadUrl, buildPathDownloadUrl, requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
+import { parseFileDeliveryArtifact } from '../../../shared/src/fileDelivery'
 import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
 import { withLeadingExecLink } from './execLinks'
@@ -200,12 +201,21 @@ const getToolInvocationDuration = (timing: FunctionResponse['executionTiming']):
   return timing.durationMs
 }
 
-const getSendFileDownload = (call: FunctionCall | undefined, resp: FunctionResponse): { url: string; fileName?: string } | null => {
+interface ToolDownload { url: string; fileName?: string; agentFile?: boolean }
+
+const getSendFileDownload = (call: FunctionCall | undefined, resp: FunctionResponse): ToolDownload | null => {
   if (resp.name !== 'send_file') {
     return null
   }
 
   const response = resp.response
+  // A copy kept in the receiving Agent's store downloads from there.
+  const receipt = response && typeof response === 'object' && !Array.isArray(response)
+    ? parseFileDeliveryArtifact((response as { fileDelivery?: unknown }).fileDelivery)
+    : undefined
+  if (receipt?.location) {
+    return { url: buildAgentFileDownloadUrl(receipt.location.agent, receipt.location.path, { fileName: receipt.fileName }), fileName: receipt.fileName, agentFile: true }
+  }
   const fullPath = response && typeof response === 'object' && !Array.isArray(response)
     ? (response as { fullPath?: unknown }).fullPath
     : undefined
@@ -225,14 +235,14 @@ const getSendFileDownload = (call: FunctionCall | undefined, resp: FunctionRespo
   }
 }
 
-const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName }: { url: string; fileName?: string }) {
+const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName, agentFile }: ToolDownload) {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const download = async () => {
     if (pending) return
     setPending(true); setError('')
     try {
-      triggerBrowserDownload(await requestPathDownloadUrl(url), fileName)
+      triggerBrowserDownload(await (agentFile ? requestAgentFileDownloadUrl(url) : requestPathDownloadUrl(url)), fileName)
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Download unavailable')
     } finally {
@@ -719,7 +729,7 @@ const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, ca
   if (download) {
     return (
       <div className="space-y-2">
-        <ToolDownloadButton url={download.url} fileName={download.fileName} />
+        <ToolDownloadButton url={download.url} fileName={download.fileName} agentFile={download.agentFile} />
         {primaryText ? renderTextResult(primaryText, expanded) : null}
       </div>
     )

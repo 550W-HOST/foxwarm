@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Download, File, Image as ImageIcon } from 'lucide-react'
-import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
+import { buildAgentFileDownloadUrl, buildPathDownloadUrl, requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import type { ReplyFile } from './replyFiles'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import type { ImageGalleryEntry } from './imageGallery'
@@ -10,17 +10,29 @@ const sizeLabel = (size?: number) => size === undefined ? '' : size < 1024 ? `${
 /** Key of a delivered image in the Session's image gallery. */
 export const replyFileGalleryKey = (file: ReplyFile) => `reply:${file.deliveryId}`
 
-/** A delivered image as a gallery entry: its preview URL and its own signed path download. */
+/** Unsigned authenticated preview URL and action-time signed download of a delivered file. */
+function replyFileResource(file: ReplyFile) {
+  const build = (preview: boolean) => file.location
+    ? buildAgentFileDownloadUrl(file.location.agent, file.location.path, { fileName: file.fileName, preview })
+    : buildPathDownloadUrl(file.downloadPath, { fileName: file.fileName, preview })
+  const url = build(false)
+  return {
+    previewUrl: build(true),
+    sign: (signal?: AbortSignal) => file.location ? requestAgentFileDownloadUrl(url, signal) : requestPathDownloadUrl(url, signal),
+  }
+}
+
+/** A delivered image as a gallery entry: its preview URL and its own signed download. */
 export function replyFileGalleryEntry(file: ReplyFile): ImageGalleryEntry | null {
   if (!isSafeImagePreviewMime(file.mimeType)) return null
-  const url = buildPathDownloadUrl(file.downloadPath, { fileName: file.fileName })
+  const resource = replyFileResource(file)
   return {
     key: replyFileGalleryKey(file),
-    src: buildPathDownloadUrl(file.downloadPath, { fileName: file.fileName, preview: true }),
+    src: resource.previewUrl,
     mimeType: file.mimeType,
     title: file.fileName,
     download: async signal => {
-      const signedUrl = await requestPathDownloadUrl(url, signal)
+      const signedUrl = await resource.sign(signal)
       if (!signal.aborted) triggerBrowserDownload(signedUrl, file.fileName)
     },
   }
@@ -34,15 +46,15 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
   const mounted = useRef(true)
   const request = useRef<AbortController | null>(null)
   const image = isSafeImagePreviewMime(file.mimeType)
-  const url = buildPathDownloadUrl(file.downloadPath, { fileName: file.fileName })
-  const previewUrl = buildPathDownloadUrl(file.downloadPath, { fileName: file.fileName, preview: true })
+  const resource = replyFileResource(file)
+  const previewUrl = resource.previewUrl
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; request.current?.abort() } }, [])
   const download = async () => {
     if (request.current) return
     const controller = new AbortController(); request.current = controller
     setPending(true); setError('')
     try {
-      const signedUrl = await requestPathDownloadUrl(url, controller.signal)
+      const signedUrl = await resource.sign(controller.signal)
       if (mounted.current && !controller.signal.aborted) triggerBrowserDownload(signedUrl, file.fileName)
     } catch (err) {
       if (mounted.current && !controller.signal.aborted) setError(err instanceof Error && err.message === 'File unavailable' ? 'File unavailable' : 'Download unavailable')

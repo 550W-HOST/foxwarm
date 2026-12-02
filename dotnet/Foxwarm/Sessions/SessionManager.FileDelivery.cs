@@ -72,6 +72,8 @@ internal sealed partial class SessionManager
         if (destinations.Length == 0)
             throw new InvalidDataException($"Session `{target}` has no attached channels.");
         string? stagingToRemove = null;
+        // The Agent-store copy for the WebUI, removed again if the call doesn't return its receipt.
+        SentFileCopy? sentCopy = null;
         try
         {
             string path;
@@ -136,7 +138,7 @@ internal sealed partial class SessionManager
                     stagingToRemove = null;
             }
             var mime = string.IsNullOrEmpty(mimeType) ? FileDeliveryArtifact.Mime(name) : mimeType;
-            var artifact = Capabilities.MasterNode
+            JsonObject? artifact = Capabilities.MasterNode
                 ? FileDeliveryArtifact.Create(
                     target is null ? "channel" : "session",
                     target ?? direct,
@@ -177,14 +179,34 @@ internal sealed partial class SessionManager
                     if (destination[..colon] == "webui")
                     {
                         var bound = SessionCatalog.Text(bindings[destination]?["sessionId"]);
-                        _ = FileSession(bound ?? conversation);
-                        if (!Capabilities.MasterNode)
-                            throw new InvalidOperationException("Files cannot be delivered to the WebUI in this deployment.");
+                        var receiving = FileSession(bound ?? conversation);
                         var handler =
                             Volatile.Read(ref webUiFileDelivery)
                             ?? throw new InvalidOperationException(
                                 "WebUI file delivery is unavailable."
                             );
+                        // Without master the card is downloaded later from the receiving Agent's
+                        // store, so the WebUI gets a durable copy there (receipt version 2).
+                        if (!Capabilities.MasterNode && sentCopy is null)
+                        {
+                            sentCopy = await StoreSentFileAsync(
+                                receiving == owner.Id ? owner.Agent : SessionAgent(receiving),
+                                path,
+                                name,
+                                mime,
+                                token
+                            );
+                            artifact = FileDeliveryArtifact.CreateStored(
+                                target is null ? "channel" : "session",
+                                target ?? direct,
+                                name,
+                                sentCopy.Size,
+                                sentCopy.Agent,
+                                sentCopy.Path,
+                                node,
+                                mime
+                            );
+                        }
                         handler(conversation, path, caption.Length > 0 ? caption : null);
                     }
                     else
@@ -241,7 +263,8 @@ internal sealed partial class SessionManager
             var result = new JsonObject();
             if (artifact is not null)
             {
-                result["fullPath"] = path;
+                if (Capabilities.MasterNode)
+                    result["fullPath"] = path;
                 result["fileDelivery"] = artifact;
             }
             result["delivered"] = new JsonArray(
@@ -251,7 +274,13 @@ internal sealed partial class SessionManager
                 result["skipped"] = skipped;
             if (failed.Count > 0)
                 result["failed"] = failed;
+            sentCopy = null;
             return result;
+        }
+        catch when (sentCopy is not null)
+        {
+            await RemoveSentFileAsync(sentCopy);
+            throw;
         }
         finally
         {

@@ -13,6 +13,23 @@ export async function requestPathDownloadUrl(url: string, signal?: AbortSignal):
   return requestSignedDownload(makeApiUrl('/download/sign'), resourceUrl, Object.fromEntries(resourceUrl.searchParams), signal, 'File unavailable')
 }
 
+/** A file in an Agent's own store (hosted mode), served to the tenant administrator. */
+export function buildAgentFileDownloadUrl(agent: string, filePath: string, options?: { fileName?: string; preview?: boolean }) {
+  const params = new URLSearchParams({ path: filePath })
+  if (options?.fileName) params.set('filename', options.fileName)
+  if (options?.preview) params.set('preview', '1')
+  return `${API_BASE_PATH}/agents/${encodeURIComponent(agent)}/files?${params.toString()}`
+}
+
+/** Mint a fresh Agent-file capability only for this browser action. */
+export async function requestAgentFileDownloadUrl(url: string, signal?: AbortSignal): Promise<string> {
+  const resourceUrl = new URL(url, window.location.href)
+  const endpoint = new URL(resourceUrl)
+  endpoint.pathname += '/download'
+  endpoint.search = ''
+  return requestSignedDownload(endpoint, resourceUrl, Object.fromEntries(resourceUrl.searchParams), signal, 'File unavailable')
+}
+
 export async function requestImageDownloadUrl(src: string, fileName: string, signal?: AbortSignal): Promise<string> {
   if (/^(?:blob:|data:)/i.test(src)) return src
   const resourceUrl = new URL(src, window.location.href)

@@ -14,6 +14,7 @@ Projects delivered assistant files into visible, input-bounded reply grids indep
 - `ReplyFileGrid` — fixed-footprint, wrapping output file tiles, safe raster thumbnails/preview, and download-only generic files.
 - `ReplyFileTile` — per-delivery thumbnail/error/download state; aborts pending signing requests on unmount and reports missing downloads without navigation.
 - `buildPathDownloadUrl` / `requestPathDownloadUrl` / `triggerBrowserDownload` — deployment-prefixed canonical resource URLs, action-time authenticated signature issuance, and native browser handoff.
+- `buildAgentFileDownloadUrl` / `requestAgentFileDownloadUrl` — the same for a version-2 store location: `/api/agents/{agent}/files?path=...` and issuance at its `/download` sibling. `replyFileResource` picks the pair from the receipt, so tiles, gallery entries and the expanded `send_file` download action render both receipt versions.
 - Image previews delegate to the shared [full-screen image viewer](./webui-image-preview.md), retaining the tile-owned download callback and pending/error state.
 
 ## Integration

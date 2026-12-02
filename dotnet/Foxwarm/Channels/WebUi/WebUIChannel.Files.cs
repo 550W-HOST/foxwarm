@@ -6,12 +6,22 @@ namespace Foxwarm.Channels.WebUi;
 
 internal sealed partial class WebUIChannel
 {
+    // Physical files on master, or Agent-store files without master; both modes deliver to the
+    // WebUI through the same readiness callback.
     private void RegisterFileRoutes(WebApplication app)
     {
         app.Lifetime.ApplicationStarted.Register(() =>
             sessions.RegisterWebUiFileDelivery(FileReady)
         );
         app.Lifetime.ApplicationStopped.Register(() => sessions.RegisterWebUiFileDelivery(null));
+        if (sessions.Capabilities.MasterNode)
+            RegisterPathDownloadRoutes(app);
+        else if (sessions.AgentStore is { } store)
+            RegisterAgentFileRoutes(app, store);
+    }
+
+    private void RegisterPathDownloadRoutes(WebApplication app)
+    {
         app.MapPost(
             "/api/download/sign",
             async (HttpRequest request) =>
@@ -109,7 +119,8 @@ internal sealed partial class WebUIChannel
         response.Headers.ContentDisposition = disposition.ToString();
     }
 
-    // Successful WebUI delivery means that the caller's paired result can link this host file.
-    // There is no target-chat event, queue input or channel-side binary transfer.
+    // Successful WebUI delivery means that the caller's paired result can link this host file,
+    // or, without master, the Agent-store copy its receipt names. There is no target-chat event,
+    // queue input or channel-side binary transfer.
     private void FileReady(string conversation, string path, string? caption) { }
 }

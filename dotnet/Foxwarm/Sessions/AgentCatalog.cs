@@ -164,6 +164,8 @@ internal sealed partial class AgentCatalog
             );
     }
 
+    public static bool IsValidName(string name) => AgentName().IsMatch(name);
+
     /// <summary>The longest name a new Agent may have; existing longer names stay readable.</summary>
     internal const int MaxNewNameLength = 128;
 

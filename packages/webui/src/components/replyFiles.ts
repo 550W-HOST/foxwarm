@@ -2,7 +2,9 @@ import { parseFileDeliveryArtifact, type FileDeliveryArtifact } from '../../../s
 import type { FunctionCall, Message } from './chatShared'
 import { ctlAsUnified } from '../ctlCall'
 
-export type ReplyFile = Omit<FileDeliveryArtifact, 'sizeBytes'> & { sizeBytes?: number }
+type WithoutSize<T> = T extends unknown ? Omit<T, 'sizeBytes'> & { sizeBytes?: number } : never
+/** A delivered file: a physical download path, or an Agent-store location (receipt version 2). */
+export type ReplyFile = WithoutSize<FileDeliveryArtifact>
 export interface ReplyFileGroup { key: string; files: ReplyFile[]; startIndex: number; endIndex: number }
 
 const localTarget = (file: FileDeliveryArtifact, sessionId: string) => file.targetKind === 'session'
