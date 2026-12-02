@@ -2072,6 +2072,11 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 @media (prefers-reduced-motion: reduce) {
   .runtime-busy-spinner { animation: none; }
 }
+/* Row menus open by right-click or keyboard on fine pointers; touch devices and the mobile list keep the button. */
+@media not all and (pointer: coarse) {
+  .session-menu-trigger { display: none; }
+  [data-session-list-mobile] .session-menu-trigger { display: inline-flex; }
+}
 @media (pointer: coarse) {
   .session-compact-disclosure > button { opacity: 1; }
   .session-row-compact { min-height: 44px; }

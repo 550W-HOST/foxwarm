@@ -145,11 +145,11 @@ public sealed class SessionListActivityTests
     }
 
     [Theory]
-    [InlineData(0, 3)]
-    [InlineData(1, 3)]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
     [InlineData(3, 3)]
     [InlineData(7, 5)]
-    public async Task The_initial_child_window_is_the_recent_child_count_clamped_to_three_through_five(
+    public async Task The_initial_child_window_is_the_recent_child_count_up_to_five(
         int recent,
         int expected
     )
@@ -166,6 +166,11 @@ public sealed class SessionListActivityTests
         var page = view.ChildPages([("p", null)], "time", 5, previews: true, recentWindow: window)[0];
         Assert.Equal(expected, Ids(page).Length);
         Assert.Equal(recent + 4, SessionCatalog.Number(page["total"]));
+        // The same rule sizes a first `/children` page.
+        Assert.Equal(
+            expected,
+            Ids(view.ChildPages([("p", null)], "time", 5, recentWindow: window)[0]).Length
+        );
         Assert.Equal(
             Enumerable.Range(0, Math.Min(recent, 5)).Select(index => "p/recent" + index),
             Ids(page).Take(Math.Min(recent, 5))
@@ -174,6 +179,36 @@ public sealed class SessionListActivityTests
         Assert.Equal(
             Math.Min(5, recent + 4),
             Ids(view.ChildPages([("p", null)], "time", 5)[0]).Length
+        );
+    }
+
+    [Fact]
+    public async Task An_empty_initial_window_keeps_the_child_total_and_an_unflagged_first_page_lists_children()
+    {
+        using var temp = new TempDirectory();
+        var rows = new List<JsonObject> { Row("p", 1 * Hour) };
+        for (var index = 0; index < 4; index++)
+            rows.Add(Row("p/old" + index, Now - (30 + index) * Hour, "p"));
+        var (manager, view) = await OpenAsync(temp, rows);
+        await using var _ = manager;
+        var window = new HashSet<string>(StringComparer.Ordinal) { "p" };
+        foreach (var previews in new[] { true, false })
+        {
+            var page = view.ChildPages(
+                [("p", null)],
+                "time",
+                5,
+                previews: previews,
+                recentWindow: window
+            )[0];
+            Assert.Empty(Ids(page));
+            Assert.Equal(4, SessionCatalog.Number(page["total"]));
+            Assert.Null(page["nextCursor"]);
+        }
+        // An explicit count (the client's hand expansion) pages from the start as before.
+        Assert.Equal(
+            ["p/old0", "p/old1", "p/old2"],
+            Ids(view.ChildPages([("p", null)], "time", 3)[0])
         );
     }
 
@@ -202,8 +237,8 @@ public sealed class SessionListActivityTests
         await using var _ = manager;
         var window = new HashSet<string>(StringComparer.Ordinal) { "p" };
         var page = view.ChildPages([("p", null)], "time", 5, previews: true, recentWindow: window)[0];
-        // Two children are recent; the window still holds its minimum of three.
-        Assert.Equal(["p/quiet", "p/edge-in", "p/edge-out"], Ids(page));
+        // Two children are recent, and the window has no minimum.
+        Assert.Equal(["p/quiet", "p/edge-in"], Ids(page));
     }
 
     [Fact]

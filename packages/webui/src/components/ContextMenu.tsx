@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronRight } from 'lucide-react'
 import { MENU_VIEWPORT_GUTTER, placeAnchoredMenuVertically, useMenuDismissal } from './menuPositioning'
@@ -48,8 +48,12 @@ interface ContextMenuProps {
   point?: { x: number; y: number } | null
   anchorRect?: ContextMenuAnchorRect | null
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
+  /** Move focus to the first enabled item once the menu is placed, for menus opened from the keyboard. */
+  focusOnOpen?: boolean
   onClose: () => void
 }
+
+const MENU_ITEM_SELECTOR = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled), [role="menuitemcheckbox"]:not(:disabled)'
 
 const VIEWPORT_PADDING = MENU_VIEWPORT_GUTTER
 
@@ -62,6 +66,7 @@ export default function ContextMenu({
   point,
   anchorRect,
   preferredPlacement = 'point',
+  focusOnOpen = false,
   onClose,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null)
@@ -142,6 +147,26 @@ export default function ContextMenu({
 
     setPosition({ left, top })
   }, [anchorRect, open, point, preferredPlacement, visibleEntries.length])
+
+  const placed = position !== null
+  useEffect(() => {
+    if (!open || !focusOnOpen || !placed) return
+    menuRef.current?.querySelector<HTMLElement>(MENU_ITEM_SELECTOR)?.focus({ preventScroll: true })
+  }, [open, focusOnOpen, placed])
+
+  // Up/Down, Home and End move between the enabled items of the main menu.
+  const handleMenuKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key) || !menuRef.current) return
+    const items = [...menuRef.current.querySelectorAll<HTMLElement>(MENU_ITEM_SELECTOR)]
+    if (!items.length) return
+    event.preventDefault()
+    const index = items.indexOf(document.activeElement as HTMLElement)
+    const next = event.key === 'Home' ? 0
+      : event.key === 'End' ? items.length - 1
+      : event.key === 'ArrowDown' ? (index + 1) % items.length
+      : (index <= 0 ? items.length - 1 : index - 1)
+    items[next].focus({ preventScroll: true })
+  }
 
   useLayoutEffect(() => {
     if (!open || !activeSubmenuEntry || !submenuRef.current || !menuRef.current) {
@@ -313,6 +338,7 @@ export default function ContextMenu({
         className={`fixed z-[80] min-w-[220px] overflow-hidden py-1.5 ${MENU_SURFACE_CLASS}`}
         style={position ? { left: `${position.left}px`, top: `${position.top}px` } : { left: 0, top: 0, visibility: 'hidden' }}
         role="menu"
+        onKeyDown={handleMenuKeyDown}
       >
         {visibleEntries.map((entry, index) => renderEntry(entry, index, false, parentHasIcons))}
       </div>

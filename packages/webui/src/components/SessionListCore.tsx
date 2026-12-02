@@ -128,6 +128,8 @@ interface ContextMenuState {
   y: number
   anchorRect?: ContextMenuAnchorRect
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
+  /** Opened from the keyboard: focus moves into the menu and returns to this row when it closes. */
+  returnFocus?: HTMLElement
 }
 
 const FOXWARM_TOKEN_KEY = 'foxwarm_token'
@@ -405,6 +407,7 @@ function DraggableSessionRow({
   onClick,
   onDoubleClick,
   onContextMenu,
+  onKeyDown,
   setRowRef,
   dragEnabled,
   preview,
@@ -415,6 +418,7 @@ function DraggableSessionRow({
   onClick: () => void
   onDoubleClick: () => void
   onContextMenu: (event: React.MouseEvent<HTMLDivElement>) => void
+  onKeyDown: (event: React.KeyboardEvent<HTMLDivElement>) => void
   setRowRef: (node: HTMLDivElement | null) => void
   dragEnabled: boolean
   /** What the drag overlay shows for this row. */
@@ -483,6 +487,7 @@ function DraggableSessionRow({
       onClick={handleClick}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
+      onKeyDown={onKeyDown}
       {...(dragEnabled ? attributes : {})}
       {...dragListeners}
     >
@@ -889,8 +894,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     return () => window.cancelAnimationFrame(frame)
   }, [renameSessionId])
 
-  const toggleExpand = (sessionId: string) => {
-    const wasExpanded = expandedSessions.has(sessionId)
+  const toggleExpand = (sessionId: string, displayedExpanded: boolean) => {
+    const wasExpanded = displayedExpanded
     const newExpanded = wasExpanded
       ? collapseSessionListExpandedBranch(expandedSessions, childrenMap, sessionId)
       : new Set(expandedSessions).add(sessionId)
@@ -931,14 +936,38 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   }
 
   // Handle right click
+  const keyboardMenuOpenedAtRef = useRef(Number.NEGATIVE_INFINITY)
   const handleContextMenu = (e: React.MouseEvent, sessionId: string) => {
     e.preventDefault()
     e.stopPropagation()
+    // The ContextMenu key and Shift+F10 also dispatch `contextmenu`; the key handler already opened the menu.
+    if (performance.now() - keyboardMenuOpenedAtRef.current < 1000) return
     setContextMenu({
       sessionId,
       x: e.clientX,
       y: e.clientY,
       preferredPlacement: 'point',
+    })
+    void loadDescendantSummary(sessionId)
+    void loadRelationParent(sessionId)
+  }
+
+  // Shift+F10 or the ContextMenu key on a focused row opens its menu below the row.
+  const handleRowKeyDown = (e: React.KeyboardEvent<HTMLDivElement>, sessionId: string) => {
+    if (e.target !== e.currentTarget) return
+    if (e.key !== 'ContextMenu' && !(e.key === 'F10' && e.shiftKey)) return
+    e.preventDefault()
+    e.stopPropagation()
+    keyboardMenuOpenedAtRef.current = performance.now()
+    const row = e.currentTarget
+    const rect = row.getBoundingClientRect()
+    setContextMenu({
+      sessionId,
+      x: rect.left,
+      y: rect.bottom,
+      anchorRect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+      preferredPlacement: 'bottom-start',
+      returnFocus: row,
     })
     void loadDescendantSummary(sessionId)
     void loadRelationParent(sessionId)
@@ -1322,7 +1351,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const childTotal = childDisclosure.total
     const hasChildren = childDisclosure.canExpand
     const descendantBusyCount = bounded?.descendantBusy.get(session.id) ?? descendantSummaries.get(session.id)?.busy ?? 0
-    const isExpanded = isFiltering || expandedSessions.has(session.id)
+    // A loaded window without rows (no child was active recently) renders collapsed, so old
+    // branches add no rows; expanding it by hand asks for its most recent children.
+    const emptyWindow = !!bounded && !!boundedChildPage && !branchLoadState && children.length === 0
+    const isExpanded = isFiltering || (expandedSessions.has(session.id) && !emptyWindow)
     const visibleCount = visibleChildCounts.get(session.id) ?? DEFAULT_VISIBLE_CHILDREN
     const visibleChildren = bounded ? children : children.slice(0, visibleCount)
     const hiddenCount = childTotal === null ? 0 : Math.max(0, childTotal - visibleChildren.length)
@@ -1359,7 +1391,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         type="button"
         onClick={(e) => {
           e.stopPropagation()
-          toggleExpand(session.id)
+          toggleExpand(session.id, isExpanded)
         }}
         onPointerDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
@@ -1441,6 +1473,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           onClick={() => onSelectSession(session.id)}
           onDoubleClick={() => onKeepSession?.(session.id)}
           onContextMenu={(e) => handleContextMenu(e, session.id)}
+          onKeyDown={(e) => handleRowKeyDown(e, session.id)}
           setRowRef={(node) => { if (node) sessionRefs.current.set(session.id, node); else sessionRefs.current.delete(session.id) }}
           dragEnabled={sessionDragEnabled}
           preview={
@@ -1486,7 +1519,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 descendantBusyCount={descendantBusyCount}
                 mobileList={mobileList}
               />
-              {/* The same menu owns row actions on both desktop and mobile. */}
+              {/* The same menu owns row actions everywhere. The button shows on touch devices and in the
+                  mobile list; elsewhere right-click, Shift+F10 or the ContextMenu key opens it. */}
               <button
                 onClick={(e) => handleMenuClick(e, session.id)}
                 onPointerDown={(e) => e.stopPropagation()}
@@ -1511,7 +1545,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 className="p-2 text-xs text-fw-text-muted"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
               >
-                {boundedChildPage ? 'Loading more child sessions…' : 'Loading child sessions…'}
+                {visibleChildren.length ? 'Loading more child sessions…' : 'Loading child sessions…'}
               </div>
             ))}
             {showBranchRetry && branchRow('retry', (
@@ -1525,7 +1559,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 title={branchLoadState?.message || 'Failed to load child sessions'}
               >
                 {branchLoadState?.status === 'error'
-                  ? boundedChildPage ? 'Failed to load more child sessions. Retry' : 'Failed to load child sessions. Retry'
+                  ? visibleChildren.length ? 'Failed to load more child sessions. Retry' : 'Failed to load child sessions. Retry'
                   : 'Child sessions are not loaded. Retry'}
               </button>
             ))}
@@ -1806,7 +1840,14 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         point={contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null}
         anchorRect={contextMenu?.anchorRect || null}
         preferredPlacement={contextMenu?.preferredPlacement || 'point'}
-        onClose={() => setContextMenu(null)}
+        focusOnOpen={!!contextMenu?.returnFocus}
+        onClose={() => {
+          const row = contextMenu?.returnFocus
+          setContextMenu(null)
+          // Return focus unless the chosen action moved it somewhere else.
+          const focused = document.activeElement
+          if (row?.isConnected && (!focused || focused === document.body || focused.closest('[role="menu"]'))) row.focus({ preventScroll: true })
+        }}
       />
 
       {/* Rename Dialog */}

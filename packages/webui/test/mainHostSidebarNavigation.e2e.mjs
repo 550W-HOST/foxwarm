@@ -65,6 +65,23 @@ try {
   await page.waitForSelector('[role="menu"]')
   await shot(page, 'session-context-menu.png', { x: 0, y: 0, width: 560, height: 900 })
   await page.keyboard.press('Escape')
+  // A fine pointer has no row menu button; Shift+F10 on the focused row opens the same menu.
+  const workerMenu = '[data-session-id="worker"] .session-menu-trigger'
+  assert.equal(await page.$eval(workerMenu, button => getComputedStyle(button).display), 'none')
+  await page.focus('[data-session-id="worker"]')
+  await page.keyboard.down('Shift')
+  await page.keyboard.press('F10')
+  await page.keyboard.up('Shift')
+  await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]'))
+  assert.ok((await menuLabels(page)).includes('menuitem:Rename'))
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-session-id') === 'worker')
+  // Touch emulation keeps the button.
+  await page.setViewport({ width: 1400, height: 900, hasTouch: true })
+  await until(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'touch emulation applies')
+  assert.notEqual(await page.$eval(workerMenu, button => getComputedStyle(button).display), 'none')
+  await page.setViewport({ width: 1400, height: 900 })
+  await until(() => page.evaluate(() => !matchMedia('(pointer: coarse)').matches), 'touch emulation ends')
 
   // A filter offers message search with the text prefilled, in the Search tab.
   await page.type('input[aria-label="Search sessions"]', 'deploy notes')
