@@ -3,7 +3,7 @@
 # Each front routes the request by hostname to its tenant owner. See README.md in
 # this directory.
 #
-#   docker build --target hosted -t foxwarm-hosted:local .     # from the repository root
+#   docker build --target hosted --build-context code=./code-package -t foxwarm-hosted:local .   # repository root; see README.md
 #   deploy/hosted/generate-secrets.sh deploy/hosted/secrets
 #   docker compose -f deploy/hosted/compose.yaml up -d
 #   See README.md for operator credentials and first-tenant provisioning.

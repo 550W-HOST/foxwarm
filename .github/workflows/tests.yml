@@ -357,10 +357,15 @@ jobs:
           kubeconform -v
           kind version
           kubectl version --client
+      - name: Download the matching Code workbench package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: code-resources
+          path: ${{ runner.temp }}/code
       - name: Build the hosted image
         id: image
         run: |
-          docker build --progress=plain --target hosted --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$FOXWARM_HOSTED_IMAGE" .
+          docker build --progress=plain --target hosted --build-context "code=$RUNNER_TEMP/code" --label "org.opencontainers.image.revision=$GITHUB_SHA" -t "$FOXWARM_HOSTED_IMAGE" .
           docker image inspect -f '{{.Id}} {{index .Config.Labels "org.opencontainers.image.revision"}}' "$FOXWARM_HOSTED_IMAGE" | tee "$RUNNER_TEMP/hosted-image.txt"
           docker image ls "$FOXWARM_HOSTED_IMAGE" --format 'size {{.Size}}'
       - name: Qualify hosted decoder confinement and recovery from worker faults
@@ -374,14 +379,9 @@ jobs:
           docker run --rm --read-only --cap-drop=ALL --security-opt=no-new-privileges \
             -v "$RUNNER_TEMP/decoder-qualification:/qual:ro" --entrypoint /qual/ImageDecoderQualification \
             "$FOXWARM_HOSTED_IMAGE" /app/Foxwarm.ImageDecoder
-      - name: Download the matching Code workbench package
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: code-resources
-          path: ${{ runner.temp }}/master-code
       - name: Build and check the master host image
         run: |
-          docker build --progress=plain --target master-host --build-context "code=$RUNNER_TEMP/master-code" -t "$FOXWARM_MASTER_IMAGE" .
+          docker build --progress=plain --target master-host --build-context "code=$RUNNER_TEMP/code" -t "$FOXWARM_MASTER_IMAGE" .
           docker run --rm --read-only --entrypoint sh "$FOXWARM_MASTER_IMAGE" -ec '
             test "$(id -u)" = 1000
             git --version; python3 --version; chromium --version
@@ -400,7 +400,8 @@ jobs:
             for tool in chromium git python3 python node dotnet curl; do
               if command -v "$tool" >/dev/null; then echo "unexpected tool: $tool"; exit 1; fi
             done
-            test -s /etc/ssl/certs/ca-certificates.crt && test -d /usr/share/zoneinfo'
+            test -s /etc/ssl/certs/ca-certificates.crt && test -d /usr/share/zoneinfo
+            test -s /app/packages/vscode-web/assets/foxwarm.assets'
           docker run --rm --entrypoint dpkg-query "$FOXWARM_HOSTED_IMAGE" -W -f '${Package} ${Version}\n' | tee "$RUNNER_TEMP/hosted-packages.txt"
       - name: Render checks
         run: deploy/hosted/check-render.sh
@@ -439,6 +440,7 @@ jobs:
           retention-days: 7
 
   hosted-mixed:
+    needs: code-resources
     if: ${{ github.event_name == 'workflow_dispatch' && (inputs.hosted_baseline != '' || inputs.hosted_candidate != '') }}
     name: Compatible hosted Main builds under tenant traffic
     runs-on: ubuntu-24.04
@@ -456,6 +458,11 @@ jobs:
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: 24.21.0
+      - name: Download the Code workbench package
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: code-resources
+          path: ${{ runner.temp }}/code
       - name: Build the exact compatible revisions
         run: |
           set -eu
@@ -465,7 +472,7 @@ jobs:
           test -s "$RUNNER_TEMP/hosted-product-delta.txt"
           build() {
             git worktree add --detach "$RUNNER_TEMP/product" "$1"
-            docker build --target hosted --label "org.opencontainers.image.revision=$1" -t "$2" "$RUNNER_TEMP/product"
+            docker build --target hosted --build-context "code=$RUNNER_TEMP/code" --label "org.opencontainers.image.revision=$1" -t "$2" "$RUNNER_TEMP/product"
             git worktree remove "$RUNNER_TEMP/product"
           }
           build "$BASELINE" "$FOXWARM_HOSTED_IMAGE"

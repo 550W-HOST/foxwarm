@@ -60,6 +60,9 @@ RUN apt-get update \
     && chown 1000:1000 /scratch
 COPY --from=build /out /app/
 COPY --from=hosted-decoder-build /decoder/Foxwarm.ImageDecoder /app/
+# The version-matched Code workbench package for the tenants' Node Code tabs, supplied as the
+# named build context `code` (as for the master host).
+COPY --from=code /foxwarm-code-*.fwassets /app/packages/vscode-web/assets/foxwarm.assets
 COPY --chmod=755 docker/hosted-entrypoint.sh /usr/local/bin/foxwarm-hosted
 # Replica-specific settings (FOXWARM_REPLICA_ID, FOXWARM_ADVERTISE_ADDRESS) and secrets come from
 # the orchestrator; the scratch directory is an ephemeral mount.

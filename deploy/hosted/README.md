@@ -12,13 +12,13 @@ Keep the migration and runtime roles unprivileged. During a rolling upgrade, wai
 
 ## Image
 
-Build the `hosted` target of the repository `Dockerfile` from the repository root:
+Build the `hosted` target of the repository `Dockerfile` from the repository root, with the Code workbench package of the matching Foxwarm version. Place `foxwarm-code-<version>.fwassets` in its own directory and supply it as the `code` build context:
 
 ```sh
-docker build --target hosted -t foxwarm-hosted:local .
+docker build --target hosted --build-context code=./code-package -t foxwarm-hosted:local .
 ```
 
-It is the same native build as the default image, on `debian:trixie-slim` with CA certificates, time zones, the ICU and OpenSSL libraries Foxwarm loads, and tini as the init process. It contains no tools for Agents (no Chromium, git or Python): Agents run commands on Nodes, not in the replica.
+It is the same native build as the default image, on `debian:trixie-slim` with CA certificates, time zones, the ICU and OpenSSL libraries Foxwarm loads, the Code workbench for tenants' Nodes, and tini as the init process. It contains no tools for Agents (no Chromium, git or Python): Agents run commands on Nodes, not in the replica.
 
 | | |
 | --- | --- |
@@ -151,7 +151,7 @@ Addresses in the local-use NAT64 range `64:ff9b:1::/48` are refused for every te
 `compose.yaml` runs PostgreSQL 18, VersityGW as the object store, a one-shot `migrate` service, two replicas, and an HAProxy that spreads connections over the replicas.
 
 ```sh
-docker build --target hosted -t foxwarm-hosted:local .
+docker build --target hosted --build-context code=./code-package -t foxwarm-hosted:local .
 cd deploy/hosted
 ./generate-secrets.sh secrets
 docker compose up -d
