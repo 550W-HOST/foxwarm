@@ -1,5 +1,5 @@
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import test, { after, before } from 'node:test'
+import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, stat } from 'node:fs/promises'
@@ -17,9 +17,19 @@ const chat = (id, preview = true) => ({ id: `chat:${id}`, type: 'chat', sessionI
 // A saved tab of the former standalone Nodes page; it now opens System on its Nodes section.
 const nodesTab = { id: 'system:nodes', type: 'nodes', title: 'Nodes' }
 const system = { id: 'system:agents', type: 'agents', title: 'System' }
+// Every test in this file shares one browser profile and so one localStorage. Each test starts from the
+// default theme (see beforeEach), and a test that depends on a theme selects it. These keep the 550A console
+// coverage that tests running after an earlier 550A test used to get by accident.
+const CONSOLE_550A_LIGHT = { themeId: 'foxwarm.550a', colorMode: 'light' }
+const CONSOLE_550A_DARK = { themeId: 'foxwarm.550a', colorMode: 'dark' }
 
 async function serve(request, response) {
   const pathname = new URL(request.url, 'http://fixture').pathname
+  if (pathname === '/prefix/ui/__fixture-blank') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    response.end('<!doctype html><title>blank</title>')
+    return
+  }
   if (pathname === '/prefix/ui/vscode-web/') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     response.end('<!doctype html><html><body>Code fixture<script>parent.__codeFrameLoads = (parent.__codeFrameLoads || 0) + 1; addEventListener("message", event => { if (event.data.type !== "request") return; (parent.__codeRequests ||= []).push(event.data.request); parent.postMessage({ channel: "foxwarm-code-bridge", version: 1, type: "response", requestId: event.data.requestId, ok: true, result: {} }, location.origin) }); addEventListener("load", () => parent.postMessage({ channel: "foxwarm-code-bridge", version: 1, type: "ready" }, location.origin))</script></body></html>')
@@ -44,6 +54,14 @@ before(async () => {
   server = createServer(serve)
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   baseUrl = `http://127.0.0.1:${server.address().port}/prefix/ui/`
+})
+// A theme chosen by one test, through openFixture or the Appearance UI, must not carry into the next.
+beforeEach(async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(`${baseUrl}__fixture-blank`)
+    await page.evaluate(() => { for (const key of ['foxwarm_theme_selection_v3', 'foxwarm_custom_themes_v3']) localStorage.removeItem(key) })
+  } finally { await page.close() }
 })
 after(async () => {
   await browser?.close()
@@ -1491,7 +1509,7 @@ test('550A Chat has one Code action, honors the new-tab preference, and dispatch
 })
 
 test('Chat Code still opens the embedded workbench when the new-tab preference is off', async () => {
-  const page = await openFixture({ codeNewWindow: false })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, codeNewWindow: false })
   try {
     await page.waitForSelector('.foxwarm-chat-root button[title="Code"]')
     await page.evaluate(() => {
@@ -1655,7 +1673,7 @@ test('sidebar settings split button opens Setup from the gear and the menu from 
 
 
 test('Chat follows each pane through real divider dragging without changing desktop navigation or drafts', async () => {
-  const page = await openFixture({ tabs: [chat('e2e-a', false), chat('e2e-b', false)], split: true, splitSecondChat: true, responsiveChat: true, timelineView: 'detailed', width: 1800 })
+  const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [chat('e2e-a', false), chat('e2e-b', false)], split: true, splitSecondChat: true, responsiveChat: true, timelineView: 'detailed', width: 1800 })
   const main = ':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"])'
   const other = ':is([data-pane-id="pane-other"], [data-workbench-content-pane="pane-other"])'
   const editor = ' [role="textbox"][aria-label="Message"]'
@@ -1780,7 +1798,7 @@ test('Chat follows each pane through real divider dragging without changing desk
 
 test('every ordinary single tab closes from its header; Code retains the strip', async () => {
   for (const tab of [chat('e2e-a'), system, { id: 'system:search', type: 'search', title: 'History' }, { id: 'system:logs', type: 'logs', title: 'Logs' }, { id: 'system:tasks', type: 'tasks', title: 'Tasks' }, { id: 'system:setup', type: 'setup', title: 'Setup' }, { id: 'vscode-web:master', type: 'vscode', title: 'Code · master', nodeId: 'master', path: '/' }]) {
-    const page = await openFixture({ tabs: [tab], activeTabId: tab.id })
+    const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [tab], activeTabId: tab.id })
     try {
       const close = tab.type === 'vscode' ? '[data-tab-id="vscode-web:master"] button[title="Close tab"]' : `[data-workbench-tab-close=${JSON.stringify(tab.id)}]`
       await page.waitForSelector(close)
@@ -1802,7 +1820,7 @@ test('every ordinary single tab closes from its header; Code retains the strip',
 })
 
 test('single Chat icon owns drag and its existing menu; cancel and Close pointer motion do not Keep', async () => {
-  const page = await openFixture({ tabs: [chat('e2e-a')] })
+  const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [chat('e2e-a')] })
   try {
     const handle = '[data-workbench-tab-handle="chat:e2e-a"]'
     await page.waitForSelector(handle)
@@ -1849,7 +1867,7 @@ test('Terminal single-tab chrome preserves status-row height and Close detaches 
   const terminal = { id: 'term-header', nodeId: 'master', cwd: '/workspace', pid: 42, cols: 80, rows: 24 }
   const tab = { id: 'terminal:term-header', type: 'terminal', terminalId: terminal.id, nodeId: terminal.nodeId, cwd: terminal.cwd, title: 'Terminal' }
   for (const viewportWidth of [1400, 390]) {
-    const options = { activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-header', viewportWidth }
+    const options = { ...CONSOLE_550A_DARK, activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-header', viewportWidth }
     const single = await openFixture({ ...options, tabs: [tab] })
     const multi = await openFixture({ ...options, tabs: [system, tab] })
     try {
@@ -1900,7 +1918,7 @@ test('Terminal single-tab chrome preserves status-row height and Close detaches 
 test('ordinary Terminal close selects another still-open tab rather than restoring the closed route', async () => {
   const terminal = { id: 'term-fallback', nodeId: 'master', cwd: '/workspace', pid: 42, cols: 80, rows: 24 }
   const tab = { id: 'terminal:term-fallback', type: 'terminal', terminalId: terminal.id, nodeId: terminal.nodeId, cwd: terminal.cwd, title: 'Terminal' }
-  const page = await openFixture({ tabs: [system, tab], activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-fallback' })
+  const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [system, tab], activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-fallback' })
   try {
     await page.bringToFront()
     // The ready callback reconciles restored tab metadata before startup routing settles.
@@ -2003,7 +2021,7 @@ test('Chat composer uses a smaller empty editor below 600px content height in De
 
 test('Tasks uses desktop singleton footers and an independent retained mobile primary page', async () => {
   for (const surface of ['expanded', 'collapsed', 'mobile']) {
-    const page = await openFixture({ width: surface === 'mobile' ? 320 : 1400 })
+    const page = await openFixture({ ...CONSOLE_550A_LIGHT, width: surface === 'mobile' ? 320 : 1400 })
     try {
       if (surface === 'collapsed') await page.click('button[title="Collapse sidebar"]')
       if (surface === 'mobile') {
@@ -2038,7 +2056,7 @@ test('Tasks uses desktop singleton footers and an independent retained mobile pr
 })
 
 test('Code-embedded sidebar keeps a direct Tasks popup entry next to settings', async () => {
-  const page = await openFixture()
+  const page = await openFixture(CONSOLE_550A_LIGHT)
   try {
     await page.goto(`${baseUrl}?foxwarmEmbed=sidebar&foxwarmEmbedNonce=fixture-nonce-123456`, { waitUntil: 'domcontentloaded' })
     await waitForWebUiReady(page)
@@ -2086,7 +2104,7 @@ test('Code-embedded sidebar keeps a direct Tasks popup entry next to settings', 
 })
 
 test('Tasks restores from its deployment-relative route, stays singleton, and moves to a popup leaf', async () => {
-  const page = await openFixture({ tabs: [system], activeTabId: system.id, hash: '#tab/system%3Atasks' })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system], activeTabId: system.id, hash: '#tab/system%3Atasks' })
   try {
     await page.waitForSelector('[data-tasks-view]')
     assert.equal((await state(page)).tabsById['system:tasks'].type, 'tasks')
@@ -2113,7 +2131,7 @@ test('Tasks restores from its deployment-relative route, stays singleton, and mo
 
 
 test('Full width defaults on, remembers its toggle, and bounds only the message column', async () => {
-  const page = await openFixture({ tabs: [chat('e2e-a', false)], responsiveChat: true, width: 1800 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [chat('e2e-a', false)], responsiveChat: true, width: 1800 })
   const column = '.foxwarm-chat-messages-content'
   const readWidth = () => page.$eval(column, element => element.getBoundingClientRect().width)
   try {
@@ -2148,7 +2166,7 @@ test('Full width defaults on, remembers its toggle, and bounds only the message 
 test('Timeline, Composer, History and Tasks share the reading column and pane-local minimap clearance', async () => {
   const history = { id: 'system:search', type: 'search', title: 'History' }
   const tasks = { id: 'system:tasks', type: 'tasks', title: 'Tasks' }
-  const page = await openFixture({ tabs: [chat('e2e-a', false), history, tasks], responsiveChat: true, timelineView: 'detailed', width: 1800 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [chat('e2e-a', false), history, tasks], responsiveChat: true, timelineView: 'detailed', width: 1800 })
   const alignedGeometry = () => {
     const rect = selector => {
       const box = document.querySelector(selector).getBoundingClientRect()
@@ -2246,7 +2264,7 @@ test('Timeline, Composer, History and Tasks share the reading column and pane-lo
 })
 
 test('Sidebar and tab scrollbars reveal without changing usable width or tab-content continuity', async () => {
-  const page = await openFixture({ tabs: [system, ...Array.from({ length: 12 }, (_, index) => chat(`e2e-long-session-${index}`, false))], activeTabId: 'chat:e2e-long-session-0', width: 1400 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, ...Array.from({ length: 12 }, (_, index) => chat(`e2e-long-session-${index}`, false))], activeTabId: 'chat:e2e-long-session-0', width: 1400 })
   try {
     const sidebar = '.foxwarm-sidebar-panel [data-session-list-scroll-container]'
     await page.waitForSelector(sidebar)
@@ -2295,7 +2313,7 @@ async function clickStatusPageEntry(page, section) {
 }
 
 test('Tasks and Nodes popup entries close the preview and activate singleton pages, including collapsed panes', async () => {
-  const page = await openFixture({ tabs: [system, chat('e2e-a', false)] })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, chat('e2e-a', false)] })
   try {
     await page.waitForSelector('[data-workbench-status-bar] button[aria-label^="Tasks:"]')
     await page.click('[data-workbench-status-bar] button[aria-label^="Tasks:"]')
@@ -2357,7 +2375,7 @@ test('Tasks and Nodes popup entries close the preview and activate singleton pag
       { id: 'pane-main', kind: 'pane', tabIds: ['chat:e2e-a'], activeTabId: 'chat:e2e-a' },
       { id: 'pane-other', kind: 'pane', tabIds: [tab.id], activeTabId: tab.id, collapsed: true },
     ] }
-    const collapsed = await openFixture({ tabs: [chat('e2e-a', false), tab], layout })
+    const collapsed = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [chat('e2e-a', false), tab], layout })
     try {
       await clickStatusPageEntry(collapsed, label)
       await collapsed.waitForFunction(id => JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.focusedPaneId === 'pane-other' && location.hash === `#tab/${encodeURIComponent(id)}`, {}, id)
@@ -2371,7 +2389,7 @@ test('Tasks and Nodes popup entries close the preview and activate singleton pag
 })
 
 test('the former Nodes route opens System on Nodes without setup credentials', async () => {
-  const page = await openFixture({ tabs: [], activeTabId: 'system:nodes', hash: '#tab/system%3Anodes' })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [], activeTabId: 'system:nodes', hash: '#tab/system%3Anodes' })
   try {
     await page.waitForSelector('[data-node-surface]')
     await page.waitForSelector('[data-workbench-tab-handle="system:agents"]')
@@ -2387,7 +2405,7 @@ test('the former Nodes route opens System on Nodes without setup credentials', a
 })
 
 test('Desktop status bar opens upward details without navigation and stays outside Sidebar height', async () => {
-  const page = await openFixture()
+  const page = await openFixture(CONSOLE_550A_LIGHT)
   try {
     const bar = '[data-workbench-status-bar]'
     const tasks = `${bar} button[aria-label="Tasks: 2 active, 3 open"]`
@@ -2421,7 +2439,7 @@ test('Desktop status bar opens upward details without navigation and stays outsi
 })
 
 test('Desktop text inputs use compact control typography and preserve keyboard entry', async () => {
-  const page = await openFixture()
+  const page = await openFixture(CONSOLE_550A_LIGHT)
   try {
     const selector = 'input[aria-label="Search sessions"]'
     await page.waitForSelector(selector)
@@ -2440,7 +2458,7 @@ test('Desktop text inputs use compact control typography and preserve keyboard e
 
 
 test('Status usage separates global totals from the focused Chat and follows focus changes', async () => {
-  const page = await openFixture({ tabs: [system, chat('e2e-a', false), chat('e2e-b', false)], responsiveChat: true, width: 1400 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, chat('e2e-a', false), chat('e2e-b', false)], responsiveChat: true, width: 1400 })
   try {
     const total = '[data-workbench-status-bar] button[aria-label="Total token usage"]'
     const current = '[data-workbench-status-bar] button[aria-label="Current Session token usage"]'
@@ -2473,7 +2491,7 @@ test('Status usage separates global totals from the focused Chat and follows foc
 
 test('Footer Terminal is a reusable bottom pane that collapses without PTY deletion and remains draggable', async () => {
   const terminal = { id: 'term-panel', nodeId: 'master', cwd: '/', title: 'Panel shell', attached: true }
-  const page = await openFixture({ tabs: [system, chat('e2e-a', false)], terminal, responsiveChat: true, width: 1400 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, chat('e2e-a', false)], terminal, responsiveChat: true, width: 1400 })
   const control = '[data-workbench-status-bar] button[aria-label="Toggle terminal panel"]'
   try {
     assert.equal(await page.$eval('[data-workbench-status-bar] button', button => button.getAttribute('aria-label')), 'Toggle terminal panel')
@@ -2562,7 +2580,7 @@ test('visible Chat keeps its DOM and initialization across split and normalizati
   const chatMessages = Array.from({ length: 35 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Lifecycle message ' + index + '\n\n' + 'Retained timeline content. '.repeat(10) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
   chatMessages[24] = { role: 'model', parts: [{ functionCall: { id: 'retained-call', name: 'read', args: { filePath: 'fixture.txt' } } }], __meta: { seq: 25, timestamp: 1700000000024 } }
   chatMessages[25] = { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'retained-call', name: 'read', response: { output: 'Retained tool response' } } }], __meta: { seq: 26, timestamp: 1700000000025 } }
-  const page = await openFixture({ responsiveChat: true, chatMessages, hash: '#tab/chat:e2e-a' })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, responsiveChat: true, chatMessages, hash: '#tab/chat:e2e-a' })
   const assertUniformClip = async () => {
     const radii = await page.$$eval('[data-workbench-content-tab]', hosts => hosts.filter(host => !host.inert).map(host => {
       const slot = document.querySelector(`[data-workbench-content-slot="${host.dataset.workbenchContentPane}"]`)
@@ -2643,7 +2661,7 @@ test('visible Chat keeps its DOM and initialization across split and normalizati
 
 test('Code retains its iframe/window across split, docking, collapse and desktop/mobile shells', async () => {
   const code = { id: 'vscode-web:master', type: 'vscode', title: 'Code · master', nodeId: 'master', path: '/' }
-  const page = await openFixture({ tabs: [code, system, chat('e2e-a', false)], activeTabId: code.id, hash: '#tab/vscode-web:master', themeId: '550a', responsiveChat: true })
+  const page = await openFixture({ tabs: [code, system, chat('e2e-a', false)], activeTabId: code.id, hash: '#tab/vscode-web:master', themeId: 'foxwarm.550a', responsiveChat: true })
   const assertFrame = async () => {
     assert.ok(await page.evaluate(() => document.querySelector('[data-foxwarm-vscode-web-frame]') === window.__originalCode && window.__originalCode.contentWindow === window.__originalCodeWindow), 'the frame element and browsing context stay identical')
     assert.equal(await page.evaluate(() => window.__codeFrameLoads), 1, 'layout operations never reload Code')
@@ -3490,7 +3508,7 @@ test('status popups keep full Node connectivity counts and compact theme-visible
 
 for (const reducedMotion of [false, true]) {
   test(`startup splash unmounts and releases pointer input with reduced motion ${reducedMotion}`, async () => {
-    const page = await openFixture({ tabs: [chat('e2e-a', false)], activeTabId: 'chat:e2e-a', reducedMotion, waitForSplash: false })
+    const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [chat('e2e-a', false)], activeTabId: 'chat:e2e-a', reducedMotion, waitForSplash: false })
     try {
       if (reducedMotion) {
         const animations = await page.$$eval('[data-fox-splash] svg path', paths => paths.map(path => getComputedStyle(path).animationName))
