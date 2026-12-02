@@ -1,3 +1,4 @@
+import { formatUsdCostCompact } from '../usageCost'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -1636,7 +1637,7 @@ const ChatComposer = memo(function ChatComposer({
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && sessionRuntime === 'claude-code' && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title="Model managed by Claude Code">Claude Code · {currentModelKey || 'Configured model'}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · CLI estimate $${externalCostEstimate.toFixed(4)}`}</span>}
+            {!webUiIdentityMode && sessionRuntime === 'claude-code' && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title="Model managed by Claude Code">Claude Code · {currentModelKey || 'Configured model'}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · CLI estimate ${formatUsdCostCompact(externalCostEstimate)}`}</span>}
             {!webUiIdentityMode && sessionRuntime !== 'claude-code' && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}

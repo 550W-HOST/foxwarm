@@ -2230,7 +2230,7 @@ if (chromiumSpec) test('Chromium shows the CLI model and estimate without a Foxw
   await page.evaluate(() => window.fixtureSetRuntime('claude-code'))
   await page.waitForFunction(() => document.body.innerText.includes('cli-observed-model'))
   assert.equal(await page.$('.foxwarm-model-selector-root'), null)
-  assert.ok(await page.evaluate(() => document.body.innerText.includes('$1.2500')))
+  assert.ok(await page.evaluate(() => document.body.innerText.includes('$1.25')))
   assert.equal(await page.$('[role="textbox"]') !== null, true)
 }))
 

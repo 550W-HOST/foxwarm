@@ -69,11 +69,11 @@ try {
 
   // The status bar Total is today's installation-wide ledger total.
   const total = '[data-workbench-status-bar] button[aria-label="Total token usage"]'
-  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Today$0.008', {}, total)
+  await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Today$0.0080', {}, total)
   await page.click(total)
   await page.waitForSelector('[data-workbench-status-popup]')
   const popup = await page.$eval('[data-workbench-status-popup]', element => element.textContent)
-  assert.match(popup, /\$0\.008 USD/)
+  assert.match(popup, /\$0\.0080 USD/)
   assert.match(popup, /Model requests3/)
   assert.match(popup, /1 without a price count tokens only/)
   await page.click('[data-workbench-status-popup] [data-status-open]')
@@ -81,7 +81,7 @@ try {
   // System › Usage opens on the same period, grouped by Agent.
   await page.waitForSelector('[data-system-section="usage"] [data-system-usage][data-usage-period="today"]')
   await page.waitForSelector('[data-usage-total-cost]')
-  assert.equal(await page.$eval('[data-usage-total-cost]', element => element.textContent), '$0.008 USD')
+  assert.equal(await page.$eval('[data-usage-total-cost]', element => element.textContent), '$0.0080 USD')
   assert.equal(await page.$eval('[data-usage-total-requests]', element => element.textContent), '3')
   assert.match(await page.$eval('[data-usage-summary="cost"]', element => element.textContent), /1 request has no price/)
   await until(async () => (await rows(page)).join() === 'agent:main,agent:research', 'Agent rows ordered by cost')
@@ -92,7 +92,7 @@ try {
   await page.click('[data-usage-row="main"] button')
   await page.waitForSelector('[data-usage-agent-filter="main"]')
   await until(async () => (await rows(page)).join() === 'tree:' + ids.lead, 'main Session trees')
-  assert.match(await page.$eval(`[data-usage-row="${ids.lead}"]`, element => element.textContent), /lead.*2.*\$0\.008 USD/)
+  assert.match(await page.$eval(`[data-usage-row="${ids.lead}"]`, element => element.textContent), /lead.*2.*\$0\.0080 USD/)
   await page.click('[aria-label="Show usage for all agents"]')
 
   await chooseSelectOption(page, '[role="combobox"][aria-label="Group usage by"]', 'purpose')
