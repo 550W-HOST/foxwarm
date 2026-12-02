@@ -106,3 +106,9 @@ test('exact URI comparison normalizes paths, reads legacy URIs, and does not col
   assert.equal(isExactWorkspaceRoot(uri('foxwarm://node+worker-1/srv/foxwarm'), target), false);
   assert.equal(isExactWorkspaceRoot(uri('file:///srv/foxwarm'), target), false);
 });
+
+test('a runtime without master has no app/data roots and no config associations', () => {
+  const response = { version: 1, roots: {}, configFiles: null };
+  assert.equal(normalizeWorkspaceRootsResponse(response), null);
+  assert.equal(normalizeConfigFilesResponse(response), null);
+});

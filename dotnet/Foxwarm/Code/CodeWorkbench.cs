@@ -25,6 +25,8 @@ internal sealed partial class CodeWorkbench
     private readonly string workspacePath;
     private readonly bool hasPty;
     private readonly Foxwarm.Nodes.NodeProviderRegistry nodes;
+    // The per-Node workspaces of a runtime without master; null where they are master files.
+    private readonly CodeWorkspaceDocument? workspaces;
     private readonly object workspaceGate = new();
     private readonly string capabilityRoute =
         "webview/" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
@@ -40,6 +42,11 @@ internal sealed partial class CodeWorkbench
     {
         this.hasPty = hasPty;
         nodes = sessions.NodeProviders;
+        workspaces = nodes.MasterNode
+            ? null
+            : new CodeWorkspaceDocument(
+                sessions.Storage.Documents.Open(StateDocumentName.CodeWorkspaces)
+            );
         publicAddress = address;
         dataRoot = sessions.DataRoot;
         var config = sessions.Models.ConfigurationOwner;
@@ -81,6 +88,14 @@ internal sealed partial class CodeWorkbench
     {
         static JsonObject Descriptor(string path) =>
             new() { ["nodeId"] = "master", ["path"] = CodeNativePaths.Transport(path) };
+        // The App and Data commands and the YAML associations name master paths.
+        if (!nodes.MasterNode)
+            return new()
+            {
+                ["version"] = 1,
+                ["roots"] = new JsonObject(),
+                ["configFiles"] = null,
+            };
         return new()
         {
             ["version"] = 1,
@@ -194,6 +209,8 @@ internal sealed partial class CodeWorkbench
                 "folderUri must use the foxwarm:// scheme."
             );
         _ = UriParts(folder);
+        if (workspaces is not null)
+            return DocumentWorkspace(folder, nodeId, seedFolder);
         var targetPath = NodeWorkspacePath(nodeId);
         lock (workspaceGate)
         {
@@ -239,6 +256,58 @@ internal sealed partial class CodeWorkbench
         return FoxwarmUri(targetPath);
     }
 
+    // The same bootstrap and privacy-default backfill as the file store, in one document entry.
+    private string DocumentWorkspace(string folder, string nodeId, bool seedFolder)
+    {
+        RequireNode(nodeId);
+        workspaces!.Update(
+            nodeId,
+            current =>
+            {
+                if (current is null)
+                    return new JsonObject
+                    {
+                        ["folders"] = seedFolder
+                            ? new JsonArray(new JsonObject { ["uri"] = folder })
+                            : new JsonArray(),
+                        ["settings"] = PrivacyDefaults.DeepClone(),
+                    }.ToJsonText(indented: true);
+                try
+                {
+                    if (JsonNode.Parse(current.Text) is not JsonObject workspace)
+                        return null;
+                    var settings = workspace["settings"] as JsonObject;
+                    var changed = settings is null;
+                    if (settings is null)
+                        workspace["settings"] = settings = new();
+                    foreach (var setting in PrivacyDefaults)
+                        if (!settings.ContainsKey(setting.Key))
+                        {
+                            settings[setting.Key] = setting.Value!.DeepClone();
+                            changed = true;
+                        }
+                    return changed ? workspace.ToJsonText(indented: true) : null;
+                }
+                catch (System.Text.Json.JsonException)
+                {
+                    // Keep malformed persisted workspaces for Code to report.
+                    return null;
+                }
+            }
+        );
+        return CodeWorkspaceDocument.WorkspaceUri(nodeId);
+    }
+
+    /// <summary>Refuses master where there is no master Node, before any local effect.</summary>
+    private void RequireNode(string nodeId)
+    {
+        if (nodeId == "master" && !nodes.MasterNode)
+            throw MasterUnavailable();
+    }
+
+    internal static CodeServiceException MasterUnavailable() =>
+        new("UnsupportedNode", RuntimeCapabilities.MasterUnavailable().Message);
+
     internal string Bootstrap(HttpContext context)
     {
         var address = publicAddress;
@@ -257,6 +326,7 @@ internal sealed partial class CodeWorkbench
             );
         var nodeId = context.Request.Query["nodeId"].FirstOrDefault() ?? FolderNode(folder);
         Foxwarm.Nodes.NodeProviderRegistry.ValidateId(nodeId);
+        RequireNode(nodeId);
         if (FolderNode(folder) != nodeId)
             folder = "foxwarm://node+" + Uri.EscapeDataString(nodeId) + "/";
         var route = address.Prefix.ToUriComponent() + RoutePath;

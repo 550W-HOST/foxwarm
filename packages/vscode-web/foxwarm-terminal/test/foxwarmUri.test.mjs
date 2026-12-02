@@ -106,3 +106,10 @@ test('accepts native and Provider-qualified Node IDs for terminal targets and re
   assert.equal(target.nodeId, 'relay/svc');
   assert.equal(ensureSupportedTarget({ nodeId: target.nodeId, cwd: target.realPath }).nodeId, 'relay/svc');
 });
+
+test('an empty persisted workspace without master targets its own Node', () => {
+  const workspaceFile = uri('foxwarm://workspace/node-sandbox%252Fbox.code-workspace');
+  const target = getWorkspaceTerminalTarget([], workspaceFile);
+  assert.equal(target.nodeId, 'sandbox/box');
+  assert.throws(() => parseFoxwarmUri(workspaceFile), /Unsupported foxwarm URI authority/);
+});

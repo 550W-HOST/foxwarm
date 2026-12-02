@@ -76,6 +76,20 @@ internal sealed partial class CodeWorkbench
               <main>
                 <p class="eyebrow">Optional component</p>
                 <h1>Code is not installed</h1>
+            {{(nodes.MasterNode ? InstallOptionsHtml() : MissingInDeploymentHtml)}}
+              </main>
+            </body>
+            </html>
+            """;
+    }
+
+    // Only someone who runs the Main server can install the component. Without a master Node the
+    // runtime is a hosted deployment whose operator does that, so the page shows no commands.
+    private const string MissingInDeploymentHtml =
+        "    <p>The Code component isn't installed in this deployment.</p>";
+
+    private string InstallOptionsHtml() =>
+        $$"""
                 <p>This Foxwarm installation does not currently include the optional browser workbench assets.{{(SourceCheckout ? " Choose one preparation method, then reload this page." : "")}}</p>
                 <section class="option">
                   <strong>Download Code OSS for Foxwarm {{WebUtility.HtmlEncode(
@@ -90,11 +104,7 @@ internal sealed partial class CodeWorkbench
             )}}</code></details>
                 </section>
             {{SourceOptionsHtml()}}
-              </main>
-            </body>
-            </html>
             """;
-    }
 
     internal bool IsCapabilityRequest(HttpContext context) =>
         context.Request.Method == "GET" && PreFile(context.Request.Path, out _);
@@ -162,6 +172,7 @@ internal sealed partial class CodeWorkbench
 
     private static string Target(HttpContext context, JsonObject? body = null)
     {
+        RefuseWorkspaceOperation(context);
         return CodeFileService.PathValue(
             context.Request.Query["path"].FirstOrDefault() ?? Text(body, "path")
         );
@@ -169,6 +180,7 @@ internal sealed partial class CodeWorkbench
 
     private static string GitTarget(HttpContext context)
     {
+        RefuseWorkspaceOperation(context);
         return CodeFileService.PathValue(context.Request.Query["workspace"].FirstOrDefault());
     }
 
@@ -183,16 +195,107 @@ internal sealed partial class CodeWorkbench
         JsonObject args,
         Func<JsonObject> local,
         JsonObject? body = null
-    ) =>
-        NodeId(context, body) == "master"
+    )
+    {
+        RefuseWorkspaceOperation(context);
+        var nodeId = NodeId(context, body);
+        RequireNode(nodeId);
+        return nodeId == "master"
             ? Task.FromResult(local())
             : nodes.RequestServiceAsync(
-                NodeId(context, body),
+                nodeId,
                 "vscode-fs",
                 operation,
                 args,
                 context.RequestAborted
             );
+    }
+
+    // A persisted workspace of a runtime without master (`foxwarm://workspace/<name>`), named by
+    // the `codeWorkspace` query. Only stat, read and write reach it.
+    private const string WorkspaceQuery = "codeWorkspace";
+
+    private static void RefuseWorkspaceOperation(HttpContext context)
+    {
+        if (context.Request.Query.ContainsKey(WorkspaceQuery))
+            throw new CodeServiceException(
+                "NoPermissions",
+                "Code workspaces can only be read and written."
+            );
+    }
+
+    private (CodeWorkspaceDocument Document, string NodeId)? WorkspaceTarget(HttpContext context)
+    {
+        if (!context.Request.Query.TryGetValue(WorkspaceQuery, out var names))
+            return null;
+        if (workspaces is null)
+            throw new CodeServiceException(
+                "UnsupportedOperation",
+                "Code workspaces are files on master in this installation."
+            );
+        var nodeId =
+            names.Count == 1 ? CodeWorkspaceDocument.NodeOf(names[0]) : null;
+        if (nodeId is null)
+            throw new CodeServiceException("FileNotFound", "Code workspace not found.");
+        RequireNode(nodeId);
+        return (workspaces, nodeId);
+    }
+
+    private static readonly System.Text.UTF8Encoding StrictUtf8 = new(false, true);
+
+    private async Task<JsonObject> WriteWorkspaceAsync(
+        HttpContext context,
+        CodeWorkspaceDocument document,
+        string nodeId,
+        bool create,
+        bool overwrite
+    )
+    {
+        if (context.Request.ContentLength > CodeWorkspaceDocument.MaxEntryBytes)
+            throw new CodeServiceException(
+                "PayloadTooLarge",
+                "The Code workspace exceeds its size limit."
+            );
+        var bytes = await CodeFileService.ReadBoundedAsync(
+            context.Request.Body,
+            CodeWorkspaceDocument.MaxEntryBytes,
+            context.RequestAborted
+        );
+        string text;
+        try
+        {
+            text = StrictUtf8.GetString(bytes);
+        }
+        catch (System.Text.DecoderFallbackException error)
+        {
+            throw new CodeServiceException(
+                "InvalidPath",
+                "A Code workspace must be UTF-8 text.",
+                inner: error
+            );
+        }
+        var entry = document.Update(
+            nodeId,
+            current =>
+                current is not null && !overwrite
+                    ? throw new CodeServiceException("FileExists", "Code workspace exists.")
+                : current is null && !create
+                    ? throw new CodeServiceException("FileNotFound", "Code workspace not found.")
+                : text
+        )!;
+        return new() { ["success"] = true, ["stat"] = CodeWorkspaceDocument.Stat(entry) };
+    }
+
+    // The read route of a workspace entry; null when the request names a Node path instead.
+    internal byte[]? ReadWorkspace(HttpContext context)
+    {
+        if (WorkspaceTarget(context) is not var (document, nodeId))
+            return null;
+        var entry =
+            document.Read(nodeId)
+            ?? throw new CodeServiceException("FileNotFound", "Code workspace not found.");
+        return System.Text.Encoding.UTF8.GetBytes(entry.Text);
+    }
 
     private async Task<JsonObject> Git(
         HttpContext context,
@@ -202,6 +305,7 @@ internal sealed partial class CodeWorkbench
     )
     {
         var nodeId = NodeId(context);
+        RequireNode(nodeId);
         var result = await nodes.RequestServiceAsync(
             nodeId,
             "vscode-git",
@@ -247,12 +351,21 @@ internal sealed partial class CodeWorkbench
 
     internal static Task DownloadAsync(
         HttpContext context,
-        Foxwarm.Nodes.NodeProviderRegistry nodes
+        Foxwarm.Nodes.NodeProviderRegistry nodes,
+        CodeWorkbench? code = null
     ) =>
         Guard(
             context,
             async () =>
             {
+                if (code?.ReadWorkspace(context) is { } workspace)
+                {
+                    context.Response.ContentType = "application/octet-stream";
+                    context.Response.Headers.CacheControl = "no-store";
+                    await context.Response.Body.WriteAsync(workspace, context.RequestAborted);
+                    return;
+                }
+                RefuseWorkspaceOperation(context);
                 if (NodeId(context) == "master" && !nodes.MasterNode)
                     throw new CodeServiceException(
                         "UnsupportedNode",
@@ -302,7 +415,15 @@ internal sealed partial class CodeWorkbench
                     async () =>
                         await Json(
                             context,
-                            await Fs(
+                            WorkspaceTarget(context) is var (document, nodeId)
+                                ? CodeWorkspaceDocument.Stat(
+                                    document.Read(nodeId)
+                                        ?? throw new CodeServiceException(
+                                            "FileNotFound",
+                                            "Code workspace not found."
+                                        )
+                                )
+                                : await Fs(
                                 context,
                                 "stat",
                                 new JsonObject { ["path"] = Target(context) },
@@ -335,7 +456,28 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        var create = CodeFileService.Bool(
+                            JsonValue.Create(context.Request.Query["create"].FirstOrDefault())
+                        );
+                        var overwrite = CodeFileService.Bool(
+                            JsonValue.Create(context.Request.Query["overwrite"].FirstOrDefault())
+                        );
+                        if (WorkspaceTarget(context) is var (document, nodeId))
+                        {
+                            await Json(
+                                context,
+                                await WriteWorkspaceAsync(
+                                    context,
+                                    document,
+                                    nodeId,
+                                    create,
+                                    overwrite
+                                )
+                            );
+                            return;
+                        }
                         var path = Target(context);
+                        RequireNode(NodeId(context));
                         if (context.Request.ContentLength > CodeFileService.MaxFileBytes)
                             throw new CodeServiceException(
                                 "PayloadTooLarge",
@@ -346,12 +488,6 @@ internal sealed partial class CodeWorkbench
                             { IsReadOnly: false } size
                         )
                             size.MaxRequestBodySize = CodeFileService.MaxFileBytes + 1;
-                        var create = CodeFileService.Bool(
-                            JsonValue.Create(context.Request.Query["create"].FirstOrDefault())
-                        );
-                        var overwrite = CodeFileService.Bool(
-                            JsonValue.Create(context.Request.Query["overwrite"].FirstOrDefault())
-                        );
                         JsonObject result;
                         if (NodeId(context) == "master")
                             result = await CodeFileService.WriteFileAsync(
@@ -467,6 +603,7 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        RequireNode(NodeId(context));
                         await Json(
                             context,
                             NodeId(context) == "master"
@@ -490,6 +627,7 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        RequireNode(NodeId(context));
                         context.Response.Headers.CacheControl = "no-store";
                         await Json(
                             context,
@@ -520,6 +658,7 @@ internal sealed partial class CodeWorkbench
                     context,
                     async () =>
                     {
+                        RequireNode(NodeId(context));
                         var bytes =
                             NodeId(context) == "master"
                                 ? await CodeGitService.ContentAsync(

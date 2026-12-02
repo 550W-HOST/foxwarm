@@ -13,8 +13,8 @@ internal sealed partial class WebUIChannel
         var terminalRouter = this.terminalRouter;
         if (terminalRouter is null)
         {
-            // Without Main-local terminals (RuntimeCapabilities.MainTerminalsAndCode) the list is
-            // the only route, so the WebUI's registry poll reads an empty, unsupported registry.
+            // Without the Code workbench (RuntimeCapabilities.CodeWorkbench) the list is the only
+            // route, so the WebUI's registry poll reads an empty, unsupported registry.
             app.MapGet(
                 "/api/terminals",
                 () =>

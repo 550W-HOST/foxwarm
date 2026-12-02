@@ -50,7 +50,8 @@ function normalizeConfigFile(value: unknown, kind: FoxwarmConfigFileKind): Foxwa
   };
 }
 
-export function normalizeWorkspaceRootsResponse(value: unknown): Record<FoxwarmWorkspaceRootKind, FoxwarmWorkspaceRoot> {
+/** The fixed master roots, or null for a runtime without a master Node (no roots). */
+export function normalizeWorkspaceRootsResponse(value: unknown): Record<FoxwarmWorkspaceRootKind, FoxwarmWorkspaceRoot> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Invalid Foxwarm workspace roots response.');
   }
@@ -59,6 +60,7 @@ export function normalizeWorkspaceRootsResponse(value: unknown): Record<FoxwarmW
     throw new Error('Unsupported Foxwarm workspace roots response.');
   }
   const roots = response.roots as Record<string, unknown>;
+  if (Object.keys(roots).length === 0) return null;
   const app = normalizeRoot(roots.app, 'app');
   const data = normalizeRoot(roots.data, 'data');
   if (app.path === data.path) {

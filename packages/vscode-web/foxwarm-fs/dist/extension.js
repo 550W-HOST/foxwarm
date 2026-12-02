@@ -54,6 +54,7 @@ function isCoreNodeId(value) {
 }
 
 // ../../shared/src/codeWorkspace.ts
+var CODE_WORKSPACE_AUTHORITY = "workspace";
 function codeWorkspaceNode(path) {
   const name = path.split("/").pop() || "";
   if (!name.startsWith("node-") || !name.endsWith(".code-workspace")) return void 0;
@@ -63,6 +64,18 @@ function codeWorkspaceNode(path) {
   } catch {
     return void 0;
   }
+}
+function codeWorkspaceDocumentName(uri) {
+  if (uri.scheme !== "foxwarm" || uri.authority !== CODE_WORKSPACE_AUTHORITY) return void 0;
+  const segments = uri.path.split("/").filter(Boolean);
+  if (segments.length !== 1) return void 0;
+  let name;
+  try {
+    name = decodeURIComponent(segments[0]);
+  } catch {
+    return void 0;
+  }
+  return codeWorkspaceNode(name) ? name : void 0;
 }
 
 // src/extension.ts
@@ -227,6 +240,7 @@ function normalizeWorkspaceRootsResponse(value) {
     throw new Error("Unsupported Foxwarm workspace roots response.");
   }
   const roots = response.roots;
+  if (Object.keys(roots).length === 0) return null;
   const app = normalizeRoot(roots.app, "app");
   const data = normalizeRoot(roots.data, "data");
   if (app.path === data.path) {
@@ -326,7 +340,12 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
   async stat(uri) {
     return this.fetchJson(uri, "stat");
   }
+  // A persisted workspace without a master Node is stat, read and written, nothing else.
+  static refuseWorkspace(uri) {
+    if (codeWorkspaceDocumentName(uri)) throw vscode.FileSystemError.NoPermissions(uri);
+  }
   async readDirectory(uri) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(uri);
     const payload = await this.fetchJson(uri, "read-directory");
     return payload.entries.map((entry) => [entry.name, entry.type]);
   }
@@ -344,14 +363,18 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     this.fireSoon({ type: vscode.FileChangeType.Changed, uri });
   }
   async createDirectory(uri) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(uri);
     await this.postJson(uri, "create-directory", {});
     this.fireSoon({ type: vscode.FileChangeType.Created, uri });
   }
   async delete(uri, options) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(uri);
     await this.postJson(uri, "delete", { recursive: options.recursive });
     this.fireSoon({ type: vscode.FileChangeType.Deleted, uri });
   }
   async rename(oldUri, newUri, options) {
+    _FoxwarmFileSystemProvider.refuseWorkspace(oldUri);
+    _FoxwarmFileSystemProvider.refuseWorkspace(newUri);
     const oldTarget = parseFoxwarmUri(oldUri);
     const newTarget = parseFoxwarmUri(newUri);
     if (oldTarget.nodeId !== newTarget.nodeId || oldTarget.namespace !== newTarget.namespace) {
@@ -408,8 +431,12 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     });
   }
   async fetch(uri, operation, init) {
-    const target = parseFoxwarmUri(uri);
-    const query = queryString({ nodeId: target.nodeId, path: target.realPath, ...init?.query });
+    const workspace2 = codeWorkspaceDocumentName(uri);
+    const location = workspace2 ? { codeWorkspace: workspace2 } : (() => {
+      const target = parseFoxwarmUri(uri);
+      return { nodeId: target.nodeId, path: target.realPath };
+    })();
+    const query = queryString({ ...location, ...init?.query });
     const response = await fetch(`${this.apiBase}/${operation}?${query}`, {
       ...init,
       credentials: "include"
@@ -1642,7 +1669,8 @@ async function registerFoxwarmConfigSchemas(files, extensions2 = vscode2.extensi
 function getCurrentNodeId() {
   const workspaceFile = vscode3.workspace.workspaceFile;
   if (workspaceFile?.scheme === "foxwarm") {
-    const nodeId = codeWorkspaceNode(parseFoxwarmUri(workspaceFile).realPath);
+    const document = codeWorkspaceDocumentName(workspaceFile);
+    const nodeId = codeWorkspaceNode(document ?? parseFoxwarmUri(workspaceFile).realPath);
     if (nodeId) return nodeId;
   }
   const folder = vscode3.workspace.workspaceFolders?.[0];
@@ -1739,7 +1767,9 @@ async function revealWorkspaceRoot(uri) {
 }
 async function openManagedWorkspaceRoot(kind, provider) {
   await loadedWorkspaceFolders();
-  const target = (await provider.getWorkspaceRoots())[kind];
+  const roots = await provider.getWorkspaceRoots();
+  if (!roots) throw new Error("This Foxwarm deployment has no app or data folder.");
+  const target = roots[kind];
   const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(target.nodeId, target.path));
   const stat = await vscode3.workspace.fs.stat(uri);
   if ((stat.type & vscode3.FileType.Directory) === 0) {
@@ -1852,6 +1882,9 @@ function activate(context) {
     vscode3.commands.registerCommand("foxwarm-fs.addFolderToWorkspace", addExplorerFolderToWorkspace),
     vscode3.commands.registerCommand("foxwarm-fs.handleOpenRequest", (request) => handleOpenRequest(request, provider))
   );
+  void provider.getWorkspaceRoots().then((roots) => {
+    if (!roots) void vscode3.commands.executeCommand("setContext", "foxwarm-fs.noManagedRoots", true);
+  }).catch(() => void 0);
   void provider.getConfigFiles().then((files) => files && registerFoxwarmConfigSchemas(files)).catch((error) => console.warn(`Foxwarm config schema support could not start: ${error instanceof Error ? error.message : String(error)}`));
   console.log("Foxwarm filesystem provider registered for foxwarm://node+<nodeId>/<absolute-path>.");
 }

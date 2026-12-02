@@ -12,7 +12,7 @@ internal sealed partial class WebUIChannel(
     SessionManager sessions,
     SessionRuntime runtime,
     MessageRouter router,
-    // Null without Main-local terminals and Code (RuntimeCapabilities.MainTerminalsAndCode).
+    // Null without Main-local terminals (RuntimeCapabilities.MainTerminals).
     Foxwarm.Terminal.TerminalRegistry? terminals,
     WebUiDownloadSignatures downloads
 )
@@ -23,9 +23,12 @@ internal sealed partial class WebUIChannel(
                 ? new WebUiLogFile(MainLog.Destination(sessions.Models.ConfigurationOwner, sessions.DataRoot)) : null)
         : null;
     private WebUiRealtime realtime = null!;
-    private readonly Foxwarm.Terminal.TerminalRouter? terminalRouter = terminals is null
-        ? null
-        : new(terminals, sessions.NodeProviders);
+    // Node terminals come with the Code workbench; master PTYs only with a local registry.
+    private readonly Foxwarm.Terminal.TerminalRouter? terminalRouter = sessions
+        .Capabilities
+        .CodeWorkbench
+        ? new(terminals, sessions.NodeProviders)
+        : null;
 
     public void Register(WebApplication app)
     {

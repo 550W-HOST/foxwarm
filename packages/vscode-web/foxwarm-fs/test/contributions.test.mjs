@@ -37,6 +37,9 @@ test('filesystem extension contributes discoverable fixed master app and data fo
   });
   assert.ok(manifest.activationEvents.includes('onCommand:foxwarm-fs.openAppFolder'));
   assert.ok(manifest.activationEvents.includes('onCommand:foxwarm-fs.openDataFolder'));
-  const hidden = manifest.contributes.menus.commandPalette || [];
-  assert.equal(hidden.some((entry) => entry.command === 'foxwarm-fs.openAppFolder' || entry.command === 'foxwarm-fs.openDataFolder'), false);
+  // Listed whenever master has the roots; hidden only where the runtime reports none.
+  const palette = manifest.contributes.menus.commandPalette || [];
+  for (const command of ['foxwarm-fs.openAppFolder', 'foxwarm-fs.openDataFolder']) {
+    assert.deepEqual(palette.filter((entry) => entry.command === command), [{ command, when: '!foxwarm-fs.noManagedRoots' }]);
+  }
 });

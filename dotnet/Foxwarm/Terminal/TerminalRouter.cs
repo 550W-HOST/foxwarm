@@ -26,7 +26,9 @@ internal interface ITerminalStreamTarget
 
 internal sealed partial class TerminalRouter : IAsyncDisposable
 {
-    private readonly TerminalRegistry local;
+    // Null without Main-local terminals (RuntimeCapabilities.MainTerminals): only Node terminals
+    // are routed, and master is refused like any unavailable Node, never served elsewhere.
+    private readonly TerminalRegistry? local;
     private readonly NodeProviderRegistry nodes;
     private readonly ConcurrentDictionary<string, RemoteTerminal> remote = new(
         StringComparer.Ordinal
@@ -34,7 +36,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
     private readonly CancellationTokenSource stopping = new();
     private readonly CancellationToken lifetime;
 
-    internal TerminalRouter(TerminalRegistry local, NodeProviderRegistry nodes)
+    internal TerminalRouter(TerminalRegistry? local, NodeProviderRegistry nodes)
     {
         this.local = local;
         this.nodes = nodes;
@@ -43,8 +45,11 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
         nodes.ServicesDisconnected += OnDisconnect;
     }
 
+    // Without master the routes exist for the Nodes' terminals whatever this host supports.
     internal bool Supported =>
-        TerminalRegistry.IsSupported || nodes.ServiceNodes("vscode-pty").Length > 0;
+        local is null
+        || TerminalRegistry.IsSupported
+        || nodes.ServiceNodes("vscode-pty").Length > 0;
 
     internal async Task<JsonObject> CreateAsync(
         string nodeId,
@@ -55,7 +60,12 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
     )
     {
         if (nodeId == "master")
-            return (await local.CreateAsync(cwd, cols, rows, token)).Describe();
+            return local is null
+                ? throw new CodeServiceException(
+                    "UnsupportedNode",
+                    RuntimeCapabilities.MasterUnavailable().Message
+                )
+                : (await local.CreateAsync(cwd, cols, rows, token)).Describe();
         var target = await nodes.ServiceAsync(nodeId, "vscode-pty", 1, token);
         var result = await nodes.RequestServiceAsync(
             target,
@@ -75,7 +85,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
     {
         var descriptor = DescribeRemote(target.NodeId, value, out var remoteId);
         var id = descriptor["id"]!.GetValue<string>();
-        if (local.TryGet(id, out _))
+        if (local?.TryGet(id, out _) == true)
             throw new CodeServiceException(
                 "NodeServiceError",
                 "Remote terminal identity conflicts with a local terminal.",
@@ -141,7 +151,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
 
     internal async Task<IReadOnlyList<JsonObject>> ListAsync(CancellationToken token)
     {
-        var result = local.List().ToList();
+        var result = local?.List().ToList() ?? [];
         // Listing never starts a Provider channel: only resident Nodes and Provider Nodes whose
         // channel is already live are asked. Opening Code or a terminal on a Provider Node starts it.
         foreach (var nodeId in nodes.LiveServiceNodes("vscode-pty"))
@@ -180,7 +190,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
 
     internal async Task<JsonObject?> GetAsync(string id, CancellationToken token)
     {
-        if (local.TryGet(id, out var localRecord))
+        if (local is not null && local.TryGet(id, out var localRecord))
             return localRecord!.Describe();
         var record = await FindAsync(id, token);
         if (record is null)
@@ -207,7 +217,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
         bool codeControl
     )
     {
-        if (local.TryGet(id, out var record))
+        if (local is not null && local.TryGet(id, out var record))
         {
             await using var client = await record!.AttachAsync(socket, token, codeControl);
             return;
@@ -220,7 +230,7 @@ internal sealed partial class TerminalRouter : IAsyncDisposable
 
     internal async Task CloseAsync(string id, string reason, CancellationToken token)
     {
-        if (local.TryGet(id, out _))
+        if (local is not null && local.TryGet(id, out _))
         {
             await local.CloseAsync(id, reason);
             return;

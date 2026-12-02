@@ -16,6 +16,13 @@ internal enum StateDocumentName
     Secrets,
     SecretExposures,
     ChannelCursors,
+
+    /// <summary>
+    /// The per-Node Code workspaces of a runtime without a master Node
+    /// (<see cref="Foxwarm.Code.CodeWorkspaceDocument"/>). File mode keeps each workspace in its
+    /// own file under <c>state/vscode-web/</c> and never opens this document.
+    /// </summary>
+    CodeWorkspaces,
 }
 
 /// <summary>Write-stage observation for tests of the file implementation.</summary>
@@ -138,6 +145,12 @@ internal sealed class FileStateDocuments(string dataRoot) : IStateDocuments
                 options,
                 Absence.Exists,
                 privateFile: true
+            ),
+            StateDocumentName.CodeWorkspaces => new File(
+                root,
+                "state/code-workspaces.json",
+                options,
+                Absence.NotFound
             ),
             _ => throw new ArgumentOutOfRangeException(nameof(name)),
         };

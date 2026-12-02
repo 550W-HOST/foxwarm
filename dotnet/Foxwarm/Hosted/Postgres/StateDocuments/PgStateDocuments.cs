@@ -33,6 +33,7 @@ internal sealed class PgStateDocuments(TenantDb database, Func<InstanceKeys>? ke
             StateDocumentName.Installation => "installation",
             StateDocumentName.Secrets => "secrets",
             StateDocumentName.SecretExposures => "secret-exposures",
+            StateDocumentName.CodeWorkspaces => "code-workspaces",
             _ => throw new ArgumentOutOfRangeException(nameof(name)),
         };
 

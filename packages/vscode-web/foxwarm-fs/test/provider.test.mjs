@@ -90,3 +90,32 @@ test('unknown error codes keep the backend message and successful stat remains u
   response = new Response(JSON.stringify(stat), { status: 200 });
   assert.deepEqual(await provider.stat(uri), stat);
 });
+
+test('a persisted workspace without master is stat, read and written by name only', async () => {
+  const workspace = {
+    scheme: 'foxwarm',
+    authority: 'workspace',
+    path: '/node-sandbox%252Fbox.code-workspace',
+    toString: () => 'foxwarm://workspace/node-sandbox%252Fbox.code-workspace',
+  };
+  requests.length = 0;
+  response = new Response(JSON.stringify({ type: 1, ctime: 1, mtime: 2, size: 3 }), { status: 200 });
+  await provider.stat(workspace);
+  response = new Response('{}', { status: 200 });
+  await provider.readFile(workspace);
+  for (const request of requests) {
+    const url = new URL(request.url);
+    assert.equal(url.searchParams.get('codeWorkspace'), 'node-sandbox%2Fbox.code-workspace');
+    assert.equal(url.searchParams.has('nodeId'), false);
+    assert.equal(url.searchParams.has('path'), false);
+  }
+  requests.length = 0;
+  for (const operation of [
+    () => provider.readDirectory(workspace),
+    () => provider.createDirectory(workspace),
+    () => provider.delete(workspace, { recursive: false }),
+    () => provider.rename(workspace, uri, { overwrite: true }),
+    () => provider.rename(uri, workspace, { overwrite: true }),
+  ]) await assert.rejects(operation, (error) => error.code === 'NoPermissions');
+  assert.equal(requests.length, 0);
+});

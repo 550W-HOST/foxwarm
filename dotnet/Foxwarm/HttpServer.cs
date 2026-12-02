@@ -164,9 +164,9 @@ internal sealed class HttpServer
         builder.Services.AddSingleton<IHostedService>(InboundMcp);
         var app = builder.Build();
         app.Lifetime.ApplicationStopped.Register(access.Dispose);
-        // The Code workbench is a Main-local feature: its roots are master paths and its workspaces
-        // are files under the data directory.
-        var code = WebUiEnabled && sessions.Capabilities.MainTerminalsAndCode
+        // Without a master Node the workbench serves only the tenant's Nodes, and its per-Node
+        // workspaces are a state document instead of files under the data directory.
+        var code = WebUiEnabled && sessions.Capabilities.CodeWorkbench
             ? new Foxwarm.Code.CodeWorkbench(
                 sessions,
                 address,
@@ -466,7 +466,7 @@ internal sealed class HttpServer
             sessions,
             accessConfiguration,
             request => Authorized(request, matches, browserCookie, out _),
-            context => Foxwarm.Code.CodeWorkbench.DownloadAsync(context, sessions.NodeProviders)
+            context => Foxwarm.Code.CodeWorkbench.DownloadAsync(context, sessions.NodeProviders, code)
         );
         app.MapGet("/health", () => Results.Ok(new JsonObject { ["status"] = "ready" }));
         app.MapPost(

@@ -5,6 +5,7 @@ namespace Foxwarm;
 /// replica runs in a container with no local execution environment for Agents, so it has no
 /// <c>master</c> Node, no Main-local terminals or Code, no stdio MCP servers and no Claude
 /// runtime; its executable Providers are the deployment configuration's <c>nodeProviders</c>.
+/// It keeps the Code workbench and terminals for its Nodes.
 /// A hosted runtime's set comes from its tenant's stored profile (<see cref="For"/>).
 /// Model-facing tool declarations never depend on this profile (request-prefix stability).
 /// </summary>
@@ -12,7 +13,12 @@ namespace Foxwarm;
 /// The Main server is a Node: <c>master</c> is listed, selectable and the target of Main-local
 /// file, exec and browser tools.
 /// </param>
-/// <param name="MainTerminalsAndCode">Main-local terminals and the Code workbench routes.</param>
+/// <param name="CodeWorkbench">
+/// The Code workbench routes and Node terminals (<see cref="Terminal.TerminalRouter"/>).
+/// </param>
+/// <param name="MainTerminals">
+/// Main-local terminals: a <see cref="Terminal.TerminalRegistry"/> of master PTYs.
+/// </param>
 /// <param name="StdioMcp">Outbound MCP servers launched as local commands.</param>
 /// <param name="ClaudeRuntime">The external Claude Code runtime for Sessions.</param>
 /// <param name="ExecutableProviders">Executable Node Providers from configuration.</param>
@@ -21,7 +27,8 @@ namespace Foxwarm;
 /// </param>
 internal sealed record RuntimeCapabilities(
     bool MasterNode,
-    bool MainTerminalsAndCode,
+    bool CodeWorkbench,
+    bool MainTerminals,
     bool StdioMcp,
     bool ClaudeRuntime,
     bool ExecutableProviders,
@@ -43,11 +50,15 @@ internal sealed record RuntimeCapabilities(
 
     internal Nodes.TenantProviders? Providers { get; init; }
 
-    internal static RuntimeCapabilities File { get; } = new(true, true, true, true, true, true);
+    internal static RuntimeCapabilities File { get; } =
+        new(true, true, true, true, true, true, true);
 
-    /// <summary>Hosted: deployment Providers and the tenant's own Logs view.</summary>
+    /// <summary>
+    /// Hosted: deployment Providers, the Code workbench and terminals of the tenant's Nodes, and
+    /// the tenant's own Logs view.
+    /// </summary>
     internal static RuntimeCapabilities Hosted { get; } =
-        new(false, false, false, false, true, true)
+        new(false, true, false, false, false, true, true)
         {
             Egress = Net.EgressPolicy.Hosted(),
             Limits = Foxwarm.Limits.TenantLimits.Defaults,
@@ -60,7 +71,7 @@ internal sealed record RuntimeCapabilities(
     /// §7.2), from its tenant row.
     /// </summary>
     internal static RuntimeCapabilities Operator { get; } =
-        new(true, true, true, true, true, true)
+        new(true, true, true, true, true, true, true)
         {
             Egress = Net.EgressPolicy.Operator(),
             Limits = Foxwarm.Limits.TenantLimits.Defaults,

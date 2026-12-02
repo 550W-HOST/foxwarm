@@ -49,6 +49,7 @@ function isCoreNodeId(value) {
 }
 
 // ../../shared/src/codeWorkspace.ts
+var CODE_WORKSPACE_AUTHORITY = "workspace";
 function codeWorkspaceNode(path) {
   const name = path.split("/").pop() || "";
   if (!name.startsWith("node-") || !name.endsWith(".code-workspace")) return void 0;
@@ -58,6 +59,18 @@ function codeWorkspaceNode(path) {
   } catch {
     return void 0;
   }
+}
+function codeWorkspaceDocumentName(uri) {
+  if (uri.scheme !== "foxwarm" || uri.authority !== CODE_WORKSPACE_AUTHORITY) return void 0;
+  const segments = uri.path.split("/").filter(Boolean);
+  if (segments.length !== 1) return void 0;
+  let name;
+  try {
+    name = decodeURIComponent(segments[0]);
+  } catch {
+    return void 0;
+  }
+  return codeWorkspaceNode(name) ? name : void 0;
 }
 
 // src/foxwarmUri.ts
@@ -106,7 +119,9 @@ function parseFoxwarmUri(uri) {
 function getWorkspaceTerminalTarget(workspaceFolders, workspaceFile) {
   const folder = workspaceFolders?.[0];
   if (!folder) {
-    return { namespace: "node", nodeId: workspaceFile?.scheme === "foxwarm" ? codeWorkspaceNode(parseFoxwarmUri(workspaceFile).realPath) || "master" : "master", realPath: "/" };
+    const document = workspaceFile ? codeWorkspaceDocumentName(workspaceFile) : void 0;
+    const nodeId = document ? codeWorkspaceNode(document) : workspaceFile?.scheme === "foxwarm" ? codeWorkspaceNode(parseFoxwarmUri(workspaceFile).realPath) : void 0;
+    return { namespace: "node", nodeId: nodeId || "master", realPath: "/" };
   }
   return parseFoxwarmUri(folder.uri);
 }

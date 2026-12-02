@@ -1,4 +1,4 @@
-import { codeWorkspaceNode } from '../../../shared/src/codeWorkspace';
+import { codeWorkspaceDocumentName, codeWorkspaceNode } from '../../../shared/src/codeWorkspace';
 export type FoxwarmUriTarget = {
   namespace: 'node';
   nodeId: string;
@@ -65,7 +65,10 @@ export function parseFoxwarmUri(uri: UriLike): FoxwarmUriTarget {
 export function getWorkspaceTerminalTarget(workspaceFolders: readonly { uri: UriLike }[] | undefined, workspaceFile?: UriLike): FoxwarmUriTarget {
   const folder = workspaceFolders?.[0];
   if (!folder) {
-    return { namespace: 'node', nodeId: workspaceFile?.scheme === 'foxwarm' ? codeWorkspaceNode(parseFoxwarmUri(workspaceFile).realPath) || 'master' : 'master', realPath: '/' };
+    const document = workspaceFile ? codeWorkspaceDocumentName(workspaceFile) : undefined;
+    const nodeId = document ? codeWorkspaceNode(document)
+      : workspaceFile?.scheme === 'foxwarm' ? codeWorkspaceNode(parseFoxwarmUri(workspaceFile).realPath) : undefined;
+    return { namespace: 'node', nodeId: nodeId || 'master', realPath: '/' };
   }
   return parseFoxwarmUri(folder.uri);
 }

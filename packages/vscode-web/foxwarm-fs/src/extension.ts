@@ -1,4 +1,4 @@
-import { codeWorkspaceNode } from '../../../shared/src/codeWorkspace';
+import { codeWorkspaceDocumentName, codeWorkspaceNode } from '../../../shared/src/codeWorkspace';
 import * as vscode from 'vscode';
 import { FoxwarmFileSystemProvider } from './provider';
 import { buildFoxwarmNodeUriString, parseFoxwarmUri } from './foxwarmUri';
@@ -22,7 +22,8 @@ export { isExactWorkspaceRoot, normalizeConfigFilesResponse, normalizeWorkspaceR
 function getCurrentNodeId(): string {
   const workspaceFile = vscode.workspace.workspaceFile;
   if (workspaceFile?.scheme === 'foxwarm') {
-    const nodeId = codeWorkspaceNode(parseFoxwarmUri(workspaceFile).realPath);
+    const document = codeWorkspaceDocumentName(workspaceFile);
+    const nodeId = codeWorkspaceNode(document ?? parseFoxwarmUri(workspaceFile).realPath);
     if (nodeId) return nodeId;
   }
   const folder = vscode.workspace.workspaceFolders?.[0];
@@ -126,7 +127,9 @@ async function openManagedWorkspaceRoot(
   provider: FoxwarmFileSystemProvider,
 ): Promise<{ status: 'added' | 'existing'; uri: string }> {
   await loadedWorkspaceFolders();
-  const target = (await provider.getWorkspaceRoots())[kind];
+  const roots = await provider.getWorkspaceRoots();
+  if (!roots) throw new Error('This Foxwarm deployment has no app or data folder.');
+  const target = roots[kind];
   const uri = vscode.Uri.parse(buildFoxwarmNodeUriString(target.nodeId, target.path));
   const stat = await vscode.workspace.fs.stat(uri);
   if ((stat.type & vscode.FileType.Directory) === 0) {
@@ -253,6 +256,10 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('foxwarm-fs.addFolderToWorkspace', addExplorerFolderToWorkspace),
     vscode.commands.registerCommand('foxwarm-fs.handleOpenRequest', (request: FoxwarmOpenRequest) => handleOpenRequest(request, provider)),
   );
+  // Without a master Node the App and Data commands have no folder; hide them.
+  void provider.getWorkspaceRoots()
+    .then((roots) => { if (!roots) void vscode.commands.executeCommand('setContext', 'foxwarm-fs.noManagedRoots', true); })
+    .catch(() => undefined);
   void provider.getConfigFiles()
     .then((files) => files && registerFoxwarmConfigSchemas(files))
     .catch((error) => console.warn(`Foxwarm config schema support could not start: ${error instanceof Error ? error.message : String(error)}`));

@@ -207,7 +207,7 @@ internal sealed class MainHost : IAsyncDisposable
             if (schedule is not null)
                 sessions.EnableScheduledProducers(schedule);
             await sessions.LoadMainHostAsync();
-            if (capabilities.MainTerminalsAndCode)
+            if (capabilities.MainTerminals)
             {
                 terminals = new TerminalRegistry(dataRoot, CancellationToken.None);
                 sessions.LocalTerminals = terminals;
