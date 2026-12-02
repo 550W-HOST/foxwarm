@@ -101,6 +101,8 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   const currentNode = options.current.nodeId || 'master'
   const rows = useMemo(() => filterNodeLaunchTargets(orderNodeLaunchTargets(options.nodeTargets, currentNode), query), [options.nodeTargets, currentNode, query])
   const pendingTotal = options.pending.error ? 0 : options.pending.total
+  const watchPending = options.pending.watch
+  useEffect(() => watchPending(), [watchPending])
 
   const place = useCallback(() => {
     const anchor = anchorRef.current?.getBoundingClientRect()

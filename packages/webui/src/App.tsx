@@ -528,8 +528,6 @@ function App() {
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
   const [nodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([MASTER_NODE_TARGET])
   const [nodeTargetsError, setNodeTargetsError] = useState('')
-  // Node approvals for the Sidebar's Nodes dot, polled like System › Nodes, which shares the result.
-  const nodePendingApprovals = useNodePendingApprovals(!isMobile)
 
 
   const tabsById = useWorkbenchStore((state) => state.tabsById)
@@ -596,6 +594,13 @@ function App() {
     })
     return selectVisibleSessionIds(activeSessionIds, !isMobile || !showSessionList)
   }, [isMobile, showSessionList, focusedPane, paneNodes, tabsById])
+  // Node approvals for the Sidebar's Nodes dot, shared with System › Nodes: slow in the background,
+  // fast while System › Nodes, the Nodes menu or New nodes shows them.
+  const systemNodesVisible = !isMobile && paneNodes.some(pane => {
+    const tab = !pane.collapsed && pane.activeTabId ? tabsById[pane.activeTabId] : null
+    return tab?.type === 'agents' && tab.section === 'nodes'
+  })
+  const nodePendingApprovals = useNodePendingApprovals(!isMobile, { background: true, watched: systemNodesVisible })
   const exactSessionIds = useMemo(() => allTabs.flatMap(tab => isChatTab(tab) ? [tab.sessionId] : []), [allTabs])
   const boundedSessions = useBoundedSessionList({ focusIds: currentContextSessionId ? [currentContextSessionId] : [], exactIds: exactSessionIds, includeGlobalSummary: true, groupable: true, childWindow: 'recent' })
   const sessions = boundedSessions.knownSessions

@@ -13,11 +13,35 @@ type PendingPage = { items: PendingRequest[]; total: number; nextOffset: number 
 type Commands = Record<string, string>
 type CreatedNode = { nodeId: string; baseUrl: string; authToken: string; commands: Commands; androidPairing: { type: string; version: number; baseUrl: string; nodeId: string; authToken: string } }
 
-export function useNodePendingApprovals(enabled: boolean) {
+/** Poll interval while someone looks at the approvals: the Nodes menu, System › Nodes or New nodes. */
+export const PENDING_APPROVALS_WATCHED_MS = 5_000
+/** Poll interval of a background poller while only an indicator needs the count. */
+export const PENDING_APPROVALS_BACKGROUND_MS = 30_000
+
+export function pendingApprovalsInterval(background: boolean, watched: boolean): number {
+  return background && !watched ? PENDING_APPROVALS_BACKGROUND_MS : PENDING_APPROVALS_WATCHED_MS
+}
+
+/**
+ * Pending Node approvals, polled while the page is visible. A `background` poller (the App's, for
+ * the Nodes button dot) polls slowly until something watches it: `watched`, or a surface holding a
+ * `watch()` registration. Each new watcher loads at once.
+ */
+export function useNodePendingApprovals(enabled: boolean, options: { background?: boolean; watched?: boolean } = {}) {
   const [page, setPage] = useState<PendingPage>({ items: [], total: 0, nextOffset: null })
   const [offset, setOffset] = useState(0)
   const [error, setError] = useState('')
+  const [watchers, setWatchers] = useState(0)
   const reloadRef = useRef<() => Promise<void>>(async () => {})
+  const watchCount = watchers + (options.watched ? 1 : 0)
+  const interval = pendingApprovalsInterval(!!options.background, watchCount > 0)
+  // A new watcher after the first loads at once; the first changes the interval, which reloads.
+  const previousWatchCount = useRef(watchCount)
+  useEffect(() => {
+    const previous = previousWatchCount.current
+    previousWatchCount.current = watchCount
+    if (watchCount > previous && previous > 0) void reloadRef.current()
+  }, [watchCount])
   useEffect(() => {
     if (!enabled) return
     let disposed = false
@@ -41,12 +65,18 @@ export function useNodePendingApprovals(enabled: boolean) {
     reloadRef.current = () => load(true)
     const visibility = () => { if (document.hidden) { request?.abort(); request = undefined } else void load(true) }
     void load()
-    const timer = window.setInterval(() => { void load() }, 5000)
+    const timer = window.setInterval(() => { void load() }, interval)
     document.addEventListener('visibilitychange', visibility)
     return () => { disposed = true; request?.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', visibility); reloadRef.current = async () => {} }
-  }, [enabled, offset])
+  }, [enabled, offset, interval])
   const refresh = useCallback(() => reloadRef.current(), [])
-  return { ...page, offset, setOffset, error, refresh }
+  /** Marks a surface showing the approvals until the returned release is called. */
+  const watch = useCallback(() => {
+    setWatchers(count => count + 1)
+    let released = false
+    return () => { if (!released) { released = true; setWatchers(count => count - 1) } }
+  }, [])
+  return { ...page, offset, setOffset, error, refresh, watch, interval }
 }
 
 const methods = [
@@ -91,6 +121,8 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
   const mounted = useRef(true)
   const closeRef = useRef(onClose); closeRef.current = onClose
   const dialogRef = useRef<HTMLElement | null>(null)
+  const watchPending = pending.watch
+  useEffect(() => watchPending(), [watchPending])
 
   const post = useCallback(async (path: string, body: object) => {
     const controller = new AbortController(); requests.current.add(controller)

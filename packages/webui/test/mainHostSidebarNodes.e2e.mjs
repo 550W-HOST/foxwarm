@@ -15,6 +15,7 @@ const options = {
       window.fetch = async (input, init) => {
         const url = new URL(typeof input === 'string' ? input : input.url, location.href)
         if (!url.pathname.endsWith('/api/nodes/onboarding/pending')) return nativeFetch(input, init)
+        ;(window.__pendingReads ||= []).push(performance.now())
         const total = window.__pendingApprovals
         const items = Array.from({ length: total }, (_, index) => ({ id: 'pending-' + index, requestedName: 'laptop-' + index, nodeType: 'cli-node', requestedAt: Date.now(), connected: true }))
         return new Response(JSON.stringify({ items, total, nextOffset: null }), { headers: { 'Content-Type': 'application/json' } })
@@ -59,6 +60,19 @@ try {
   await page.evaluate(() => window.foxwarmTest.switchToSession('lead'))
   await page.waitForSelector('.foxwarm-chat-root[data-chat-session-id="lead"]')
   await until(async () => (await fixture.api('POST', '/api/session-list/by-id', { ids: ['lead'] })).body.results[0].session?.cwd === cwd, 'the Session cwd is listed')
+
+  // The approvals poll is slow while only the dot needs it, loads at once when the Nodes menu opens
+  // and is fast while the menu is open.
+  const pendingReads = () => page.evaluate(() => (window.__pendingReads || []).length)
+  await until(async () => await pendingReads() >= 1, 'first approvals read')
+  const idleReads = await pendingReads()
+  await new Promise(resolve => setTimeout(resolve, 7000))
+  assert.equal(await pendingReads(), idleReads, 'no read within 7 s while only the dot needs the count')
+  await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+  await until(async () => await pendingReads() === idleReads + 1, 'immediate read when the menu opens', 1500)
+  await until(async () => await pendingReads() >= idleReads + 2, 'next read within the 5 s watched interval', 7000)
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-nodes-popover]', { hidden: true })
 
   // One row of icon buttons at the default width: System, Tasks, Search, Nodes, without labels.
   await page.waitForSelector('[data-sidebar-nav-list]')
@@ -163,10 +177,11 @@ try {
   await page.keyboard.press('Escape')
 
   // Pending approvals: a dot on the button, a row at the top of the popover, and the onboarding modal.
+  // Opening the menu reads them at once rather than on the next background poll.
   await page.evaluate(() => { window.__pendingApprovals = 2 })
-  await page.waitForSelector(`${nodesButton} [data-nodes-pending-dot="2"]`, { timeout: 15000 })
   await page.click(nodesButton)
-  await page.waitForSelector('[data-nodes-pending]')
+  await page.waitForSelector('[data-nodes-pending]', { timeout: 3000 })
+  await page.waitForSelector(`${nodesButton} [data-nodes-pending-dot="2"]`)
   assert.equal(await page.$eval('[data-nodes-pending]', button => button.textContent.trim()), '2 pending approvals')
   await shot(page, 'nodes-popover-pending.png', { x: 0, y: 0, width: 600, height: 720 })
   await page.click('[data-nodes-pending]')
@@ -183,6 +198,9 @@ try {
   await page.click('[data-nodes-footer-action="all"]')
   await page.waitForSelector('[data-system-section="nodes"]')
   await page.waitForSelector(popover, { hidden: true })
+  // Visible System › Nodes keeps the shared poll at the watched interval.
+  const systemReads = await pendingReads()
+  await until(async () => await pendingReads() >= systemReads + 1, 'a watched read while System › Nodes is visible', 7000)
   for (const [viewport, layout] of [[{ width: 1400, height: 900 }, 'table'], [{ width: 820, height: 900 }, 'list']]) {
     await page.setViewport(viewport)
     await page.waitForSelector(`[data-system-node-table="${layout}"] [data-node-launch-actions="master"]`)
