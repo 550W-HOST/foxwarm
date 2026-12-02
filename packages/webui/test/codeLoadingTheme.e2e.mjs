@@ -72,11 +72,10 @@ async function openPausedEmbeddedCode(page, { osMode, colorMode, themeId = 'foxw
       }
     })
 
-    const codeBtn = await page.evaluateHandle(() =>
-      [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Code') || null
-    )
-    assert.ok(codeBtn.asElement(), 'Code launcher button is present')
-    await codeBtn.asElement().click()
+    // Code on the Main server opens from its row in the Sidebar's Nodes menu.
+    await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    const codeAction = await page.waitForSelector('[data-nodes-row="master"] [data-node-launch="code"]:not([aria-disabled="true"])')
+    await codeAction.click()
 
     await htmlGate.arrived
     await page.waitForSelector('iframe[data-foxwarm-vscode-web-frame="true"]')
