@@ -55,6 +55,9 @@ public sealed class TimerHttpTests
                 models: [wire]
             """
         );
+        // Keep the seeded run histories unchanged while the host is serving requests.
+        var cronDate = DateTime.Today.AddDays(60);
+        var cron = $"0 0 {cronDate.Day} {cronDate.Month} *";
         await File.WriteAllTextAsync(
             Path.Combine(data, "state", "timers.json"),
             new JsonObject
@@ -65,7 +68,7 @@ public sealed class TimerHttpTests
                         ["id"] = "msg1",
                         ["sessionId"] = "lead",
                         ["message"] = "daily check",
-                        ["cron"] = "0 0 1 1 *",
+                        ["cron"] = cron,
                         ["newSession"] = false,
                         ["createdAt"] = 1,
                     },
@@ -81,7 +84,7 @@ public sealed class TimerHttpTests
                             ["mode"] = "foreground",
                             ["timeoutSecs"] = 30,
                         },
-                        ["cron"] = "0 0 1 1 *",
+                        ["cron"] = cron,
                         ["createdAt"] = 2,
                         ["recentRuns"] = new JsonArray(
                             new JsonObject
