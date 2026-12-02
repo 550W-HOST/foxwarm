@@ -1879,7 +1879,9 @@ test('Terminal single-tab chrome preserves status-row height and Close detaches 
       if (viewportWidth === 1400) {
         await single.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
         await single.click('[data-nodes-row][data-current] [data-node-launch="terminal"]')
-        await single.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.tabsById).some(tab => tab.type === 'terminal' && tab.terminalId === 'term-reopened'))
+        await single.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.tabsById).some(tab => tab.type === 'terminal' && tab.terminalId === 'term-reopened')).catch(async error => {
+          throw new Error(`${error.message}: ${JSON.stringify(await single.evaluate(() => ({ tabs: JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.tabsById, hash: location.hash, popover: !!document.querySelector('[data-nodes-popover]'), creates: window.__terminalCreates, active: document.activeElement?.outerHTML.slice(0, 120) })))}`)
+        })
         await single.waitForFunction(() => document.querySelector('[data-terminal-header]')?.textContent.includes('status ready'))
         const reopened = await state(single)
         const fresh = Object.values(reopened.tabsById).find(tab => tab.type === 'terminal' && tab.terminalId === 'term-reopened')
@@ -3102,6 +3104,36 @@ test('Focused panes keep neutral outlines and Sidebar navigation buttons are com
       assert.deepEqual(geometry, { border: '0px', height: 32 }, key)
     }
   } finally { await page.close() }
+})
+
+test('Nodes popover controls take a click as soon as the popover appears, in standard and console themes', async () => {
+  // The popover is measured hidden and placed before it paints. Its controls must not inherit that hidden
+  // state through a theme transition, or a click in the first frames lands beside them and is lost.
+  for (const themeId of ['foxwarm.default', 'foxwarm.550a']) {
+    const page = await openFixture({ themeId, colorMode: 'dark' })
+    try {
+      const probe = await page.evaluate(async () => {
+        let frames = 0
+        requestAnimationFrame(() => { frames++ })
+        document.querySelector('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]').click()
+        // React commits the click's update in a microtask, before any animation frame can advance a transition.
+        for (let i = 0; i < 20 && !document.querySelector('[data-nodes-popover]'); i++) await Promise.resolve()
+        const controls = [...document.querySelectorAll('[data-nodes-popover] button')]
+        return {
+          frames,
+          controls: controls.length,
+          missed: controls.filter(control => {
+            const box = control.getBoundingClientRect()
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            return getComputedStyle(control).visibility !== 'visible' || !control.contains(hit)
+          }).map(control => control.dataset.nodeLaunch || control.textContent.trim()),
+        }
+      })
+      assert.equal(probe.frames, 0, 'probed before the first animation frame')
+      assert.ok(probe.controls >= 4, `${themeId}: popover controls rendered`)
+      assert.deepEqual(probe.missed, [], `${themeId}: every popover control is visible and hit-testable when the popover appears`)
+    } finally { await page.close() }
+  }
 })
 
 test('Imported V3 theme independently binds workbench chrome and accent foreground', async () => {

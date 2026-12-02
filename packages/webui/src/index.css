@@ -1319,6 +1319,14 @@ html[data-foxwarm-component-treatment="console"] :is(button, a, label) {
   transition-duration: var(--foxwarm-transition-ms);
 }
 
+/* With that duration and the initial `transition-property: all`, controls would also animate
+   inherited visibility: a menu measured while hidden would keep its controls hidden, and a click
+   in its first frames would miss them. Controls without a transition utility of their own animate
+   the visual properties of Tailwind's `transition`; zero specificity lets `transition-*` classes win. */
+:where(html[data-foxwarm-component-treatment="console"]) :where(button, a, label) {
+  transition-property: color, background-color, border-color, text-decoration-color, fill, stroke, opacity, box-shadow, transform, filter, backdrop-filter;
+}
+
 html[data-foxwarm-component-treatment="console"] button:hover:not(:disabled),
 html[data-foxwarm-component-treatment="console"] label:hover {
   border-color: var(--foxwarm-console-border-hover);
