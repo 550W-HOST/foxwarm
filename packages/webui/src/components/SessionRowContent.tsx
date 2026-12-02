@@ -28,6 +28,80 @@ const RuntimeActivityIndicator = ({ state }: { state: string }) => state === 'wa
     ? <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-fw-danger" />
     : <RuntimeBusySpinner />
 
+const ChildrenChevron = ({ expanded }: { expanded: boolean }) => (
+  <svg className="h-3.5 w-3.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+    {expanded
+      ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
+      : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />}
+  </svg>
+)
+
+type ChildrenPlacement = 'fields' | 'status' | 'title'
+
+/**
+ * The Detailed row's children disclosure: the chevron, followed by `N children · K active` when the
+ * Children field is on. The chevron direction alone shows expansion; keyboard focus draws an inset
+ * ring so the truncating line can't clip it.
+ */
+function DetailedChildrenToggle({ total, expanded, activeCount, labelled, placement, onToggle, preview }: {
+  total: number
+  expanded: boolean
+  activeCount: number
+  labelled: boolean
+  placement: ChildrenPlacement
+  onToggle?: () => void
+  preview: boolean
+}) {
+  const action = expanded ? 'Hide children' : `Show ${total} ${total === 1 ? 'child' : 'children'}`
+  const title = activeCount > 0 ? `${action} · ${activeCount} active` : action
+  const content = (
+    <>
+      <ChildrenChevron expanded={expanded} />
+      {labelled && (
+        <span className="min-w-0 truncate">
+          {total} {total === 1 ? 'child' : 'children'}
+          {activeCount > 0 && (
+            <>
+              <span aria-hidden="true" className="mx-1 opacity-60">·</span>
+              <span className="text-fw-accent dark:text-fw-accent">{activeCount} active</span>
+            </>
+          )}
+        </span>
+      )}
+    </>
+  )
+  // The title-line slot centres a wider target on the 16px column; inline placements pull the
+  // control's padding into the line's start so the chevron lines up with the title.
+  const shape = placement === 'title'
+    ? 'h-5 w-5 justify-center'
+    : labelled ? '-ml-1 max-w-full gap-0.5 pl-0.5 pr-1 align-top' : `-ml-1 px-0.5 align-top ${placement === 'fields' ? 'mr-0.5' : ''}`
+  const className = `session-children-toggle inline-flex shrink-0 items-center rounded text-fw-text-muted ${shape}`
+  if (preview || !onToggle) {
+    return <span className={className}>{content}</span>
+  }
+  return (
+    <button
+      type="button"
+      data-session-children={placement}
+      onClick={(event) => {
+        event.stopPropagation()
+        onToggle()
+      }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+      // Inherit the line's type: some themes size buttons separately.
+      style={{ fontSize: 'inherit', lineHeight: 'inherit' }}
+      className={`${className} text-left hover:bg-fw-text-strong/10 hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring`}
+      title={title}
+      aria-label={labelled ? undefined : action}
+      aria-expanded={expanded}
+    >
+      {content}
+    </button>
+  )
+}
+
 export interface SessionRowContentProps {
   session: Session
   title: string
@@ -38,15 +112,17 @@ export interface SessionRowContentProps {
   displayId: string
   /** Real row only: the compact row's disclosure or its placeholder. */
   leading?: ReactNode
-  /** Real row only: the child-sessions disclosure of the detailed row. */
-  disclosure?: ReactNode
+  /** Real row only: expands or collapses the Detailed row's children. */
+  onToggleChildren?: () => void
+  /** Detailed rows: the list can show trees, so rows without children keep the title-line chevron slot when that is where chevrons go. */
+  disclosureColumn?: boolean
   /** Browser-local field selection for Detailed rows. */
   detailedFields?: SessionListDetailedFields
   /** Reference timestamp for relative activity and running duration formatting. */
   now?: number
-  /** Known child count for non-interactive drag-preview rendering. */
+  /** Known child count when the row can expand its children; null or absent when it cannot. */
   childTotal?: number | null
-  /** Disclosure expansion state for non-interactive drag-preview rendering. */
+  /** Whether the row's children are expanded. */
   isExpanded?: boolean
   unread?: boolean
   descendantBusyCount?: number
@@ -67,7 +143,8 @@ export default function SessionRowContent({
   paddingLeft,
   displayId,
   leading,
-  disclosure,
+  onToggleChildren,
+  disclosureColumn = false,
   detailedFields = DEFAULT_SESSION_LIST_DETAILED_FIELDS,
   now,
   childTotal,
@@ -163,26 +240,9 @@ export default function SessionRowContent({
   const cost = typeof session.tokenUsage?.cost === 'number' ? session.tokenUsage.cost : null
   const runningCommandsLabel = formatRunningCommandsLabel(session.runningExecs)
 
-  const childrenPreview = preview && typeof childTotal === 'number' && childTotal > 0 ? (
-    <span>
-      <svg className="mr-0.5 inline-block h-3.5 w-3.5 align-[-0.1875em]" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-        {isExpanded
-          ? <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-          : <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />}
-      </svg>
-      <span>{childTotal} {childTotal === 1 ? 'child' : 'children'}</span>
-      {descendantBusyCount > 0 && (
-        <>
-          <span className="mx-1 opacity-60">·</span>
-          <span className="text-fw-accent dark:text-fw-accent">{descendantBusyCount} active</span>
-        </>
-      )}
-    </span>
-  ) : null
-
   const fieldItems: Array<{ key: SessionListDetailedField; node: ReactNode }> = []
   for (const field of SESSION_LIST_DETAILED_FIELDS) {
-    if (!detailedFields[field]) continue
+    if (!detailedFields[field] || field === 'children') continue
     if (field === 'model' && modelKey) {
       fieldItems.push({
         key: field,
@@ -217,14 +277,6 @@ export default function SessionRowContent({
         key: field,
         node: <span {...hook('data-session-field', 'runningExecs')}>{runningCommandsLabel}</span>,
       })
-    } else if (field === 'children') {
-      const childControl = preview ? childrenPreview : disclosure
-      if (childControl) {
-        fieldItems.push({
-          key: field,
-          node: <span {...hook('data-session-field', 'children')}>{childControl}</span>,
-        })
-      }
     } else if (field === 'sessionId') {
       fieldItems.push({
         key: field,
@@ -233,10 +285,46 @@ export default function SessionRowContent({
     }
   }
 
+  // The children control leads the Field line, otherwise the Status line, otherwise the title line.
+  const hasChildren = typeof childTotal === 'number' && childTotal > 0
+  const showStatusLine = detailedFields.status && !!detailedStatus
+  const showFieldLine = fieldItems.length > 0 || (hasChildren && detailedFields.children)
+  const childrenPlacement: ChildrenPlacement | null = !hasChildren ? null : showFieldLine ? 'fields' : showStatusLine ? 'status' : 'title'
+  const childrenToggle = (placement: ChildrenPlacement) => childrenPlacement === placement && hasChildren && (
+    <DetailedChildrenToggle
+      total={childTotal}
+      expanded={isExpanded}
+      activeCount={descendantBusyCount}
+      labelled={placement === 'fields' && detailedFields.children}
+      placement={placement}
+      onToggle={onToggleChildren}
+      preview={preview}
+    />
+  )
+  // When neither the Status line nor any field can show, chevrons sit on the title line and rows
+  // without children keep the slot, so titles stay aligned.
+  const titleSlot = childrenPlacement === 'title'
+    || (disclosureColumn && !detailedFields.status && !SESSION_LIST_DETAILED_FIELDS.some(field => detailedFields[field]))
+  // Without the Status line, the title line keeps the runtime indicator of Normal rows.
+  const titleRuntimeIndicator = !detailedFields.status && showRuntimeBadge && (
+    <span
+      role="img"
+      aria-label={`Status: ${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}`}
+      title={`${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}${runtimeNote}`}
+      {...hook('data-session-status', runtimeStateName)}
+      className={`session-compact-status ${getRuntimeBadgeTone(session)}`}
+    >
+      <RuntimeActivityIndicator state={runtimeStateName} />
+    </span>
+  )
+
   return (
-    <div className="flex flex-1 min-w-0 items-start py-3 pr-2" style={{ paddingLeft }}>
+    <div className="session-row-detailed flex flex-1 min-w-0 items-start py-1.5 pr-2" style={{ paddingLeft }}>
       <div className="min-w-0 flex-1">
-        <div className="flex min-w-0 items-center gap-1.5 text-sm font-medium text-fw-text-strong">
+        <div className="flex h-[18px] min-w-0 items-center gap-1.5 text-sm font-medium leading-[18px] text-fw-text-strong">
+          {titleSlot && (
+            <span className="inline-flex w-4 shrink-0 items-center justify-center">{childrenToggle('title')}</span>
+          )}
           <span className="min-w-0 flex-1 truncate" title={`${title} · ${displayId}`} {...hook('data-session-title')}>
             {title}{session.runtime === 'claude-code' && <span className="ml-1 text-xs font-normal text-fw-text-muted">Claude Code</span>}
             {unread && (
@@ -251,6 +339,7 @@ export default function SessionRowContent({
           </span>
           {questionBadge}
           {agentTagBadge}
+          {titleRuntimeIndicator}
           {lastActivityLabel && (
             <span
               {...hook('data-session-activity-time')}
@@ -261,11 +350,12 @@ export default function SessionRowContent({
             </span>
           )}
         </div>
-        {detailedStatus && (
+        {showStatusLine && detailedStatus && (
           <div
             {...hook('data-session-status-line', detailedStatus.kind)}
-            className="mt-0.5 flex min-w-0 items-center gap-1 text-xs leading-4"
+            className="flex min-w-0 items-center gap-1 text-xs leading-[15px]"
           >
+            {childrenToggle('status')}
             {detailedStatus.kind === 'question-waiting' && (
               <span
                 className="inline-flex min-w-0 max-w-full items-center gap-1.5 text-fw-warning"
@@ -332,14 +422,21 @@ export default function SessionRowContent({
             )}
           </div>
         )}
-        {fieldItems.length > 0 && (
+        {showFieldLine && (
           <div
             {...hook('data-session-fields')}
-            className="mt-0.5 min-w-0 truncate text-xs leading-5 text-fw-text-muted"
+            // The negative margin and matching padding keep the leading control's hover and focus
+            // background inside the truncating line's clip box.
+            className="-ml-1 min-w-0 truncate pl-1 text-xs leading-[15px] text-fw-text-muted"
           >
+            {hasChildren && (
+              detailedFields.children
+                ? <span {...hook('data-session-field', 'children')}>{childrenToggle('fields')}</span>
+                : childrenToggle('fields')
+            )}
             {fieldItems.map((item, index) => (
               <Fragment key={item.key}>
-                {index > 0 && <span aria-hidden="true" className="mx-1 opacity-60">·</span>}
+                {(index > 0 || (hasChildren && detailedFields.children)) && <span aria-hidden="true" className="mx-1 opacity-60">·</span>}
                 {item.node}
               </Fragment>
             ))}

@@ -1396,37 +1396,31 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         onPointerDown={(e) => e.stopPropagation()}
         onKeyDown={(e) => e.stopPropagation()}
         onDoubleClick={(e) => e.stopPropagation()}
-        className={`${compact ? 'inline-flex h-6 w-4 items-center justify-center' : 'inline px-0.5 py-0.5'} rounded text-left text-fw-text-muted hover:text-fw-text focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:text-fw-text-strong`}
+        className="inline-flex h-6 w-4 items-center justify-center rounded text-left text-fw-text-muted hover:text-fw-text focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:text-fw-text-strong"
         title={`${isExpanded ? 'Collapse' : 'Expand'} child sessions · ${childTotal ?? 'Unknown'} children${descendantBusyCount ? ` · ${descendantBusyCount} active` : ''}`}
         aria-label={isExpanded ? 'Collapse child sessions' : 'Expand child sessions'}
         aria-expanded={isExpanded}
       >
-        <svg className={compact ? "w-4 h-4" : "mr-0.5 inline-block h-3.5 w-3.5 align-[-0.1875em]"} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
           {isExpanded ? (
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
           ) : (
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
           )}
         </svg>
-        <span className={compact ? "sr-only" : undefined}>{childTotal} {childTotal === 1 ? 'child' : 'children'}</span>
-        {!compact && descendantBusyCount > 0 && (
-          <>
-            <span className="mx-1 opacity-60">·</span>
-            <span className="text-fw-accent dark:text-fw-accent">{descendantBusyCount} active</span>
-          </>
-        )}
+        <span className="sr-only">{childTotal} {childTotal === 1 ? 'child' : 'children'}</span>
       </button>
     )
-    const disclosure = hasChildren && (
-      compact
-        ? <div className="session-compact-disclosure w-4 shrink-0 flex items-center">{disclosureButton}</div>
-        : disclosureButton
+    // Normal rows only; Detailed rows draw their own children control (SessionRowContent).
+    const disclosure = hasChildren && compact && (
+      <div className="session-compact-disclosure w-4 shrink-0 flex items-center">{disclosureButton}</div>
     )
+    const treeColumn = viewMode !== 'flat-time' && !isFiltering
 
     // Tree lines: every expanded branch has one continuous vertical line under its parent's
     // disclosure. Children join it with a short horizontal connector. The line ends at the
     // middle of the branch's last row.
-    const rowGap = compact ? 2 : 4
+    const rowGap = 2
     const lineX = (lineLevel: number) => 20 + lineLevel * 16
     const trunk = (lineLevel: number, owner: string) => (
       <span aria-hidden="true" data-session-branch-line={owner} className="pointer-events-none absolute inset-y-0 z-[1] w-px bg-fw-border-strong" style={{ left: `${lineX(lineLevel)}px` }} />
@@ -1434,7 +1428,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     // Drawn inside a row: the last row's part of the line, and the child's connector. The
     // connector meets the title line (the row middle in Normal density) and stops short of the
     // row's content.
-    const connectorY = compact ? '50%' : '22px'
+    const connectorY = compact ? '50%' : '15px'
     // One length for every connector: it ends where a disclosure can appear, so rows match whether or not theirs is shown.
     const connectorWidth = 6
     const rowConnector = parentSession ? (
@@ -1465,7 +1459,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         {parentSession && !lastInBranch && trunk(level - 1, parentSession.id)}
         <DraggableSessionRow
           session={session}
-          className={`group session-row relative flex items-center rounded cursor-pointer active:cursor-grabbing ${compact ? 'session-row-compact mt-0.5' : 'mt-1'} ${
+          className={`group session-row relative flex items-center rounded cursor-pointer active:cursor-grabbing mt-0.5 ${compact ? 'session-row-compact' : ''} ${
             isCurrentSession
               ? 'bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30'
               : 'hover:bg-fw-hover dark:hover:bg-fw-hover'
@@ -1487,6 +1481,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 paddingLeft="12px"
                 displayId={displayId}
                 detailedFields={detailedFields}
+                disclosureColumn={treeColumn}
                 now={detailedNow}
                 childTotal={hasChildren ? childTotal : null}
                 isExpanded={isExpanded}
@@ -1511,8 +1506,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 agentTag={agentTag}
                 paddingLeft={contentPaddingLeft}
                 displayId={displayId}
-                leading={compact ? (hasChildren ? disclosure : viewMode !== 'flat-time' && !isFiltering ? <span className="session-compact-disclosure w-4 shrink-0" aria-hidden="true" /> : null) : undefined}
-                disclosure={compact ? undefined : disclosure}
+                leading={compact ? (hasChildren ? disclosure : treeColumn ? <span className="session-compact-disclosure w-4 shrink-0" aria-hidden="true" /> : null) : undefined}
+                childTotal={hasChildren ? childTotal : null}
+                isExpanded={isExpanded}
+                onToggleChildren={() => toggleExpand(session.id, isExpanded)}
+                disclosureColumn={treeColumn}
                 detailedFields={detailedFields}
                 now={detailedNow}
                 unread={unreadSessionIds.has(session.id)}
@@ -1699,13 +1697,17 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       key: 'detailed-fields',
       label: 'Fields',
       disabled: compact,
-      submenu: SESSION_LIST_DETAILED_FIELDS.map(field => ({
-        key: `field-${field}`,
-        label: SESSION_LIST_DETAILED_FIELD_LABELS[field],
-        checked: detailedFields[field],
-        keepOpen: true,
-        onSelect: () => toggleDetailedField(field),
-      })),
+      submenu: [
+        {key: 'field-status', label: SESSION_LIST_DETAILED_FIELD_LABELS.status, checked: detailedFields.status, keepOpen: true, onSelect: () => toggleDetailedField('status')},
+        {key: 'field-divider', type: 'separator' as const},
+        ...SESSION_LIST_DETAILED_FIELDS.map(field => ({
+          key: `field-${field}`,
+          label: SESSION_LIST_DETAILED_FIELD_LABELS[field],
+          checked: detailedFields[field],
+          keepOpen: true,
+          onSelect: () => toggleDetailedField(field),
+        })),
+      ],
     },
   ]
 

@@ -944,6 +944,116 @@ test('live activity replaces the runtime label in detailed rows and joins the no
   } finally { await page.close() }
 })
 
+// Detailed-row fixture: every Status line case, a parent with an active child, and plain idle rows.
+function richDetailedSessions(now = Date.now()) {
+return [
+    {
+      id: 'demo/question',
+      displayName: 'Deploy release candidate',
+      agent: 'ops',
+      parentSessionId: null,
+      lastMessageTime: now - 2 * 60_000,
+      messageCount: 14,
+      modelKey: 'opus',
+      currentNode: 'master',
+      cwd: '/srv/deploy',
+      tokenUsage: { cachedTokens: 12000, inputTokens: 4000, outputTokens: 900, cost: 0.42 },
+      questions: { open: 1, waiting: true, revision: 1 },
+      lastReplyExcerpt: 'Should be hidden while waiting for your answer.',
+    },
+    {
+      id: 'demo/running',
+      displayName: 'Build worker bundle',
+      agent: 'worker',
+      parentSessionId: null,
+      lastMessageTime: now - 30_000,
+      messageCount: 9,
+      busy: true,
+      busyStartedAt: now - 83_000,
+      queueLength: 2,
+      modelKey: 'neon',
+      currentNode: 'dev-build-01',
+      cwd: '/work/foxwarm',
+      runningExecs: 2,
+      tokenUsage: { cachedTokens: 8000, inputTokens: 2500, outputTokens: 600, cost: 0.18 },
+      runtimeState: {
+        state: 'running-tool',
+        busy: true,
+        queueLength: 2,
+        tool: { name: 'exec', executionNode: 'dev-build-01', startedAt: now - 83_000 },
+        activity: { tool: 'Running integration test suite', latest: 'tool' },
+      },
+    },
+    {
+      id: 'demo/failed',
+      displayName: 'Nightly sync job',
+      agent: 'ops',
+      parentSessionId: null,
+      lastMessageTime: now - 12 * 60_000,
+      messageCount: 6,
+      modelKey: 'sol',
+      currentNode: 'master',
+      cwd: '/var/sync',
+      tokenUsage: { cachedTokens: 2000, inputTokens: 800, outputTokens: 120, cost: 0.03 },
+      runtimeState: { state: 'llm-failed', busy: false, queueLength: 0, note: 'Provider returned 502' },
+      lastReplyExcerpt: 'Earlier reply hidden by failure.',
+    },
+    {
+      id: 'demo/parent',
+      displayName: 'Coordinator thread',
+      agent: 'main',
+      parentSessionId: null,
+      childSessions: ['demo/child-a', 'demo/child-b'],
+      childTotal: 2,
+      lastMessageTime: now - 5 * 60_000,
+      messageCount: 30,
+      modelKey: 'opus',
+      currentNode: 'master',
+      cwd: '/home/dev/foxwarm',
+      tokenUsage: { cachedTokens: 45000, inputTokens: 12000, outputTokens: 3200, cost: 1.25 },
+      lastReplyExcerpt: 'Assigned the catalog migration and WebUI redesign to two workers.',
+    },
+    {
+      id: 'demo/child-a',
+      displayName: 'Catalog migration',
+      agent: 'worker',
+      parentSessionId: 'demo/parent',
+      lastMessageTime: now - 45_000,
+      messageCount: 4,
+      busy: true,
+      busyStartedAt: now - 25_000,
+      modelKey: 'neon',
+      currentNode: 'dev-build-01',
+      runtimeState: { state: 'requesting-model', busy: true, queueLength: 0, active: { phase: 'normal-turn' } },
+    },
+    {
+      id: 'demo/child-b',
+      displayName: 'Docs cleanup',
+      agent: 'worker',
+      parentSessionId: 'demo/parent',
+      lastMessageTime: now - 40 * 60_000,
+      messageCount: 3,
+      modelKey: 'worker',
+      currentNode: 'master',
+      tokenUsage: { cachedTokens: 1000, inputTokens: 400, outputTokens: 200, cost: 0.01 },
+      lastReplyExcerpt: 'Updated the schema unit and ran the index check.',
+    },
+    {
+      id: 'demo/idle',
+      displayName: 'Release notes draft',
+      agent: 'main',
+      parentSessionId: null,
+      lastMessageTime: now - 3 * 3600_000,
+      messageCount: 18,
+      modelKey: 'opus',
+      currentNode: 'master',
+      cwd: '/home/dev/docs',
+      tokenUsage: { cachedTokens: 9000, inputTokens: 3100, outputTokens: 1400, cost: 0.27 },
+      lastReplyExcerpt: 'Summarized the v4 catalog changes and highlighted the new sidebar options.',
+    },
+  ]
+}
+
 test('detailed rows render title/status/field lines, obey the fields submenu, sync across tabs, and fit phone width', async () => {
   const page = await open()
   const other = await open()
@@ -951,113 +1061,7 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
   page.setDefaultTimeout(5000)
   other.setDefaultTimeout(5000)
   try {
-    const now = Date.now()
-    const richSessions = [
-      {
-        id: 'demo/question',
-        displayName: 'Deploy release candidate',
-        agent: 'ops',
-        parentSessionId: null,
-        lastMessageTime: now - 2 * 60_000,
-        messageCount: 14,
-        modelKey: 'opus',
-        currentNode: 'master',
-        cwd: '/srv/deploy',
-        tokenUsage: { cachedTokens: 12000, inputTokens: 4000, outputTokens: 900, cost: 0.42 },
-        questions: { open: 1, waiting: true, revision: 1 },
-        lastReplyExcerpt: 'Should be hidden while waiting for your answer.',
-      },
-      {
-        id: 'demo/running',
-        displayName: 'Build worker bundle',
-        agent: 'worker',
-        parentSessionId: null,
-        lastMessageTime: now - 30_000,
-        messageCount: 9,
-        busy: true,
-        busyStartedAt: now - 83_000,
-        queueLength: 2,
-        modelKey: 'neon',
-        currentNode: 'dev-build-01',
-        cwd: '/work/foxwarm',
-        runningExecs: 2,
-        tokenUsage: { cachedTokens: 8000, inputTokens: 2500, outputTokens: 600, cost: 0.18 },
-        runtimeState: {
-          state: 'running-tool',
-          busy: true,
-          queueLength: 2,
-          tool: { name: 'exec', executionNode: 'dev-build-01', startedAt: now - 83_000 },
-          activity: { tool: 'Running integration test suite', latest: 'tool' },
-        },
-      },
-      {
-        id: 'demo/failed',
-        displayName: 'Nightly sync job',
-        agent: 'ops',
-        parentSessionId: null,
-        lastMessageTime: now - 12 * 60_000,
-        messageCount: 6,
-        modelKey: 'sol',
-        currentNode: 'master',
-        cwd: '/var/sync',
-        tokenUsage: { cachedTokens: 2000, inputTokens: 800, outputTokens: 120, cost: 0.03 },
-        runtimeState: { state: 'llm-failed', busy: false, queueLength: 0, note: 'Provider returned 502' },
-        lastReplyExcerpt: 'Earlier reply hidden by failure.',
-      },
-      {
-        id: 'demo/parent',
-        displayName: 'Coordinator thread',
-        agent: 'main',
-        parentSessionId: null,
-        childSessions: ['demo/child-a', 'demo/child-b'],
-        childTotal: 2,
-        lastMessageTime: now - 5 * 60_000,
-        messageCount: 30,
-        modelKey: 'opus',
-        currentNode: 'master',
-        cwd: '/home/dev/foxwarm',
-        tokenUsage: { cachedTokens: 45000, inputTokens: 12000, outputTokens: 3200, cost: 1.25 },
-        lastReplyExcerpt: 'Assigned the catalog migration and WebUI redesign to two workers.',
-      },
-      {
-        id: 'demo/child-a',
-        displayName: 'Catalog migration',
-        agent: 'worker',
-        parentSessionId: 'demo/parent',
-        lastMessageTime: now - 45_000,
-        messageCount: 4,
-        busy: true,
-        busyStartedAt: now - 25_000,
-        modelKey: 'neon',
-        currentNode: 'dev-build-01',
-        runtimeState: { state: 'requesting-model', busy: true, queueLength: 0, active: { phase: 'normal-turn' } },
-      },
-      {
-        id: 'demo/child-b',
-        displayName: 'Docs cleanup',
-        agent: 'worker',
-        parentSessionId: 'demo/parent',
-        lastMessageTime: now - 40 * 60_000,
-        messageCount: 3,
-        modelKey: 'worker',
-        currentNode: 'master',
-        tokenUsage: { cachedTokens: 1000, inputTokens: 400, outputTokens: 200, cost: 0.01 },
-        lastReplyExcerpt: 'Updated the schema unit and ran the index check.',
-      },
-      {
-        id: 'demo/idle',
-        displayName: 'Release notes draft',
-        agent: 'main',
-        parentSessionId: null,
-        lastMessageTime: now - 3 * 3600_000,
-        messageCount: 18,
-        modelKey: 'opus',
-        currentNode: 'master',
-        cwd: '/home/dev/docs',
-        tokenUsage: { cachedTokens: 9000, inputTokens: 3100, outputTokens: 1400, cost: 0.27 },
-        lastReplyExcerpt: 'Summarized the v4 catalog changes and highlighted the new sidebar options.',
-      },
-    ]
+    const richSessions = richDetailedSessions()
 
     await page.goto(url + '?descendants')
     await page.waitForSelector('[data-session-list-density="normal"]')
@@ -1097,9 +1101,9 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
     assert.equal(await page.$eval(`${row('running')} [data-session-queued]`, el => el.textContent.trim()), '2 queued')
     assert.equal(await page.$eval(`${row('idle')} [data-session-reply-excerpt]`, el => el.textContent.trim()), 'Summarized the v4 catalog changes and highlighted the new sidebar options.')
 
-    // Verify default field line order: model, node (including master!), cost, children (cwd/runningExecs/sessionId off).
+    // Default field line: the children control first, then model, node (including master), cost (cwd/runningExecs/sessionId off).
     const fieldKeys = id => page.$$eval(`${row(id)} [data-session-field]`, els => els.map(e => e.dataset.sessionField))
-    assert.deepEqual(await fieldKeys('parent'), ['model', 'node', 'cost', 'children'])
+    assert.deepEqual(await fieldKeys('parent'), ['children', 'model', 'node', 'cost'])
     assert.deepEqual(await fieldKeys('idle'), ['model', 'node', 'cost'])
     assert.equal(await page.$eval(`${row('parent')} [data-session-field="children"]`, el => el.textContent.trim()), '2 children·1 active')
     assert.equal(await page.$eval(`${row('idle')} [data-session-field="node"]`, el => el.textContent.trim()), 'master')
@@ -1127,6 +1131,7 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
     const submenuState = () => page.$$eval('[data-context-menu-submenu-panel="detailed-fields"] button', buttons =>
       buttons.map(button => [button.textContent.trim(), button.getAttribute('aria-checked')]))
     assert.deepEqual(await submenuState(), [
+      ['Status', 'true'],
       ['Model', 'true'],
       ['Node', 'true'],
       ['Working directory', 'false'],
@@ -1148,6 +1153,8 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
       }, label)
     }
     assert.ok(await page.$('[data-context-menu-submenu-panel="detailed-fields"]'), 'submenu stays open for multi-toggle')
+    // A divider separates the Status toggle from the field list.
+    assert.deepEqual(await page.$$eval('[data-context-menu-submenu-panel="detailed-fields"] > *', items => items.slice(0, 3).map(item => item.getAttribute('role') === 'separator' ? '—' : item.textContent.trim())), ['Status', '—', 'Model'])
     assert.deepEqual(await fieldKeys('running'), ['model', 'node', 'cwd', 'cost', 'runningExecs', 'sessionId'])
     assert.equal(await page.$eval(`${row('running')} [data-session-field="runningExecs"]`, el => el.textContent.trim()), '2 running commands')
     assert.equal(await page.$eval(`${row('running')} [data-session-field="cwd"]`, el => el.textContent.trim()), '/work/foxwarm')
@@ -1213,4 +1220,132 @@ test('detailed rows render title/status/field lines, obey the fields submenu, sy
       assert.equal(await phone.$eval(`${row('parent')} [data-session-field="children"]`, el => el.textContent.trim()), '2 children·1 active')
     } finally { await phone.close() }
   } finally { await page.close(); await other.close() }
+})
+
+test('detailed children control leads the field line, falls back to the status and title lines, and rings only on keyboard focus', async () => {
+  const page = await open()
+  page.setDefaultTimeout(5000)
+  const FIELDS_KEY = 'foxwarm_session_list_detailed_fields_v1'
+  const noFields = { model: false, node: false, cwd: false, cost: false, runningExecs: false, children: false, sessionId: false }
+  const control = `${row('parent')} [data-session-children]`
+  const setFields = fields => page.evaluate((key, fields) => {
+    localStorage.setItem(key, JSON.stringify(fields))
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+  }, FIELDS_KEY, fields)
+  const chevron = () => page.$eval(`${control} svg path`, path => path.getAttribute('d') === 'M9 5l7 7-7 7' ? 'right' : path.getAttribute('d') === 'M19 9l-7 7-7-7' ? 'down' : 'other')
+  try {
+    await page.goto(url + '?descendants')
+    await page.evaluate(() => localStorage.setItem('foxwarm_session_list_compact_v1', 'false'))
+    await page.reload()
+    await page.waitForSelector('[data-session-list-density="detailed"]')
+    await page.evaluate(sessions => {
+      window.fixtureSetSessions(sessions)
+      window.fixtureSetDescendantBusy([['demo/parent', 1]])
+    }, richDetailedSessions())
+    await page.waitForSelector(control)
+
+    // Compact three-line rows: about 6px padding, tight lines and the Normal rows' 2px gap.
+    await page.evaluate(() => new Promise(resolve => { window.fixtureTheme({ themeId: 'foxwarm.default', colorMode: 'dark' }); requestAnimationFrame(() => resolve()) }))
+    assert.equal(await page.$eval(row('parent'), e => e.getBoundingClientRect().height), 60)
+    assert.equal(await page.$eval(row('idle'), e => getComputedStyle(e).marginTop), '2px')
+    assert.equal(await page.$eval(`${row('idle')} .session-row-detailed`, e => getComputedStyle(e).paddingTop), '6px')
+
+    // Default fields: the labelled control comes first, collapsed with a right chevron.
+    assert.equal(await page.$eval(control, e => e.dataset.sessionChildren), 'fields')
+    assert.equal(await page.$eval(`${row('parent')} [data-session-fields]`, e => e.firstElementChild.dataset.sessionField), 'children')
+    assert.equal(await page.$eval(control, e => [e.getAttribute('aria-expanded'), e.title, e.getAttribute('aria-label'), e.textContent].join('|')), 'false|Show 2 children · 1 active||2 children·1 active')
+    assert.equal(await page.$eval(`${control} .text-fw-accent`, e => e.textContent), '1 active')
+    assert.equal(await chevron(), 'right')
+    assert.equal(await page.$(row('child-a')), null)
+    // Rows without children show no control.
+    assert.equal(await page.$(`${row('idle')} [data-session-children]`), null)
+
+    // A mouse click expands and turns the chevron down, without a persistent ring.
+    await page.click(control)
+    await page.waitForSelector(row('child-a'))
+    assert.equal(await chevron(), 'down')
+    assert.equal(await page.$eval(control, e => [e.getAttribute('aria-expanded'), e.title].join('|')), 'true|Hide children · 1 active')
+    await page.mouse.move(800, 650)
+    assert.equal(await page.$eval(control, e => [document.activeElement === e, e.matches(':focus-visible'), getComputedStyle(e).boxShadow].join('|')), 'true|false|none')
+    await page.click(control)
+    await page.waitForFunction(selector => !document.querySelector(selector), {}, row('child-a'))
+    assert.equal(await chevron(), 'right')
+
+    // The keyboard reaches it and draws an inset ring inside the line, which does not scroll.
+    await page.focus(`${row('failed')}`)
+    for (let index = 0; index < 20 && !await page.$eval(control, e => document.activeElement === e); index++) await page.keyboard.press('Tab')
+    const focus = await page.$eval(control, e => {
+      const line = e.closest('[data-session-fields]')
+      const box = e.getBoundingClientRect()
+      const clip = line.getBoundingClientRect()
+      return { visible: e.matches(':focus-visible'), shadow: getComputedStyle(e).boxShadow, scroll: line.scrollLeft, inside: box.left >= clip.left && box.top >= clip.top && box.bottom <= clip.bottom }
+    })
+    assert.equal(focus.visible, true)
+    assert.match(focus.shadow, /inset/)
+    assert.equal(focus.scroll, 0)
+    assert.equal(focus.inside, true, 'the focus ring is inside the truncating line')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(row('child-a'))
+    assert.equal(await chevron(), 'down')
+
+    // Children off: the bare chevron still leads the field line, with an accessible label.
+    await setFields({ ...noFields, model: true, node: true, cost: true })
+    await page.waitForFunction(selector => !document.querySelector(selector), {}, `${row('parent')} [data-session-field="children"]`)
+    assert.equal(await page.$eval(`${row('parent')} [data-session-fields]`, e => e.firstElementChild.matches('[data-session-children="fields"]')), true)
+    assert.equal(await page.$eval(control, e => [e.getAttribute('aria-label'), e.title, e.textContent].join('|')), 'Hide children|Hide children · 1 active|')
+    await page.click(control)
+    await page.waitForFunction(selector => !document.querySelector(selector), {}, row('child-a'))
+    assert.equal(await page.$eval(control, e => e.getAttribute('aria-label')), 'Show 2 children')
+    assert.deepEqual(await page.$$eval(`${row('parent')} [data-session-field]`, els => els.map(e => e.dataset.sessionField)), ['model', 'node', 'cost'])
+    assert.equal(await page.$(`${row('idle')} [data-session-children]`), null)
+
+    // Every field off: no field line; the chevron leads the Status line.
+    await setFields(noFields)
+    await page.waitForFunction(() => !document.querySelector('[data-session-fields]'))
+    assert.equal(await page.$eval(control, e => e.dataset.sessionChildren), 'status')
+    assert.equal(await page.$eval(`${row('parent')} [data-session-status-line]`, e => e.firstElementChild.matches('[data-session-children]')), true)
+    assert.equal(await page.$eval(`${row('idle')} [data-session-status-line]`, e => e.firstElementChild.matches('[data-session-children]')), false)
+
+    // Status off as well: the chevron moves to the title line and rows without children keep its slot.
+    await setFields({ ...noFields, status: false })
+    await page.waitForFunction(() => !document.querySelector('[data-session-status-line]'))
+    assert.equal(await page.$eval(control, e => e.dataset.sessionChildren), 'title')
+    const titleLeft = id => page.$eval(`${row(id)} [data-session-title]`, e => e.getBoundingClientRect().left)
+    assert.equal(await titleLeft('idle'), await titleLeft('parent'))
+    await page.click(control)
+    await page.waitForSelector(row('child-a'))
+    assert.equal(await titleLeft('child-a') - await titleLeft('child-b'), 0)
+    // Question and failure keep a title-line signal without the Status line.
+    assert.ok(await page.$(`${row('question')} [data-session-question="waiting"]`))
+    assert.equal(await page.$eval(`${row('failed')} [data-session-status]`, e => e.dataset.sessionStatus), 'llm-failed')
+    assert.equal(await page.$eval(`${row('running')} [data-session-status]`, e => e.dataset.sessionStatus), 'running-tool')
+    assert.equal(await page.$(`${row('idle')} [data-session-status]`), null)
+
+    // Status off with fields on: the field line keeps the control; the title keeps the indicator.
+    await setFields({ ...noFields, status: false, model: true, children: true })
+    await page.waitForSelector(`${row('parent')} [data-session-field="children"]`)
+    assert.equal(await page.$eval(control, e => e.dataset.sessionChildren), 'fields')
+    assert.equal(await page.$('[data-session-status-line]'), null)
+    assert.ok(await page.$(`${row('failed')} [data-session-status="llm-failed"]`))
+
+    // Themes that size buttons separately still render the control in the field line's type.
+    await page.evaluate(() => new Promise(resolve => { window.fixtureTheme({ themeId: 'foxwarm.550a-mono', colorMode: 'dark' }); requestAnimationFrame(() => resolve()) }))
+    // The console treatment transitions button type, so wait for it to settle.
+    await page.waitForFunction(selector => {
+      const control = document.querySelector(selector)
+      const line = getComputedStyle(control.closest('[data-session-fields]'))
+      const own = getComputedStyle(control)
+      return line.fontSize === '11.5px' && own.fontSize === line.fontSize && own.lineHeight === line.lineHeight
+    }, {}, control)
+    await page.evaluate(() => window.fixtureTheme({ themeId: 'foxwarm.default', colorMode: 'light' }))
+
+    // A selection saved before the Status toggle keeps the Status line on.
+    await page.evaluate(key => localStorage.setItem(key, JSON.stringify({ model: true, node: true, cwd: false, cost: true, runningExecs: false, children: false, sessionId: false })), FIELDS_KEY)
+    await page.reload()
+    await page.waitForSelector('[data-session-list-density="detailed"]')
+    await page.evaluate(sessions => window.fixtureSetSessions(sessions), richDetailedSessions())
+    await page.waitForSelector(`${row('failed')} [data-session-status-line="llm-failed"]`)
+    assert.equal(await page.$(`${row('failed')} [data-session-status]`), null)
+    assert.equal(await page.$eval(control, e => e.dataset.sessionChildren), 'fields')
+  } finally { await page.close() }
 })

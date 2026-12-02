@@ -21,9 +21,15 @@ export const SESSION_LIST_DETAILED_FIELDS = [
 
 export type SessionListDetailedField = (typeof SESSION_LIST_DETAILED_FIELDS)[number]
 
-export type SessionListDetailedFields = Record<SessionListDetailedField, boolean>
+/** Detailed-row options: the Status line toggle and the Field line fields, stored together. */
+export const SESSION_LIST_DETAILED_OPTIONS = ['status', ...SESSION_LIST_DETAILED_FIELDS] as const
+
+export type SessionListDetailedOption = (typeof SESSION_LIST_DETAILED_OPTIONS)[number]
+
+export type SessionListDetailedFields = Record<SessionListDetailedOption, boolean>
 
 export const DEFAULT_SESSION_LIST_DETAILED_FIELDS: Readonly<SessionListDetailedFields> = {
+  status: true,
   model: true,
   node: true,
   cwd: false,
@@ -33,7 +39,8 @@ export const DEFAULT_SESSION_LIST_DETAILED_FIELDS: Readonly<SessionListDetailedF
   sessionId: false,
 }
 
-export const SESSION_LIST_DETAILED_FIELD_LABELS: Readonly<Record<SessionListDetailedField, string>> = {
+export const SESSION_LIST_DETAILED_FIELD_LABELS: Readonly<Record<SessionListDetailedOption, string>> = {
+  status: 'Status',
   model: 'Model',
   node: 'Node',
   cwd: 'Working directory',
@@ -53,7 +60,8 @@ export function loadSessionListDetailedFields(storage?: Pick<Storage, 'getItem'>
     if (!raw) return defaults
     const parsed = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return defaults
-    for (const field of SESSION_LIST_DETAILED_FIELDS) {
+    // Selections saved before an option existed keep that option's default.
+    for (const field of SESSION_LIST_DETAILED_OPTIONS) {
       if (typeof (parsed as Record<string, unknown>)[field] === 'boolean') {
         defaults[field] = (parsed as Record<string, boolean>)[field]
       }
@@ -78,7 +86,7 @@ export function saveSessionListDetailedFields(
 /** Browser-local Detailed-row field selection, synchronized across tabs and mounted roots. */
 export function useSessionListDetailedFields(): [
   SessionListDetailedFields,
-  (field: SessionListDetailedField) => void,
+  (field: SessionListDetailedOption) => void,
 ] {
   const [fields, setFields] = useState<SessionListDetailedFields>(loadSessionListDetailedFields)
   useEffect(() => {
@@ -100,7 +108,7 @@ export function useSessionListDetailedFields(): [
   }, [])
   return [
     fields,
-    (field: SessionListDetailedField) => {
+    (field: SessionListDetailedOption) => {
       const next: SessionListDetailedFields = { ...fields, [field]: !fields[field] }
       saveSessionListDetailedFields(next)
       setFields(next)
