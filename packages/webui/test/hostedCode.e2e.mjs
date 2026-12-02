@@ -19,8 +19,11 @@ const repo = resolve(new URL('../../..', import.meta.url).pathname)
 const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
 const fixtures = process.env.FOXWARM_TEST_PG_PREFIX && process.env.FOXWARM_TEST_VERSITYGW
 const assets = await access(join(build, 'packages/vscode-web/assets/vscode-web/out/vs/workbench/workbench.web.main.internal.js')).then(() => true, () => false)
-const skip = !fixtures ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.'
+const missing = !fixtures ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.'
   : !assets ? 'Needs the prepared Code assets installed beside the Main build.' : false
+// CI sets FOXWARM_HOSTED_CODE_E2E_REQUIRED where the prerequisites are provisioned: missing ones fail there.
+if (missing && process.env.FOXWARM_HOSTED_CODE_E2E_REQUIRED) throw new Error(missing)
+const skip = missing
 const node = 'sandbox/svc'
 
 test('hosted Node Code tab saves a file and runs a terminal without master', { skip, timeout: 300_000 }, async () => {

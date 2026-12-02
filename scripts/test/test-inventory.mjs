@@ -84,6 +84,7 @@ function classify(file) {
     || /^packages\/vscode-web\/test\/.*\.test\.mjs$/.test(file)) return 'vscode-web'
   if (file === 'packages/vscode-web/test/yamlSchema.e2e.mjs') return 'vscode-assets-e2e'
   if (/^packages\/webui\/test\/.*\.test\.mjs$/.test(file)) return 'webui-unit'
+  if (file === 'packages/webui/test/hostedCode.e2e.mjs') return 'hosted-browser'
   if (/^packages\/webui\/test\/.*\.e2e\.mjs$/.test(file)) {
     return appRuntimeE2e.includes(file) ? 'app-browser' : 'webui-browser'
   }
@@ -132,6 +133,7 @@ export const deferredGroups = {
   'managed-delivery': 'Complete owned publish and original App proof through test:published.',
   'generated-test-artifact': 'Covered through its classified source test.',
   'vscode-assets-e2e': 'Requires prepared VS Code and YAML extension assets.',
+  'hosted-browser': 'Requires the hosted PostgreSQL and S3 fixtures besides the Chromium preparation; run by the first Chromium shard.',
   'website-owned': 'Owned by the website test workflow.',
   'manual-smoke': 'Stateful standalone smoke checks; run only with an explicitly assigned disposable environment.',
   'manual-hardware-smoke': 'Live-device smoke driver; requires explicitly assigned Android hardware and is never routine CI.',

@@ -573,6 +573,28 @@ jobs:
           FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
         run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/8 --workers=2
+      # The hosted Code browser path needs the hosted fixtures beside the Chromium preparation
+      # above (Code assets installed beside the Main build); one shard runs it.
+      - name: Restore hosted fixtures
+        if: ${{ matrix.shard == 1 }}
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ runner.temp }}/hosted-fixtures
+          key: hosted-fixtures-${{ hashFiles('scripts/test/acquire-hosted-fixtures.sh') }}
+      - name: Prepare hosted fixtures
+        id: hosted-fixtures
+        if: ${{ matrix.shard == 1 }}
+        run: scripts/test/acquire-hosted-fixtures.sh "$RUNNER_TEMP/hosted-fixtures" >> "$GITHUB_OUTPUT"
+      - name: Run hosted Code browser fixture
+        if: ${{ matrix.shard == 1 }}
+        timeout-minutes: 10
+        env:
+          FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
+          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
+          FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
+          FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
+          FOXWARM_HOSTED_CODE_E2E_REQUIRED: '1'
+        run: node --test packages/webui/test/hostedCode.e2e.mjs
       - name: Upload failure diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
