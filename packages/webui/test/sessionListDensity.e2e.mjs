@@ -1349,3 +1349,75 @@ test('detailed children control leads the field line, falls back to the status a
     assert.equal(await page.$eval(control, e => e.dataset.sessionChildren), 'fields')
   } finally { await page.close() }
 })
+
+test('coarse pointers get a 32px children hit area that toggles the branch without changing the row', async () => {
+  const page = await browser.newPage()
+  page.setDefaultTimeout(5000)
+  const FIELDS_KEY = 'foxwarm_session_list_detailed_fields_v1'
+  const noFields = { model: false, node: false, cwd: false, cost: false, runningExecs: false, children: false, sessionId: false }
+  const control = `${row('parent')} [data-session-children]`
+  const setFields = fields => page.evaluate((key, fields) => {
+    localStorage.setItem(key, JSON.stringify(fields))
+    window.dispatchEvent(new StorageEvent('storage', { key }))
+  }, FIELDS_KEY, fields)
+  // Points 14px from the chevron's centre resolve to the control; the menu button keeps its own area.
+  const hitArea = () => page.$eval(control, e => {
+    const chevron = e.querySelector('svg').getBoundingClientRect()
+    const x = chevron.left + chevron.width / 2
+    const y = chevron.top + chevron.height / 2
+    const at = (dx, dy) => document.elementFromPoint(x + dx, y + dy)?.closest('[data-session-children]') === e
+    const menu = e.closest('[data-session-id]').querySelector('.session-menu-trigger')
+    const menuBox = menu.getBoundingClientRect()
+    return {
+      inside: [[-14, 0], [14, 0], [0, -14], [0, 14], [-14, -14], [14, 14]].every(([dx, dy]) => at(dx, dy)),
+      outside: !at(-20, 0) && !at(0, 20),
+      menu: document.elementFromPoint(menuBox.left + menuBox.width / 2, menuBox.top + menuBox.height / 2)?.closest('.session-menu-trigger') === menu,
+      x, y,
+    }
+  })
+  try {
+    await page.setViewport({ width: 390, height: 740, isMobile: true, hasTouch: true })
+    await page.goto(url + '?phone')
+    await page.waitForSelector(toggle)
+    await page.evaluate(() => {
+      localStorage.clear()
+      localStorage.setItem('foxwarm_session_list_compact_v1', 'false')
+    })
+    await page.reload()
+    await page.waitForSelector('[data-session-list-density="detailed"]')
+    await page.evaluate(sessions => {
+      window.fixtureSetSessions(sessions)
+      window.fixtureSetDescendantBusy([['demo/parent', 1]])
+      window.fixtureSelected = null
+    }, richDetailedSessions())
+    await chooseDisplayOption(page, 'Default')
+    await page.waitForSelector(control)
+    assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true)
+    const height = await page.$eval(row('parent'), e => e.getBoundingClientRect().height)
+
+    for (const [fields, placement, labelled] of [
+      [{}, 'fields', true],
+      [{ ...noFields, model: true, node: true }, 'fields', false],
+      [{ ...noFields, status: false }, 'title', false],
+    ]) {
+      await setFields(fields)
+      await page.waitForFunction((selector, placement, labelled) => {
+        const element = document.querySelector(selector)
+        return element?.dataset.sessionChildren === placement && !!element.closest('[data-session-field="children"]') === labelled
+      }, {}, control, placement, labelled)
+      const area = await hitArea()
+      assert.equal(area.inside, true, `${placement}: points within 16px of the chevron reach the control`)
+      assert.equal(area.outside, true, `${placement}: the area stays about 32px`)
+      assert.equal(area.menu, true, `${placement}: the row menu button keeps its area`)
+      // A tap near the edge of the area toggles the branch and does not select the row.
+      const expanded = await page.$eval(control, e => e.getAttribute('aria-expanded'))
+      await page.touchscreen.tap(area.x - 13, area.y + 13)
+      await page.waitForFunction((selector, expanded) => document.querySelector(selector).getAttribute('aria-expanded') !== expanded, {}, control, expanded)
+      assert.equal(await page.evaluate(() => window.fixtureSelected), null)
+    }
+    // Layout is unchanged.
+    await setFields({})
+    await page.waitForFunction(selector => document.querySelector(selector)?.dataset.sessionChildren === 'fields', {}, control)
+    assert.equal(await page.$eval(row('parent'), e => e.getBoundingClientRect().height), height)
+  } finally { await page.close() }
+})

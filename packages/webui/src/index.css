@@ -2077,6 +2077,21 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
   .session-menu-trigger { display: none; }
   [data-session-list-mobile] .session-menu-trigger { display: inline-flex; }
 }
+/* Coarse pointers: a 32px hit area centred on the Detailed children chevron, without changing
+ * layout. The overlay keeps its static position at the chevron (vertically centred by the control's
+ * flex alignment, offset by the chevron's half-width), and the row is its containing block, so the
+ * truncating Field line does not clip it. Taps on it reach the control, which toggles the branch. */
+@media (pointer: coarse) {
+  button.session-children-toggle::before {
+    content: '';
+    position: absolute;
+    z-index: 2;
+    width: 32px;
+    height: 32px;
+    margin-left: -9px;
+  }
+  button.session-children-toggle[data-session-children="title"]::before { margin-left: 0; }
+}
 @media (pointer: coarse) {
   .session-compact-disclosure > button { opacity: 1; }
   .session-row-compact { min-height: 44px; }
