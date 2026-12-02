@@ -1,6 +1,6 @@
 # Unit: webui-nodes
 
-Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/useNodeDirectory.ts
+Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/useNodeDirectory.ts
 Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/components/NodePicker.tsx, packages/webui/src/App.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/utils.ts, packages/webui/test/nodeOnboarding.e2e.mjs, packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/test/popupMove.e2e.mjs, packages/webui/test/mainHostSystem.e2e.mjs, packages/webui/test/mainHostNodeActions.e2e.mjs
 
 ## Purpose
@@ -10,6 +10,8 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 ## Exports and function index
 
 - `SystemNodes` — the Node table (a compact list below 640 px of pane width and on phones), Online/Total summary, pending approval count ("1 pending approval", "N pending approvals") and the New nodes action. Online/Total count only the `/nodes` directory; a pending pairing is not a Node until approved and appears only in the pending count (`nodeOnboarding.e2e.mjs`).
+- `NodeLaunchActions` — the Code and Terminal icon actions of a Node row, shared by System › Nodes (table and list) and the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation). Unavailable actions stay focusable with `aria-disabled` and give the reason in the tooltip.
+- `NodeTargetStatus` (StatusBadge.tsx) — a Node's Online/Offline badge with separate Unavailable and Upgrade required warnings, used by both lists.
 - `NodeActionsModal` — native modal dialog for editable existing launch commands, explicit one-time token reissue and descendant-aware deletion; owns abortable requests and secret lifetime.
 - `useNodeDirectory` — directory-only initial read and visibility-aware 30-second refresh, with cancellation and request-identity publication fencing. System owns one instance and passes Node identities to the Nodes section, Session filters, the inspector and Agent isolation choices. The composer [Node picker](./webui-chat-composer.md#d-composer-session-node-picker) owns another, enabled only for a remote current Node; `enabled: false` performs no reads, and `loaded` reports whether any read has succeeded.
 
@@ -19,7 +21,8 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 - Status-bar Tasks retains its bounded preview. Nodes lists the complete directory in original order within a locally scrolling region; summary and navigation remain outside that region. Empty data and failed preview reads do not disable the Open actions.
 - Summaries and the footer use Online/Total, counting `online === true` independently of protocol compatibility and including Master through the existing directory normalization. Rows also distinguish provider Unavailable/error state; canonical colon-bearing provider IDs remain visible. File/exec support does not imply Code/PTY launch support. Table rows and popup rows report Online/Offline with the [shared Tasks-style status badge](./webui-tasks.md#shared-status-badges), retaining a separate warning badge for Upgrade required and visible protocol explanations.
 - [2026-11-27, user decision] Nodes lists no Sessions; the Sidebar's Node grouping is where Sessions are browsed by Node. Each row's Sessions cell shows the catalog count for that Node (`nodeCounts`) and the active Sessions among loaded rows, and opens Sessions (List) filtered to the Node. Placement IDs outside the directory get an Unavailable row. Row layout, expansion and the row menu are described in [the System view](./webui-system-view.md#nodes-section).
-- The visible Nodes section owns the [pending approvals hook](./webui-node-onboarding.md). Leaving the section, document hiding or modal close preserve the hook/modal cancellation boundaries. Only explicitly opening New nodes mounts the onboarding modal; directory, pending and catalog reads never load setup credentials. Existing-Node token reissue has the separate mounted-dialog lifetime below.
+- [2026-12-03, user decision] Rows carry Code and Terminal actions (`NodeLaunchActions`) beside the row menu, opening at the current Session's cwd on its Node and at `/` elsewhere, through App's ordinary Code and terminal launch.
+- The visible Nodes section uses the [pending approvals hook](./webui-node-onboarding.md): the desktop App's shared instance when passed in, otherwise its own. Leaving the section, document hiding or modal close preserve the hook/modal cancellation boundaries. Only explicitly opening New nodes mounts the onboarding modal; directory, pending and catalog reads never load setup credentials. Existing-Node token reissue has the separate mounted-dialog lifetime below.
 
 ## Existing Node actions
 

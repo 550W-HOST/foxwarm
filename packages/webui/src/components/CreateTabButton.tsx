@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, SquareTerminal } from 'lucide-react'
-import { SidebarNavItem } from './SidebarNav'
 import NodeTargetSelect from './NodeTargetSelect'
 import { getNodeTargetAvailability, MASTER_NODE_TARGET, preserveSelectedNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { selectLauncherDraftNode } from '../launcherDraft'
-import TerminalList, { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
+import TerminalList, { type TerminalListOptions } from './TerminalList'
 
 interface CreateTabButtonProps {
   defaultNodeId: string
@@ -14,14 +13,12 @@ interface CreateTabButtonProps {
   nodeTargetsError?: string
   onRefreshNodeTargets?: () => void
   inlineOptions?: boolean
-  /** `nav`: a sidebar navigation row. */
-  variant?: 'button' | 'nav'
   onCancel?: () => void
   /** Running terminals listed below the new-terminal form. */
   terminalList?: TerminalListOptions
 }
 
-export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, nodeTargets, nodeTargetsError, onRefreshNodeTargets, inlineOptions = false, variant = 'button', onCancel, terminalList }: CreateTabButtonProps) {
+export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, nodeTargets, nodeTargetsError, onRefreshNodeTargets, inlineOptions = false, onCancel, terminalList }: CreateTabButtonProps) {
   const [open, setOpen] = useState(inlineOptions)
   const [nodeId, setNodeId] = useState(defaultNodeId || 'master')
   const [path, setPath] = useState(defaultPath || '')
@@ -90,19 +87,7 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
 
   return (
     <div className="relative" ref={rootRef}>
-      {!inlineOptions && variant === 'nav' && (
-        <SidebarNavItem
-          icon={SquareTerminal}
-          label={label}
-          dataNav="terminal"
-          onClick={handleDefaultCreate}
-          disabled={!defaultCreateAvailable}
-          title={defaultCreateAvailable ? `Create ${label.toLowerCase()} tab` : defaultAvailability.reason}
-          trailing={terminalList ? <RunningTerminalCount terminals={terminalList.terminals} className="ml-auto" /> : undefined}
-          options={{ open, label: terminalList ? 'Terminals' : `Custom ${label.toLowerCase()} tab`, onToggle: toggleOptions }}
-        />
-      )}
-      {!inlineOptions && variant === 'button' && <div className="flex w-full items-stretch gap-1">
+      {!inlineOptions && <div className="flex w-full items-stretch gap-1">
         <button
           onClick={handleDefaultCreate}
           disabled={!defaultCreateAvailable}

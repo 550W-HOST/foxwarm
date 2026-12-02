@@ -31,15 +31,15 @@ try {
   const browserErrors = []
   page.on('pageerror', error => browserErrors.push(error.message))
 
-  // Brand row with settings and collapse; navigation rows; no footer.
+  // Brand row with settings and collapse; one row of navigation buttons; no footer.
   await page.waitForSelector('[data-sidebar-nav-list]')
-  assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => row.textContent.trim())), ['System', 'Tasks', 'Search', 'Code', 'Terminal'])
+  assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', buttons => buttons.map(button => button.getAttribute('aria-label') || button.textContent.trim())), ['System', 'Tasks', 'Search', 'Nodes'])
   assert.ok(await page.$('[data-sidebar-brand] button[aria-label="Open setup"]'))
   assert.ok(await page.$('[data-sidebar-brand] button[aria-label="Open UI settings"]'))
   assert.equal(await page.$('.foxwarm-sidebar-panel [data-sidebar-footer]'), null)
   // Toolbar: search, new session, display options.
   assert.deepEqual(await page.$$eval('.foxwarm-sidebar-panel :is(input[aria-label="Search sessions"], button[aria-label="New session"], button[aria-label="Session display options"])', items => items.map(item => item.getAttribute('aria-label'))), ['Search sessions', 'New session', 'Session display options'])
-  await page.click('[data-sidebar-nav="system"] > button')
+  await page.click('[data-sidebar-nav="system"]')
   await page.waitForSelector('[data-sidebar-nav="system"][data-active]')
   await page.waitForSelector('[data-session-id="worker"]')
   await shot(page, 'sidebar-ungrouped.png', sidebarClip)
@@ -121,7 +121,7 @@ try {
   // The collapsed rail keeps the same entries at the top.
   await page.click('button[title="Collapse sidebar"]')
   await page.waitForSelector('.w-12 [data-sidebar-nav-list]')
-  assert.deepEqual(await page.$$eval('.w-12 [data-sidebar-nav-list] button[aria-label]', buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history'])
+  assert.deepEqual(await page.$$eval('.w-12 [data-sidebar-nav-list] button[aria-label]', buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history', 'Nodes'])
   await shot(page, 'sidebar-collapsed.png', { x: 0, y: 0, width: 120, height: 400 })
 
   assert.deepEqual(browserErrors, [])

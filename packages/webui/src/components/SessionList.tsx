@@ -30,7 +30,6 @@ interface SessionListProps {
   codePath: string
   codeNodeId: string
   codeOpenInNewWindow: boolean
-  codeActive: boolean
   nodeTargets: readonly WebUiNodeTarget[]
   nodeTargetsError?: string
   onRefreshNodeTargets: () => void
@@ -61,7 +60,6 @@ export default function SessionList({
   codePath,
   codeNodeId,
   codeOpenInNewWindow,
-  codeActive,
   nodeTargets,
   nodeTargetsError,
   onRefreshNodeTargets,
@@ -159,10 +157,10 @@ export default function SessionList({
           className="m-auto max-h-[calc(var(--foxwarm-app-height,100dvh)-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-4 text-fw-text shadow-xl backdrop:bg-fw-overlay/40">
           <header className="mb-2 flex items-center justify-between gap-3"><h2 id="mobile-tool-title" className="text-base font-semibold text-fw-text-strong">{utility === 'code' ? 'Code' : 'Terminal'}</h2>
             <button type="button" onClick={() => setUtility(null)} aria-label="Close tools" className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover"><X className="h-5 w-5" /></button></header>
-          {utility === 'code' ? <CodeLaunchButton inlineOptions onCancel={() => setUtility(null)} path={codePath} nodeId={codeNodeId}
-            nodeTargets={nodeTargets} nodeTargetsError={nodeTargetsError} openInNewWindow={codeOpenInNewWindow} active={codeActive}
+          {utility === 'code' ? <CodeLaunchButton onCancel={() => setUtility(null)} path={codePath} nodeId={codeNodeId}
+            nodeTargets={nodeTargets} nodeTargetsError={nodeTargetsError} openInNewWindow={codeOpenInNewWindow}
             onOpen={(node, path) => {setUtility(null); onOpenCode(node, path)}} onNodeChange={onCodeNodeChange} onPathChange={onCodePathChange}
-            onOpenInNewWindowChange={onCodeOpenInNewWindowChange} onRefreshNodeTargets={onRefreshNodeTargets} />
+            onOpenInNewWindowChange={onCodeOpenInNewWindowChange} />
             : <CreateTabButton inlineOptions onCancel={() => setUtility(null)} defaultNodeId={defaultNodeId} defaultPath={defaultPath}
               onCreate={options => {setUtility(null); onCreateTerminalTab(options)}} nodeTargets={nodeTargets} nodeTargetsError={nodeTargetsError} onRefreshNodeTargets={onRefreshNodeTargets}
               terminalList={terminalList && { ...terminalList, onOpen: terminal => {setUtility(null); terminalList.onOpen(terminal)} }} />}

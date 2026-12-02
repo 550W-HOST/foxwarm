@@ -5,9 +5,11 @@ import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Terminal, Trash2 } fro
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
 import type { Session } from './SessionListCore'
 import type { WebUiNodeTarget } from '../nodeTargets'
-import { NodeStatusBadge, StatusBadge } from './StatusBadge'
+import { NodeTargetStatus } from './StatusBadge'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodeActionsModal from './NodeActionsModal'
+import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
+import { nodeLaunchDefaultPath, type NodeLaunchContext } from '../nodeLaunch'
 import { getArchitectureSessionNodeId } from '../architectureOperations'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
 import { formatActivityTime } from '../activityTime'
@@ -15,7 +17,10 @@ import { formatActivityTime } from '../activityTime'
 /** Pane width below which the table becomes a two-line list. */
 const NODE_TABLE_MIN_WIDTH = 640
 
-export default function SystemNodes({ nodes, error, sessions, sessionCounts, phone, onNodesChanged, onShowSessions }: {
+/** Code and Terminal on a Node row, opened like the Sidebar's Nodes menu does. */
+export type SystemNodeLaunch = NodeLaunchHandlers & { current: NodeLaunchContext }
+
+export default function SystemNodes({ nodes, error, sessions, sessionCounts, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending }: {
   nodes: WebUiNodeTarget[]
   error?: string | null
   /** Loaded Sessions, for the active count. */
@@ -25,6 +30,10 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
   phone: boolean
   onNodesChanged: () => Promise<void>
   onShowSessions: (nodeId: string) => void
+  /** Row Code and Terminal actions; absent where the page can't open them. */
+  launch?: SystemNodeLaunch
+  /** Approvals already watched by the page, so this section doesn't poll a second time. */
+  pending?: ReturnType<typeof useNodePendingApprovals>
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
@@ -41,7 +50,8 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
   const [nodeAction, setNodeAction] = useState<{ node: WebUiNodeTarget; action: 'command' | 'delete' } | null>(null)
   const [menu, setMenu] = useState<{ node: WebUiNodeTarget; anchor: ContextMenuAnchorRect; trigger: HTMLButtonElement } | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
-  const pending = useNodePendingApprovals(true)
+  const ownPending = useNodePendingApprovals(!sharedPending)
+  const pending = sharedPending ?? ownPending
   const active = useMemo(() => {
     const result = new Map<string, number>()
     for (const session of sessions) if (isSessionRuntimeActive(session)) { const id = getArchitectureSessionNodeId(session); result.set(id, (result.get(id) || 0) + 1) }
@@ -55,15 +65,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
     return [...nodes, ...unknown]
   }, [nodes, sessionCounts])
   const online = nodes.filter(node => node.online).length
-  // Connectivity is always shown; a Provider's unavailability and a required upgrade are separate
-  // warnings beside it.
-  const status = (node: WebUiNodeTarget) => node.unavailable ? <StatusBadge tone="warning" title="Not in the node directory.">Unavailable</StatusBadge> : (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      <NodeStatusBadge online={node.online} />
-      {node.availability === 'error' || node.availability === 'unavailable' ? <StatusBadge tone="warning">Unavailable</StatusBadge> : null}
-      {node.protocolStatus === 'upgrade-required' ? <StatusBadge tone="warning">Upgrade required</StatusBadge> : null}
-    </span>
-  )
+  const status = (node: WebUiNodeTarget) => <NodeTargetStatus node={node} />
   // A protocol explanation stays visible on the row, not only in its details.
   const protocolNote = (node: WebUiNodeTarget) => node.protocolMessage && node.protocolMessage !== 'upgrade required' ? <div className="mt-0.5 text-xs text-fw-warning" data-node-protocol-message>{node.protocolMessage}</div> : null
   // A Node is named once: its ID only when it differs from the display name, its type only when it
@@ -77,6 +79,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
     const running = active.get(node.id) || 0
     return <button type="button" data-node-sessions-link={node.id} onClick={() => onShowSessions(node.id)} className="whitespace-nowrap text-fw-accent hover:underline">{total}{running ? <span className="ml-1 text-fw-text-muted">({running} active)</span> : null}</button>
   }
+  const launchActions = (node: WebUiNodeTarget) => launch ? <NodeLaunchActions node={node} path={nodeLaunchDefaultPath(node.id, launch.current)} onOpenCode={launch.onOpenCode} onOpenTerminal={launch.onOpenTerminal} /> : null
   const actions = (node: WebUiNodeTarget) => node.credentialManaged ? (
     <button type="button" aria-label={`More actions for ${node.displayName}`} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
       onClick={event => setMenu({ node, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget })}
@@ -113,7 +116,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
                 <div className="flex items-center gap-2">
                   {toggle(node)}
                   <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-fw-text-strong">{node.displayName}</div><div className="mt-0.5 truncate text-xs text-fw-text-muted">{[nodeId(node), nodeType(node), lastSeen(node)].filter(Boolean).join(' · ')}</div>{protocolNote(node)}</div>
-                  {status(node)}{actions(node)}
+                  {status(node)}{launchActions(node)}{actions(node)}
                 </div>
                 <div className="mt-1 pl-6 text-xs text-fw-text-muted">Sessions {sessionsCell(node)}</div>
                 <div className="pl-6">{details(node)}</div>
@@ -123,7 +126,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
         ) : (
           <table className="w-full text-left text-xs" data-system-node-table="table">
             <thead className="text-[11px] text-fw-text-muted">
-              <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">Node</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Type</th><th className="px-3 py-2 font-medium">Last seen</th><th className="px-3 py-2 font-medium">Sessions</th><th className="w-10 px-2 py-2"><span className="sr-only">Actions</span></th></tr>
+              <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">Node</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Type</th><th className="px-3 py-2 font-medium">Last seen</th><th className="px-3 py-2 font-medium">Sessions</th><th className="px-2 py-2"><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody className="divide-y divide-fw-border-muted">
               {rows.map(node => (
@@ -134,7 +137,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
                     <td className="px-3 py-2 text-fw-text-muted">{nodeType(node)}</td>
                     <td className="px-3 py-2 text-fw-text-muted">{lastSeen(node)}</td>
                     <td className="px-3 py-2">{sessionsCell(node)}</td>
-                    <td className="px-2 py-2">{actions(node)}</td>
+                    <td className="px-2 py-2"><div className="flex items-center justify-end gap-0.5">{launchActions(node)}{actions(node)}</div></td>
                   </tr>
                   {expanded === node.id ? <tr className="!border-t-0"><td colSpan={6} className="px-4 pb-2 pl-10">{details(node)}</td></tr> : null}
                 </Fragment>

@@ -381,7 +381,7 @@ test('session header Code target preserves valid remote nodes, falls back safely
 })
 
 test('visible Code launch labels avoid the VS Code brand and terminal context hint is removed', async () => {
-  const files = ['../src/App.tsx', '../src/components/Sidebar.tsx', '../src/components/SessionList.tsx', '../src/components/CodeLaunchButton.tsx', '../src/components/Chat.tsx', '../src/components/GlobalUiSettingsMenu.tsx', '../src/components/VscodeWebFrameHost.tsx']
+  const files = ['../src/App.tsx', '../src/components/Sidebar.tsx', '../src/components/SessionList.tsx', '../src/components/CodeLaunchButton.tsx', '../src/components/NodesMenu.tsx', '../src/components/NodeLaunchActions.tsx', '../src/nodeLaunch.ts', '../src/components/Chat.tsx', '../src/components/GlobalUiSettingsMenu.tsx', '../src/components/VscodeWebFrameHost.tsx']
   const contents = await Promise.all(files.map((file) => readFile(new URL(file, import.meta.url), 'utf8')))
   assert.equal(contents.some((content) => /VS Code/i.test(content)), false)
   const terminalButton = await readFile(new URL('../src/components/CreateTabButton.tsx', import.meta.url), 'utf8')

@@ -1,5 +1,6 @@
 import { useBoundedSessionList } from '../boundedSessionList'
 import CollapsedSidebar from './CollapsedSidebar'
+import type { NodesMenuOptions } from './NodesMenu'
 
 interface CollapsedSidebarContainerProps {
   currentSession: string
@@ -14,6 +15,7 @@ interface CollapsedSidebarContainerProps {
   onSelectTasks?: () => void
   onToggleCollapsed: () => void
   unreadSessionIds?: ReadonlySet<string>
+  nodesMenu?: NodesMenuOptions
 }
 
 export default function CollapsedSidebarContainer(props: CollapsedSidebarContainerProps) {

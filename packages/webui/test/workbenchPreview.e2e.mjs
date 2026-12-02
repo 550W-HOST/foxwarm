@@ -1202,13 +1202,14 @@ test('old preview records disappear without removing kept or system tabs; canoni
 test('global history entry opens a persistent workbench tab without a chat composer', async () => {
   const page = await openFixture()
   try {
-    // Top navigation rows: System, Tasks, Search, Code, Terminal; the sidebar has no footer.
+    // One navigation row: System, Tasks, Search, Nodes; the sidebar has no footer.
     assert.equal(await page.$('.foxwarm-sidebar-panel [data-sidebar-footer]'), null)
-    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => row.getAttribute('data-sidebar-nav'))), ['system', 'tasks', 'search', 'code', 'terminal'])
-    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => Math.round(row.getBoundingClientRect().height))), [32, 32, 32, 32, 32])
-    const search = '[data-sidebar-nav="search"] > button'
+    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => row.getAttribute('data-sidebar-nav'))), ['system', 'tasks', 'search', 'nodes'])
+    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => Math.round(row.getBoundingClientRect().height))), [32, 32, 32, 32])
+    const search = '[data-sidebar-nav="search"]'
     assert.equal(await page.$$eval('button[title="Search history"]', buttons => buttons.length), 1)
-    assert.equal(await page.$eval(search, button => button.textContent.trim()), 'Search')
+    // The default 256px Sidebar is too narrow for every label, so the buttons show icons only.
+    assert.equal(await page.$eval(search, button => [button.textContent.trim(), button.getAttribute('aria-label')].join('|')), '|Search')
     assert.ok(await page.$(`${search} svg.lucide-search`))
     if (process.env.FOXWARM_HISTORY_SCREENSHOT_DIR) await (await page.$('[data-sidebar-nav-list]'))?.screenshot({ path: `${process.env.FOXWARM_HISTORY_SCREENSHOT_DIR}/sidebar-nav-search.png` })
     if (process.env.FOXWARM_HISTORY_SCREENSHOT_DIR) await (await page.$('.foxwarm-chat-root .sticky'))?.screenshot({ path: `${process.env.FOXWARM_HISTORY_SCREENSHOT_DIR}/chat-find-header.png` })
@@ -1232,7 +1233,7 @@ test('global history entry opens a persistent workbench tab without a chat compo
 test('History tabs keep independent drafts/results across entries, pane collapse, and mobile list hiding', async () => {
   const page = await openFixture({ split: true })
   try {
-    const footer = '[data-sidebar-nav="search"] > button'
+    const footer = '[data-sidebar-nav="search"]'
     await page.click(footer)
     await page.waitForSelector('[data-history-search-view]')
     const firstTabId = await page.$eval('[data-tab-id^="history:"]', tab => tab.getAttribute('data-tab-id'))
@@ -1330,7 +1331,7 @@ test('collapsed rail keeps the navigation entries at the top and mobile uses its
     await page.click('button[title="Collapse sidebar"]')
     const rail = '.w-12 [data-sidebar-nav-list]'
     await page.waitForSelector(`${rail} button[aria-label="Search history"]`)
-    assert.deepEqual(await page.$$eval(`${rail} button[aria-label]`, buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history'])
+    assert.deepEqual(await page.$$eval(`${rail} button[aria-label]`, buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history', 'Nodes'])
     assert.ok(await page.$(`${rail} button[aria-label="Search history"] svg.lucide-search`))
     assert.equal(await page.$('.w-12 [data-sidebar-footer]'), null)
     assert.ok(await page.$('.w-12 button[aria-label="New session"]'))
@@ -1379,7 +1380,7 @@ test('opening an existing History tab from the footer expands its collapsed pane
   })
   try {
     await page.waitForSelector('[data-workbench-collapsed-tab="history:existing"]')
-    await page.click('[data-sidebar-nav="search"] > button')
+    await page.click('[data-sidebar-nav="search"]')
     await page.waitForSelector('[data-history-tab-id="history:existing"]')
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.root.children.find(pane => pane.id === 'pane-history').collapsed === false)
     assert.equal((await state(page)).tabsById['history:existing'].id, 'history:existing', 'the existing tab instance is activated rather than replaced')
@@ -1876,7 +1877,8 @@ test('Terminal single-tab chrome preserves status-row height and Close detaches 
       assert.deepEqual(await single.evaluate(() => window.__terminalDeletes), [], 'Close detaches; only kill ends the PTY')
       assert.equal((await state(single)).hash, '')
       if (viewportWidth === 1400) {
-        await single.click('button[title="Create terminal tab"]')
+        await single.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+        await single.click('[data-nodes-row][data-current] [data-node-launch="terminal"]')
         await single.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.tabsById).some(tab => tab.type === 'terminal' && tab.terminalId === 'term-reopened'))
         await single.waitForFunction(() => document.querySelector('[data-terminal-header]')?.textContent.includes('status ready'))
         const reopened = await state(single)
@@ -2011,14 +2013,14 @@ test('Tasks uses desktop singleton footers and an independent retained mobile pr
         assert.equal(await page.$$eval('#mobile-panel-tasks [data-tasks-view]', nodes => nodes.length), 1)
         continue
       }
-      // Tasks is a top navigation entry, before Search, in the expanded sidebar and the rail.
-      const entry = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Tasks"]' : '[data-sidebar-nav="tasks"] > button'
-      const search = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Search history"]' : '[data-sidebar-nav="search"] > button'
+      const entry = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Tasks"]' : '[data-sidebar-nav="tasks"]'
+      const search = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Search history"]' : '[data-sidebar-nav="search"]'
       await page.waitForSelector(entry)
       assert.ok(await page.$(`${entry} svg.lucide-clipboard-list`))
-      assert.equal(await page.$eval(entry, button => button.textContent.trim()), surface === 'collapsed' ? '' : 'Tasks')
-      const [tasksBottom, searchTop] = await Promise.all([page.$eval(entry, e => e.getBoundingClientRect().bottom), page.$eval(search, e => e.getBoundingClientRect().top)])
-      assert.ok(tasksBottom <= searchTop)
+      // Both are icon buttons at the default Sidebar width: before Search in the row, above it in the rail.
+      assert.deepEqual(await page.$eval(entry, button => [button.textContent.trim(), button.getAttribute('aria-label')]), ['', 'Tasks'])
+      const [tasks, searchBox] = await Promise.all([page.$eval(entry, e => e.getBoundingClientRect().toJSON()), page.$eval(search, e => e.getBoundingClientRect().toJSON())])
+      assert.ok(surface === 'collapsed' ? tasks.bottom <= searchBox.top : tasks.right <= searchBox.left)
       await page.click(entry)
       await page.waitForSelector('[data-tasks-view]')
       assert.equal((await state(page)).root.activeTabId, 'system:tasks')
@@ -2087,7 +2089,7 @@ test('Tasks restores from its deployment-relative route, stays singleton, and mo
     await page.reload({ waitUntil: 'domcontentloaded' })
     await waitForWebUiReady(page)
     await page.waitForSelector('[data-tasks-view]')
-    await page.click('[data-sidebar-nav="tasks"] > button')
+    await page.click('[data-sidebar-nav="tasks"]')
     assert.equal(Object.values((await state(page)).tabsById).filter(tab => tab.type === 'tasks').length, 1)
     await page.click('[data-tab-id="system:tasks"]', { button: 'right' })
     await page.waitForSelector('[role="menu"]')
@@ -3085,7 +3087,7 @@ test('Appearance Auto keeps independent choices and previews require explicit ap
   } finally { await page.close() }
 })
 
-test('Focused panes keep neutral outlines and Sidebar launchers are compact navigation rows', async () => {
+test('Focused panes keep neutral outlines and Sidebar navigation buttons are compact', async () => {
   const page = await openFixture({ tabs: [chat('e2e-a', false), chat('e2e-b', false)], split: true, splitSecondChat: true, responsiveChat: true, themeId: 'foxwarm.vector' })
   try {
     await page.waitForSelector(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-chat-root')
@@ -3093,11 +3095,11 @@ test('Focused panes keep neutral outlines and Sidebar launchers are compact navi
     await page.click(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-chat-root')
     assert.deepEqual(await page.$eval('[data-pane-id="pane-main"]', element => ({ border: getComputedStyle(element).borderColor, shadow: getComputedStyle(element).boxShadow })), before)
     assert.equal(before.shadow, 'none')
-    // Sidebar launchers are compact navigation rows, not bordered buttons.
-    for (const title of ['Open System', 'Open code', 'Create terminal tab']) {
-      const selector = `.foxwarm-sidebar-panel [data-sidebar-nav] > button[title="${title}"]`
-      const geometry = await page.$eval(selector, element => ({ border: getComputedStyle(element).borderTopWidth, height: Math.round(element.parentElement.getBoundingClientRect().height) }))
-      assert.deepEqual(geometry, { border: '0px', height: 32 }, title)
+    // Sidebar navigation is one row of compact buttons, not bordered buttons.
+    for (const key of ['system', 'tasks', 'search', 'nodes']) {
+      const selector = `.foxwarm-sidebar-panel [data-sidebar-nav="${key}"]`
+      const geometry = await page.$eval(selector, element => ({ border: getComputedStyle(element).borderTopWidth, height: Math.round(element.getBoundingClientRect().height) }))
+      assert.deepEqual(geometry, { border: '0px', height: 32 }, key)
     }
   } finally { await page.close() }
 })

@@ -1,48 +1,90 @@
-import type { ComponentType, ReactNode } from 'react'
-import { ChevronDown } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
+import { navLabelsFit } from '../nodeLaunch'
 
-/** Row shell of a sidebar navigation entry; the active entry is highlighted. */
-export const sidebarNavRowClass = (active: boolean) => `group flex h-8 min-w-0 items-center rounded-md transition-colors ${active
-  ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40'
-  : 'text-fw-text hover:bg-fw-hover dark:text-fw-text-strong'}`
-
-const mainClass = 'flex h-full min-w-0 flex-1 items-center gap-2.5 rounded-md px-2 text-left text-sm font-medium focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40 disabled:cursor-not-allowed disabled:opacity-50'
-
-interface SidebarNavItemProps {
+export interface SidebarNavEntry {
+  key: string
   icon: ComponentType<{ className?: string }>
   label: string
+  title: string
   active?: boolean
   onClick: () => void
-  title?: string
-  disabled?: boolean
-  /** Trailing content inside the row, such as an indicator. */
+  /** Shown after the icon (and label), such as a count. */
   trailing?: ReactNode
-  /** Options toggle at the row end. */
-  options?: { open: boolean; label: string; onToggle: () => void }
-  dataNav?: string
+  /** Overlaid on the icon, such as an attention dot. */
+  decoration?: ReactNode
+  buttonRef?: Ref<HTMLButtonElement>
+  /** For a button that opens a popover. */
+  popup?: { open: boolean }
 }
 
-/** One icon + text navigation row, with an optional options chevron at the row end. */
-export function SidebarNavItem({ icon: Icon, label, active = false, onClick, title, disabled, trailing, options, dataNav }: SidebarNavItemProps) {
+const GAP = 4
+const buttonClass = 'flex h-8 min-w-0 items-center justify-center gap-1.5 rounded-md px-2 text-sm font-medium whitespace-nowrap'
+
+/**
+ * The Sidebar's navigation: one row of icon buttons with tooltips. When the row is wide enough for
+ * every label it shows them all beside their icons; otherwise none, so a label is never cut. The
+ * row measures its own width, so it follows Sidebar resizing rather than the viewport.
+ */
+export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
+  const rowRef = useRef<HTMLDivElement>(null)
+  const measureRef = useRef<HTMLDivElement>(null)
+  const [labels, setLabels] = useState(false)
+  useLayoutEffect(() => {
+    const row = rowRef.current
+    const measure = measureRef.current
+    if (!row || !measure) return
+    const update = () => {
+      const widths = [...measure.children].map(child => child.getBoundingClientRect().width)
+      setLabels(navLabelsFit(row.clientWidth, widths, GAP))
+    }
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(row)
+    observer.observe(measure)
+    return () => observer.disconnect()
+  }, [entries.length])
+
+  const content = (entry: SidebarNavEntry, withLabel: boolean) => {
+    const Icon = entry.icon
+    return (
+      <>
+        <span className="relative inline-flex shrink-0">
+          <Icon className="h-4 w-4" />
+          {entry.decoration}
+        </span>
+        {withLabel ? <span>{entry.label}</span> : null}
+        {entry.trailing}
+      </>
+    )
+  }
+
   return (
-    <div className={sidebarNavRowClass(active)} data-sidebar-nav={dataNav} data-active={active || undefined}>
-      <button type="button" onClick={onClick} disabled={disabled} title={title} aria-current={active ? 'page' : undefined} className={mainClass}>
-        <Icon className="h-4 w-4 shrink-0" />
-        <span className="min-w-0 truncate">{label}</span>
-        {trailing}
-      </button>
-      {options ? (
+    <nav ref={rowRef} className="relative flex items-center" style={{ gap: GAP }} aria-label="Workspace" data-sidebar-nav-list data-sidebar-nav-labels={labels || undefined}>
+      {entries.map(entry => (
         <button
+          key={entry.key}
+          ref={entry.buttonRef}
           type="button"
-          onClick={options.onToggle}
-          title={options.label}
-          aria-label={options.label}
-          aria-expanded={options.open}
-          className="mr-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-fw-text-muted hover:bg-fw-selected hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
+          data-sidebar-nav={entry.key}
+          data-active={entry.active || undefined}
+          onClick={entry.onClick}
+          title={entry.title}
+          aria-label={labels ? undefined : entry.label}
+          aria-current={entry.active && !entry.popup ? 'page' : undefined}
+          aria-haspopup={entry.popup ? 'dialog' : undefined}
+          aria-expanded={entry.popup ? entry.popup.open : undefined}
+          // With labels each button keeps its natural width and shares the rest; icons share equally.
+          className={`${buttonClass} ${labels ? 'flex-auto' : 'flex-1'} transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40 ${entry.active || entry.popup?.open
+            ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40'
+            : 'text-fw-text hover:bg-fw-hover dark:text-fw-text-strong'}`}
         >
-          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${options.open ? 'rotate-180' : ''}`} />
+          {content(entry, labels)}
         </button>
-      ) : null}
-    </div>
+      ))}
+      {/* Natural widths with labels, for the all-or-nothing switch. */}
+      <div ref={measureRef} aria-hidden="true" className="pointer-events-none invisible absolute left-0 top-0 flex h-0 w-max overflow-hidden" style={{ gap: GAP }}>
+        {entries.map(entry => <span key={entry.key} className={`${buttonClass} shrink-0`}>{content({ ...entry, decoration: null }, true)}</span>)}
+      </div>
+    </nav>
   )
 }

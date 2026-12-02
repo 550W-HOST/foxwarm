@@ -4,7 +4,8 @@ import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, Work
 import type { Session } from './SessionListCore'
 import type { TokenUsage } from './TokenUsageDetails'
 import AgentCreationMenu from './AgentCreationMenu'
-import SystemNodes from './SystemNodes'
+import SystemNodes, { type SystemNodeLaunch } from './SystemNodes'
+import type { useNodePendingApprovals } from './NodeOnboardingModal'
 import SystemTimers, { SessionTimersSection } from './SystemTimers'
 import SystemWebhooks, { useWebhookList } from './SystemWebhooks'
 import SystemUsage from './SystemUsage'
@@ -72,6 +73,10 @@ interface SystemViewProps {
   sessionsRequest?: { status: ArchitectureStatusFilter; nonce: number } | null
   /** Opens the Usage section for this period; a new nonce repeats the request. */
   usageRequest?: { period: UsagePeriod; nonce: number } | null
+  /** Code and Terminal actions on Node rows. */
+  nodeLaunch?: SystemNodeLaunch
+  /** Node approvals the page already watches. */
+  nodePendingApprovals?: ReturnType<typeof useNodePendingApprovals>
 }
 
 /** The Agents inspector's selection, kept while System is unmounted (one System tab exists). */
@@ -91,6 +96,8 @@ export default function SystemView({
   agentRequest,
   sessionsRequest,
   usageRequest,
+  nodeLaunch,
+  nodePendingApprovals,
 }: SystemViewProps) {
   const tabHeader = useWorkbenchTabHeader()
   const phone = useMobileChatViewport() && !tabHeader
@@ -639,7 +646,7 @@ export default function SystemView({
     ) : section === 'timers' ? (
       <SystemTimers phone={phone} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
     ) : (
-      <SystemNodes nodes={nodeTargets} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} />
+      <SystemNodes nodes={nodeTargets} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
     )
   )
 

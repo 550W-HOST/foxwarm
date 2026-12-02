@@ -38,16 +38,14 @@ export function useAppWindow(): boolean {
 }
 
 export type NewWindowCopy = {
-  /** Tooltip of the sidebar Code item when Code opens outside the workbench. */
-  codeTooltip: string
   /** The Code option that opens Code outside the workbench. */
   codeOption: string
 }
 
 export function newWindowCopy(appWindow: boolean): NewWindowCopy {
   return appWindow
-    ? { codeTooltip: 'Open code in a new window', codeOption: 'Open in new window' }
-    : { codeTooltip: 'Open code in a new browser tab', codeOption: 'Open in new browser tab' }
+    ? { codeOption: 'Open in new window' }
+    : { codeOption: 'Open in new browser tab' }
 }
 
 /** Confirmation before a chat link opens: in an app window it names where the link goes. */

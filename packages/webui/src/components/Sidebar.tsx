@@ -1,17 +1,15 @@
-import { PanelLeftClose, PanelLeftOpen, Search, Network, ClipboardList } from 'lucide-react'
-import { SidebarNavItem } from './SidebarNav'
+import { PanelLeftClose, PanelLeftOpen, Search, Network, ClipboardList, Server } from 'lucide-react'
+import { SidebarNavRow, type SidebarNavEntry } from './SidebarNav'
+import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
+import { RunningTerminalCount } from './TerminalList'
 import SessionListCore from './SessionListCore'
 import type { BoundedSessionListPresentationProps, Session } from './SessionListCore'
 import type { SessionIdleNotificationMode } from '../sessionIdleNotifications'
-import CreateTabButton from './CreateTabButton'
 import InstanceBrand, { type InstanceBranding } from './InstanceBrand'
-import CodeLaunchButton from './CodeLaunchButton'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
 import { useState } from 'react'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
-import type { WebUiNodeTarget } from '../nodeTargets'
-import type { TerminalListOptions } from './TerminalList'
 
 interface SidebarProps {
   sessions: Session[]
@@ -31,19 +29,8 @@ interface SidebarProps {
   onSelectSetup: () => void
   onSelectLogs?: () => void
   onSelectTasks?: () => void
-  codePath: string
-  codeNodeId: string
-  codeOpenInNewWindow: boolean
-  codeActive: boolean
-  nodeTargets: readonly WebUiNodeTarget[]
-  nodeTargetsError?: string
-  onRefreshNodeTargets: () => void
-  onOpenCode: (nodeId: string, path: string) => void
-  onCodeNodeChange: (nodeId: string) => void
-  onCodePathChange: (path: string) => void
-  onCodeOpenInNewWindowChange: (enabled: boolean) => void
-  onCreateTerminalTab: (options?: { nodeId?: string; path?: string }) => void
-  terminalList?: TerminalListOptions
+  /** The Nodes menu: Code and terminals on each Node, approvals and running terminals. */
+  nodesMenu: NodesMenuOptions
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
   onCreateSession: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code', parentSessionId?: string) => Promise<void>
   onToggleCollapsed: () => void
@@ -74,19 +61,7 @@ export default function Sidebar({
   onSelectSetup,
   onSelectLogs,
   onSelectTasks,
-  codePath,
-  codeNodeId,
-  codeOpenInNewWindow,
-  codeActive,
-  nodeTargets,
-  nodeTargetsError,
-  onRefreshNodeTargets,
-  onOpenCode,
-  onCodeNodeChange,
-  onCodePathChange,
-  onCodeOpenInNewWindowChange,
-  onCreateTerminalTab,
-  terminalList,
+  nodesMenu,
   onCreateAgent,
   onCreateSession,
   onToggleCollapsed,
@@ -98,10 +73,19 @@ export default function Sidebar({
   branding = DEFAULT_BRANDING,
 }: SidebarProps) {
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
-  const defaultNodeId = currentSessionRecord?.currentNode || 'master'
-  const defaultPath = currentSessionRecord?.cwd || '/'
+  const nodes = useNodesMenu(nodesMenu, 'below')
+  const navEntries: SidebarNavEntry[] = [
+    { key: 'system', icon: Network, label: 'System', title: 'Open System', active: currentView === 'agents', onClick: onSelectArchitecture },
+    ...(onSelectTasks ? [{ key: 'tasks', icon: ClipboardList, label: 'Tasks', title: 'Tasks', active: currentView === 'tasks', onClick: onSelectTasks }] : []),
+    { key: 'search', icon: Search, label: 'Search', title: 'Search history', active: activeTabType === 'search', onClick: onSelectSearch },
+    {
+      key: 'nodes', icon: Server, label: 'Nodes', title: 'Nodes', active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
+      trailing: <RunningTerminalCount terminals={nodesMenu.terminalList?.terminals} />,
+      decoration: <PendingApprovalsDot total={nodes.pendingTotal} className="-right-1 -top-1" />,
+    },
+  ]
 
-  // Brand row with settings, then navigation rows (icon + text), then the Session list.
+  // Brand row with settings, then one row of navigation buttons, then the Session list.
   // Under a window frame the brand row is the title row's left end (index.css).
   return (
     <div className="foxwarm-sidebar-panel h-full bg-fw-sidebar-surface border-r border-fw-border flex flex-col" data-frame-row="column">
@@ -129,34 +113,8 @@ export default function Sidebar({
       </div>
       <div className="foxwarm-sidebar-body flex min-h-0 flex-1 flex-col">
         <div className="foxwarm-sidebar-nav shrink-0 px-3 pb-2 border-b border-fw-border">
-          <nav className="space-y-0.5" aria-label="Workspace" data-sidebar-nav-list>
-            <SidebarNavItem icon={Network} label="System" active={currentView === 'agents'} onClick={onSelectArchitecture} title="Open System" dataNav="system" />
-            {onSelectTasks && <SidebarNavItem icon={ClipboardList} label="Tasks" active={currentView === 'tasks'} onClick={onSelectTasks} dataNav="tasks" />}
-            <SidebarNavItem icon={Search} label="Search" active={activeTabType === 'search'} onClick={onSelectSearch} title="Search history" dataNav="search" />
-            <CodeLaunchButton
-              path={codePath}
-              nodeId={codeNodeId}
-              nodeTargets={nodeTargets}
-              nodeTargetsError={nodeTargetsError}
-              openInNewWindow={codeOpenInNewWindow}
-              active={codeActive}
-              onOpen={onOpenCode}
-              onNodeChange={onCodeNodeChange}
-              onPathChange={onCodePathChange}
-              onOpenInNewWindowChange={onCodeOpenInNewWindowChange}
-              onRefreshNodeTargets={onRefreshNodeTargets}
-            />
-            <CreateTabButton
-              variant="nav"
-              defaultNodeId={defaultNodeId}
-              defaultPath={defaultPath}
-              onCreate={(options) => onCreateTerminalTab(options)}
-              nodeTargets={nodeTargets}
-              nodeTargetsError={nodeTargetsError}
-              onRefreshNodeTargets={onRefreshNodeTargets}
-              terminalList={terminalList}
-            />
-          </nav>
+          <SidebarNavRow entries={navEntries} />
+          {nodes.element}
         </div>
 
         <div className="flex-1 min-h-0">

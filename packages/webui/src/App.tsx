@@ -33,6 +33,9 @@ import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsCha
 import { getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
+import type { NodesMenuOptions } from './components/NodesMenu'
+import { useNodePendingApprovals } from './components/NodeOnboardingModal'
+import type { SystemNodeLaunch } from './components/SystemNodes'
 import { parseTerminalRegistry, requestTerminalKill, terminalKillConfirmation, type TerminalRegistryRecord } from './terminalRegistry'
 import { reloadInstallationChatDefaults, useChatPreferences } from './chatPreferences'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
@@ -525,6 +528,8 @@ function App() {
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
   const [nodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([MASTER_NODE_TARGET])
   const [nodeTargetsError, setNodeTargetsError] = useState('')
+  // Node approvals for the Sidebar's Nodes dot, polled like System › Nodes, which shares the result.
+  const nodePendingApprovals = useNodePendingApprovals(!isMobile)
 
 
   const tabsById = useWorkbenchStore((state) => state.tabsById)
@@ -1264,6 +1269,25 @@ function App() {
     onRefresh: () => { void fetchActiveTerminals() },
   }
 
+  const nodeLaunch: SystemNodeLaunch = {
+    current: { nodeId: currentContextSessionRecord?.currentNode, cwd: currentContextSessionRecord?.cwd },
+    onOpenCode: (nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' }),
+    onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/' }),
+  }
+  const nodesMenuOptions: NodesMenuOptions = {
+    ...nodeLaunch,
+    nodeTargets,
+    nodeTargetsError,
+    onRefreshNodeTargets: () => { void fetchNodeTargets() },
+    openInNewWindow: codeOpenInNewWindow,
+    onOpenInNewWindowChange: updateCodeOpenInNewWindow,
+    terminalList: terminalListOptions,
+    pending: nodePendingApprovals,
+    onNodesChanged: fetchNodeTargets,
+    onOpenAllNodes: () => openNodesTab(),
+    active: focusedActiveTab?.type === 'vscode' || focusedActiveTab?.type === 'terminal',
+  }
+
   const closeTerminalTabsFor = (terminalId: string) => {
     const current = useWorkbenchStore.getState().tabsById
     Object.values(current).forEach((tab) => {
@@ -1797,6 +1821,8 @@ function App() {
             sessionsRequest={sessionsFilterRequest}
             usageRequest={usageRequest}
             onOpenSetupAuthorization={() => openSetupView({ tab: 'authorization' })}
+            nodeLaunch={nodeLaunch}
+            nodePendingApprovals={isMobile ? undefined : nodePendingApprovals}
             onOpenAgentMemory={(memoryRoot: string, filePath?: string) => {
               const workspace = { nodeId: 'master', path: memoryRoot }
               if (filePath) openCodeFile({ kind: 'openFile', nodeId: 'master', path: filePath }, workspace)
@@ -2266,7 +2292,6 @@ function App() {
           codePath={codePath}
           codeNodeId={codeNodeId}
           codeOpenInNewWindow={codeOpenInNewWindow}
-          codeActive={focusedActiveTab?.type === 'vscode'}
           nodeTargets={nodeTargets}
           nodeTargetsError={nodeTargetsError}
           onRefreshNodeTargets={() => { void fetchNodeTargets() }}
@@ -2312,19 +2337,7 @@ function App() {
             onSelectSetup={openSetupView}
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
-            codePath={codePath}
-            codeNodeId={codeNodeId}
-            codeOpenInNewWindow={codeOpenInNewWindow}
-            codeActive={focusedActiveTab?.type === 'vscode'}
-            nodeTargets={nodeTargets}
-            nodeTargetsError={nodeTargetsError}
-            onRefreshNodeTargets={() => { void fetchNodeTargets() }}
-            onOpenCode={(nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' })}
-            onCodeNodeChange={updateCodeNodeId}
-            onCodePathChange={updateCodePath}
-            onCodeOpenInNewWindowChange={updateCodeOpenInNewWindow}
-            onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || currentContextSessionRecord?.currentNode || 'master', path: options?.path || currentContextSessionRecord?.cwd || '/' })}
-            terminalList={terminalListOptions}
+            nodesMenu={nodesMenuOptions}
             onCreateAgent={handleCreateAgent}
             onCreateSession={handleCreateSession}
             onToggleCollapsed={() => setSidebarCollapsed(true)}
@@ -2354,6 +2367,7 @@ function App() {
           onCreateSession={handleQuickCreateSession}
           onToggleCollapsed={() => setSidebarCollapsed(false)}
           unreadSessionIds={unreadSessionIds}
+          nodesMenu={nodesMenuOptions}
         />
       )}
       <div className="foxwarm-workbench-frame flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">

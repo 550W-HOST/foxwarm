@@ -1,6 +1,7 @@
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
-import { PanelLeftOpen, Plus, Search, ClipboardList, Network } from 'lucide-react'
+import { PanelLeftOpen, Plus, Search, ClipboardList, Network, Server } from 'lucide-react'
+import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
 import type { Session } from './SessionListCore'
 import { getSessionRuntimeStateName, isSessionRuntimeActive, getSessionRuntimeSummary } from '../sessionRuntimeState'
 
@@ -20,6 +21,8 @@ interface CollapsedSidebarProps {
   onSelectTasks?: () => void
   onToggleCollapsed: () => void
   unreadSessionIds?: ReadonlySet<string>
+  /** The Nodes menu, opened beside the rail. */
+  nodesMenu?: NodesMenuOptions
 }
 
 function getSessionInitial(session: Session): string {
@@ -44,6 +47,7 @@ export default function CollapsedSidebar({
   onSelectTasks,
   onToggleCollapsed,
   unreadSessionIds = new Set(),
+  nodesMenu,
 }: CollapsedSidebarProps) {
   const rootSessions = sessions
     .filter((s) => (s.pinned || !s.parentSessionId) && !s.archived)
@@ -69,6 +73,7 @@ export default function CollapsedSidebar({
           {onSelectArchitecture && <RailButton label="System" active={activeView === 'system'} onClick={onSelectArchitecture}><Network className="h-4 w-4" /></RailButton>}
           {onSelectTasks && <RailButton label="Tasks" active={activeView === 'tasks'} onClick={onSelectTasks}><ClipboardList className="h-4 w-4" aria-hidden="true" /></RailButton>}
           <RailButton label="Search history" active={activeView === 'search'} onClick={onSelectSearch}><Search className="h-4 w-4" /></RailButton>
+          {nodesMenu && <NodesRailButton options={nodesMenu} />}
         </div>
 
         {/* Session rail */}
@@ -120,6 +125,25 @@ export default function CollapsedSidebar({
         </div>
       </div>
     </div>
+  )
+}
+
+function NodesRailButton({ options }: { options: NodesMenuOptions }) {
+  const nodes = useNodesMenu(options, 'beside')
+  const count = options.terminalList?.terminals?.length || 0
+  return (
+    <>
+      <button ref={nodes.triggerRef} type="button" onClick={nodes.toggle} title="Nodes" aria-label="Nodes" aria-haspopup="dialog" aria-expanded={nodes.open}
+        data-sidebar-nav="nodes" data-active={options.active || undefined}
+        className={`relative flex h-8 w-8 items-center justify-center rounded-lg transition ${options.active || nodes.open ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong'}`}>
+        <Server className="h-4 w-4" aria-hidden="true" />
+        <PendingApprovalsDot total={nodes.pendingTotal} className="right-1 top-1" />
+        {count > 0 ? <span data-running-terminal-count={count} className="pointer-events-none absolute -bottom-0.5 -right-0.5 min-w-[14px] rounded-full bg-fw-neutral-surface px-0.5 text-center text-[10px] font-medium leading-[14px] tabular-nums text-fw-text-muted ring-1 ring-fw-border dark:bg-fw-surface-raised">
+          <span aria-hidden="true">{count}</span><span className="sr-only">{count === 1 ? '1 running terminal' : `${count} running terminals`}</span>
+        </span> : null}
+      </button>
+      {nodes.element}
+    </>
   )
 }
 

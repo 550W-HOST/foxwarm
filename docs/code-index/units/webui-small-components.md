@@ -15,8 +15,8 @@ A collection of small, reusable React UI components and utility functions for th
 - `CollapsedSidebar` — Fixed-width collapsed sidebar rail: expand, stacked Setup gear/settings dropdown, System/Tasks/Search icons, then New session and root-session avatar buttons
 - `AgentCreationMenu` — Shared Agents `+` control and single new-session/new-agent modal flow, including Agent tags plus inline validation/loading/error states
 - `agentCreation` helpers — Client validation and request-body helpers that omit an empty session ID so the backend generates the existing random name
-- `CreateTabButton` — Split button (or, with `variant="nav"`, a sidebar navigation row) for creating terminal tabs with custom node/path options; with `terminalList`, its dropdown and the mobile inline form also list running terminals ([TerminalList](./webui-terminal.md))
-- `CodeLaunchButton` — Sidebar navigation row (`SidebarNavItem`) with an options chevron for opening Code at a remembered node/path and controlling the global new-window default; its tooltip and option say "new window" in app windows and "new browser tab" in the browser ([app windows](./webui-app.md#app-windows-and-new-window-copy))
+- `CreateTabButton` — Split button (Code-embedded sidebar) or inline form (`inlineOptions`, the mobile Terminal tool) for creating terminal tabs with custom node/path options; with `terminalList`, its dropdown and the mobile inline form also list running terminals ([TerminalList](./webui-terminal.md))
+- `CodeLaunchButton` — the mobile Code tool's inline form for opening Code at a remembered node/path and controlling the global new-window default; its option says "new window" in app windows and "new browser tab" in the browser ([app windows](./webui-app.md#app-windows-and-new-window-copy)). Desktop launches come from the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation).
 - `NodeTargetSelect` — Shared capability-aware Code/terminal node selector, built on `Select`
 - `Select` — The WebUI's only choice control ([D-webui-shared-select](#d-webui-shared-select)): `field` takes its look from the adjacent inputs' classes, `toolbar` is the compact filter control; options are `{ value, label, disabled? }`
 - `reduceSelectKey` / `typeaheadIndex` / `stepEnabledIndex` — Pure keyboard model of the desktop list (`selectKeyboard.ts`)
@@ -61,7 +61,7 @@ A collection of small, reusable React UI components and utility functions for th
 | `ReasoningCard({ ... })` | ~78–120 | Expandable card rendering markdown reasoning with debounce support |
 | `hardReloadApp()` | ~5–15 | Unregisters service workers, clears caches, then reloads the page |
 | `ReloadAppButton({ ... })` | ~18–35 | Button component wrapping hardReloadApp with loading state |
-| `Sidebar({ ... })` | Sidebar.tsx | Brand row with settings and collapse, navigation rows, and the session list ([D-sidebar-navigation](./webui-session-list.md#d-sidebar-navigation)) |
+| `Sidebar({ ... })` | Sidebar.tsx | Brand row with settings and collapse, the navigation row with the Nodes menu, and the session list ([D-sidebar-navigation](./webui-sidebar-navigation.md#d-sidebar-navigation)) |
 | `buildCodeRegex(language)` | ~50–75 | Constructs a tokenizing regex for a given language |
 | `classifyToken(language, value)` | ~77–90 | Determines token kind (keyword, string, comment, etc.) from matched text |
 | `SyntaxHighlightedText({ text, filePath })` | ~92–115 | Tokenizes and wraps code text in colored spans |
@@ -113,7 +113,7 @@ Sidebar and collapsed-rail settings delegate Setup (gear) and Logs actions to Ap
 
 ## Integration
 
-- `Sidebar` composes `SessionListCore`, `AgentCreationMenu`, `CreateTabButton`, and `GlobalUiSettingsMenu` to form the app's primary navigation surface; `CollapsedSidebar` is the desktop collapsed-state counterpart wired by `App.tsx` to the same session open/new-session callbacks.
+- `Sidebar` composes `SessionListCore`, `AgentCreationMenu`, `SidebarNavRow`, the Nodes menu and `GlobalUiSettingsMenu` to form the app's primary navigation surface; `CollapsedSidebar` is the desktop collapsed-state counterpart wired by `App.tsx` to the same session open/new-session callbacks.
 - `ReasoningCard` and `ThreadLineButton` are used within chat message rendering to display collapsible AI thinking blocks.
 - `ProcessingStatus` and `ImageParts` plug into the chat view to show session activity and inline images.
 - `ContentHeader` is a generic layout primitive used across detail/settings pages.

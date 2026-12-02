@@ -1,4 +1,5 @@
 import type { ComponentPropsWithoutRef } from 'react'
+import type { WebUiNodeTarget } from '../nodeTargets'
 
 type BadgeTone = 'muted' | 'accent' | 'success' | 'warning'
 
@@ -15,4 +16,19 @@ export function TaskStatusBadge({ status }: { status: string }) {
 
 export function NodeStatusBadge({ online }: { online: boolean }) {
   return <StatusBadge data-status={online ? 'online' : 'offline'} tone={online ? 'accent' : 'muted'}>{online ? 'Online' : 'Offline'}</StatusBadge>
+}
+
+/**
+ * A Node's state: connectivity always, with a Provider's unavailability and a required upgrade as
+ * separate warnings beside it. A Node missing from the directory is only `Unavailable`.
+ */
+export function NodeTargetStatus({ node }: { node: WebUiNodeTarget }) {
+  if (node.unavailable) return <StatusBadge tone="warning" title="Not in the node directory.">Unavailable</StatusBadge>
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <NodeStatusBadge online={node.online} />
+      {node.availability === 'error' || node.availability === 'unavailable' ? <StatusBadge tone="warning">Unavailable</StatusBadge> : null}
+      {node.protocolStatus === 'upgrade-required' ? <StatusBadge tone="warning">Upgrade required</StatusBadge> : null}
+    </span>
+  )
 }
