@@ -89,7 +89,7 @@ internal sealed class ModelRequestOwner(
         Action<Exception>? warning,
         CancellationToken cancellationToken,
         ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         Func<CancellationToken, Task<IReadOnlyList<JsonObject>?>>? prepareRetry = null,
         string journalPurpose = "low-level",
         int journalIteration = 0,
@@ -128,7 +128,7 @@ internal sealed class ModelRequestOwner(
         Action<Exception>? warning,
         CancellationToken cancellationToken,
         ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         Func<CancellationToken, Task<IReadOnlyList<JsonObject>?>>? prepareRetry = null,
         string journalPurpose = "low-level",
         int journalIteration = 0,
@@ -174,7 +174,7 @@ internal sealed class ModelRequestOwner(
         Action<Exception>? warning,
         CancellationToken cancellationToken,
         ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         Func<CancellationToken, Task<RequestHistory?>>? prepareRetry = null,
         string journalPurpose = "low-level",
         int journalIteration = 0,
@@ -301,7 +301,7 @@ internal sealed class ModelRequestOwner(
                     ? defaults
                     : defaults with
                     {
-                        Tools = definitions(),
+                        Tools = definitions(leaf),
                     };
                 if (plannerHistory?.NeedsShorterInput(leaf, instructions, requestDefaults.Tools) == true)
                 {

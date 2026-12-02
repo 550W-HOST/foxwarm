@@ -118,7 +118,7 @@ public sealed partial class AnthropicMessageThreadsTests
                 null,
                 token,
                 scope,
-                () =>
+                _ =>
                     new JsonArray(
                         Obj(
                             """{"name":"read","description":"Read","parameters":{"type":"object"}}"""

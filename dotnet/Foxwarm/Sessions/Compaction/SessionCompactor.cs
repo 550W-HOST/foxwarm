@@ -20,7 +20,7 @@ internal sealed partial class SessionCompactor
     private readonly ResponsesClientOptions baseOptions;
     private readonly ModelRequestOwner requests;
     private readonly AgentMemory memory;
-    private readonly Func<JsonArray>? definitions;
+    private readonly Func<ConcreteHostModel, JsonArray>? definitions;
     private readonly object gate = new();
     private readonly ConcurrentDictionary<CompactRun, Task> lifetimes = new();
     private CompactRun? active;
@@ -77,7 +77,7 @@ internal sealed partial class SessionCompactor
         ResponsesClientOptions baseOptions,
         ModelRequestOwner requests,
         AgentMemory memory,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         TimeProvider? timeProvider = null
     )
     {

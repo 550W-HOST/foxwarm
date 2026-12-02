@@ -11,7 +11,7 @@ internal sealed class SessionChatService(
     HostModels models,
     AgentMemory memory,
     Action<string, ResponsesStreamProgress> progress,
-    Func<JsonArray>? definitions = null,
+    Func<ConcreteHostModel, JsonArray>? definitions = null,
     TaskService? tasks = null
 ) : ISessionChatService
 {
@@ -161,8 +161,7 @@ internal sealed class SessionChatService(
                 async (leaf, effort, failover, token) =>
                 {
                     token.ThrowIfCancellationRequested();
-                    // Tool declarations and dispatch use the same captured concrete leaf as
-                    // this attempt, including virtual routes and automatic failover.
+                    // Dispatch tools against the same concrete leaf used for this attempt's declarations.
                     hosted.ToolModel = new(captured.Catalog, leaf, selectedRawModel);
                     var current = new EffectiveRequestSelection(
                         leaf.Key,

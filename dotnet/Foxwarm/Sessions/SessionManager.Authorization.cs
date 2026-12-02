@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Models;
 using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
@@ -790,37 +791,47 @@ internal sealed partial class SessionManager
         (source != "builtin" || name != "generate_image" || UsesSeparateImageGeneration(owner))
         && ToolVisible(VisibilityFor(owner), source, name, server, unknownNode, node, fixedArgs);
 
-    internal JsonArray ModelDefinitions(SessionOwner owner, JsonArray? explicitOverride = null)
+    // BTW captures these policy-visible candidates before its detached retry loop.
+    // Model-dependent capabilities are decided only after routing selects an attempt.
+    private RegisteredTool[] CaptureModelTools(SessionOwner owner)
     {
-        if (explicitOverride is not null)
-            return (JsonArray)explicitOverride.DeepClone();
         if (!IsCurrentOwner(owner))
             throw new InvalidOperationException(
                 "Model request source is no longer the current Session owner."
             );
+        var visibility = VisibilityFor(owner);
         // Default Node declarations describe the framework interface, not the selected
         // environment's capabilities or permission grant. Concrete dispatch checks both.
+        return tools
+            .Entries.Where(entry =>
+            {
+                var name = SessionWait.Text(entry.Definition["name"])!;
+                return (entry.DefaultInject || name == "generate_image")
+                    && (entry.Source == "node" || ToolVisible(visibility, entry.Source, name));
+            })
+            .OrderBy(entry => entry.Source == "node")
+            .ToArray();
+    }
+
+    private static JsonArray ModelDefinitions(RegisteredTool[] visible, ConcreteHostModel model)
+    {
+        var separateImages = ImageGenerationRequests.UsesSeparateRequest(model);
         return new JsonArray(
-            tools
-                .Entries.Where(entry =>
-                    (
-                        entry.DefaultInject
-                        || SessionWait.Text(entry.Definition["name"]) == "generate_image"
-                    )
-                    && (
-                        entry.Source == "node"
-                        || ToolVisible(
-                            owner,
-                            entry.Source,
-                            SessionWait.Text(entry.Definition["name"])!
-                        )
-                    )
+            visible
+                .Where(entry =>
+                    separateImages || SessionWait.Text(entry.Definition["name"]) != "generate_image"
                 )
-                .OrderBy(entry => entry.Source == "node")
                 .Select(entry => (JsonNode?)ToolCallControls.ForModel(entry.Definition))
                 .ToArray()
         );
     }
+
+    // Callers without a routed attempt (including the external runtime) have only
+    // the configured selection. A virtual route itself supplies no image capability.
+    internal JsonArray ModelDefinitions(SessionOwner owner, JsonArray? explicitOverride = null) =>
+        explicitOverride is not null
+            ? (JsonArray)explicitOverride.DeepClone()
+            : ModelDefinitions(CaptureModelTools(owner), models.Select(owner.Entry.Snapshot()).Model);
 
     // The external runtime receives the same visible model tool set as an internal Session.
     internal JsonArray RuntimeModelDefinitions(SessionOwner owner) =>

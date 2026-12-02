@@ -10,6 +10,7 @@ public sealed partial class RequestPrefixTests
 {
     [Theory]
     [InlineData(false, false, false, false, true)]
+    [InlineData(true, true, false, false, true)]
     [InlineData(false, false, true, false, false)]
     [InlineData(true, false, true, true, true)]
     [InlineData(true, true, true, false, false)]
@@ -79,7 +80,8 @@ public sealed partial class RequestPrefixTests
             background: background,
             hostedTools: hostedTools,
             overrideChoice: overrideChoice,
-            messageEffort: true
+            messageEffort: true,
+            routedSeparateImages: !hostedTools
         );
         var owner = await manager.CreateNamedAsync("main", "prefix", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
@@ -136,6 +138,7 @@ public sealed partial class RequestPrefixTests
         if (changeAfterSplit)
             await Append(owner, change);
         await Turn(owner);
+        Assert.False(owner.Processing);
         var before = owner.Entry.Snapshot();
         var memoryPath = Path.Combine(temp.Path, "work", "memory", "prefix.md");
         await File.WriteAllTextAsync(memoryPath, "Refreshed memory after compact commit.");
@@ -155,7 +158,7 @@ public sealed partial class RequestPrefixTests
         }
         else
             Assert.Equal(Instructions(captures[0]), Instructions(captures[1]));
-        Assert.True(JsonNode.DeepEquals(captures[0]["tools"], captures[1]["tools"]));
+        Assert.Equal(captures[0]["tools"]!.ToJsonString(), captures[1]["tools"]!.ToJsonString());
         Assert.True(JsonNode.DeepEquals(captures[0]["tool_choice"], captures[1]["tool_choice"]));
         var tools = captures[1]["tools"]!.AsArray();
         Assert.Equal(
@@ -191,7 +194,10 @@ public sealed partial class RequestPrefixTests
                 );
         }
         else
+        {
             Assert.All(tools, tool => Assert.Equal("function", tool!["type"]!.GetValue<string>()));
+            Assert.Contains(tools, tool => tool?["name"]?.ToString() == "generate_image");
+        }
         Assert.Equal(
             captures[0]["prompt_cache_key"]!.ToJsonString(),
             captures[1]["prompt_cache_key"]!.ToJsonString()
@@ -246,7 +252,12 @@ public sealed partial class RequestPrefixTests
                 );
             }
         );
-        await using var manager = await CreateManager(temp.Path, peer.BaseUri, providerNode: true);
+        await using var manager = await CreateManager(
+            temp.Path,
+            peer.BaseUri,
+            providerNode: true,
+            routedSeparateImages: true
+        );
         var owner = await manager.CreateNamedAsync("main", "placement-prefix", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         await Turn(owner);
@@ -288,6 +299,10 @@ public sealed partial class RequestPrefixTests
         await manager.RunBtwAsync(owner, "Synthetic offline side question.");
 
         Assert.Equal(9, captures.Count);
+        Assert.Contains(
+            captures[0]["tools"]!.AsArray(),
+            tool => tool?["name"]?.ToString() == "generate_image"
+        );
         Assert.All(
             captures,
             request => Assert.Equal(Instructions(captures[0]), Instructions(request))
@@ -334,7 +349,8 @@ public sealed partial class RequestPrefixTests
         bool background = false,
         bool hostedTools = false,
         bool overrideChoice = false,
-        bool messageEffort = false
+        bool messageEffort = false,
+        bool routedSeparateImages = false
     )
     {
         var data = Path.Combine(root, "data");
@@ -362,9 +378,14 @@ public sealed partial class RequestPrefixTests
             Path.Combine(data, "state", "models.yaml"),
             new JsonObject
             {
-                ["default"] = "synthetic/wire",
+                ["default"] = routedSeparateImages ? "route" : "synthetic/wire",
                 ["providers"] = new JsonObject
                 {
+                    ["route"] = new JsonObject
+                    {
+                        ["providerType"] = "session-hash",
+                        ["targets"] = new JsonArray("synthetic/wire"),
+                    },
                     ["synthetic"] = new JsonObject
                     {
                         ["providerType"] = websocket ? "openai-ws" : "openai-responses",
@@ -383,7 +404,8 @@ public sealed partial class RequestPrefixTests
                         },
                         ["imageGeneration"] = new JsonObject
                         {
-                            ["enabled"] = hostedTools,
+                            ["enabled"] = hostedTools || routedSeparateImages,
+                            ["mode"] = routedSeparateImages ? "separate" : "hosted",
                             ["model"] = "image-model",
                             ["action"] = "edit",
                             ["size"] = "1024x1024",

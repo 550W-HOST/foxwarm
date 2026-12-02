@@ -562,6 +562,41 @@ public sealed class SeparateImageGenerationTests
         Assert.Equal(0.5, body["temperature"]!.GetValue<double>());
     }
 
+    [Fact]
+    public async Task Idle_BTW_failover_matches_ordinary_tool_declarations_for_each_leaf()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await StreamingModelPeer.StartAsync(
+            false,
+            (context, number) => context.Send(number == 2 ? PrimaryFailure() : CompletedReply())
+        );
+        await using var manager = new SessionManager(
+            Path.Combine(temp.Path, "data"),
+            Path.Combine(temp.Path, "work"),
+            new(peer.Uri, "m", "p/m", "", "", 1000),
+            Catalog(peer.Uri, false, route: "failover", secondaryMode: "hosted")
+        );
+        await manager.LoadMainHostAsync();
+        var owner = await manager.CreateNamedAsync("main", "btw-failover", null, null);
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("First turn"));
+        await owner.DrainForegroundAsync();
+        Assert.False(owner.Processing);
+        await manager.RunBtwAsync(owner, "Side question");
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Next turn"));
+        await owner.DrainForegroundAsync();
+
+        Assert.Equal(
+            new[] { "m", "m", "n", "n" },
+            peer.Requests.Select(request => request["model"]!.ToString())
+        );
+        var tools = peer.Requests.Select(request => request["tools"]!.AsArray()).ToArray();
+        Assert.Contains(tools[0], tool => tool?["name"]?.ToString() == "generate_image");
+        Assert.Equal(tools[0].ToJsonString(), tools[1].ToJsonString());
+        Assert.DoesNotContain(tools[2], tool => tool?["name"]?.ToString() == "generate_image");
+        Assert.Contains(tools[2], tool => tool?["type"]?.ToString() == "image_generation");
+        Assert.Equal(tools[2].ToJsonString(), tools[3].ToJsonString());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -588,22 +623,7 @@ public sealed class SeparateImageGenerationTests
                         .Any(tool => tool?["type"]?.GetValue<string>() == "image_generation")
                 );
                 if (number == 1)
-                    await context.Send(
-                        new JsonObject
-                        {
-                            ["type"] = "response.failed",
-                            ["response"] = new JsonObject
-                            {
-                                ["id"] = "failed-primary",
-                                ["status"] = "failed",
-                                ["error"] = new JsonObject
-                                {
-                                    ["code"] = "server_error",
-                                    ["message"] = "primary failed",
-                                },
-                            },
-                        }
-                    );
+                    await context.Send(PrimaryFailure());
                 else if (number == 2)
                     await context.Send(
                         Complete(
@@ -621,18 +641,7 @@ public sealed class SeparateImageGenerationTests
                 {
                     Assert.Equal(3, number);
                     Assert.Contains("tool_authorization_denied", body.ToJsonString());
-                    await context.Send(
-                        Complete(
-                            new JsonObject
-                            {
-                                ["type"] = "message",
-                                ["role"] = "assistant",
-                                ["content"] = new JsonArray(
-                                    new JsonObject { ["type"] = "output_text", ["text"] = "Done." }
-                                ),
-                            }
-                        )
-                    );
+                    await context.Send(CompletedReply());
                 }
             }
         );
@@ -650,4 +659,32 @@ public sealed class SeparateImageGenerationTests
         Assert.Equal(3, peer.Requests.Count);
         Assert.Empty(await manager.Journal.ListAsync(owner.Id, "image-generation", null, null, 10));
     }
+
+    private static JsonObject PrimaryFailure() =>
+        new()
+        {
+            ["type"] = "response.failed",
+            ["response"] = new JsonObject
+            {
+                ["id"] = "failed-primary",
+                ["status"] = "failed",
+                ["error"] = new JsonObject
+                {
+                    ["code"] = "server_error",
+                    ["message"] = "primary failed",
+                },
+            },
+        };
+
+    private static JsonObject CompletedReply() =>
+        Complete(
+            new JsonObject
+            {
+                ["type"] = "message",
+                ["role"] = "assistant",
+                ["content"] = new JsonArray(
+                    new JsonObject { ["type"] = "output_text", ["text"] = "Done." }
+                ),
+            }
+        );
 }
