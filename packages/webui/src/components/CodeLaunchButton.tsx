@@ -10,6 +10,10 @@ import { newWindowCopy, useAppWindow } from '../appWindow'
 interface CodeLaunchButtonProps {
   path: string
   nodeId: string
+  /** Without a master Node there is no default target: Code opens only a chosen, available Node. */
+  nodeRequired?: boolean
+  /** False until the user has chosen a Node in this browser; `nodeId` is then only a suggestion. */
+  nodeChosen?: boolean
   nodeTargets: readonly WebUiNodeTarget[]
   nodeTargetsError?: string
   openInNewWindow: boolean
@@ -26,6 +30,8 @@ interface CodeLaunchButtonProps {
 export default function CodeLaunchButton({
   path,
   nodeId,
+  nodeRequired = false,
+  nodeChosen = true,
   nodeTargets,
   nodeTargetsError,
   openInNewWindow,
@@ -52,6 +58,12 @@ export default function CodeLaunchButton({
     }
   }, [nodeId, open, path])
 
+  // Without a default target, a suggestion that is no longer listed (master before the runtime's
+  // roots answered) gives way to the current one even while the options are open.
+  useEffect(() => {
+    if (nodeRequired && !nodeTargets.some(node => node.id === draftNodeId)) setDraftNodeId(nodeId)
+  }, [draftNodeId, nodeId, nodeRequired, nodeTargets])
+
   useEffect(() => {
     if (!open || inlineOptions) return
     const handleClickOutside = (event: MouseEvent) => {
@@ -64,8 +76,22 @@ export default function CodeLaunchButton({
   const selectedTarget = preserveSelectedNodeTarget(nodeTargets, draftNodeId).find(node => node.id === draftNodeId)
   const selectedAvailability = selectedTarget ? getNodeTargetAvailability(selectedTarget, 'vscode-fs') : { available: false, reason: 'unavailable' }
 
+  const noNodes = nodeRequired && nodeTargets.length === 0
+  const currentTarget = nodeTargets.find(node => node.id === nodeId)
+  // Without a default target, Code opens directly only for a chosen Node that is available now;
+  // otherwise the launcher offers the Node list.
+  const directOpen = !nodeRequired || nodeChosen && !!currentTarget && getNodeTargetAvailability(currentTarget, 'vscode-fs').available
+
+  const toggleOptions = () => {
+    setPathError('')
+    setOpen((value) => {
+      if (!value) onRefreshNodeTargets?.()
+      return !value
+    })
+  }
+
   const submit = () => {
-    if (!selectedAvailability.available) return
+    if (noNodes || !selectedAvailability.available) return
     const normalized = normalizeCodePath(draftPath)
     if (!normalized) {
       setPathError('Enter an absolute POSIX path.')
@@ -94,19 +120,13 @@ export default function CodeLaunchButton({
           label="Code"
           active={active}
           dataNav="code"
-          onClick={() => onOpen(nodeId, path)}
+          onClick={() => directOpen ? onOpen(nodeId, path) : !open && toggleOptions()}
           title={openInNewWindow ? copy.codeTooltip : 'Open code'}
           trailing={openInNewWindow ? <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-70" aria-hidden="true" /> : undefined}
           options={{
             open,
             label: 'Open code options',
-            onToggle: () => {
-              setPathError('')
-              setOpen((value) => {
-                if (!value) onRefreshNodeTargets?.()
-                return !value
-              })
-            },
+            onToggle: toggleOptions,
           }}
         />
       )}
@@ -117,14 +137,14 @@ export default function CodeLaunchButton({
           <div className="mt-3 space-y-3">
             <div>
               <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">Node</label>
-              <NodeTargetSelect
+              {noNodes ? <div className="text-sm text-fw-text-muted">No nodes available.</div> : <NodeTargetSelect
                 value={draftNodeId}
                 nodes={nodeTargets}
                 requiredService="vscode-fs"
                 onChange={handleNodeChange}
-              />
+              />}
               {nodeTargetsError && <div className="mt-1 text-xs text-fw-danger dark:text-fw-danger">{nodeTargetsError}</div>}
-              {!selectedAvailability.available && !nodeTargetsError && (
+              {!noNodes && !selectedAvailability.available && !nodeTargetsError && (
                 <div className="mt-1 text-xs text-fw-warning dark:text-fw-warning">Selected node is {selectedAvailability.reason}.</div>
               )}
             </div>
@@ -165,7 +185,7 @@ export default function CodeLaunchButton({
               <button
                 type="button"
                 onClick={submit}
-                disabled={!selectedAvailability.available}
+                disabled={noNodes || !selectedAvailability.available}
                 className="rounded-lg bg-fw-accent px-3 py-2 text-sm text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50"
               >
                 Open code

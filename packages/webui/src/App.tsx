@@ -28,9 +28,9 @@ import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import type { SystemSection } from './components/SystemView'
 import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
-import { makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileTarget, type CodeTarget, type CodeOpenRequest } from './vscodeWeb'
+import { codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileTarget, type CodeTarget, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary } from './agentCreation'
-import { getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { defaultNodeTarget, getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
 import { parseTerminalRegistry, requestTerminalKill, terminalKillConfirmation, type TerminalRegistryRecord } from './terminalRegistry'
@@ -523,8 +523,17 @@ function App() {
   const [codePath, setCodePath] = useState(loadStoredCodePath)
   const [codeNodeId, setCodeNodeId] = useState(loadStoredCodeNodeId)
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
-  const [nodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([MASTER_NODE_TARGET])
+  const [directoryNodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([MASTER_NODE_TARGET])
   const [nodeTargetsError, setNodeTargetsError] = useState('')
+  // A runtime without a master Node reports no app/data roots: Code and terminals serve its Nodes
+  // only. Null until the roots answer; the launcher then offers the Node list instead of opening.
+  const [codeMasterState, setCodeMaster] = useState<boolean | null>(null)
+  const codeMaster = codeMasterState !== false
+  const nodeTargets = useMemo(() => codeMaster ? directoryNodeTargets : directoryNodeTargets.filter(node => node.id !== 'master'), [codeMaster, directoryNodeTargets])
+  const nodeOnlyTargets = nodeTargets.filter(node => node.id !== 'master')
+  const launcherCodeNodeId = codeMasterState === true || codeNodeId !== 'master'
+    ? codeNodeId
+    : (nodeOnlyTargets.find(node => getNodeTargetAvailability(node, 'vscode-fs').available) ?? nodeOnlyTargets[0])?.id ?? codeNodeId
 
 
   const tabsById = useWorkbenchStore((state) => state.tabsById)
@@ -815,6 +824,16 @@ function App() {
     }
   }, [])
 
+  const fetchCodeRoots = async () => {
+    try {
+      const res = await fetch(`${API_BASE_PATH}/vscode-web/fs/workspace-roots`)
+      setCodeMaster(res.ok ? codeRootsHaveMaster(await res.json()) : true)
+    } catch {
+      // Without the roots response, keep the master Code target the Main server always had.
+      setCodeMaster(true)
+    }
+  }
+
   const fetchNodeTargets = async () => {
     try {
       const res = await fetch(`${API_BASE_PATH}/nodes`)
@@ -834,8 +853,16 @@ function App() {
     void fetchWebUiSettings()
     void fetchActiveTerminals()
     void fetchNodeTargets()
+    void fetchCodeRoots()
     return undefined
   }, [])
+
+  // A Code tab for master can only have been restored from an earlier layout.
+  useEffect(() => {
+    if (codeMaster) return
+    const tab = allTabs.find(item => item.type === 'vscode' && item.nodeId === 'master')
+    if (tab) void closeWorkbenchTab(tab.id)
+  }, [codeMaster, allTabs])
 
   useEffect(() => {
     allTabs.forEach((tab) => {
@@ -1000,6 +1027,7 @@ function App() {
   }
 
   const requestEmbeddedCode = (target: CodeTarget, request: CodeOpenRequest): Promise<unknown> => {
+    if (!codeMaster && target.nodeId === 'master') return Promise.reject(new Error('Choose a Node to open in Code.'))
     let frame = codeFrames.get(target.nodeId)
     if (!frame) {
       frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, request.kind === 'openCommit' ? undefined : target, { embedded: true, nodeId: target.nodeId }).toString())
@@ -1017,6 +1045,7 @@ function App() {
   }
 
   const openCode = (target: CodeTarget, forceNewWindow = false) => {
+    if (!codeMaster && target.nodeId === 'master') return
     if (codeOpenInNewWindow || forceNewWindow) {
       window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target).toString(), '_blank', 'noopener,noreferrer')
       return
@@ -1727,12 +1756,12 @@ function App() {
           onBack={onBack}
           onNewSession={async () => { try { await handleCreateSession(sessionRecord?.agent || 'main') } catch (error) { window.alert(`Failed to create session: ${error instanceof Error ? error.message : String(error)}`) } }}
           onOpenTerminal={isMobile && nodeTargets.some(node => node.id === (sessionRecord?.currentNode || 'master') && getNodeTargetAvailability(node, 'vscode-pty').available) ? () => openTerminalTab({ nodeId: sessionRecord?.currentNode || 'master', path: sessionRecord?.cwd || '/', sourcePaneId }) : undefined}
-          onOpenCode={() => openCode(resolveSessionCodeTarget(sessionRecord?.currentNode, sessionRecord?.cwd))}
+          onOpenCode={codeMaster || sessionRecord?.currentNode && sessionRecord.currentNode !== 'master' ? () => openCode(resolveSessionCodeTarget(sessionRecord?.currentNode, sessionRecord?.cwd)) : undefined}
           onOpenCodeFile={(filePath, lines, target) => {
             const request = target
               ? resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
               : resolveToolCodeFileTarget(filePath, sessionRecord?.currentNode, undefined, lines)
-            if (!request) {
+            if (!request || !codeMaster && request.nodeId === 'master') {
               window.alert('This path cannot be opened in Code yet.')
               return
             }
@@ -1797,7 +1826,7 @@ function App() {
             sessionsRequest={sessionsFilterRequest}
             usageRequest={usageRequest}
             onOpenSetupAuthorization={() => openSetupView({ tab: 'authorization' })}
-            onOpenAgentMemory={(memoryRoot: string, filePath?: string) => {
+            onOpenAgentMemory={!codeMaster ? undefined : (memoryRoot: string, filePath?: string) => {
               const workspace = { nodeId: 'master', path: memoryRoot }
               if (filePath) openCodeFile({ kind: 'openFile', nodeId: 'master', path: filePath }, workspace)
               else openCode(workspace)
@@ -2264,7 +2293,9 @@ function App() {
           onSelectLogs={openLogsTab}
           onSelectTasks={openTasksTab}
           codePath={codePath}
-          codeNodeId={codeNodeId}
+          codeNodeId={launcherCodeNodeId}
+          codeNodeRequired={codeMasterState !== true}
+          codeNodeChosen={codeMasterState === true || codeNodeId !== 'master'}
           codeOpenInNewWindow={codeOpenInNewWindow}
           codeActive={focusedActiveTab?.type === 'vscode'}
           nodeTargets={nodeTargets}
@@ -2274,7 +2305,7 @@ function App() {
           onCodeNodeChange={updateCodeNodeId}
           onCodePathChange={updateCodePath}
           onCodeOpenInNewWindowChange={updateCodeOpenInNewWindow}
-          onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || currentContextSessionRecord?.currentNode || 'master', path: options?.path || currentContextSessionRecord?.cwd || '/' })}
+          onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || defaultNodeTarget(nodeTargets, currentContextSessionRecord?.currentNode, 'vscode-pty'), path: options?.path || currentContextSessionRecord?.cwd || '/' })}
           terminalList={terminalListOptions}
           onCreateAgent={handleCreateAgent}
           onCreateSession={handleCreateSession}
@@ -2313,7 +2344,9 @@ function App() {
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
             codePath={codePath}
-            codeNodeId={codeNodeId}
+            codeNodeId={launcherCodeNodeId}
+          codeNodeRequired={codeMasterState !== true}
+          codeNodeChosen={codeMasterState === true || codeNodeId !== 'master'}
             codeOpenInNewWindow={codeOpenInNewWindow}
             codeActive={focusedActiveTab?.type === 'vscode'}
             nodeTargets={nodeTargets}
@@ -2323,7 +2356,7 @@ function App() {
             onCodeNodeChange={updateCodeNodeId}
             onCodePathChange={updateCodePath}
             onCodeOpenInNewWindowChange={updateCodeOpenInNewWindow}
-            onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || currentContextSessionRecord?.currentNode || 'master', path: options?.path || currentContextSessionRecord?.cwd || '/' })}
+            onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || defaultNodeTarget(nodeTargets, currentContextSessionRecord?.currentNode, 'vscode-pty'), path: options?.path || currentContextSessionRecord?.cwd || '/' })}
             terminalList={terminalListOptions}
             onCreateAgent={handleCreateAgent}
             onCreateSession={handleCreateSession}

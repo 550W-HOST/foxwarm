@@ -4,7 +4,7 @@ import { build } from 'esbuild'
 
 const sourcePath = new URL('../src/nodeTargets.ts', import.meta.url).pathname
 const bundle = await build({ entryPoints: [sourcePath], bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' })
-const { parseWebUiNodeTargets, parseAgentDefaultNode, getNodeTargetAvailability, formatNodeTargetLabel, describeExecutionNodeProblem } = await import(
+const { defaultNodeTarget, parseWebUiNodeTargets, parseAgentDefaultNode, getNodeTargetAvailability, formatNodeTargetLabel, describeExecutionNodeProblem } = await import(
   `data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`
 )
 
@@ -100,4 +100,12 @@ test('execution Node status names offline, incompatible and missing placements',
   assert.equal(describeExecutionNodeProblem(nodes, 'provider/stopped'), 'Offline')
   assert.equal(describeExecutionNodeProblem(nodes, 'old-node'), 'Update required')
   assert.equal(describeExecutionNodeProblem(nodes, 'removed-node'), 'Unavailable')
+})
+
+test('launchers start from the Session Node, then master, then the first Node offering the service', () => {
+  const node = (id, services) => ({ id, type: 'fixture', displayName: id, online: true, availability: 'ready', services })
+  const nodes = [node('fs/only', { 'vscode-fs': 1 }), node('sandbox/svc', { 'vscode-fs': 1, 'vscode-pty': 1 })]
+  assert.equal(defaultNodeTarget(nodes, 'chosen', 'vscode-pty'), 'chosen')
+  assert.equal(defaultNodeTarget([node('master', { 'vscode-pty': 1 }), ...nodes], null, 'vscode-pty'), 'master')
+  assert.equal(defaultNodeTarget(nodes, null, 'vscode-pty'), 'sandbox/svc')
 })

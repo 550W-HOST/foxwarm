@@ -124,3 +124,12 @@ export function formatNodeTargetLabel(node: WebUiNodeTarget, service: NodeTarget
   if (service === 'vscode-fs' && Number(node.services['vscode-git'] || 0) < 1) return `${name} · online · no Git`
   return `${name} · online`
 }
+/**
+ * The Node a launcher starts from: the Session's Node, else master where the runtime lists it,
+ * else the first Node offering the service (a runtime without master has no default).
+ */
+export function defaultNodeTarget(nodes: readonly WebUiNodeTarget[], currentNode: string | null | undefined, service: NodeTargetService): string {
+  if (currentNode) return currentNode
+  if (nodes.some(node => node.id === 'master')) return 'master'
+  return nodes.find(node => getNodeTargetAvailability(node, service).available)?.id ?? 'master'
+}

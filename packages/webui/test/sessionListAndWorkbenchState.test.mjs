@@ -835,3 +835,10 @@ test('closing the active tab returns to the previously active tab per pane, skip
   assert.equal(useWorkbenchStore.getState().focusedPaneId, 'pane-2')
   assert.equal(useWorkbenchStore.getState().root.children[1].activeTabId, 'chat:p2a')
 })
+
+test('Code roots without master folders mark a runtime whose Code serves only Nodes', async () => {
+  const { codeRootsHaveMaster } = await loadTypeScriptModule('../src/vscodeWeb.ts')
+  assert.equal(codeRootsHaveMaster({ version: 1, roots: {}, configFiles: null }), false)
+  assert.equal(codeRootsHaveMaster({ version: 1, roots: { app: { nodeId: 'master', path: '/app' }, data: { nodeId: 'master', path: '/data' } }, configFiles: null }), true)
+  assert.equal(codeRootsHaveMaster({}), true)
+})

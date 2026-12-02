@@ -10,7 +10,7 @@ import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
 import { useState } from 'react'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
-import type { WebUiNodeTarget } from '../nodeTargets'
+import { defaultNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import type { TerminalListOptions } from './TerminalList'
 
 interface SidebarProps {
@@ -33,6 +33,9 @@ interface SidebarProps {
   onSelectTasks?: () => void
   codePath: string
   codeNodeId: string
+  /** No master: Code opens only a chosen Node. */
+  codeNodeRequired?: boolean
+  codeNodeChosen?: boolean
   codeOpenInNewWindow: boolean
   codeActive: boolean
   nodeTargets: readonly WebUiNodeTarget[]
@@ -76,6 +79,8 @@ export default function Sidebar({
   onSelectTasks,
   codePath,
   codeNodeId,
+  codeNodeRequired = false,
+  codeNodeChosen = true,
   codeOpenInNewWindow,
   codeActive,
   nodeTargets,
@@ -98,7 +103,7 @@ export default function Sidebar({
   branding = DEFAULT_BRANDING,
 }: SidebarProps) {
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
-  const defaultNodeId = currentSessionRecord?.currentNode || 'master'
+  const defaultNodeId = defaultNodeTarget(nodeTargets, currentSessionRecord?.currentNode, 'vscode-pty')
   const defaultPath = currentSessionRecord?.cwd || '/'
 
   // Brand row with settings, then navigation rows (icon + text), then the Session list.
@@ -136,6 +141,8 @@ export default function Sidebar({
             <CodeLaunchButton
               path={codePath}
               nodeId={codeNodeId}
+              nodeRequired={codeNodeRequired}
+              nodeChosen={codeNodeChosen}
               nodeTargets={nodeTargets}
               nodeTargetsError={nodeTargetsError}
               openInNewWindow={codeOpenInNewWindow}

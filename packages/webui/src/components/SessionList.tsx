@@ -9,7 +9,7 @@ import CreateTabButton from './CreateTabButton'
 import CodeLaunchButton from './CodeLaunchButton'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
-import type { WebUiNodeTarget } from '../nodeTargets'
+import { defaultNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
 
 type HomeTab = 'sessions' | 'tasks' | 'search' | 'setup'
@@ -29,6 +29,9 @@ interface SessionListProps {
   onSelectTasks?: () => void
   codePath: string
   codeNodeId: string
+  /** No master: Code opens only a chosen Node. */
+  codeNodeRequired?: boolean
+  codeNodeChosen?: boolean
   codeOpenInNewWindow: boolean
   codeActive: boolean
   nodeTargets: readonly WebUiNodeTarget[]
@@ -60,6 +63,8 @@ export default function SessionList({
   onSelectLogs,
   codePath,
   codeNodeId,
+  codeNodeRequired = false,
+  codeNodeChosen = true,
   codeOpenInNewWindow,
   codeActive,
   nodeTargets,
@@ -78,7 +83,7 @@ export default function SessionList({
   onToggleIdleNotificationMode,
   bounded,
 }: SessionListProps) {
-  const defaultNodeId = currentSessionRecord?.currentNode || 'master'
+  const defaultNodeId = defaultNodeTarget(nodeTargets, currentSessionRecord?.currentNode, 'vscode-pty')
   const defaultPath = currentSessionRecord?.cwd || '/'
 
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
@@ -159,7 +164,7 @@ export default function SessionList({
           className="m-auto max-h-[calc(var(--foxwarm-app-height,100dvh)-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-4 text-fw-text shadow-xl backdrop:bg-fw-overlay/40">
           <header className="mb-2 flex items-center justify-between gap-3"><h2 id="mobile-tool-title" className="text-base font-semibold text-fw-text-strong">{utility === 'code' ? 'Code' : 'Terminal'}</h2>
             <button type="button" onClick={() => setUtility(null)} aria-label="Close tools" className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover"><X className="h-5 w-5" /></button></header>
-          {utility === 'code' ? <CodeLaunchButton inlineOptions onCancel={() => setUtility(null)} path={codePath} nodeId={codeNodeId}
+          {utility === 'code' ? <CodeLaunchButton inlineOptions onCancel={() => setUtility(null)} path={codePath} nodeId={codeNodeId} nodeRequired={codeNodeRequired} nodeChosen={codeNodeChosen}
             nodeTargets={nodeTargets} nodeTargetsError={nodeTargetsError} openInNewWindow={codeOpenInNewWindow} active={codeActive}
             onOpen={(node, path) => {setUtility(null); onOpenCode(node, path)}} onNodeChange={onCodeNodeChange} onPathChange={onCodePathChange}
             onOpenInNewWindowChange={onCodeOpenInNewWindowChange} onRefreshNodeTargets={onRefreshNodeTargets} />

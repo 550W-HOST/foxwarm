@@ -83,6 +83,12 @@ export function resolveToolCodeFileTarget(
   }
 }
 
+/** Whether the Code roots response names master's app/data folders; a runtime without master has none. */
+export function codeRootsHaveMaster(payload: unknown): boolean {
+  const roots = payload && typeof payload === 'object' ? (payload as { roots?: unknown }).roots : undefined
+  return !roots || typeof roots !== 'object' || Object.keys(roots).length > 0
+}
+
 export function parseCodeOpenInNewWindow(value: unknown): boolean {
   return value === 'true'
 }
