@@ -67,7 +67,9 @@ try {
   await page.keyboard.press('Escape')
   // A fine pointer has no row menu button; Shift+F10 on the focused row opens the same menu.
   const workerMenu = '[data-session-id="worker"] .session-menu-trigger'
-  assert.equal(await page.$eval(workerMenu, button => getComputedStyle(button).display), 'none')
+  // Rows can re-render after the menu closes, so the trigger is read once it is attached.
+  const triggerDisplay = await page.waitForFunction(selector => { const button = document.querySelector(selector); return button ? getComputedStyle(button).display : false }, {}, workerMenu)
+  assert.equal(await triggerDisplay.jsonValue(), 'none')
   await page.focus('[data-session-id="worker"]')
   await page.keyboard.down('Shift')
   await page.keyboard.press('F10')
@@ -79,7 +81,7 @@ try {
   // Touch emulation keeps the button.
   await page.setViewport({ width: 1400, height: 900, hasTouch: true })
   await until(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'touch emulation applies')
-  assert.notEqual(await page.$eval(workerMenu, button => getComputedStyle(button).display), 'none')
+  await page.waitForFunction(selector => { const button = document.querySelector(selector); return !!button && getComputedStyle(button).display !== 'none' }, {}, workerMenu)
   await page.setViewport({ width: 1400, height: 900 })
   await until(() => page.evaluate(() => !matchMedia('(pointer: coarse)').matches), 'touch emulation ends')
 
