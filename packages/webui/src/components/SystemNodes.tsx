@@ -4,7 +4,7 @@ import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Terminal, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
 import type { Session } from './SessionListCore'
-import type { WebUiNodeTarget } from '../nodeTargets'
+import { missingNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { NodeTargetStatus } from './StatusBadge'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodeActionsModal from './NodeActionsModal'
@@ -20,8 +20,10 @@ const NODE_TABLE_MIN_WIDTH = 640
 /** Code and Terminal on a Node row, opened like the Sidebar's Nodes menu does. */
 export type SystemNodeLaunch = NodeLaunchHandlers & { current: NodeLaunchContext }
 
-export default function SystemNodes({ nodes, error, sessions, sessionCounts, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending }: {
+export default function SystemNodes({ nodes, loaded = true, error, sessions, sessionCounts, phone, onNodesChanged, onShowSessions, launch, pending: sharedPending }: {
   nodes: WebUiNodeTarget[]
+  /** The first directory load has completed or failed; until then a Node it doesn't list is loading. */
+  loaded?: boolean
   error?: string | null
   /** Loaded Sessions, for the active count. */
   sessions: Session[]
@@ -61,9 +63,9 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
   const rows = useMemo(() => {
     const known = new Set(nodes.map(node => node.id))
     const unknown = [...sessionCounts.keys()].filter(id => !known.has(id)).sort()
-      .map(id => ({ id, type: 'unavailable', displayName: id, online: false, services: {}, unavailable: true }) as WebUiNodeTarget)
+      .map(id => missingNodeTarget(id, !loaded))
     return [...nodes, ...unknown]
-  }, [nodes, sessionCounts])
+  }, [nodes, sessionCounts, loaded])
   const online = nodes.filter(node => node.online).length
   const status = (node: WebUiNodeTarget) => <NodeTargetStatus node={node} />
   // A protocol explanation stays visible on the row, not only in its details.

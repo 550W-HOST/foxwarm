@@ -50,14 +50,14 @@ after(async () => {
   await new Promise(resolve => server?.close(resolve))
 })
 
-async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')], activeTabId = 'chat:e2e-a', hash = '', split = false, splitSecondChat = false, splitDirection = 'row', layout = null, themeId, colorMode = 'light', nodeDirectory = [], taskRows = null, codeNewWindow, responsiveChat = false, chatMessages = null, timelineView, mobileTimelineView, showScrollbar, terminal = null, width = 1400, height = 900, reducedMotion = false, waitForSplash = true } = {}) {
+async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')], activeTabId = 'chat:e2e-a', hash = '', split = false, splitSecondChat = false, splitDirection = 'row', layout = null, themeId, colorMode = 'light', nodeDirectory = [], taskRows = null, codeNewWindow, responsiveChat = false, chatMessages = null, timelineView, mobileTimelineView, showScrollbar, terminal = null, sessionNode = null, holdNodes = false, failNodes = false, width = 1400, height = 900, reducedMotion = false, waitForSplash = true } = {}) {
   const page = await browser.newPage()
   if (reducedMotion) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))
   // Firefox ESR retains its native viewport; Puppeteer orientation emulation is unsupported.
   if (!firefox) await page.setViewport({ width, height })
-  await page.evaluateOnNewDocument(({ freshBrowser, initialTabs, activeId, splitPanes, splitSecondChat, splitDirection, initialLayout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal }) => {
+  await page.evaluateOnNewDocument(({ freshBrowser, initialTabs, activeId, splitPanes, splitSecondChat, splitDirection, initialLayout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal, sessionNode, holdNodes, failNodes }) => {
     if (window !== window.top) return
     const tabsById = Object.fromEntries(initialTabs.map(tab => [tab.id, tab]))
     const root = initialLayout || (splitPanes
@@ -88,6 +88,8 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
     window.__terminalConnections = []
     window.__terminalDeletes = []
     window.__terminalCreates = []
+    // The Node directory can be held until the test releases it, to observe the state before the first load.
+    if (holdNodes) window.__nodesGate = new Promise(resolve => { window.__releaseNodes = resolve })
     const terminalTemplate = terminal
     window.fetch = (input, options = {}) => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
@@ -124,7 +126,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
       }
       if (pathname.endsWith('/api/terminals')) return json({ terminals: terminal ? [terminal] : [] })
       if (pathname.endsWith('/api/tasks')) return json({ tasks: [], omitted: 0 })
-      if (pathname.endsWith('/api/nodes')) return json({ nodes: nodeDirectory })
+      if (pathname.endsWith('/api/nodes')) return (window.__nodesGate || Promise.resolve()).then(() => failNodes ? new Response(JSON.stringify({ error: 'Node directory unavailable' }), { status: 503, headers: { 'Content-Type': 'application/json' } }) : json({ nodes: nodeDirectory }))
       if (pathname.endsWith('/api/agents')) return json({ agents: [] })
       if (pathname.endsWith('/api/webui/settings')) return json({ settings: {} })
       if (pathname.endsWith('/api/models')) return json({ models: responsiveChat ? [{ key: 'fixture/model', label: 'Fixture model', contextLimit: 128000 }] : [] })
@@ -137,7 +139,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
         return json({ results: ['history-outside/main', 'e2e-a'].map(sessionId => ({ key: sessionId, sessionId, kind: 'messages', firstSeq: 7, lastSeq: 7, hasEarlier: false, hasLater: false, messages: [{ role: 'user', parts: [{ text: ('Archived navigation fixture\n').repeat(40) }], __meta: { seq: 7, timestamp: 1700000000000 } }] })) })
       }
       if (pathname.endsWith('/api/session-list/descendant-activity')) return json({ results: [] })
-      if (pathname.endsWith('/api/session-list/architecture')) return json({ version: 1, revision: 'r1', sessions: [], nextCursor: null, children: [], focus: [], pathContext: [], forcedChildren: {}, summary: { total: 3, busy: 0, queued: 0, managed: 0, cachedTokens: 3000000000, inputTokens: 200000000, outputTokens: 30000000 } })
+      if (pathname.endsWith('/api/session-list/architecture')) return json({ version: 1, revision: 'r1', sessions: [], nextCursor: null, children: [], focus: [], pathContext: [], forcedChildren: {}, ...(sessionNode ? { nodeCounts: [{ node: sessionNode, count: 3 }] } : {}), summary: { total: 3, busy: 0, queued: 0, managed: 0, cachedTokens: 3000000000, inputTokens: 200000000, outputTokens: 30000000 } })
       if (pathname.endsWith('/api/usage')) {
         const boundaries = url.searchParams.get('boundaries').split(',').map(Number)
         const empty = { requests: 0, cachedTokens: 0, inputTokens: 0, outputTokens: 0, unpricedRequests: 0 }
@@ -163,7 +165,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
       }
       return json({})
     }
-    function sessionFixture(id) { return { tokenUsage: id === 'e2e-a' ? { cachedTokens: 12000, inputTokens: 1000, outputTokens: 200 } : { cachedTokens: 2000, inputTokens: 400, outputTokens: 100 }, id, aliases: [], archived: false, parentSessionId: null, childTotal: 0, messageCount: 0, lastMessageTime: 1, busy: false } }
+    function sessionFixture(id) { return { tokenUsage: id === 'e2e-a' ? { cachedTokens: 12000, inputTokens: 1000, outputTokens: 200 } : { cachedTokens: 2000, inputTokens: 400, outputTokens: 100 }, id, aliases: [], archived: false, parentSessionId: null, childTotal: 0, messageCount: 0, lastMessageTime: 1, busy: false, ...(sessionNode ? { currentNode: sessionNode, cwd: '/work' } : {}) } }
     class FixtureWebSocket {
       static instances = []
       static OPEN = 1
@@ -192,7 +194,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
     }
     window.__emitRealtime = data => { for (const socket of FixtureWebSocket.instances) socket.onmessage?.({ data: JSON.stringify(data) }) }
     window.WebSocket = FixtureWebSocket
-  }, { freshBrowser, initialTabs: tabs, activeId: activeTabId, splitPanes: split, splitSecondChat, splitDirection, initialLayout: layout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal })
+  }, { freshBrowser, initialTabs: tabs, activeId: activeTabId, splitPanes: split, splitSecondChat, splitDirection, initialLayout: layout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal, sessionNode, holdNodes, failNodes })
   await page.goto(`${baseUrl}${hash}`, { waitUntil: 'domcontentloaded' })
   await page.bringToFront()
   await page.waitForFunction(() => !!window.foxwarmTest || !!document.querySelector('[data-foxwarm-popup-root="chat"]'), { timeout: 8_000 }).catch(async error => {
@@ -3104,6 +3106,41 @@ test('Focused panes keep neutral outlines and Sidebar navigation buttons are com
       assert.deepEqual(geometry, { border: '0px', height: 32 }, key)
     }
   } finally { await page.close() }
+})
+
+test('until the first Node directory load settles, a Node it does not list yet is loading, not unavailable', async () => {
+  const gpu = { id: 'gpu-1', type: 'cli-node', displayName: 'gpu-1', online: true, services: { 'vscode-fs': 1, 'vscode-pty': 1 } }
+  const row = '[data-nodes-row="gpu-1"]'
+  const rowState = (page, selector) => page.$eval(selector, element => ({
+    status: element.querySelector('.status-badge')?.dataset.status || null,
+    text: element.querySelector('.status-badge')?.textContent,
+    actions: [...element.querySelectorAll('[data-node-launch]')].map(button => [button.dataset.nodeLaunch, button.getAttribute('aria-disabled') === 'true', button.title]),
+  }))
+  const page = await openFixture({ themeId: 'foxwarm.default', sessionNode: 'gpu-1', holdNodes: true, nodeDirectory: [gpu] })
+  try {
+    await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await page.waitForSelector(`${row}[data-current]`)
+    assert.deepEqual(await rowState(page, row), { status: 'loading', text: 'Loading…', actions: [['code', true, 'Open Code in /work — Loading…'], ['terminal', true, 'New terminal in /work — Loading…']] })
+    // System › Nodes, opened while the directory is still loading, lists the Session's Node the same way.
+    await page.click('[data-nodes-footer-action="all"]')
+    const systemRow = '[data-system-node-table] [data-system-node-id="gpu-1"]'
+    await page.waitForSelector(systemRow)
+    assert.deepEqual(await rowState(page, systemRow), { status: 'loading', text: 'Loading…', actions: [['code', true, 'Open Code in /work — Loading…'], ['terminal', true, 'New terminal in /work — Loading…']] })
+    await page.evaluate(() => window.__releaseNodes())
+    await page.waitForFunction(selector => document.querySelector(`${selector} .status-badge`)?.dataset.status === 'online', {}, systemRow)
+    assert.deepEqual((await rowState(page, systemRow)).actions.map(([, disabled]) => disabled), [false, false])
+    await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await page.waitForFunction(selector => document.querySelector(`${selector} .status-badge`)?.dataset.status === 'online', {}, row)
+    assert.deepEqual(await rowState(page, row), { status: 'online', text: 'Online', actions: [['code', false, 'Open Code in /work'], ['terminal', false, 'New terminal in /work']] })
+  } finally { await page.close() }
+
+  // A failed first load keeps the earlier rule: a Node the directory doesn't list is unavailable.
+  const failed = await openFixture({ themeId: 'foxwarm.default', sessionNode: 'gpu-1', failNodes: true })
+  try {
+    await failed.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await failed.waitForFunction(selector => document.querySelector(`${selector} .status-badge`)?.textContent === 'Unavailable', {}, `${row}[data-current]`)
+    assert.deepEqual((await rowState(failed, row)).actions.map(([, disabled, title]) => [disabled, title.endsWith('— unavailable')]), [[true, true], [true, true]])
+  } finally { await failed.close() }
 })
 
 test('Nodes popover controls take a click as soon as the popover appears, in standard and console themes', async () => {

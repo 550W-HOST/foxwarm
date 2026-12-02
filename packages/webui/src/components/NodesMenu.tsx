@@ -23,6 +23,8 @@ export type NodePendingApprovals = ReturnType<typeof useNodePendingApprovals>
 export interface NodesMenuOptions extends NodeLaunchHandlers {
   nodeTargets: readonly WebUiNodeTarget[]
   nodeTargetsError?: string
+  /** The first Node directory load has completed or failed; until then the current Node, if missing, is loading. */
+  nodeTargetsLoaded: boolean
   onRefreshNodeTargets: () => void
   /** The current Session's Node and cwd: its Node is listed first and opens at the cwd. */
   current: NodeLaunchContext
@@ -103,7 +105,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   const [draftPath, setDraftPath] = useState('')
   const [pathError, setPathError] = useState('')
   const currentNode = options.current.nodeId || 'master'
-  const rows = useMemo(() => filterNodeLaunchTargets(orderNodeLaunchTargets(options.nodeTargets, currentNode), query), [options.nodeTargets, currentNode, query])
+  const rows = useMemo(() => filterNodeLaunchTargets(orderNodeLaunchTargets(options.nodeTargets, currentNode, options.nodeTargetsLoaded), query), [options.nodeTargets, options.nodeTargetsLoaded, currentNode, query])
   const pendingTotal = options.pending.error ? 0 : options.pending.total
   const watchPending = options.pending.watch
   useEffect(() => watchPending(), [watchPending])

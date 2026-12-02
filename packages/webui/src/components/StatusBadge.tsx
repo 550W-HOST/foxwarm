@@ -22,10 +22,12 @@ export function NodeStatusBadge({ online }: { online: boolean }) {
 
 /**
  * A Node's state: connectivity always, with a Provider's unavailability and a required upgrade as
- * separate warnings beside it. A Node missing from the directory is only `Unavailable`.
+ * separate warnings beside it. A Node missing from the directory is only `Unavailable`, or `Loading…`
+ * while the directory hasn't loaded yet.
  */
 export function NodeTargetStatus({ node }: { node: WebUiNodeTarget }) {
   const { t } = useI18n()
+  if (node.pending) return <StatusBadge tone="muted" data-status="loading">{t('common.loading')}</StatusBadge>
   if (node.unavailable) return <StatusBadge tone="warning" title={t('nodes.status.notInDirectory')}>{t('common.unavailable')}</StatusBadge>
   return (
     <span className="inline-flex flex-wrap items-center gap-1">

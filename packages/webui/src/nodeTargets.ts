@@ -10,6 +10,8 @@ export type WebUiNodeTarget = {
   services: Record<string, number>
   credentialManaged?: boolean
   unavailable?: boolean
+  /** Listed before the first directory load has settled: nothing is known about it yet. */
+  pending?: boolean
   protocolStatus?: 'compatible' | 'upgrade-required'
   protocolMessage?: string
 }
@@ -81,20 +83,24 @@ export function parseAgentDefaultNode(payload: unknown): string | null {
   return normalizeNodeId(value, '') || null
 }
 
-export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string): WebUiNodeTarget[] {
+/**
+ * A row for a Node the directory doesn't list. Once the directory has loaded (or failed to) it is
+ * unavailable; before that it is pending, because nothing is known about it yet.
+ */
+export function missingNodeTarget(id: string, pending = false): WebUiNodeTarget {
+  return pending
+    ? { id, type: '', displayName: id, online: false, services: {}, pending: true }
+    : { id, type: 'unavailable', displayName: id, online: false, services: {}, unavailable: true }
+}
+
+export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string, pending = false): WebUiNodeTarget[] {
   const normalizedId = normalizeNodeId(selectedNodeId)
   if (nodes.some(node => node.id === normalizedId)) return [...nodes]
-  return [...nodes, {
-    id: normalizedId,
-    type: 'unavailable',
-    displayName: normalizedId,
-    online: false,
-    services: {},
-    unavailable: true,
-  }]
+  return [...nodes, missingNodeTarget(normalizedId, pending)]
 }
 
 export function getNodeTargetAvailability(node: WebUiNodeTarget, service: NodeTargetService): { available: boolean; reason?: string } {
+  if (node.pending) return { available: false, reason: t('common.loading') }
   if (node.unavailable) return { available: false, reason: t('nodes.reason.unavailable') }
   if (!node.online) return { available: false, reason: node.protocolStatus === 'upgrade-required' ? t('nodes.reason.offlineUpgrade') : t('nodes.reason.offline') }
   if (node.protocolStatus === 'upgrade-required') {

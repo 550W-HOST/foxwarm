@@ -10,6 +10,7 @@ const zh: Translation<typeof en> = {
   'common.online': '在线',
   'common.offline': '离线',
   'common.unavailable': '不可用',
+  'common.loading': '正在加载…',
   'common.agentLabel': 'Agent：{agent}',
   'common.nodeLabel': '节点：{node}',
 }

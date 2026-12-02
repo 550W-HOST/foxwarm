@@ -8,6 +8,7 @@ export default {
   'common.online': 'Online',
   'common.offline': 'Offline',
   'common.unavailable': 'Unavailable',
+  'common.loading': 'Loading…',
   'common.agentLabel': 'Agent: {agent}',
   'common.nodeLabel': 'Node: {node}',
 } as const

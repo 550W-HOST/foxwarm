@@ -28,7 +28,6 @@ const zh: Translation<typeof en> = {
   'nodes.status.upgradeRequired': '需要升级',
   'nodes.terminals.title': '运行中的终端',
   'nodes.terminals.count': '{count} 个运行中的终端',
-  'nodes.terminals.loading': '正在加载…',
   'nodes.terminals.empty': '没有运行中的终端',
   'nodes.terminals.open': '已打开',
   'nodes.terminals.kill': '结束终端',

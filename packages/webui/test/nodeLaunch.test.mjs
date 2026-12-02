@@ -28,6 +28,15 @@ test('the current Session Node comes first and stays listed when missing from th
   assert.equal(missing.length, 4)
 })
 
+test('before the first directory load settles, a missing current Node is loading rather than unavailable', () => {
+  const [pending] = orderNodeLaunchTargets([node('master')], 'gpu', false)
+  assert.deepEqual([pending.id, pending.pending, pending.unavailable], ['gpu', true, undefined])
+  assert.equal(nodeLaunchTitle(pending, 'terminal', '/'), 'New terminal in / — Loading…')
+  assert.equal(nodeLaunchTitle(pending, 'code', '/'), 'Open Code in / — Loading…')
+  assert.equal(orderNodeLaunchTargets([node('master'), node('gpu')], 'gpu', false)[0].pending, undefined, 'a listed Node keeps its own data')
+  assert.equal(orderNodeLaunchTargets([node('master')], 'gpu', true)[0].unavailable, true)
+})
+
 test('the filter matches Node IDs and display names without case', () => {
   const nodes = [node('master'), node('gpu-1', { displayName: 'Training box' })]
   assert.deepEqual(filterNodeLaunchTargets(nodes, 'TRAIN').map(item => item.id), ['gpu-1'])

@@ -528,6 +528,8 @@ function App() {
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
   const [nodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([MASTER_NODE_TARGET])
   const [nodeTargetsError, setNodeTargetsError] = useState('')
+  // The first directory load has completed or failed: until then a Node missing from it is loading, not unavailable.
+  const [nodeTargetsLoaded, setNodeTargetsLoaded] = useState(false)
 
 
   const tabsById = useWorkbenchStore((state) => state.tabsById)
@@ -835,6 +837,8 @@ function App() {
     } catch (error) {
       console.error('Failed to fetch nodes:', error)
       setNodeTargetsError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setNodeTargetsLoaded(true)
     }
   }
 
@@ -1283,6 +1287,7 @@ function App() {
     ...nodeLaunch,
     nodeTargets,
     nodeTargetsError,
+    nodeTargetsLoaded,
     onRefreshNodeTargets: () => { void fetchNodeTargets() },
     openInNewWindow: codeOpenInNewWindow,
     onOpenInNewWindowChange: updateCodeOpenInNewWindow,

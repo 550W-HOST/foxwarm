@@ -37,7 +37,7 @@ export default function TerminalList({ terminals, openTerminalIds, onOpen, onKil
         {t('nodes.terminals.title')}{terminals && terminals.length > 0 ? ` · ${terminals.length}` : ''}
       </h3>
       {terminals === null ? (
-        <div className="py-1 text-sm text-fw-text-muted">{t('nodes.terminals.loading')}</div>
+        <div className="py-1 text-sm text-fw-text-muted">{t('common.loading')}</div>
       ) : terminals.length === 0 ? (
         <div className="py-1 text-sm text-fw-text-muted">{t('nodes.terminals.empty')}</div>
       ) : (

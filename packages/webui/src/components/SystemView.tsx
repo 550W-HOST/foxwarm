@@ -18,6 +18,7 @@ import { SessionFilterBar, SessionInspector, SystemSessionsList } from './System
 import { renderMetaBadge } from './SystemShared'
 import { buildAgentCreationBody, type AgentSettingsChanges } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
+import { missingNodeTarget } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -120,7 +121,9 @@ export default function SystemView({
   const [modelFilter, setModelFilter] = useState<string | null>(null)
   const [sessionsView, setSessionsView] = useState<'list' | 'timeline'>('list')
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(currentSession || null)
-  const { nodes: nodeTargets, agentDefaultNode, error: nodeTargetsError, reload: reloadNodes } = useNodeDirectory()
+  const { nodes: nodeTargets, agentDefaultNode, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory()
+  // Before the first load completes or fails, Nodes the directory doesn't list yet are loading, not unavailable.
+  const nodeTargetsSettled = nodeDirectoryLoaded || !!nodeTargetsError
   const [section, setSectionState] = useState<SystemSection>(requestedSection || 'sessions')
   useEffect(() => { if (requestedSection) setSectionState(requestedSection) }, [requestedSection])
   const onSectionChangeRef = useRef(onSectionChange); onSectionChangeRef.current = onSectionChange
@@ -369,9 +372,7 @@ export default function SystemView({
   const displayNodes = useMemo(() => {
     const byId = new Map(nodeTargets.map(node => [node.id, node]))
     for (const nodeId of nodeSessionCounts.keys()) {
-      if (!byId.has(nodeId)) {
-        byId.set(nodeId, { id: nodeId, type: 'unavailable', displayName: nodeId, online: false, services: {}, unavailable: true })
-      }
+      if (!byId.has(nodeId)) byId.set(nodeId, missingNodeTarget(nodeId, !nodeTargetsSettled))
     }
     return [...byId.values()].sort((left, right) => {
       if (left.id === 'master') return -1
@@ -379,7 +380,7 @@ export default function SystemView({
       if (left.online !== right.online) return left.online ? -1 : 1
       return left.displayName.localeCompare(right.displayName)
     })
-  }, [nodeTargets, nodeSessionCounts])
+  }, [nodeTargets, nodeSessionCounts, nodeTargetsSettled])
 
   const nodeMap = useMemo(() => new Map(displayNodes.map(node => [node.id, node])), [displayNodes])
   const inspectedSession = inspectedSessionId ? sessionMap.get(inspectedSessionId) || null : null
@@ -646,7 +647,7 @@ export default function SystemView({
     ) : section === 'timers' ? (
       <SystemTimers phone={phone} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
     ) : (
-      <SystemNodes nodes={nodeTargets} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
+      <SystemNodes nodes={nodeTargets} loaded={nodeTargetsSettled} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} launch={nodeLaunch} pending={nodePendingApprovals} />
     )
   )
 

@@ -27,7 +27,6 @@ export default {
   'nodes.status.upgradeRequired': 'Upgrade required',
   'nodes.terminals.title': 'Running terminals',
   'nodes.terminals.count': { one: '{count} running terminal', other: '{count} running terminals' },
-  'nodes.terminals.loading': 'Loading…',
   'nodes.terminals.empty': 'No running terminals',
   'nodes.terminals.open': 'Open',
   'nodes.terminals.kill': 'Kill terminal',

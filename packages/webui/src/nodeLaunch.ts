@@ -21,11 +21,12 @@ export function nodeLaunchDefaultPath(nodeId: string, context: NodeLaunchContext
 
 /**
  * Node rows in menu order: the current Session's Node first, then the rest in directory order. A
- * current Node missing from the directory stays listed as unavailable rather than being replaced.
+ * current Node missing from the directory stays listed rather than being replaced: as loading until
+ * the first directory load has settled (`directoryLoaded`), then as unavailable.
  */
-export function orderNodeLaunchTargets(nodes: readonly WebUiNodeTarget[], currentNodeId: string | null | undefined): WebUiNodeTarget[] {
+export function orderNodeLaunchTargets(nodes: readonly WebUiNodeTarget[], currentNodeId: string | null | undefined, directoryLoaded = true): WebUiNodeTarget[] {
   const current = normalizeNodeId(currentNodeId || 'master')
-  const all = preserveSelectedNodeTarget(nodes, current)
+  const all = preserveSelectedNodeTarget(nodes, current, !directoryLoaded)
   const first = all.find(node => node.id === current)
   return first ? [first, ...all.filter(node => node !== first)] : all
 }
