@@ -13,12 +13,16 @@ options.cwd = process.cwd()
 await mkdir(join(fixture.work, 'memory'), { recursive: true })
 await writeFile(join(fixture.work, 'memory/ONBOOT.md'), ' \n')
 await writeModelFixture(fixture.data, { default: 'r', providers: { r: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9/r', models: ['wire'], contextLimit: 20000 } } })
-const future = Date.now() + 30 * 86_400_000
+const now = Date.now()
+const onceAt = now + 30 * 86_400_000
+// The one-time timer must sort before the next annual run, even across New Year.
+const cronDate = new Date(now + 60 * 86_400_000)
+const cronSchedule = `0 0 ${cronDate.getDate()} ${cronDate.getMonth() + 1} *`
 await writeFile(join(fixture.data, 'state/timers.json'), JSON.stringify({ timers: [
-  { id: 'msg1', sessionId: 'lead', message: 'Post the daily summary', cron: '0 0 1 1 *', newSession: false, createdAt: 1, recentRuns: [{ at: Date.now() - 60_000, outcome: 'delivered' }] },
-  { id: 'once1', sessionId: 'lead', message: 'Nightly review', at: future, newSession: true, agentName: 'main', sessionPrefix: 'nightly', createdAt: 2 },
-  { id: 'script1', sessionId: 'worker', message: '', action: 'toolscript', script: { code: '# disk check\nprint("checked")', mode: 'foreground', timeoutSecs: 20 }, cron: '0 0 1 1 *', createdAt: 3,
-    recentRuns: [{ at: Date.now() - 120_000, outcome: 'failed', error: 'Disk probe timed out' }, { at: Date.now() - 180_000, outcome: 'completed', runId: 'tsr_fixture' }] },
+  { id: 'msg1', sessionId: 'lead', message: 'Post the daily summary', cron: cronSchedule, newSession: false, createdAt: 1, recentRuns: [{ at: now - 60_000, outcome: 'delivered' }] },
+  { id: 'once1', sessionId: 'lead', message: 'Nightly review', at: onceAt, newSession: true, agentName: 'main', sessionPrefix: 'nightly', createdAt: 2 },
+  { id: 'script1', sessionId: 'worker', message: '', action: 'toolscript', script: { code: '# disk check\nprint("checked")', mode: 'foreground', timeoutSecs: 20 }, cron: cronSchedule, createdAt: 3,
+    recentRuns: [{ at: now - 120_000, outcome: 'failed', error: 'Disk probe timed out' }, { at: now - 180_000, outcome: 'completed', runId: 'tsr_fixture' }] },
 ] }))
 await mkdir(join(fixture.data, 'state/toolscript-runs'), { recursive: true })
 await writeFile(join(fixture.data, 'state/toolscript-runs/tsr_fixture.json'), JSON.stringify({ runId: 'tsr_fixture', ownerSessionId: 'worker', status: 'completed', mode: 'foreground', stdout: 'checked\n', createdAt: 1, updatedAt: 2 }))
