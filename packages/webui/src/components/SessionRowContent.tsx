@@ -5,7 +5,7 @@ import RuntimeBusySpinner from './RuntimeBusySpinner'
 import { getSessionRuntimeActivity, getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionRuntimeTone } from '../sessionRuntimeState'
 import { getResolvedSessionNodeId } from '../sessionNode'
 import { getSessionQuestionAttention, questionAttentionLabel } from '../sessionQuestions'
-import { formatActivityTime as activityTime } from '../activityTime'
+import { formatDateTime, formatRelativeTime } from '../i18n'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import {
   DEFAULT_SESSION_LIST_DETAILED_FIELDS,
@@ -16,6 +16,7 @@ import {
   type SessionListDetailedField,
   type SessionListDetailedFields,
 } from '../sessionListFields'
+import { useI18n } from '../i18n/react'
 
 const getToneClass = (tone: 'accent' | 'special' | 'warning' | 'danger' | 'muted'): string =>
   tone === 'muted' ? 'text-fw-text-muted' : `text-fw-${tone}`
@@ -52,18 +53,19 @@ function DetailedChildrenToggle({ total, expanded, activeCount, labelled, placem
   onToggle?: () => void
   preview: boolean
 }) {
-  const action = expanded ? 'Hide children' : `Show ${total} ${total === 1 ? 'child' : 'children'}`
-  const title = activeCount > 0 ? `${action} · ${activeCount} active` : action
+  const { t } = useI18n()
+  const action = expanded ? t('sessionRow.hideChildren') : t('sessionRow.showChildren', { count: total })
+  const title = activeCount > 0 ? `${action} · ${t('sessionList.children.active', { count: activeCount })}` : action
   const content = (
     <>
       <ChildrenChevron expanded={expanded} />
       {labelled && (
         <span className="min-w-0 truncate">
-          {total} {total === 1 ? 'child' : 'children'}
+          {t('sessionList.children.count', { count: total })}
           {activeCount > 0 && (
             <>
               <span aria-hidden="true" className="mx-1 opacity-60">·</span>
-              <span className="text-fw-accent dark:text-fw-accent">{activeCount} active</span>
+              <span className="text-fw-accent dark:text-fw-accent">{t('sessionList.children.active', { count: activeCount })}</span>
             </>
           )}
         </span>
@@ -154,6 +156,7 @@ export default function SessionRowContent({
   mobileList = false,
   preview = false,
 }: SessionRowContentProps) {
+  const { t } = useI18n()
   const hook = (name: string, value: string | true = true) => preview ? {} : { [name]: value }
   const runtimeStateName = getSessionRuntimeStateName(session)
   const showRuntimeBadge = session.runtimeState ? runtimeStateName !== 'idle' || !!session.runtimeState.compaction : !!session.busy
@@ -168,7 +171,7 @@ export default function SessionRowContent({
   const agentTagBadge = agentTag && (
     <span
       {...hook('data-session-agent-tag', agentTag)}
-      title={`Agent: ${agentTag}`}
+      title={t('common.agentLabel', { agent: agentTag })}
       className="max-w-[45%] shrink-0 truncate rounded bg-fw-neutral-surface px-1.5 py-0.5 text-[10px] font-normal leading-none text-fw-text-muted"
     >
       {agentTag}
@@ -189,8 +192,8 @@ export default function SessionRowContent({
   const nodeBadge = resolvedNodeId !== 'master' && (
     <span
       role="img"
-      aria-label={`Node: ${resolvedNodeId}`}
-      title={`Node: ${resolvedNodeId}`}
+      aria-label={t('common.nodeLabel', { node: resolvedNodeId })}
+      title={t('common.nodeLabel', { node: resolvedNodeId })}
       {...hook('data-session-node', resolvedNodeId)}
       className="inline-flex shrink-0 items-center justify-center text-fw-text-muted opacity-60"
     >
@@ -204,24 +207,24 @@ export default function SessionRowContent({
         {leading}
         <span className={"min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong"} title={`${title} · ${session.id}`} {...hook('data-session-title')}>
           {title}{session.runtime === 'claude-code' && <span className="ml-1 text-xs font-normal text-fw-text-muted">Claude Code</span>}
-          {mobileList && activityTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{session.agent ? `${session.agent} · ` : ''}{activityTime(session.lastMessageTime)}</span>}
+          {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{session.agent ? `${session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
         </span>
         {agentTagBadge}
         {questionBadge}
-        {session.archived && <Archive className="h-3 w-3 shrink-0 text-fw-text-muted" aria-label="Archived session" />}
+        {session.archived && <Archive className="h-3 w-3 shrink-0 text-fw-text-muted" aria-label={t('sessionRow.archived')} />}
         {unread && (
-          <span className="h-2 w-2 shrink-0 rounded-full bg-fw-accent" role="img" aria-label="Unread idle completion" title="Unread idle completion" />
+          <span className="h-2 w-2 shrink-0 rounded-full bg-fw-accent" role="img" aria-label={t('sessionRow.unread')} title={t('sessionRow.unread')} />
         )}
         {nodeBadge}
         {descendantBusyCount > 0 && (
-          <span role="img" aria-label="Active descendant sessions" title={`${descendantBusyCount} active descendant ${descendantBusyCount === 1 ? 'session' : 'sessions'}`} className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-fw-accent" {...hook('data-descendant-activity')}>
+          <span role="img" aria-label={t('sessionRow.activeDescendants')} title={t('sessionRow.activeDescendantCount', { count: descendantBusyCount })} className="inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center text-fw-accent" {...hook('data-descendant-activity')}>
             <GitBranch className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </span>
         )}
         {showRuntimeBadge && (
           <span
             role="img"
-            aria-label={`Status: ${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}`}
+            aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}` })}
             title={`${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}${runtimeNote}`}
             {...hook('data-session-status', runtimeStateName)}
             className={`session-compact-status ${getRuntimeBadgeTone(session)}`}
@@ -233,7 +236,7 @@ export default function SessionRowContent({
     )
   }
 
-  const lastActivityLabel = activityTime(session.lastMessageTime)
+  const lastActivityLabel = formatRelativeTime(session.lastMessageTime)
   const detailedStatus = resolveDetailedRowStatus(session, now)
   const modelKey = getDetailedRowModelKey(session)
   const cwd = session.cwd?.trim() || null
@@ -246,7 +249,7 @@ export default function SessionRowContent({
     if (field === 'model' && modelKey) {
       fieldItems.push({
         key: field,
-        node: <span {...hook('data-session-field', 'model')} title={`Model: ${modelKey}`}>{modelKey}</span>,
+        node: <span {...hook('data-session-field', 'model')} title={t('sessionRow.model', { model: modelKey })}>{modelKey}</span>,
       })
     } else if (field === 'node') {
       fieldItems.push({
@@ -255,8 +258,8 @@ export default function SessionRowContent({
           <span
             {...hook('data-session-field', 'node')}
             {...hook('data-session-node', resolvedNodeId)}
-            aria-label={`Node: ${resolvedNodeId}`}
-            title={`Node: ${resolvedNodeId}`}
+            aria-label={t('common.nodeLabel', { node: resolvedNodeId })}
+            title={t('common.nodeLabel', { node: resolvedNodeId })}
           >
             {resolvedNodeId}
           </span>
@@ -265,12 +268,12 @@ export default function SessionRowContent({
     } else if (field === 'cwd' && cwd) {
       fieldItems.push({
         key: field,
-        node: <span {...hook('data-session-field', 'cwd')} className="font-mono" title={`Working directory: ${cwd}`}>{cwd}</span>,
+        node: <span {...hook('data-session-field', 'cwd')} className="font-mono" title={t('sessionRow.cwd', { cwd })}>{cwd}</span>,
       })
     } else if (field === 'cost' && cost !== null) {
       fieldItems.push({
         key: field,
-        node: <span {...hook('data-session-field', 'cost')} className="tabular-nums" title={`Estimated cost: ${formatUsdCost(cost)}`}>{formatUsdCostCompact(cost)}</span>,
+        node: <span {...hook('data-session-field', 'cost')} className="tabular-nums" title={t('sessionRow.cost', { cost: formatUsdCost(cost) })}>{formatUsdCostCompact(cost)}</span>,
       })
     } else if (field === 'runningExecs' && runningCommandsLabel) {
       fieldItems.push({
@@ -280,7 +283,7 @@ export default function SessionRowContent({
     } else if (field === 'sessionId') {
       fieldItems.push({
         key: field,
-        node: <span {...hook('data-session-field', 'sessionId')} className="font-mono" title={`Session ID: ${session.id}`}>{session.id}</span>,
+        node: <span {...hook('data-session-field', 'sessionId')} className="font-mono" title={t('sessionRow.sessionId', { id: session.id })}>{session.id}</span>,
       })
     }
   }
@@ -309,7 +312,7 @@ export default function SessionRowContent({
   const titleRuntimeIndicator = !detailedFields.status && showRuntimeBadge && (
     <span
       role="img"
-      aria-label={`Status: ${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}`}
+      aria-label={t('sessionRow.status', { status: `${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}` })}
       title={`${runtimeSummary}${runtimeActivity ? ` · ${runtimeActivity}` : ''}${runtimeNote}`}
       {...hook('data-session-status', runtimeStateName)}
       className={`session-compact-status ${getRuntimeBadgeTone(session)}`}
@@ -330,11 +333,11 @@ export default function SessionRowContent({
             {unread && (
               <span className="ml-1.5 inline-flex items-center align-middle">
                 <span className="h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />
-                <span className="sr-only">Unread idle completion</span>
+                <span className="sr-only">{t('sessionRow.unread')}</span>
               </span>
             )}
             {session.archived && (
-              <span className="ml-2 text-xs text-fw-text-muted">[Archived]</span>
+              <span className="ml-2 text-xs text-fw-text-muted">{t('sessionRow.archivedTag')}</span>
             )}
           </span>
           {questionBadge}
@@ -344,7 +347,7 @@ export default function SessionRowContent({
             <span
               {...hook('data-session-activity-time')}
               className="shrink-0 text-[11px] font-normal tabular-nums text-fw-text-muted"
-              title={new Date(session.lastMessageTime).toLocaleString()}
+              title={formatDateTime(session.lastMessageTime)}
             >
               {lastActivityLabel}
             </span>
@@ -400,7 +403,7 @@ export default function SessionRowContent({
                   <>
                     <span aria-hidden="true" className="shrink-0 text-fw-text-muted opacity-60">·</span>
                     <span className="shrink-0 text-fw-text-muted" {...hook('data-session-queued')}>
-                      {detailedStatus.queued} queued
+                      {t('sessionRow.queued', { count: detailedStatus.queued })}
                     </span>
                   </>
                 )}

@@ -15,6 +15,8 @@ import { normalizeCodePath } from '../vscodeWeb'
 import { newWindowCopy, useAppWindow } from '../appWindow'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { MENU_VIEWPORT_GUTTER } from './menuPositioning'
+import { t } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 export type NodePendingApprovals = ReturnType<typeof useNodePendingApprovals>
 
@@ -36,7 +38,7 @@ export interface NodesMenuOptions extends NodeLaunchHandlers {
 
 const POPOVER_WIDTH = 340
 
-export const pendingApprovalsLabel = (total: number) => `${total} pending approval${total === 1 ? '' : 's'}`
+export const pendingApprovalsLabel = (total: number) => t('nodes.pendingApprovals', { count: total })
 
 /** Owns the popover and onboarding-modal state for one Nodes trigger. */
 export function useNodesMenu(options: NodesMenuOptions, placement: 'below' | 'beside') {
@@ -65,6 +67,7 @@ export function useNodesMenu(options: NodesMenuOptions, placement: 'below' | 'be
 
 /** Dot on the Nodes button while Node approvals are waiting; the count is spoken, not shown. */
 export function PendingApprovalsDot({ total, className = '' }: { total: number; className?: string }) {
+  useI18n()
   if (total <= 0) return null
   return (
     <span data-nodes-pending-dot={total} className={`pointer-events-none absolute h-2 w-2 rounded-full bg-fw-warning ring-2 ring-fw-sidebar-surface ${className}`}>
@@ -89,6 +92,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   onClose: (restoreFocus: boolean) => void
   onOpenOnboarding: () => void
 }) {
+  const { t } = useI18n()
   const panelRef = useRef<HTMLDivElement>(null)
   const filterRef = useRef<HTMLInputElement>(null)
   const coarse = usePrimaryPointerCoarse()
@@ -152,7 +156,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   }
   const openCustomCode = (node: WebUiNodeTarget) => {
     const normalized = normalizeCodePath(draftPath)
-    if (!normalized) { setPathError('Enter an absolute POSIX path.'); return }
+    if (!normalized) { setPathError(t('nodes.pathInvalid')); return }
     launch.onOpenCode(node.id, normalized)
   }
   const openCustomTerminal = (node: WebUiNodeTarget) => launch.onOpenTerminal(node.id, draftPath.trim() || '/')
@@ -172,7 +176,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
     <div
       ref={panelRef}
       role="dialog"
-      aria-label="Nodes"
+      aria-label={t('nodes.title')}
       tabIndex={-1}
       data-nodes-popover
       onKeyDown={moveFocus}
@@ -192,8 +196,8 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
           type="search"
           value={query}
           onChange={event => setQuery(event.target.value)}
-          placeholder="Filter nodes"
-          aria-label="Filter nodes"
+          placeholder={t('nodes.filter')}
+          aria-label={t('nodes.filter')}
           data-nodes-filter
           className="w-full rounded-lg border border-fw-border-strong bg-fw-surface px-2.5 py-1.5 text-sm text-fw-text-strong placeholder:text-fw-text-muted focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 dark:bg-fw-canvas"
         />
@@ -219,7 +223,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
                     className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg px-2 py-1.5 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
                   >
                     <span className="min-w-0 truncate text-sm font-medium text-fw-text-strong">{name}</span>
-                    {isCurrent ? <span data-nodes-current className="shrink-0 rounded bg-fw-accent-surface px-1.5 py-px text-[10px] font-medium text-fw-accent dark:bg-fw-accent-surface-strong/40">Current Session</span> : null}
+                    {isCurrent ? <span data-nodes-current className="shrink-0 rounded bg-fw-accent-surface px-1.5 py-px text-[10px] font-medium text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('nodes.currentSession')}</span> : null}
                   </button>
                   <span className="shrink-0 text-[11px]"><NodeTargetStatus node={node} /></span>
                   <NodeLaunchActions node={node} path={path} {...launch} />
@@ -227,7 +231,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
                 {open ? (
                   <div className="mx-2 mb-2 mt-1 space-y-2" data-nodes-row-editor={node.id}>
                     <label className="block text-xs font-medium text-fw-text-muted">
-                      Path
+                      {t('nodes.path')}
                       <input
                         value={draftPath}
                         onChange={event => { setDraftPath(event.target.value); setPathError('') }}
@@ -246,7 +250,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
                             title={availability.available ? undefined : availability.reason}
                             onClick={() => { if (availability.available) { if (action === 'code') openCustomCode(node); else openCustomTerminal(node) } }}
                             className="rounded-lg border border-fw-border-strong px-2.5 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent">
-                            {action === 'code' ? 'Open Code' : 'New terminal'}
+                            {action === 'code' ? t('nodes.openCode') : t('nodes.newTerminal')}
                           </button>
                         )
                       })}
@@ -273,8 +277,8 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
         </div>
       ) : null}
       <div className="flex shrink-0 items-center justify-between gap-2 border-t border-fw-border px-2 py-1.5" data-nodes-footer>
-        <FooterButton onClick={onOpenOnboarding} data="new"><Plus className="h-3.5 w-3.5" aria-hidden="true" />New nodes</FooterButton>
-        <FooterButton onClick={() => { onClose(false); options.onOpenAllNodes() }} data="all"><Network className="h-3.5 w-3.5" aria-hidden="true" />All nodes</FooterButton>
+        <FooterButton onClick={onOpenOnboarding} data="new"><Plus className="h-3.5 w-3.5" aria-hidden="true" />{t('nodes.addNodes')}</FooterButton>
+        <FooterButton onClick={() => { onClose(false); options.onOpenAllNodes() }} data="all"><Network className="h-3.5 w-3.5" aria-hidden="true" />{t('nodes.allNodes')}</FooterButton>
       </div>
     </div>,
     document.body,

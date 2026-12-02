@@ -11,6 +11,7 @@ import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationM
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
+import { useI18n } from '../i18n/react'
 
 type HomeTab = 'sessions' | 'tasks' | 'search' | 'setup'
 interface SessionListProps {
@@ -76,6 +77,7 @@ export default function SessionList({
   onToggleIdleNotificationMode,
   bounded,
 }: SessionListProps) {
+  const { t } = useI18n()
   const defaultNodeId = currentSessionRecord?.currentNode || 'master'
   const defaultPath = currentSessionRecord?.cwd || '/'
 
@@ -84,10 +86,10 @@ export default function SessionList({
   const [visited, setVisited] = useState<Set<HomeTab>>(() => new Set(['sessions']))
   const selectTab = (tab: HomeTab) => { setVisited(previous => new Set([...previous, tab])); setPrimaryTab(tab) }
   const homeTabs = [
-    {id: 'sessions' as const, label: 'Sessions', icon: MessageSquare},
-    {id: 'tasks' as const, label: 'Tasks', icon: ClipboardList},
-    {id: 'search' as const, label: 'Search', icon: Search},
-    {id: 'setup' as const, label: 'Settings', icon: Settings},
+    {id: 'sessions' as const, label: t('sessionList.mobileTitle'), icon: MessageSquare},
+    {id: 'tasks' as const, label: t('sidebar.nav.tasks'), icon: ClipboardList},
+    {id: 'search' as const, label: t('sidebar.nav.search'), icon: Search},
+    {id: 'setup' as const, label: t('sidebar.mobile.settings'), icon: Settings},
   ]
   const [moreAnchor, setMoreAnchor] = useState<ContextMenuAnchorRect | null>(null)
   const [utility, setUtility] = useState<'code' | 'terminal' | null>(null)
@@ -103,10 +105,10 @@ export default function SessionList({
   }, [utility])
 
   const moreEntries: ContextMenuEntry[] = [
-    { key: 'agents', label: 'System', icon: <Network size={16} />, onSelect: onSelectArchitecture },
+    { key: 'agents', label: t('sidebar.nav.system'), icon: <Network size={16} />, onSelect: onSelectArchitecture },
     { key: 'code', label: 'Code', icon: <Code2 size={16} />, onSelect: () => setUtility('code') },
-    { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">Terminal</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
-    ...(onSelectLogs ? [{ key: 'logs', label: 'Logs', icon: <FileText size={16} />, onSelect: onSelectLogs }] : []),
+    { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">{t('sidebar.mobile.terminal')}</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
+    ...(onSelectLogs ? [{ key: 'logs', label: t('sidebar.mobile.logs'), icon: <FileText size={16} />, onSelect: onSelectLogs }] : []),
   ]
   const navClass = 'flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-2 text-xs hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring'
 
@@ -121,8 +123,8 @@ export default function SessionList({
         <SessionListCore sessions={sessions} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest}
-          onStartSession={() => { void onCreateSession('main').catch(error => window.alert(`Failed to create session: ${error instanceof Error ? error.message : String(error)}`)) }} mobileHeaderActions={(
-        <button ref={moreRef} type="button" aria-label="Workspace tools" aria-haspopup="menu" aria-expanded={!!moreAnchor}
+          onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
+        <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
           onClick={() => setMoreAnchor(moreRef.current!.getBoundingClientRect())}
           className="mobile-header-circle">
           <MoreHorizontal className="h-5 w-5" />
@@ -132,14 +134,14 @@ export default function SessionList({
         <div className="fixed right-4 z-20" style={{bottom: 'calc(var(--foxwarm-app-safe-area-bottom) + 88px)'}}>
           <AgentCreationMenu agents={agents} currentAgent={currentSessionRecord?.agent} onCreateAgent={onCreateAgent} onCreateSession={onCreateSession}
             creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} directCreate
-            triggerLabel="New session" triggerClassName="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-fw-accent px-4 text-sm font-medium text-fw-accent-text shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring focus-visible:ring-offset-2"
+            triggerLabel={t('sidebar.newSession')} triggerClassName="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-fw-accent px-4 text-sm font-medium text-fw-accent-text shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring focus-visible:ring-offset-2"
             optionsTriggerClassName="inline-flex h-11 w-9 items-center justify-center rounded-xl border-l border-fw-accent-text/30 bg-fw-accent text-fw-accent-text shadow-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring focus-visible:ring-offset-2" />
         </div>
       </div>
       </section>
       {homeTabs.filter(tab => tab.id !== 'sessions' && visited.has(tab.id)).map(tab => <section key={tab.id} id={`mobile-panel-${tab.id}`} role="tabpanel" aria-labelledby={`mobile-tab-${tab.id}`}
         className="mobile-primary-panel min-h-0 flex-1 flex-col overflow-hidden" style={{display: primaryTab === tab.id ? 'flex' : 'none'}}>{renderPage(tab.id as Exclude<HomeTab, 'sessions'>, primaryTab === tab.id)}</section>)}
-      <nav data-sidebar-footer role="tablist" aria-label="Main navigation" className="mobile-glass-surface mobile-primary-nav flex items-center gap-1 px-2 py-1.5"
+      <nav data-sidebar-footer role="tablist" aria-label={t('sidebar.mobile.navigation')} className="mobile-glass-surface mobile-primary-nav flex items-center gap-1 px-2 py-1.5"
         onKeyDown={event => {
           if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return
           event.preventDefault()
@@ -155,8 +157,8 @@ export default function SessionList({
         <dialog ref={dialogRef} aria-labelledby="mobile-tool-title" onCancel={event => {event.preventDefault(); setUtility(null)}}
           onClick={event => {if (event.target === event.currentTarget) {const box = event.currentTarget.getBoundingClientRect(); if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) setUtility(null)}}}
           className="m-auto max-h-[calc(var(--foxwarm-app-height,100dvh)-2rem)] w-[calc(100%-2rem)] max-w-sm overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-4 text-fw-text shadow-xl backdrop:bg-fw-overlay/40">
-          <header className="mb-2 flex items-center justify-between gap-3"><h2 id="mobile-tool-title" className="text-base font-semibold text-fw-text-strong">{utility === 'code' ? 'Code' : 'Terminal'}</h2>
-            <button type="button" onClick={() => setUtility(null)} aria-label="Close tools" className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover"><X className="h-5 w-5" /></button></header>
+          <header className="mb-2 flex items-center justify-between gap-3"><h2 id="mobile-tool-title" className="text-base font-semibold text-fw-text-strong">{utility === 'code' ? 'Code' : t('sidebar.mobile.terminal')}</h2>
+            <button type="button" onClick={() => setUtility(null)} aria-label={t('sidebar.mobile.closeTools')} className="inline-flex h-10 w-10 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover"><X className="h-5 w-5" /></button></header>
           {utility === 'code' ? <CodeLaunchButton onCancel={() => setUtility(null)} path={codePath} nodeId={codeNodeId}
             nodeTargets={nodeTargets} nodeTargetsError={nodeTargetsError} openInNewWindow={codeOpenInNewWindow}
             onOpen={(node, path) => {setUtility(null); onOpenCode(node, path)}} onNodeChange={onCodeNodeChange} onPathChange={onCodePathChange}

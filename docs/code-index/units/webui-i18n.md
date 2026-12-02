@@ -1,0 +1,61 @@
+# Unit: webui-i18n
+
+Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/test/i18n.test.mjs, packages/webui/test/sidebarLocale.e2e.mjs
+Secondary files: packages/webui/src/i18n/en, packages/webui/src/i18n/zh-CN, packages/webui/src/main.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/usageCost.ts, packages/webui/src/runtimeStatus.ts
+
+## Purpose
+
+WebUI localization: the browser-local language choice, the message catalogs (English bundled, Simplified Chinese loaded on demand), `t` with typed keys and placeholders, and locale-aware formatting. UI areas move onto the catalogs one at a time; areas not extracted yet stay English in every language.
+
+## Function Index
+
+| Symbol | File | Role |
+| --- | --- | --- |
+| `t(key, params?)` | core.ts | The active language's message with `{name}` placeholders filled; plural messages pick a form from `count` through `Intl.PluralRules`. Missing translations use English. |
+| `initializeLocale()` | core.ts | Resolves the language, loads its catalog and sets `<html lang>` before `main.tsx` renders; follows `storage` events and `languagechange`. |
+| `setLocalePreference(choice)` / `getLocalePreference()` / `getLocale()` / `subscribeLocale(listener)` | core.ts | The stored choice (`auto`, `en`, `zh-CN`), the active language and change notification. |
+| `resolveLocale(choice, languages)` / `localeForLanguage(language)` | core.ts | The resolution rules below. |
+| `LOCALE_NAMES` | core.ts | Each language named in its own language. |
+| `useI18n()` / `useLocalePreference()` | react.ts | Subscribe a component to language changes; return `t`, `rich` (placeholders filled with elements) and the locale, or the stored choice and its setter. |
+| `formatRelativeTime` / `formatAge` / `formatDuration` / `formatDateTime` / `formatCount` / `formattingLocale` | format.ts | Relative time (`Now`, `5m ago`, then the date), compact age, running duration, dates and times, counts. |
+| `Message` / `Translation<Source>` / `MessageArgs<M>` | types.ts | Catalog value types; the parameters of `t` derive from the English template. |
+| `LanguageSettings` | LanguageSettings.tsx | The Language control in Setup › Appearance. |
+| `checkCatalogs()` | scripts/check-i18n.mjs | Catalog completeness check, also run by `npm run check:i18n`. |
+
+## Design Decisions
+
+### D-webui-i18n
+
+[2026-12-03] User request and decisions; coordinator decisions are marked. **Scope:** generic framework capability for the browser WebUI, in English and Simplified Chinese (`zh-CN`). Not included: model-facing text (tool descriptions, prompts, notifications, Task usage lines), Code/VS Code (it has its own localization), error text produced by the backend (shown as received; a later phase), the website, and hosted-only surfaces, which the hosted branch translates itself (coordinator decision).
+
+**Language selection** (user decision): a browser-local choice in WebUI settings, otherwise the browser language, otherwise English; there is no server-configured default language. The browser language is the first entry of `navigator.languages`; any `zh*` tag maps to `zh-CN`, everything else to English (coordinator decision). The choice is stored in `localStorage` under `foxwarm_locale_v1` (`en` or `zh-CN`; `Follow browser` removes the key). Setup › Appearance holds the `Language` control with `Follow browser`, `English` and the Chinese option, each language named in its own language, beside the other browser-local appearance choices ([D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement)); there is no other entry point.
+
+**Switching and fallback:** the language resolves once before the first render, so a Chinese page never flashes English. A change applies live without a reload, in this window and, through `storage` events, in other windows and embedded roots of the same origin; a `Follow browser` page also follows `languagechange`. `<html lang>` names the active language. The English catalog is bundled; the Chinese catalog is a separate chunk imported only when Chinese becomes active, so English pages never download it, and if it fails to load the page stays English. A key missing from the Chinese catalog shows its English message with English plural rules.
+
+**Catalogs:** English area files are the source of truth. `t` accepts only their keys, and a message with placeholders requires exactly its parameters, both checked by `tsc`; a translation file may omit keys (runtime fallback) but may not add any. `scripts/check-i18n.mjs`, run by `test/i18n.test.mjs` in the WebUI unit tests, requires every English area to have a translation with exactly its keys and placeholders, every key to start with its area name, both indexes to include every area and every English key to be referenced literally in the source, so an extracted area is complete in Chinese.
+
+**Formatting:** words of formatted values come from the catalog (`format.*`). Numbers, dates and times use `Intl` with the formatting locale: while the UI is English, the browser's own English variant when it lists one (so `en-GB` keeps its date order), otherwise `en-US`; while the UI is Chinese, `zh-CN`. `usageCost.ts` keeps its `$` amounts and precision rules; only the ` USD` suffix is a catalog entry.
+
+**Glossary** (user decision): Agent stays `Agent`; Node, Session, Task, Tool and Skill use the Chinese terms the user chose, matching the Chinese website. `src/i18n/glossary.md` holds these terms, the further terms used so far with their source (website or proposed) and the copy style. **Tests:** headless Chromium reports `en-US` whatever the host locale and no fixture stores a language, so existing English selectors stay valid; `sidebarLocale.e2e.mjs` tests Chinese in a separate browser launched with `--accept-lang=zh-CN`.
+
+## Extracted areas
+
+| Area file | UI |
+| --- | --- |
+| `sidebar` | Brand row controls, navigation row, collapsed rail, the global settings split button and its menu, the New session triggers, the mobile home tabs and tools menu |
+| `nodes` | The Nodes popover, Node status badges, launch tooltips and availability reasons (shared with System › Nodes), the running-terminal list and the kill confirmation |
+| `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs and alerts, `Show N more`, empty states, the question hint |
+| `sessionRow` | Normal and Detailed row content, question labels |
+| `runtimeStatus` | Runtime status labels (the rows' status text, also used by Chat); the details popover rows are not extracted yet |
+| `format`, `common`, `language` | Formatting words, shared words, the Language setting |
+
+## Extracting another area
+
+1. Add `en/<area>.ts` (`export default { '<area>.<name>': 'English', ... } as const`) and include it in `en/index.ts`. Plurals are `{ one, other }` objects selected by `count`.
+2. Replace the area's visible strings, tooltips, `aria-label`s and frontend-authored alerts with `t('<area>.<name>', params)`. Components call `useI18n()` (also when they only show text from a helper that calls `t`), so a language switch re-renders them. Keep keys literal in the source, or in `as const` key maps, so the check finds them.
+3. Add `zh-CN/<area>.ts` typed `Translation<typeof en>` and include it in `zh-CN/index.ts`; follow and extend `glossary.md`.
+4. Run `npm run check:i18n`, `tsc`, the area's tests (in English, unchanged) and extend a Chinese rendering test.
+
+## Open Questions
+
+- Backend error text, Chat, Setup, System, Tasks, Search, Logs and the remaining dialogs are English until their batches.

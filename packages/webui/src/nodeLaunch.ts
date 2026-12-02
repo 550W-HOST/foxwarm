@@ -1,5 +1,6 @@
 // Launching Code and terminals on a Node from the Sidebar's Nodes menu and System › Nodes.
 import { getNodeTargetAvailability, normalizeNodeId, preserveSelectedNodeTarget, type NodeTargetService, type WebUiNodeTarget } from './nodeTargets'
+import { t } from './i18n'
 
 /** Where the current Session runs: its Node and working directory. */
 export interface NodeLaunchContext {
@@ -42,9 +43,9 @@ export const NODE_LAUNCH_SERVICE: Record<NodeLaunchAction, NodeTargetService> = 
 
 /** Tooltip of a launch action: where it opens, and why it can't when it is unavailable. */
 export function nodeLaunchTitle(node: WebUiNodeTarget, action: NodeLaunchAction, path: string): string {
-  const title = action === 'code' ? `Open Code in ${path}` : `New terminal in ${path}`
+  const title = action === 'code' ? t('nodes.launch.code', { path }) : t('nodes.launch.terminal', { path })
   const availability = getNodeTargetAvailability(node, NODE_LAUNCH_SERVICE[action])
-  return availability.available ? title : `${title} — ${availability.reason}`
+  return availability.available ? title : t('nodes.launch.unavailable', { action: title, reason: availability.reason || '' })
 }
 
 /**

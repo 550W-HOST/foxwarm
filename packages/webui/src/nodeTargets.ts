@@ -1,3 +1,5 @@
+import { t } from './i18n'
+
 export type WebUiNodeTarget = {
   id: string
   type: string
@@ -93,11 +95,13 @@ export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], se
 }
 
 export function getNodeTargetAvailability(node: WebUiNodeTarget, service: NodeTargetService): { available: boolean; reason?: string } {
-  if (node.unavailable) return { available: false, reason: 'unavailable' }
-  if (!node.online) return { available: false, reason: node.protocolStatus === 'upgrade-required' ? 'offline · upgrade required' : 'offline' }
-  if (node.protocolStatus === 'upgrade-required') return { available: false, reason: node.protocolMessage || 'upgrade required' }
+  if (node.unavailable) return { available: false, reason: t('nodes.reason.unavailable') }
+  if (!node.online) return { available: false, reason: node.protocolStatus === 'upgrade-required' ? t('nodes.reason.offlineUpgrade') : t('nodes.reason.offline') }
+  if (node.protocolStatus === 'upgrade-required') {
+    return { available: false, reason: node.protocolMessage === 'protocol incompatible' ? t('nodes.reason.protocolIncompatible') : t('nodes.reason.upgradeRequired') }
+  }
   if (Number(node.services[service] || 0) < 1) {
-    return { available: false, reason: service === 'vscode-pty' ? 'terminal unavailable' : 'filesystem unavailable' }
+    return { available: false, reason: service === 'vscode-pty' ? t('nodes.reason.terminalUnavailable') : t('nodes.reason.filesystemUnavailable') }
   }
   return { available: true }
 }

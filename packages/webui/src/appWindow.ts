@@ -7,6 +7,7 @@
  */
 import { useSyncExternalStore } from 'react'
 import { readHostFrame } from './windowFrame'
+import { t } from './i18n'
 
 const APP_DISPLAY_QUERIES = ['(display-mode: standalone)', '(display-mode: window-controls-overlay)']
 
@@ -43,9 +44,7 @@ export type NewWindowCopy = {
 }
 
 export function newWindowCopy(appWindow: boolean): NewWindowCopy {
-  return appWindow
-    ? { codeOption: 'Open in new window' }
-    : { codeOption: 'Open in new browser tab' }
+  return { codeOption: appWindow ? t('nodes.openInNewWindow') : t('nodes.openInNewTab') }
 }
 
 /** Confirmation before a chat link opens: in an app window it names where the link goes. */

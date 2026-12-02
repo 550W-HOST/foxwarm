@@ -1,6 +1,7 @@
 import { API_BASE_PATH } from './config'
 import type { ToolApprovalRecord } from './sessionApprovals'
 import { ctlAsUnified } from './ctlCall'
+import { t } from './i18n'
 
 /** One `ask_user` option as stored by the Session. */
 export interface QuestionOption {
@@ -77,9 +78,9 @@ export function getSessionQuestionAttention(session: { questions?: SessionQuesti
 }
 
 export function questionAttentionLabel(attention: SessionQuestionAttention, open = 1, approvals = 0): string {
-  if (approvals > 0) return approvals === 1 ? 'Tool call waiting for approval' : `${approvals} tool calls waiting for approval`
-  if (attention === 'waiting') return 'Waiting for your answer'
-  if (attention === 'open') return open === 1 ? 'Has an open question' : `Has ${open} open questions`
+  if (approvals > 0) return t('sessionRow.question.approvals', { count: approvals })
+  if (attention === 'waiting') return t('sessionRow.question.waiting')
+  if (attention === 'open') return t('sessionRow.question.open', { count: open })
   return ''
 }
 

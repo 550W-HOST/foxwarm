@@ -46,7 +46,7 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 | `terminalShortcutAction(...)` | terminalShortcuts.ts | Maps a keydown to copy, native paste, word erase or font reset, or leaves it to xterm |
 | `attachTerminalUnloadGuard(...)` | terminalShortcuts.ts | Registers `beforeunload` only while xterm's textarea has focus and the view is attached, off Apple platforms and outside Desktop hosts |
 | `copyTerminalText(...)` | terminalShortcuts.ts | Copies through the browser copy command, falling back to the Clipboard API |
-| `parseTerminalRegistry(...)` / `terminalShellName(...)` / `formatTerminalAge(...)` | terminalRegistry.ts | Normalize `/terminals` rows and format list details |
+| `parseTerminalRegistry(...)` / `terminalShellName(...)` | terminalRegistry.ts | Normalize `/terminals` rows and format list details; the row age uses `formatAge` ([WebUI i18n](./webui-i18n.md)) |
 | `requestTerminalKill(...)` | terminalRegistry.ts | Sends the terminal DELETE; an already missing terminal counts as ended |
 | `TerminalList(props)` | TerminalList.tsx | Renders running terminals (cwd, Node, PID, shell, age, Open badge) with always-visible kill controls |
 | `RunningTerminalCount(props)` | TerminalList.tsx | Muted count of running terminals for a Terminal entry; nothing at zero or before the first list |

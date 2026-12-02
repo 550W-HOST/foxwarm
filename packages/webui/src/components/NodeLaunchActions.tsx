@@ -1,6 +1,7 @@
 import { Code2, SquareTerminal } from 'lucide-react'
 import { getNodeTargetAvailability, type WebUiNodeTarget } from '../nodeTargets'
 import { NODE_LAUNCH_SERVICE, nodeLaunchTitle, type NodeLaunchAction } from '../nodeLaunch'
+import { useI18n } from '../i18n/react'
 
 /** Opens Code or a new terminal on a Node at a path. */
 export interface NodeLaunchHandlers {
@@ -19,6 +20,7 @@ export default function NodeLaunchActions({ node, path, onOpenCode, onOpenTermin
   path: string
   className?: string
 }) {
+  useI18n()
   const button = (action: NodeLaunchAction) => {
     const Icon = ICONS[action]
     const available = getNodeTargetAvailability(node, NODE_LAUNCH_SERVICE[action]).available

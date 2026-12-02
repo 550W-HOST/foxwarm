@@ -1,0 +1,13 @@
+// Words shared by several areas.
+export default {
+  'common.cancel': 'Cancel',
+  'common.unknownError': 'Unknown error',
+  'common.requestFailed': 'Request failed with {status}',
+  'common.requestFailedWithText': 'Request failed with {status}: {text}',
+  'common.unreachable': 'Failed to reach Foxwarm. Check the connection and retry.',
+  'common.online': 'Online',
+  'common.offline': 'Offline',
+  'common.unavailable': 'Unavailable',
+  'common.agentLabel': 'Agent: {agent}',
+  'common.nodeLabel': 'Node: {node}',
+} as const

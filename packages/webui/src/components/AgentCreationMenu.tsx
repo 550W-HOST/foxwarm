@@ -6,6 +6,7 @@ import { RANDOM_SESSION_ID_PLACEHOLDER, agentStartLocation, validateAgentId, val
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
+import { useI18n } from '../i18n/react'
 
 type CreationMode = 'agent' | 'session'
 /** Opens the New session dialog for a child of an existing Session. */
@@ -46,6 +47,7 @@ export default function AgentCreationMenu({
   directCreate = false,
   optionsTriggerClassName,
 }: AgentCreationMenuProps) {
+  const { t } = useI18n()
   const [mode, setMode] = useState<CreationMode | null>(null)
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
@@ -247,8 +249,8 @@ export default function AgentCreationMenu({
         className={`${triggerClassName ?? (compact
           ? 'inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
           : 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition')}${direct ? ' rounded-r-none' : ''}`}
-        title="New session"
-        aria-label="New session"
+        title={t('sidebar.newSession')}
+        aria-label={t('sidebar.newSession')}
         aria-haspopup={direct ? undefined : 'dialog'}
         data-new-session-direct={direct || undefined}
       >
@@ -260,8 +262,8 @@ export default function AgentCreationMenu({
           type="button"
           onClick={() => openSessionModal()}
           className={`${optionsTriggerClassName ?? 'inline-flex h-8 w-5 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong transition'} rounded-l-none`}
-          title="New session options"
-          aria-label="New session options"
+          title={t('sidebar.newSessionOptions')}
+          aria-label={t('sidebar.newSessionOptions')}
           aria-haspopup="dialog"
           aria-expanded={mode !== null}
         >

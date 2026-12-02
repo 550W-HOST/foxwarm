@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode, type Ref } from 'react'
 import { navLabelsFit } from '../nodeLaunch'
+import { useI18n } from '../i18n/react'
 
 export interface SidebarNavEntry {
   key: string
@@ -26,6 +27,7 @@ const buttonClass = 'flex h-8 min-w-0 items-center justify-center gap-1.5 rounde
  * row measures its own width, so it follows Sidebar resizing rather than the viewport.
  */
 export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
+  const { t } = useI18n()
   const rowRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const [labels, setLabels] = useState(false)
@@ -59,7 +61,7 @@ export function SidebarNavRow({ entries }: { entries: SidebarNavEntry[] }) {
   }
 
   return (
-    <nav ref={rowRef} className="relative flex items-center" style={{ gap: GAP }} aria-label="Workspace" data-sidebar-nav-list data-sidebar-nav-labels={labels || undefined}>
+    <nav ref={rowRef} className="relative flex items-center" style={{ gap: GAP }} aria-label={t('sidebar.nav.label')} data-sidebar-nav-list data-sidebar-nav-labels={labels || undefined}>
       {entries.map(entry => (
         <button
           key={entry.key}

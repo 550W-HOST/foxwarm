@@ -10,6 +10,7 @@ import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
 import { useState } from 'react'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
+import { useI18n } from '../i18n/react'
 
 interface SidebarProps {
   sessions: Session[]
@@ -72,14 +73,15 @@ export default function Sidebar({
   bounded,
   branding = DEFAULT_BRANDING,
 }: SidebarProps) {
+  const { t } = useI18n()
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
   const nodes = useNodesMenu(nodesMenu, 'below')
   const navEntries: SidebarNavEntry[] = [
-    { key: 'system', icon: Network, label: 'System', title: 'Open System', active: currentView === 'agents', onClick: onSelectArchitecture },
-    ...(onSelectTasks ? [{ key: 'tasks', icon: ClipboardList, label: 'Tasks', title: 'Tasks', active: currentView === 'tasks', onClick: onSelectTasks }] : []),
-    { key: 'search', icon: Search, label: 'Search', title: 'Search history', active: activeTabType === 'search', onClick: onSelectSearch },
+    { key: 'system', icon: Network, label: t('sidebar.nav.system'), title: t('sidebar.nav.systemTitle'), active: currentView === 'agents', onClick: onSelectArchitecture },
+    ...(onSelectTasks ? [{ key: 'tasks', icon: ClipboardList, label: t('sidebar.nav.tasks'), title: t('sidebar.nav.tasks'), active: currentView === 'tasks', onClick: onSelectTasks }] : []),
+    { key: 'search', icon: Search, label: t('sidebar.nav.search'), title: t('sidebar.nav.searchTitle'), active: activeTabType === 'search', onClick: onSelectSearch },
     {
-      key: 'nodes', icon: Server, label: 'Nodes', title: 'Nodes', active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
+      key: 'nodes', icon: Server, label: t('sidebar.nav.nodes'), title: t('sidebar.nav.nodes'), active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
       trailing: <RunningTerminalCount terminals={nodesMenu.terminalList?.terminals} />,
       decoration: <PendingApprovalsDot total={nodes.pendingTotal} className="-right-1 -top-1" />,
     },
@@ -104,7 +106,7 @@ export default function Sidebar({
               onClick={onToggleCollapsed}
               data-sidebar-toggle
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-fw-border bg-fw-surface-sunken text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:border-fw-border dark:bg-fw-surface dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              title={isPeek ? 'Pin sidebar open' : 'Collapse sidebar'}
+              title={isPeek ? t('sidebar.pinOpen') : t('sidebar.collapse')}
             >
               {isPeek ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>
@@ -129,7 +131,7 @@ export default function Sidebar({
             bounded={bounded}
             onRequestSession={setCreationRequest}
             onOpenAgentSettings={onOpenAgentSettings}
-            onStartSession={() => { void onCreateSession('main').catch(error => window.alert(`Failed to create session: ${error instanceof Error ? error.message : String(error)}`)) }}
+            onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }}
             onSearchMessages={onSearchMessages}
             toolbarActions={
               <AgentCreationMenu

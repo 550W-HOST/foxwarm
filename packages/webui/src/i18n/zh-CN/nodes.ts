@@ -1,0 +1,41 @@
+import type en from '../en/nodes'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'nodes.title': '节点',
+  'nodes.pendingApprovals': '{count} 个节点待批准',
+  'nodes.filter': '筛选节点',
+  'nodes.currentSession': '当前会话',
+  'nodes.path': '路径',
+  'nodes.pathInvalid': '请输入 POSIX 绝对路径。',
+  'nodes.openCode': '打开 Code',
+  'nodes.newTerminal': '新建终端',
+  'nodes.addNodes': '添加节点',
+  'nodes.allNodes': '全部节点',
+  'nodes.openInNewWindow': '在新窗口中打开',
+  'nodes.openInNewTab': '在新浏览器标签页中打开',
+  'nodes.launch.code': '在 {path} 打开 Code',
+  'nodes.launch.terminal': '在 {path} 新建终端',
+  'nodes.launch.unavailable': '{action} — {reason}',
+  'nodes.reason.unavailable': '不可用',
+  'nodes.reason.offline': '离线',
+  'nodes.reason.offlineUpgrade': '离线 · 需要升级',
+  'nodes.reason.upgradeRequired': '需要升级',
+  'nodes.reason.protocolIncompatible': '协议不兼容',
+  'nodes.reason.terminalUnavailable': '终端不可用',
+  'nodes.reason.filesystemUnavailable': '文件系统不可用',
+  'nodes.status.notInDirectory': '不在节点目录中。',
+  'nodes.status.upgradeRequired': '需要升级',
+  'nodes.terminals.title': '运行中的终端',
+  'nodes.terminals.count': '{count} 个运行中的终端',
+  'nodes.terminals.loading': '正在加载…',
+  'nodes.terminals.empty': '没有运行中的终端',
+  'nodes.terminals.open': '已打开',
+  'nodes.terminals.kill': '结束终端',
+  'nodes.terminals.killConfirm': '要结束这个终端吗？其中运行的程序会停止。',
+  'nodes.terminals.killConfirmPath': '要结束 {path} 中的终端吗？其中运行的程序会停止。',
+  'nodes.terminals.killConfirmNode': '要结束 {node} 上的终端吗？其中运行的程序会停止。',
+  'nodes.terminals.killConfirmPathNode': '要结束 {node} 上 {path} 中的终端吗？其中运行的程序会停止。',
+}
+
+export default zh

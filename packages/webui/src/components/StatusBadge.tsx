@@ -1,5 +1,6 @@
 import type { ComponentPropsWithoutRef } from 'react'
 import type { WebUiNodeTarget } from '../nodeTargets'
+import { useI18n } from '../i18n/react'
 
 type BadgeTone = 'muted' | 'accent' | 'success' | 'warning'
 
@@ -15,7 +16,8 @@ export function TaskStatusBadge({ status }: { status: string }) {
 }
 
 export function NodeStatusBadge({ online }: { online: boolean }) {
-  return <StatusBadge data-status={online ? 'online' : 'offline'} tone={online ? 'accent' : 'muted'}>{online ? 'Online' : 'Offline'}</StatusBadge>
+  const { t } = useI18n()
+  return <StatusBadge data-status={online ? 'online' : 'offline'} tone={online ? 'accent' : 'muted'}>{online ? t('common.online') : t('common.offline')}</StatusBadge>
 }
 
 /**
@@ -23,12 +25,13 @@ export function NodeStatusBadge({ online }: { online: boolean }) {
  * separate warnings beside it. A Node missing from the directory is only `Unavailable`.
  */
 export function NodeTargetStatus({ node }: { node: WebUiNodeTarget }) {
-  if (node.unavailable) return <StatusBadge tone="warning" title="Not in the node directory.">Unavailable</StatusBadge>
+  const { t } = useI18n()
+  if (node.unavailable) return <StatusBadge tone="warning" title={t('nodes.status.notInDirectory')}>{t('common.unavailable')}</StatusBadge>
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
       <NodeStatusBadge online={node.online} />
-      {node.availability === 'error' || node.availability === 'unavailable' ? <StatusBadge tone="warning">Unavailable</StatusBadge> : null}
-      {node.protocolStatus === 'upgrade-required' ? <StatusBadge tone="warning">Upgrade required</StatusBadge> : null}
+      {node.availability === 'error' || node.availability === 'unavailable' ? <StatusBadge tone="warning">{t('common.unavailable')}</StatusBadge> : null}
+      {node.protocolStatus === 'upgrade-required' ? <StatusBadge tone="warning">{t('nodes.status.upgradeRequired')}</StatusBadge> : null}
     </span>
   )
 }

@@ -8,6 +8,7 @@ import {
   type SessionRuntimeStateName,
 } from './sessionRuntimeState'
 import { getSessionQuestionAttention, questionAttentionLabel, type SessionQuestionsProjection } from './sessionQuestions'
+import { formatDuration, t } from './i18n'
 
 export const SESSION_LIST_DETAILED_FIELDS = [
   'model',
@@ -39,16 +40,16 @@ export const DEFAULT_SESSION_LIST_DETAILED_FIELDS: Readonly<SessionListDetailedF
   sessionId: false,
 }
 
-export const SESSION_LIST_DETAILED_FIELD_LABELS: Readonly<Record<SessionListDetailedOption, string>> = {
-  status: 'Status',
-  model: 'Model',
-  node: 'Node',
-  cwd: 'Working directory',
-  cost: 'Cost',
-  runningExecs: 'Running commands',
-  children: 'Children',
-  sessionId: 'Session ID',
-}
+export const SESSION_LIST_DETAILED_FIELD_LABEL_KEYS = {
+  status: 'sessionList.field.status',
+  model: 'sessionList.field.model',
+  node: 'sessionList.field.node',
+  cwd: 'sessionList.field.cwd',
+  cost: 'sessionList.field.cost',
+  runningExecs: 'sessionList.field.runningExecs',
+  children: 'sessionList.field.children',
+  sessionId: 'sessionList.field.sessionId',
+} as const satisfies Record<SessionListDetailedOption, string>
 
 export const SESSION_LIST_DETAILED_FIELDS_KEY = 'foxwarm_session_list_detailed_fields_v1'
 const CHANGE_EVENT = 'foxwarm:session-list-detailed-fields'
@@ -118,13 +119,7 @@ export function useSessionListDetailedFields(): [
 }
 
 export function formatElapsedDuration(startedAt: number, now = Date.now()): string {
-  const totalSeconds = Math.floor(Math.max(0, now - startedAt) / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  if (hours > 0) return `${hours}h ${minutes}m`
-  if (minutes > 0) return `${minutes}m ${seconds}s`
-  return `${seconds}s`
+  return formatDuration(now - startedAt)
 }
 
 export interface DetailedRowSessionLike {
@@ -208,7 +203,7 @@ export function resolveDetailedRowStatus(
           questionAttentionLabel('waiting', session.questions?.open, session.questions?.approvals)
         : pendingApproval
           ? getSessionRuntimeSummary(session)
-          : 'Waiting for your answer'
+          : t('sessionRow.question.waiting')
     const title = session.runtimeState?.note || undefined
     return { kind: 'question-waiting', label, title, tone: 'warning' }
   }
@@ -253,7 +248,7 @@ export function resolveDetailedRowStatus(
   }
 
   if (queued > 0) {
-    return { kind: 'queued', label: `${queued} queued`, queued, tone: 'warning' }
+    return { kind: 'queued', label: t('sessionRow.queued', { count: queued }), queued, tone: 'warning' }
   }
 
   const excerpt = session.lastReplyExcerpt?.trim()
@@ -277,5 +272,5 @@ export function getDetailedRowModelKey(session: DetailedRowSessionLike): string 
 
 export function formatRunningCommandsLabel(count: number | undefined): string | null {
   if (!count || count <= 0) return null
-  return count === 1 ? '1 running command' : `${count} running commands`
+  return t('sessionRow.runningCommands', { count })
 }

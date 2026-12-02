@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { ArrowUp, MessageCircleQuestion } from 'lucide-react'
 import { getQuestionSectionPlacement, nextQuestionHintAnnouncement, questionHintLabel, shouldShowQuestionHint, type QuestionSectionPlacement } from '../sessionQuestionHint'
+import { useI18n } from '../i18n/react'
 
 interface SessionListQuestionHintProps {
   /** The list's scroll container. */
@@ -24,6 +25,7 @@ function readPlacement(scroller: HTMLElement | null, section: HTMLElement | null
  * back to the top and moves focus to the section.
  */
 export default function SessionListQuestionHint({ scroller, section, count }: SessionListQuestionHintProps) {
+  useI18n()
   const [placement, setPlacement] = useState<QuestionSectionPlacement>('none')
   const [announcement, setAnnouncement] = useState('')
   const baselineRef = useRef(0)
