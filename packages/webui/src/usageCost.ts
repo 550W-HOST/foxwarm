@@ -6,7 +6,7 @@ const formatCost = (value: number, compact: boolean): string => {
   const wholeDollars = compact && value >= 99.995
   const digits = wholeDollars ? 0 : value >= 1 ? 2 : Math.min(4, Math.max(2, 1 - Math.floor(Math.log10(value))))
   return new Intl.NumberFormat('en-US', {
-    style: 'currency', currency: 'USD', minimumFractionDigits: digits, maximumFractionDigits: digits,
+    style: 'currency', currency: 'USD', minimumFractionDigits: wholeDollars ? 0 : 2, maximumFractionDigits: digits,
   }).format(value)
 }
 
