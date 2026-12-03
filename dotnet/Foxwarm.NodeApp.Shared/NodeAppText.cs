@@ -1,0 +1,192 @@
+namespace Foxwarm.NodeApp;
+
+// The string table. Chinese follows packages/webui/src/i18n/glossary.md: 节点, Agent,
+// 终端, 凭据, 日志, 配对; sentences use full-width punctuation, short labels none.
+internal static partial class NodeAppText
+{
+    internal static readonly IReadOnlyDictionary<string, string> English = new Dictionary<string, string>
+    {
+        [AppName] = "Foxwarm Node",
+
+        [StateNotPaired] = "Not connected",
+        [StateConnecting] = "Connecting to {host}…",
+        [StateUnreachable] = "Can't reach {host} — retrying ({reason})",
+        [StateConnected] = "Connected to {host} as {node}",
+        [StatePaused] = "Paused — Agents can't use this computer",
+        [StateRemoved] = "Removed from Foxwarm, or its connection was replaced",
+        [StateRemovedDeleted] = "Removed from Foxwarm",
+        [StateRemovedRenamed] = "Renamed in Foxwarm — pair it again",
+        [StateRemovedReissued] = "New credentials were issued — pair it again",
+        [StateElsewhere] = "Connected on another computer",
+        [StateIncompatible] = "Update needed for {host}",
+
+        [FailureAddressNotFound] = "address not found",
+        [FailureRefused] = "connection refused",
+        [FailureTimedOut] = "timed out",
+        [FailureCertificate] = "certificate not trusted",
+        [FailureSecure] = "secure connection failed",
+        [FailureHandshake] = "the server didn't accept the connection",
+        [FailureOther] = "connection failed",
+
+        [Tooltip] = "Foxwarm Node — {state}",
+
+        [MenuPastePairingCode] = "Paste pairing code",
+        [MenuHowToConnect] = "How to connect…",
+        [MenuRetryNow] = "Retry now",
+        [MenuPause] = "Pause",
+        [MenuResume] = "Resume",
+        [MenuOpenFoxwarm] = "Open Foxwarm",
+        [MenuReconnectHere] = "Reconnect here",
+        [MenuDownloadUpdate] = "Download update",
+        [MenuRunning] = "Running ({count})",
+        [MenuNoCommands] = "No commands running",
+        [MenuTerminals] = "Terminal sessions: {count}",
+        [MenuCommandRow] = "{command} — {owner} · {elapsed}",
+        [MenuExternal] = "external",
+        [MenuStop] = "Stop",
+        [MenuStopAll] = "Stop all commands…",
+        [MenuOpenFiles] = "Open files folder",
+        [MenuStartAtLogin] = "Start at login",
+        [MenuOpenLogs] = "Open logs folder",
+        [MenuCheckUpdates] = "Check for updates ({version})",
+        [MenuUpdateAvailable] = "Update available ({version})",
+        [MenuForget] = "Forget this connection…",
+        [MenuQuit] = "Quit Foxwarm Node",
+
+        [DurationUnderMinute] = "under 1 min",
+        [DurationMinutes] = "{minutes} min",
+        [DurationHours] = "{hours} h {minutes} min",
+
+        [PairHeading] = "Connect this computer to {host} as {node}?",
+        [PairAccess] = "Agents on that server will be able to run commands and read and change files on this computer without asking.",
+        [PairUnencrypted] = "The connection to this server isn't encrypted.",
+        [PairReplaces] = "This replaces the current connection to {host} as {node}.",
+        [PairConnect] = "Connect",
+        [PairInvalid] = "This pairing code isn't valid.",
+        [PairCopyAgain] = "Copy the pairing code from Foxwarm again.",
+        [PairClipboardEmpty] = "The clipboard doesn't contain a pairing code.",
+        [PairUpdateRequired] = "Update Foxwarm Node to use this pairing code.",
+        [PairAlreadyConnected] = "This computer is already connected to {host} as {node}.",
+
+        [StopHeading] = "Stop this command?",
+        [StopNote] = "Its Agent sees that it was stopped on this computer.",
+        [StopConfirm] = "Stop",
+        [StopAllHeading] = "Stop all running commands?",
+        [StopAllBody] = "Running commands: {count}. Their Agents see that they were stopped on this computer.",
+        [StopAllConfirm] = "Stop all",
+
+        [ForgetHeading] = "Forget the connection to {host}?",
+        [ForgetBody] = "This computer disconnects and forgets its pairing code. The Node {node} stays in Foxwarm, offline; remove it there if you no longer need it. Files in the files folder are kept.",
+        [ForgetRunning] = "Running commands keep running, but their results can no longer reach Foxwarm.",
+        [ForgetConfirm] = "Forget",
+
+        [QuitHeading] = "Quit Foxwarm Node?",
+        [QuitBody] = "Running commands: {count}. They keep running and report back the next time Foxwarm Node connects.",
+        [QuitConfirm] = "Quit",
+
+        [UpdateNone] = "Foxwarm Node is up to date.",
+        [UpdateFailed] = "Couldn't check for updates. Try again later.",
+        [UpdateAvailable] = "Foxwarm Node {version} is available.",
+        [UpdateDownload] = "Download",
+
+        [LoginStartFailed] = "Couldn't change Start at login.",
+        [OpenFailed] = "Couldn't open it.",
+        [NoticeRunning] = "Foxwarm Node is running in the notification area.",
+
+        [Cancel] = "Cancel",
+        [Ok] = "OK",
+    };
+
+    internal static readonly IReadOnlyDictionary<string, string> SimplifiedChinese = new Dictionary<string, string>
+    {
+        [AppName] = "Foxwarm Node",
+
+        [StateNotPaired] = "未连接",
+        [StateConnecting] = "正在连接 {host}…",
+        [StateUnreachable] = "无法连接 {host}，正在重试（{reason}）",
+        [StateConnected] = "已作为 {node} 连接到 {host}",
+        [StatePaused] = "已暂停，Agent 无法使用这台电脑",
+        [StateRemoved] = "已从 Foxwarm 移除，或连接已被替换",
+        [StateRemovedDeleted] = "已从 Foxwarm 移除",
+        [StateRemovedRenamed] = "已在 Foxwarm 中重命名，请重新配对",
+        [StateRemovedReissued] = "凭据已重新签发，请重新配对",
+        [StateElsewhere] = "已在另一台电脑上连接",
+        [StateIncompatible] = "需要更新才能连接 {host}",
+
+        [FailureAddressNotFound] = "找不到地址",
+        [FailureRefused] = "连接被拒绝",
+        [FailureTimedOut] = "连接超时",
+        [FailureCertificate] = "证书不受信任",
+        [FailureSecure] = "安全连接失败",
+        [FailureHandshake] = "服务器未接受连接",
+        [FailureOther] = "连接失败",
+
+        [Tooltip] = "Foxwarm Node：{state}",
+
+        [MenuPastePairingCode] = "粘贴配对码",
+        [MenuHowToConnect] = "如何连接…",
+        [MenuRetryNow] = "立即重试",
+        [MenuPause] = "暂停",
+        [MenuResume] = "继续",
+        [MenuOpenFoxwarm] = "打开 Foxwarm",
+        [MenuReconnectHere] = "在这台电脑上重新连接",
+        [MenuDownloadUpdate] = "下载更新",
+        [MenuRunning] = "运行中（{count}）",
+        [MenuNoCommands] = "没有正在运行的命令",
+        [MenuTerminals] = "终端：{count}",
+        [MenuCommandRow] = "{command} — {owner} · {elapsed}",
+        [MenuExternal] = "外部",
+        [MenuStop] = "停止",
+        [MenuStopAll] = "停止所有命令…",
+        [MenuOpenFiles] = "打开文件夹",
+        [MenuStartAtLogin] = "登录时启动",
+        [MenuOpenLogs] = "打开日志文件夹",
+        [MenuCheckUpdates] = "检查更新（{version}）",
+        [MenuUpdateAvailable] = "有可用更新（{version}）",
+        [MenuForget] = "忘记此连接…",
+        [MenuQuit] = "退出 Foxwarm Node",
+
+        [DurationUnderMinute] = "不到 1 分钟",
+        [DurationMinutes] = "{minutes} 分钟",
+        [DurationHours] = "{hours} 小时 {minutes} 分钟",
+
+        [PairHeading] = "将这台电脑作为 {node} 连接到 {host}？",
+        [PairAccess] = "该服务器上的 Agent 将能在这台电脑上运行命令、读取和修改文件，无需询问。",
+        [PairUnencrypted] = "与该服务器的连接未加密。",
+        [PairReplaces] = "这将替换当前以 {node} 连接到 {host} 的连接。",
+        [PairConnect] = "连接",
+        [PairInvalid] = "此配对码无效。",
+        [PairCopyAgain] = "请从 Foxwarm 重新复制配对码。",
+        [PairClipboardEmpty] = "剪贴板中没有配对码。",
+        [PairUpdateRequired] = "请更新 Foxwarm Node 后再使用此配对码。",
+        [PairAlreadyConnected] = "这台电脑已作为 {node} 连接到 {host}。",
+
+        [StopHeading] = "停止此命令？",
+        [StopNote] = "它的 Agent 会看到命令已在这台电脑上停止。",
+        [StopConfirm] = "停止",
+        [StopAllHeading] = "停止所有正在运行的命令？",
+        [StopAllBody] = "正在运行的命令：{count} 个。它们的 Agent 会看到命令已在这台电脑上停止。",
+        [StopAllConfirm] = "全部停止",
+
+        [ForgetHeading] = "忘记与 {host} 的连接？",
+        [ForgetBody] = "这台电脑会断开连接并忘记配对码。节点 {node} 会以离线状态保留在 Foxwarm 中，如不再需要，请在那里移除。文件夹中的文件会保留。",
+        [ForgetRunning] = "正在运行的命令会继续运行，但结果无法再送达 Foxwarm。",
+        [ForgetConfirm] = "忘记",
+
+        [QuitHeading] = "退出 Foxwarm Node？",
+        [QuitBody] = "正在运行的命令：{count} 个。它们会继续运行，并在 Foxwarm Node 下次连接时报告结果。",
+        [QuitConfirm] = "退出",
+
+        [UpdateNone] = "Foxwarm Node 已是最新版本。",
+        [UpdateFailed] = "无法检查更新，请稍后再试。",
+        [UpdateAvailable] = "Foxwarm Node {version} 已发布。",
+        [UpdateDownload] = "下载",
+
+        [LoginStartFailed] = "无法更改“登录时启动”。",
+        [OpenFailed] = "无法打开。",
+        [NoticeRunning] = "Foxwarm Node 正在通知区域中运行。",
+
+        [Cancel] = "取消",
+        [Ok] = "确定",
+    };
+}

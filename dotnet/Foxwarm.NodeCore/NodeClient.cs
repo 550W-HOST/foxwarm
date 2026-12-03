@@ -41,6 +41,10 @@ internal sealed record NodeClientOptions(
 
 internal sealed partial class NodeClient
 {
+    // The Node protocol range this client offers in registration.
+    internal const int ProtocolMin = 1;
+    internal const int ProtocolMax = 3;
+
     private readonly NodePaths paths;
     private readonly NodeClientOptions options;
     private readonly NodeFileTools tools;
@@ -189,7 +193,7 @@ internal sealed partial class NodeClient
                                 options.ToolCallInterceptor is not null,
                                 browserTools.Definitions()
                             ),
-                            ["nodeProtocol"] = new JsonObject { ["min"] = 1, ["max"] = 3 },
+                            ["nodeProtocol"] = new JsonObject { ["min"] = ProtocolMin, ["max"] = ProtocolMax },
                             ["requestedName"] = Authenticated ? null : requestedName,
                         }
                     );
@@ -249,6 +253,7 @@ internal sealed partial class NodeClient
                         new(NodeConnectionState.ConnectionError)
                         {
                             Detail = error.GetType().Name,
+                            Failure = NodeConnectionFailures.Classify(error),
                         },
                         "connection_error",
                         error.GetType().Name
@@ -867,7 +872,7 @@ internal sealed partial class NodeClient
             )
                 throw new InvalidDataException("Invalid Master Node protocol range");
         }
-        var selected = Math.Min(3, max);
+        var selected = Math.Min(ProtocolMax, max);
         if (
             Math.Max(1, min) > selected
             || !Integer(negotiation["negotiated"], out var actual)

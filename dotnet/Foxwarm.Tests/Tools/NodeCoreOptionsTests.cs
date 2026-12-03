@@ -398,4 +398,53 @@ public sealed class NodeCoreOptionsTests
         );
         Assert.DoesNotContain("Out-Host", unix);
     }
+
+    [Fact]
+    public async Task Connection_errors_carry_their_failure_class()
+    {
+        static Exception Wrapped(Exception inner) =>
+            new WebSocketException("Unable to connect", new HttpRequestException("request", inner));
+
+        Assert.Equal(
+            NodeConnectionFailure.Refused,
+            NodeConnectionFailures.Classify(Wrapped(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionRefused)))
+        );
+        Assert.Equal(
+            NodeConnectionFailure.AddressNotFound,
+            NodeConnectionFailures.Classify(Wrapped(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.HostNotFound)))
+        );
+        Assert.Equal(
+            NodeConnectionFailure.AddressNotFound,
+            NodeConnectionFailures.Classify(new WebSocketException("x", new HttpRequestException(HttpRequestError.NameResolutionError)))
+        );
+        Assert.Equal(
+            NodeConnectionFailure.TimedOut,
+            NodeConnectionFailures.Classify(Wrapped(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut)))
+        );
+        Assert.Equal(
+            NodeConnectionFailure.CertificateNotTrusted,
+            NodeConnectionFailures.Classify(
+                Wrapped(new System.Security.Authentication.AuthenticationException("The remote certificate is invalid according to the validation procedure"))
+            )
+        );
+        Assert.Equal(
+            NodeConnectionFailure.SecureConnectionFailed,
+            NodeConnectionFailures.Classify(Wrapped(new System.Security.Authentication.AuthenticationException("handshake failed")))
+        );
+        Assert.Equal(
+            NodeConnectionFailure.HandshakeRejected,
+            NodeConnectionFailures.Classify(new WebSocketException(WebSocketError.NotAWebSocket))
+        );
+        Assert.Equal(NodeConnectionFailure.Other, NodeConnectionFailures.Classify(new IOException("reset")));
+
+        // A real refused connection reports its class with the typed event.
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        listener.Stop();
+        using var temp = new TempDirectory();
+        await using var host = new NodeCoreClient("http://127.0.0.1:" + port, temp.Path).Start();
+        var failed = await host.State(NodeConnectionState.ConnectionError);
+        Assert.Equal(NodeConnectionFailure.Refused, failed.Failure);
+    }
 }

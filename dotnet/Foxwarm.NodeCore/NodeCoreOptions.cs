@@ -87,6 +87,66 @@ internal sealed record NodeConnectionEvent(NodeConnectionState State)
     // Main's offered protocol range, when an incompatible result reported a valid one.
     internal NodeProtocolRange? MasterProtocol { get; init; }
     internal TimeSpan? Delay { get; init; }
+    // Why a connection attempt failed, for ConnectionError.
+    internal NodeConnectionFailure? Failure { get; init; }
+}
+
+// The class of a failed connection attempt, for a host's "can't reach" copy.
+internal enum NodeConnectionFailure
+{
+    Other,
+    AddressNotFound,
+    Refused,
+    TimedOut,
+    // TLS failed because the server's certificate wasn't trusted.
+    CertificateNotTrusted,
+    // TLS failed for another reason.
+    SecureConnectionFailed,
+    // The server answered the WebSocket upgrade with something other than 101.
+    HandshakeRejected,
+}
+
+internal static class NodeConnectionFailures
+{
+    // Classifies by exception types and codes only; messages are never reported.
+    internal static NodeConnectionFailure Classify(Exception error)
+    {
+        for (Exception? current = error; current is not null; current = current.InnerException)
+        {
+            switch (current)
+            {
+                case System.Security.Authentication.AuthenticationException authentication:
+                    // The message (or its resource key, when resources are trimmed) names the
+                    // certificate when validation failed; it is matched, never reported.
+                    return authentication.Message.Contains("cert", StringComparison.OrdinalIgnoreCase)
+                        ? NodeConnectionFailure.CertificateNotTrusted
+                        : NodeConnectionFailure.SecureConnectionFailed;
+                case System.Net.Sockets.SocketException socket:
+                    return socket.SocketErrorCode switch
+                    {
+                        System.Net.Sockets.SocketError.HostNotFound
+                        or System.Net.Sockets.SocketError.NoData
+                        or System.Net.Sockets.SocketError.TryAgain => NodeConnectionFailure.AddressNotFound,
+                        System.Net.Sockets.SocketError.ConnectionRefused => NodeConnectionFailure.Refused,
+                        System.Net.Sockets.SocketError.TimedOut => NodeConnectionFailure.TimedOut,
+                        _ => NodeConnectionFailure.Other,
+                    };
+                case TimeoutException:
+                    return NodeConnectionFailure.TimedOut;
+                case System.Net.WebSockets.WebSocketException socket
+                    when socket.WebSocketErrorCode == System.Net.WebSockets.WebSocketError.NotAWebSocket:
+                    return NodeConnectionFailure.HandshakeRejected;
+            }
+            if (current is HttpRequestException request)
+            {
+                if (request.HttpRequestError == HttpRequestError.NameResolutionError)
+                    return NodeConnectionFailure.AddressNotFound;
+                if (request.HttpRequestError == HttpRequestError.SecureConnectionError && request.InnerException is null)
+                    return NodeConnectionFailure.SecureConnectionFailed;
+            }
+        }
+        return NodeConnectionFailure.Other;
+    }
 }
 
 // Input to a reconnect policy after a connection attempt or connection ended.
