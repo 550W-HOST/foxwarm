@@ -75,6 +75,20 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Setup method / Other methods (New nodes) | 连接方式 / 其他方式 | Proposed; matches the existing "连接方式" intro |
 | Recommended | 推荐 | Proposed |
 | ToolScript, MCP, cron, Docker, systemd, Shell, CLI | unchanged | Product and protocol names |
+| Reasoning effort, effort | 推理强度 | Proposed |
+| Reasoning (model) | 推理 | Proposed |
+| Activity (a turn's process) | 活动 | Proposed |
+| Commentary | 过程说明 | Proposed |
+| Workbench / pane / tab | 工作台 / 窗格 / 标签页 | Proposed |
+| Execution node | 执行节点 | Proposed |
+| Slash command | 斜杠命令 | Proposed |
+| Attachment / reattach | 附件 / 重新附加 | Proposed |
+| Draft | 草稿 | Proposed |
+| Secret | 密钥 | Proposed |
+| Redact / redacted; Sent version | 脱敏 / 已脱敏；发送版本 | Proposed |
+| Minimap | 缩略图 | Proposed |
+| Commit (Git) | 提交 | Proposed |
+| CTX-BLOCK, JSON, Markdown | unchanged | Identifiers and format names |
 | Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |
 
 ## Style
