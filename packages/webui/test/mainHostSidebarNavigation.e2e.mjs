@@ -135,6 +135,7 @@ try {
   const failureShot = process.env.FOXWARM_SIDEBAR_FAILURE_SCREENSHOT || (process.env.FOXWARM_E2E_SCREENSHOT_DIR && join(process.env.FOXWARM_E2E_SCREENSHOT_DIR, 'failure.png'))
   if (failureShot) await globalThis.sidebarPage?.screenshot({ path: failureShot }).catch(() => {})
   if (browserErrors.length) console.error('Browser errors:', JSON.stringify(browserErrors))
+  await fixture.retainDiagnostics()
   throw error
 } finally {
   await fixture.cleanup()
