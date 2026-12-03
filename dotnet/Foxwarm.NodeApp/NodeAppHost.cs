@@ -64,11 +64,16 @@ internal sealed class NodeAppHost
     internal unsafe int Run()
     {
         current = this;
+        AppDomain.CurrentDomain.UnhandledException += (_, args) =>
+            log.Write("crash", args.ExceptionObject.GetType().Name + " " + (args.ExceptionObject as Exception)?.StackTrace?.ReplaceLineEndings(" | "));
+        log.Write("start", (start.Background ? "background " : "") + (start.Url is null ? "" : "url ") + NodeAppVersion.Current.Version + "+" + NodeAppVersion.Current.Build);
         CreateWindow();
         SynchronizationContext.SetSynchronizationContext(new HostContext(this));
         taskbarCreated = WindowsTrayIcon.TaskbarCreatedMessage();
         icons = new TrayIcons(Path.Combine(AppContext.BaseDirectory, "FoxwarmNode.ico"));
-        tray = new WindowsTrayIcon(window, 1, icons.Get(NodeAppIcon.Dimmed, false), strings[NodeAppText.AppName]);
+        tray = new WindowsTrayIcon(window, 1, icons.Get(NodeAppIcon.Dimmed, false), strings[NodeAppText.AppName], required: false);
+        if (!tray.Added)
+            log.Write("tray_unavailable");
         ThreadPool.RegisterWaitForSingleObject(exitRequests, (_, _) => Post(() => Exit(confirm: false)), null, Timeout.Infinite, executeOnlyOnce: true);
         _ = InstancePipe.Serve(Program.Instance.Name(), message => Post(() => Received(message)), log, stop.Token);
         NetworkChange.NetworkAddressChanged += (_, _) => Post(controller.NetworkChanged);

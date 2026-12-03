@@ -21,10 +21,13 @@ internal sealed class WindowsTrayIcon : IDisposable
     private const uint FlagMessage = 0x1, FlagIcon = 0x2, FlagTip = 0x4, FlagInfo = 0x10;
 
     private NotifyIconData data;
+    private bool added;
     private bool disposed;
 
-    // Adds the icon. The caller keeps ownership of `icon`.
-    internal WindowsTrayIcon(nint window, uint id, nint icon, string tip)
+    // Adds the icon. The caller keeps ownership of `icon`. Without a notification area (Explorer
+    // not running yet at sign-in, or restarting) the add fails: `required` throws, otherwise the
+    // icon is added by Restore on TaskbarCreated or by the next Update.
+    internal WindowsTrayIcon(nint window, uint id, nint icon, string tip, bool required = true)
     {
         data = new NotifyIconData
         {
@@ -38,9 +41,12 @@ internal sealed class WindowsTrayIcon : IDisposable
             Info = "",
             InfoTitle = "",
         };
-        if (!ShellNotifyIcon(Add, ref data))
+        added = ShellNotifyIcon(Add, ref data);
+        if (!added && required)
             throw new Win32Exception(Marshal.GetLastWin32Error());
     }
+
+    internal bool Added => added;
 
     // The registered "TaskbarCreated" message.
     internal static uint TaskbarCreatedMessage()
@@ -58,7 +64,7 @@ internal sealed class WindowsTrayIcon : IDisposable
             return;
         var restored = data;
         restored.Flags = FlagMessage | FlagIcon | FlagTip;
-        ShellNotifyIcon(Add, ref restored);
+        added = ShellNotifyIcon(Add, ref restored) || added;
     }
 
     internal void Update(nint icon, string tip)
@@ -68,13 +74,16 @@ internal sealed class WindowsTrayIcon : IDisposable
         data.Icon = icon;
         data.Tip = Bounded(tip, 127);
         data.Flags = FlagMessage | FlagIcon | FlagTip;
-        ShellNotifyIcon(Modify, ref data);
+        if (!added)
+            added = ShellNotifyIcon(Add, ref data);
+        else
+            ShellNotifyIcon(Modify, ref data);
     }
 
     // A balloon notification (a toast on Windows 10 and later).
     internal void Notify(string title, string text, uint kind)
     {
-        if (disposed)
+        if (disposed || !added)
             return;
         var balloon = data;
         balloon.Flags = FlagInfo;
@@ -89,7 +98,8 @@ internal sealed class WindowsTrayIcon : IDisposable
         if (disposed)
             return;
         disposed = true;
-        ShellNotifyIcon(Delete, ref data);
+        if (added)
+            ShellNotifyIcon(Delete, ref data);
     }
 
     private static string Bounded(string text, int length) =>
