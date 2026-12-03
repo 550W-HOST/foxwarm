@@ -103,6 +103,10 @@ internal sealed partial class MacNodeApplication
         try
         {
             await previous;
+            // A dialog queued behind the one that quit the app (a translocated copy's message
+            // before the link that launched it) isn't shown.
+            if (terminating)
+                return NodeAppDialogResult.Cancel;
             return RunAlert(dialog);
         }
         finally

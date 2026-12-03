@@ -47,12 +47,16 @@ internal static class NodeAppMacDialogs
         );
 
     // A translocated start (launched from Downloads with the quarantine flag), and Start at
-    // login while translocated.
+    // login while translocated. Its only button is Quit, and the host quits however the dialog
+    // ends: a translocated copy can't start at login, and moving its bundle while it runs
+    // crashes it (macOS can no longer page in its code), so the user moves it after it quit.
     internal static NodeAppDialog Translocated(NodeAppStrings strings) =>
-        NodeAppDialogs.Message(
-            strings,
+        new(
+            strings[NodeAppText.AppName],
             strings[NodeAppText.TranslocatedHeading],
             [strings[NodeAppText.TranslocatedBody]],
-            NodeAppDialogIcon.Warning
+            [new(NodeAppDialogResult.Accept, strings[NodeAppText.QuitConfirm])],
+            NodeAppDialogIcon.Warning,
+            NodeAppDialogResult.Accept
         );
 }

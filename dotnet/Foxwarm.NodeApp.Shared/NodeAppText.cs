@@ -106,7 +106,7 @@ internal static partial class NodeAppText
         [UninstallKeep] = "Keep",
         [UninstallFailed] = "Couldn't move Foxwarm Node to the Trash. Delete it from {path} yourself.",
         [TranslocatedHeading] = "Move Foxwarm Node to Applications",
-        [TranslocatedBody] = "macOS is running Foxwarm Node from a temporary location, so it can't start at login. Quit it, drag it to the Applications folder and open it again.",
+        [TranslocatedBody] = "macOS is running Foxwarm Node from a temporary location, so it can't start at login. After it quits, drag it to the Applications folder and open it again.",
 
         [Cancel] = "Cancel",
         [Ok] = "OK",
@@ -214,7 +214,7 @@ internal static partial class NodeAppText
         [UninstallKeep] = "保留",
         [UninstallFailed] = "无法将 Foxwarm Node 移到废纸篓，请手动从 {path} 删除。",
         [TranslocatedHeading] = "请将 Foxwarm Node 移到“应用程序”文件夹",
-        [TranslocatedBody] = "macOS 正在从临时位置运行 Foxwarm Node，因此它无法在登录时启动。请退出，将它拖到“应用程序”文件夹，然后重新打开。",
+        [TranslocatedBody] = "macOS 正在从临时位置运行 Foxwarm Node，因此它无法在登录时启动。退出后，请将它拖到“应用程序”文件夹，然后重新打开。",
 
         [Cancel] = "取消",
         [Ok] = "确定",

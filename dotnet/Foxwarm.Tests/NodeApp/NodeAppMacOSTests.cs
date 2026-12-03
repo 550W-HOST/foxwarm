@@ -279,6 +279,9 @@ public sealed class NodeAppMacOSTests
         Assert.Contains("/Applications/Foxwarm Node.app", NodeAppMacDialogs.UninstallFailed("/Applications/Foxwarm Node.app", english).Heading);
         var translocated = NodeAppMacDialogs.Translocated(NodeAppStrings.SimplifiedChinese);
         Assert.Equal("请将 Foxwarm Node 移到“应用程序”文件夹", translocated.Heading);
-        Assert.Equal(["确定"], translocated.Buttons.Select(button => button.Text));
+        Assert.Equal(["退出"], translocated.Buttons.Select(button => button.Text));
+        Assert.Equal(NodeAppDialogResult.Accept, translocated.Buttons[0].Result);
+        Assert.Equal(NodeAppDialogResult.Accept, translocated.DefaultButton);
+        Assert.StartsWith("macOS 正在从临时位置运行", translocated.Body[0]);
     }
 }

@@ -113,7 +113,7 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
         if (background || terminating)
             return;
         if (launchAgent.Translocated)
-            await ShowDialog(NodeAppMacDialogs.Translocated(strings));
+            await QuitTranslocatedAsync();
         else if (!linkReceived)
             ShowNotice(strings[NodeAppText.NoticeMenuBar]);
     }
@@ -283,11 +283,21 @@ internal sealed partial class MacNodeApplication : NSApplicationDelegate
         var enable = !controller.LoginStartEnabled();
         if (enable && launchAgent.Translocated)
         {
-            await ShowDialog(NodeAppMacDialogs.Translocated(strings));
+            await QuitTranslocatedAsync();
             return;
         }
         if (!controller.SetLoginStart(enable))
             await ShowDialog(NodeAppDialogs.Message(strings, strings[NodeAppText.LoginStartFailed], [], NodeAppDialogIcon.Warning));
+    }
+
+    // A translocated copy says to move the app and quits, however the message ends. It must not
+    // keep running: moving its bundle to Applications while it runs crashes it the next time
+    // it needs code macOS hasn't loaded yet (a reopen when the moved copy is opened, a menu).
+    private async Task QuitTranslocatedAsync()
+    {
+        await ShowDialog(NodeAppMacDialogs.Translocated(strings));
+        log.Write("translocated_quit");
+        NSApplication.SharedApplication.Terminate(this);
     }
 
     private async Task ForgetAsync()
