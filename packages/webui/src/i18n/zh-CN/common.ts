@@ -14,6 +14,7 @@ const zh: Translation<typeof en> = {
   'common.agentLabel': 'Agent：{agent}',
   'common.nodeLabel': '节点：{node}',
   'common.back': '返回',
+  'common.sentences': '{first}{second}',
 }
 
 export default zh

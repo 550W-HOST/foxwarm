@@ -20,7 +20,7 @@ const zh: Translation<typeof en> = {
 
   'historySearch.hint.checking': '正在检查搜索是否可用…',
   'historySearch.hint.unavailable': '对话搜索不可用。你仍然可以打开精确的消息引用，例如 sessionId=… msg#123。',
-  'historySearch.hint.unavailableReason': '{reason} 你仍然可以打开精确的消息引用，例如 sessionId=… msg#123。',
+  'historySearch.hint.unavailableReason': '对话搜索不可用，但你仍然可以打开精确的消息引用，例如 sessionId=… msg#123。原因：{reason}',
   'historySearch.hint.unknown': '无法检查搜索是否可用。你仍然可以打开精确的消息引用。',
 
   'historySearch.range.messages': '消息',

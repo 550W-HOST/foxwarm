@@ -188,6 +188,8 @@ async function assertTranslated(page, selector, label) {
   const strings = await uiStrings(page, selector)
   assert.ok(strings.length > 0, `${label}: nothing rendered`)
   assert.deepEqual(untranslated(strings), [], `${label}: ${JSON.stringify(untranslated(strings))}`)
+  // Sentences joined for Chinese carry no space after full-width punctuation.
+  assert.deepEqual(strings.filter(text => /[。？！：；，] /.test(text)), [], `${label}: space after full-width punctuation`)
   return strings
 }
 
@@ -220,6 +222,7 @@ test('System sections and their inspectors in Simplified Chinese at desktop widt
     await page.waitForSelector('[data-architecture-agent-inspector-id="ops"] [data-agent-sessions]')
     const overview = await assertTranslated(page, ROOT, 'Agents › Overview')
     assert.ok(overview.includes('记忆来自 main · 在 gpu-1 启动'))
+    assert.ok(overview.includes('上层允许的操作，再由它的 1 条规则收窄。main 的规则同样适用。'), JSON.stringify(overview))
     await shot(page, 'system-agents-zh.png')
     for (const [tab, ready] of [['prompt', '[data-prompt-file]'], ['rules', '[data-rule-layer="own"] [data-rule-list]'], ['settings', '[data-agent-settings="ops"]']]) {
       await page.click(`[data-agent-tab="${tab}"]`)

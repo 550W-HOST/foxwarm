@@ -342,7 +342,7 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
                 </span>
                 <HistoryStartTime messages={result.messages} />
               </header>
-              {result.kind === 'unavailable' ? <p className="text-sm">{t('historySearch.unavailable')} {result.fallbackExcerpt && <span>{t('historySearch.cachedExcerpt', { excerpt: result.fallbackExcerpt })}</span>}</p> : (
+              {result.kind === 'unavailable' ? <p className="text-sm">{result.fallbackExcerpt ? t('common.sentences', { first: t('historySearch.unavailable'), second: t('historySearch.cachedExcerpt', { excerpt: result.fallbackExcerpt }) }) : t('historySearch.unavailable')}</p> : (
                 <>
                   {result.hasEarlier && <div className="mb-3"><HistoryRangeRow result={result} direction="earlier" onLoad={() => void load(result.key, 'earlier')} /></div>}
                   {!result.hasEarlier && !result.hasLater && !!result.firstSeq && <div className="mb-3"><HistoryRangeRow result={result} /></div>}

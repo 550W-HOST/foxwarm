@@ -21,10 +21,10 @@ const zh: Translation<typeof en> = {
   'systemTimers.filter.clearSession': '显示所有会话的定时器',
 
   'systemTimers.state.all': '所有状态',
-  'systemTimers.state.scheduled': '已排程',
+  'systemTimers.state.scheduled': '已计划',
   'systemTimers.state.paused': '已暂停',
   'systemTimers.state.failing': '上次运行失败',
-  'systemTimers.state.notScheduled': '未排程',
+  'systemTimers.state.notScheduled': '未计划',
 
   'systemTimers.action.message': '消息',
 
@@ -45,7 +45,7 @@ const zh: Translation<typeof en> = {
   'systemTimers.scheduleText.repeatsPaused': '按 {cron} 重复 · 已暂停',
   'systemTimers.scheduleText.oncePaused': '于 {time} 运行一次 · 已暂停',
   'systemTimers.scheduleText.repeatsNext': '按 {cron} 重复 · 下次 {time}',
-  'systemTimers.scheduleText.repeatsUnscheduled': '按 {cron} 重复 · 未排程',
+  'systemTimers.scheduleText.repeatsUnscheduled': '按 {cron} 重复 · 未计划',
   'systemTimers.scheduleText.onceAt': '于 {time} 运行一次',
   'systemTimers.scheduleText.once': '运行一次',
 

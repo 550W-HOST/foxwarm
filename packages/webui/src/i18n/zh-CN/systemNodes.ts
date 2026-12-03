@@ -5,7 +5,7 @@ const zh: Translation<typeof en> = {
   'systemNodes.summary': '在线 {online} · 共 {total}',
   'systemNodes.thisServer': '本服务器',
   'systemNodes.connected': '已连接',
-  'systemNodes.active': '（{count} 个运行中）',
+  'systemNodes.active': '（{count} 个正在运行）',
   'systemNodes.moreActions': '{node} 的更多操作',
   'systemNodes.startCommand': '启动命令',
   'systemNodes.delete': '删除',

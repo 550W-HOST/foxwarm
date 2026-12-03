@@ -65,7 +65,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Session tree | 会话树 | Proposed |
 | Placement (Session inspector) | 位置 | Proposed |
 | Runtime (state) / runtime (Foxwarm or Claude Code) | 运行状态 / 运行时 | Proposed |
-| Scheduled (Timer) | 已排程 | Proposed |
+| Scheduled / not scheduled (Timer) | 已计划 / 未计划 | Coordinator decision |
+| Reject (an approval request) / rejected | 驳回 / 已驳回 | Coordinator decision |
+| Deny (by a rule) / denied | 拒绝 / 已拒绝 | Coordinator decision |
 | Started by (initiator) | 发起者 | Proposed |
 | Scoped user | 受限用户 | Proposed |
 | Reissue (a token) | 重新签发 | Proposed |

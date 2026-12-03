@@ -38,7 +38,7 @@ const zh: Translation<typeof en> = {
   'systemWebhooks.inspector.targetMissing': '{session} 不可用。在它存在之前，投递都会被拒绝。',
   'systemWebhooks.inspector.recent': '最近的投递',
   'systemWebhooks.inspector.deliveryId': '投递 ID',
-  'systemWebhooks.inspector.payloadOmitted': '已省略负载：之前的投递尚未读取。',
+  'systemWebhooks.inspector.payloadOmitted': '已省略请求内容：之前的投递尚未读取。',
   'systemWebhooks.inspector.nothing': 'Foxwarm 启动以来还没有收到任何内容。',
 
   'systemWebhooks.field.url': 'URL',

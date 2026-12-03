@@ -20,7 +20,7 @@ const zh: Translation<typeof en> = {
   'systemAgents.row.memoryFrom': '记忆来自 {agent}',
   'systemAgents.row.ownMemory': '独立记忆',
   'systemAgents.row.startsOn': '在 {node} 启动',
-  'systemAgents.row.active': '{count} 个运行中',
+  'systemAgents.row.active': '{count} 个正在运行',
   'systemAgents.row.sessions': '{count} 个会话',
 
   'systemAgents.tab.overview': '概览',
@@ -33,7 +33,7 @@ const zh: Translation<typeof en> = {
   'systemAgents.inspector.ownMemory': '独立记忆',
   'systemAgents.inspector.createdBy': '由 {agent} 创建',
   'systemAgents.inspector.startsOn': '在 {node} 启动',
-  'systemAgents.inspector.blocked': '此 Agent 的所有工具调用都被阻止：{reason} 替换它的规则即可恢复访问。',
+  'systemAgents.inspector.blocked': '此 Agent 的所有工具调用都被阻止。替换它的规则即可恢复访问。原因：{reason}',
   'systemAgents.inspector.migrated': '规则由旧版隔离设置生成。',
   'systemAgents.inspector.migratedAtStartup': '规则在启动时由旧版隔离设置生成。',
   'systemAgents.inspector.sessions': '会话',

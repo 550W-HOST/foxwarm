@@ -522,7 +522,7 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
               <span className="sr-only">{t('tasks.loadedScope', { scope: t(TASK_SCOPE_LABELS[scope]) })}</span>
               <span className="tasks-status-counts" data-task-status-counts>{scopedStatuses.map(status => <span key={status}><span className="tasks-count-dot" data-status={status} />{taskStatusLabel(status)} {scopedTasks.filter(task => task.status === status).length}</span>)}</span>
             </div>
-            {(filteredOut > 0 || scopedOmitted > 0) && <p className="tasks-secondary-summary" data-task-secondary-summary>{filteredOut > 0 && t('tasks.hiddenByFilters', { count: filteredOut })}{filteredOut > 0 && scopedOmitted > 0 && ' '}{scopedOmitted > 0 && t('tasks.notLoaded', { count: scopedOmitted })}</p>}
+            {(filteredOut > 0 || scopedOmitted > 0) && <p className="tasks-secondary-summary" data-task-secondary-summary>{filteredOut > 0 && scopedOmitted > 0 ? t('common.sentences', { first: t('tasks.hiddenByFilters', { count: filteredOut }), second: t('tasks.notLoaded', { count: scopedOmitted }) }) : filteredOut > 0 ? t('tasks.hiddenByFilters', { count: filteredOut }) : t('tasks.notLoaded', { count: scopedOmitted })}</p>}
             {view === 'table' ? visibleTasks.length === 0 ? <div className="tasks-empty"><ClipboardList size={28} /><p>{agentFilter || search ? t('tasks.noMatches') : t('tasks.empty')}</p></div> : <div className="tasks-table-shell">
               <table className="tasks-table">
                 <thead><tr><th scope="col">{t('tasks.column.task')}</th><th scope="col">{t('tasks.column.status')}</th><th scope="col">{t('tasks.field.owner')}</th><th scope="col">{t('tasks.field.updated')}</th></tr></thead>

@@ -8,7 +8,7 @@ import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
 import { API_BASE_PATH } from '../config'
 import { getStatusTone } from './SystemShared'
-import { formatRelativeTime } from '../i18n'
+import { formatRelativeTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import type { MessageKey } from '../i18n/core'
 import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
@@ -74,6 +74,10 @@ export function creatorTreeOrder(agents: AgentRegistryEntry[]) {
   for (const agent of agents) if (!seen.has(agent.id)) { seen.add(agent.id); rows.push({ agent, depth: 0 }) }
   return rows
 }
+
+/** The access sentence, followed by the one naming the ancestors whose rules also apply. */
+const withAncestors = (access: string, ancestors: string[]) =>
+  ancestors.length ? t('common.sentences', { first: access, second: t('systemAgents.access.ancestors', { names: joinNames(ancestors) }) }) : access
 
 function AgentRulesPill({ agent }: { agent: AgentRegistryEntry }) {
   const { t } = useI18n()
@@ -271,16 +275,19 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
             <section data-agent-access>
               <h3 className={systemHeading}>{t('systemAgents.inspector.access')}</h3>
               <p className="mt-1.5 text-xs leading-5 text-fw-text">
-                {agent.restricted || isAllowlistLayer(agent.expandedRules ?? (Array.isArray(agent.rules) ? agent.rules : [])) ? t('systemAgents.access.allowlist') : agent.ruleCount > 0 ? t('systemAgents.access.narrowed', { count: agent.ruleCount }) : t('systemAgents.access.inherited')}
-                {ancestors.length ? ` ${t('systemAgents.access.ancestors', { names: joinNames(ancestors) })}` : ''}{' '}
-                <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('rules')}>{t('systemAgents.access.viewRules')}</button>
+                {rich('common.sentences', {
+                  first: withAncestors(agent.restricted || isAllowlistLayer(agent.expandedRules ?? (Array.isArray(agent.rules) ? agent.rules : [])) ? t('systemAgents.access.allowlist') : agent.ruleCount > 0 ? t('systemAgents.access.narrowed', { count: agent.ruleCount }) : t('systemAgents.access.inherited'), ancestors),
+                  second: <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('rules')}>{t('systemAgents.access.viewRules')}</button>,
+                })}
               </p>
             </section>
             <section>
               <h3 className={systemHeading}>{t('systemAgents.inspector.prompt')}</h3>
               <p className="mt-1.5 text-xs leading-5 text-fw-text">
-                {agent.inheritanceChain.length > 1 ? t('systemAgents.prompt.summaryInherited', { names: joinNames(agent.inheritanceChain.slice(0, -1)) }) : t('systemAgents.prompt.summary')}{' '}
-                <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('prompt')}>{t('systemAgents.prompt.view')}</button>
+                {rich('common.sentences', {
+                  first: agent.inheritanceChain.length > 1 ? t('systemAgents.prompt.summaryInherited', { names: joinNames(agent.inheritanceChain.slice(0, -1)) }) : t('systemAgents.prompt.summary'),
+                  second: <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('prompt')}>{t('systemAgents.prompt.view')}</button>,
+                })}
               </p>
             </section>
           </div>

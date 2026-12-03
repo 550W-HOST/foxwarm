@@ -12,4 +12,6 @@ export default {
   'common.agentLabel': 'Agent: {agent}',
   'common.nodeLabel': 'Node: {node}',
   'common.back': 'Back',
+  // Two sentences, or a sentence and a link, shown together.
+  'common.sentences': '{first} {second}',
 } as const

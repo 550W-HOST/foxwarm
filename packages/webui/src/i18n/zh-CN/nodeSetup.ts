@@ -33,7 +33,7 @@ const zh: Translation<typeof en> = {
 
   'nodeSetup.browser.label': '浏览器',
   'nodeSetup.browser.package': '浏览器扩展包',
-  'nodeSetup.browser.download': '{link}并解压 ZIP 文件。',
+  'nodeSetup.browser.download': '{link}，然后解压 ZIP 文件。',
   'nodeSetup.browser.downloadLink': '下载 Browser Node',
   'nodeSetup.browser.firefox': '打开 about:debugging → This Firefox → Load Temporary Add-on，选择解压后文件夹中的 manifest.json。重启 Firefox 后需要重新加载。',
   'nodeSetup.browser.chrome': '打开 Chrome 或 Chromium 的扩展程序页面，开启开发者模式，选择“加载已解压的扩展程序”，然后选择解压后的文件夹。',
@@ -60,7 +60,7 @@ const zh: Translation<typeof en> = {
 
   'nodeSetup.auth.legend': '认证方式',
   'nodeSetup.auth.pairing': '配对审批',
-  'nodeSetup.auth.token': '预先创建令牌',
+  'nodeSetup.auth.token': '预先创建的令牌',
   'nodeSetup.reachableAddress': '可访问的地址',
   'nodeSetup.nodeId': '节点 ID',
   'nodeSetup.nodeName': '节点名称',
