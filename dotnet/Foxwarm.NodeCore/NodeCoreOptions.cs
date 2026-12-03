@@ -115,12 +115,10 @@ internal static class NodeConnectionFailures
         {
             switch (current)
             {
-                case System.Security.Authentication.AuthenticationException authentication:
-                    // The message (or its resource key, when resources are trimmed) names the
-                    // certificate when validation failed; it is matched, never reported.
-                    return authentication.Message.Contains("cert", StringComparison.OrdinalIgnoreCase)
-                        ? NodeConnectionFailure.CertificateNotTrusted
-                        : NodeConnectionFailure.SecureConnectionFailed;
+                // A refused certificate is recognized from the validation result the client
+                // records (NodeClient), not from this exception.
+                case System.Security.Authentication.AuthenticationException:
+                    return NodeConnectionFailure.SecureConnectionFailed;
                 case System.Net.Sockets.SocketException socket:
                     return socket.SocketErrorCode switch
                     {

@@ -422,12 +422,6 @@ public sealed class NodeCoreOptionsTests
             NodeConnectionFailures.Classify(Wrapped(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut)))
         );
         Assert.Equal(
-            NodeConnectionFailure.CertificateNotTrusted,
-            NodeConnectionFailures.Classify(
-                Wrapped(new System.Security.Authentication.AuthenticationException("The remote certificate is invalid according to the validation procedure"))
-            )
-        );
-        Assert.Equal(
             NodeConnectionFailure.SecureConnectionFailed,
             NodeConnectionFailures.Classify(Wrapped(new System.Security.Authentication.AuthenticationException("handshake failed")))
         );
@@ -446,5 +440,53 @@ public sealed class NodeCoreOptionsTests
         await using var host = new NodeCoreClient("http://127.0.0.1:" + port, temp.Path).Start();
         var failed = await host.State(NodeConnectionState.ConnectionError);
         Assert.Equal(NodeConnectionFailure.Refused, failed.Failure);
+    }
+
+    [Fact]
+    public async Task An_untrusted_certificate_is_reported_from_validation_not_the_message()
+    {
+        using var key = System.Security.Cryptography.RSA.Create(2048);
+        var request = new System.Security.Cryptography.X509Certificates.CertificateRequest(
+            "CN=127.0.0.1",
+            key,
+            System.Security.Cryptography.HashAlgorithmName.SHA256,
+            System.Security.Cryptography.RSASignaturePadding.Pkcs1
+        );
+        using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(1));
+        // SslStream on Windows needs a persisted private key.
+        using var certificate = System.Security.Cryptography.X509Certificates.X509CertificateLoader.LoadPkcs12(
+            generated.Export(System.Security.Cryptography.X509Certificates.X509ContentType.Pfx),
+            null
+        );
+        var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var port = ((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+        using var stop = new CancellationTokenSource();
+        var server = Task.Run(async () =>
+        {
+            while (!stop.IsCancellationRequested)
+            {
+                using var client = await listener.AcceptTcpClientAsync(stop.Token);
+                await using var tls = new System.Net.Security.SslStream(client.GetStream());
+                try
+                {
+                    await tls.AuthenticateAsServerAsync(certificate);
+                }
+                catch (Exception error) when (error is IOException or System.Security.Authentication.AuthenticationException) { }
+            }
+        });
+        try
+        {
+            using var temp = new TempDirectory();
+            await using var host = new NodeCoreClient("https://127.0.0.1:" + port, temp.Path).Start();
+            var failed = await host.State(NodeConnectionState.ConnectionError);
+            Assert.Equal(NodeConnectionFailure.CertificateNotTrusted, failed.Failure);
+        }
+        finally
+        {
+            stop.Cancel();
+            listener.Stop();
+            await server.ContinueWith(_ => { }, TaskScheduler.Default);
+        }
     }
 }

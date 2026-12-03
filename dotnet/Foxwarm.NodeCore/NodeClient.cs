@@ -170,6 +170,13 @@ internal sealed partial class NodeClient
                 connection.Socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
                 connection.Socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
                 connection.Socket.Options.Proxy = MasterProxy.Create(address);
+                // The default validation, recording why a certificate was refused so a host can
+                // say "certificate not trusted".
+                connection.Socket.Options.RemoteCertificateValidationCallback = (_, _, _, errors) =>
+                {
+                    connection.CertificateErrors = errors;
+                    return errors == System.Net.Security.SslPolicyErrors.None;
+                };
                 var proxy = MasterProxy.Resolve(address);
                 Report(
                     new(NodeConnectionState.Connecting),
@@ -253,7 +260,11 @@ internal sealed partial class NodeClient
                         new(NodeConnectionState.ConnectionError)
                         {
                             Detail = error.GetType().Name,
-                            Failure = NodeConnectionFailures.Classify(error),
+                            Failure =
+                                attempted?.CertificateErrors is { } certificate
+                                && certificate != System.Net.Security.SslPolicyErrors.None
+                                    ? NodeConnectionFailure.CertificateNotTrusted
+                                    : NodeConnectionFailures.Classify(error),
                         },
                         "connection_error",
                         error.GetType().Name
@@ -933,6 +944,8 @@ internal sealed partial class NodeClient
         // Set when this client closes the connection itself (Pause), before the close is sent.
         internal bool LocalClose { get; set; }
         internal long? RegisteredAt { get; set; }
+        // Why the server's certificate was refused, when it was.
+        internal System.Net.Security.SslPolicyErrors? CertificateErrors { get; set; }
         internal TaskCompletionSource Ended { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal CancellationTokenSource ApprovalStop { get; } = new();
