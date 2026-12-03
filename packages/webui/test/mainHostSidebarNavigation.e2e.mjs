@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { writeModelFixture } from './mainModelFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const options = { env: {} }
 const fixture = await createHostFixture('sidebar-navigation', options)
@@ -21,6 +22,7 @@ const chooseDisplay = async (page, label) => {
   await page.evaluate(text => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === text).click(), label)
 }
 
+const browserErrors = []
 try {
   await fixture.start()
   assert.ok([200, 201].includes((await fixture.api('POST', '/api/agents', { agentId: 'beta' })).status))
@@ -28,7 +30,6 @@ try {
   assert.equal((await fixture.api('POST', '/api/sessions/lead/pin', { pinned: true })).status, 200)
   const page = globalThis.sidebarPage = await fixture.openApp()
   await page.setViewport({ width: 1400, height: 900 })
-  const browserErrors = []
   page.on('pageerror', error => browserErrors.push(error.message))
 
   // Brand row with settings and collapse; one row of navigation buttons; no footer.
@@ -78,11 +79,14 @@ try {
   assert.ok((await menuLabels(page)).includes('menuitem:Rename'))
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => document.activeElement?.getAttribute('data-session-id') === 'worker')
-  // Touch emulation keeps the button.
+  // Touch emulation keeps the button. Toggling touch reloads the page, and the entry splash
+  // covers the app and takes pointer input until the reloaded app is ready.
   await page.setViewport({ width: 1400, height: 900, hasTouch: true })
+  await waitForWebUiReady(page)
   await until(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'touch emulation applies')
   await page.waitForFunction(selector => { const button = document.querySelector(selector); return !!button && getComputedStyle(button).display !== 'none' }, {}, workerMenu)
   await page.setViewport({ width: 1400, height: 900 })
+  await waitForWebUiReady(page)
   await until(() => page.evaluate(() => !matchMedia('(pointer: coarse)').matches), 'touch emulation ends')
 
   // A filter offers message search with the text prefilled, in the Search tab.
@@ -127,7 +131,10 @@ try {
   assert.deepEqual(browserErrors, [])
   console.log('sidebar navigation e2e passed')
 } catch (error) {
-  if (process.env.FOXWARM_SIDEBAR_FAILURE_SCREENSHOT) await globalThis.sidebarPage?.screenshot({ path: process.env.FOXWARM_SIDEBAR_FAILURE_SCREENSHOT }).catch(() => {})
+  // The runner's per-attempt screenshot directory is uploaded with failed CI jobs.
+  const failureShot = process.env.FOXWARM_SIDEBAR_FAILURE_SCREENSHOT || (process.env.FOXWARM_E2E_SCREENSHOT_DIR && join(process.env.FOXWARM_E2E_SCREENSHOT_DIR, 'failure.png'))
+  if (failureShot) await globalThis.sidebarPage?.screenshot({ path: failureShot }).catch(() => {})
+  if (browserErrors.length) console.error('Browser errors:', JSON.stringify(browserErrors))
   throw error
 } finally {
   await fixture.cleanup()
