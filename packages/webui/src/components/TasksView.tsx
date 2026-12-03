@@ -10,6 +10,7 @@ import Select from './Select'
 import { TaskStatusBadge, TASK_STATUS_LABELS as STATUS_LABELS } from './StatusBadge'
 import './TasksView.css'
 import { copyTextToClipboard } from './chatShared'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 const STATUSES = ['open', 'active', 'completed', 'cancelled'] as const
 type TaskStatus = typeof STATUSES[number]
@@ -236,7 +237,8 @@ export default function TasksView({ onBack, onOpenSession: navigateToSession, mo
       if (!filterRef.current?.contains(event.target as Node)) setFiltersOpen(false)
     }
     document.addEventListener('pointerdown', closeOutside)
-    return () => document.removeEventListener('pointerdown', closeOutside)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setFiltersOpen(false))
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', closeOutside) }
   }, [filtersOpen])
 
   // A linked Task opens in All, so its row is in the list whatever its status.

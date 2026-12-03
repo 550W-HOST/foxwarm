@@ -2,7 +2,7 @@ import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, readContextScrollbarSettings, writeContextScrollbarSettings } from '../contextScrollbarSettings'
-import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, readHorizontalViewportBounds } from './menuPositioning'
+import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 
 type SendKeyMode = 'modEnter' | 'enter'
@@ -79,7 +79,9 @@ export default function SessionUiSettingsMenu({
     }
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleEscape)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
     return () => {
+      stopFrameFocus()
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleEscape)
     }

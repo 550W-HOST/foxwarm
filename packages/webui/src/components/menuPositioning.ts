@@ -111,11 +111,36 @@ export function menuPortalContainer(anchor: Element | null | undefined): HTMLEle
 }
 
 /**
- * Shared dismissal for anchored menus: outside pointer presses, Escape (unless
- * the owner handles keys itself), viewport resize and, unless `keepOnScroll`,
- * scrolling outside the menu, because a scrolled trigger moves away. With
- * `scrollAnchor`, only a scroll that actually moves that element dismisses, so
- * a scroll still settling from before the menu opened does not.
+ * Calls `onDismiss` when focus moves into an iframe of this page, such as the
+ * embedded Code workbench. Presses and keys inside a frame never reach this
+ * document, so outside-press and Escape listeners can't see them; the frame
+ * taking focus stands in for both. When the whole window loses focus (another
+ * application or browser tab), the document no longer has focus and nothing is
+ * dismissed. Returns the unsubscribe function.
+ */
+export function listenForFocusIntoFrame(onDismiss: () => void): () => void {
+  let timer: number | undefined
+  const handleBlur = () => {
+    window.clearTimeout(timer)
+    // Check after the browser has finished moving focus.
+    timer = window.setTimeout(() => {
+      if (document.hasFocus() && document.activeElement instanceof HTMLIFrameElement) onDismiss()
+    })
+  }
+  window.addEventListener('blur', handleBlur)
+  return () => {
+    window.clearTimeout(timer)
+    window.removeEventListener('blur', handleBlur)
+  }
+}
+
+/**
+ * Shared dismissal for anchored menus: outside pointer presses, focus moving
+ * into an iframe, Escape (unless the owner handles keys itself), viewport
+ * resize and, unless `keepOnScroll`, scrolling outside the menu, because a
+ * scrolled trigger moves away. With `scrollAnchor`, only a scroll that actually
+ * moves that element dismisses, so a scroll still settling from before the menu
+ * opened does not.
  */
 export function useMenuDismissal({
   open,
@@ -156,7 +181,9 @@ export function useMenuDismissal({
     document.addEventListener('keydown', handleKeyDown)
     window.addEventListener('resize', onDismiss)
     window.addEventListener('scroll', handleScroll, true)
+    const stopFrameFocus = listenForFocusIntoFrame(onDismiss)
     return () => {
+      stopFrameFocus()
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('touchstart', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)

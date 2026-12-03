@@ -12,7 +12,8 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 - `SessionUiSettingsMenu` — per-Chat header menu for send behavior, timeline view, usage badges, Full width, minimap visibility, direct-user metadata visibility, and Debug
 - `clampAnchoredMenuHorizontally` — pure preferred-alignment + viewport-gutter clamp helper
 - `readHorizontalViewportBounds` — intersects the layout/body bounds with the current visual viewport
-- `placeAnchoredMenuVertically`, `menuPortalContainer`, `useMenuDismissal` — shared vertical flip/clamp-or-shrink, modal-dialog-aware portal target, and outside-press/Escape/resize/scroll dismissal used by `ContextMenu` and `Select` ([webui-small-components](./webui-small-components.md#d-webui-shared-select))
+- `placeAnchoredMenuVertically`, `menuPortalContainer`, `useMenuDismissal` — shared vertical flip/clamp-or-shrink, modal-dialog-aware portal target, and outside-press/frame-focus/Escape/resize/scroll dismissal used by `ContextMenu` and `Select`
+- `listenForFocusIntoFrame` — the frame-focus part of that dismissal, also subscribed by every popover with its own outside-press listeners (below) ([webui-small-components](./webui-small-components.md#d-webui-shared-select))
 - Both menus use the existing send-mode union (`'modEnter' | 'enter'`) at their component boundary.
 - `TimelineView` — the single display-mode union shared by every Timeline consumer; `readChatPreferences` defaults to Conversation, reads valid viewport-specific modes before the supported desktop legacy grouping boolean, and `setTimelineView` writes only the current viewport family's key (`foxwarm_timeline_view_v1` or `foxwarm_mobile_timeline_view_v1`). App, popup, embedded and scoped identity Chat roots all use this hook; standalone Chat also defaults to Conversation. See [D-webui-timeline-view](../modules/webui-timeline.md#d-webui-timeline-view).
 - `GlobalUiSettingsMenuProps` — props interface for the required Setup action, optional Logs action, `setupActive`, `toolbar`/`rail` variant, and preferred menu alignment/side
@@ -27,7 +28,8 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 | `readHorizontalViewportBounds()` | (menuPositioning.ts) | Reads body/layout/visual-viewport horizontal bounds for zoom-aware placement |
 | `placeAnchoredMenuVertically(options)` | (menuPositioning.ts) | Below, else above, else clamped (or, with `shrinkToFit`, limited to the larger side) |
 | `menuPortalContainer(anchor)` | (menuPositioning.ts) | The open modal `<dialog>` containing the anchor, otherwise `document.body` |
-| `useMenuDismissal(options)` | (menuPositioning.ts) | Closes an anchored menu on outside press, optional Escape, resize and outside scroll (unless `keepOnScroll`; with `scrollAnchor`, only when that element moved) |
+| `listenForFocusIntoFrame(onDismiss)` | (menuPositioning.ts) | Calls `onDismiss` when focus moves into an iframe of the page while the document keeps focus; returns the unsubscribe |
+| `useMenuDismissal(options)` | (menuPositioning.ts) | Closes an anchored menu on outside press, focus moving into a frame, optional Escape, resize and outside scroll (unless `keepOnScroll`; with `scrollAnchor`, only when that element moved) |
 
 ## Dependencies
 
@@ -44,12 +46,17 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 - `Full width` is stored with the other browser-local Chat preferences and synchronized through storage events across App, popup, and embedded roots. Turning it off bounds and centers the common message column at 1100px; it does not resize the viewport, minimap, or individual timeline cards.
 - `useChatPreferences` is the single browser-local owner used by ordinary and embedded Chat roots. Setters write the established keys and update their own root; `storage` events update other roots without writeback effects or stale echoes.
 - Application rows are Reload WebUI, then Open logs (when available). Setup has no row; the gear is its entry. Tasks uses [direct navigation](./webui-tasks.md#d-webui-tasks-navigation) instead of a row here. Rows place the Reload refresh and Logs document icons before their labels; Reload has no trailing icon.
-- The global menu closes automatically after color-mode change, Logs activation, or a gear click. Both menus close on Escape/outside click; opening Debug also closes the session menu.
+- The global menu closes automatically after color-mode change, Logs activation, or a gear click. Both menus close on Escape/outside click and when focus moves into an embedded frame; opening Debug also closes the session menu.
+- [2026-12-03, coordinator decision] Popovers dismissed by outside presses also close when focus moves into an iframe of the page, such as the embedded Code workbench: presses and keys inside a frame never reach the parent document, so the frame taking focus (a window `blur` after which the document still has focus and `document.activeElement` is an `IFRAME`) stands in for both. A blur of the whole window, such as switching applications or browser tabs, leaves `document.hasFocus()` false and keeps the popover. `useMenuDismissal` (ContextMenu, Select) includes it; the Nodes popover, both settings menus, NodePicker, the model selector popup, the status-bar and processing-status popups, running commands, the token-usage popup, the Tasks filters, SessionSelector and the mobile terminal menu subscribe `listenForFocusIntoFrame` beside their own listeners. The Code bridge carries only `open`, `ready` and `response` messages, so Escape pressed inside Code isn't forwarded; Code taking focus, programmatically or by a click, is what closes the popover.
 - `menuAlign` remains the preferred start/end alignment rather than an absolute promise. While open, the component measures the trigger/menu against the body and visual viewport, preserves the preferred alignment when it fits, and translates the menu only enough to keep an 8px horizontal gutter on both edges.
 - Horizontal placement stays live while the menu is open, so viewport resize, sidebar width/position changes, scroll, browser zoom/pinch zoom, and menu width changes are re-clamped without closing the menu. Menu height-only changes do not alter horizontal placement.
 - The session-header menu uses the same placement helpers and intersects the viewport with its nearest Chat root, so a narrow split pane shrinks and clamps the menu inside the pane's clipping boundary.
 - The menu keeps its existing in-tree absolute positioning and z-index rather than moving into a global portal, so Code iframe/stacking behavior and unrelated dropdowns/popovers are unchanged.
 - The normal and Code-embedded sidebars prefer `menuAlign="end"`; the collapsed rail uses `variant="rail"` with `menuAlign="start"`. Placement is measured against the whole split control. When `setupActive` is true (App: Setup or Logs is the current view, expanded and collapsed; Code-embedded: Setup target), the gear gets the accent selected treatment and `aria-current="page"`, and the shared border turns accent; the chevron stays neutral.
+
+## Tests
+
+- `workbenchPreview.e2e.mjs` clicks into the embedded Code frame while the Nodes popover, the global settings menu and a tab ContextMenu are open, and checks each closes; a window `blur` without frame focus keeps the Nodes popover.
 
 ## Integration
 

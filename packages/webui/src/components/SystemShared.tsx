@@ -4,6 +4,7 @@ import { ChevronRight } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import UsageDetails, { formatUsageNumber as usageNumber, type TokenUsage } from './TokenUsageDetails'
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 /**
  * First column of the Usage tables. Below md the table keeps its natural layout inside a
@@ -63,7 +64,8 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
     document.addEventListener('keydown', escape)
     window.addEventListener('resize', close)
     window.addEventListener('scroll', close, true)
-    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
+    const stopFrameFocus = listenForFocusIntoFrame(close)
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
   }, [position])
   return <>
     <button ref={trigger} type="button" aria-label={global ? 'Global token usage' : loaded ? 'Loaded token usage' : 'Token usage'} aria-haspopup="dialog" aria-expanded={!!position}

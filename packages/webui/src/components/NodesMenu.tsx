@@ -14,7 +14,7 @@ import { filterNodeLaunchTargets, nodeLaunchDefaultPath, orderNodeLaunchTargets,
 import { normalizeCodePath } from '../vscodeWeb'
 import { newWindowCopy, useAppWindow } from '../appWindow'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
-import { MENU_VIEWPORT_GUTTER } from './menuPositioning'
+import { listenForFocusIntoFrame, MENU_VIEWPORT_GUTTER } from './menuPositioning'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 
@@ -142,7 +142,8 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
     document.addEventListener('mousedown', pointer)
     document.addEventListener('touchstart', pointer)
     document.addEventListener('keydown', key)
-    return () => { document.removeEventListener('mousedown', pointer); document.removeEventListener('touchstart', pointer); document.removeEventListener('keydown', key) }
+    const stopFrameFocus = listenForFocusIntoFrame(() => onClose(false))
+    return () => { stopFrameFocus(); document.removeEventListener('mousedown', pointer); document.removeEventListener('touchstart', pointer); document.removeEventListener('keydown', key) }
   }, [anchorRef, onClose])
 
   const launch: NodeLaunchHandlers = {

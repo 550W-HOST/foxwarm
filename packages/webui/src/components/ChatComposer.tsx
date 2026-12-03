@@ -36,6 +36,7 @@ import {
   type ComposerDraft,
   type ComposerAttachmentSegment,
 } from '../composerDraft'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 export type ModelOption = {
   key: string
@@ -460,6 +461,7 @@ function ModelSelector({
 
     document.addEventListener('mousedown', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
     window.addEventListener('resize', handleReposition)
     window.addEventListener('scroll', handleReposition, true)
     const anchorContainer = rootRef.current?.closest('.foxwarm-chat-root') || rootRef.current
@@ -467,6 +469,7 @@ function ModelSelector({
     if (anchorContainer) observer.observe(anchorContainer)
     return () => {
       observer.disconnect()
+      stopFrameFocus()
       document.removeEventListener('mousedown', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('resize', handleReposition)

@@ -6,6 +6,7 @@ import { isRuntimeStateInactiveName, type SessionRuntimeState } from '../session
 import { getRuntimeActivityText, getRuntimeStatusView, type RuntimeStatusView } from '../runtimeStatus'
 
 import type { SessionControlAction, SessionControlFeedback } from '../../../shared/src/sessionControlFeedback'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 interface ProcessingStatusProps {
   sessionBusy: boolean
@@ -89,7 +90,8 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.preventDefault(); setOpen(false); trigger.current?.focus({ preventScroll: true }) } }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [open])
 
   useEffect(() => { if (open && position) panel.current?.focus({ preventScroll: true }) }, [open, position !== null])

@@ -10,6 +10,7 @@ import { useLocalDay, useUsageReport } from '../useUsageReport'
 import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 export const TASK_COUNTS_EVENT = 'foxwarm-task-counts'
 type TaskCounts = { open: number; active: number }
@@ -152,7 +153,8 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
       if (event.key === 'Escape') { event.preventDefault(); setOpen(null); triggerRef.current?.focus({ preventScroll: true }) }
     }
     document.addEventListener('pointerdown', outside); document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(null))
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [open])
 
   useEffect(() => {

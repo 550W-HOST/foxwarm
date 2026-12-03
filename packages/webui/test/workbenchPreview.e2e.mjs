@@ -3161,6 +3161,42 @@ test('until the first Node directory load settles, a Node it does not list yet i
   } finally { await failed.close() }
 })
 
+test('popovers close when a click moves focus into the embedded Code frame, but not when only the window blurs', async () => {
+  const code = { id: 'vscode-web:master', type: 'vscode', title: 'Code · master', nodeId: 'master', path: '/' }
+  const page = await openFixture({ themeId: 'foxwarm.default', tabs: [chat('e2e-a', false), code], activeTabId: code.id, hash: '#tab/vscode-web:master' })
+  const clickIntoCode = async () => {
+    const box = await (await page.$('[data-foxwarm-vscode-web-frame]')).boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForFunction(() => document.activeElement?.matches('[data-foxwarm-vscode-web-frame]'))
+  }
+  try {
+    await page.waitForFunction(() => window.__codeFrameLoads === 1)
+    // Presses and keys inside the frame never reach this document; the frame taking focus closes each kind of popover.
+    const popovers = [
+      ['Nodes popover', '.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]', '[data-nodes-popover]'],
+      ['settings menu (own listeners)', '[data-sidebar-brand] button[aria-label="Open UI settings"]', '[data-global-ui-settings-menu]'],
+    ]
+    for (const [name, trigger, popover] of popovers) {
+      await page.click(trigger)
+      await page.waitForSelector(popover, { visible: true })
+      await clickIntoCode()
+      await page.waitForSelector(popover, { hidden: true, timeout: 2000 }).catch(() => { throw new Error(`${name} stays open after focus moved into Code`) })
+    }
+    // A ContextMenu, through the shared useMenuDismissal.
+    await page.click('[data-tab-id="chat:e2e-a"]', { button: 'right' })
+    await page.waitForSelector('[role="menu"]', { visible: true })
+    await clickIntoCode()
+    await page.waitForSelector('[role="menu"]', { hidden: true, timeout: 2000 }).catch(() => { throw new Error('tab context menu stays open after focus moved into Code') })
+
+    // A window blur that doesn't move focus into a frame, such as switching applications, keeps the popover.
+    await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await page.waitForSelector('[data-nodes-popover]', { visible: true })
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.ok(await page.$('[data-nodes-popover]'), 'a window blur without frame focus keeps the popover')
+  } finally { await page.close() }
+})
+
 test('Nodes popover controls take a click as soon as the popover appears, in standard and console themes', async () => {
   // The popover is measured hidden and placed before it paints. Its controls must not inherit that hidden
   // state through a theme transition, or a click in the first frames lands beside them and is lost.

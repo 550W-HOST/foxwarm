@@ -341,9 +341,14 @@ try {
   // the App last refreshed that list. End it and let the opened list show the current registry,
   // so the toggle starts the App's own terminal.
   for (const terminal of (await owned.api('GET', '/api/terminals')).body.terminals) assert.equal((await owned.api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
+  // Opening the Nodes menu refreshes that registry. Code may take focus back while its terminal ends,
+  // which closes the menu; whichever happens, the registry read and a closed menu are the precondition.
+  const registryRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/terminals' && response.request().method() === 'GET')
   await page.click('[data-sidebar-nav="nodes"]')
-  await page.waitForFunction(() => document.querySelector('[data-terminal-list]')?.textContent.includes('No running terminals'))
-  await page.keyboard.press('Escape'); await page.waitForSelector('[data-terminal-list]', { hidden: true })
+  await registryRead
+  await page.waitForFunction(() => !document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]'))
+  if (await page.evaluate(() => { const filter = document.querySelector('[data-nodes-popover] [data-nodes-filter]'); filter?.focus(); return !!filter })) await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-nodes-popover]', { hidden: true })
   const appTerminalsBefore = (await owned.api('GET', '/api/terminals')).body.terminals
   await page.click('[data-workbench-status-bar] button[aria-label="Toggle terminal panel"]')
   await until(async () => (await owned.api('GET', '/api/terminals')).body.terminals.length === appTerminalsBefore.length + 1, 'original App terminal backend', 30000)

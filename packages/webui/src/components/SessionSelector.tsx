@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import type { Session } from './SessionListCore'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 type SessionSearchResponse = { sessions?: Session[]; hasMore?: boolean }
 type SessionByIdResponse = { results?: Array<{ requestedId?: string; session?: Session | null }> }
@@ -103,7 +104,8 @@ export default function SessionSelector({ value, onChange, allowUnassigned = fal
       if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
     }
     document.addEventListener('pointerdown', handlePointerDown)
-    return () => document.removeEventListener('pointerdown', handlePointerDown)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', handlePointerDown) }
   }, [])
 
   const choose = (session: Session | null) => {

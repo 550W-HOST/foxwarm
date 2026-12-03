@@ -3,7 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { formatCompactDuration } from '../usageTiming'
 import { ExecCommandText } from './ToolExecText'
-import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, readHorizontalViewportBounds } from './menuPositioning'
+import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 
 export interface RunningCommand {
   execId: string
@@ -168,7 +168,8 @@ const RunningCommands = memo(function RunningCommands({ sessionId, count }: { se
     const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
     document.addEventListener('pointerdown', outside)
     document.addEventListener('keydown', escape)
-    return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape) }
   }, [open])
   if (count <= 0) return null
   return <div ref={root} data-running-commands-control className="relative inline-flex min-w-0">

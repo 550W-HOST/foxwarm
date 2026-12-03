@@ -4,6 +4,7 @@ import { Check, Server, ServerOff } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { describeExecutionNodeProblem } from '../nodeTargets'
 import { useNodeDirectory } from '../useNodeDirectory'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 type NodeOption = { id: string; label: string; selectable: boolean; reason: string | null; hint?: string | null }
 
@@ -101,6 +102,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
     }
     document.addEventListener('mousedown', outside, true)
     document.addEventListener('keydown', escape)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
     window.addEventListener('resize', positionPopup)
     window.addEventListener('scroll', positionPopup, true)
     const observer = new ResizeObserver(positionPopup)
@@ -108,6 +110,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
     if (anchor) observer.observe(anchor)
     return () => {
       observer.disconnect()
+      stopFrameFocus()
       document.removeEventListener('mousedown', outside, true)
       document.removeEventListener('keydown', escape)
       window.removeEventListener('resize', positionPopup)

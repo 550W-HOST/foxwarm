@@ -4,6 +4,7 @@ import NodeTargetSelect from './NodeTargetSelect'
 import { getNodeTargetAvailability, MASTER_NODE_TARGET, preserveSelectedNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { selectLauncherDraftNode } from '../launcherDraft'
 import TerminalList, { type TerminalListOptions } from './TerminalList'
+import { listenForFocusIntoFrame } from './menuPositioning'
 
 interface CreateTabButtonProps {
   defaultNodeId: string
@@ -49,7 +50,8 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
     }
 
     document.addEventListener('mousedown', handleClickOutside)
-    return () => document.removeEventListener('mousedown', handleClickOutside)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
+    return () => { stopFrameFocus(); document.removeEventListener('mousedown', handleClickOutside) }
   }, [open, inlineOptions])
 
   const label = 'Terminal'
