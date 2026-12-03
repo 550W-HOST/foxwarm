@@ -96,6 +96,29 @@ test('real prompt usage anchors free context and estimates only later committed 
   assert.equal(usage.freeTokens, 1000 - usage.usedTokens)
 })
 
+test('a later compaction scales stale provider usage by its estimated removed share', () => {
+  const completion = (estimatedTokens) => ({ role: 'user', parts: [{ system: '<foxwarm-system kind="session-boundary" event="compact-completed" />' }], __meta: { seq: 4 }, compaction: { trigger: 'threshold', blocks: [{ id: 1, level: 1 }], ...(estimatedTokens ? { estimatedTokens } : {}) } })
+  const before = [
+    { role: 'model', parts: [{ text: 'summary' }], __meta: { contextBlock: { id: 1, level: 1, rawStartSeq: 1, rawEndSeq: 1 } } },
+    message('model', 'kept reply', 2, { usage: { contextTokens: 800 } }),
+    message('user', 'queued while compacting', 3),
+  ]
+  const between = getContextScrollbarContextUsage(before.slice(1, 3), 1000).usedTokens - 800
+  const after = message('user', 'after compaction', 5)
+  const tail = getContextScrollbarContextUsage([message('model', 'x', 1, { usage: { contextTokens: 0 } }), after], 1000).usedTokens
+
+  const usage = getContextScrollbarContextUsage([...before, completion({ before: 4000, after: 1000 }), after], 1000)
+  const completionTokens = getContextScrollbarContextUsage([message('model', 'x', 1, { usage: { contextTokens: 0 } }), completion({ before: 1, after: 1 })], 1000).usedTokens
+  assert.ok(Math.abs(usage.usedTokens - ((800 + between) / 4 + completionTokens + tail)) < 1e-9)
+  assert.equal(usage.estimated, true)
+  assert.equal(usage.usageAnchorKey, 'seq-local-2')
+
+  assert.equal(getContextScrollbarContextUsage([...before, completion()], 1000), null, 'a completion without an estimate leaves free context unknown')
+  const fresh = getContextScrollbarContextUsage([...before, completion({ before: 4000, after: 1000 }), message('model', 'fresh', 6, { usage: { contextTokens: 300 } })], 1000)
+  assert.equal(fresh.usedTokens, 300, 'a reply after the compaction measures the compacted context directly')
+  assert.equal(fresh.estimated, undefined)
+})
+
 test('missing persisted provider usage has no synthetic free-context measurement', () => {
   assert.equal(getContextScrollbarContextUsage([message('user', 'not yet sent', 1)], 1000), null)
 })

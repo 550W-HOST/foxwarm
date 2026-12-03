@@ -38,7 +38,7 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
         return estimate > leaf.ContextLimit * .95;
     }
 
-    private static long EstimatedTokens(JsonObject row)
+    internal static long EstimatedTokens(JsonObject row)
     {
         if (!CanonicalMessage.IsVisible(row))
             return 0;

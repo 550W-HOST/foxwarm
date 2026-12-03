@@ -341,6 +341,8 @@ export type PatchPreviewOperation =
 export interface MessageCompaction {
   trigger?: CompactionTrigger
   blocks?: { id: number; level: number }[]
+  /** Estimated model-visible history plus memory snapshot immediately before and after the commit. */
+  estimatedTokens?: { before?: number; after?: number }
   planner?: {
     steps?: number
     toolCalls?: string[]
