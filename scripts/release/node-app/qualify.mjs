@@ -316,6 +316,8 @@ try {
     })
 
   await step('Forget returns to Not connected; the menu in Chinese', async () => {
+    // Without --exit (macOS), the running English instance quits first.
+    if (!capabilities.exitSwitch && (await running()).length) await quitApp()
     await startApp(['--background'], environment('zh-CN'))
     await waitLine(`已作为 app-smoke 连接到 ${host()}`, 'Chinese connected line')
     await driver.menuCommand('忘记此连接…')

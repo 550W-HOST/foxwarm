@@ -66,6 +66,13 @@ const STATUS_ITEM = `
     if (!item) throw new Error('No Foxwarm Node status item')
     item.click()
     delay(0.3)
+    // A click that closed a menu left open (or a notice popover) shows nothing: open it again.
+    if (item.menus[0].menuItems().length === 0) {
+      events.keyCode(53)
+      delay(0.3)
+      item.click()
+      delay(0.3)
+    }
     const menu = item.menus[0]`
 const CLOSE_MENU = 'events.keyCode(53)'
 const ITEM_TEXT = `entry => {
@@ -142,6 +149,7 @@ export class Driver {
     return await accessibility(await this.pid(), `${STATUS_ITEM}
     const items = menu.menuItems().map(${ITEM_TEXT})
     ${CLOSE_MENU}
+    if (items.length === 0) throw new Error('No Foxwarm Node status item menu')
     return items`)
   }
 
