@@ -3,11 +3,17 @@ import sitemap from '@astrojs/sitemap';
 import starlight from '@astrojs/starlight';
 
 const github = 'https://github.com/550W-HOST/foxwarm';
+// The Foxwarm Node app's current channel files (Node protocol 3), deployed with the native CLI downloads.
+const nodeAppDownloads = 'https://foxwarm.net/downloads';
 
 export default defineConfig({
   site: 'https://foxwarm.net',
   output: 'static',
-  redirects: { '/android': `${github}/releases/latest/download/foxwarm-android-node.apk` },
+  redirects: {
+    '/android': `${github}/releases/latest/download/foxwarm-android-node.apk`,
+    '/node/windows': `${nodeAppDownloads}/foxwarm-node-win-x64-setup-latest-v3.exe`,
+    '/node/macos': `${nodeAppDownloads}/foxwarm-node-osx-arm64-latest-v3.zip`
+  },
   integrations: [
     sitemap({ filter: (page) => page !== 'https://foxwarm.net/404/' && !page.startsWith('https://foxwarm.net/demo/') }),
     starlight({
