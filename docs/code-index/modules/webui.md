@@ -23,6 +23,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-system-view](../units/webui-system-view.md) — System page: Agents, Sessions and Nodes sections, navigation and saved-layout normalization.
 - [webui-session-sequence](../units/webui-session-sequence.md) — System's Sessions Timeline: Session columns with paired deliveries.
 - [webui-chat](../units/webui-chat.md) — per-session history, logical realtime events, sending/commands, ASR, and viewport state.
+- [webui-chat-viewport](../units/webui-chat-viewport.md) — scrolling, follow intent, and viewport state.
 - [webui-tasks](../units/webui-tasks.md) — read-only bounded task Table/Board, details, manual refresh and singleton/popup navigation.
 - [webui-logs](../units/webui-logs.md) — bounded fixed-file logger history, live tail, and approximate date navigation.
 - [webui-realtime](../units/webui-realtime.md) — one page-scoped multiplexed WebSocket, revisioned logical subscriptions, and server hub.
@@ -180,7 +181,7 @@ The former custom workspace/file browser remains removed. Persisted records are 
 
 ## Canonical ownership
 
-Commit marker ownership: [D-code-model-commit-marker](../threads/code-integration.md#d-code-model-commit-marker). Chat follow ownership: [D-chat-user-follow-intent](../units/webui-chat.md#d-chat-user-follow-intent). Optimistic/history ordering ownership: [D-streaming-optimistic-message-identity](../threads/streaming-pipeline.md#d-streaming-optimistic-message-identity). YAML assistance ownership: [D-editor-local-yaml-assistance](../units/webui-editor.md#d-editor-local-yaml-assistance).
+Commit marker ownership: [D-code-model-commit-marker](../threads/code-integration.md#d-code-model-commit-marker). Chat follow ownership: [D-chat-user-follow-intent](../units/webui-chat-viewport.md#d-chat-user-follow-intent). Optimistic/history ordering ownership: [D-streaming-optimistic-message-identity](../threads/streaming-pipeline.md#d-streaming-optimistic-message-identity). YAML assistance ownership: [D-editor-local-yaml-assistance](../units/webui-editor.md#d-editor-local-yaml-assistance).
 
 Mobile presentation: [mobile shell](../threads/webui-mobile-shell.md). User attachments: [attachment presentation](../threads/webui-attachment-presentation.md).
 
