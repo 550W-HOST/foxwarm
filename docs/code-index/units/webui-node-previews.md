@@ -1,6 +1,6 @@
 # Unit: WebUI Node previews
 
-Files: packages/webui/src/nodePreviews.ts, packages/webui/src/components/NodePortsDialog.tsx, packages/webui/src/PreviewEnterApp.tsx, packages/webui/test/nodePreviews.test.mjs, packages/webui/test/nodePorts.e2e.mjs, packages/webui/test/previewEnter.e2e.mjs
+Files: packages/webui/src/nodePreviews.ts, packages/webui/src/components/NodePortsDialog.tsx, packages/webui/src/PreviewEnterApp.tsx, packages/webui/test/nodePreviews.test.mjs, packages/webui/test/nodePorts.e2e.mjs, packages/webui/test/previewEnter.e2e.mjs, packages/webui/test/mainHostNodePreview.e2e.mjs
 Secondary files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/useNodeDirectory.ts, packages/webui/src/main.tsx, packages/webui/src/config.ts, packages/webui/src/browserAuth.ts, packages/webui/src/login.ts
 
 ## Purpose
@@ -22,3 +22,4 @@ Browser side of private Node HTTP previews: a Node's port list in System › Nod
 - `nodePreviews.test.mjs`: query parsing and refusal cases, grant URL acceptance, Ports availability, port merging, error mapping, the `preview-enter` API base and sign-in continuation.
 - `nodePorts.e2e.mjs`: `SystemNodes` with a mock API and a `*.preview.test` host mapping. Ports placement, discovered ports and previews, new-window open with a null opener, preview reuse, deletion, manual entry without discovery, a foreign grant origin, the preview limit and a blocked popup.
 - `previewEnter.e2e.mjs`: the built WebUI under `/base/` with a mock Main. The signed-out bounce through the generated sign-in page to the preview path, direct entry, unknown host, scheme-relative/absolute/backslash paths, a host with a port, a foreign grant URL, retry after a failed grant, and a scoped identity.
+- `mainHostNodePreview.e2e.mjs`: a real C# Main in file mode with `previewDomain` and a Provider Node relaying to the real CLI Node `--stdio`. System › Nodes › Ports lists the application's port, Open loads its page in a new window without an opener and completes a WebSocket round trip through the preview host; the same preview URL in a signed-out browser profile bounces to `preview-enter`, signs in and lands on the original path and query with another round trip; after deletion the preview host answers 404 and the entry route refuses the host.
