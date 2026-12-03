@@ -1,3 +1,12 @@
 /* The app's name in Finder, Login Items and the About panel. */
 "CFBundleName" = "Foxwarm Node";
 "CFBundleDisplayName" = "Foxwarm Node";
+
+/* Purpose lines of macOS's privacy prompts, shown when a command run for an Agent needs the
+   protected folder, volume or app. */
+"NSDocumentsFolderUsageDescription" = "An Agent on the connected Foxwarm server is using this folder. Allow only if you want Agents to work in it.";
+"NSDesktopFolderUsageDescription" = "An Agent on the connected Foxwarm server is using this folder. Allow only if you want Agents to work in it.";
+"NSDownloadsFolderUsageDescription" = "An Agent on the connected Foxwarm server is using this folder. Allow only if you want Agents to work in it.";
+"NSRemovableVolumesUsageDescription" = "An Agent on the connected Foxwarm server is using this volume. Allow only if you want Agents to work on it.";
+"NSNetworkVolumesUsageDescription" = "An Agent on the connected Foxwarm server is using this volume. Allow only if you want Agents to work on it.";
+"NSAppleEventsUsageDescription" = "An Agent on the connected Foxwarm server is running a command that controls this app. Allow only if you want Agents to use it.";

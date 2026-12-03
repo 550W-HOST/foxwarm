@@ -407,6 +407,26 @@ public sealed class NodeAppControllerTests
     }
 
     [Fact]
+    public void Update_feed_and_guide_are_the_published_locations()
+    {
+        // The channel deployment writes this manifest (scripts/release/node-app/channel-manifest.mjs).
+        Assert.Equal("https://foxwarm.net/downloads/foxwarm-node-latest-v3.json", NodeAppDownloads.ManifestUrl(3));
+        Assert.Equal(
+            NodeAppDownloads.ManifestUrl(NodeClient.ProtocolMax),
+            new NodeAppUpdateFeed(NodeAppPlatform.Windows, new NodeAppVersion("0.9.8", 1)).Url
+        );
+        // The install guide's sections; both languages keep the same anchors.
+        Assert.Equal(
+            "https://foxwarm.net/docs/installing/#node-app-windows",
+            NodeAppLinks.Guide(NodeAppPlatform.Windows, NodeAppLanguage.English)
+        );
+        Assert.Equal(
+            "https://foxwarm.net/zh/docs/installing/#node-app-macos",
+            NodeAppLinks.Guide(NodeAppPlatform.MacOS, NodeAppLanguage.SimplifiedChinese)
+        );
+    }
+
+    [Fact]
     public void Settings_round_trip_and_unreadable_settings_read_as_defaults()
     {
         using var root = new TempDirectory();

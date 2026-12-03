@@ -98,11 +98,11 @@ internal static class NodeAppDownloads
 
 internal static class NodeAppLinks
 {
-    // The install guide (How to connect…).
-    internal static string Guide(NodeAppLanguage language) =>
-        language == NodeAppLanguage.SimplifiedChinese
-            ? "https://foxwarm.net/zh/docs/installing/"
-            : "https://foxwarm.net/docs/nodes/";
+    // The install guide's section for this platform (How to connect…). Both languages of the
+    // guide keep the same section anchors.
+    internal static string Guide(NodeAppPlatform platform, NodeAppLanguage language) =>
+        (language == NodeAppLanguage.SimplifiedChinese ? "https://foxwarm.net/zh/docs/installing/" : "https://foxwarm.net/docs/installing/")
+        + (platform == NodeAppPlatform.Windows ? "#node-app-windows" : "#node-app-macos");
 
     // The server's Nodes view, through the WebUI's popup route.
     internal static string Nodes(string baseUrl) =>

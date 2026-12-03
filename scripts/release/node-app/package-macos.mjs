@@ -21,7 +21,13 @@ const bundleName = 'Foxwarm Node.app'
 // The downloads Worker's asset limit (design 4.3); the CLI packages enforce the same ceiling.
 export const SIZE_CEILING = 26_214_400
 const REQUIRED = ['MonoBundle/libfoxwarm-pty.dylib', 'MonoBundle/foxwarm-pty-helper', 'MonoBundle/browser-host.bundle.cjs',
-  'Resources/Foxwarm.icns', 'Resources/LICENSE.txt', 'Resources/en.lproj/InfoPlist.strings', 'Resources/zh-Hans.lproj/InfoPlist.strings']
+  'Resources/Foxwarm.icns', 'Resources/LICENSE.txt', 'Resources/en.lproj/InfoPlist.strings', 'Resources/zh-Hans.lproj/InfoPlist.strings',
+  ...['dotnet', 'aspnetcore'].flatMap(prefix => [`Resources/notices/${prefix}-LICENSE.txt`, `Resources/notices/${prefix}-NOTICES.txt`])]
+// The purpose lines of macOS's privacy prompts for what commands run by the app may touch, in
+// Info.plist and in every localization.
+export const PRIVACY_PURPOSE_KEYS = ['NSDocumentsFolderUsageDescription', 'NSDesktopFolderUsageDescription', 'NSDownloadsFolderUsageDescription',
+  'NSRemovableVolumesUsageDescription', 'NSNetworkVolumesUsageDescription', 'NSAppleEventsUsageDescription']
+export const LOCALIZATIONS = ['en', 'zh-Hans']
 
 const run = (command, args, options = {}) => execFileSync(command, args, { cwd: root, stdio: 'inherit', ...options })
 const capture = (command, args) => execFileSync(command, args, { cwd: root, encoding: 'utf8', maxBuffer: 16 << 20 }).trim()
@@ -45,6 +51,13 @@ export function checkBundle(app, { version, build, rid }) {
   expect(plist('CFBundleShortVersionString'), version, 'CFBundleShortVersionString')
   expect(plist('CFBundleVersion'), String(build), 'CFBundleVersion')
   expect(plist('LSMinimumSystemVersion'), '15.0', 'LSMinimumSystemVersion')
+  for (const key of PRIVACY_PURPOSE_KEYS) {
+    if (!plist(key)) throw new Error(`Info.plist lacks ${key}`)
+    for (const language of LOCALIZATIONS) {
+      const strings = path.join(app, 'Contents/Resources', `${language}.lproj/InfoPlist.strings`)
+      if (!capture('plutil', ['-extract', key, 'raw', strings])) throw new Error(`${language}.lproj/InfoPlist.strings lacks ${key}`)
+    }
+  }
   const executable = path.join(app, 'Contents/MacOS', plist('CFBundleExecutable'))
   if (!(fs.statSync(executable).mode & 0o111)) throw new Error('The bundle executable is not executable')
   for (const file of REQUIRED) {

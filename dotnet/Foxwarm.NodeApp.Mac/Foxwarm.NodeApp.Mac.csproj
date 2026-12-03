@@ -57,6 +57,55 @@
       PublishFolderType="Assembly"
     />
   </ItemGroup>
+  <!-- The .NET runtime's and ASP.NET Core's licenses and third-party notices from the runtime
+       packs this build uses, in Resources/notices, as the native CLI packages and the Windows app
+       carry them. The NativeAOT runtime pack is preferred when it is resolved beside the regular
+       one; the build fails unless exactly these four files are found. -->
+  <Target Name="AddRuntimeNotices" AfterTargets="ResolveFrameworkReferences">
+    <ItemGroup>
+      <_NativeAotRuntimePack
+        Include="@(ResolvedRuntimePack)"
+        Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App' and $([System.String]::Copy('%(ResolvedRuntimePack.NuGetPackageId)').Contains('.NativeAOT.'))"
+      />
+    </ItemGroup>
+    <ItemGroup Condition="'@(_NativeAotRuntimePack)' != ''">
+      <_RuntimeNoticePack Include="@(_NativeAotRuntimePack)" NoticePrefix="dotnet" />
+    </ItemGroup>
+    <ItemGroup Condition="'@(_NativeAotRuntimePack)' == ''">
+      <_RuntimeNoticePack
+        Include="@(ResolvedRuntimePack)"
+        Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.NETCore.App'"
+        NoticePrefix="dotnet"
+      />
+    </ItemGroup>
+    <ItemGroup>
+      <_RuntimeNoticePack
+        Include="@(ResolvedRuntimePack)"
+        Condition="'%(ResolvedRuntimePack.FrameworkName)' == 'Microsoft.AspNetCore.App'"
+        NoticePrefix="aspnetcore"
+      />
+      <!-- The packages differ in the case of these names (LICENSE.TXT, LICENSE.txt). -->
+      <_RuntimeNoticeFile
+        Include="%(_RuntimeNoticePack.PackageDirectory)/*"
+        NoticePrefix="%(_RuntimeNoticePack.NoticePrefix)"
+      />
+      <_RuntimeNotice
+        Include="@(_RuntimeNoticeFile)"
+        Condition="$([System.String]::Copy('%(_RuntimeNoticeFile.Filename)%(_RuntimeNoticeFile.Extension)').ToUpperInvariant()) == 'LICENSE.TXT'"
+        LogicalName="notices/%(_RuntimeNoticeFile.NoticePrefix)-LICENSE.txt"
+      />
+      <_RuntimeNotice
+        Include="@(_RuntimeNoticeFile)"
+        Condition="$([System.String]::Copy('%(_RuntimeNoticeFile.Filename)%(_RuntimeNoticeFile.Extension)').ToUpperInvariant()) == 'THIRD-PARTY-NOTICES.TXT'"
+        LogicalName="notices/%(_RuntimeNoticeFile.NoticePrefix)-NOTICES.txt"
+      />
+      <BundleResource Include="@(_RuntimeNotice)" />
+    </ItemGroup>
+    <Error
+      Condition="'@(_RuntimeNotice->Count())' != '4'"
+      Text="Expected the license and third-party notices of one .NET and one ASP.NET Core runtime pack, found: @(_RuntimeNotice->'%(LogicalName) (%(Identity))', ', ')"
+    />
+  </Target>
   <!-- Keep the core's resource-relative paths beneath AppContext.BaseDirectory
        (Contents/MonoBundle), as Foxwarm Desktop does. The Apple SDK cannot infer locations for
        Content inherited through project references (the PTY helper), and it links every bundled

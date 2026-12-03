@@ -133,7 +133,7 @@ internal sealed class NodeAppController : IAsyncDisposable
             now ?? DateTimeOffset.UtcNow
         );
 
-    internal string GuideUrl => NodeAppLinks.Guide(Strings.Language);
+    internal string GuideUrl => NodeAppLinks.Guide(options.Platform, Strings.Language);
 
     internal string? NodesUrl => State.BaseUrl is { } baseUrl ? NodeAppLinks.Nodes(baseUrl) : null;
 

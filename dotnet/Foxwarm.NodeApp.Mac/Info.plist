@@ -16,4 +16,12 @@
     <key>CFBundleURLName</key><string>net.foxwarm.node.pairing</string>
     <key>CFBundleURLSchemes</key><array><string>foxwarm-node</string></array>
   </dict></array>
+  <!-- Purpose lines of macOS's privacy prompts for commands the app runs; localized in
+       InfoPlist.strings. -->
+  <key>NSDocumentsFolderUsageDescription</key><string>An Agent on the connected Foxwarm server is using this folder. Allow only if you want Agents to work in it.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>An Agent on the connected Foxwarm server is using this folder. Allow only if you want Agents to work in it.</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>An Agent on the connected Foxwarm server is using this folder. Allow only if you want Agents to work in it.</string>
+  <key>NSRemovableVolumesUsageDescription</key><string>An Agent on the connected Foxwarm server is using this volume. Allow only if you want Agents to work on it.</string>
+  <key>NSNetworkVolumesUsageDescription</key><string>An Agent on the connected Foxwarm server is using this volume. Allow only if you want Agents to work on it.</string>
+  <key>NSAppleEventsUsageDescription</key><string>An Agent on the connected Foxwarm server is running a command that controls this app. Allow only if you want Agents to use it.</string>
 </dict></plist>
