@@ -34,14 +34,20 @@ public sealed class NodeAppControllerTests
         private readonly SemaphoreSlim changes = new(0);
         private readonly List<NodeAppNotice> notices = [];
 
-        internal App(string root, LoginStart? login = null, INodeAppUpdateFeed? updates = null, NodeAppVersion? version = null)
+        internal App(
+            string root,
+            LoginStart? login = null,
+            INodeAppUpdateFeed? updates = null,
+            NodeAppVersion? version = null,
+            NodeAppPlatform platform = NodeAppPlatform.Windows
+        )
         {
             Paths = NodeAppPaths.Under(root);
             Credentials = new NodeCredentialFile(System.IO.Path.Combine(Paths.State, "credential.json"));
             Login = login ?? new LoginStart();
             Log = new NodeAppLog(Paths.Logs);
             Controller = new NodeAppController(
-                new NodeAppOptions(Paths, Credentials, Login, NodeAppPlatform.Windows, NodeAppStrings.English, Log)
+                new NodeAppOptions(Paths, Credentials, Login, platform, NodeAppStrings.English, Log)
                 {
                     Changed = () => changes.Release(),
                     Notify = notice =>
@@ -241,6 +247,46 @@ public sealed class NodeAppControllerTests
         Assert.False(File.Exists(Path.Combine(app.Paths.State, "node_local_trigger_token")));
         Assert.True(File.Exists(agentFile));
         Assert.True(await peer.NoConnectionWithin(TimeSpan.FromMilliseconds(500)));
+    }
+
+    [Fact]
+    public async Task Uninstall_drains_and_removes_the_connection_and_state_only_when_asked()
+    {
+        using var root = new TempDirectory();
+        await using var peer = await NodeCorePeer.Start();
+        var keep = new App(Path.Combine(root.Path, "keep"), platform: NodeAppPlatform.MacOS);
+        await keep.Controller.Start();
+        await keep.Pair(Link(peer));
+        var socket = await peer.Accept();
+        await socket.Register();
+        await keep.Status(NodeAppStatus.Connected);
+        Assert.Contains(keep.Controller.Menu(), item => item.Kind == NodeAppMenuItemKind.Submenu && item.Text == "More");
+
+        await keep.Controller.Uninstall(removeConnection: false);
+        await socket.Closed.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.True(keep.Controller.Quitting);
+        Assert.NotNull(await keep.Credentials.Load());
+        Assert.True(File.Exists(keep.Paths.Settings));
+        Assert.Null(keep.Controller.BeginPairing(Link(peer, "two"), pasted: false));
+        await keep.DisposeAsync();
+
+        var remove = new App(Path.Combine(root.Path, "remove"), platform: NodeAppPlatform.MacOS);
+        await remove.Controller.Start();
+        await remove.Pair(Link(peer));
+        socket = await peer.Accept();
+        await socket.Register();
+        await remove.Status(NodeAppStatus.Connected);
+        var agentFile = Path.Combine(remove.Paths.Agents, "main", "kept.txt");
+        Directory.CreateDirectory(Path.GetDirectoryName(agentFile)!);
+        await File.WriteAllTextAsync(agentFile, "kept");
+
+        await remove.Controller.Uninstall(removeConnection: true);
+        await socket.Closed.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Null(await remove.Credentials.Load());
+        Assert.False(Directory.Exists(remove.Paths.State));
+        Assert.True(File.Exists(agentFile));
+        Assert.True(await peer.NoConnectionWithin(TimeSpan.FromMilliseconds(500)));
+        await remove.DisposeAsync();
     }
 
     [Fact]

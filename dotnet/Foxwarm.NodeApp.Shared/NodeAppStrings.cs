@@ -194,6 +194,22 @@ internal static partial class NodeAppText
     internal const string LoginStartFailed = "loginStart.failed";
     internal const string OpenFailed = "open.failed";
     internal const string NoticeRunning = "notice.running";
+    internal const string NoticeMenuBar = "notice.menuBar";
+
+    // macOS: the More submenu, Uninstall and the translocation notice.
+    internal const string MenuMore = "menu.more";
+    internal const string MenuAbout = "menu.about";
+    internal const string MenuUninstall = "menu.uninstall";
+    internal const string UninstallHeading = "uninstall.heading";
+    internal const string UninstallBody = "uninstall.body";
+    internal const string UninstallConfirm = "uninstall.confirm";
+    internal const string UninstallRemoveHeading = "uninstall.removeHeading";
+    internal const string UninstallRemoveBody = "uninstall.removeBody";
+    internal const string UninstallRemove = "uninstall.remove";
+    internal const string UninstallKeep = "uninstall.keep";
+    internal const string UninstallFailed = "uninstall.failed";
+    internal const string TranslocatedHeading = "translocated.heading";
+    internal const string TranslocatedBody = "translocated.body";
 
     internal const string Cancel = "common.cancel";
     internal const string Ok = "common.ok";

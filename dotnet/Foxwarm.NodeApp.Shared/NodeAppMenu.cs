@@ -21,6 +21,9 @@ internal enum NodeAppCommand
     CheckUpdates,
     Forget,
     Quit,
+    // macOS: the standard About panel and the app's own Uninstall (design 5.2).
+    About,
+    Uninstall,
 }
 
 internal enum NodeAppMenuItemKind
@@ -56,6 +59,9 @@ internal sealed record NodeAppMenuOptions(string Version)
     internal bool StartAtLogin { get; init; }
     // A newer version from the update check, if any.
     internal string? UpdateVersion { get; init; }
+    // macOS: Open logs folder moves into a More submenu with About and Uninstall, since
+    // dragging the app to the Trash would leave its LaunchAgent and credential behind.
+    internal bool MoreSubmenu { get; init; }
 }
 
 // The tray and menu-bar menu (design 3.1 and 3.2), rebuilt each time it opens.
@@ -142,7 +148,8 @@ internal static class NodeAppMenu
                 Checked = options.StartAtLogin,
             }
         );
-        items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuOpenLogs], NodeAppCommand.OpenLogs));
+        if (!options.MoreSubmenu)
+            items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuOpenLogs], NodeAppCommand.OpenLogs));
         items.Add(
             options.UpdateVersion is { } update
                 ? NodeAppMenuItem.Action(strings.Format(NodeAppText.MenuUpdateAvailable, ("version", update)), NodeAppCommand.DownloadUpdate)
@@ -150,6 +157,19 @@ internal static class NodeAppMenu
         );
         if (state.Paired)
             items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuForget], NodeAppCommand.Forget));
+        if (options.MoreSubmenu)
+            items.Add(
+                new NodeAppMenuItem(NodeAppMenuItemKind.Submenu, strings[NodeAppText.MenuMore])
+                {
+                    Children =
+                    [
+                        NodeAppMenuItem.Action(strings[NodeAppText.MenuAbout], NodeAppCommand.About),
+                        NodeAppMenuItem.Action(strings[NodeAppText.MenuOpenLogs], NodeAppCommand.OpenLogs),
+                        NodeAppMenuItem.Separator,
+                        NodeAppMenuItem.Action(strings[NodeAppText.MenuUninstall], NodeAppCommand.Uninstall),
+                    ],
+                }
+            );
         items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuQuit], NodeAppCommand.Quit));
         return items;
     }

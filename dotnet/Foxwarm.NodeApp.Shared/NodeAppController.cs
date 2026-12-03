@@ -127,6 +127,7 @@ internal sealed class NodeAppController : IAsyncDisposable
             {
                 StartAtLogin = LoginStartEnabled(),
                 UpdateVersion = Update?.Version,
+                MoreSubmenu = options.Platform == NodeAppPlatform.MacOS,
             },
             Strings,
             now ?? DateTimeOffset.UtcNow
@@ -432,6 +433,37 @@ internal sealed class NodeAppController : IAsyncDisposable
         finally
         {
             actions.Release();
+        }
+    }
+
+    // Uninstall (macOS, design 5.2): Quit's drain, then, when the user chose to remove the
+    // connection, the credential and the whole state directory (settings, trigger token, PTY
+    // and external-owner exec state). Agent files are kept. The host removes the LaunchAgent,
+    // the logs and the bundle afterwards.
+    internal async Task Uninstall(bool removeConnection)
+    {
+        await Quit();
+        options.Log.Write("uninstall", removeConnection ? "remove_connection=true" : "remove_connection=false");
+        if (!removeConnection)
+            return;
+        try
+        {
+            await options.Credentials.Delete();
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            options.Log.Write("credential_undeletable", error.GetType().Name);
+        }
+        lock (gate)
+            storedToken = null;
+        try
+        {
+            if (Directory.Exists(options.Paths.State))
+                Directory.Delete(options.Paths.State, recursive: true);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            options.Log.Write("state_undeletable", error.GetType().Name);
         }
     }
 
