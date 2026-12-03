@@ -324,8 +324,12 @@ try {
 
   if (capabilities.launchAgent)
     await step('LaunchAgent: launchd starts the app, restarts it after a crash, not after Quit', async () => {
-      // The app wrote the plist at the first pairing; the test loads it into the GUI domain
-      // under its own label, as launchd does at login.
+      // The app wrote the plist at the first pairing and rewrites it at start when it differs
+      // (the Chinese run passed its language on); an English start puts English back. The test
+      // then loads it into the GUI domain under its own label, as launchd does at login.
+      await startApp(['--background'])
+      await until(async () => (await readFile(driver.plist, 'utf8')).includes('<string>en</string>'), 'the plist follows this start')
+      await quitApp()
       assert((await driver.loginStart()).enabled, 'Start at login is still on after Forget')
       await driver.bootstrap()
       const first = await until(async () => (await driver.job()).pid, 'launchd started the app')
