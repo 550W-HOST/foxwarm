@@ -502,7 +502,6 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
     position: absolute;
     left: 6px;
     width: 8px;
-    min-height: 12px;
     border-radius: 4px;
     background: rgb(var(--foxwarm-color-context-viewport-rgb) / 0.38);
     pointer-events: auto;

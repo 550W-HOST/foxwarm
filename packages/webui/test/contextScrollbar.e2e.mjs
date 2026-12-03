@@ -82,6 +82,9 @@ before(async () => {
 
 after(async () => { await browser?.close(); await new Promise(resolve => server?.close(resolve)) })
 
+// The thumb follows native scroll in the frame that paints it; read it after that frame.
+const renderedFrame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
 test('desktop reserves a flush 20px scrollbar whose history spans the full track beside a usage label', async () => {
   await mount()
   const state = await page.evaluate(() => {
@@ -118,7 +121,8 @@ test('desktop reserves a flush 20px scrollbar whose history spans the full track
   assert.ok(Math.abs(state.bottomMargin - 22) <= 0.1, 'the track leaves room for the usage label')
   assert.ok(Math.abs(state.rightInset) <= 0.1, 'track should be flush to the gutter right edge')
   await page.hover('.foxwarm-context-scrollbar-viewport')
-  await new Promise(resolve => setTimeout(resolve, 40))
+  // Hover styling applies at the next rendered frame and then eases in; wait for it to start.
+  await page.waitForFunction(rest => getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor !== rest, { timeout: 5000 }, state.thumbBackground)
   const hoverBackground = await page.$eval('.foxwarm-context-scrollbar-viewport', element => getComputedStyle(element).backgroundColor)
   assert.notEqual(hoverBackground, state.thumbBackground, 'overlay thumb should visibly brighten on hover')
 })
@@ -148,6 +152,7 @@ test('click and drag drive native scroll and detach streaming follow without a s
   await page.mouse.up()
   const afterDrag = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
   assert.notEqual(afterDrag, afterClick.top)
+  await renderedFrame()
   const draggedThumb = await page.$eval('.foxwarm-context-scrollbar-viewport', element => {
     const rect = element.getBoundingClientRect()
     return { point: rect.top + rect.height / 3 }
@@ -157,6 +162,27 @@ test('click and drag drive native scroll and detach streaming follow without a s
   await new Promise(resolve => setTimeout(resolve, 40))
   const afterStream = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
   assert.ok(Math.abs(afterStream - afterDrag) < 3, 'custom navigation must retain existing follow-detach behavior')
+
+  // A long history draws its short logical span at the minimum thumb height. Grabbing the drawn
+  // thumb below that span is still a grab: the thumb neither jumps nor slips under the pointer.
+  const drawn = await page.$eval('.foxwarm-context-scrollbar-viewport', element => {
+    const rect = element.getBoundingClientRect()
+    return { logical: Number.parseFloat(element.style.height) / 100 * element.parentElement.clientHeight, top: rect.top, height: rect.height }
+  })
+  assert.ok(drawn.logical < drawn.height * 0.6, 'fixture draws a short logical span at the minimum thumb height')
+  const lowGrab = 0.85
+  await page.mouse.move(box.x + box.width / 2, drawn.top + drawn.height * lowGrab)
+  await page.mouse.down()
+  const afterLowDown = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
+  assert.ok(Math.abs(afterLowDown - afterStream) < 1, 'grabbing the drawn thumb below its logical span must not jump')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8, { steps: 4 })
+  await page.mouse.up()
+  await renderedFrame()
+  const lowDragged = await page.$eval('.foxwarm-context-scrollbar-viewport', (element, grab) => {
+    const rect = element.getBoundingClientRect()
+    return rect.top + rect.height * grab
+  }, lowGrab)
+  assert.ok(Math.abs(lowDragged - (box.y + box.height * 0.8)) < 2, 'drag keeps the grabbed point of the drawn thumb under the pointer')
 })
 
 test('track remains sticky inside the native timeline scroll chain for wheel and trackpad gestures', async () => {

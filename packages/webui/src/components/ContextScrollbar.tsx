@@ -37,6 +37,10 @@ type ViewportRange = { top: number; bottom: number } | null
 type TimelineAnchorGeometry = { key: string; top: number; bottom: number }
 
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
+// A short logical span still draws a grabbable thumb. Hit-testing, the grabbed position and the
+// drag solution use this drawn thumb, so the point under the pointer is the point that stays there.
+const MIN_THUMB_HEIGHT_PX = 12
+const minThumbFraction = (trackHeight: number) => MIN_THUMB_HEIGHT_PX / Math.max(1, trackHeight)
 const formatTooltipValue = (tokens: number, percentage: number) => `${(tokens / 1000).toFixed(1)}K (${percentage.toFixed(0)}%)`
 const legendLabels = {
   snapshot: 'contextScrollbar.legend.snapshot',
@@ -212,7 +216,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     if (!fullyMeasured) {
       // The requested target will cause Chat to expand its lazy timeline when
       // needed. Once rows exist, later direct gestures use the exact mapping.
-      const viewportHeight = (viewportRange?.bottom ?? 0) - (viewportRange?.top ?? 0)
+      const viewportHeight = Math.max(minThumbFraction(element.clientHeight), (viewportRange?.bottom ?? 0) - (viewportRange?.top ?? 0))
       const topFraction = fraction - thumbFraction * viewportHeight
       navigateAtClientY(element.getBoundingClientRect().top + clamp(topFraction) * element.clientHeight, element)
       return
@@ -226,6 +230,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
       return token ?? 0
     }
     const maxScrollTop = Math.max(0, container.scrollHeight - container.clientHeight)
+    const minThumbTokens = minThumbFraction(element.clientHeight) * totalEstimatedTokens
     let low = 0
     let high = maxScrollTop
     // This is a pure DOM/token calculation: it samples the piecewise-linear
@@ -234,7 +239,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
       const middle = (low + high) / 2
       const topToken = tokenAtScrollTop(middle)
       const bottomToken = tokenAtScrollTop(Math.min(maxScrollTop, middle + container.clientHeight))
-      const value = topToken + thumbFraction * (bottomToken - topToken)
+      const value = topToken + thumbFraction * Math.max(minThumbTokens, bottomToken - topToken)
       if (value < targetToken) low = middle
       else high = middle
     }
@@ -248,11 +253,12 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     if (event.button !== 0) return
     const rect = event.currentTarget.getBoundingClientRect()
     const position = clamp((event.clientY - rect.top) / Math.max(1, rect.height))
-    const insideViewport = viewportRange !== null && position >= viewportRange.top && position <= viewportRange.bottom
+    const thumbSpan = viewportRange && Math.max(minThumbFraction(event.currentTarget.clientHeight), viewportRange.bottom - viewportRange.top)
+    const insideViewport = viewportRange !== null && thumbSpan !== null && position >= viewportRange.top && position <= viewportRange.top + thumbSpan
     draggingRef.current = true
     setIsDragging(true)
     dragThumbFractionRef.current = insideViewport
-      ? clamp((position - viewportRange.top) / Math.max(0.0001, viewportRange.bottom - viewportRange.top))
+      ? clamp((position - viewportRange.top) / thumbSpan)
       : 0.5
     event.currentTarget.setPointerCapture(event.pointerId)
     if (!insideViewport) {
@@ -341,7 +347,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         {turnMarks.map(mark => <div key={mark.key} aria-hidden="true" className="foxwarm-context-scrollbar-turn" data-turn-kind={mark.kind} style={{ top: `${mark.top * 100}%` }} />)}
         {compactionEnd !== null && <div aria-hidden="true" className="foxwarm-context-scrollbar-compaction" style={{ top: `${compactionEnd * 100}%` }} />}
         {viewportRange && (
-          <div className="foxwarm-context-scrollbar-viewport" style={{ top: `${viewportTop * 100}%`, height: `${(viewportBottom - viewportTop) * 100}%` }} />
+          <div className="foxwarm-context-scrollbar-viewport" style={{ top: `${viewportTop * 100}%`, height: `${(viewportBottom - viewportTop) * 100}%`, minHeight: MIN_THUMB_HEIGHT_PX }} />
         )}
       </div>
       <ContextMenu open={scaleMenu !== null} point={scaleMenu} entries={scaleMenuEntries} onClose={() => setScaleMenu(null)} />
