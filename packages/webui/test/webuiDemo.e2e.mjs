@@ -49,6 +49,11 @@ async function serve(dir) {
 }
 
 test('static WebUI demo boots from the snapshot and stays read-only', { timeout: 180_000 }, async () => {
+  for (const id of snapshot.sessions) {
+    const entry = snapshot.get[`/sessions/${encodeURIComponent(id)}/history/turns`]
+    assert.equal(entry?.status, 200, `missing turn index for ${id}`)
+    assert.ok(Array.isArray(entry.body.turns), `invalid turn index for ${id}`)
+  }
   const build = await buildDemo()
   const server = await serve(build.dir)
   const browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
@@ -99,6 +104,9 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
         await page.evaluate(value => { location.hash = value }, `#tab/chat:${id}`)
         await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent?.trim(), { timeout: 15000 })
         await page.waitForNetworkIdle({ idleTime: 200, timeout: 10000 }).catch(() => {})
+        if (view === 'conversation' && id === 'tidepool/fix-ci') {
+          await page.waitForSelector('.foxwarm-turn-rail-tick', { visible: true })
+        }
       }
     }
 
