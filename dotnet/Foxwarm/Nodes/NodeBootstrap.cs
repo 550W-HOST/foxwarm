@@ -28,6 +28,19 @@ internal sealed partial class NodeBootstrap(
     internal static string NativePlatformDownloadUrl(string platform, string extension) =>
         $"https://foxwarm.net/downloads/native-cli-node-{platform}-latest-v{NodeConnectionHub.CurrentProtocolVersion}.{extension}";
 
+    /// <summary>
+    /// The Foxwarm Node desktop app downloads on the Main protocol channel, so a Main only links an
+    /// app that speaks its protocol.
+    /// </summary>
+    internal static JsonObject AppDownloads() =>
+        new()
+        {
+            ["windows"] =
+                $"https://foxwarm.net/downloads/foxwarm-node-win-x64-setup-latest-v{NodeConnectionHub.CurrentProtocolVersion}.exe",
+            ["macos"] =
+                $"https://foxwarm.net/downloads/foxwarm-node-osx-arm64-latest-v{NodeConnectionHub.CurrentProtocolVersion}.zip",
+        };
+
     private static readonly string[] Sources =
     [
         "packages/shared",

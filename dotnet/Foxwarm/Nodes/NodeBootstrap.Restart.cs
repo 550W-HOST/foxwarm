@@ -15,7 +15,11 @@ internal sealed partial class NodeBootstrap
         "docker",
         "shell",
         "windowsShell",
+        // The Foxwarm Node desktop app: it starts itself, so it has no restart command.
+        "app",
     ];
+
+    internal static bool IsApp(JsonObject launch) => SessionWait.Text(launch["method"]) == "app";
 
     // These facts are command suggestions, never Main execution paths or authority.
     internal static JsonObject? LaunchInfo(JsonNode? value)
@@ -38,6 +42,12 @@ internal sealed partial class NodeBootstrap
                 && !text.Any(c => c is '\0' or '\r' or '\n')
             )
                 result[key] = text;
+        // The app's release version, for display only.
+        if (
+            SessionWait.Text(input["version"]) is { Length: > 0 and <= 64 } version
+            && version.All(c => c is > ' ' and < '\x7f')
+        )
+            result["version"] = version;
         return result;
     }
 
@@ -73,6 +83,8 @@ internal sealed partial class NodeBootstrap
         }
         if (!LaunchMethods.Contains(SessionWait.Text(launch["method"])))
             throw new InvalidDataException("Choose a launch method.");
+        if (IsApp(launch))
+            return launch;
         launch["installDir"] ??= SessionWait.Text(launch["method"]) == "windows"
             ? @"C:\foxwarm-node"
             : LinuxInstallDirectory;
@@ -94,7 +106,8 @@ internal sealed partial class NodeBootstrap
             ["launchInfo"] = launch.DeepClone(),
             ["requiresToken"] = shell,
         };
-        if (shell && auth is null)
+        // The app is started on its own computer and pairs through a link, never a command.
+        if (IsApp(launch) || shell && auth is null)
             return result;
         var directory = launch["installDir"]!.GetValue<string>();
         var commands = Commands(

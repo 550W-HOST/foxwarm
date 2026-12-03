@@ -101,16 +101,16 @@ internal static class NodeRoutes
             (body, _) =>
             {
                 var input = CommandInput(body, configuredBaseUrl);
-                return Task.FromResult(
-                    bootstrap.Commands(
-                        input.Url,
-                        input.Id,
-                        input.Directory,
-                        body.ContainsKey("authToken")
-                            ? Field(body, "authToken", "", "auth token")
-                            : null
-                    )
+                var result = bootstrap.Commands(
+                    input.Url,
+                    input.Id,
+                    input.Directory,
+                    body.ContainsKey("authToken")
+                        ? Field(body, "authToken", "", "auth token")
+                        : null
                 );
+                result["appDownloads"] = NodeBootstrap.AppDownloads();
+                return Task.FromResult(result);
             }
         );
         MapPost(
@@ -212,8 +212,16 @@ internal static class NodeRoutes
                 if (reissue)
                 {
                     var credential = hub.Reissue(id);
-                    result = bootstrap.ExistingCommand(url, id, launch, credential["authToken"]!.GetValue<string>());
-                    result["authToken"] = credential["authToken"]!.DeepClone();
+                    var token = credential["authToken"]!.GetValue<string>();
+                    result = bootstrap.ExistingCommand(url, id, launch, token);
+                    result["authToken"] = token;
+                    // A WebSocket Node can also take the replacement as a pairing link or QR code.
+                    if (!result["requiresToken"]!.GetValue<bool>())
+                        result["androidPairing"] = NodeBootstrap.AndroidPairing(
+                            result["baseUrl"]!.GetValue<string>(),
+                            id,
+                            token
+                        );
                 }
                 return Task.FromResult(result);
             });
