@@ -28,9 +28,7 @@ internal sealed partial class NodeClient
     {
         if (!options.LocalTrigger || triggerServer is not null)
             return;
-        triggerState = options.CredentialsFile is not null
-            ? Path.GetDirectoryName(Path.GetFullPath(options.CredentialsFile))!
-            : Path.Combine(paths.StartupDirectory, "state");
+        triggerState = stateDirectory;
         Directory.CreateDirectory(triggerState);
         var tokenFile = Path.Combine(triggerState, "node_local_trigger_token");
         if (File.Exists(tokenFile))
@@ -115,6 +113,18 @@ internal sealed partial class NodeClient
                 ["nodeId"] = nodeId,
             }.ToJsonText(indented: true)
         );
+        var script = TriggerScript(OperatingSystem.IsWindows(), metaFile, tokenFile);
+        await WriteTriggerFile(
+            scriptFile,
+            script,
+            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
+        );
+    }
+
+    // The generated helper script: POSIX sh, or PowerShell on Windows. Both re-enter this
+    // executable with --local-trigger-helper.
+    internal static string TriggerScript(bool windows, string metaFile, string tokenFile)
+    {
         var script =
             "#!/bin/sh\nset -eu\n"
             + "if [ \"$#\" -lt 2 ]; then\n  echo \"Usage: $0 <session-id> <message> [event-type]\" >&2\n  exit 1\nfi\n"
@@ -125,7 +135,7 @@ internal sealed partial class NodeClient
             + " "
             + ExecNative.Quote(tokenFile)
             + " \"$1\" \"$2\" \"${3:-trigger}\"\n";
-        if (OperatingSystem.IsWindows())
+        if (windows)
         {
             static string QuotePowerShell(string value) => "'" + value.Replace("'", "''") + "'";
             var start = ExecNative.SelfStart();
@@ -142,13 +152,11 @@ internal sealed partial class NodeClient
                 + QuotePowerShell(metaFile)
                 + " "
                 + QuotePowerShell(tokenFile)
-                + " $SessionId $Message $EventType\r\nexit $LASTEXITCODE\r\n";
+                // The pipeline makes PowerShell wait for a GUI-subsystem host and show its
+                // output; $LASTEXITCODE still reports the helper's exit code.
+                + " $SessionId $Message $EventType | Out-Host\r\nexit $LASTEXITCODE\r\n";
         }
-        await WriteTriggerFile(
-            scriptFile,
-            script,
-            UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
-        );
+        return script;
     }
 
     private static async Task WriteTriggerFile(string path, string text, UnixFileMode mode)
@@ -203,6 +211,11 @@ internal sealed partial class NodeClient
             if (provided != triggerToken)
             {
                 await TriggerJson(response, 401, new JsonObject { ["error"] = "Unauthorized" });
+                return;
+            }
+            if (IsPaused)
+            {
+                await TriggerJson(response, 503, new JsonObject { ["error"] = PausedMessage });
                 return;
             }
             using var bytes = new MemoryStream();

@@ -4,8 +4,14 @@ namespace Foxwarm.CliNode;
 
 internal sealed partial class NodeClient
 {
-    private Task DispatchService(Connection connection, JsonObject frame) =>
-        NodeServiceDispatch.Dispatch(frame, pty, connection, value => connection.Send(value));
+    private Task DispatchService(Connection connection, JsonObject frame, Exception? refusal) =>
+        NodeServiceDispatch.Dispatch(
+            frame,
+            pty,
+            connection,
+            value => connection.Send(value),
+            refusal
+        );
 }
 
 // Executes one fixed Code/Terminal service frame and produces its reply frames. Shared by the
@@ -18,7 +24,8 @@ internal static class NodeServiceDispatch
         JsonObject frame,
         NodePtyService? pty,
         object owner,
-        Func<JsonObject, Task> send
+        Func<JsonObject, Task> send,
+        Exception? refusal = null
     )
     {
         var service = Text(frame, "service") ?? "";
@@ -37,6 +44,9 @@ internal static class NodeServiceDispatch
                             ["result"] = result,
                         }
                     );
+            // A refused frame answers with its error before any effect.
+            if (refusal is not null)
+                throw refusal;
             if (service == "vscode-pty" && pty is not null)
                 await pty.Dispatch(operation, frame["args"] as JsonObject ?? new(), owner, Reply);
             else

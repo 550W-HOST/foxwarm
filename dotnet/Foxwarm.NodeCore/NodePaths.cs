@@ -2,11 +2,45 @@ using System.Text.Json.Nodes;
 
 namespace Foxwarm.CliNode;
 
-// CLI roots are captured at process startup, independent of the Session's cwd.
-internal sealed class NodePaths(string startupDirectory)
+// CLI roots are captured at process startup, independent of the Session's cwd. A host can
+// name the Agents root and the state directory explicitly; otherwise the CLI derives them:
+// Agents from FOXWARM_AGENT_DIR, FOXWARM_AGENTS_DIR or `agents` under the startup directory,
+// and state beside the credential file or in `state` under the startup directory.
+internal sealed class NodePaths
 {
-    internal string StartupDirectory { get; } =
-        Path.TrimEndingDirectorySeparator(Path.GetFullPath(startupDirectory));
+    internal NodePaths(
+        string startupDirectory,
+        string? agentsRoot = null,
+        string? stateDirectory = null
+    )
+    {
+        StartupDirectory = Path.TrimEndingDirectorySeparator(Path.GetFullPath(startupDirectory));
+        AgentsRoot = string.IsNullOrEmpty(agentsRoot)
+            ? null
+            : FullPath(Home(agentsRoot), StartupDirectory);
+        StateDirectory = string.IsNullOrEmpty(stateDirectory)
+            ? null
+            : FullPath(Home(stateDirectory), StartupDirectory);
+    }
+
+    // The startup directory: the external-owner default cwd and the base of relative roots.
+    internal string StartupDirectory { get; }
+
+    // Explicit Agents root; each Agent directory is `<root>/<agent>`. Null derives it.
+    internal string? AgentsRoot { get; }
+
+    // Explicit state directory. Null derives it from the client's credential file.
+    internal string? StateDirectory { get; }
+
+    // The state directory the client uses: trigger token and metadata, PTY state and
+    // external-owner exec namespaces.
+    internal string State(string? credentialsFile) =>
+        StateDirectory
+        ?? (
+            credentialsFile is not null
+                ? Path.GetDirectoryName(Path.GetFullPath(credentialsFile))!
+                : Path.Combine(StartupDirectory, "state")
+        );
 
     internal static string Home(string path) =>
         path == "~" ? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile)
@@ -20,6 +54,8 @@ internal sealed class NodePaths(string startupDirectory)
 
     internal string AgentDirectory(string agent)
     {
+        if (AgentsRoot is not null)
+            return FullPath(Path.Combine(AgentsRoot, agent), StartupDirectory);
         var explicitDirectory = Environment.GetEnvironmentVariable("FOXWARM_AGENT_DIR")?.Trim();
         if (!string.IsNullOrEmpty(explicitDirectory))
             return FullPath(Home(explicitDirectory), StartupDirectory);
@@ -125,7 +161,10 @@ internal sealed class NodePaths(string startupDirectory)
 
     internal IEnumerable<string> RecoveryDirectories()
     {
-        if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FOXWARM_AGENT_DIR")))
+        if (
+            AgentsRoot is null
+            && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("FOXWARM_AGENT_DIR"))
+        )
             return [AgentDirectory("main")];
         var root = Path.GetDirectoryName(AgentDirectory("__foxwarm_recovery_probe__"))!;
         return Directory.Exists(root)

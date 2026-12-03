@@ -31,6 +31,12 @@ internal sealed partial class NodeExecManager(
     internal Action? BeforeLaunch { get; init; }
     internal Func<ProcessStartInfo, int> Launch { get; init; } = ExecNative.Start;
 
+    // The environment a command starts from instead of this process's, read at each launch.
+    internal Func<IReadOnlyDictionary<string, string>>? BaseEnvironment { get; init; }
+
+    // Called after each registry change (start, background, stop mark, removal).
+    internal Action? Changed { get; init; }
+
     internal static string? Text(JsonObject entry, string key) => NodeFileTools.Text(entry[key]);
 
     internal static double Number(JsonNode? value) =>
@@ -46,6 +52,10 @@ internal sealed partial class NodeExecManager(
 
     internal JsonObject[] Tracked =>
         entries.Values.Select(value => (JsonObject)value.DeepClone()).ToArray();
+
+    // The registry's current record of an entry; Stop and Background replace records.
+    internal JsonObject Current(JsonObject entry) =>
+        entries.TryGetValue(Text(entry, "id")!, out var current) ? current : entry;
 
     internal Task Initialize()
     {
@@ -163,6 +173,7 @@ internal sealed partial class NodeExecManager(
         finally
         {
             mutation.Release();
+            Changed?.Invoke();
         }
     }
 
@@ -294,11 +305,14 @@ internal sealed partial class NodeExecManager(
                     script,
                     UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
                 );
-            var launch = ExecNative.Launcher(
-                script,
-                cwd,
-                windows ? ExecNative.SelfStart(NodeHost.Executable) : null
-            );
+            var self = ExecNative.SelfStart(windows ? NodeHost.Executable : null);
+            if (BaseEnvironment?.Invoke() is { } baseline)
+            {
+                self.Environment.Clear();
+                foreach (var (key, value) in baseline)
+                    self.Environment[key] = value;
+            }
+            var launch = ExecNative.Launcher(script, cwd, self);
             foreach (var key in launch.Environment.Keys.ToArray())
                 if ((windows ? key.ToLowerInvariant() : key) is "fw_agentdir" or "fw_tmp")
                     launch.Environment.Remove(key);
@@ -472,7 +486,7 @@ internal sealed partial class NodeExecManager(
     internal Task Background(JsonObject entry) =>
         Mutate(() =>
         {
-            var clone = (JsonObject)entry.DeepClone();
+            var clone = (JsonObject)Current(entry).DeepClone();
             clone["notifyOnCompletion"] = true;
             entries[Text(entry, "id")!] = clone;
         });

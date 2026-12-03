@@ -5,6 +5,10 @@ namespace Foxwarm.CliNode;
 
 internal sealed partial class NodeExecManager
 {
+    // Marks a local stop on the entry; the result or completion then says
+    // "Stopped on this computer" instead of "Stopped on request".
+    internal const string LocalStopSource = "local";
+
     // Stops a tracked Session command on Main's request. Main checked the caller's ownership;
     // the Node additionally requires the exact Session and completion grant it persisted. The
     // completion is still delivered once by reconciliation and carries the stopped line.
@@ -19,6 +23,21 @@ internal sealed partial class NodeExecManager
             || !NodeFileTools.Flag(entry, "notifyOnCompletion")
         )
             return "not-found";
+        return await StopEntry(execId, entry, null);
+    }
+
+    // Stops any tracked command of this registry from the computer it runs on: foreground or
+    // background, Session or external owner. The host's user owns the machine, so there is no
+    // grant check. Same outcomes as Stop.
+    internal async Task<string> StopLocally(string execId)
+    {
+        if (!entries.TryGetValue(execId, out var entry))
+            return "not-found";
+        return await StopEntry(execId, entry, LocalStopSource);
+    }
+
+    private async Task<string> StopEntry(string execId, JsonObject entry, string? source)
+    {
         if (entry["stopRequestedAt"] is not null)
             return "already-requested";
         var pid = checked((int)Number(entry["pid"]));
@@ -31,6 +50,8 @@ internal sealed partial class NodeExecManager
                 return;
             var clone = (JsonObject)entry.DeepClone();
             clone["stopRequestedAt"] = Now();
+            if (source is not null)
+                clone["stopSource"] = source;
             entries[execId] = clone;
             marked = true;
         });
@@ -51,7 +72,10 @@ internal sealed partial class NodeExecManager
         await Mutate(() =>
         {
             if (entries.TryGetValue(execId, out var current))
+            {
                 current.Remove("stopRequestedAt");
+                current.Remove("stopSource");
+            }
         });
         return "finished";
     }

@@ -42,7 +42,8 @@ internal sealed partial class NodeClient
     private async Task<JsonObject> ExecuteExternal(
         Connection connection,
         JsonObject frame,
-        Action started
+        Action started,
+        CancellationToken pause
     )
     {
         ExternalRuntime? runtime = null;
@@ -119,11 +120,13 @@ internal sealed partial class NodeClient
                 CancellationToken.None,
                 started
             );
-            var status = await runtime.Manager.Wait(entry, timeout.Seconds, CancellationToken.None);
+            // Only Pause ends this wait early, through the same background handshake as the timeout.
+            var status = await runtime.Manager.Wait(entry, timeout.Seconds, pause);
             if (status is not null)
             {
                 try
                 {
+                    entry = runtime.Manager.Current(entry);
                     var output = await NodeExecManager.Foreground(entry, status, timeout.Warning);
                     var finalCwd = await NodeExecManager.ResolvedCwd(entry);
                     RememberExternal(runtime, id, output, finalCwd);
@@ -189,13 +192,8 @@ internal sealed partial class NodeClient
                 throw new InvalidDataException("External execution context has expired.");
             if (externalExecRuntimes.TryGetValue(key, out var existing))
                 return existing;
-            var state = options.CredentialsFile is not null
-                ? Path.GetDirectoryName(
-                    Path.GetFullPath(options.CredentialsFile, paths.StartupDirectory)
-                )!
-                : Path.Combine(paths.StartupDirectory, "state");
             var root = Path.Combine(
-                state,
+                stateDirectory,
                 "external-exec",
                 Convert.ToHexStringLower(
                     SHA256.HashData(Encoding.UTF8.GetBytes(Text(owner, "externalId")!))
@@ -233,6 +231,9 @@ internal sealed partial class NodeClient
                 }
             )
             {
+                BaseEnvironment = options.BaseEnvironment,
+                Changed = ActivityChanged,
+                Launch = ExecLaunch ?? ExecNative.Start,
                 ExternalNamespace = true,
                 TrackingExpired = () =>
                 {

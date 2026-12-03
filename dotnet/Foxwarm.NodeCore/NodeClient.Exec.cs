@@ -27,11 +27,22 @@ internal sealed partial class NodeClient
             "exec",
             "running-exec.json"
         );
-        return execManagers.GetOrAdd(
-            registry,
-            path => new NodeExecManager(paths, path, SendCompletion)
-        );
+        return execManagers.GetOrAdd(registry, path => NewManager(path, SendCompletion));
     }
+
+    private NodeExecManager NewManager(
+        string registry,
+        Func<JsonObject, JsonObject, string, Task> deliver
+    ) =>
+        new(paths, registry, deliver)
+        {
+            BaseEnvironment = options.BaseEnvironment,
+            Changed = ActivityChanged,
+            Launch = ExecLaunch ?? ExecNative.Start,
+        };
+
+    // Test hook: how exec managers start the detached wrapper. Null is the native launcher.
+    internal Func<System.Diagnostics.ProcessStartInfo, int>? ExecLaunch { get; init; }
 
     private async Task Recover()
     {
@@ -43,7 +54,7 @@ internal sealed partial class NodeClient
             // The registry owns each record's original Session, Agent, Node, paths and grant.
             var manager = execManagers.GetOrAdd(
                 registry,
-                path => new NodeExecManager(paths, path, SendCompletion)
+                path => NewManager(path, SendCompletion)
             );
             await manager.Initialize();
         }
@@ -203,7 +214,8 @@ internal sealed partial class NodeClient
         JsonObject frame,
         string agent,
         CancellationToken stop,
-        Action started
+        Action started,
+        CancellationToken pause
     )
     {
         if (!ExecNative.Supported)
@@ -212,11 +224,14 @@ internal sealed partial class NodeClient
         var timeout = NodeExecManager.Timeout(args["timeout"]);
         var manager = Manager(agent);
         var entry = await manager.Start(frame, agent, nodeId ?? requestedName, stop, started);
-        var status = await manager.Wait(entry, timeout.Seconds, stop);
+        // Pause ends the foreground wait like the timeout does: the same background handshake.
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(stop, pause);
+        var status = await manager.Wait(entry, timeout.Seconds, wait.Token);
         if (status is not null)
         {
             try
             {
+                entry = manager.Current(entry);
                 return await WithPlacement(
                     await NodeExecManager.Result(
                         entry,
@@ -292,6 +307,24 @@ internal sealed partial class NodeClient
             finalCwd
         );
         return result;
+    }
+
+    private async Task<JsonNode> ExecuteBrowser(
+        JsonObject frame,
+        CancellationTokenSource? cancellation,
+        CancellationToken pause
+    )
+    {
+        // Pause cancels browser calls through the host's cancellation.
+        using var call = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellation?.Token ?? CancellationToken.None,
+            pause
+        );
+        return await browserTools.Execute(
+            Text(frame, "tool")!,
+            frame["args"] as JsonObject,
+            call.Token
+        );
     }
 
     private static void CancelWait(CancellationTokenSource cancellation)

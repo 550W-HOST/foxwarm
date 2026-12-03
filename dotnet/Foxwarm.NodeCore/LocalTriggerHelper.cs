@@ -10,6 +10,7 @@ internal static class LocalTriggerHelper
     {
         if (args.Length == 0 || args[0] != "--local-trigger-helper")
             return null;
+        Foxwarm.Terminal.NativeHelperEntry.AttachParentConsole();
         try
         {
             if (args.Length < 5)

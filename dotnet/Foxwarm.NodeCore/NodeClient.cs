@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Foxwarm.Tools;
@@ -14,7 +15,29 @@ internal sealed record NodeClientOptions(
     double LocalTriggerPort = 0,
     Func<NodeToolCall, CancellationToken, Task<ToolApproval>>? ToolCallInterceptor = null,
     Action<string, string>? OnStatus = null
-);
+)
+{
+    // Where the approved credential is loaded and saved. Null uses CredentialsFile, if any,
+    // through the CLI's JSON file format.
+    internal INodeCredentialStore? CredentialStore { get; init; }
+
+    // Launch facts for registration. Null reads the FOXWARM_NODE_LAUNCH_* variables.
+    internal NodeLaunchFacts? LaunchFacts { get; init; }
+
+    // Typed connection-state changes, in addition to the OnStatus/console lines.
+    internal Action<NodeConnectionEvent>? OnConnectionState { get; init; }
+
+    // Delay before the next connection attempt. Timeout.InfiniteTimeSpan waits for Kick().
+    // Null keeps the CLI's fixed five seconds. Pairing approval always reconnects after 250 ms.
+    internal Func<NodeReconnectContext, TimeSpan>? ReconnectDelay { get; init; }
+
+    // The environment exec commands and terminals start from, read at each launch.
+    // Null uses this process's environment.
+    internal Func<IReadOnlyDictionary<string, string>>? BaseEnvironment { get; init; }
+
+    // Called after the activity snapshot may have changed; read it with NodeClient.Activity().
+    internal Action? OnActivityChanged { get; init; }
+}
 
 internal sealed partial class NodeClient
 {
@@ -25,6 +48,8 @@ internal sealed partial class NodeClient
     private readonly NodeFileTransfer transfers;
     private readonly string requestedName;
     private readonly NodePtyService? pty;
+    private readonly string stateDirectory;
+    private readonly INodeCredentialStore? credentials;
     private string? nodeId;
     private string? authToken;
     private bool initialCredentialsPending;
@@ -38,12 +63,17 @@ internal sealed partial class NodeClient
         this.paths = paths;
         tools = new NodeFileTools(paths);
         transfers = new NodeFileTransfer(paths);
-        if (NodePtyService.IsSupported)
-            pty = new NodePtyService(
-                options.CredentialsFile is not null
-                    ? Path.GetDirectoryName(Path.GetFullPath(options.CredentialsFile))!
-                    : Path.Combine(paths.StartupDirectory, "state")
+        stateDirectory = paths.State(options.CredentialsFile);
+        credentials =
+            options.CredentialStore
+            ?? (
+                options.CredentialsFile is { } file ? new NodeCredentialFile(file) : null
             );
+        if (NodePtyService.IsSupported)
+            pty = new NodePtyService(stateDirectory, options.BaseEnvironment)
+            {
+                Changed = ActivityChanged,
+            };
         requestedName = string.IsNullOrEmpty(options.NodeId)
             ? "node_" + DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
             : options.NodeId;
@@ -53,15 +83,17 @@ internal sealed partial class NodeClient
         authToken = options.AuthToken;
     }
 
-    private static JsonObject? LaunchInfo()
+    private JsonObject? LaunchInfo()
     {
+        if (options.LaunchFacts is { } facts)
+            return facts.ToJson();
         var method = Environment.GetEnvironmentVariable("FOXWARM_NODE_LAUNCH_METHOD");
         if (string.IsNullOrEmpty(method))
             return null;
         var result = new JsonObject
         {
             ["method"] = method,
-            ["platform"] = OperatingSystem.IsWindows() ? "win32" : OperatingSystem.IsMacOS() ? "darwin" : "linux",
+            ["platform"] = NodeLaunchFacts.CurrentPlatform,
         };
         foreach (var (key, name) in new[]
         {
@@ -102,6 +134,12 @@ internal sealed partial class NodeClient
             );
         while (!stop.IsCancellationRequested)
         {
+            if (!await WaitWhilePaused(stop))
+                break;
+            var reason = NodeConnectionState.ConnectionError;
+            var connected = TimeSpan.Zero;
+            Connection? attempted = null;
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(stop);
             try
             {
                 await LoadCredentials();
@@ -121,20 +159,26 @@ internal sealed partial class NodeClient
                         )
                 );
                 using var connection = new Connection();
+                attempted = connection;
+                if (!BeginAttempt(connection, attempt))
+                    continue;
                 using var closeApprovals = stop.Register(connection.CloseApprovals);
                 connection.Socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
                 connection.Socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
                 connection.Socket.Options.Proxy = MasterProxy.Create(address);
                 var proxy = MasterProxy.Resolve(address);
-                Log(
+                Report(
+                    new(NodeConnectionState.Connecting),
                     "connecting",
                     "mode="
                         + (Authenticated ? "authenticated" : "pairing")
                         + (proxy is null ? "" : " proxy=" + MasterProxy.Safe(proxy))
                 );
-                await connection.Socket.ConnectAsync(address, stop);
+                await connection.Socket.ConnectAsync(address, attempt.Token);
                 try
                 {
+                    if (PauseRequested(connection))
+                        await connection.CloseNormally(PausedMessage);
                     var registration = connection.Send(
                         new JsonObject
                         {
@@ -164,7 +208,12 @@ internal sealed partial class NodeClient
                         registeredConnection = null;
                     pty?.Disconnect(connection);
                     connection.RejectPending();
+                    if (connection.RegisteredAt is long registeredAt)
+                        connected = Stopwatch.GetElapsedTime(registeredAt);
                 }
+                reason = connection.LocalClose
+                    ? NodeConnectionState.Paused
+                    : ClassifyClose(connection);
                 if (
                     connection.Socket.CloseStatus == WebSocketCloseStatus.PolicyViolation
                     && connection.Socket.CloseStatusDescription?.Contains(
@@ -176,8 +225,8 @@ internal sealed partial class NodeClient
                 {
                     nodeId = null;
                     authToken = null;
-                    if (options.CredentialsFile is not null)
-                        File.Delete(options.CredentialsFile);
+                    if (credentials is not null)
+                        await credentials.Delete();
                     Log("authentication_failed", "Falling back to pairing token");
                 }
             }
@@ -195,22 +244,98 @@ internal sealed partial class NodeClient
                 )
             {
                 // Transport exception chains can contain a credential-bearing URL.
-                Log("connection_error", error.GetType().Name);
+                if (attempted?.LocalClose != true)
+                    Report(
+                        new(NodeConnectionState.ConnectionError)
+                        {
+                            Detail = error.GetType().Name,
+                        },
+                        "connection_error",
+                        error.GetType().Name
+                    );
+            }
+            finally
+            {
+                EndAttempt(attempted);
             }
             if (stop.IsCancellationRequested || pairingRejected || incompatible)
                 break;
-            var delay = immediateReconnect ? 250 : 5000;
+            if (IsPaused)
+                continue;
+            var delay = immediateReconnect
+                ? TimeSpan.FromMilliseconds(250)
+                : options.ReconnectDelay?.Invoke(new(connected, reason)) ?? NodeReconnect.Fixed;
             immediateReconnect = false;
-            Log("reconnecting", "delay=" + delay);
-            try
-            {
-                await Task.Delay(delay, stop);
-            }
-            catch (OperationCanceledException) when (stop.IsCancellationRequested)
-            {
+            if (delay < TimeSpan.Zero && delay != Timeout.InfiniteTimeSpan)
+                delay = TimeSpan.Zero;
+            Report(
+                new(NodeConnectionState.Reconnecting) { Delay = delay },
+                "reconnecting",
+                "delay="
+                    + (
+                        delay == Timeout.InfiniteTimeSpan
+                            ? "none"
+                            : ((long)delay.TotalMilliseconds).ToString(
+                                System.Globalization.CultureInfo.InvariantCulture
+                            )
+                    )
+            );
+            if (!await WaitToReconnect(delay, stop))
                 break;
-            }
         }
+    }
+
+    // Names the server's reason for a close it initiated, for hosts and the console.
+    private NodeConnectionState ClassifyClose(Connection connection)
+    {
+        var status = connection.Socket.CloseStatus;
+        var reason = connection.Socket.CloseStatusDescription ?? "";
+        if (status is null)
+            return NodeConnectionState.ConnectionError;
+        var (state, line, detail) = (status, reason) switch
+        {
+            (WebSocketCloseStatus.PolicyViolation, _)
+                when reason.Contains("Invalid node credentials", StringComparison.Ordinal)
+                    && string.IsNullOrEmpty(options.PairingToken) => (
+                NodeConnectionState.CredentialsRejected,
+                "credentials_rejected",
+                "The server rejected this Node's credentials: the Node was removed or renamed, or its token was reissued"
+            ),
+            (WebSocketCloseStatus.NormalClosure, "Node connection replaced") => (
+                NodeConnectionState.ConnectionReplaced,
+                "connection_replaced",
+                "Another client connected with this Node's credentials"
+            ),
+            (WebSocketCloseStatus.NormalClosure, "Node credentials removed") => (
+                NodeConnectionState.CredentialsRemoved,
+                "credentials_removed",
+                "The server removed this Node"
+            ),
+            (WebSocketCloseStatus.NormalClosure, "Node credentials replaced") => (
+                NodeConnectionState.CredentialsReplaced,
+                "credentials_replaced",
+                "The server issued new credentials for this Node"
+            ),
+            (WebSocketCloseStatus.NormalClosure, _)
+                when reason.StartsWith("Node renamed", StringComparison.Ordinal) => (
+                NodeConnectionState.Renamed,
+                "renamed",
+                "The server renamed this Node; update its credentials"
+            ),
+            _ => (NodeConnectionState.Disconnected, null, null),
+        };
+        if (line is not null)
+            Report(
+                new(state)
+                {
+                    Detail = detail,
+                    CloseCode = (int)status,
+                    CloseReason = reason,
+                },
+                line,
+                detail!
+            );
+        return state;
     }
 
     private async Task Receive(Connection connection, CancellationToken stop)
@@ -225,12 +350,25 @@ internal sealed partial class NodeClient
                 received = await connection.Socket.ReceiveAsync(buffer.AsMemory(), stop);
                 if (received.MessageType == WebSocketMessageType.Close)
                 {
-                    Log("disconnected", "code=" + (int?)connection.Socket.CloseStatus);
-                    await connection.Socket.CloseOutputAsync(
-                        WebSocketCloseStatus.NormalClosure,
-                        "",
-                        stop
+                    Report(
+                        new(NodeConnectionState.Disconnected)
+                        {
+                            CloseCode = (int?)connection.Socket.CloseStatus,
+                            CloseReason = connection.Socket.CloseStatusDescription,
+                        },
+                        "disconnected",
+                        "code=" + (int?)connection.Socket.CloseStatus
                     );
+                    // A local close already sent its close frame; answer only the peer's.
+                    if (
+                        !connection.LocalClose
+                        || connection.Socket.State == WebSocketState.CloseReceived
+                    )
+                        await connection.Socket.CloseOutputAsync(
+                            WebSocketCloseStatus.NormalClosure,
+                            "",
+                            stop
+                        );
                     return;
                 }
                 message.Write(buffer, 0, received.Count);
@@ -252,7 +390,17 @@ internal sealed partial class NodeClient
                         catch (InvalidDataException error)
                         {
                             incompatible = true;
-                            Log("protocol_incompatible", error.Message);
+                            Report(
+                                new(NodeConnectionState.Incompatible)
+                                {
+                                    Detail = error.Message,
+                                    MasterProtocol = ProtocolRange(
+                                        (frame["nodeProtocol"] as JsonObject)?["master"]
+                                    ),
+                                },
+                                "protocol_incompatible",
+                                error.Message
+                            );
                             await connection.Socket.CloseOutputAsync(
                                 WebSocketCloseStatus.PolicyViolation,
                                 "Invalid Node protocol negotiation result",
@@ -272,9 +420,14 @@ internal sealed partial class NodeClient
                         }
                         nodeId = registeredId;
                         await WriteLocalTriggerArtifacts();
-                        Log("registered", "nodeId=" + nodeId);
+                        Report(
+                            new(NodeConnectionState.Registered) { NodeId = nodeId },
+                            "registered",
+                            "nodeId=" + nodeId
+                        );
                         if (Authenticated)
                         {
+                            connection.RegisteredAt ??= Stopwatch.GetTimestamp();
                             registeredConnection = connection;
                             pty?.Connect(
                                 connection,
@@ -293,13 +446,19 @@ internal sealed partial class NodeClient
                         break;
                     case "node_incompatible":
                         incompatible = true;
-                        Log(
+                        Report(
+                            new(NodeConnectionState.Incompatible)
+                            {
+                                Detail = Text(frame, "message"),
+                                MasterProtocol = ProtocolRange(frame["masterProtocol"]),
+                            },
                             "protocol_incompatible",
                             Text(frame, "message") ?? "Update and restart this Node client"
                         );
                         break;
                     case "pair_pending":
-                        Log(
+                        Report(
+                            new(NodeConnectionState.PairPending),
                             "pair_pending",
                             "Node pairing pending approval. Run /node approve "
                                 + Text(frame, "pendingId")
@@ -312,7 +471,11 @@ internal sealed partial class NodeClient
                             throw new InvalidDataException("Invalid pairing approval");
                         await SaveCredentials(nodeId, authToken);
                         await WriteLocalTriggerArtifacts();
-                        Log("pair_approved", "nodeId=" + nodeId);
+                        Report(
+                            new(NodeConnectionState.PairApproved) { NodeId = nodeId },
+                            "pair_approved",
+                            "nodeId=" + nodeId
+                        );
                         immediateReconnect = true;
                         await connection.Socket.CloseOutputAsync(
                             WebSocketCloseStatus.NormalClosure,
@@ -322,7 +485,8 @@ internal sealed partial class NodeClient
                         break;
                     case "pair_rejected":
                         pairingRejected = true;
-                        Log(
+                        Report(
+                            new(NodeConnectionState.PairRejected),
                             "pair_rejected",
                             "Pairing was rejected; automatic reconnect is disabled"
                         );
@@ -377,6 +541,8 @@ internal sealed partial class NodeClient
         }
     }
 
+    // The admission gate: while paused, tool calls, service requests and transfers get a
+    // definite refusal before any effect.
     private async Task Dispatch(
         Connection connection,
         JsonObject frame,
@@ -384,11 +550,59 @@ internal sealed partial class NodeClient
     )
     {
         var type = Text(frame, "type");
+        var admitted = Admit(out var pause);
         if (type is "node_service_request" or "node_service_command")
         {
-            await DispatchService(connection, frame);
+            await DispatchService(
+                connection,
+                frame,
+                admitted
+                    ? null
+                    : new Foxwarm.Code.CodeServiceException(
+                        "Unavailable",
+                        PausedCode + ": " + PausedMessage,
+                        503
+                    )
+            );
             return;
         }
+        if (!admitted)
+        {
+            await connection.Send(PausedReply(frame));
+            return;
+        }
+        var sequence = Interlocked.Increment(ref activitySequence);
+        if (type == "tool_call")
+            calls[sequence] = new NodeCallActivity(
+                Text(frame, "callId") ?? "",
+                Text(frame, "tool") ?? "",
+                DateTimeOffset.UtcNow
+            );
+        else
+            Interlocked.Increment(ref transferCount);
+        ActivityChanged();
+        try
+        {
+            await DispatchAdmitted(connection, frame, cancellation, pause);
+        }
+        finally
+        {
+            if (type == "tool_call")
+                calls.TryRemove(sequence, out _);
+            else
+                Interlocked.Decrement(ref transferCount);
+            ActivityChanged();
+        }
+    }
+
+    private async Task DispatchAdmitted(
+        Connection connection,
+        JsonObject frame,
+        CancellationTokenSource? cancellation,
+        CancellationToken pause
+    )
+    {
+        var type = Text(frame, "type");
         var execStarted = false;
         try
         {
@@ -403,21 +617,18 @@ internal sealed partial class NodeClient
                     await Approve(connection, frame, cancellation?.Token ?? CancellationToken.None);
                 var result =
                     frame.ContainsKey("owner")
-                        ? await ExecuteExternal(connection, frame, () => execStarted = true)
+                        ? await ExecuteExternal(connection, frame, () => execStarted = true, pause)
                     : Text(frame, "tool") == "exec"
                         ? await ExecuteCommand(
                             connection,
                             frame,
                             agent,
                             cancellation?.Token ?? CancellationToken.None,
-                            () => execStarted = true
+                            () => execStarted = true,
+                            pause
                         )
                     : Text(frame, "tool")?.StartsWith("browser_", StringComparison.Ordinal) == true
-                        ? await browserTools.Execute(
-                            Text(frame, "tool")!,
-                            frame["args"] as JsonObject,
-                            cancellation?.Token ?? CancellationToken.None
-                        )
+                        ? await ExecuteBrowser(frame, cancellation, pause)
                     : await tools.Execute(
                         Text(frame, "tool") ?? "",
                         frame["args"] as JsonObject,
@@ -579,52 +790,19 @@ internal sealed partial class NodeClient
 
     private async Task LoadCredentials()
     {
-        if (
-            initialCredentialsPending
-            || options.CredentialsFile is null
-            || !File.Exists(options.CredentialsFile)
-        )
+        if (initialCredentialsPending || credentials is null)
             return;
-        var stored =
-            JsonNode.Parse(await File.ReadAllTextAsync(options.CredentialsFile)) as JsonObject;
-        if (
-            stored is not null
-            && Text(stored, "nodeId") is { Length: > 0 } id
-            && Text(stored, "authToken") is { Length: > 0 } token
-        )
+        if (await credentials.Load() is { } stored)
         {
-            nodeId = id;
-            authToken = token;
+            nodeId = stored.NodeId;
+            authToken = stored.AuthToken;
         }
     }
 
     private async Task SaveCredentials(string id, string token)
     {
-        if (options.CredentialsFile is null)
-            return;
-        var path = Path.GetFullPath(options.CredentialsFile);
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var content = new JsonObject
-        {
-            ["nodeId"] = id,
-            ["authToken"] = token,
-            ["pairedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-        };
-        var fileOptions = new FileStreamOptions
-        {
-            Mode = FileMode.Create,
-            Access = FileAccess.Write,
-        };
-        if (!OperatingSystem.IsWindows())
-            fileOptions.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        await using (var stream = new FileStream(path, fileOptions))
-            await stream.WriteAsync(
-                System.Text.Encoding.UTF8.GetBytes(
-                    content.ToJsonText(indented: true)
-                )
-            );
-        if (!OperatingSystem.IsWindows())
-            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        if (credentials is not null)
+            await credentials.Save(new NodeCredential(id, token));
     }
 
     private static string? Text(JsonObject value, string key) => NodeFileTools.Text(value[key]);
@@ -713,6 +891,28 @@ internal sealed partial class NodeClient
             && (result = (int)number) == number;
     }
 
+    private void Report(NodeConnectionEvent change, string state, string detail)
+    {
+        try
+        {
+            options.OnConnectionState?.Invoke(change);
+        }
+        catch (Exception error)
+        {
+            Log("status_observer", error.GetType().Name);
+        }
+        Log(state, detail);
+    }
+
+    private static NodeProtocolRange? ProtocolRange(JsonNode? value) =>
+        value is JsonObject range
+        && Integer(range["min"], out var min)
+        && Integer(range["max"], out var max)
+        && min >= 1
+        && max >= min
+            ? new NodeProtocolRange(min, max)
+            : null;
+
     private void Log(string state, string detail)
     {
         options.OnStatus?.Invoke(state, detail);
@@ -725,6 +925,11 @@ internal sealed partial class NodeClient
     private sealed class Connection : IDisposable
     {
         internal ClientWebSocket Socket { get; } = new();
+        // Set when this client closes the connection itself (Pause), before the close is sent.
+        internal bool LocalClose { get; set; }
+        internal long? RegisteredAt { get; set; }
+        internal TaskCompletionSource Ended { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal CancellationTokenSource ApprovalStop { get; } = new();
 
         internal void CloseApprovals() => CancelWait(ApprovalStop);
@@ -809,6 +1014,37 @@ internal sealed partial class NodeClient
                                 + ")"
                         )
                     );
+        }
+
+        // Sends a normal close through the send queue, after frames already queued.
+        internal Task CloseNormally(string reason)
+        {
+            lock (sendGate)
+                return sending = CloseAfter(sending, reason);
+        }
+
+        private async Task CloseAfter(Task previous, string reason)
+        {
+            try
+            {
+                await previous;
+            }
+            catch { }
+            try
+            {
+                if (Socket.State == WebSocketState.Open)
+                    await Socket.CloseOutputAsync(
+                        WebSocketCloseStatus.NormalClosure,
+                        reason,
+                        CancellationToken.None
+                    );
+            }
+            catch (Exception error)
+                when (error
+                        is WebSocketException
+                            or ObjectDisposedException
+                            or OperationCanceledException
+                ) { }
         }
 
         internal Task Send(JsonObject frame, bool requireOpen = false)

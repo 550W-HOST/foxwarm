@@ -24,10 +24,30 @@ internal sealed class NodePtyService : IAsyncDisposable
         TaskCompletionSource<CodeHelperServer.CodeHelperResult> Completion
     );
 
-    internal NodePtyService(string stateDirectory)
+    private readonly Func<IReadOnlyDictionary<string, string>>? baseEnvironment;
+
+    // baseEnvironment, when given, replaces this process's environment for new terminals,
+    // including the SHELL lookup; FOXWARM_NODE_PTY_SHELL still comes from this process.
+    internal NodePtyService(
+        string stateDirectory,
+        Func<IReadOnlyDictionary<string, string>>? baseEnvironment = null
+    )
     {
         directory = Path.Combine(stateDirectory, ".temp", "vscode-pty");
         helper = new CodeHelperServer(stateDirectory, RequestCode);
+        this.baseEnvironment = baseEnvironment;
+    }
+
+    // Called after a terminal was created or ended.
+    internal Action? Changed { get; init; }
+
+    internal int TerminalCount
+    {
+        get
+        {
+            lock (gate)
+                return terminals.Count;
+        }
     }
 
     internal static bool IsSupported => TerminalNative.IsSupported;
@@ -272,10 +292,11 @@ internal sealed class NodePtyService : IAsyncDisposable
             + Guid.NewGuid().ToString("N")[..8];
         var cols = Size(args, "cols", 20, 100);
         var rows = Size(args, "rows", 5, 30);
+        var baseline = baseEnvironment?.Invoke();
         var shell = Environment.GetEnvironmentVariable("FOXWARM_NODE_PTY_SHELL");
         if (string.IsNullOrEmpty(shell))
-            shell = OperatingSystem.IsWindows()
-                ? "powershell.exe"
+            shell = OperatingSystem.IsWindows() ? "powershell.exe"
+                : baseline is not null ? baseline.GetValueOrDefault("SHELL")
                 : Environment.GetEnvironmentVariable("SHELL");
         if (string.IsNullOrEmpty(shell))
             shell = "/bin/bash";
@@ -300,11 +321,15 @@ internal sealed class NodePtyService : IAsyncDisposable
                     ? StringComparer.OrdinalIgnoreCase
                     : StringComparer.Ordinal
             );
-            foreach (
-                System.Collections.DictionaryEntry item in Environment.GetEnvironmentVariables()
-            )
-                if (item.Key is string key && item.Value is string value)
+            if (baseline is not null)
+                foreach (var (key, value) in baseline)
                     environment[key] = value;
+            else
+                foreach (
+                    System.Collections.DictionaryEntry item in Environment.GetEnvironmentVariables()
+                )
+                    if (item.Key is string key && item.Value is string value)
+                        environment[key] = value;
             environment["TERM"] = "xterm-256color";
             environment["COLORTERM"] = "truecolor";
             foreach (var pair in code.Environment)
@@ -336,6 +361,7 @@ internal sealed class NodePtyService : IAsyncDisposable
             );
             lock (gate)
                 terminals.Add(id, record);
+            Changed?.Invoke();
             var description = record.Describe();
             record.Start();
             return description;
@@ -413,6 +439,18 @@ internal sealed class NodePtyService : IAsyncDisposable
     }
 
     private void Cleanup(Record record)
+    {
+        try
+        {
+            CleanupRecord(record);
+        }
+        finally
+        {
+            Changed?.Invoke();
+        }
+    }
+
+    private void CleanupRecord(Record record)
     {
         lock (gate)
         {
