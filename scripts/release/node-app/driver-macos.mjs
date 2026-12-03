@@ -42,12 +42,17 @@ async function accessibility(pid, body, ...args) {
 // The status item: the menu-bar item whose description is the app's tooltip.
 const STATUS_ITEM = `
     const bars = app.menuBars()
-    let item = null
+    let item = null, fallback = null
     for (const bar of bars) for (const candidate of bar.menuBarItems()) {
-      let description = ''
-      try { description = candidate.description() || '' } catch (error) {}
-      if (description.startsWith('Foxwarm Node')) item = candidate
+      fallback = candidate
+      for (const read of ['description', 'name', 'title', 'help']) {
+        let text = ''
+        try { text = candidate[read]() || '' } catch (error) {}
+        if (String(text).startsWith('Foxwarm Node')) item = candidate
+      }
     }
+    // An accessory app has no app menu: its only menu-bar item is the status item.
+    item = item || fallback
     if (!item) throw new Error('No Foxwarm Node status item')
     item.click()
     delay(0.3)
@@ -184,7 +189,8 @@ export class Driver {
   async exit() { throw new Error('macOS has no --exit request; use Quit') }
 
   async appProcesses() {
-    const { stdout } = await exec('ps', ['-axww', '-o', 'pid=,args='], { maxBuffer: 16 << 20 })
+    // A UTF-8 locale, so ps prints the non-ASCII installation path instead of escaping it.
+    const { stdout } = await exec('ps', ['-axww', '-o', 'pid=,args='], { maxBuffer: 16 << 20, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } })
     return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean)
       .map(([, pid, commandLine]) => ({ pid: Number(pid), commandLine }))
       .filter(row => row.commandLine === this.executable || row.commandLine.startsWith(this.executable + ' '))
