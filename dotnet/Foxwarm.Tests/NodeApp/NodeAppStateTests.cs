@@ -70,7 +70,7 @@ public sealed class NodeAppStateTests
 
         var elsewhere = Run(connected, Event(NodeConnectionState.Disconnected), Event(NodeConnectionState.ConnectionReplaced));
         Assert.Equal(NodeAppStatus.Elsewhere, elsewhere.Status);
-        Assert.Equal("Connected on another computer", elsewhere.Line(English));
+        Assert.Equal("In use on another computer", elsewhere.Line(English));
         Assert.Equal(NodeAppStatus.Elsewhere, Run(elsewhere, Event(NodeConnectionState.Connecting)).Status);
 
         var incompatible = Run(Connecting, new NodeConnectionEvent(NodeConnectionState.Incompatible) { MasterProtocol = new(4, 5) });
@@ -130,12 +130,12 @@ public sealed class NodeAppStateTests
                 "Stop all commands…",
                 "---",
                 "Pause",
-                "Open files folder",
+                "Open Agent folder",
                 "Paste pairing code",
                 "---",
                 "Start at login ✓",
                 "Open logs folder",
-                "Check for updates (0.9.8)",
+                "Check for updates (current: 0.9.8)",
                 "Forget this connection…",
                 "Quit Foxwarm Node",
             ],

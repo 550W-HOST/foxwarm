@@ -283,7 +283,7 @@ public sealed class NodeAppControllerTests
         // take the connection back, Reconnect here does.
         await socket.Close(WebSocketCloseStatus.NormalClosure, "Node connection replaced");
         await app.Status(NodeAppStatus.Elsewhere);
-        Assert.Equal("Connected on another computer", Assert.Single(app.Notices).Text);
+        Assert.Equal("In use on another computer", Assert.Single(app.Notices).Text);
         app.Controller.NetworkChanged();
         Assert.True(await peer.NoConnectionWithin(TimeSpan.FromMilliseconds(500)));
         app.Controller.ReconnectHere();
