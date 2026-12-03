@@ -71,6 +71,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Started by (initiator) | 发起者 | Proposed |
 | Scoped user | 受限用户 | Proposed |
 | Reissue (a token) | 重新签发 | Proposed |
+| Platform (New nodes) | 平台 | Proposed |
+| Setup method / Other methods (New nodes) | 连接方式 / 其他方式 | Proposed; matches the existing "连接方式" intro |
+| Recommended | 推荐 | Proposed |
 | ToolScript, MCP, cron, Docker, systemd, Shell, CLI | unchanged | Product and protocol names |
 | Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |
 

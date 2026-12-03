@@ -1,0 +1,71 @@
+import type { PlainMessageKey } from './i18n'
+
+/** The setup flows the New nodes dialog can render; each command-based kind names its Main command. */
+export type NodeSetupKind = 'bareMetal' | 'interactive' | 'docker' | 'shell' | 'windows' | 'windowsShell' | 'android' | 'browser'
+/** Launcher options a method offers: systemd for Linux, a detached start for macOS, manual Compose for Docker. */
+export type NodeSetupOption = 'systemd' | 'background' | 'compose'
+
+export type NodeSetupMethod = {
+  /** Unique across platforms; the same kind can appear under several platforms with different copy and options. */
+  id: string
+  kind: NodeSetupKind
+  label: PlainMessageKey
+  detail: PlainMessageKey
+  options: readonly NodeSetupOption[]
+}
+
+export type NodeSetupPlatform = {
+  id: 'windows' | 'macos' | 'linux' | 'android' | 'browser'
+  label: PlainMessageKey
+  /** Ordered: the first method is the recommended default, the rest are listed under Other methods. */
+  methods: readonly NodeSetupMethod[]
+}
+export type NodeSetupPlatformId = NodeSetupPlatform['id']
+
+const method = (id: string, kind: NodeSetupKind, label: PlainMessageKey, detail: PlainMessageKey, options: readonly NodeSetupOption[] = []): NodeSetupMethod =>
+  ({ id, kind, label, detail, options })
+
+const interactive = method('interactive', 'interactive', 'nodeSetup.method.interactive', 'nodeSetup.method.interactiveDetail')
+
+export const NODE_SETUP_PLATFORMS: readonly NodeSetupPlatform[] = [
+  { id: 'windows', label: 'nodeSetup.platform.windows', methods: [
+    method('windows', 'windows', 'nodeSetup.method.windows', 'nodeSetup.method.windowsDetail'),
+    method('windowsShell', 'windowsShell', 'nodeSetup.method.windowsShell', 'nodeSetup.method.windowsShellDetail'),
+  ] },
+  { id: 'macos', label: 'nodeSetup.platform.macos', methods: [
+    method('macos', 'bareMetal', 'nodeSetup.method.macos', 'nodeSetup.method.macosDetail', ['background']),
+    { ...interactive, id: 'macosInteractive' },
+  ] },
+  { id: 'linux', label: 'nodeSetup.platform.linux', methods: [
+    method('bareMetal', 'bareMetal', 'nodeSetup.method.bareMetal', 'nodeSetup.method.bareMetalDetail', ['systemd']),
+    interactive,
+    method('docker', 'docker', 'nodeSetup.method.docker', 'nodeSetup.method.dockerDetail', ['compose']),
+    method('shell', 'shell', 'nodeSetup.method.shell', 'nodeSetup.method.shellDetail'),
+  ] },
+  { id: 'android', label: 'nodeSetup.platform.android', methods: [
+    method('android', 'android', 'nodeSetup.method.android', 'nodeSetup.method.androidDetail'),
+  ] },
+  { id: 'browser', label: 'nodeSetup.platform.browser', methods: [
+    method('browser', 'browser', 'nodeSetup.method.browser', 'nodeSetup.method.browserDetail'),
+  ] },
+]
+
+export function nodeSetupPlatform(id: NodeSetupPlatformId): NodeSetupPlatform {
+  return NODE_SETUP_PLATFORMS.find(platform => platform.id === id)!
+}
+
+type NavigatorLike = { userAgent?: string; platform?: string; maxTouchPoints?: number; userAgentData?: { platform?: string } }
+
+/**
+ * The platform of the device showing the WebUI: Windows, macOS or Android, otherwise Linux (also for
+ * ChromeOS and anything unrecognised). An iPad that presents itself as a Mac is not a Mac.
+ */
+export function detectNodeSetupPlatform(source: NavigatorLike | undefined = typeof navigator === 'undefined' ? undefined : navigator as NavigatorLike): NodeSetupPlatformId {
+  const hinted = source?.userAgentData?.platform?.toLowerCase() || ''
+  const agent = `${source?.userAgent || ''} ${source?.platform || ''}`.toLowerCase()
+  if (hinted === 'android' || /android/.test(agent)) return 'android'
+  if (hinted === 'windows' || /windows|win32|win64/.test(agent)) return 'windows'
+  if (/iphone|ipad|ipod/.test(agent)) return 'linux'
+  if (hinted === 'macos' || /mac ?os|macintosh|macintel/.test(agent)) return (source?.maxTouchPoints || 0) > 1 ? 'linux' : 'macos'
+  return 'linux'
+}

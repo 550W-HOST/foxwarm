@@ -1,12 +1,13 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { Check, Copy, Plus, RefreshCw, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, Copy, Plus, RefreshCw, X } from 'lucide-react'
 import AndroidPairingDetails from './AndroidPairingDetails'
 import NodeSetupQr from './NodeSetupQr'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
 import { formatDateTime, t } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { NODE_SETUP_PLATFORMS, detectNodeSetupPlatform, nodeSetupPlatform, type NodeSetupMethod, type NodeSetupPlatformId } from '../nodeSetupPlatforms'
 
 const BROWSER_PACKAGES = [{ value: 'chrome', label: 'Chrome / Chromium' }, { value: 'firefox', label: 'Firefox 153+' }]
 
@@ -81,25 +82,19 @@ export function useNodePendingApprovals(enabled: boolean, options: { background?
   return { ...page, offset, setOffset, error, refresh, watch, interval }
 }
 
-const methods = [
-  { id: 'bareMetal', label: 'nodeSetup.method.bareMetal', detail: 'nodeSetup.method.bareMetalDetail' },
-  { id: 'interactive', label: 'nodeSetup.method.interactive', detail: 'nodeSetup.method.interactiveDetail' },
-  { id: 'windowsShell', label: 'nodeSetup.method.windowsShell', detail: 'nodeSetup.method.windowsShellDetail' },
-  { id: 'shell', label: 'nodeSetup.method.shell', detail: 'nodeSetup.method.shellDetail' },
-  { id: 'docker', label: 'nodeSetup.method.docker', detail: 'nodeSetup.method.dockerDetail' },
-  { id: 'android', label: 'nodeSetup.method.android', detail: 'nodeSetup.method.androidDetail' },
-  { id: 'browser', label: 'nodeSetup.method.browser', detail: 'nodeSetup.method.browserDetail' },
-  { id: 'windows', label: 'nodeSetup.method.windows', detail: 'nodeSetup.method.windowsDetail' },
-] as const
-type SetupMethod = typeof methods[number]['id']
-
 export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }: {
   pending: ReturnType<typeof useNodePendingApprovals>
   onClose: () => void
   onNodesChanged: () => Promise<void>
 }) {
   const { rich } = useI18n()
-  const [method, setMethod] = useState<SetupMethod>('bareMetal')
+  // The platform of this device is preselected for each opening; the choice is not stored.
+  const [platformId, setPlatformId] = useState<NodeSetupPlatformId>(() => detectNodeSetupPlatform())
+  const platform = nodeSetupPlatform(platformId)
+  const [methodId, setMethodId] = useState(() => platform.methods[0].id)
+  const [othersOpen, setOthersOpen] = useState(false)
+  const selected = platform.methods.find(item => item.id === methodId) || platform.methods[0]
+  const method = selected.kind
   const [baseUrl, setBaseUrl] = useState('')
   const [nodeId, setNodeId] = useState('my-node')
   const [installDir, setInstallDir] = useState('/opt/foxwarm-node')
@@ -112,6 +107,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
   const name = direct && created ? created.nodeId : nodeId
   const [install, setInstall] = useState(false)
   const [compose, setCompose] = useState(false)
+  const [background, setBackground] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
@@ -189,15 +185,21 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
       if (mounted.current) { setApprovalError(failure instanceof Error ? failure.message : t('nodeSetup.error.approve')); await pending.refresh() }
     } finally { if (mounted.current) setApproving(null) }
   }
-  const selectMethod = async (nextMethod: SetupMethod) => {
-    setMethod(nextMethod); setCopied(false); setBrowserCopied(null); setError('')
-    if (nextMethod !== 'browser' || pairingToken) return
+  const selectMethod = async (next: NodeSetupMethod) => {
+    setMethodId(next.id); setCopied(false); setBrowserCopied(null); setError('')
+    if (next.kind !== 'browser' || pairingToken) return
     setBusy(true)
     try {
       const payload = await post('browser', { baseUrl })
       if (mounted.current) { setBaseUrl(payload.baseUrl); setPairingToken(payload.pairingToken) }
     } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.browser')) }
     finally { if (mounted.current) setBusy(false) }
+  }
+  /** A platform switch is a method switch to that platform's recommended method; reselecting keeps the method (and retries a failed Browser load). */
+  const selectPlatform = (next: NodeSetupPlatformId) => {
+    if (next === platformId) { void selectMethod(selected); return }
+    setPlatformId(next); setOthersOpen(false)
+    void selectMethod(nodeSetupPlatform(next).methods[0])
   }
   const copyBrowserDetail = async (field: 'address' | 'token') => {
     setBrowserCopied(null); setError('')
@@ -206,16 +208,33 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
       if (mounted.current) setBrowserCopied(field)
     } catch { if (mounted.current) setError(field === 'address' ? t('nodeSetup.error.copyAddress') : t('nodeSetup.error.copyToken')) }
   }
-  const commandKey = method === 'bareMetal' && install ? 'bareMetalInstall' : method === 'docker' && compose ? 'manualCompose' : method
+  const commandKey = selected.options.includes('systemd') && install ? 'bareMetalInstall'
+    : selected.options.includes('background') && background ? 'bareMetalBackground'
+      : selected.options.includes('compose') && compose ? 'manualCompose' : method
   const command = (direct ? created?.commands[commandKey] : commands[commandKey]) || ''
   const fieldClass = 'mt-1 w-full rounded-lg border border-fw-border bg-fw-canvas px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border'
   const close = useCallback(() => closeRef.current(), [])
+  const [recommended, ...others] = platform.methods
+  const methodChoice = (item: NodeSetupMethod, badge: boolean) => {
+    const active = item.id === selected.id
+    return <button key={item.id} type="button" data-node-method={item.id} disabled={busy} aria-pressed={active} onClick={() => void selectMethod(item)} className={`flex w-full items-start gap-3 rounded-lg border px-3 py-2 text-left ${active ? 'border-fw-accent-border bg-fw-accent-surface' : 'border-fw-border hover:bg-fw-hover'}`}>
+      <span aria-hidden="true" className={`mt-1 h-3.5 w-3.5 shrink-0 rounded-full ${active ? 'border-4 border-fw-accent' : 'border border-fw-border'}`} />
+      <span className="min-w-0">
+        <span className="flex flex-wrap items-center gap-x-2 text-sm font-medium text-fw-text-strong">{t(item.label)}{badge ? <span className="rounded-full border border-fw-accent-border px-1.5 text-xs font-normal text-fw-accent">{t('nodeSetup.method.recommended')}</span> : null}</span>
+        <span className="mt-0.5 block text-xs text-fw-text-muted">{t(item.detail)}</span>
+      </span>
+    </button>
+  }
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={event => { if (event.target === event.currentTarget) close() }}>
-      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="node-onboarding-title" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-5 text-fw-text shadow-xl">
+      <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="node-onboarding-title" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-4 sm:p-5 text-fw-text shadow-xl">
         <div className="flex items-center justify-between gap-3"><div><h2 id="node-onboarding-title" className="text-lg font-semibold text-fw-text-strong">{t('nodeSetup.new.title')}</h2><p className="mt-1 text-sm text-fw-text-muted">{t('nodeSetup.new.intro')}</p></div><button type="button" aria-label={t('nodeSetup.new.close')} onClick={close} className="rounded-lg p-2 hover:bg-fw-hover"><X className="h-5 w-5" /></button></div>
-        <div className="mt-4 flex flex-wrap gap-2">{methods.map(item => <button key={item.id} type="button" disabled={busy} aria-pressed={method === item.id} onClick={() => void selectMethod(item.id)} className={`rounded-lg border px-3 py-2 text-sm ${method === item.id ? 'border-fw-accent-border bg-fw-accent-surface text-fw-accent' : 'border-fw-border hover:bg-fw-hover'}`}>{t(item.label)}</button>)}</div>
-        <p className="mt-2 text-xs text-fw-text-muted">{t(methods.find(item => item.id === method)!.detail)}</p>
+        <div role="group" aria-label={t('nodeSetup.platform.legend')} className="mt-4 grid grid-cols-5 gap-1 rounded-xl border border-fw-border bg-fw-canvas p-1">{NODE_SETUP_PLATFORMS.map(item => <button key={item.id} type="button" data-node-platform={item.id} disabled={busy} aria-pressed={platformId === item.id} onClick={() => selectPlatform(item.id)} className={`min-w-0 truncate rounded-lg px-1 py-2 text-xs sm:text-sm ${platformId === item.id ? 'bg-fw-text-strong font-medium text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong'}`}>{t(item.label)}</button>)}</div>
+        <div role="group" aria-label={t('nodeSetup.method.legend')} className="mt-3 space-y-2">
+          {methodChoice(recommended, others.length > 0)}
+          {others.length ? <button type="button" data-node-other-methods aria-expanded={othersOpen} onClick={() => setOthersOpen(open => !open)} className="inline-flex items-center gap-1 rounded-lg py-1 text-sm font-medium text-fw-text-muted hover:text-fw-text-strong">{othersOpen ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}{t('nodeSetup.method.other')}</button> : null}
+          {others.filter(item => othersOpen || item.id === selected.id).map(item => methodChoice(item, false))}
+        </div>
         {method === 'browser' ? <div className="mt-4 space-y-3 text-sm">
           <label className="block text-xs font-medium">{t('nodeSetup.browser.label')}<Select aria-label={t('nodeSetup.browser.package')} value={browserKind} onChange={value => setBrowserKind(value as 'chrome' | 'firefox')} className={fieldClass} options={BROWSER_PACKAGES} /></label>
           <ol className="list-decimal space-y-2 pl-5">
@@ -251,8 +270,9 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
           <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')}<input aria-label={method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')} readOnly={method === 'android' && !!created} value={name} onChange={event => { setNodeId(event.target.value); setCommands({}); setCopied(false) }} disabled={busy || (direct && !!created && method !== 'android')} className={fieldClass} /></label>
           {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={installDir} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
         </div>
-        {method === 'bareMetal' ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
-        {method === 'docker' ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={compose} onChange={event => { setCompose(event.target.checked); setCopied(false) }} />{t('nodeSetup.compose')}</label> : null}
+        {selected.options.includes('systemd') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
+        {selected.options.includes('background') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={background} onChange={event => { setBackground(event.target.checked); setCopied(false) }} />{t('nodeSetup.background')}</label> : null}
+        {selected.options.includes('compose') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={compose} onChange={event => { setCompose(event.target.checked); setCopied(false) }} />{t('nodeSetup.compose')}</label> : null}
         <div className="mt-3 flex items-center gap-2">
           {direct && !created ? <button type="button" disabled={busy || !address || !name} onClick={() => void createNode()} className="inline-flex items-center gap-2 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"><Plus className="h-4 w-4" />{t('nodeSetup.create')}</button> : !shellOnly && method !== 'android' ? <button type="button" disabled={busy || !address || !name} onClick={() => void updateCommands()} className="inline-flex items-center gap-2 rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50"><RefreshCw className="h-4 w-4" />{t('nodeSetup.updateCommand')}</button> : null}
           {busy ? <span role="status" className="text-xs text-fw-text-muted">{t('nodeSetup.loading')}</span> : null}

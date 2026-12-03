@@ -93,7 +93,8 @@ function installFixture() {
     if (pathname.endsWith('/api/session-list/by-id')) return json({ revision: 'r1', results: (body.ids || []).map(id => ({ requestedId: id, session: sessions.find(item => item.id === id) || null })), paths: Object.fromEntries((body.ids || []).map(id => [id, [id]])) })
     if (pathname.includes('/api/session-list/')) return json({ sessions: [], results: [], children: [] })
     if (pathname.endsWith('/api/nodes/onboarding/pending')) return json({ items: [{ id: 'req-1', requestedName: 'gpu-2', nodeType: 'cli-node', requestedAt: now - 3 * minute, connected: true }], total: 1, nextOffset: null })
-    if (pathname.endsWith('/api/nodes/onboarding/commands')) return json({ baseUrl: 'https://foxwarm.example.com', commands: { bareMetal: 'curl -fsSL https://foxwarm.example.com/node/install.sh | sh' } })
+    if (pathname.endsWith('/api/nodes/onboarding/commands')) return json({ baseUrl: 'https://foxwarm.example.com', commands: Object.fromEntries(['bareMetal', 'bareMetalBackground', 'bareMetalInstall', 'interactive', 'docker', 'manualCompose', 'shell', 'windows', 'windowsShell'].map(key => [key, `curl -fsSL https://foxwarm.example.com/node/${key}.sh | sh`])) })
+    if (pathname.endsWith('/api/nodes/onboarding/browser')) return json({ baseUrl: 'https://foxwarm.example.com', pairingToken: 'example-pairing-token' })
     if (pathname.endsWith('/api/nodes/laptop/restart-command')) return json({ baseUrl: 'https://foxwarm.example.com', launchInfo: { method: 'bareMetal', installDir: '/opt/foxwarm-node' }, command: '/opt/foxwarm-node/foxwarm-node --server https://foxwarm.example.com', requiresToken: false })
     if (pathname.endsWith('/api/nodes')) return json({ nodes })
     if (pathname.endsWith('/api/terminals')) return json({ terminals: [], supported: true, owner: 'master' })
@@ -180,9 +181,13 @@ const LATIN_ALLOWED = new Set([
   'tmr', 'daily', 'disk', 'checks', 'py', 'run', 'task', 'a', 'b', 'c', 'data', 'agents', 'SYSTEM', 'local', 'md', 'MEMORY', 'memory', 'remote', 'cli', 'node', 'vscode', 'fs', 'v', 'webhook', 'url',
   'msg', 'sessionId', 'code', 'filePath', 'args', 'mode', 'timeoutSecs', 'email', 'person', 'running', 'idle',
   'Linux', 'macOS', 'CLI', 'Shell', 'Windows', 'Docker', 'Android', 'req', 'systemd',
+  // New nodes: platform requirements, client tools, browsers and the Browser Node extension's own buttons.
+  'Mac', 'Intel', 'Arm', 'x', 'POSIX', 'sh', 'curl', 'PowerShell', 'Chrome', 'Chromium', 'Firefox', 'ZIP', 'Connect', 'Ask', 'Auto',
 ])
+// Product names containing a word that is otherwise untranslated, and links.
+const LATIN_PHRASES = /Foxwarm Node|Browser Node|Node\.js|https?:\/\/\S+/g
 function untranslated(strings) {
-  return strings.filter(text => (text.match(/[A-Za-z]+/g) || []).some(word => !LATIN_ALLOWED.has(word)))
+  return strings.filter(text => (text.replace(LATIN_PHRASES, '').match(/[A-Za-z]+/g) || []).some(word => !LATIN_ALLOWED.has(word)))
 }
 async function assertTranslated(page, selector, label) {
   const strings = await uiStrings(page, selector)
@@ -287,6 +292,46 @@ test('System sections and their inspectors in Simplified Chinese at desktop widt
     assert.deepEqual(page.pageErrors, [])
   } finally {
     await page.close()
+  }
+})
+
+// Every platform of New nodes with its other methods expanded, at desktop and phone width.
+test('New nodes platforms and methods in Simplified Chinese at desktop and phone width', async () => {
+  const dialog = 'section[aria-labelledby="node-onboarding-title"]'
+  const expected = {
+    windows: ['Windows CLI', '推荐', '其他方式', 'Windows Shell'],
+    macos: ['macOS CLI', '在 Mac 上安装完整的 CLI 节点。Intel 芯片的 Mac 需要 Node.js。', '在后台运行', '交互式 CLI'],
+    linux: ['Linux CLI', '通过 systemd 开机自启', 'Docker', 'Linux Shell'],
+    android: ['Foxwarm Node 应用', '1. 安装应用'],
+    browser: ['浏览器扩展', '配对令牌'],
+  }
+  for (const mobile of [false, true]) {
+    const page = await openFixture({ mobile })
+    try {
+      if (mobile) {
+        await page.click('#mobile-tab-system').catch(() => {})
+        if (!await page.$(ROOT)) await page.evaluate(() => { window.location.hash = 'system' })
+        await page.waitForSelector('[data-system-section] [data-mobile-page-header]', { visible: true })
+        await page.click('[data-system-tab="nodes"]')
+        await page.waitForSelector('[data-node-onboarding-open]', { visible: true })
+      } else await openSystemSection(page, 'nodes', '[data-node-onboarding-open]')
+      await page.click('[data-node-onboarding-open]')
+      await page.waitForSelector(`${dialog} [data-node-platform="linux"][aria-pressed="true"]`, { visible: true })
+      for (const platform of ['windows', 'macos', 'linux', 'android', 'browser']) {
+        await page.click(`${dialog} [data-node-platform="${platform}"]:not(:disabled)`)
+        await page.waitForSelector(`${dialog} [data-node-platform="${platform}"][aria-pressed="true"]`)
+        if (await page.$(`${dialog} [data-node-other-methods][aria-expanded="false"]`)) await page.click(`${dialog} [data-node-other-methods]`)
+        if (platform === 'browser') await page.waitForFunction(() => document.querySelector('#browser-pairing-token')?.value === 'example-pairing-token')
+        if (platform === 'android') await page.waitForSelector(`${dialog} [data-android-download] img`)
+        const strings = await assertTranslated(page, dialog, `New nodes › ${platform}`)
+        for (const label of expected[platform]) assert.ok(strings.includes(label), `${platform}: ${label} in ${JSON.stringify(strings)}`)
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+        await shot(page, `node-onboarding-${platform}-zh${mobile ? '-phone' : ''}.png`)
+      }
+      assert.deepEqual(page.pageErrors, [])
+    } finally {
+      await page.close()
+    }
   }
 })
 
