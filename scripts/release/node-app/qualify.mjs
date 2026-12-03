@@ -87,8 +87,14 @@ try {
       await writeFile(join(zdot, '.zprofile'), `export FOXWARM_LOGIN_SHELL_MARK=from-zprofile\nexport PATH="${join(root, 'login-tools')}:$PATH"\necho 'profile output'\n`)
       await writeFile(loginShell, `#!/bin/sh\nZDOTDIR='${zdot}' exec /bin/zsh "$@"\n`)
       await chmod(loginShell, 0o755)
-      const registrations = await driver.registrations()
-      assert.equal(registrations.scheme, driver.app, 'LaunchServices sends foxwarm-node links to the extracted bundle')
+      // lsregister returns before the database settles; poll briefly.
+      let registrations
+      try {
+        await until(async () => (registrations = await driver.registrations()).scheme === driver.app, 'LaunchServices sends foxwarm-node links to the extracted bundle', 30000)
+      } catch (error) {
+        evidence.launchServices = { handler: registrations?.scheme, record: await driver.launchServicesRecord() }
+        throw error
+      }
       assert.equal(registrations.loginStart, false)
     })
 

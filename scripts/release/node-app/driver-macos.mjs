@@ -77,8 +77,14 @@ export class Driver {
     await rm(this.applications, { recursive: true, force: true })
     await mkdir(this.applications, { recursive: true })
     await exec('ditto', ['-x', '-k', zip, this.applications])
-    await exec(lsregister, ['-f', this.app])
+    await exec(lsregister, ['-f', '-R', this.app])
     return this.app
+  }
+
+  // LaunchServices' own record of the bundle, for diagnostics when the handler isn't it.
+  async launchServicesRecord() {
+    const { stdout } = await exec(lsregister, ['-dump'], { maxBuffer: 256 << 20 }).catch(error => ({ stdout: String(error.stdout ?? '') }))
+    return stdout.split(/\n-{20,}\n/).filter(block => block.includes('net.foxwarm.node') || block.includes('foxwarm-node')).join('\n----\n').slice(0, 20000)
   }
 
   // Where LaunchServices sends foxwarm-node links, and the bundle's own declaration.

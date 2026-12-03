@@ -150,8 +150,10 @@ jobs:
           echo "NODE_PATH=$RUNNER_TEMP/node-app-driver/node_modules" >> "$GITHUB_ENV"
       - name: Qualify the extracted app
         run: |
+          # An owned root outside the per-user temporary directory (/var/folders), which
+          # LaunchServices treats differently from ordinary install locations.
           node scripts/release/node-app/qualify.mjs --package .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip \
-            --report .temp/node-app/qualification.json
+            --root "$RUNNER_TEMP/fw-node-app-é测试" --report .temp/node-app/qualification.json
       - name: Upload the qualified app and build evidence
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
