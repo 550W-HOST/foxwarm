@@ -5,7 +5,7 @@ import { getLlmErrorMessageDetails, parseFoxwarmMetadataLine } from './chatShare
 import { isCommittedHistoryMessage } from '../chatHistoryState'
 import { isCompactCompletionMaintenanceMessage, isSessionTurnIncomplete, isTaskReminderMessage } from '../../../shared/src/sessionContinuation'
 import type { SessionRuntimeState } from '../sessionRuntimeState'
-import { formatCompactDuration } from '../usageTiming'
+import { formatPhraseDuration } from '../i18n/format'
 import type { TimelineRowView } from './timelineRows'
 
 type Span = { start: number; end: number }
@@ -188,8 +188,8 @@ export function applyConversationTiming(
       const waitingStart = Math.max(start, row.timeMarker?.timestamp ?? start)
       const { busy, waiting } = measureIntervals(spans, start, end, waitingStart)
       const labels = complete
-        ? [busy > 0 || dynamic && liveRequestStart !== undefined ? t('timeline.activity.worked', { duration: formatCompactDuration(busy) }) : '', waiting > 0 ? t('timeline.activity.waited', { duration: formatCompactDuration(waiting) }) : ''].filter(Boolean)
-        : [t('timeline.activity.elapsed', { duration: formatCompactDuration(end - start) })]
+        ? [busy > 0 || dynamic && liveRequestStart !== undefined ? t('timeline.activity.worked', { duration: formatPhraseDuration(busy) }) : '', waiting > 0 ? t('timeline.activity.waited', { duration: formatPhraseDuration(waiting) }) : ''].filter(Boolean)
+        : [t('timeline.activity.elapsed', { duration: formatPhraseDuration(end - start) })]
       const counts = row.activity!.summary === t('timeline.activity.label') ? '' : row.activity!.summary
       result[timedRowIndex] = { ...row, activity: { ...row.activity!, summary: [...labels, counts].filter(Boolean).join(' · ') || t('timeline.activity.label'), dynamic } }
     }

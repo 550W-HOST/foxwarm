@@ -57,7 +57,7 @@ const zh: Translation<typeof en> = {
   'runtimeStatus.detail.compactionError': '压缩错误',
   'runtimeStatus.detail.error': '错误',
   'runtimeStatus.detail.lastError': '上次错误',
-  'runtimeStatus.trigger.manual': '按请求',
+  'runtimeStatus.trigger.manual': '手动',
   'runtimeStatus.trigger.threshold': '上下文阈值',
   'runtimeStatus.trigger.idle': '空闲定时器',
   'runtimeStatus.trigger.inContext': '上下文内计划',

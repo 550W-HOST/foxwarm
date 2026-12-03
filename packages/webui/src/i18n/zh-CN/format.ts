@@ -13,6 +13,10 @@ const zh: Translation<typeof en> = {
   'format.duration.hoursMinutes': '{hours} 小时 {minutes} 分',
   'format.duration.minutesSeconds': '{minutes} 分 {seconds} 秒',
   'format.duration.seconds': '{seconds} 秒',
+  'format.duration.hours': '{hours} 小时',
+  'format.duration.minutes': '{minutes} 分钟',
+  'format.duration.milliseconds': '{milliseconds} 毫秒',
+  'format.duration.detailed': '{duration}（{milliseconds} 毫秒）',
   'format.usd': '{amount} USD',
 }
 

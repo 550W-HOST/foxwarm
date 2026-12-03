@@ -5,6 +5,7 @@ import { ToolGroupSummaryCard } from './ToolTimelineItems'
 import { formatSequenceDuration, sequenceLinkTitle, sequenceWaitMs, type SequenceData, type SequenceItem, type SequenceLink } from '../sessionSequence'
 import { useI18n } from '../i18n/react'
 import { t } from '../i18n/core'
+import { formatPhraseDuration } from '../i18n/format'
 
 /** Peer ID used for Sessions outside the caller's view; mapped to a name in the card names context. */
 export const OTHER_SESSION_PEER = '<other session>'
@@ -115,7 +116,7 @@ function CardItem({ item, data, highlighted }: { item: Extract<SequenceItem, { t
       </SessionMessageCard>
       {pending || highlighted && (wait !== undefined || link.pairing === 'inferred') ? (
         <div className="-mt-0.5 flex flex-wrap gap-x-2 px-1 pb-0.5 text-[10px] text-fw-text-subtle" data-sequence-wait>
-          {pending ? <span>{t('sequence.notRead')}</span> : wait !== undefined ? <span>{wait < 1000 ? t('sequence.readImmediately') : t('sequence.readAfter', { duration: formatSequenceDuration(wait) })}</span> : null}
+          {pending ? <span>{t('sequence.notRead')}</span> : wait !== undefined ? <span>{wait < 1000 ? t('sequence.readImmediately') : t('sequence.readAfter', { duration: formatPhraseDuration(wait) })}</span> : null}
           {link.pairing === 'inferred' && highlighted ? <span>{t('sequence.matchedByTime')}</span> : null}
         </div>
       ) : null}

@@ -71,11 +71,11 @@ test('The 07:15 divider excludes overnight idle, retains real waits and leaves w
     const [unmarked] = activities(await derive(records, false))
     const morningRow = markedRows.find(row => row.timeMarker?.timestamp === morning)
     assert.ok(morningRow, 'the real divider retains seconds and milliseconds')
-    const summary = type === 'task' ? 'Worked 6m7s · Waited 30s · 1 call · 1 received' : 'Worked 6m7s · Waited 30s · 1 call'
+    const summary = type === 'task' ? 'Worked 6m 7s · Waited 30s · 1 call · 1 received' : 'Worked 6m 7s · Waited 30s · 1 call'
     assert.equal(marked.activity.summary, summary)
     if (type === 'task') {
       assert.equal(morningRow, marked)
-      assert.equal(unmarked.activity.summary, 'Worked 6m7s · Waited 11h16m · 1 call · 1 received', 'disabling dividers preserves the original leading idle')
+      assert.equal(unmarked.activity.summary, 'Worked 6m 7s · Waited 11h 16m · 1 call · 1 received', 'disabling dividers preserves the original leading idle')
     } else {
       assert.equal(morningRow.communication.direction, 'received')
       assert.equal(morningRow.communication.message, 'Inspect the implementation.')
@@ -100,10 +100,10 @@ test('The 07:15 divider excludes overnight idle, retains real waits and leaves w
     await page.waitForFunction(() => !document.querySelector('[data-activity-details]'))
   }
   const [exactCutoff] = activities(await derive(recordsFor('task', 2000)))
-  assert.equal(exactCutoff.activity.summary, 'Worked 6m7s · Waited 32s · 1 call · 1 received', 'clip each continuous gap before applying the two-second cutoff')
+  assert.equal(exactCutoff.activity.summary, 'Worked 6m 7s · Waited 32s · 1 call · 1 received', 'clip each continuous gap before applying the two-second cutoff')
   const [noMarker] = activities(await derive(recordsFor('task', 1999, morning - 30000)))
   assert.equal(noMarker.timeMarker, null)
-  assert.equal(noMarker.activity.summary, 'Worked 6m7s · Waited 1m1s · 1 call · 1 received', 'a naturally absent divider retains leading idle')
+  assert.equal(noMarker.activity.summary, 'Worked 6m 7s · Waited 1m 1s · 1 call · 1 received', 'a naturally absent divider retains leading idle')
 })
 
 test('A divider clips waiting only, including when a measured request began before it', async () => {
@@ -111,7 +111,7 @@ test('A divider clips waiting only, including when a measured request began befo
   records[3].__meta.llmRequestTiming = interval(morning - 5000, records[3].__meta.timestamp)
   const [row] = activities(await derive(records))
   assert.equal(row.timeMarker.timestamp, morning)
-  assert.equal(row.activity.summary, 'Worked 6m14s · Waited 30s · 1 call · 1 received', 'busy work before the divider is still counted')
+  assert.equal(row.activity.summary, 'Worked 6m 14s · Waited 30s · 1 call · 1 received', 'busy work before the divider is still counted')
 })
 
 test('Runtime-only first response and committed completion share the same waiting floor', async () => {
@@ -122,7 +122,7 @@ test('Runtime-only first response and committed completion share the same waitin
   assert.equal(live.timeMarker.timestamp, morning)
   assert.equal(live.activity.summary, 'Worked 10s')
   const [unmarked] = activities(await derive(records, false, timing))
-  assert.equal(unmarked.activity.summary, 'Worked 10s · Waited 11h16m')
+  assert.equal(unmarked.activity.summary, 'Worked 10s · Waited 11h 16m')
   const completed = stamp(203, morning + 10000, 'model', [{ thinking: 'Checked.' }, { text: 'The current check is complete.', phase: 'final_answer' }], { llmRequestId: 'morning', llmRequestTiming: interval(morning, morning + 10000) })
   const [committed] = activities(await derive([...records, completed]))
   assert.equal(committed.timeMarker.timestamp, morning)

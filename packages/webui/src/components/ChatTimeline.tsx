@@ -12,7 +12,7 @@ import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } fro
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { useI18n } from '../i18n/react'
 import { t } from '../i18n/core'
-import { formatCount, formatDateTime } from '../i18n/format'
+import { formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
@@ -163,7 +163,7 @@ const formatUsageTitle = (usage: NormalizedTokenUsage, attribution: UsageAttribu
     t('timeline.usage.titleOutput', { count: usage.outputTokens }),
     t('timeline.usage.titleCached', { count: usage.cachedTokens }),
     ...(callCount ? [t('timeline.usage.titleCalls', { count: callCount })] : []),
-    ...(api === null ? [] : [t('timeline.usage.titleApi', { duration: formatDetailedDuration(api) })]),
+    ...(api === null ? [] : [t('timeline.usage.titleApi', { duration: formatDetailedPhraseDuration(api) })]),
   ].join(' • ')
 }
 
@@ -327,7 +327,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
               <span
                 data-usage-timing-kind="api"
                 className="inline-flex items-center gap-1 text-fw-text"
-                title={t('timeline.usage.apiResponse', { duration: formatDetailedDuration(apiDurationMs) })}
+                title={t('timeline.usage.apiResponse', { duration: formatDetailedPhraseDuration(apiDurationMs) })}
               >
                 <Cloud aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.8} />
                 <span className="text-[10px] font-semibold tabular-nums">{formatCompactDuration(apiDurationMs)}</span>

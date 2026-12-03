@@ -6,7 +6,7 @@ const zh: Translation<typeof en> = {
   'sessionMenu.open': '打开会话选项',
   'sessionMenu.input': '输入',
   'sessionMenu.sendKey': '按 {key} 发送',
-  'sessionMenu.chat': '对话',
+  'sessionMenu.chat': '显示',
   'sessionMenu.timelineView': '时间线视图',
   'sessionMenu.view.detailed': '详细',
   'sessionMenu.view.grouped': '分组',

@@ -60,6 +60,21 @@ export function formatAge(timestamp: number, now = Date.now()): string {
   return t('format.age.days', { count: Math.floor(hours / 24) })
 }
 
+/** A duration inside a sentence: 450ms, 12s, 7m, 5m 3s, 2h, 1h 5m. */
+export function formatPhraseDuration(milliseconds: number): string {
+  if (milliseconds < 1000) return t('format.duration.milliseconds', { milliseconds: Math.round(Math.max(0, milliseconds)) })
+  const totalSeconds = Math.floor(milliseconds / 1000)
+  const hours = Math.floor(totalSeconds / 3600)
+  const minutes = Math.floor((totalSeconds % 3600) / 60)
+  const seconds = totalSeconds % 60
+  if (hours > 0) return minutes > 0 ? t('format.duration.hoursMinutes', { hours, minutes }) : t('format.duration.hours', { hours })
+  if (minutes > 0) return seconds > 0 ? t('format.duration.minutesSeconds', { minutes, seconds }) : t('format.duration.minutes', { minutes })
+  return t('format.duration.seconds', { seconds })
+}
+
+/** A phrase duration followed by its exact milliseconds, for timing tooltips. */
+export const formatDetailedPhraseDuration = (milliseconds: number): string => t('format.duration.detailed', { duration: formatPhraseDuration(milliseconds), milliseconds: Math.round(milliseconds) })
+
 /** A running duration: 12s, 5m 3s, 1h 5m. */
 export function formatDuration(milliseconds: number): string {
   const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000)

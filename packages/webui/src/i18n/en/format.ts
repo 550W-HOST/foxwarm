@@ -11,5 +11,10 @@ export default {
   'format.duration.hoursMinutes': '{hours}h {minutes}m',
   'format.duration.minutesSeconds': '{minutes}m {seconds}s',
   'format.duration.seconds': '{seconds}s',
+  'format.duration.hours': '{hours}h',
+  'format.duration.minutes': '{minutes}m',
+  'format.duration.milliseconds': '{milliseconds}ms',
+  // A duration in a phrase, with the exact milliseconds.
+  'format.duration.detailed': '{duration} ({milliseconds}ms)',
   'format.usd': '{amount} USD',
 } as const

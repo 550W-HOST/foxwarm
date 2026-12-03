@@ -10,7 +10,7 @@ const zh: Translation<typeof en> = {
   'tools.pathUnavailable': '路径不可用',
   'tools.streaming': '正在接收工具调用…',
   'tools.legacyUnavailable': '旧版数据不可用',
-  'tools.patch.moreFiles': '{path} 等 {count} 个文件',
+  'tools.patch.moreFiles': '{path} 及另外 {count} 个文件',
   'tools.patch.ops': '{count} 个操作',
   'tools.patch.hunks': '{count} 个片段',
   'tools.patch.opsHunks': '{ops} • {hunks}',
