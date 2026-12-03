@@ -71,6 +71,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Started by (initiator) | 发起者 | Proposed |
 | Scoped user | 受限用户 | Proposed |
 | Reissue (a token) | 重新签发 | Proposed |
+| Pairing code (the Foxwarm Node app's pairing link) | 配对码 | Proposed |
+| Foxwarm Node app | Foxwarm Node 应用 | Existing Android copy |
+| Computer (the one a Node runs on) | 电脑 | Proposed |
 | Platform (New nodes) | 平台 | Proposed |
 | Setup method / Other methods (New nodes) | 连接方式 / 其他方式 | Proposed; matches the existing "连接方式" intro |
 | Recommended | 推荐 | Proposed |

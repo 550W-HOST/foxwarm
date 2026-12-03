@@ -10,6 +10,7 @@ import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingMo
 import NodeActionsModal from './NodeActionsModal'
 import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
 import { nodeLaunchDefaultPath, type NodeLaunchContext } from '../nodeLaunch'
+import { nodeAppPlatform } from '../nodeAppPairing'
 import { getArchitectureSessionNodeId } from '../architectureOperations'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
 import { formatDateTime, formatRelativeTime } from '../i18n'
@@ -75,7 +76,13 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
   // A Node is named once: its ID only when it differs from the display name, its type only when it
   // differs from both.
   const nodeId = (node: WebUiNodeTarget) => node.id !== node.displayName ? node.id : ''
-  const nodeType = (node: WebUiNodeTarget) => node.type !== node.id && node.type !== node.displayName ? node.type : ''
+  const nodeType = (node: WebUiNodeTarget) => {
+    if (node.launch?.method === 'app') {
+      const platform = nodeAppPlatform(node.launch.platform)
+      return platform === 'windows' ? t('systemNodes.type.appWindows') : platform === 'macos' ? t('systemNodes.type.appMacos') : t('systemNodes.type.app')
+    }
+    return node.type !== node.id && node.type !== node.displayName ? node.type : ''
+  }
   const lastSeen = (node: WebUiNodeTarget) => node.id === 'master' ? t('systemNodes.thisServer') : node.online ? t('systemNodes.connected') : node.lastSeenAt ? formatRelativeTime(node.lastSeenAt) : '—'
   const sessionsCell = (node: WebUiNodeTarget) => {
     const total = sessionCounts.get(node.id) || 0
@@ -90,7 +97,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
       className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><MoreHorizontal className="h-4 w-4" /></button>
   ) : null
   const menuEntries: ContextMenuEntry[] = menu ? [
-    ...(menu.node.type === 'cli-node' || menu.node.type === 'shell-node' ? [{ key: 'command', label: t('systemNodes.startCommand'), icon: <Terminal size={16} />, onSelect: () => setNodeAction({ node: menu.node, action: 'command' }) }] : []),
+    ...(menu.node.type === 'cli-node' || menu.node.type === 'shell-node' ? [{ key: 'command', label: menu.node.launch?.method === 'app' ? t('systemNodes.reconnect') : t('systemNodes.startCommand'), icon: <Terminal size={16} />, onSelect: () => setNodeAction({ node: menu.node, action: 'command' }) }] : []),
     { key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setNodeAction({ node: menu.node, action: 'delete' }) },
   ] : []
   const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>

@@ -9,7 +9,7 @@ Provides friendly, explicitly invoked Node setup and pending approval inside the
 
 ## Exports and function index
 
-- Copy for these dialogs and `NodeActionsModal` (start command, token reissue, deletion) is the `nodeSetup` catalog area ([webui-i18n](./webui-i18n.md#extracted-areas)); commands, addresses, Node IDs and the extension's own button names stay as they are.
+- Copy for these dialogs, `NodeAppPairing` and `NodeActionsModal` (start command, token reissue, app reconnect, deletion) is the `nodeSetup` catalog area ([webui-i18n](./webui-i18n.md#extracted-areas)); commands, addresses, Node IDs and the extension's own button names stay as they are.
 
 - `NODE_SETUP_PLATFORMS` / `nodeSetupPlatform(id)` — the ordered platforms Windows, macOS, Linux, Android and Browser, each an ordered method list whose first entry is the recommended default. A method has a unique ID, a setup kind (the flow it renders), its Main command key (`bareMetal` for Linux CLI, `macos` for macOS CLI; the systemd and background options select `<command>Install` and `<command>Background`), copy keys and its launcher options (`systemd`, `background`, `compose`). The same kind can appear under several platforms with its own copy and options.
 - `detectNodeSetupPlatform(navigator)` — the platform of the device showing the WebUI from `userAgentData.platform`, the user agent and `navigator.platform`: Windows, macOS or Android, otherwise Linux (ChromeOS, iPhone, an iPad presenting itself as a Mac, and anything unrecognised).

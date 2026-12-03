@@ -63,6 +63,7 @@ function installFixture() {
   const nodes = [
     { id: 'gpu-1', type: 'remote', displayName: 'gpu-1', online: true, lastSeenAt: now - minute, services: { 'vscode-fs': 1 } },
     { id: 'laptop', type: 'cli-node', displayName: 'laptop', online: false, credentialManaged: true, lastSeenAt: now - 2 * 1440 * minute, services: {} },
+    { id: 'studio-pc', type: 'cli-node', displayName: 'studio-pc', online: false, credentialManaged: true, lastSeenAt: now - 30 * minute, services: {}, launch: { method: 'app', platform: 'win32' } },
   ]
   const timers = [
     { id: 'tmr_daily', sessionId: 'main', action: 'message', message: '整理今天的日报', cron: '0 9 * * 1-5', mode: 'cron', nextRunAt: now + 60 * minute, paused: false, lastTriggeredAt: now - 1440 * minute, recentRuns: [{ at: now - 1440 * minute, outcome: 'delivered' }] },
@@ -96,6 +97,9 @@ function installFixture() {
     if (pathname.endsWith('/api/nodes/onboarding/commands')) return json({ baseUrl: 'https://foxwarm.example.com', defaultInstallDirs: { bareMetal: '/opt/foxwarm-node', macos: '~/foxwarm-node' }, commands: Object.fromEntries(['bareMetal', 'bareMetalBackground', 'bareMetalInstall', 'macos', 'macosBackground', 'interactive', 'docker', 'manualCompose', 'shell', 'windows', 'windowsShell'].map(key => [key, `curl -fsSL https://foxwarm.example.com/node/${key}.sh | sh`])) })
     if (pathname.endsWith('/api/nodes/onboarding/browser')) return json({ baseUrl: 'https://foxwarm.example.com', pairingToken: 'example-pairing-token' })
     if (pathname.endsWith('/api/nodes/laptop/restart-command')) return json({ baseUrl: 'https://foxwarm.example.com', launchInfo: { method: 'bareMetal', installDir: '/opt/foxwarm-node' }, command: '/opt/foxwarm-node/foxwarm-node --server https://foxwarm.example.com', requiresToken: false })
+    const appLaunch = { baseUrl: 'https://foxwarm.example.com', launchInfo: { method: 'app', platform: 'win32', version: '0.9.8' }, requiresToken: false }
+    if (pathname.endsWith('/api/nodes/studio-pc/restart-command')) return json(appLaunch)
+    if (pathname.endsWith('/api/nodes/studio-pc/reissue-token')) return json({ ...appLaunch, authToken: 'f'.repeat(64), androidPairing: { type: 'foxwarm-node', version: 1, baseUrl: 'https://foxwarm.example.com', nodeId: 'studio-pc', authToken: 'f'.repeat(64) } })
     if (pathname.endsWith('/api/nodes')) return json({ nodes })
     if (pathname.endsWith('/api/terminals')) return json({ terminals: [], supported: true, owner: 'master' })
     if (pathname.endsWith('/api/agents')) return json({ agents, prompt: { installation: { path: '/data/agents/00_SYSTEM.local.md', exists: false } } })
@@ -177,7 +181,7 @@ const uiStrings = (page, selector) => page.$$eval(selector, (roots, excluded) =>
 // untranslated UI text.
 const LATIN_ALLOWED = new Set([
   'Foxwarm', 'Agent', 'Code', 'WebUI', 'ID', 'USD', 'Token', 'token', 'K', 'M', 'ToolScript', 'MCP', 'Provider', 'Webhook', 'GitHub', 'Cloudflare', 'URL', 'YAML', 'JSON', 'Bearer', 'cron', 'Cron',
-  'main', 'research', 'ops', 'gpu', 'laptop', 'master', 'sonnet', 'srv', 'work', 'old', 'ls', 'la', 'exec', 'delete', 'tool', 'no', 'rm', 'ask', 'deny', 'allow', 'defaultAction', 'push', 'd', 'example', 'com', 'https', 'hooks', 'github', 'ci',
+  'main', 'research', 'ops', 'gpu', 'laptop', 'studio', 'pc', 'master', 'sonnet', 'srv', 'work', 'old', 'ls', 'la', 'exec', 'delete', 'tool', 'no', 'rm', 'ask', 'deny', 'allow', 'defaultAction', 'push', 'd', 'example', 'com', 'https', 'hooks', 'github', 'ci',
   'tmr', 'daily', 'disk', 'checks', 'py', 'run', 'task', 'a', 'b', 'c', 'data', 'agents', 'SYSTEM', 'local', 'md', 'MEMORY', 'memory', 'remote', 'cli', 'node', 'vscode', 'fs', 'v', 'webhook', 'url',
   'msg', 'sessionId', 'code', 'filePath', 'args', 'mode', 'timeoutSecs', 'email', 'person', 'running', 'idle',
   'Linux', 'macOS', 'CLI', 'Shell', 'Windows', 'Docker', 'Android', 'req', 'systemd',
@@ -260,6 +264,19 @@ test('System sections and their inspectors in Simplified Chinese at desktop widt
     await page.waitForSelector('[data-node-actions] [data-node-start-command]', { visible: true })
     await assertTranslated(page, '[data-node-actions]', 'Start command')
     await shot(page, 'node-start-command-zh.png')
+    await page.click('button[aria-label="关闭节点操作"]')
+    // A Foxwarm Node app Node: its type, Reconnect and a reissued pairing code.
+    assert.ok((await page.$eval('[data-system-node-id="studio-pc"]', row => row.textContent)).includes('Foxwarm Node 应用 · Windows'))
+    await page.click('[data-node-menu="studio-pc"]')
+    await page.waitForSelector('[role="menu"]', { visible: true })
+    await page.evaluate(() => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === '重新连接').click())
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-node-actions] button')].some(button => button.textContent.trim() === '重新签发配对码' && !button.disabled))
+    await page.evaluate(() => [...document.querySelectorAll('[data-node-actions] button')].find(button => button.textContent.trim() === '重新签发配对码').click())
+    await page.evaluate(() => [...document.querySelectorAll('[data-node-actions] button')].find(button => button.textContent.trim() === '重新签发并显示配对码').click())
+    await page.waitForSelector('[data-node-actions] [data-node-app-pairing]', { visible: true })
+    const reconnect = await assertTranslated(page, '[data-node-actions]', 'Reconnect')
+    for (const label of ['重新连接', '打开 Foxwarm Node', '复制配对码']) assert.ok(reconnect.includes(label), label)
+    await shot(page, 'node-app-reconnect-zh.png')
     await page.click('button[aria-label="关闭节点操作"]')
 
     await openSystemSection(page, 'timers', '[data-system-timer-inspector]')

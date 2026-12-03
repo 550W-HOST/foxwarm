@@ -14,6 +14,8 @@ export type WebUiNodeTarget = {
   pending?: boolean
   protocolStatus?: 'compatible' | 'upgrade-required'
   protocolMessage?: string
+  /** How the Node reported it was launched, without paths: `app` is the Foxwarm Node desktop app. */
+  launch?: { method: string; platform?: string }
 }
 
 export type NodeTargetService = 'vscode-fs' | 'vscode-pty'
@@ -59,6 +61,12 @@ export function parseWebUiNodeTargets(payload: unknown): WebUiNodeTarget[] {
       ...(['ready', 'offline', 'unavailable', 'error'].includes(String(item.availability)) ? { availability: item.availability as WebUiNodeTarget['availability'] } : {}),
       ...(Number.isFinite(item.lastSeenAt) ? { lastSeenAt: Number(item.lastSeenAt) } : {}),
       services,
+      ...(item.launch && typeof item.launch === 'object' && typeof (item.launch as Record<string, unknown>).method === 'string'
+        ? { launch: {
+            method: (item.launch as Record<string, string>).method,
+            ...(typeof (item.launch as Record<string, unknown>).platform === 'string' ? { platform: (item.launch as Record<string, string>).platform } : {}),
+          } }
+        : {}),
       ...(
         item.protocolCompatibility && typeof item.protocolCompatibility === 'object'
         && (item.protocolCompatibility as Record<string, unknown>).status === 'upgrade-required'

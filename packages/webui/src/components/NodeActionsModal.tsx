@@ -6,9 +6,11 @@ import Select from './Select'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { t, type PlainMessageKey } from '../i18n'
 import { useI18n } from '../i18n/react'
+import NodeAppPairing from './NodeAppPairing'
+import type { NodePairing } from '../nodeAppPairing'
 
 type Launch = Record<string, string>
-type Command = { baseUrl: string; launchInfo: Launch; command?: string; requiresToken: boolean; authToken?: string }
+type Command = { baseUrl: string; launchInfo: Launch; command?: string; requiresToken: boolean; authToken?: string; androidPairing?: NodePairing }
 type Removal = { nodes: string[]; canDelete: boolean }
 const methods = [
   ['bareMetal', 'nodeSetup.actions.method.bareMetal'], ['bareMetalBackground', 'nodeSetup.actions.method.bareMetalBackground'],
@@ -104,6 +106,8 @@ export default function NodeActionsModal({ node, action, onClose, onNodesChanged
     catch { if (mounted.current) setError(t('nodeSetup.actions.error.copy')) }
   }
   const shell = launch.method === 'shell' || launch.method === 'windowsShell'
+  // The Foxwarm Node desktop app starts itself and pairs through a link, not a command.
+  const app = (launch.method || node.launch?.method) === 'app'
   const issued = !!command?.authToken
   const extraPaths: Array<[string, PlainMessageKey]> = launch.method === 'docker'
     ? [['stateDir', 'nodeSetup.actions.path.stateDir'], ['composeFile', 'nodeSetup.actions.path.composeFile'], ['envFile', 'nodeSetup.actions.path.envFile']]
@@ -115,7 +119,7 @@ export default function NodeActionsModal({ node, action, onClose, onNodesChanged
     onClick={event => { if (event.target === event.currentTarget) onClose() }}
     className="m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-5 text-fw-text shadow-xl backdrop:bg-black/50">
     <div className="mb-4 flex items-start justify-between gap-3">
-      <div className="min-w-0"><h2 id="node-actions-title" className="text-lg font-semibold text-fw-text-strong">{action === 'delete' ? t('nodeSetup.actions.delete') : t('nodeSetup.actions.start')}</h2><p className="break-all font-mono text-sm text-fw-text-muted">{node.id}</p></div>
+      <div className="min-w-0"><h2 id="node-actions-title" className="text-lg font-semibold text-fw-text-strong">{action === 'delete' ? t('nodeSetup.actions.delete') : app ? t('nodeSetup.actions.reconnect') : t('nodeSetup.actions.start')}</h2><p className="break-all font-mono text-sm text-fw-text-muted">{node.id}</p></div>
       <button type="button" aria-label={t('nodeSetup.actions.close')} onClick={onClose} className="rounded p-1 hover:bg-fw-hover"><X size={20} /></button>
     </div>
     {error ? <p role="alert" className="mb-3 text-sm text-fw-danger">{error}</p> : null}
@@ -130,6 +134,16 @@ export default function NodeActionsModal({ node, action, onClose, onNodesChanged
       {removal && !removal.canDelete ? <p className="text-sm text-fw-warning">{t('nodeSetup.actions.managed')}</p> : null}
       <div className="flex justify-end gap-2"><button className={buttonClass} onClick={onClose}>{t('nodeSetup.actions.cancel')}</button><button className={`${buttonClass} text-fw-danger`} disabled={busy || !removal?.canDelete || (removal.nodes.length > 1 && !cascade)} onClick={() => void remove()}>{t('nodeSetup.actions.delete')}</button></div>
     </div> : <div className="space-y-4">
+      {app ? <>
+        <p className="text-sm">{t('nodeSetup.actions.appStart')}</p>
+        <fieldset disabled={busy || issued} className="disabled:opacity-70">
+          <label className="block text-sm">{t('nodeSetup.mainAddress')}<input aria-label={t('nodeSetup.mainAddress')} className={fieldClass} value={address} onChange={event => { setAddress(event.target.value); setConfirmReissue(false) }} /></label>
+        </fieldset>
+        {issued && command?.androidPairing ? <>
+          <p className="text-sm text-fw-warning">{t('nodeSetup.actions.appReissued')}</p>
+          <NodeAppPairing pairing={command.androidPairing} />
+        </> : null}
+      </> : <>
       <fieldset disabled={busy || issued} className="space-y-3 disabled:opacity-70">
         <label className="block text-sm">{t('nodeSetup.actions.launchMethod')}<Select aria-label={t('nodeSetup.actions.launchMethod')} className={fieldClass} value={launch.method || ''} onChange={method => { setLaunch({ method, installDir: method === 'windows' ? 'C:\\foxwarm-node' : '/opt/foxwarm-node' }); setCommand(null); setCopied(''); setConfirmReissue(false) }} options={methods.map(([value, label]) => ({ value, label: t(label) }))} /></label>
         <label className="block text-sm">{t('nodeSetup.mainAddress')}<input aria-label={t('nodeSetup.mainAddress')} className={fieldClass} value={address} onChange={event => { setAddress(event.target.value); setCommand(null); setConfirmReissue(false) }} /></label>
@@ -145,9 +159,10 @@ export default function NodeActionsModal({ node, action, onClose, onNodesChanged
         <button type="button" className={buttonClass} onClick={() => void copy(command.command!, 'command')}>{copied === 'command' ? t('nodeSetup.copied') : t('nodeSetup.copyCommand')}</button>
         {issued ? <div><label className="block text-sm">{t('nodeSetup.actions.newToken')}<input aria-label={t('nodeSetup.actions.newTokenField')} readOnly className={`${fieldClass} font-mono`} value={command.authToken} /></label><button type="button" className={`${buttonClass} mt-2`} onClick={() => void copy(command.authToken!, 'token')}>{copied === 'token' ? t('nodeSetup.copied') : t('nodeSetup.actions.copyToken')}</button></div> : null}
       </> : shell ? <p className="text-sm text-fw-text-muted">{t('nodeSetup.actions.shellReissue')}</p> : null}
+      </>}
       {!issued ? <div className="border-t border-fw-border pt-3">
-        {confirmReissue ? <><p className="mb-3 text-sm">{t('nodeSetup.actions.reissueConfirm', { node: node.id })}</p><div className="flex flex-wrap gap-2"><button className={buttonClass} disabled={busy} onClick={() => setConfirmReissue(false)}>{t('nodeSetup.actions.cancel')}</button><button className={`${buttonClass} text-fw-danger`} disabled={busy} onClick={() => void generate(true)}>{t('nodeSetup.actions.reissueAndShow')}</button></div></>
-          : <><p className="mb-2 text-sm text-fw-text-muted">{shell ? t('nodeSetup.actions.shellReplace') : t('nodeSetup.actions.lost')}</p><button className={buttonClass} disabled={busy || !command} onClick={() => setConfirmReissue(true)}>{t('nodeSetup.actions.reissue')}</button></>}
+        {confirmReissue ? <><p className="mb-3 text-sm">{t('nodeSetup.actions.reissueConfirm', { node: node.id })}</p><div className="flex flex-wrap gap-2"><button className={buttonClass} disabled={busy} onClick={() => setConfirmReissue(false)}>{t('nodeSetup.actions.cancel')}</button><button className={`${buttonClass} text-fw-danger`} disabled={busy} onClick={() => void generate(true)}>{app ? t('nodeSetup.actions.appReissueAndShow') : t('nodeSetup.actions.reissueAndShow')}</button></div></>
+          : <><p className="mb-2 text-sm text-fw-text-muted">{app ? t('nodeSetup.actions.appLost') : shell ? t('nodeSetup.actions.shellReplace') : t('nodeSetup.actions.lost')}</p><button className={buttonClass} disabled={busy || !command} onClick={() => setConfirmReissue(true)}>{app ? t('nodeSetup.actions.appReissue') : t('nodeSetup.actions.reissue')}</button></>}
       </div> : null}
     </div>}
   </dialog>, document.body)
