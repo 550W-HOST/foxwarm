@@ -1,7 +1,8 @@
 name: Foxwarm Node app
 
-# Builds and qualifies the Foxwarm Node desktop apps. Channel deployment and release assets
-# call this workflow; it publishes nothing itself.
+# Builds and qualifies the Foxwarm Node desktop apps. The Native CLI Node workflow deploys their
+# channel files with its downloads, and the release workflow publishes them as release assets
+# (standalone-artifacts, version-free names); this workflow publishes nothing itself.
 on:
   workflow_call:
     inputs:
@@ -87,11 +88,17 @@ jobs:
             ${{ inputs.standalone-artifacts && '!.temp/node-app/assets/downloads/*.exe' || '' }}
           if-no-files-found: error
           retention-days: 30
+      # The release asset has the version-free name; the channel file keeps its protocol suffix.
+      - name: Name the release package
+        if: inputs.standalone-artifacts
+        run: |
+          New-Item -ItemType Directory -Force .temp/node-app/release | Out-Null
+          Copy-Item .temp/node-app/assets/downloads/foxwarm-node-win-x64-setup-latest-v3.exe .temp/node-app/release/foxwarm-node-win-x64-setup.exe
       - name: Upload the release package
         if: inputs.standalone-artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          path: .temp/node-app/assets/downloads/foxwarm-node-win-x64-setup-latest-v3.exe
+          path: .temp/node-app/release/foxwarm-node-win-x64-setup.exe
           archive: false
           if-no-files-found: error
           retention-days: 14
@@ -166,11 +173,16 @@ jobs:
             ${{ inputs.standalone-artifacts && '!.temp/node-app/assets/downloads/*.zip' || '' }}
           if-no-files-found: error
           retention-days: 30
+      - name: Name the release package
+        if: inputs.standalone-artifacts
+        run: |
+          mkdir -p .temp/node-app/release
+          cp .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip .temp/node-app/release/foxwarm-node-osx-arm64.zip
       - name: Upload the release package
         if: inputs.standalone-artifacts
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
-          path: .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip
+          path: .temp/node-app/release/foxwarm-node-osx-arm64.zip
           archive: false
           if-no-files-found: error
           retention-days: 14

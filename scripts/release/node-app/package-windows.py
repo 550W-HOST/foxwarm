@@ -94,7 +94,8 @@ def main():
     if size > CEILING:
         raise SystemExit(f"{channel.name} is {size} bytes, above the {CEILING}-byte ceiling")
     digest = hashlib.sha256(channel.read_bytes()).hexdigest()
-    (downloads / (channel.name + ".sha256")).write_text(f"{digest}  {channel.name}\n", encoding="utf-8")
+    # LF on Windows too: the channel manifest step compares the sidecar byte for byte.
+    (downloads / (channel.name + ".sha256")).write_text(f"{digest}  {channel.name}\n", encoding="utf-8", newline="\n")
     installed = sum(path.stat().st_size for path in staging.rglob("*") if path.is_file())
     summary = {
         "version": version,

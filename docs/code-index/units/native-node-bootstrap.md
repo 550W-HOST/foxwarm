@@ -16,7 +16,7 @@ Main-generated WebUI, `/node` and bootstrap-info commands share the existing tem
 - `windows`: `https://foxwarm.net/downloads/foxwarm-node-win-x64-setup-latest-v{n}.exe`
 - `macos`: `https://foxwarm.net/downloads/foxwarm-node-osx-arm64-latest-v{n}.zip`
 
-These are the exact names the app's publication must deploy to the downloads Worker, beside the native CLI channels and with the same channel-retention rule; the publication also adds their `.sha256` sidecars and the channel manifest `foxwarm-node-latest-v{n}.json`. Main does not fetch or check them. Until a channel is published they return 404, so the dialog's app method is released only after the first publication.
+These are the exact names the [native CLI distribution](./native-cli-distribution.md#website-and-publication-boundaries) deploys to the downloads Worker, beside the native CLI channels and with the same channel-retention rule, together with their `.sha256` sidecars and the channel manifest `foxwarm-node-latest-v{n}.json`. Main does not fetch or check them. Until a channel is published they return 404, so the dialog's app method is released only after the first publication.
 
 ## Existing caller effects
 
