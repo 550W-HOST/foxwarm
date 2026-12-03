@@ -185,8 +185,8 @@ export async function openNodePreview(target: Window, nodeId: string, port: numb
 export function previewErrorMessage(error: unknown, fallback: string): string {
   if (error instanceof PreviewRequestError) {
     if (error.status === 429 || error.code === 'limit') return 'Preview limit reached. Delete a preview to open another.'
-    if (error.code === 'NodeUnavailable') return 'This node is unavailable.'
-    if (error.status === 404) return 'Previews aren’t available on this node.'
+    if (error.code === 'NodeUnavailable') return 'This Node is unavailable.'
+    if (error.status === 404) return 'Previews aren’t available on this Node.'
     if (error.status === 403) return 'You don’t have access to previews.'
   }
   return fallback

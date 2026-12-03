@@ -131,7 +131,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
       </div>
       {loadError ? <p role="alert" className="text-sm text-fw-danger">{loadError}</p>
         : !data ? <p role="status" className="text-sm text-fw-text-muted">Loading…</p>
-        : !data.discoverySupported ? <p className="text-sm text-fw-text-muted" data-node-ports-unsupported>This node doesn’t list its ports. Enter a port above.</p>
+        : !data.discoverySupported ? <p className="text-sm text-fw-text-muted" data-node-ports-unsupported>This Node doesn’t list its ports. Enter a port above.</p>
         : data.ports.length === 0 ? <p className="text-sm text-fw-text-muted" data-node-ports-empty>No listening ports.</p>
         : <ul className="divide-y divide-fw-border-muted rounded-xl border border-fw-border" data-node-port-list>
           {data.ports.map(port => (
