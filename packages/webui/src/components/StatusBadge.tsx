@@ -1,6 +1,7 @@
 import type { ComponentPropsWithoutRef } from 'react'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { useI18n } from '../i18n/react'
+import { t, type PlainMessageKey } from '../i18n'
 
 type BadgeTone = 'muted' | 'accent' | 'success' | 'warning'
 
@@ -8,11 +9,15 @@ export function StatusBadge({ children, tone = 'muted', className = '', ...props
   return <span {...props} className={`status-badge ${className}`} data-tone={tone}><span aria-hidden="true" />{children}</span>
 }
 
-export const TASK_STATUS_LABELS: Record<string, string> = { open: 'Open', active: 'Active', completed: 'Completed', cancelled: 'Cancelled' }
+const TASK_STATUS_LABELS: Readonly<Record<string, PlainMessageKey>> = { open: 'tasks.status.open', active: 'tasks.status.active', completed: 'tasks.status.completed', cancelled: 'tasks.status.cancelled' }
+
+/** A Task status in words; an unknown status shows as stored. Callers subscribe with `useI18n`. */
+export const taskStatusLabel = (status: string) => TASK_STATUS_LABELS[status] ? t(TASK_STATUS_LABELS[status]) : status
 
 export function TaskStatusBadge({ status }: { status: string }) {
+  useI18n()
   const tone = status === 'active' ? 'accent' : status === 'completed' ? 'success' : 'muted'
-  return <StatusBadge className="task-status" data-status={status} tone={tone}>{TASK_STATUS_LABELS[status] || status}</StatusBadge>
+  return <StatusBadge className="task-status" data-status={status} tone={tone}>{taskStatusLabel(status)}</StatusBadge>
 }
 
 export function NodeStatusBadge({ online }: { online: boolean }) {

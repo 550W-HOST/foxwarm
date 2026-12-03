@@ -1,5 +1,6 @@
 import { API_BASE_PATH } from './config'
 import { formatCompactDuration } from './usageTiming'
+import { t, type MessageKey } from './i18n'
 
 /** One turn's text redaction summary, as saved with its reply (`__meta.textRedaction`). */
 export type TextRedactionTurn = {
@@ -111,18 +112,18 @@ export function isUsageRedaction(value: unknown): value is UsageRedaction {
     && counts(value.labels) && counts(value.failures)
 }
 
-export const REDACTION_FAILURE_LABELS: Record<string, string> = {
-  busy: 'Service busy',
-  timeout: 'Timed out',
-  connection: 'Connection failed',
-  'too-large': 'Text too long',
-  'invalid-response': 'Invalid response',
-  config: 'Configuration',
-  'service-error': 'Service error',
-  other: 'Other',
+const REDACTION_FAILURE_LABELS: Readonly<Record<string, Extract<MessageKey, `systemUsage.redaction.failure.${string}`>>> = {
+  busy: 'systemUsage.redaction.failure.busy',
+  timeout: 'systemUsage.redaction.failure.timeout',
+  connection: 'systemUsage.redaction.failure.connection',
+  'too-large': 'systemUsage.redaction.failure.tooLarge',
+  'invalid-response': 'systemUsage.redaction.failure.invalidResponse',
+  config: 'systemUsage.redaction.failure.config',
+  'service-error': 'systemUsage.redaction.failure.serviceError',
+  other: 'systemUsage.redaction.failure.other',
 }
 
-export const formatRedactionFailure = (kind: string) => REDACTION_FAILURE_LABELS[kind] || kind
+export const formatRedactionFailure = (kind: string) => REDACTION_FAILURE_LABELS[kind] ? t(REDACTION_FAILURE_LABELS[kind]) : kind
 
 export const redactionFailureCount = (redaction: UsageRedaction) => Object.values(redaction.failures).reduce((sum, value) => sum + value, 0)
 

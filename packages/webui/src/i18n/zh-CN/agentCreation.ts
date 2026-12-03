@@ -1,0 +1,46 @@
+import type en from '../en/agentCreation'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'agentCreation.title.session': '新建会话',
+  'agentCreation.title.childSession': '新建子会话',
+  'agentCreation.title.agent': '新建 Agent',
+  'agentCreation.backToSession': '返回新建会话',
+  'agentCreation.close': '关闭',
+  'agentCreation.parent': '父会话：{parent}',
+  'agentCreation.agent': 'Agent',
+  'agentCreation.chooseAgent': '选择 Agent',
+  'agentCreation.noAgents': '还没有 Agent。先创建一个，再开始会话。',
+  'agentCreation.startsOn': '在 {node} 启动',
+  'agentCreation.moreOptions': '更多选项',
+  'agentCreation.sessionId': '会话 ID',
+  'agentCreation.optional': '（可选）',
+  'agentCreation.sessionIdPlaceholder': '随机 ID（例如 0712_ab123）',
+  'agentCreation.runtime': '运行时',
+  'agentCreation.runtimeLabel': '会话运行时',
+  'agentCreation.claudeUnavailableOption': 'Claude Code（不可用）',
+  'agentCreation.agentId': 'Agent ID',
+  'agentCreation.agentIdHint': '字母、数字、连字符和下划线。',
+  'agentCreation.create': '创建',
+  'agentCreation.creating': '正在创建…',
+  'agentCreation.error.selfInherit': 'Agent 不能继承自己。',
+  'agentCreation.error.chooseAgent': '请选择一个 Agent。',
+  'agentCreation.error.claudeUnavailable': 'Claude Code 不可用。',
+  'agentCreation.error.agentIdRequired': '请填写 Agent ID。',
+  'agentCreation.error.agentIdCharacters': '只能使用字母、数字、连字符和下划线。',
+  'agentCreation.error.sessionIdSlash': '会话 ID 不能包含“/”。',
+
+  'agentCreation.settings.memory': '记忆继承',
+  'agentCreation.settings.inherit': '继承 Agent',
+  'agentCreation.settings.inheritNone': '无',
+  'agentCreation.settings.sessionDefaults': '会话默认值',
+  'agentCreation.settings.node': '节点',
+  'agentCreation.settings.installationDefault': '实例默认（{node}）',
+  'agentCreation.settings.defaultNode': '{node}（默认）',
+  'agentCreation.settings.offlineNode': '{node} · 离线',
+  'agentCreation.settings.cwd': '工作目录',
+  'agentCreation.settings.cwdPlaceholder': '{node} 上的绝对路径',
+  'agentCreation.settings.cwdHint': '现有会话保留当前目录。',
+}
+
+export default zh

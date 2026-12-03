@@ -9,6 +9,8 @@ import { formatTimelineTimeMarker } from './timelineTime'
 import { API_BASE_PATH } from '../config'
 import { chunkBoundedIds } from '../boundedSessionReplay'
 import { makeFoxwarmPopupUrl } from '../popupWebUi'
+import { t } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 type HistoryResult = {
   key: string
@@ -34,13 +36,13 @@ const LOCATOR = /^msg#([1-9]\d*)(?:-([1-9]\d*))?$/i
 const COPY_REFERENCE = /^sessionId=(\S+)\s+(msg#[1-9]\d*(?:-[1-9]\d*)?)$/i
 
 function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unable to load history.'
+  return error instanceof Error ? error.message : t('historySearch.error.load')
 }
 
 async function readHistory(path: string, signal: AbortSignal): Promise<any> {
   const response = await fetch(`${API_BASE_PATH}${path}`, { signal })
   const body = await response.json()
-  if (!response.ok) throw new Error(body.error || 'Unable to load history.')
+  if (!response.ok) throw new Error(body.error || t('historySearch.error.load'))
   return body
 }
 
@@ -66,26 +68,27 @@ function HistoryRangeRow({ result, direction, onLoad }: {
   direction?: 'earlier' | 'later'
   onLoad?: () => void
 }) {
+  useI18n()
   const visible = result.firstSeq
     ? `msg#${result.firstSeq}${result.lastSeq && result.lastSeq !== result.firstSeq ? `–${result.lastSeq}` : ''}`
-    : 'Messages'
+    : t('historySearch.range.messages')
   const selected = result.requestedRange
-    ? `Selected msg#${result.requestedRange.startSeq}–${result.requestedRange.endSeq}${result.shownRange ? ` · shown ${result.shownRange.startSeq}–${result.shownRange.endSeq}` : ''}`
+    ? [t('historySearch.range.selected', { start: result.requestedRange.startSeq, end: result.requestedRange.endSeq }), ...(result.shownRange ? [t('historySearch.range.shown', { start: result.shownRange.startSeq, end: result.shownRange.endSeq })] : [])].join(' · ')
     : ''
   const range = selected ? `${visible} · ${selected}` : visible
-  const action = direction === 'earlier' ? 'Load earlier'
-    : result.hasMoreInTarget ? 'Continue selected range' : 'Load later'
+  const action = direction === 'earlier' ? t('historySearch.range.loadEarlier')
+    : result.hasMoreInTarget ? t('historySearch.range.continue') : t('historySearch.range.loadLater')
   const content = <>
     <span aria-hidden="true" className="flex w-10 shrink-0 self-stretch items-center justify-center border-r border-dashed border-fw-border text-fw-text-muted">
       {direction === 'earlier' ? <ChevronUp size={16} /> : direction === 'later' ? <ChevronDown size={16} /> : null}
     </span>
-    {direction && <span className="flex shrink-0 items-center px-3 font-medium">{result.loading === direction ? 'Loading…' : action}</span>}
+    {direction && <span className="flex shrink-0 items-center px-3 font-medium">{result.loading === direction ? t('common.loading') : action}</span>}
     <span className="min-w-0 flex-1 px-3 py-2 text-right text-fw-text-muted">{range}</span>
   </>
   const className = 'flex min-h-9 w-full items-stretch border-y border-fw-border bg-fw-neutral-surface text-left text-xs text-fw-text transition-colors dark:border-fw-border'
   return direction ? (
     <button type="button" data-history-page={direction} onClick={onLoad} disabled={!!result.loading}
-      aria-label={`${action}, ${range}`} className={`${className} hover:bg-fw-hover disabled:cursor-wait disabled:opacity-60`}>
+      aria-label={t('historySearch.range.label', { action, range })} className={`${className} hover:bg-fw-hover disabled:cursor-wait disabled:opacity-60`}>
       {content}
     </button>
   ) : <div data-history-range className={className}>{content}</div>
@@ -109,13 +112,14 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
   onSearchStarted?: (draft: HistorySearchDraft) => void
   header?: WorkbenchTabHeaderValue | null
 }) {
+  useI18n()
   const inheritedHeader = useWorkbenchTabHeader()
   const tabHeader = header === undefined ? inheritedHeader : header
   const instanceId = useId().replace(/[^a-zA-Z0-9_-]/g, '')
   const queryInputId = `history-search-query-${instanceId}`
   const sessionDatalistId = `history-known-sessions-${instanceId}`
   const queryInputRef = useRef<HTMLInputElement>(null)
-  const [searchHint, setSearchHint] = useState('')
+  const [searchHint, setSearchHint] = useState<(() => string) | null>(null)
   const [query, setQuery] = useState(initialDraft?.query || '')
   const [agentName, setAgentName] = useState(initialDraft?.agentName || '')
   const [sessionId, setSessionId] = useState(initialDraft?.sessionId || '')
@@ -140,14 +144,14 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
   useEffect(() => {
     if (!visible) return
     const controller = new AbortController()
-    setSearchHint('Checking search availability…')
+    setSearchHint(() => () => t('historySearch.hint.checking'))
     void readHistory('/setup/status', controller.signal).then(status => {
       const capability = status?.capabilities?.historySearch
       if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
-      if (!controller.signal.aborted) setSearchHint(capability.available ? ''
-        : `${capability.reason || 'Conversation search is unavailable.'} You can still open exact message references such as sessionId=… msg#123.`)
+      if (!controller.signal.aborted) setSearchHint(capability.available ? null
+        : capability.reason ? () => () => t('historySearch.hint.unavailableReason', { reason: capability.reason }) : () => () => t('historySearch.hint.unavailable'))
     }).catch(() => {
-      if (!controller.signal.aborted) setSearchHint('Search availability could not be checked. You can still open exact message references.')
+      if (!controller.signal.aborted) setSearchHint(() => () => t('historySearch.hint.unknown'))
     })
     return () => controller.abort()
   }, [visible])
@@ -215,8 +219,8 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
     const locator = copied?.[2] || (LOCATOR.test(value) ? value : '')
     const selectedSession = copied?.[1] || submittedDraft.sessionId.trim()
     try {
-      if (!value) throw new Error('Enter a search or message reference.')
-      if (locator && !selectedSession) throw new Error('Choose a session to open a message reference.')
+      if (!value) throw new Error(t('historySearch.error.empty'))
+      if (locator && !selectedSession) throw new Error(t('historySearch.error.chooseSession'))
       const params = new URLSearchParams()
       let path: string
       if (locator) {
@@ -233,7 +237,7 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
       if (turn !== generation.current) return
       let nextResults: HistoryResult[]
       if (locator) {
-        if (!payload.messages?.length) throw new Error('No archived message found at that reference.')
+        if (!payload.messages?.length) throw new Error(t('historySearch.error.notFound'))
         nextResults = [{ key: `${selectedSession}:${locator}`, sessionId: selectedSession, kind: 'messages',
           messages: payload.messages, firstSeq: payload.firstSeq, lastSeq: payload.lastSeq,
           hasEarlier: payload.hasEarlier, hasLater: payload.hasLater,
@@ -295,30 +299,30 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
           {tabHeader ? <>
             <WorkbenchTabClose className="rounded p-1 text-fw-text-muted hover:bg-fw-hover" iconClassName="h-5 w-5" />
             <WorkbenchTabIcon className="inline-flex items-center text-fw-text-muted"><History className="h-5 w-5" /></WorkbenchTabIcon>
-          </> : onBack && <button type="button" onClick={onBack} className="rounded px-2 py-1 hover:bg-fw-hover">Back</button>}
-          <h2 className="text-lg font-semibold text-fw-text-strong">Search history</h2>
+          </> : onBack && <button type="button" onClick={onBack} className="rounded px-2 py-1 hover:bg-fw-hover">{t('common.back')}</button>}
+          <h2 className="text-lg font-semibold text-fw-text-strong">{t('historySearch.title')}</h2>
           <WorkbenchPaneControls />
         </WorkbenchHeaderDragArea>}
         <form id={`history-form-${instanceId}`} onSubmit={submit} className="space-y-3 rounded-lg border border-fw-border bg-fw-surface p-4">
-          <label className="block text-sm font-medium" htmlFor={queryInputId}>Search or message reference</label>
+          <label className="block text-sm font-medium" htmlFor={queryInputId}>{t('historySearch.queryLabel')}</label>
           <div className="flex gap-2">
-            <input ref={queryInputRef} id={queryInputId} data-history-query-input value={query} onChange={event => { const value = event.target.value; setQuery(value); onDraftChange?.({ query: value, agentName, sessionId }) }} placeholder="Search conversations or paste sessionId=… msg#123" className="min-w-0 flex-1 rounded border border-fw-border bg-fw-canvas px-3 py-2 text-fw-text-strong" />
-            {!mobileHome && <button type="submit" disabled={loading} className="inline-flex items-center gap-1 rounded bg-fw-accent px-3 py-2 text-fw-accent-text disabled:opacity-50"><Search size={16} /> Search</button>}
+            <input ref={queryInputRef} id={queryInputId} data-history-query-input value={query} onChange={event => { const value = event.target.value; setQuery(value); onDraftChange?.({ query: value, agentName, sessionId }) }} placeholder={t('historySearch.queryPlaceholder')} className="min-w-0 flex-1 rounded border border-fw-border bg-fw-canvas px-3 py-2 text-fw-text-strong" />
+            {!mobileHome && <button type="submit" disabled={loading} className="inline-flex items-center gap-1 rounded bg-fw-accent px-3 py-2 text-fw-accent-text disabled:opacity-50"><Search size={16} /> {t('historySearch.submit')}</button>}
           </div>
           <div className="flex flex-wrap gap-2">
-            <label className="min-w-36 flex-1 text-xs">Agent (optional)
-              <input value={agentName} onChange={event => { const value = event.target.value; setAgentName(value); onDraftChange?.({ query, agentName: value, sessionId }) }} placeholder="All agents" className="mt-1 w-full rounded border border-fw-border bg-fw-canvas px-2 py-1.5 text-sm text-fw-text-strong" />
+            <label className="min-w-36 flex-1 text-xs">{t('historySearch.agent')}
+              <input value={agentName} onChange={event => { const value = event.target.value; setAgentName(value); onDraftChange?.({ query, agentName: value, sessionId }) }} placeholder={t('historySearch.allAgents')} className="mt-1 w-full rounded border border-fw-border bg-fw-canvas px-2 py-1.5 text-sm text-fw-text-strong" />
             </label>
-            <label className="min-w-40 flex-[2] text-xs">Session (optional)
-              <input list={sessionDatalistId} data-history-session-input value={sessionId} onChange={event => { const value = event.target.value; setSessionId(value); onDraftChange?.({ query, agentName, sessionId: value }) }} placeholder="All sessions" className="mt-1 w-full rounded border border-fw-border bg-fw-canvas px-2 py-1.5 text-sm text-fw-text-strong" />
+            <label className="min-w-40 flex-[2] text-xs">{t('historySearch.session')}
+              <input list={sessionDatalistId} data-history-session-input value={sessionId} onChange={event => { const value = event.target.value; setSessionId(value); onDraftChange?.({ query, agentName, sessionId: value }) }} placeholder={t('historySearch.allSessions')} className="mt-1 w-full rounded border border-fw-border bg-fw-canvas px-2 py-1.5 text-sm text-fw-text-strong" />
               <datalist id={sessionDatalistId} data-history-session-list>{knownSessions.map(id => <option key={id} value={id} />)}</datalist>
             </label>
           </div>
-          {searchHint && <p data-history-search-hint role="status" className="text-xs text-fw-text-muted">{searchHint}</p>}
+          {searchHint && <p data-history-search-hint role="status" className="text-xs text-fw-text-muted">{searchHint()}</p>}
         </form>
-        {loading && <p role="status">Searching…</p>}
+        {loading && <p role="status">{t('historySearch.searching')}</p>}
         {error && <p role="alert" className="rounded border border-fw-warning p-3 text-fw-warning">{error}</p>}
-        {searched && !loading && results.length === 0 && <p>No history found.</p>}
+        {searched && !loading && results.length === 0 && <p>{t('historySearch.noResults')}</p>}
         <div className="space-y-5" data-history-search-results>
           {results.map((result, index) => (
             <section key={`${result.key}:${index}`} data-history-result={result.key} className="min-w-0 rounded-lg border border-fw-border bg-fw-surface p-3 sm:p-4">
@@ -328,7 +332,7 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
                     {result.sessionId}{sessionMetadata.get(result.sessionId)?.displayName && ` (${sessionMetadata.get(result.sessionId)?.displayName})`}
                   </span>
                   <a href={makeFoxwarmPopupUrl(window.location.href, { kind: 'chat', sessionId: sessionMetadata.get(result.sessionId)?.sessionId || result.sessionId }).toString()}
-                    target={onOpenSession ? undefined : '_blank'} rel="noopener noreferrer" title="Open session" aria-label="Open session"
+                    target={onOpenSession ? undefined : '_blank'} rel="noopener noreferrer" title={t('system.sessions.open')} aria-label={t('system.sessions.open')}
                     className="shrink-0 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
                     onClick={event => {
                       if (!onOpenSession || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
@@ -338,13 +342,13 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
                 </span>
                 <HistoryStartTime messages={result.messages} />
               </header>
-              {result.kind === 'unavailable' ? <p className="text-sm">The original messages are unavailable. {result.fallbackExcerpt && <span>Cached excerpt: {result.fallbackExcerpt}</span>}</p> : (
+              {result.kind === 'unavailable' ? <p className="text-sm">{t('historySearch.unavailable')} {result.fallbackExcerpt && <span>{t('historySearch.cachedExcerpt', { excerpt: result.fallbackExcerpt })}</span>}</p> : (
                 <>
                   {result.hasEarlier && <div className="mb-3"><HistoryRangeRow result={result} direction="earlier" onLoad={() => void load(result.key, 'earlier')} /></div>}
                   {!result.hasEarlier && !result.hasLater && !!result.firstSeq && <div className="mb-3"><HistoryRangeRow result={result} /></div>}
                   <ChatTimeline sessionId={result.sessionId} messages={result.messages} isMobile={isMobile} timelineView={timelineView} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} />
                   {result.hasLater && <div className="mt-3"><HistoryRangeRow result={result} direction="later" onLoad={() => void load(result.key, 'later')} /></div>}
-                  {result.matchedFacts?.map((fact, factIndex) => <p key={factIndex} className="mt-2 text-xs text-fw-text-muted">Matched memory fact{fact.kind ? ` (${fact.kind})` : ''}: {fact.text}</p>)}
+                  {result.matchedFacts?.map((fact, factIndex) => <p key={factIndex} className="mt-2 text-xs text-fw-text-muted">{fact.kind ? t('historySearch.factKind', { kind: fact.kind, text: fact.text }) : t('historySearch.fact', { text: fact.text })}</p>)}
                   {result.error && <p role="alert" className="mt-2 text-sm text-fw-warning">{result.error}</p>}
                 </>
               )}
@@ -356,7 +360,7 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
   )
 
   const mobileView = mobileHome ? <div className="mobile-page-root mobile-history-page relative h-full min-h-0">
-    <MobilePageHeader title="Search" actions={<button type="submit" form={`history-form-${instanceId}`} disabled={loading} aria-label="Search history" className="mobile-header-circle"><Search size={20}/></button>} />
+    <MobilePageHeader title={t('historySearch.mobileTitle')} actions={<button type="submit" form={`history-form-${instanceId}`} disabled={loading} aria-label={t('historySearch.title')} className="mobile-header-circle"><Search size={20}/></button>} />
     {view}
   </div> : view
   return header === undefined ? mobileView : <WorkbenchTabHeaderProvider value={header}>{mobileView}</WorkbenchTabHeaderProvider>

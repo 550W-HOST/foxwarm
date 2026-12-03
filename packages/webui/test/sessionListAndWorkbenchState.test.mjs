@@ -71,7 +71,6 @@ test('bounded tree rows use exact item counts before loading arbitrary-depth bra
 
 test('agent/session creation helpers keep an empty session ID random', async () => {
   const {
-    RANDOM_SESSION_ID_PLACEHOLDER,
     agentStartLocation,
     buildAgentCreationBody,
     buildSessionCreationBody,
@@ -86,7 +85,6 @@ test('agent/session creation helpers keep an empty session ID random', async () 
   assert.deepEqual(buildSessionCreationBody('main', ''), { agentId: 'main' })
   assert.deepEqual(buildSessionCreationBody('worker', ' custom '), { agentId: 'worker', sessionId: 'custom' })
   assert.equal(Object.hasOwn(buildSessionCreationBody('main', ''), 'sessionId'), false)
-  assert.notEqual(buildSessionCreationBody('main', '').sessionId, RANDOM_SESSION_ID_PLACEHOLDER)
   assert.deepEqual(buildAgentCreationBody(' builder ', { inheritAgent: null, defaultNode: 'box', defaultCwd: ' /srv/a  b ' }), { agentId: 'builder', defaultNode: 'box', defaultCwd: '/srv/a  b' })
   assert.deepEqual(buildAgentCreationBody('plain'), { agentId: 'plain' })
   assert.equal(agentStartLocation({ id: 'none' }), null)

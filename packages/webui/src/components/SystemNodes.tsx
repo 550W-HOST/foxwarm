@@ -12,7 +12,8 @@ import NodeLaunchActions, { type NodeLaunchHandlers } from './NodeLaunchActions'
 import { nodeLaunchDefaultPath, type NodeLaunchContext } from '../nodeLaunch'
 import { getArchitectureSessionNodeId } from '../architectureOperations'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
-import { formatRelativeTime } from '../i18n'
+import { formatDateTime, formatRelativeTime } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 /** Pane width below which the table becomes a two-line list. */
 const NODE_TABLE_MIN_WIDTH = 640
@@ -37,6 +38,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
   /** Approvals already watched by the page, so this section doesn't poll a second time. */
   pending?: ReturnType<typeof useNodePendingApprovals>
 }) {
+  const { t, rich } = useI18n()
   const ref = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(0)
   useLayoutEffect(() => {
@@ -74,39 +76,39 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
   // differs from both.
   const nodeId = (node: WebUiNodeTarget) => node.id !== node.displayName ? node.id : ''
   const nodeType = (node: WebUiNodeTarget) => node.type !== node.id && node.type !== node.displayName ? node.type : ''
-  const lastSeen = (node: WebUiNodeTarget) => node.id === 'master' ? 'This server' : node.online ? 'Connected' : node.lastSeenAt ? formatRelativeTime(node.lastSeenAt) : '—'
+  const lastSeen = (node: WebUiNodeTarget) => node.id === 'master' ? t('systemNodes.thisServer') : node.online ? t('systemNodes.connected') : node.lastSeenAt ? formatRelativeTime(node.lastSeenAt) : '—'
   const sessionsCell = (node: WebUiNodeTarget) => {
     const total = sessionCounts.get(node.id) || 0
     if (!total) return <span className="text-fw-text-muted">—</span>
     const running = active.get(node.id) || 0
-    return <button type="button" data-node-sessions-link={node.id} onClick={() => onShowSessions(node.id)} className="whitespace-nowrap text-fw-accent hover:underline">{total}{running ? <span className="ml-1 text-fw-text-muted">({running} active)</span> : null}</button>
+    return <button type="button" data-node-sessions-link={node.id} onClick={() => onShowSessions(node.id)} className="whitespace-nowrap text-fw-accent hover:underline">{total}{running ? <span className="ml-1 text-fw-text-muted">{t('systemNodes.active', { count: running })}</span> : null}</button>
   }
   const launchActions = (node: WebUiNodeTarget) => launch ? <NodeLaunchActions node={node} path={nodeLaunchDefaultPath(node.id, launch.current)} onOpenCode={launch.onOpenCode} onOpenTerminal={launch.onOpenTerminal} /> : null
   const actions = (node: WebUiNodeTarget) => node.credentialManaged ? (
-    <button type="button" aria-label={`More actions for ${node.displayName}`} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
+    <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
       onClick={event => setMenu({ node, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget })}
       className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><MoreHorizontal className="h-4 w-4" /></button>
   ) : null
   const menuEntries: ContextMenuEntry[] = menu ? [
-    ...(menu.node.type === 'cli-node' || menu.node.type === 'shell-node' ? [{ key: 'command', label: 'Start command', icon: <Terminal size={16} />, onSelect: () => setNodeAction({ node: menu.node, action: 'command' }) }] : []),
-    { key: 'delete', label: 'Delete', icon: <Trash2 size={16} />, danger: true, onSelect: () => setNodeAction({ node: menu.node, action: 'delete' }) },
+    ...(menu.node.type === 'cli-node' || menu.node.type === 'shell-node' ? [{ key: 'command', label: t('systemNodes.startCommand'), icon: <Terminal size={16} />, onSelect: () => setNodeAction({ node: menu.node, action: 'command' }) }] : []),
+    { key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setNodeAction({ node: menu.node, action: 'delete' }) },
   ] : []
-  const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={`Details of ${node.displayName}`} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
+  const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (
     <div className="flex flex-wrap items-center gap-1.5 py-1" data-node-details={node.id}>
       {node.id !== node.displayName ? <span className="font-mono text-[11px] text-fw-text-muted">{node.id}</span> : null}
       {Object.entries(node.services || {}).map(([name, version]) => <span key={name} className="rounded bg-fw-surface-sunken px-2 py-0.5 font-mono text-[11px] text-fw-text-muted">{name} v{version}</span>)}
-      {node.lastSeenAt ? <span className="text-xs text-fw-text-muted">Last seen {new Date(node.lastSeenAt).toLocaleString()}</span> : null}
-      {node.unavailable ? <span className="text-xs text-fw-text-muted">Not in the node directory.</span> : null}
+      {node.lastSeenAt ? <span className="text-xs text-fw-text-muted">{t('systemNodes.lastSeenAt', { time: formatDateTime(node.lastSeenAt) })}</span> : null}
+      {node.unavailable ? <span className="text-xs text-fw-text-muted">{t('nodes.status.notInDirectory')}</span> : null}
     </div>
   ) : null
   return (
     <div ref={ref} className="pb-4" data-node-surface>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3 px-1">
-        <p className="text-xs text-fw-text-muted" data-system-summary="nodes">Online {online} · Total {nodes.length}</p>
+        <p className="text-xs text-fw-text-muted" data-system-summary="nodes">{t('systemNodes.summary', { online, total: nodes.length })}</p>
         <div className="flex items-center gap-2">
-          {pending.total > 0 && !pending.error ? <button type="button" onClick={() => setOnboardingOpen(true)} className="text-xs font-medium text-fw-accent hover:underline" data-node-pending-count>{pending.total} pending approval{pending.total === 1 ? '' : 's'}</button> : null}
-          <button type="button" data-node-onboarding-open onClick={() => setOnboardingOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text"><Plus className="h-3.5 w-3.5" />New nodes</button>
+          {pending.total > 0 && !pending.error ? <button type="button" onClick={() => setOnboardingOpen(true)} className="text-xs font-medium text-fw-accent hover:underline" data-node-pending-count>{t('nodes.pendingApprovals', { count: pending.total })}</button> : null}
+          <button type="button" data-node-onboarding-open onClick={() => setOnboardingOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text"><Plus className="h-3.5 w-3.5" />{t('nodes.addNodes')}</button>
         </div>
       </div>
       {error || pending.error ? <p role="alert" className="mb-2 text-sm text-fw-danger">{error || pending.error}</p> : null}
@@ -120,7 +122,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
                   <div className="min-w-0 flex-1"><div className="truncate text-sm font-medium text-fw-text-strong">{node.displayName}</div><div className="mt-0.5 truncate text-xs text-fw-text-muted">{[nodeId(node), nodeType(node), lastSeen(node)].filter(Boolean).join(' · ')}</div>{protocolNote(node)}</div>
                   {status(node)}{launchActions(node)}{actions(node)}
                 </div>
-                <div className="mt-1 pl-6 text-xs text-fw-text-muted">Sessions {sessionsCell(node)}</div>
+                <div className="mt-1 pl-6 text-xs text-fw-text-muted">{rich('systemNodes.sessionsCell', { sessions: sessionsCell(node) })}</div>
                 <div className="pl-6">{details(node)}</div>
               </li>
             ))}
@@ -128,7 +130,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
         ) : (
           <table className="w-full text-left text-xs" data-system-node-table="table">
             <thead className="text-[11px] text-fw-text-muted">
-              <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">Node</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Type</th><th className="px-3 py-2 font-medium">Last seen</th><th className="px-3 py-2 font-medium">Sessions</th><th className="px-2 py-2"><span className="sr-only">Actions</span></th></tr>
+              <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">{t('systemNodes.column.node')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.status')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.type')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.lastSeen')}</th><th className="px-3 py-2 font-medium">{t('systemNodes.column.sessions')}</th><th className="px-2 py-2"><span className="sr-only">{t('systemNodes.column.actions')}</span></th></tr>
             </thead>
             <tbody className="divide-y divide-fw-border-muted">
               {rows.map(node => (

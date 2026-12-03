@@ -9,6 +9,8 @@ export const LOCALES = ['en', 'zh-CN'] as const
 export type Locale = (typeof LOCALES)[number]
 export type LocalePreference = 'auto' | Locale
 export type MessageKey = keyof EnglishCatalog
+/** A key whose message takes no parameters, for label maps indexed at run time. */
+export type PlainMessageKey = { [Key in MessageKey]: MessageArgs<EnglishCatalog[Key]> extends [] ? Key : never }[MessageKey]
 
 /** Each language named in its own language, as the language setting lists them. */
 export const LOCALE_NAMES: Readonly<Record<Locale, string>> = { en: 'English', 'zh-CN': '简体中文' }

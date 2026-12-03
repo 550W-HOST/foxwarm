@@ -11,4 +11,5 @@ export default {
   'common.loading': 'Loading…',
   'common.agentLabel': 'Agent: {agent}',
   'common.nodeLabel': 'Node: {node}',
+  'common.back': 'Back',
 } as const

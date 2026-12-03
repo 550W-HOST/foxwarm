@@ -1,4 +1,5 @@
 // System › Webhooks: read-only projection of GET /api/webhooks.
+import { t, type MessageKey } from './i18n'
 
 export type WebhookOutcome =
   | 'delivered' | 'duplicate' | 'ignored' | 'queued' | 'running' | 'completed' | 'paused' | 'failed'
@@ -39,19 +40,19 @@ export type WebhookRow = {
 
 export type WebhookTone = 'success' | 'danger' | 'warning' | 'muted' | 'active'
 
-export const WEBHOOK_OUTCOME_LABELS: Record<WebhookOutcome, string> = {
-  delivered: 'Delivered',
-  duplicate: 'Duplicate',
-  ignored: 'Ignored',
-  queued: 'Queued',
-  running: 'Running',
-  completed: 'Completed',
-  paused: 'Paused',
-  failed: 'Failed',
-  rejected: 'Rejected',
-  'rate-limited': 'Rate limited',
-  unavailable: 'Not delivered',
-}
+export const WEBHOOK_OUTCOME_LABELS = {
+  delivered: 'systemWebhooks.outcome.delivered',
+  duplicate: 'systemWebhooks.outcome.duplicate',
+  ignored: 'systemWebhooks.outcome.ignored',
+  queued: 'systemWebhooks.outcome.queued',
+  running: 'systemWebhooks.outcome.running',
+  completed: 'systemWebhooks.outcome.completed',
+  paused: 'systemWebhooks.outcome.paused',
+  failed: 'systemWebhooks.outcome.failed',
+  rejected: 'systemWebhooks.outcome.rejected',
+  'rate-limited': 'systemWebhooks.outcome.rateLimited',
+  unavailable: 'systemWebhooks.outcome.unavailable',
+} as const satisfies Record<WebhookOutcome, MessageKey>
 
 export const webhookOutcomeTone = (outcome: string): WebhookTone =>
   outcome === 'delivered' || outcome === 'completed' ? 'success'
@@ -61,13 +62,13 @@ export const webhookOutcomeTone = (outcome: string): WebhookTone =>
           : 'muted'
 
 export const webhookVerifyLabel = (row: Pick<WebhookRow, 'verify' | 'header'>) =>
-  row.verify === 'github' ? 'GitHub signature'
-    : row.verify === 'bearer' ? 'Bearer token'
-      : `Secret in ${row.header || 'header'}`
+  row.verify === 'github' ? t('systemWebhooks.verify.github')
+    : row.verify === 'bearer' ? t('systemWebhooks.verify.bearer')
+      : row.header ? t('systemWebhooks.verify.header', { header: row.header }) : t('systemWebhooks.verify.headerUnnamed')
 
 export const webhookActionLabel = (row: Pick<WebhookRow, 'action' | 'wake'>) =>
-  row.action === 'toolscript' ? 'Run a ToolScript handler'
-    : row.wake ? 'Message the session' : 'Message the session without waking it'
+  row.action === 'toolscript' ? t('systemWebhooks.action.toolscript')
+    : row.wake ? t('systemWebhooks.action.message') : t('systemWebhooks.action.messageQuiet')
 
 /** Event and GitHub action of one delivery, such as `pull_request · opened`; empty without an event. */
 export const webhookDeliveryTitle = (delivery: WebhookDelivery) =>
