@@ -3,10 +3,16 @@ import { USAGE_TABLE_FIRST_COLUMN as STICKY_FIRST } from './SystemShared'
 import { formatUsageNumber } from './TokenUsageDetails'
 import { usageGroupLabel, type UsageGroup, type UsageReport } from '../usageOverview'
 import {
-  formatDetectionTime, formatRedactionFailure, formatRedactionLabel, redactionFailureCount, type UsageRedaction,
+  formatRedactionFailure, formatRedactionLabel, redactionFailureCount, type UsageRedaction,
 } from '../textRedaction'
-import { formatCount } from '../i18n'
+import { formatCount, formatDuration, t } from '../i18n'
 import { useI18n } from '../i18n/react'
+
+// Average detection time, in the units of the usage details.
+const formatDetection = (milliseconds: number) =>
+  milliseconds < 1000 ? t('systemUsage.redaction.ms', { value: Math.round(milliseconds) })
+    : milliseconds < 10_000 ? t('systemUsage.redaction.seconds', { value: (milliseconds / 1000).toFixed(1) })
+      : formatDuration(milliseconds)
 
 const entries = (values: Record<string, number>) => Object.entries(values).filter(([, value]) => value > 0).sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
 
@@ -53,7 +59,7 @@ export default function SystemUsageRedaction({ report, groupingLabel }: { report
           <Stat data="requests" label={t('systemUsage.redaction.requests')} value={formatCount(redaction.attempts)} />
           <Stat data="replacements" label={t('systemUsage.redaction.replacements')} value={formatCount(redaction.replacements)}
             detail={redaction.literal ? t('systemUsage.redaction.known', { count: formatCount(redaction.literal) }) : undefined} />
-          <Stat data="detection" label={t('systemUsage.redaction.detectionTime')} value={redaction.attempts ? formatDetectionTime(averageDetection(redaction)) : '—'}
+          <Stat data="detection" label={t('systemUsage.redaction.detectionTime')} value={redaction.attempts ? formatDetection(averageDetection(redaction)) : '—'}
             detail={redaction.attempts ? t('systemUsage.redaction.perRequestCached', { share: cacheShare(redaction) }) : undefined} />
           <Stat data="failures" label={t('systemUsage.redaction.failures')} value={formatCount(failures)}
             detail={failures ? t('systemUsage.redaction.notSent') : undefined} />
@@ -84,7 +90,7 @@ export default function SystemUsageRedaction({ report, groupingLabel }: { report
                   <td className={`${STICKY_FIRST} truncate px-4 py-2 font-medium text-fw-text-strong`} title={group.key ?? undefined}>{usageGroupLabel(group)}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text">{formatCount(item.attempts)}</td>
                   <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={labelTitle || undefined}>{formatUsageNumber(item.replacements)}</td>
-                  <td className="hidden whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text sm:table-cell" title={t('systemUsage.redaction.perRequest')}>{item.attempts ? formatDetectionTime(averageDetection(item)) : '—'}</td>
+                  <td className="hidden whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text sm:table-cell" title={t('systemUsage.redaction.perRequest')}>{item.attempts ? formatDetection(averageDetection(item)) : '—'}</td>
                   <td className={`whitespace-nowrap py-2 pl-2 pr-4 text-right tabular-nums md:pl-4 ${groupFailures ? 'text-fw-warning' : 'text-fw-text-muted'}`} title={failureTitle || undefined}>{formatCount(groupFailures)}</td>
                 </tr>
               )

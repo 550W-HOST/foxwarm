@@ -5,6 +5,7 @@ import common from './common'
 import format from './format'
 import historySearch from './historySearch'
 import language from './language'
+import nodeSetup from './nodeSetup'
 import nodes from './nodes'
 import runtimeStatus from './runtimeStatus'
 import sessionList from './sessionList'
@@ -21,6 +22,6 @@ import tasks from './tasks'
 import type { EnglishCatalog } from '../en'
 import type { Translation } from '../types'
 
-const zhCN: Translation<EnglishCatalog> = { ...agentCreation, ...common, ...format, ...historySearch, ...language, ...nodes, ...runtimeStatus, ...sessionList, ...sessionRow, ...sidebar, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks }
+const zhCN: Translation<EnglishCatalog> = { ...agentCreation, ...common, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...runtimeStatus, ...sessionList, ...sessionRow, ...sidebar, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks }
 
 export default zhCN

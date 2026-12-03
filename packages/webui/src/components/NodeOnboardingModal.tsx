@@ -5,6 +5,8 @@ import AndroidPairingDetails from './AndroidPairingDetails'
 import NodeSetupQr from './NodeSetupQr'
 import { API_BASE_PATH } from '../config'
 import Select from './Select'
+import { formatDateTime, t } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 const BROWSER_PACKAGES = [{ value: 'chrome', label: 'Chrome / Chromium' }, { value: 'firefox', label: 'Firefox 153+' }]
 
@@ -53,13 +55,13 @@ export function useNodePendingApprovals(enabled: boolean, options: { background?
       try {
         const response = await fetch(`${API_BASE_PATH}/nodes/onboarding/pending?offset=${offset}`, { signal: controller.signal, cache: 'no-store' })
         const payload = await response.json()
-        if (!response.ok) throw new Error(payload.error || 'Could not load pending requests.')
+        if (!response.ok) throw new Error(payload.error || t('nodeSetup.error.loadPending'))
         if (!disposed && request === controller) {
           setPage(payload); setError('')
           if (!payload.items.length && offset > 0 && payload.total <= offset) setOffset(Math.max(0, Math.floor((Math.max(1, payload.total) - 1) / 50) * 50))
         }
       } catch (failure) {
-        if (!disposed && request === controller && !controller.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not load pending requests.')
+        if (!disposed && request === controller && !controller.signal.aborted) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.loadPending'))
       } finally { if (request === controller) request = undefined }
     }
     reloadRef.current = () => load(true)
@@ -80,22 +82,24 @@ export function useNodePendingApprovals(enabled: boolean, options: { background?
 }
 
 const methods = [
-  { id: 'bareMetal', label: 'Linux CLI', detail: 'Install a full CLI Node on a Linux host.' },
-  { id: 'interactive', label: 'Interactive CLI', detail: 'Open the CLI with local tool approvals and chat.' },
-  { id: 'windowsShell', label: 'Windows Shell', detail: 'Use Windows PowerShell for commands only, without Node.js.' },
-  { id: 'shell', label: 'Linux Shell', detail: 'Use POSIX sh and curl for commands only.' },
-  { id: 'docker', label: 'Docker', detail: 'Run the CLI Node in a container.' },
-  { id: 'android', label: 'Android', detail: 'Connect an Android 11 or later phone with the Foxwarm Node app.' },
-  { id: 'browser', label: 'Browser', detail: 'Share existing Chrome, Chromium, or Firefox tabs and windows.' },
-  { id: 'windows', label: 'Windows CLI', detail: 'Download and run the PowerShell launcher.' },
-]
+  { id: 'bareMetal', label: 'nodeSetup.method.bareMetal', detail: 'nodeSetup.method.bareMetalDetail' },
+  { id: 'interactive', label: 'nodeSetup.method.interactive', detail: 'nodeSetup.method.interactiveDetail' },
+  { id: 'windowsShell', label: 'nodeSetup.method.windowsShell', detail: 'nodeSetup.method.windowsShellDetail' },
+  { id: 'shell', label: 'nodeSetup.method.shell', detail: 'nodeSetup.method.shellDetail' },
+  { id: 'docker', label: 'nodeSetup.method.docker', detail: 'nodeSetup.method.dockerDetail' },
+  { id: 'android', label: 'nodeSetup.method.android', detail: 'nodeSetup.method.androidDetail' },
+  { id: 'browser', label: 'nodeSetup.method.browser', detail: 'nodeSetup.method.browserDetail' },
+  { id: 'windows', label: 'nodeSetup.method.windows', detail: 'nodeSetup.method.windowsDetail' },
+] as const
+type SetupMethod = typeof methods[number]['id']
 
 export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }: {
   pending: ReturnType<typeof useNodePendingApprovals>
   onClose: () => void
   onNodesChanged: () => Promise<void>
 }) {
-  const [method, setMethod] = useState('bareMetal')
+  const { rich } = useI18n()
+  const [method, setMethod] = useState<SetupMethod>('bareMetal')
   const [baseUrl, setBaseUrl] = useState('')
   const [nodeId, setNodeId] = useState('my-node')
   const [installDir, setInstallDir] = useState('/opt/foxwarm-node')
@@ -129,7 +133,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
     try {
       const response = await fetch(`${API_BASE_PATH}/nodes/onboarding/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: controller.signal, cache: 'no-store' })
       const payload = await response.json()
-      if (!response.ok) throw new Error(payload.error || 'The request could not be completed.')
+      if (!response.ok) throw new Error(payload.error || t('nodeSetup.error.request'))
       return payload
     } finally { requests.current.delete(controller) }
   }, [])
@@ -151,7 +155,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
     const fallbackUrl = `${window.location.origin}${API_BASE_PATH.slice(0, -4)}`
     void post('commands', { fallbackUrl }).then(payload => {
       if (mounted.current) { setBaseUrl(payload.baseUrl); setCommands(payload.commands) }
-    }).catch(failure => { if (mounted.current) setError(failure instanceof Error ? failure.message : 'Could not load setup commands.') })
+    }).catch(failure => { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.loadCommands')) })
       .finally(() => { if (mounted.current) setBusy(false) })
     return () => { mounted.current = false; requests.current.forEach(controller => controller.abort()); requests.current.clear(); document.removeEventListener('keydown', escape); if (previousFocus instanceof HTMLElement) previousFocus.focus() }
   }, [post])
@@ -164,7 +168,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
         if (direct && created) setCreated({ ...created, commands: payload.commands })
         else { setBaseUrl(payload.baseUrl); setCommands(payload.commands) }
       }
-    } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : 'Could not update commands.') }
+    } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.updateCommands')) }
     finally { if (mounted.current) setBusy(false) }
   }
   const createNode = async () => {
@@ -172,27 +176,27 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
     try {
       const payload = await post('create', { baseUrl, nodeId, installDir })
       if (mounted.current) { setCreated(payload); await onNodesChanged() }
-    } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : 'Could not create this Node.') }
+    } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.create')) }
     finally { if (mounted.current) setBusy(false) }
   }
   const approve = async (request: PendingRequest) => {
     setApproving(request.id); setApprovalError(''); setApprovalNotice('')
     try {
       const payload = await post('approve', { pendingId: request.id })
-      if (mounted.current) setApprovalNotice(`${payload.nodeId} approved.${payload.deliveredLive ? '' : ' Start the Node again to connect.'}`)
+      if (mounted.current) setApprovalNotice(payload.deliveredLive ? t('nodeSetup.pending.approved', { node: payload.nodeId }) : t('nodeSetup.pending.approvedRestart', { node: payload.nodeId }))
       await Promise.all([pending.refresh(), onNodesChanged()])
     } catch (failure) {
-      if (mounted.current) { setApprovalError(failure instanceof Error ? failure.message : 'Could not approve this request.'); await pending.refresh() }
+      if (mounted.current) { setApprovalError(failure instanceof Error ? failure.message : t('nodeSetup.error.approve')); await pending.refresh() }
     } finally { if (mounted.current) setApproving(null) }
   }
-  const selectMethod = async (nextMethod: string) => {
+  const selectMethod = async (nextMethod: SetupMethod) => {
     setMethod(nextMethod); setCopied(false); setBrowserCopied(null); setError('')
     if (nextMethod !== 'browser' || pairingToken) return
     setBusy(true)
     try {
       const payload = await post('browser', { baseUrl })
       if (mounted.current) { setBaseUrl(payload.baseUrl); setPairingToken(payload.pairingToken) }
-    } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : 'Could not load Browser setup.') }
+    } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.browser')) }
     finally { if (mounted.current) setBusy(false) }
   }
   const copyBrowserDetail = async (field: 'address' | 'token') => {
@@ -200,7 +204,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
     try {
       await navigator.clipboard.writeText(field === 'address' ? baseUrl : pairingToken)
       if (mounted.current) setBrowserCopied(field)
-    } catch { if (mounted.current) setError(`Copy failed. Select the ${field === 'address' ? 'address' : 'token'} and copy it manually.`) }
+    } catch { if (mounted.current) setError(field === 'address' ? t('nodeSetup.error.copyAddress') : t('nodeSetup.error.copyToken')) }
   }
   const commandKey = method === 'bareMetal' && install ? 'bareMetalInstall' : method === 'docker' && compose ? 'manualCompose' : method
   const command = (direct ? created?.commands[commandKey] : commands[commandKey]) || ''
@@ -209,64 +213,64 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3" onClick={event => { if (event.target === event.currentTarget) close() }}>
       <section ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="node-onboarding-title" className="max-h-[92vh] w-full max-w-3xl overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-5 text-fw-text shadow-xl">
-        <div className="flex items-center justify-between gap-3"><div><h2 id="node-onboarding-title" className="text-lg font-semibold text-fw-text-strong">New nodes</h2><p className="mt-1 text-sm text-fw-text-muted">Choose how to connect a new Node.</p></div><button type="button" aria-label="Close New nodes" onClick={close} className="rounded-lg p-2 hover:bg-fw-hover"><X className="h-5 w-5" /></button></div>
-        <div className="mt-4 flex flex-wrap gap-2">{methods.map(item => <button key={item.id} type="button" disabled={busy} aria-pressed={method === item.id} onClick={() => void selectMethod(item.id)} className={`rounded-lg border px-3 py-2 text-sm ${method === item.id ? 'border-fw-accent-border bg-fw-accent-surface text-fw-accent' : 'border-fw-border hover:bg-fw-hover'}`}>{item.label}</button>)}</div>
-        <p className="mt-2 text-xs text-fw-text-muted">{methods.find(item => item.id === method)?.detail}</p>
+        <div className="flex items-center justify-between gap-3"><div><h2 id="node-onboarding-title" className="text-lg font-semibold text-fw-text-strong">{t('nodeSetup.new.title')}</h2><p className="mt-1 text-sm text-fw-text-muted">{t('nodeSetup.new.intro')}</p></div><button type="button" aria-label={t('nodeSetup.new.close')} onClick={close} className="rounded-lg p-2 hover:bg-fw-hover"><X className="h-5 w-5" /></button></div>
+        <div className="mt-4 flex flex-wrap gap-2">{methods.map(item => <button key={item.id} type="button" disabled={busy} aria-pressed={method === item.id} onClick={() => void selectMethod(item.id)} className={`rounded-lg border px-3 py-2 text-sm ${method === item.id ? 'border-fw-accent-border bg-fw-accent-surface text-fw-accent' : 'border-fw-border hover:bg-fw-hover'}`}>{t(item.label)}</button>)}</div>
+        <p className="mt-2 text-xs text-fw-text-muted">{t(methods.find(item => item.id === method)!.detail)}</p>
         {method === 'browser' ? <div className="mt-4 space-y-3 text-sm">
-          <label className="block text-xs font-medium">Browser<Select aria-label="Browser package" value={browserKind} onChange={value => setBrowserKind(value as 'chrome' | 'firefox')} className={fieldClass} options={BROWSER_PACKAGES} /></label>
+          <label className="block text-xs font-medium">{t('nodeSetup.browser.label')}<Select aria-label={t('nodeSetup.browser.package')} value={browserKind} onChange={value => setBrowserKind(value as 'chrome' | 'firefox')} className={fieldClass} options={BROWSER_PACKAGES} /></label>
           <ol className="list-decimal space-y-2 pl-5">
-            <li><a className="text-fw-accent underline" href={`${API_BASE_PATH.slice(0, -4)}/node/browser-extension${browserKind === 'firefox' ? '-firefox' : ''}.zip`} download>Download Browser Node</a> and extract the ZIP.</li>
-            {browserKind === 'firefox' ? <li>Open about:debugging → This Firefox → Load Temporary Add-on, and select manifest.json in the extracted folder. Reload it after restarting Firefox.</li> : <li>Open Chrome or Chromium extensions, enable Developer mode, choose Load unpacked, and select the extracted folder.</li>}
-            <li>In the extension, enter the address and token below, then Connect. Approve the request here.</li>
-            <li>Share a tab or window with Ask or Auto.</li>
+            <li>{rich('nodeSetup.browser.download', { link: <a className="text-fw-accent underline" href={`${API_BASE_PATH.slice(0, -4)}/node/browser-extension${browserKind === 'firefox' ? '-firefox' : ''}.zip`} download>{t('nodeSetup.browser.downloadLink')}</a> })}</li>
+            {browserKind === 'firefox' ? <li>{t('nodeSetup.browser.firefox')}</li> : <li>{t('nodeSetup.browser.chrome')}</li>}
+            <li>{t('nodeSetup.browser.connect')}</li>
+            <li>{t('nodeSetup.browser.share')}</li>
           </ol>
-          {busy ? <span role="status" className="text-xs text-fw-text-muted">Loading…</span> : null}
+          {busy ? <span role="status" className="text-xs text-fw-text-muted">{t('nodeSetup.loading')}</span> : null}
           <div>
-            <div className="flex items-center justify-between gap-2"><label htmlFor="browser-main-address" className="text-xs font-medium">Main server address</label><button type="button" aria-label="Copy Main server address" disabled={busy || !baseUrl} onClick={() => void copyBrowserDetail('address')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'address' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'address' ? 'Copied' : 'Copy'}</button></div>
-            <input id="browser-main-address" aria-label="Browser Main server address" disabled={busy} value={baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setBrowserCopied(null) }} className={fieldClass} />
+            <div className="flex items-center justify-between gap-2"><label htmlFor="browser-main-address" className="text-xs font-medium">{t('nodeSetup.mainAddress')}</label><button type="button" aria-label={t('nodeSetup.browser.copyAddress')} disabled={busy || !baseUrl} onClick={() => void copyBrowserDetail('address')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'address' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'address' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
+            <input id="browser-main-address" aria-label={t('nodeSetup.browser.address')} disabled={busy} value={baseUrl} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setBrowserCopied(null) }} className={fieldClass} />
           </div>
           <div>
-            <div className="flex items-center justify-between gap-2"><label htmlFor="browser-pairing-token" className="text-xs font-medium">Pairing token</label><button type="button" aria-label="Copy pairing token" disabled={!pairingToken} onClick={() => void copyBrowserDetail('token')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'token' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'token' ? 'Copied' : 'Copy'}</button></div>
-            <input id="browser-pairing-token" aria-label="Browser pairing token" readOnly value={pairingToken} className={`${fieldClass} font-mono`} />
+            <div className="flex items-center justify-between gap-2"><label htmlFor="browser-pairing-token" className="text-xs font-medium">{t('nodeSetup.browser.token')}</label><button type="button" aria-label={t('nodeSetup.browser.copyToken')} disabled={!pairingToken} onClick={() => void copyBrowserDetail('token')} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent disabled:opacity-50">{browserCopied === 'token' ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{browserCopied === 'token' ? t('nodeSetup.copied') : t('nodeSetup.copy')}</button></div>
+            <input id="browser-pairing-token" aria-label={t('nodeSetup.browser.tokenField')} readOnly value={pairingToken} className={`${fieldClass} font-mono`} />
           </div>
         </div> : null}
         {method !== 'browser' ? <>
         {method === 'android' ? <>
           <div className="mt-4 space-y-3" data-android-download>
-            <h3 className="text-sm font-semibold text-fw-text-strong">1. Install the app</h3>
-            <p className="text-sm">Scan with your phone’s camera to download Foxwarm Node. Requires Android 11 or later. Allow installation from your browser when prompted.</p>
-            <NodeSetupQr value="https://foxwarm.net/android" alt="Download Foxwarm Node for Android" failure="Could not create the QR code. Open the download link on your phone." />
+            <h3 className="text-sm font-semibold text-fw-text-strong">{t('nodeSetup.android.install')}</h3>
+            <p className="text-sm">{t('nodeSetup.android.scan')}</p>
+            <NodeSetupQr value="https://foxwarm.net/android" alt={t('nodeSetup.android.downloadAlt')} failure={t('nodeSetup.android.downloadQrFailed')} />
             <a href="https://foxwarm.net/android" target="_blank" rel="noopener noreferrer" className="block break-all text-sm text-fw-accent underline">https://foxwarm.net/android</a>
           </div>
-          <h3 className="mt-5 text-sm font-semibold text-fw-text-strong">2. Connect to your Main server</h3>
-          <p className="mt-2 text-sm">Create a credential below, then scan the pairing QR code in the app or enter the fields manually.</p>
+          <h3 className="mt-5 text-sm font-semibold text-fw-text-strong">{t('nodeSetup.android.connect')}</h3>
+          <p className="mt-2 text-sm">{t('nodeSetup.android.connectIntro')}</p>
         </> : null}
-        {!shellOnly && method !== 'android' ? <fieldset disabled={busy} className="mt-3 flex flex-wrap gap-4 text-sm"><legend className="mb-1 text-xs font-medium">Authentication</legend>{[{ value: false, label: 'Pairing approval' }, { value: true, label: 'Pre-created token' }].map(mode => <label key={mode.label} className="flex items-center gap-2"><input type="radio" name="node-authentication" checked={tokenMode === mode.value} onChange={() => { setTokenMode(mode.value); setCopied(false); setError('') }} />{mode.label}</label>)}</fieldset> : null}
+        {!shellOnly && method !== 'android' ? <fieldset disabled={busy} className="mt-3 flex flex-wrap gap-4 text-sm"><legend className="mb-1 text-xs font-medium">{t('nodeSetup.auth.legend')}</legend>{[{ value: false, label: t('nodeSetup.auth.pairing') }, { value: true, label: t('nodeSetup.auth.token') }].map(mode => <label key={String(mode.value)} className="flex items-center gap-2"><input type="radio" name="node-authentication" checked={tokenMode === mode.value} onChange={() => { setTokenMode(mode.value); setCopied(false); setError('') }} />{mode.label}</label>)}</fieldset> : null}
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <label className="text-xs font-medium">{method === 'android' ? 'Main server address' : 'Reachable address'}<input aria-label={method === 'android' ? 'Main server address' : 'Reachable address'} readOnly={method === 'android' && !!created} disabled={busy || (direct && !!created && method !== 'android')} value={address} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setCopied(false) }} className={fieldClass} /></label>
-          <label className="text-xs font-medium">{method === 'android' ? 'Node ID' : 'Node name'}<input aria-label={method === 'android' ? 'Node ID' : 'Node name'} readOnly={method === 'android' && !!created} value={name} onChange={event => { setNodeId(event.target.value); setCommands({}); setCopied(false) }} disabled={busy || (direct && !!created && method !== 'android')} className={fieldClass} /></label>
-          {method === 'bareMetal' ? <label className="text-xs font-medium">Installation directory<input aria-label="Installation directory" disabled={busy} value={installDir} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
+          <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')}<input aria-label={method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')} readOnly={method === 'android' && !!created} disabled={busy || (direct && !!created && method !== 'android')} value={address} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setCopied(false) }} className={fieldClass} /></label>
+          <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')}<input aria-label={method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')} readOnly={method === 'android' && !!created} value={name} onChange={event => { setNodeId(event.target.value); setCommands({}); setCopied(false) }} disabled={busy || (direct && !!created && method !== 'android')} className={fieldClass} /></label>
+          {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={installDir} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
         </div>
-        {method === 'bareMetal' ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />Start automatically with systemd</label> : null}
-        {method === 'docker' ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={compose} onChange={event => { setCompose(event.target.checked); setCopied(false) }} />Manual Docker Compose</label> : null}
+        {method === 'bareMetal' ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
+        {method === 'docker' ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={compose} onChange={event => { setCompose(event.target.checked); setCopied(false) }} />{t('nodeSetup.compose')}</label> : null}
         <div className="mt-3 flex items-center gap-2">
-          {direct && !created ? <button type="button" disabled={busy || !address || !name} onClick={() => void createNode()} className="inline-flex items-center gap-2 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"><Plus className="h-4 w-4" />Create</button> : !shellOnly && method !== 'android' ? <button type="button" disabled={busy || !address || !name} onClick={() => void updateCommands()} className="inline-flex items-center gap-2 rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50"><RefreshCw className="h-4 w-4" />Update command</button> : null}
-          {busy ? <span role="status" className="text-xs text-fw-text-muted">Loading…</span> : null}
+          {direct && !created ? <button type="button" disabled={busy || !address || !name} onClick={() => void createNode()} className="inline-flex items-center gap-2 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"><Plus className="h-4 w-4" />{t('nodeSetup.create')}</button> : !shellOnly && method !== 'android' ? <button type="button" disabled={busy || !address || !name} onClick={() => void updateCommands()} className="inline-flex items-center gap-2 rounded-lg border border-fw-border px-3 py-2 text-sm hover:bg-fw-hover disabled:opacity-50"><RefreshCw className="h-4 w-4" />{t('nodeSetup.updateCommand')}</button> : null}
+          {busy ? <span role="status" className="text-xs text-fw-text-muted">{t('nodeSetup.loading')}</span> : null}
         </div>
         {method === 'android' ? <>
           {created ? <AndroidPairingDetails pairing={created.androidPairing} /> : null}
-        </> : direct && created ? <p className="mt-2 text-sm">{created.nodeId} created. Copy its command before closing.</p> : null}
+        </> : direct && created ? <p className="mt-2 text-sm">{t('nodeSetup.created', { node: created.nodeId })}</p> : null}
         {error ? <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p> : null}
-        {command && method !== 'android' ? <div className="mt-4 rounded-xl border border-fw-border bg-fw-canvas"><div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2"><span className="text-xs text-fw-text-muted">Run on the new Node</span><button type="button" onClick={() => { void navigator.clipboard.writeText(command).then(() => { if (mounted.current) setCopied(true) }).catch(() => { if (mounted.current) setError('Copy failed. Select the command and copy it manually.') }) }} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent">{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? 'Copied' : 'Copy command'}</button></div><pre data-node-command className="overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-5"><code>{command}</code></pre></div> : null}
-        <p className="mt-2 text-xs text-fw-text-muted">{method === 'android' ? 'Keep this QR code and credential private. Save them in the app before closing.' : 'Keep setup commands private. They contain credentials.'}</p>
+        {command && method !== 'android' ? <div className="mt-4 rounded-xl border border-fw-border bg-fw-canvas"><div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2"><span className="text-xs text-fw-text-muted">{t('nodeSetup.runOnNode')}</span><button type="button" onClick={() => { void navigator.clipboard.writeText(command).then(() => { if (mounted.current) setCopied(true) }).catch(() => { if (mounted.current) setError(t('nodeSetup.error.copyCommand')) }) }} className="inline-flex items-center gap-1.5 text-xs font-medium text-fw-accent">{copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}{copied ? t('nodeSetup.copied') : t('nodeSetup.copyCommand')}</button></div><pre data-node-command className="overflow-x-auto whitespace-pre-wrap break-all p-3 text-xs leading-5"><code>{command}</code></pre></div> : null}
+        <p className="mt-2 text-xs text-fw-text-muted">{method === 'android' ? t('nodeSetup.keepQrPrivate') : t('nodeSetup.keepCommandsPrivate')}</p>
         </> : error ? <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p> : null}
-        <div className="mt-5 border-t border-fw-border pt-4"><div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-fw-text-strong">Pending approvals{pending.total ? ` (${pending.total})` : ''}</h3><button type="button" onClick={() => { setApprovalError(''); setApprovalNotice(''); void pending.refresh() }} aria-label="Refresh pending approvals" className="rounded-lg p-2 hover:bg-fw-hover"><RefreshCw className="h-4 w-4" /></button></div>
-          <p className="mt-1 text-xs text-fw-text-muted">Approve only requests from Nodes you recognize.</p>
+        <div className="mt-5 border-t border-fw-border pt-4"><div className="flex items-center justify-between"><h3 className="text-sm font-semibold text-fw-text-strong">{pending.total ? t('nodeSetup.pending.titleCount', { count: pending.total }) : t('nodeSetup.pending.title')}</h3><button type="button" onClick={() => { setApprovalError(''); setApprovalNotice(''); void pending.refresh() }} aria-label={t('nodeSetup.pending.refresh')} className="rounded-lg p-2 hover:bg-fw-hover"><RefreshCw className="h-4 w-4" /></button></div>
+          <p className="mt-1 text-xs text-fw-text-muted">{t('nodeSetup.pending.hint')}</p>
           {pending.error || approvalError ? <p role="alert" className="mt-2 text-sm text-fw-danger">{approvalError || pending.error}</p> : null}
           {approvalNotice ? <p role="status" className="mt-2 text-sm text-fw-accent">{approvalNotice}</p> : null}
-          <div className="mt-3 space-y-2">{pending.items.map(request => <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fw-border p-3"><div className="min-w-0"><p className="text-sm font-medium">{request.requestedName || request.nodeType}</p><p className="text-xs text-fw-text-muted">{request.nodeType} · {request.connected ? 'Connected' : 'Offline'} · {new Date(request.requestedAt).toLocaleString()}</p><p className="break-all font-mono text-xs text-fw-text-muted">{request.id}</p></div><button type="button" disabled={!!approving} onClick={() => void approve(request)} className="rounded-lg bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text disabled:opacity-50">{approving === request.id ? 'Approving…' : 'Approve'}</button></div>)}</div>
-          {!pending.items.length && !pending.total && !pending.error ? <p className="mt-3 text-sm text-fw-text-muted">No pending approvals.</p> : null}
-          {pending.offset || pending.nextOffset !== null ? <div className="mt-3 flex items-center justify-between text-xs"><button type="button" disabled={!pending.offset} onClick={() => pending.setOffset(Math.max(0, pending.offset - 50))}>Previous</button><span>{pending.total} pending requests</span><button type="button" disabled={pending.nextOffset === null} onClick={() => pending.setOffset(pending.nextOffset || 0)}>Next</button></div> : null}
+          <div className="mt-3 space-y-2">{pending.items.map(request => <div key={request.id} className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-fw-border p-3"><div className="min-w-0"><p className="text-sm font-medium">{request.requestedName || request.nodeType}</p><p className="text-xs text-fw-text-muted">{request.nodeType} · {request.connected ? t('nodeSetup.pending.connected') : t('nodeSetup.pending.offline')} · {formatDateTime(request.requestedAt)}</p><p className="break-all font-mono text-xs text-fw-text-muted">{request.id}</p></div><button type="button" disabled={!!approving} onClick={() => void approve(request)} className="rounded-lg bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text disabled:opacity-50">{approving === request.id ? t('nodeSetup.pending.approving') : t('nodeSetup.pending.approve')}</button></div>)}</div>
+          {!pending.items.length && !pending.total && !pending.error ? <p className="mt-3 text-sm text-fw-text-muted">{t('nodeSetup.pending.none')}</p> : null}
+          {pending.offset || pending.nextOffset !== null ? <div className="mt-3 flex items-center justify-between text-xs"><button type="button" disabled={!pending.offset} onClick={() => pending.setOffset(Math.max(0, pending.offset - 50))}>{t('nodeSetup.pending.previous')}</button><span>{t('nodeSetup.pending.count', { count: pending.total })}</span><button type="button" disabled={pending.nextOffset === null} onClick={() => pending.setOffset(pending.nextOffset || 0)}>{t('nodeSetup.pending.next')}</button></div> : null}
         </div>
       </section>
     </div>, document.body,

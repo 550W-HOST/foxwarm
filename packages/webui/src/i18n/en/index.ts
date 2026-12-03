@@ -5,6 +5,7 @@ import common from './common'
 import format from './format'
 import historySearch from './historySearch'
 import language from './language'
+import nodeSetup from './nodeSetup'
 import nodes from './nodes'
 import runtimeStatus from './runtimeStatus'
 import sessionList from './sessionList'
@@ -20,7 +21,7 @@ import systemWebhooks from './systemWebhooks'
 import tasks from './tasks'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...common, ...format, ...historySearch, ...language, ...nodes, ...runtimeStatus, ...sessionList, ...sessionRow, ...sidebar, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks } as const satisfies Catalog
+const en = { ...agentCreation, ...common, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...runtimeStatus, ...sessionList, ...sessionRow, ...sidebar, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

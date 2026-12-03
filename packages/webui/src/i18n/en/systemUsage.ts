@@ -76,6 +76,8 @@ export default {
   'systemUsage.redaction.detectionTime': 'Detection time',
   'systemUsage.redaction.perRequestCached': 'Per request · {share} cached',
   'systemUsage.redaction.perRequest': 'Per request',
+  'systemUsage.redaction.ms': '{value}ms',
+  'systemUsage.redaction.seconds': '{value}s',
   'systemUsage.redaction.failures': 'Detection failures',
   'systemUsage.redaction.notSent': 'Not sent to the model',
   'systemUsage.redaction.byType': 'Replacements by type',
