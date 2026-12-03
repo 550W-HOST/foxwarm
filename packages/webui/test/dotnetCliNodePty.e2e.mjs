@@ -221,7 +221,7 @@ try {
     // Missing optional PTY cannot remove the other advertised services or file tools.
     const original = process.env.FOXWARM_CLI_EXECUTABLE || resolve('dotnet/Foxwarm.CliNode/bin/Debug/net10.0/Foxwarm.CliNode')
     const optional = join(root, 'without-pty'); await mkdir(optional)
-    const files = process.env.FOXWARM_CLI_EXECUTABLE ? [original] : [original, original + '.dll', join(dirname(original), 'Foxwarm.NodePrimitives.dll'), original + '.deps.json', original + '.runtimeconfig.json']
+    const files = process.env.FOXWARM_CLI_EXECUTABLE ? [original] : [original, original + '.dll', join(dirname(original), 'Foxwarm.NodePrimitives.dll'), join(dirname(original), 'Foxwarm.NodeCore.dll'), original + '.deps.json', original + '.runtimeconfig.json']
     for (const file of files) await cp(file, join(optional, basename(file)))
     const absent = await launch('absent', false, join(optional, basename(original)))
     const registration = frames.find(row => row.id === absent.id && row.value.type === 'node_register').value
