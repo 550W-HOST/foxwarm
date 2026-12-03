@@ -52,6 +52,16 @@ public sealed class NodePairingLinkTests
         Assert.Equal(pairing, Valid(link));
     }
 
+    // As packages/webui/src/nodeAppPairing.ts composes it: unpadded base64url of
+    // JSON.stringify(androidPairing).
+    [Fact]
+    public void Accepts_a_WebUI_composed_link()
+    {
+        const string link = "foxwarm-node://pair?p=eyJ0eXBlIjoiZm94d2FybS1ub2RlIiwidmVyc2lvbiI6MSwiYmFzZVVybCI6Imh0dHBzOi8vdGVuYW50LmV4YW1wbGUubmV0Iiwibm9kZUlkIjoid2luZG93cy1wYyIsImF1dGhUb2tlbiI6IndlYnVpLWxpbmstdGVzdC10b2tlbiJ9";
+        Assert.Equal(new NodePairing("https://tenant.example.net", "windows-pc", "webui-link-test-token"), Valid(link));
+        Assert.Equal(link, NodePairingLink.Compose(Valid(link)));
+    }
+
     [Fact]
     public void Accepts_the_WebUI_and_launcher_forms()
     {

@@ -7,7 +7,7 @@ Tests: `dotnet/Foxwarm.Tests/NodeApp/NodePairingLinkTests.cs`, `dotnet/Foxwarm.T
 
 Foxwarm Node is a tray (Windows) and menu-bar (macOS) app that embeds the [Node core](./dotnet-node-core.md) and connects one computer to one Foxwarm server as a `cli-node` with launch method `app`. `Foxwarm.NodeApp.Shared` is its UI-neutral layer: everything both hosts must do identically. The hosts render it natively and own the process: helper dispatch, the instance lock, the URL handoff, the tray or status item, native dialogs, the credential store implementation, login start and crash restart.
 
-- Namespace `Foxwarm.NodeApp`; internals are visible to `Foxwarm.NodeApp` (Windows), `Foxwarm.NodeApp.Mac` and `Foxwarm.Tests`.
+- Namespace `Foxwarm.NodeApp`; internals are visible to the [Windows host](./node-app-windows.md) (assembly `FoxwarmNode`), `Foxwarm.NodeApp.Mac` and `Foxwarm.Tests`.
 - AOT- and single-file-analyzed like the core; it references the core and NodePrimitives and nothing UI-specific, so its tests run on Linux.
 - Release builds pass `FoxwarmBuild` (the commit time in seconds), recorded as assembly metadata; `NodeAppVersion.Current` reads it with the package version. Development builds carry build 0 and skip the daily update check.
 

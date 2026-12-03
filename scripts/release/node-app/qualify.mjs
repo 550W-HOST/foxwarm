@@ -1,0 +1,310 @@
+#!/usr/bin/env node
+// Qualifies an installed Foxwarm Node app package through the OS, against an owned Main-like
+// protocol peer: pairing by link with the native confirmation, the core's file, exec and
+// trigger paths through the app executable, the connection states, Pause, single instance,
+// the installer's exit request, upgrade and uninstall. Platform actions come from a driver
+// (driver-windows.mjs, driver-macos.mjs); steps a platform can't do are skipped by its
+// capabilities.
+// Usage: node scripts/release/node-app/qualify.mjs --package <setup.exe | app zip> [--report <file>]
+// Needs `ws` on NODE_PATH (an isolated install, as for the native CLI qualification).
+import assert from 'node:assert/strict'
+import { mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
+import { tmpdir, platform, release } from 'node:os'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { parseArgs } from 'node:util'
+import { NodePeer, until, pairingLink } from './peer.mjs'
+
+const { values: options } = parseArgs({ options: { package: { type: 'string' }, report: { type: 'string' }, root: { type: 'string' } } })
+assert(options.package, '--package is required')
+const windows = process.platform === 'win32'
+const { Driver, capabilities } = await import(windows ? './driver-windows.mjs' : './driver-macos.mjs')
+
+// A non-ASCII owned root: installation, app state, Agent files.
+const root = options.root ?? join(await realpath(tmpdir()), 'fw-node-app-é测试-' + process.pid)
+await mkdir(root, { recursive: true })
+const appDir = join(root, 'data')
+const driver = new Driver(root)
+const peer = new NodePeer()
+const evidence = { os: { platform: platform(), release: release() }, steps: [] }
+const environment = language => ({ ...process.env, FOXWARM_NODE_APP_DIR: appDir, FOXWARM_NODE_APP_LANGUAGE: language, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' })
+const env = environment('en')
+const host = () => `127.0.0.1:${peer.port}`
+const agent = join(appDir, 'agents', 'main')
+
+async function step(name, action) {
+  const started = Date.now()
+  process.stderr.write(`[qualify] ${name}\n`)
+  await action()
+  evidence.steps.push({ name, seconds: Math.round((Date.now() - started) / 100) / 10 })
+}
+
+const strip = text => text.trim().replace(/^\[(.*)\]$/, '$1').trim()
+async function menu() { return (await driver.menu()).map(strip) }
+async function stateLine() { return (await menu())[0] }
+async function waitLine(expected, label, timeout = 60000) {
+  let last
+  await until(async () => { last = await stateLine(); return typeof expected === 'string' ? last === expected : expected.test(last) }, `${label} (last: ${last})`, timeout)
+}
+async function running() { return (await driver.processes()).filter(row => !/--exit|--open-url/.test(row.commandLine ?? '')) }
+async function startApp(args = ['--background'], launchEnv = env) {
+  driver.start(args, launchEnv)
+  await until(async () => (await running()).length === 1, 'the app runs')
+}
+async function quitApp() {
+  await driver.menuCommand('Quit Foxwarm Node')
+  await until(async () => (await running()).length === 0, 'the app quits')
+}
+async function registered(after) {
+  return await until(() => peer.connections.slice(after).find(connection => connection.registered && !connection.closed), 'registration', 60000)
+}
+
+try {
+  await peer.start()
+  peer.issue('app-smoke', 'synthetic-app-first')
+
+  await step('silent install into a non-ASCII directory registers the scheme and sign-in start', async () => {
+    evidence.setupLog = await driver.install(options.package)
+    const registrations = await driver.registrations()
+    assert.equal(registrations.scheme, `"${driver.executable}" --open-url "%1"`)
+    assert.equal(registrations.protocol, '')
+    assert.equal(registrations.run, `"${driver.executable}" --background`)
+  })
+
+  await step('not paired: the menu offers the paste path', async () => {
+    await startApp()
+    const items = await menu()
+    assert.equal(items[0], 'Not connected')
+    assert.deepEqual(items.slice(1, 3), ['Paste pairing code', 'How to connect…'])
+    assert(items.includes('Quit Foxwarm Node'))
+  })
+
+  await step('a link through ShellExecute shows the confirmation; Cancel changes nothing', async () => {
+    await driver.openLink(pairingLink(peer.url, 'app-smoke', 'synthetic-app-first'), env)
+    const dialog = await driver.dialog()
+    assert.equal(dialog.title, 'Foxwarm Node')
+    assert(dialog.texts.some(text => text === `Connect this computer to ${host()} as app-smoke?`), JSON.stringify(dialog))
+    assert(dialog.texts.some(text => text.includes('without asking')))
+    assert.deepEqual(dialog.buttons.filter(name => ['Connect', 'Cancel'].includes(name)), ['Connect', 'Cancel'])
+    await driver.press('Cancel')
+    await new Promise(done => setTimeout(done, 1500))
+    assert.equal(peer.connections.length, 0)
+    // The forwarding process is gone; only the app runs.
+    assert.equal((await driver.processes()).length, 1)
+  })
+
+  await step('Connect pairs and registers as an app Node', async () => {
+    await driver.openLink(pairingLink(peer.url, 'app-smoke', 'synthetic-app-first'), env)
+    await driver.dialog()
+    await driver.press('Connect')
+    const connection = await registered(0)
+    const launch = connection.registration.launchInfo
+    assert.equal(launch.method, 'app')
+    assert.equal(launch.platform, windows ? 'win32' : 'darwin')
+    assert.equal(launch.stateDir, join(appDir, 'state'))
+    assert.equal(connection.registration.nodeType, 'cli-node')
+    await waitLine(`Connected to ${host()} as app-smoke`, 'connected line')
+    const stored = await readFile(join(appDir, 'state', windows ? 'credential.bin' : 'credential.json'))
+    if (windows) assert(!stored.includes('synthetic-app-first'), 'the credential is protected')
+    evidence.registration = { launchInfo: launch, capabilities: Object.keys(connection.registration.capabilities ?? {}) }
+  })
+
+  await step('core: Unicode files, foreground exec and the trigger through the app executable', async () => {
+    const written = await peer.tool('write', { filePath: 'ordinary é🙂.txt', content: 'app file\né🙂', createDirs: true })
+    assert.equal(written.type, 'tool_call_response', JSON.stringify(written))
+    assert.equal(await readFile(join(agent, 'ordinary é🙂.txt'), 'utf8'), 'app file\né🙂')
+    const read = await peer.tool('read', { filePath: 'ordinary é🙂.txt' }, { programmatic: true })
+    assert.equal(read.result.content, 'app file\né🙂')
+    const exec = await peer.tool('exec', { command: windows ? 'Write-Output "app é🙂 $env:fw_agentdir"; exit 3' : 'printf "app é🙂 %s\\n" "$fw_agentdir"; exit 3', timeout: 30 }, { programmatic: true })
+    assert.equal(exec.result.status, 'completed', JSON.stringify(exec))
+    assert.equal(exec.result.exitCode, 3)
+    assert.equal(exec.result.content.replaceAll('\r\n', '\n'), `app é🙂 ${agent}\n`)
+    const metadata = await until(async () => JSON.parse(await readFile(join(appDir, 'state', 'node_local_trigger.json'), 'utf8')), 'trigger metadata')
+    const helper = windows
+      ? spawn(join(process.env.SystemRoot, 'System32/WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', metadata.scriptFile, 'main/owned', 'app trigger é🙂'], { stdio: ['ignore', 'pipe', 'pipe'] })
+      : spawn('/bin/sh', [metadata.scriptFile, 'main/owned', 'app trigger é🙂'], { stdio: ['ignore', 'pipe', 'pipe'] })
+    let output = ''
+    helper.stdout.setEncoding('utf8')
+    helper.stdout.on('data', bytes => { output += bytes })
+    assert.equal((await once(helper, 'exit'))[0], 0, 'the GUI-subsystem trigger helper reports its exit code')
+    assert.deepEqual(JSON.parse(output), { success: true })
+    assert(peer.framesOf('session_event').some(frame => frame.message === 'app trigger é🙂'))
+  })
+
+  await step('Pause: foreground exec moves to the background, the connection closes, new work waits', async () => {
+    const marker = join(agent, 'paused-finished')
+    const before = peer.connections.length
+    const connection = peer.current
+    const call = peer.tool('exec', { command: windows ? `Start-Sleep -Seconds 6; Set-Content -LiteralPath '${marker}' done; Write-Output finished` : `sleep 6; echo done > '${marker}'; echo finished`, timeout: 600 }, { programmatic: true, backgroundExecId: 'paused-exec', completionCapability: 'synthetic-pause-grant' })
+    await until(() => peer.framesOf('remote_exec_started').length > 0 || existsSync(join(agent, '.temp', 'exec')), 'exec started')
+    await new Promise(done => setTimeout(done, 1000))
+    await driver.menuCommand('Pause')
+    const reply = await call
+    assert.equal(reply.type, 'tool_call_response')
+    assert.equal(reply.result.status, 'running', JSON.stringify(reply))
+    await until(() => connection.closed, 'pause close')
+    assert.deepEqual(connection.closed, { code: 1000, reason: 'Paused on this computer' })
+    await waitLine("Paused — Agents can't use this computer", 'paused line')
+    assert((await menu()).includes('Resume'))
+    await until(() => existsSync(marker), 'the background command finishes while paused')
+    await new Promise(done => setTimeout(done, 1500))
+    assert.equal(peer.connections.length, before, 'no reconnect while paused')
+    assert(!peer.framesOf('session_event').some(frame => frame.execId === 'paused-exec'))
+  })
+
+  await step('Pause survives a restart; Resume delivers the completion', async () => {
+    await quitApp()
+    const before = peer.connections.length
+    await startApp()
+    await waitLine("Paused — Agents can't use this computer", 'still paused')
+    await new Promise(done => setTimeout(done, 2000))
+    assert.equal(peer.connections.length, before)
+    await driver.menuCommand('Resume')
+    await registered(before)
+    const event = await until(() => peer.framesOf('session_event').find(frame => frame.execId === 'paused-exec'), 'completion after resume')
+    assert.equal(event.completionCapability, 'synthetic-pause-grant')
+  })
+
+  await step('local Stop says it was stopped on this computer', async () => {
+    const reply = await peer.tool('exec', { command: windows ? 'Start-Sleep -Seconds 300' : 'sleep 300', timeout: 1 }, { programmatic: true, backgroundExecId: 'local-stop', completionCapability: 'synthetic-stop-grant' })
+    assert.equal(reply.result.status, 'running')
+    const items = await menu()
+    assert.equal(items.find(item => item.startsWith('Running')), 'Running (1)')
+    const row = items.find(item => (windows ? /^Start-Sleep -Seconds 300 — main · / : /^sleep 300 — main · /).test(item))
+    assert(row, JSON.stringify(items))
+    await driver.menuCommand(row + '>Stop')
+    const dialog = await driver.dialog()
+    assert(dialog.texts.includes('Stop this command?'))
+    await driver.press('Stop')
+    const event = await until(() => peer.framesOf('session_event').find(frame => frame.execId === 'local-stop'), 'local stop completion')
+    assert(event.message.includes('Stopped on this computer'), event.message)
+  })
+
+  await step('single instance: further starts forward or exit', async () => {
+    driver.start(['--background'], env)
+    driver.start([], env)
+    await new Promise(done => setTimeout(done, 4000))
+    assert.equal((await running()).length, 1)
+  })
+
+  await step('background exec survives Quit and completes after restart with its original grant', async () => {
+    const release = join(agent, 'release-after-quit')
+    const reply = await peer.tool('exec', { command: windows ? `while (-not (Test-Path -LiteralPath '${release}')) { Start-Sleep -Milliseconds 100 }; Write-Output survived` : `while [ ! -f '${release}' ]; do sleep .1; done; echo survived`, timeout: 1 }, { programmatic: true, backgroundExecId: 'survives-quit', completionCapability: 'synthetic-quit-grant' })
+    assert.equal(reply.result.status, 'running')
+    await driver.menuCommand('Quit Foxwarm Node')
+    const dialog = await driver.dialog()
+    assert(dialog.texts.includes('Quit Foxwarm Node?'))
+    await driver.press('Quit')
+    await until(async () => (await running()).length === 0, 'quit')
+    await writeFile(release, 'go')
+    const before = peer.connections.length
+    await startApp()
+    await registered(before)
+    const event = await until(() => peer.framesOf('session_event').find(frame => frame.execId === 'survives-quit'), 'completion after restart')
+    assert.equal(event.completionCapability, 'synthetic-quit-grant')
+    assert.equal(peer.framesOf('session_event').filter(frame => frame.execId === 'survives-quit').length >= 1, true)
+  })
+
+  await step('Main stopped: Connecting, then Can\'t reach with the error class; back when Main returns', async () => {
+    const port = peer.port
+    await peer.stop()
+    await waitLine(new RegExp(`^Can't reach ${host().replace(/[.]/g, '\\.')} — retrying \\(connection refused\\)$`), 'unreachable', 120000)
+    const before = peer.connections.length
+    await peer.start(port)
+    await driver.menuCommand('Retry now')
+    await registered(before)
+    await waitLine(`Connected to ${host()} as app-smoke`, 'reconnected')
+  })
+
+  await step('replaced by another client: In use on another computer, Reconnect here', async () => {
+    const before = peer.connections.length
+    peer.close(1000, 'Node connection replaced')
+    await waitLine('In use on another computer', 'elsewhere')
+    await new Promise(done => setTimeout(done, 3000))
+    assert.equal(peer.connections.length, before, 'no automatic reconnect')
+    await driver.menuCommand('Reconnect here')
+    await registered(before)
+  })
+
+  await step('removed at Main: Removed, and a new pairing code replaces the connection', async () => {
+    peer.issue('app-smoke', 'synthetic-app-second')
+    peer.close(1000, 'Node credentials removed')
+    await waitLine('Removed from Foxwarm', 'removed')
+    const before = peer.connections.length
+    await driver.openLink(pairingLink(peer.url, 'app-smoke', 'synthetic-app-second'), env)
+    const dialog = await driver.dialog()
+    assert(dialog.texts.some(text => text === `This replaces the current connection to ${host()} as app-smoke.`), JSON.stringify(dialog))
+    await driver.press('Connect')
+    await registered(before)
+    await waitLine(`Connected to ${host()} as app-smoke`, 'repaired')
+  })
+
+  await step('incompatible Main: Update needed', async () => {
+    peer.incompatible = true
+    peer.close(1000, 'restart')
+    await waitLine(`Update needed for ${host()}`, 'incompatible')
+    assert((await menu()).includes('Download update'))
+    peer.incompatible = false
+    await quitApp()
+    await startApp()
+    await waitLine(`Connected to ${host()} as app-smoke`, 'compatible again')
+  })
+
+  if (capabilities.installerUpgrade)
+    await step('upgrade over the running app keeps the connection', async () => {
+      await driver.install(options.package)
+      assert.equal((await running()).length, 0, 'setup stopped the running app')
+      const before = peer.connections.length
+      await startApp()
+      await registered(before)
+    })
+
+  if (capabilities.exitSwitch)
+    await step('--exit drains and returns 0', async () => {
+      assert.equal(await driver.exit(), 0)
+      assert.equal((await running()).length, 0)
+      assert.equal(await driver.exit(), 0, 'nothing running is success')
+    })
+
+  await step('Forget returns to Not connected; the menu in Chinese', async () => {
+    await startApp(['--background'], environment('zh-CN'))
+    await waitLine(`已作为 app-smoke 连接到 ${host()}`, 'Chinese connected line')
+    await driver.menuCommand('忘记此连接…')
+    const dialog = await driver.dialog()
+    assert(dialog.texts.includes(`忘记与 ${host()} 的连接？`), JSON.stringify(dialog))
+    await driver.press('忘记')
+    await waitLine('未连接', 'forgotten')
+    const items = await menu()
+    assert.deepEqual(items.slice(1, 3), ['粘贴配对码', '如何连接…'])
+    assert(!existsSync(join(appDir, 'state', windows ? 'credential.bin' : 'credential.json')))
+    assert(existsSync(join(agent, 'ordinary é🙂.txt')), 'Agent files are kept')
+    await driver.menuCommand('退出 Foxwarm Node')
+    await until(async () => (await running()).length === 0, 'quit')
+  })
+
+  await step('uninstall leaves no registration behind', async () => {
+    await driver.uninstall()
+    const leftovers = await driver.leftovers()
+    assert.deepEqual(leftovers, { schemeKey: false, runValue: false, programFiles: false, processes: 0 })
+  })
+  evidence.result = 'passed'
+} catch (error) {
+  evidence.result = 'failed'
+  evidence.error = String(error?.stack ?? error)
+  try { evidence.lastMenu = await driver.menu() } catch {}
+  process.exitCode = 1
+} finally {
+  await driver.cleanup().catch(() => {})
+  await peer.stop().catch(() => {})
+  try {
+    evidence.logs = {}
+    for (const file of await import('node:fs/promises').then(fs => fs.readdir(join(appDir, 'logs')).catch(() => [])))
+      evidence.logs[file] = (await readFile(join(appDir, 'logs', file), 'utf8')).split('\n').slice(-200).join('\n')
+  } catch {}
+  const report = JSON.stringify(evidence, null, 2)
+  if (options.report) await writeFile(options.report, report)
+  console.log(report)
+  if (!options.root) await rm(root, { recursive: true, force: true }).catch(() => {})
+}

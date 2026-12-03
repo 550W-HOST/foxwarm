@@ -9,7 +9,7 @@ Files: `dotnet/Foxwarm.NodeCore/Foxwarm.NodeCore.csproj`, `dotnet/Foxwarm.NodeCo
 `Foxwarm.CliNode` is a thin host executable over the library: argument parsing, signals, the interactive console (`ConsoleNode`, `InteractiveNode`), the stdio service mode (`NodeStdioHost`) and the browser host bundle beside the executable. Other host executables, such as a desktop Node app with a tray or menu-bar UI, embed the same core and supply the host options below.
 
 - The library keeps the `Foxwarm.CliNode` namespace and the `Foxwarm.CliNode.Capabilities.json` resource name, so callers and tests are unchanged.
-- Internals are visible to the CLI host, the desktop Node app hosts (`Foxwarm.NodeApp`, `Foxwarm.NodeApp.Mac`), their shared layer `Foxwarm.NodeApp.Shared` and `Foxwarm.Tests`; a new host executable adds its own `InternalsVisibleTo` entry. NodePrimitives grants the library and the app assemblies the same internal access the CLI had.
+- Internals are visible to the CLI host, the desktop Node app hosts (`FoxwarmNode`, the Windows assembly, and `Foxwarm.NodeApp.Mac`), their shared layer `Foxwarm.NodeApp.Shared` and `Foxwarm.Tests`; a new host executable adds its own `InternalsVisibleTo` entry. NodePrimitives grants the library and the app assemblies the same internal access the CLI had.
 - `NodeClient.ProtocolMin`/`ProtocolMax` are the Node protocol range the client offers; hosts name download channels after `ProtocolMax`.
 - The library is AOT- and single-file-analyzed and RID-specific, like NodePrimitives, so a host's runtime identifier reaches the native PTY resources.
 - Every host option is additive. Without them the client behaves exactly as the CLI did before the split; the CLI sets none of them.
