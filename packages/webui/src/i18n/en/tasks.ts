@@ -1,5 +1,5 @@
 // Tasks (TasksView) and the Task status labels (StatusBadge's TaskStatusBadge and taskStatusLabel),
-// which the Chat Task cards and the status bar also show.
+// which the status bar's task preview also shows.
 export default {
   'tasks.title': 'Tasks',
   'tasks.status.open': 'Open',

@@ -43,6 +43,33 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Question (ask_user) | 问题 | Proposed |
 | Display name | 显示名称 | Proposed |
 | Cost / estimated cost | 费用 / 预估费用 | Proposed |
+| Installation (its rules, prompt additions, usage) | 实例 | Website ("我的实例") |
+| Main server | 主服务器 | Proposed |
+| Memory (an Agent's) | 记忆 | Website |
+| Prompt | 提示词 | Website |
+| Framework prompt / Installation additions | 框架提示词 / 实例附加内容 | Proposed |
+| Rule (tool authorization) | 规则 | Website |
+| Allowlist | 允许列表 | Website |
+| Token (a credential) / pairing token | 令牌 / 配对令牌 | Website |
+| Token (model usage) | token | Website ("token 用量") |
+| Credential | 凭据 | Website |
+| Usage | 用量 | Website |
+| Activity (System section) | 活动 | Proposed |
+| Text redaction | 文本脱敏 | Proposed |
+| Webhook / delivery | Webhook / 投递 | Proposed |
+| Channel | 渠道 | Website |
+| Owner (of a Task) / Created by | 负责人 / 创建者 | Proposed / website |
+| Task statuses Open, Active, Completed, Cancelled | 待处理、进行中、已完成、已取消 | Proposed |
+| Task scopes Work, All, History | 待办、全部、历史 | Proposed |
+| Table / Board (views) | 表格 / 看板 | Proposed |
+| Session tree | 会话树 | Proposed |
+| Placement (Session inspector) | 位置 | Proposed |
+| Runtime (state) / runtime (Foxwarm or Claude Code) | 运行状态 / 运行时 | Proposed |
+| Scheduled (Timer) | 已排程 | Proposed |
+| Started by (initiator) | 发起者 | Proposed |
+| Scoped user | 受限用户 | Proposed |
+| Reissue (a token) | 重新签发 | Proposed |
+| ToolScript, MCP, cron, Docker, systemd, Shell, CLI | unchanged | Product and protocol names |
 | Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |
 
 ## Style

@@ -18,6 +18,7 @@ The **System** page explains how Foxwarm is organized and running, in six sectio
 - `SystemWebhooks` (`SystemWebhooks.tsx`) — read-only Webhooks section; `systemWebhooks.ts` owns its labels, outcome tones, loopback-address check and ordering.
 - `SystemUsage` (`SystemUsage.tsx`) — Usage section; `usageOverview.ts` owns the `/api/usage` contract types, local-time period boundaries, group labels and chart series; `useUsageReport.ts` owns report loading, the `usage-changed` refresh and the local-midnight clock shared with the status bar Total.
 - `UsagePie` and formatting helpers (`SystemShared.tsx`).
+- Copy: the catalog areas `system`, `systemAgents`, `agentCreation`, `systemNodes`, `nodeSetup`, `systemTimers`, `systemWebhooks`, `systemUsage` and `systemActivity` ([webui-i18n](./webui-i18n.md#extracted-areas)). The label helpers of `systemTimers.ts`, `systemWebhooks.ts`, `usageOverview.ts`, `activity.ts` and `textRedaction.ts` (failure reasons) return catalog messages; identifiers, tool and model names, rule actions, redaction detector labels and backend errors pass through unchanged.
 - `getArchitectureSessionNodeId(session)` — effective placement: an active tool's exact execution node, otherwise the Session's current node, otherwise `master`.
 - `getArchitectureSessionModel(session)` — model in use, otherwise the configured model.
 - `filterArchitectureSessions(sessions, filter, query, { nodeId, model })` — canonical runtime-state filter, effective-node and model filters, and cross-field search.

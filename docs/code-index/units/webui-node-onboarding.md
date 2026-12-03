@@ -9,6 +9,8 @@ Provides friendly, explicitly invoked Node setup and pending approval inside the
 
 ## Exports and function index
 
+- Copy for these dialogs and `NodeActionsModal` (start command, token reissue, deletion) is the `nodeSetup` catalog area ([webui-i18n](./webui-i18n.md#extracted-areas)); commands, addresses, Node IDs and the extension's own button names stay as they are.
+
 - `NodeSetupQr` — shared local QR rendering for the public download link and private pairing payload, with mounted-only async state.
 - `AndroidPairingDetails` — mounted credential display and local QR rendering from the explicit-create payload, plus copy feedback.
 - `useNodePendingApprovals(enabled)` — owns one visibility-aware five-second pending refresh, cancellation/publication fencing, exact total, and bounded page navigation. Explicit refresh replaces an in-flight request; ordinary timer ticks do not overlap. Empty out-of-range pages return to the last available page.

@@ -1,7 +1,7 @@
 # Unit: webui-i18n
 
-Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/test/i18n.test.mjs, packages/webui/test/sidebarLocale.e2e.mjs
-Secondary files: packages/webui/src/i18n/en, packages/webui/src/i18n/zh-CN, packages/webui/src/main.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/usageCost.ts, packages/webui/src/runtimeStatus.ts
+Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/test/i18n.test.mjs, packages/webui/test/sidebarLocale.e2e.mjs, packages/webui/test/systemLocale.e2e.mjs
+Secondary files: packages/webui/src/i18n/en, packages/webui/src/i18n/zh-CN, packages/webui/src/main.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/usageCost.ts, packages/webui/src/runtimeStatus.ts, packages/webui/src/activity.ts, packages/webui/src/usageOverview.ts, packages/webui/src/systemTimers.ts, packages/webui/src/systemWebhooks.ts, packages/webui/src/textRedaction.ts, packages/webui/src/agentCreation.ts
 
 ## Purpose
 
@@ -19,6 +19,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `useI18n()` / `useLocalePreference()` | react.ts | Subscribe a component to language changes; return `t`, `rich` (placeholders filled with elements) and the locale, or the stored choice and its setter. |
 | `formatRelativeTime` / `formatAge` / `formatDuration` / `formatDateTime` / `formatCount` / `formattingLocale` | format.ts | Relative time (`Now`, `5m ago`, then the date), compact age, running duration, dates and times, counts. |
 | `Message` / `Translation<Source>` / `MessageArgs<M>` | types.ts | Catalog value types; the parameters of `t` derive from the English template. |
+| `PlainMessageKey` | core.ts | Keys whose message takes no parameters, for label tables indexed at runtime (`Record<string, PlainMessageKey>`). |
 | `LanguageSettings` | LanguageSettings.tsx | The Language control in Setup › Appearance. |
 | `checkCatalogs()` | scripts/check-i18n.mjs | Catalog completeness check, also run by `npm run check:i18n`. |
 
@@ -36,7 +37,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 
 **Formatting:** words of formatted values come from the catalog (`format.*`). Numbers, dates and times use `Intl` with the formatting locale: while the UI is English, the browser's own English variant when it lists one (so `en-GB` keeps its date order), otherwise `en-US`; while the UI is Chinese, `zh-CN`. `usageCost.ts` keeps its `$` amounts and precision rules; only the ` USD` suffix is a catalog entry.
 
-**Glossary** (user decision): Agent stays `Agent`; Node, Session, Task, Tool and Skill use the Chinese terms the user chose, matching the Chinese website. `src/i18n/glossary.md` holds these terms, the further terms used so far with their source (website or proposed) and the copy style. **Tests:** headless Chromium reports `en-US` whatever the host locale and no fixture stores a language, so existing English selectors stay valid; `sidebarLocale.e2e.mjs` tests Chinese in a separate browser launched with `--accept-lang=zh-CN`.
+**Glossary** (user decision): Agent stays `Agent`; Node, Session, Task, Tool and Skill use the Chinese terms the user chose, matching the Chinese website. `src/i18n/glossary.md` holds these terms, the further terms used so far with their source (website or proposed) and the copy style. **Tests:** headless Chromium reports `en-US` whatever the host locale and no fixture stores a language, so existing English selectors stay valid; `sidebarLocale.e2e.mjs` and `systemLocale.e2e.mjs` test Chinese in a separate browser launched with `--accept-lang=zh-CN` and fail on Latin words outside an allowlist of identifiers and product, protocol and tool names.
 
 ## Extracted areas
 
@@ -47,6 +48,17 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `sessionList` | Search, toolbar, display and Fields menus, section and group headers, tree controls, row tooltips and labels, the row context menu and its rename/archive/delete dialogs and alerts, `Show N more`, empty states, the question hint |
 | `sessionRow` | Normal and Detailed row content, question labels |
 | `runtimeStatus` | Runtime status labels (the rows' status text, also used by Chat); the details popover rows are not extracted yet |
+| `system` | System page frame, section tabs and subtitles, Sessions section (filters, rows, inspector, timeline switch), the token usage pie |
+| `systemAgents` | System › Agents: rows, inspector tabs (Overview, Prompt, Rules, Settings), prompt and rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
+| `agentCreation` | New session / New agent dialog, its validation messages and the shared Agent settings fields |
+| `systemNodes` | System › Nodes table, cards and row actions |
+| `nodeSetup` | New nodes dialog (methods, Browser and Android steps, pending approvals) and a Node's start command, token reissue and deletion |
+| `systemTimers` | System › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |
+| `systemWebhooks` | System › Webhooks: summary, verification and action labels, deliveries, inspector |
+| `systemUsage` | System › Usage: periods, groupings, purposes, totals, charts, tables, text redaction statistics and failure reasons |
+| `systemActivity` | System › Activity: periods, kinds, outcomes, sources, initiators, approval and rule labels, scope chips, rows and details |
+| `tasks` | Tasks list, Board, filters, details, comments, owner changes, the New task dialog, and the Task status labels (`taskStatusLabel`) also shown by the status bar's task preview |
+| `historySearch` | Search: form, availability hints, result range rows, errors |
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
 
 ## Extracting another area
@@ -58,4 +70,4 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 
 ## Open Questions
 
-- Backend error text, Chat, Setup, System, Tasks, Search, Logs and the remaining dialogs are English until their batches.
+- Backend error text, Chat, Setup, Logs, the workbench tab titles and the remaining dialogs are English until their batches. Within the extracted areas, the Session inspector's raw runtime state and phase, rule action values (`allow`, `deny`, `ask`) and redaction detector labels stay as stored.
