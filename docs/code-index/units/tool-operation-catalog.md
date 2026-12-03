@@ -93,6 +93,7 @@ Notation:
 | `node:read` / `node:write` / `node:edit` | `env.read` / `env.write` / `env.write` per file | P |
 | `node:exec` | `env.exec(node, cwd)`; `[secret.use]` per `secretEnv` | P |
 | `node:browser_*`; custom Node tool; MCP tool | `env.browser`; `env.tool`; `mcp.call` | P |
+| `node:port_list`, `node:port_preview` ([Node HTTP previews](./node-previews.md)) | `env.tool(node, nodeTool)` of the target Node | P |
 | `run_script`, `start_toolscript_run` | from a file: `env.read(source)`; inline: **Self** | P; S `node:read` of the file source (master and remote); N each `call_tool`/`ctl()`; R `model-request`: `model.request` per host call, assessed as this invocation |
 | `continue_script` | **Self** | N; R `model-request` |
 | `run_skill` | `agent.view(skill-agent)`: the skill subsystem discloses the entry, or with `script` another ToolScript file of the skill, as `skill load` discloses `SKILL.md` | P; N each `call_tool`/`ctl()`; R `model-request`, assessed as this invocation (with `script` among its raw arguments). No source-read sub-request. |

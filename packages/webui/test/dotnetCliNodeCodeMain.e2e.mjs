@@ -64,7 +64,7 @@ for (const runtime of ['dotnet']) {
     for (const stream of [cli.stdout, cli.stderr]) stream.on('data', bytes => { cliOutput = (cliOutput + bytes).slice(-20000) })
     const pending = await until(async () => (await fixture.api('GET', '/api/nodes/onboarding/pending')).body.items.find(item => item.requestedName === 'code-cli'), 'ordinary pairing pending')
     assert.equal((await fixture.api('POST', '/api/nodes/onboarding/approve', { pendingId: pending.id })).status, 200)
-    const node = await online(); assert.deepEqual(node.services, { 'vscode-fs': 1, 'vscode-git': 2, 'vscode-pty': 1 })
+    const node = await online(); assert.deepEqual(node.services, { 'vscode-fs': 1, 'vscode-git': 2, 'vscode-pty': 1, 'port-tunnel': 1 })
     const actualTerminal = await fixture.api('POST', '/api/terminals', { nodeId: 'code-cli', cwd: repo }); assert.equal(actualTerminal.status, 200); assert.equal((await fixture.api('DELETE', '/api/terminals/' + actualTerminal.body.terminal.id)).status, 200)
     assert.equal((await fixture.api('GET', fsUrl('stat', repo))).body.type, 2)
     const binary = join(cwd, 'api.bin'), bytes = Buffer.from([0, 255, 1, 128])

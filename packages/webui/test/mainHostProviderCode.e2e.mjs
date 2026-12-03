@@ -52,7 +52,7 @@ try {
   const directory = (await fixture.api('GET', '/api/nodes')).body.nodes
   const entry = directory.find(node => node.id === NODE)
   assert(entry?.online, JSON.stringify(directory))
-  assert.deepEqual(entry.services, { 'vscode-fs': 1, 'vscode-git': 2, 'vscode-pty': 1 })
+  assert.deepEqual(entry.services, { 'vscode-fs': 1, 'vscode-git': 2, 'vscode-pty': 1, 'port-tunnel': 1 })
   assert.equal((await channelLog()).filter(row => row.connect).length, 0, 'discovery must not start the service channel')
 
   page = await fixture.openApp()

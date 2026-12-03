@@ -192,7 +192,7 @@ async function corpus(handle) {
 }
 try {
   const source = await launch('source', true), cli = await launch('cli')
-  assert.deepEqual(registrations.get('cli').capabilities.services, { 'vscode-fs': 1, 'vscode-git': 2, 'vscode-pty': 1 })
+  assert.deepEqual(registrations.get('cli').capabilities.services, { 'vscode-fs': 1, 'vscode-git': 2, 'vscode-pty': 1, 'port-tunnel': 1 })
   assert.equal(registrations.get('source').capabilities.services['vscode-fs'], 1); assert.equal(registrations.get('source').capabilities.services['vscode-git'], 2)
   const expectedBoundary = await gitContentBoundary(source), actualBoundary = await gitContentBoundary(cli)
   console.log(JSON.stringify({ gitContentBoundary: { source: expectedBoundary, cli: actualBoundary } }))

@@ -34,6 +34,8 @@ public sealed class EgressSourceRulesTests
             "a replica activation uses HTTP/2 on the deployment mesh",
         [("Foxwarm.Hosted.Forwarding.MeshTransport", "HttpRequestMessage.VersionPolicy")] =
             "the mesh listener accepts HTTP/2 only",
+        [("Foxwarm.Previews.PreviewHttp", "new System.Net.Http.SocketsHttpHandler")] =
+            "the Node preview proxy's handler; its connect callback only opens a port-tunnel stream of the preview's Node or, for master previews in file mode, master's own loopback (never Main's listeners), and never resolves or dials the request's host",
         [("Foxwarm.McpOAuthService", "HttpRequestMessage.Version")] =
             "the OAuth retry copies the original request's version",
         [("Foxwarm.McpOAuthService", "HttpRequestMessage.VersionPolicy")] =
@@ -57,6 +59,24 @@ public sealed class EgressSourceRulesTests
         // Every owner and use still needs its exception.
         Assert.All(Owners.Keys, owner => Assert.Contains(hits, hit => hit.Type == owner));
         Assert.All(Uses.Keys, use => Assert.Contains(hits, hit => (hit.Type, hit.Construct) == use));
+    }
+
+    // The Node primitives library is shared with the CLI Node. Its reviewed socket owners, with
+    // why; in Main, the only outbound connection among them is a master preview's.
+    private static readonly Dictionary<string, string> PrimitiveOwners = new(StringComparer.Ordinal)
+    {
+        ["Foxwarm.Nodes.LoopbackListeners"] =
+            "a port-tunnel stream's connect to 127.0.0.1 or ::1 of its own Node; in Main, a master preview, which refuses Main's own listeners",
+        ["Foxwarm.Terminal.CodeHelperServer"] = "the Code helper's Unix-domain socket on its own Node",
+        ["Foxwarm.Terminal.CodeHelperClient"] = "the Code helper's Unix-domain socket on its own Node",
+    };
+
+    [Fact]
+    public void NodePrimitivesBuildOnlyReviewedSockets()
+    {
+        var hits = EgressIlScan.Scan(Assembly(typeof(Foxwarm.Nodes.LoopbackListeners)));
+        Assert.Empty(hits.Where(hit => !PrimitiveOwners.ContainsKey(hit.Type)).Select(hit => hit.ToString()));
+        Assert.All(PrimitiveOwners.Keys, owner => Assert.Contains(hits, hit => hit.Type == owner));
     }
 
     [Theory]
