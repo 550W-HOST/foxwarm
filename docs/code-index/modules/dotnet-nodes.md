@@ -13,6 +13,7 @@ Main-owned [authorization forests](../behaviors/nodes-workspaces-and-permissions
 - [Node development workflow](../units/node-development-workflow.md) — portable provisioning, source/material transfer, Task-linked assignment, committed/evidence-only delivery and explicit release example.
 - [Native-aware Node bootstrap](../units/native-node-bootstrap.md) — generated platform selection, state/service paths and public download channel.
 - [.NET CLI Node](../units/dotnet-cli-node.md) — separate authenticated file/exec, fixed Code/optional terminal services, loopback trigger and Session client API executable.
+- [.NET Node core library](../units/dotnet-node-core.md) — the embeddable Node core under the CLI and other host executables, and its host options.
 - [Native CLI interactive entry](../units/dotnet-cli-interactive.md) — explicit console mode with bounded Session history/message input and ordinary-tool approval.
 - [Managed browser host](../units/browser-host.md) — hidden `browser_*` capabilities hosted by Main on `master` and by the CLI Node on its own Node, backed by one JavaScript host.
 - [Shared native primitives](../units/dotnet-node-primitives.md) — the narrow Main/CLI algorithm library.

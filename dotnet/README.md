@@ -7,7 +7,8 @@ The .NET 10 solution contains managed Main, a standalone CLI Node, shared native
 | Path | Owner |
 | --- | --- |
 | `Foxwarm/` | Main host, HTTP/channels, Sessions, models, tools and delivery resources |
-| `Foxwarm.CliNode/` | Standalone managed CLI Node |
+| `Foxwarm.CliNode/` | Standalone managed CLI Node executable |
+| `Foxwarm.NodeCore/` | Node core library: connection, tools, exec, services and trigger |
 | `Foxwarm.NodePrimitives/` | Shared native support and the managed browser host launcher |
 | `Foxwarm.Desktop/` | Optional Windows WinForms/WebView2 host |
 | `Foxwarm.DevTools/` | `conditional-memory`, `responses-request`, `responses-stream` and `session-restart` probes |

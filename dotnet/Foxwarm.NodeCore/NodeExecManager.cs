@@ -297,7 +297,7 @@ internal sealed partial class NodeExecManager(
             var launch = ExecNative.Launcher(
                 script,
                 cwd,
-                windows ? ExecNative.SelfStart(typeof(NodeExecManager).Assembly) : null
+                windows ? ExecNative.SelfStart(NodeHost.Executable) : null
             );
             foreach (var key in launch.Environment.Keys.ToArray())
                 if ((windows ? key.ToLowerInvariant() : key) is "fw_agentdir" or "fw_tmp")
