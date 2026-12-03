@@ -7,6 +7,12 @@ internal static class DeferredQueueInput
     private const string Hint =
         "Queued input: this message or event may predate the preceding outputs. Its position here reflects when it was processed, not necessarily when it was sent or occurred.";
 
+    private const string NoWakeHint =
+        "Sent without waking this Session, so it may predate the preceding outputs.";
+
+    private const string WhenIdleHint =
+        "Held until this Session had finished its preceding work, so it was sent earlier.";
+
     internal static void Mark(IEnumerable<QueueItem> items)
     {
         foreach (var item in items)
@@ -18,16 +24,39 @@ internal static class DeferredQueueInput
                 item.QueuedInput = true;
     }
 
-    internal static JsonObject Message(QueueItem item, JsonObject message)
+    /// <summary>
+    /// Adds the queued-input hint to the opening source wrapper and records the delivery mode for
+    /// presentation. No-wake input read by the request that followed its arrival keeps the ordinary
+    /// hint; a when-idle item here was held, because input admitted to an idle Session is ordinary.
+    /// </summary>
+    internal static JsonObject Message(
+        QueueItem item,
+        JsonObject message,
+        object? requestToken = null
+    )
     {
         if (
-            !item.QueuedInput
-            || SessionWait.Text(message["role"]) != "user"
+            SessionWait.Text(message["role"]) != "user"
             || message["modelVisible"]?.ToJsonText() == "false"
             || message["parts"] is not JsonArray parts
         )
             return message;
-        InputWrapperMetadata.SetAttribute(parts, "queueInputHint", Hint);
+        if (SessionQueueJson.DeliveryName(item.Delivery) is { } delivery)
+        {
+            if (message["__meta"] is not JsonObject meta)
+                message["__meta"] = meta = new JsonObject();
+            meta["delivery"] = delivery;
+        }
+        var hint = item.Delivery switch
+        {
+            QueueDelivery.WhenIdle => WhenIdleHint,
+            QueueDelivery.NoWake
+                when item.AdmittedDuringRequest is null
+                    || !ReferenceEquals(item.AdmittedDuringRequest, requestToken) => NoWakeHint,
+            _ => item.QueuedInput ? Hint : null,
+        };
+        if (hint is not null)
+            InputWrapperMetadata.SetAttribute(parts, "queueInputHint", hint);
         return message;
     }
 }

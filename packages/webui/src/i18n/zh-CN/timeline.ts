@@ -2,6 +2,13 @@ import type en from '../en/timeline'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'timeline.delivery.queuedWhenIdle': '空闲时送达',
+  'timeline.delivery.queuedNoWake': '不唤醒',
+  'timeline.delivery.sentWhenIdle': '已在空闲时送达',
+  'timeline.delivery.sentNoWake': '发送时未唤醒',
+  'timeline.delivery.manage': '排队消息选项',
+  'timeline.delivery.sendNow': '立即发送',
+  'timeline.delivery.remove': '移出队列',
   'timeline.usage.label': '请求用量',
   'timeline.usage.hideDetails': '隐藏请求用量和耗时详情',
   'timeline.usage.showDetails': '显示请求用量和耗时详情',

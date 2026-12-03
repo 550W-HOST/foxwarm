@@ -59,6 +59,8 @@ const zh: Translation<typeof en> = {
   'chat.send.notConfirmed': '消息未确认',
   'chat.send.draftKept': '草稿已保留。',
   'chat.send.failed': '无法发送消息',
+  'chat.queue.changeFailed': '无法更改排队消息',
+  'chat.queue.changeFailedStatus': '请求失败（{status}）',
   'chat.usage.tokens': 'token',
   'chat.usage.loadedTokens': '已加载的 token',
   'chat.usage.description': '{label}：{total}。{parts}',

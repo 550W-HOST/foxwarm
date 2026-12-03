@@ -1,4 +1,5 @@
 import { isKnownCommand } from '../commandIngress'
+import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { applyToolCallActivity, type ToolCallActivity, type ToolCallActivityEvent } from '../toolCallActivity'
 import type { SessionQuestionsProjection } from '../sessionQuestions'
 import { CHAT_BOOTSTRAP_TAIL_LENGTH, peekPreparedChatHistory, peekPreparedChatArchive, discardPreparedChatHistory } from '../preparedChatHistory'
@@ -1192,7 +1193,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments }: { text: string; attachments: Array<{ ref: string; file: File }> }) => {
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now' }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => {
     if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return false
     if (!webUiIdentityMode && attachments.length === 0 && getSessionControlAction(text)) return sendSessionCommand(text.trim())
 
@@ -1233,7 +1234,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
     const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays)
 
-    const appendOptimistic = !isSlashCommand
+    const held = isHeldDelivery(delivery) && !isSlashCommand
+    const appendOptimistic = !isSlashCommand && !held
       && shouldAppendOptimisticMessage(sessionBusyRef.current, sessionQueueLengthRef.current)
     if (appendOptimistic) {
       pendingSentMessageIdsRef.current.add(clientMessageId)
@@ -1249,6 +1251,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         parts: previewParts,
         timestamp: sendTimestamp,
         queued: true,
+        ...(held ? { delivery } : {}),
       })])
     }
 
@@ -1257,6 +1260,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
+          ...(held ? { delivery } : {}),
       })
       if (!appendOptimistic && !isSlashCommand) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
@@ -1294,6 +1298,26 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     return true
   }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
+
+  /** Changes the delivery of, or removes, one of the user's queued messages; the queue then refreshes. */
+  const changeQueuedMessage = useCallback(async (clientMessageId: string, delivery: SendDelivery | null) => {
+    const path = `${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(clientMessageId)}`
+    try {
+      const response = await fetch(path, delivery
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delivery }) }
+        : { method: 'DELETE' })
+      // 409: it was delivered meanwhile; the refresh shows where it went.
+      if (!response.ok && response.status !== 409) {
+        const data = await response.json().catch(() => ({}))
+        throw new Error(data?.error || t('chat.queue.changeFailedStatus', { status: response.status }))
+      }
+    } catch (error) {
+      setMessages(prev => [...prev, createLocalSessionNotice(t('chat.queue.changeFailed'), (error instanceof Error && error.message) || t('chat.queue.changeFailedStatus', { status: 0 }))])
+    } finally {
+      queueRefreshNeededRef.current = true
+      scheduleHistoryRefresh()
+    }
+  }, [scheduleHistoryRefresh, sessionId])
 
   // Confirmed settings do not advance history/runtime authority or invalidate an active draft.
   const mergeConfirmedSettings = useCallback((settings: ConfirmedSessionSettings) => {
@@ -1360,6 +1384,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     retryEarlierHistory,
     sendMessage,
     sendSessionCommand,
+    changeQueuedMessage,
     mergeConfirmedSettings,
   }
 }

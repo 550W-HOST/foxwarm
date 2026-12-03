@@ -36,11 +36,11 @@ export function getLastSessionFailure(messages: readonly Message[]): { title: st
   return null
 }
 
-export function createLocalSessionNotice(title: string, summary: string, details: string): Message {
+export function createLocalSessionNotice(title: string, summary: string, details?: string): Message {
   const id = globalThis.crypto?.randomUUID?.() || `notice-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  return { role: 'model', modelVisible: false, parts: [{ text: details }], __meta: {
+  return { role: 'model', modelVisible: false, parts: [{ text: details || summary }], __meta: {
     temporary: true, timestamp: Date.now(), noticeType: 'system-event',
-    sessionNotice: { version: 1, id, source: 'session', severity: 'error', title: title.slice(0, 100), summary: summary.slice(0, 300), details: details.slice(0, 32768) },
+    sessionNotice: { version: 1, id, source: 'session', severity: 'error', title: title.slice(0, 100), summary: summary.slice(0, 300), ...(details ? { details: details.slice(0, 32768) } : {}) },
   } }
 }
 

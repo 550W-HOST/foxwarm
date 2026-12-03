@@ -1,6 +1,6 @@
 # Unit: WebUI Chat
 
-Files: packages/webui/src/continuousHistory.ts, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/sessionHeader.ts, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/debugSnapshot.e2e.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/chatHistoryLoading.e2e.mjs, packages/webui/test/sessionHeader.test.mjs, packages/webui/test/modelOptionsLoader.test.mjs, packages/webui/test/sessionHeader.e2e.mjs, packages/webui/test/chatSessionSearch.e2e.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs, packages/webui/test/chatBottomStatus.e2e.mjs
+Files: packages/webui/src/continuousHistory.ts, packages/webui/src/components/MessageDeliveryNote.tsx, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/sessionHeader.ts, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/debugSnapshot.e2e.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/chatHistoryLoading.e2e.mjs, packages/webui/test/sessionHeader.test.mjs, packages/webui/test/modelOptionsLoader.test.mjs, packages/webui/test/sessionHeader.e2e.mjs, packages/webui/test/chatSessionSearch.e2e.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs, packages/webui/test/chatBottomStatus.e2e.mjs
 Secondary files: packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/src/contextScrollbarSettings.ts, packages/webui/test/threadCardHeight.e2e.mjs
 
 ## Purpose
@@ -119,6 +119,8 @@ The existing 56px minimum runtime slot, its above-status padding, Composer space
 ### D-chat-queued-preview
 
 Pending sends own preview rows by [client identity](../threads/streaming-pipeline.md#d-streaming-optimistic-message-identity).
+
+[2026-12-04, user decision] `MessageDeliveryNote` shows a muted note under held and no-wake rows ("When idle" / "Won't wake" while queued; "Held until idle" / "Sent without waking" once delivered, from `__meta.delivery`), right-aligned for user bubbles and left-aligned for Session message and event cards. The user's own queued WebUI messages (`queueType: user` with a client ID, outside identity mode) get a `…` menu: Send now / Send when idle / Send without waking and Remove from queue, applied by `changeQueuedMessage` through `POST`/`DELETE /api/sessions/:id/queue/:clientMessageId`. A 409 (already delivered) only refreshes the queue; other failures add a temporary notice. Semantics: [send delivery modes](../threads/message-processing-pipeline.md#d-pipeline-send-delivery-modes).
 
 ### D-webui-active-draft-send
 

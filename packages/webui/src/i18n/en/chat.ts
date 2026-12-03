@@ -61,6 +61,8 @@ export default {
   'chat.send.notConfirmed': 'Message not confirmed',
   'chat.send.draftKept': 'Draft kept.',
   'chat.send.failed': 'Failed to send message',
+  'chat.queue.changeFailed': "Couldn't change the queued message",
+  'chat.queue.changeFailedStatus': 'Request failed ({status})',
   'chat.usage.tokens': 'Tokens',
   'chat.usage.loadedTokens': 'Loaded tokens',
   'chat.usage.description': '{label}: {total}. {parts}',

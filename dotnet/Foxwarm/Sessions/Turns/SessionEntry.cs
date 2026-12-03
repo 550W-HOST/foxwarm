@@ -262,9 +262,10 @@ public sealed class SessionEntry
             llmFailed = State.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (State.Busy || State.Stopping)
                 return 0;
-            if (continuing || State.Queue.Any(SessionCompactor.Ordinary))
+            if (continuing || State.Queue.Any(SessionTurnRunner.Deliverable))
                 State.Meta.Remove("llmFailed");
             State.Busy = true;
+            State.RequestToken = new object();
             State.BusyStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             return ++busyClaimVersion;
         }
@@ -292,6 +293,7 @@ public sealed class SessionEntry
                 return false;
             State.Busy = false;
             State.BusyStartedAt = null;
+            State.RequestToken = null;
             return true;
         }
     }

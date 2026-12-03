@@ -4,7 +4,7 @@ import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, Check, ChevronDown, GitBranch, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
+import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Hourglass, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
@@ -26,6 +26,8 @@ import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
 import { shouldShowImageInputHint } from '../imageInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
+import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
+import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
 import {
   clearComposerDraft,
   getPlainComposerDraftText,
@@ -102,7 +104,9 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
-  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }> }) => Promise<boolean>
+  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => Promise<boolean>
+  /** Offers the delivery choices (without waking, when idle) beside Send. */
+  sendDeliveryChoices?: boolean
   onCreateStreamingTranscriber: (options: {
     signal: AbortSignal
     draftText: string
@@ -803,6 +807,7 @@ const ChatComposer = memo(function ChatComposer({
   aboveInput,
   answersQuestion = false,
   onSend,
+  sendDeliveryChoices = false,
   onCreateStreamingTranscriber,
 }: ChatComposerProps) {
   const { t } = useI18n()
@@ -1109,7 +1114,7 @@ const ChatComposer = memo(function ChatComposer({
   const showImageInputHint = sessionRuntime !== 'claude-code'
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
-  const handleSubmit = useCallback(async (e?: React.FormEvent) => {
+  const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
     if (sessionMissing || loading || recordingLockRef.current || submitInFlightRef.current) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
@@ -1127,7 +1132,7 @@ const ChatComposer = memo(function ChatComposer({
     submitInFlightRef.current = true
     let accepted = false
     try {
-      accepted = await onSend({ text: submittedInput.trim(), attachments: availableAttachments })
+      accepted = await onSend({ text: submittedInput.trim(), attachments: availableAttachments, ...(delivery === 'now' ? {} : { delivery }) })
     } finally {
       submitInFlightRef.current = false
       if (!accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null
@@ -1153,6 +1158,27 @@ const ChatComposer = memo(function ChatComposer({
       }
     }
   }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, sessionMissing])
+
+  const [sendMenuAnchor, setSendMenuAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
+    const choice = (delivery: SendDelivery, icon: ReactNode, label: string, description: string) => ({
+      key: delivery,
+      icon,
+      label: <span className="flex min-w-0 flex-1 items-start justify-between gap-4">
+        <span className="flex min-w-0 flex-col">
+          <span>{label}</span>
+          <span className="text-[11px] leading-4 text-fw-text-muted">{description}</span>
+        </span>
+        {!mobileUi && <kbd className="shrink-0 pt-px font-sans text-[11px] text-fw-text-muted">{deliveryShortcutLabel(delivery, sendKeyMode)}</kbd>}
+      </span>,
+      onSelect: () => { void handleSubmit(undefined, delivery) },
+    })
+    return [
+      choice('now', <ArrowUp size={14} />, t('composer.delivery.now'), t('composer.delivery.nowDescription')),
+      choice('when-idle', <Hourglass size={14} />, t('composer.delivery.whenIdle'), t('composer.delivery.whenIdleDescription')),
+      choice('no-wake', <BellOff size={14} />, t('composer.delivery.noWake'), t('composer.delivery.noWakeDescription')),
+    ]
+  }, [handleSubmit, mobileUi, sendKeyMode])
 
   const handleCommandKeyDown = useCallback((e: KeyboardEvent): boolean => {
     if (isImeComposing(e)) {
@@ -1195,13 +1221,20 @@ const ChatComposer = memo(function ChatComposer({
       return false
     }
 
+    const delivery = sendDeliveryChoices ? deliveryForSendKey(e, sendKeyMode) : null
+    if (delivery) {
+      e.preventDefault()
+      void handleSubmit(undefined, delivery)
+      return true
+    }
+
     if (isSendKey(e, sendKeyMode)) {
       e.preventDefault()
       void handleSubmit()
       return true
     }
     return false
-  }, [applySlashCommand, handleSubmit, highlightedCommandIndex, input, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
+  }, [applySlashCommand, handleSubmit, highlightedCommandIndex, input, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
@@ -1707,6 +1740,28 @@ const ChatComposer = memo(function ChatComposer({
               onChangeNode={onChangeNode}
             />}
           </div>
+          {sendDeliveryChoices && !showStop && <button
+            type="button"
+            disabled={sessionMissing || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              setSendMenuAnchor(sendMenuAnchor ? null : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
+            }}
+            className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            aria-haspopup="menu"
+            aria-expanded={!!sendMenuAnchor}
+            aria-label={t('composer.delivery.options')}
+            title={t('composer.delivery.options')}
+          >
+            <ChevronUp size={16} />
+          </button>}
+          <ContextMenu
+            open={!!sendMenuAnchor}
+            anchorRect={sendMenuAnchor}
+            preferredPlacement="bottom-end"
+            onClose={() => setSendMenuAnchor(null)}
+            entries={sendMenuEntries}
+          />
           <button
             type={showStop ? 'button' : 'submit'}
             onClick={showStop ? () => {
@@ -1717,6 +1772,11 @@ const ChatComposer = memo(function ChatComposer({
             } : undefined}
             disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
             className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
+            onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
+              event.preventDefault()
+              const rect = event.currentTarget.getBoundingClientRect()
+              setSendMenuAnchor({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
+            } : undefined}
             data-composer-action={showStop ? 'stop' : 'send'}
             aria-label={showStop ? t('composer.stop') : t('composer.send')}
             title={showStop ? t('composer.stop') : t('composer.sendWithKey', { key: sendShortcutLabel(sendKeyMode) })}
