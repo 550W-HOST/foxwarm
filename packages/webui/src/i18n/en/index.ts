@@ -32,10 +32,11 @@ import systemWebhooks from './systemWebhooks'
 import tasks from './tasks'
 import timeline from './timeline'
 import tools from './tools'
+import turnRail from './turnRail'
 import workbench from './workbench'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...workbench } as const satisfies Catalog
+const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

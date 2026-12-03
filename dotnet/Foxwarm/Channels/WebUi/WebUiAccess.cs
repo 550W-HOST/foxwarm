@@ -120,6 +120,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
                     or "/api/sessions/{id}/artifacts/{artifactId}/{revision}/resources/{resource}"
                     or "/api/sessions/{id}/history"
                     or "/api/sessions/{id}/history/continuous"
+                    or "/api/sessions/{id}/history/turns"
                     or "/api/sessions/{id}/stream"
                     or "/api/sessions/{id}/questions"
                     or "/api/sessions/{id}/messages/{seq}/redaction"

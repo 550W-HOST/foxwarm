@@ -32,7 +32,8 @@ import {
 import { t } from '../i18n/core'
 
 const HISTORY_BOOTSTRAP_TAIL_LENGTH = CHAT_BOOTSTRAP_TAIL_LENGTH
-type ArchivePageDirection = 'initial' | 'earlier' | 'later' | 'latest'
+// 'around' replaces the loaded pages with two pages surrounding a chosen seq (a turn jump).
+type ArchivePageDirection = 'initial' | 'earlier' | 'later' | 'latest' | 'around'
 
 type ChatSessionRecord = {
   id: string
@@ -220,17 +221,25 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   // A prepared Archive window is only a seed: its read can precede the
   // parallel active snapshot even when that snapshot already matches live state.
   const archiveSnapshotRevisionRef = useRef(-1)
-  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => void): Promise<Message[]> => {
+  // The last turn jump's seq, so Retry after a failed 'around' load repeats it.
+  const lastAroundSeqRef = useRef<number | undefined>(undefined)
+  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => void, aroundSeq?: number): Promise<Message[]> => {
+    if (direction === 'around') {
+      aroundSeq ??= lastAroundSeqRef.current
+      if (aroundSeq === undefined) return []
+      lastAroundSeqRef.current = aroundSeq
+    }
     if (archiveRequestRef.current) {
-      if (direction !== 'latest') return []
+      if (direction !== 'latest' && direction !== 'around') return []
       archiveRequestRef.current.abort()
     }
     const controller = new AbortController()
     archiveRequestRef.current = controller
-    const restoringAnchor = direction === 'initial' && initialArchiveSeq !== undefined
+    const anchorSeq = direction === 'around' ? aroundSeq : direction === 'initial' ? initialArchiveSeq : undefined
+    const restoringAnchor = anchorSeq !== undefined
     setArchivePage(previous => ({ ...previous, loading: true, error: false, direction, ...(restoringAnchor ? { hasLater: true } : {}) }))
     const boundary = archiveBoundaryRef.current
-    const replace = direction === 'initial' || direction === 'latest'
+    const replace = direction === 'initial' || direction === 'latest' || direction === 'around'
     dispatchTimeline({ type: 'archive-start', replace })
     const seq = direction === 'earlier' ? boundary.firstSeq : direction === 'later' ? boundary.lastSeq : undefined
     const query = seq ? `?${direction === 'earlier' ? 'beforeSeq' : 'afterSeq'}=${seq}` : ''
@@ -245,8 +254,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       let data
       if (restoringAnchor) {
         const [earlier, later] = await Promise.all([
-          fetchPage(`?beforeSeq=${initialArchiveSeq! + 1}`),
-          fetchPage(`?afterSeq=${initialArchiveSeq}`),
+          fetchPage(`?beforeSeq=${anchorSeq! + 1}`),
+          fetchPage(`?afterSeq=${anchorSeq}`),
         ])
         data = { messages: [...earlier.messages, ...later.messages],
           firstSeq: earlier.firstSeq ?? later.firstSeq, lastSeq: later.lastSeq ?? earlier.lastSeq,

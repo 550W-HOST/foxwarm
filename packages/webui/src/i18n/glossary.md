@@ -90,6 +90,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Secret | 密钥 | Proposed |
 | Redact / redacted; Sent version | 脱敏 / 已脱敏；发送版本 | Proposed |
 | Minimap | 缩略图 | Proposed |
+| Turn (a user prompt and its response) | 轮次 | Proposed |
 | Commit (Git) | 提交 | Proposed |
 | CTX-BLOCK, JSON, Markdown | unchanged | Identifiers and format names |
 | Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |

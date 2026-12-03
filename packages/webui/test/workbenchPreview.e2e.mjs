@@ -1718,7 +1718,7 @@ test('Chat follows each pane through real divider dragging without changing desk
     await page.click(other + editor); await page.keyboard.type('other draft remains')
     await resizeMain(1030)
     const wide = await paneLayout(main), narrow = await paneLayout(other)
-    assert.equal(wide.md, false, 'desktop Terminal entry is owned by the status bar'); assert.equal(wide.minimap, true); assert.equal(wide.gutter, '32px'); assert.equal(wide.nativeScrollbar, 'none')
+    assert.equal(wide.md, false, 'desktop Terminal entry is owned by the status bar'); assert.equal(wide.minimap, true); assert.equal(wide.gutter, '20px'); assert.equal(wide.nativeScrollbar, 'none')
     assert.equal(narrow.md, false); assert.equal(narrow.minimap, false); assert.equal(narrow.gutter, '0px'); assert.notEqual(narrow.nativeScrollbar, 'none')
     assert.equal(wide.back, false); assert.equal(narrow.back, false)
     assert.equal(wide.overflow, false); assert.equal(narrow.overflow, false)
@@ -1777,7 +1777,7 @@ test('Chat follows each pane through real divider dragging without changing desk
     await page.waitForFunction(() => document.querySelector(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-chat-root').getBoundingClientRect().width === 0)
     await page.$eval(main + ' .foxwarm-chat-root', root => { root.style.display = ''; root.style.width = '768px' })
     await page.waitForFunction(() => !!document.querySelector(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-context-scrollbar-shell'))
-    assert.equal((await paneLayout(main)).gutter, '32px')
+    assert.equal((await paneLayout(main)).gutter, '20px')
     await page.$eval(main + ' .foxwarm-chat-root', root => { root.style.width = '' })
     // The production embedded and popup routes use the same container boundary.
     for (const query of ['foxwarmEmbed=chat&foxwarmEmbedNonce=container-fixture-nonce&sessionId=e2e-a', 'foxwarmPopup=chat&foxwarmPopupVersion=1&sessionId=e2e-a']) {
@@ -3805,6 +3805,7 @@ test('Sidebar navigation stages one bounded history read and swaps directly to p
       window.fetch=(input,options={})=>{
         const url=String(input)
         if(url.includes('/sessions/e2e-b/history/continuous'))return Promise.resolve(new Response(JSON.stringify({messages:[{role:'model',parts:[{text:'Target B content'}],__meta:{seq:1}}],firstSeq:1,lastSeq:1,hasMore:false}),{status:200,headers:{'Content-Type':'application/json'}}))
+        if(url.includes('/sessions/e2e-b/history/turns'))return Promise.resolve(new Response(JSON.stringify({turns:[],latestSeq:1}),{status:200,headers:{'Content-Type':'application/json'}}))
         if(url.includes('/sessions/e2e-b/history')){window.preparedReads++;return new Promise(resolve=>{window.releasePrepared=()=>resolve(new Response(JSON.stringify({session:{id:'e2e-b',messageCount:1,historyVersion:1,busy:false,runtimeState:{state:'idle',busy:false,queueLength:0}},messages:[{role:'model',parts:[{text:'Target B content'}],__meta:{seq:1}}],historyVersion:1,historyComplete:true,latestSeq:1,queueLength:0,queuedMessages:[]}),{status:200,headers:{'Content-Type':'application/json'}}))})}
         return original(input,options)
       }

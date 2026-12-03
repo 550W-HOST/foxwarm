@@ -11,7 +11,9 @@ import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START
 import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
 import ContextScrollbar from './ContextScrollbar'
-import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, readContextScrollbarSettings } from '../contextScrollbarSettings'
+import ConversationTurnRail from './ConversationTurnRail'
+import { useConversationTurns } from '../useConversationTurns'
+import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
 import ContentHeader from './ContentHeader'
 import RunningCommands from './RunningCommands'
@@ -280,14 +282,25 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
   const messagesContentRef = useRef<HTMLDivElement>(null)
   const committedTimelineRef = useRef<HTMLDivElement>(null)
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
+  const [turnRailSetting, setTurnRailSetting] = useState(readShowTurnRail)
   const showMinimap = timelineView !== 'conversation' && contextScrollbarSettings.showMinimap
-  const showScrollbar = timelineView === 'conversation' || contextScrollbarSettings.showScrollbar
+  // Conversation's turn scrollbar replaces the native scrollbar while its index is loading
+  // or loaded; with no turns or no index the native scrollbar returns.
+  const turnRailEnabled = timelineView === 'conversation' && turnRailSetting
+  const conversationTurns = useConversationTurns(sessionId, turnRailEnabled && historyMode === 'continuous', messages)
+  const railTurns = conversationTurns.turns
+  const showTurnRail = turnRailEnabled && historyMode === 'continuous' && !conversationTurns.failed && (railTurns === null || railTurns.length > 0)
+  const showScrollbar = timelineView === 'conversation' ? !showTurnRail : contextScrollbarSettings.showScrollbar
+  // Hidden inter-agent messages fold into activity, so their turns leave the rail too.
+  const railTurnsShown = useMemo(() => railTurns && !showInterAgentMessages ? railTurns.filter(turn => turn.kind === 'user') : railTurns, [railTurns, showInterAgentMessages])
   useEffect(() => {
-    const sync = () => setContextScrollbarSettings(readContextScrollbarSettings())
+    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setTurnRailSetting(readShowTurnRail()) }
     window.addEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
+    window.addEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
     window.addEventListener('storage', sync)
     return () => {
       window.removeEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
+      window.removeEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
       window.removeEventListener('storage', sync)
     }
   }, [])
@@ -322,11 +335,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
   const attachedRangeRef = useRef<{ scrollHeight: number; clientHeight: number } | null>(null)
   const cardHeightChangesRef = useRef(new Set<object>())
   const pendingContextScrollbarNavigationRef = useRef<{ anchorKey: string; fraction: number } | null>(null)
+  // A turn-scrollbar jump waiting for its turn to load or mount; `windowed` records that
+  // its window was already requested and `loading` that Archive pages around it are loading.
+  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean } | null>(null)
   const pendingScrollToTrueTopRef = useRef(false)
   const modelRequestGateRef = useRef(createLatestRequestGate())
 
   useEffect(() => {
     pendingContextScrollbarNavigationRef.current = null
+    pendingTurnNavigationRef.current = null
     pendingScrollToTrueTopRef.current = false
   }, [sessionId])
 
@@ -675,6 +692,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
     }
     markUserViewportInteraction()
     pendingContextScrollbarNavigationRef.current = null
+    pendingTurnNavigationRef.current = null
     pendingScrollToTrueTopRef.current = false
     capturedInteractionVersionRef.current = userInteractionVersionRef.current
     scrollToBottom()
@@ -761,6 +779,36 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
     } else setShowFullTimeline(true)
   }, [leaveBottomFollow, scrollToContextScrollbarAnchor, historyMode, messages])
 
+  // Scrolls the first mounted row of a turn to the top. A turn row folded into an
+  // activity group resolves to the mounted row that contains it.
+  const scrollToTurn = useCallback((seq: number): boolean => {
+    const container = messagesContainerRef.current
+    const timeline = committedTimelineRef.current
+    if (!container || !timeline) return false
+    let target: HTMLElement | null = null
+    let covered = false
+    for (const element of timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)) {
+      const anchorSeq = Number(/^seq-.+-(\d+)$/.exec(element.getAttribute('data-chat-message-anchor-key') || '')?.[1])
+      if (!Number.isFinite(anchorSeq)) continue
+      if (anchorSeq <= seq) target = element
+      if (anchorSeq >= seq) { covered = true; break }
+    }
+    if (!target || !covered) return false
+    container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 8
+    return true
+  }, [])
+
+  const turnLoadTimerRef = useRef<number | null>(null)
+  useEffect(() => () => { if (turnLoadTimerRef.current !== null) window.clearTimeout(turnLoadTimerRef.current) }, [])
+  const handleTurnNavigate = useCallback((seq: number) => {
+    // An explicit reader intent like the minimap: detach follow, then position the turn.
+    leaveBottomFollow()
+    pendingTurnNavigationRef.current = { seq, windowed: false, loading: false }
+    if (scrollToTurn(seq)) { pendingTurnNavigationRef.current = null; return }
+    setTurnNavigationRevision(revision => revision + 1)
+  }, [leaveBottomFollow, scrollToTurn])
+  const [turnNavigationRevision, setTurnNavigationRevision] = useState(0)
+
   const readProtectedHistoryRange = useCallback((): ProtectedHistoryRange | null => {
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
@@ -783,7 +831,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
 
   const captureHistoryCommit = useCallback(() => {
     if (shouldAutoScrollRef.current || pendingViewportRestoreRef.current || pendingScrollToTrueTopRef.current
-      || pendingContextScrollbarNavigationRef.current || searchAppliedNavigationRef.current !== searchNavigation || execJumpPendingRef.current) return
+      || pendingContextScrollbarNavigationRef.current || pendingTurnNavigationRef.current || searchAppliedNavigationRef.current !== searchNavigation || execJumpPendingRef.current) return
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline || !timeline.querySelector('[data-search-row], [data-chat-message-anchor-key]')) return
@@ -1404,6 +1452,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
     continuousPagingIntentRef.current = null
     capturedInteractionVersionRef.current = userInteractionVersionRef.current
     pendingContextScrollbarNavigationRef.current = null
+    pendingTurnNavigationRef.current = null
     pendingScrollToTrueTopRef.current = false
     const storedState = getStoredChatViewportState(viewportSessionId, historyMode)
     const state = storedState || { kind: 'bottom' as const }
@@ -1544,6 +1593,41 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
     }
     // The navigation's own window change may be the commit that mounts its target.
   }, [scrollToContextScrollbarAnchor, showFullTimeline, timelineMessages, timelineWindow])
+
+  useLayoutEffect(() => {
+    const pending = pendingTurnNavigationRef.current
+    if (!pending || historyMode !== 'continuous') return
+    if (scrollToTurn(pending.seq)) { pendingTurnNavigationRef.current = null; return }
+    // A loaded turn mounts with the rows around it; an unloaded one loads Archive pages
+    // around its seq first. Scrubbing through unloaded history loads only where it stops.
+    // Continuous history keeps every loaded row, including ones the view folds or filters,
+    // so a loaded turn is found by its exact seq.
+    const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
+    if (index >= 0) {
+      if (pending.windowed) return
+      pending.windowed = true
+      showTimelineAround(messages[index])
+      setContinuousProtectedRange(null)
+      setContinuousWindowKey(getMessageStableKey(messages[Math.max(0, index - 20)], 0))
+      return
+    }
+    if (pending.loading) return
+    // One load around the turn; a seq it does not contain is not a displayable row.
+    if (pending.loaded) { pendingTurnNavigationRef.current = null; return }
+    pending.loading = true
+    if (turnLoadTimerRef.current !== null) window.clearTimeout(turnLoadTimerRef.current)
+    turnLoadTimerRef.current = window.setTimeout(() => {
+      turnLoadTimerRef.current = null
+      if (pendingTurnNavigationRef.current !== pending) return
+      void loadArchivePage('around', undefined, pending.seq).then(() => {
+        if (pendingTurnNavigationRef.current !== pending) return
+        pending.loading = false
+        pending.loaded = true
+        pending.windowed = false
+        setTurnNavigationRevision(revision => revision + 1)
+      })
+    }, 120)
+  }, [historyMode, loadArchivePage, messages, scrollToTurn, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
 
   useEffect(() => {
     const content = messagesContentRef.current
@@ -1943,9 +2027,22 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
           id={chatMessageContainerId}
           ref={messagesContainerRef}
           data-show-system-scrollbar={showScrollbar}
-          data-show-context-minimap={showMinimap}
+          data-show-context-minimap={showMinimap || showTurnRail}
+          data-turn-rail={showTurnRail || undefined}
           className="foxwarm-chat-messages foxwarm-content-gutter h-full overflow-x-hidden overflow-y-auto py-4"
         >
+          {showTurnRail && railTurnsShown && railTurnsShown.length > 0 && (
+            <div className="foxwarm-context-scrollbar-overlay">
+              <ConversationTurnRail
+                turns={railTurnsShown!}
+                containerRef={messagesContainerRef}
+                timelineRef={committedTimelineRef}
+                following={followingBottom && displayingLatest}
+                atLatest={displayingLatest}
+                onNavigate={handleTurnNavigate}
+              />
+            </div>
+          )}
           {!isMobile && showMinimap && (
             <div className="foxwarm-context-scrollbar-overlay">
               <ContextScrollbar

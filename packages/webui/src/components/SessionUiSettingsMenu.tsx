@@ -1,7 +1,7 @@
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
-import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, readContextScrollbarSettings, writeContextScrollbarSettings } from '../contextScrollbarSettings'
+import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, writeContextScrollbarSettings, writeShowTurnRail } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
@@ -58,6 +58,7 @@ export default function SessionUiSettingsMenu({
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
+  const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -66,11 +67,13 @@ export default function SessionUiSettingsMenu({
   const toggleRowClass = 'flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover'
 
   useEffect(() => {
-    const sync = () => setContextScrollbarSettings(readContextScrollbarSettings())
+    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setShowTurnRail(readShowTurnRail()) }
     window.addEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
+    window.addEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
     window.addEventListener('storage', sync)
     return () => {
       window.removeEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
+      window.removeEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
       window.removeEventListener('storage', sync)
     }
   }, [])
@@ -218,19 +221,25 @@ export default function SessionUiSettingsMenu({
               {!mobile && <button type="button" onClick={() => onShowUsageBadgeChange(!showUsageBadge)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showUsage')}</span>{toggle(showUsageBadge)}
               </button>}
-              <button
-                type="button"
-                role="switch"
-                aria-checked={timelineView !== 'conversation' && contextScrollbarSettings.showMinimap}
-                disabled={timelineView === 'conversation' || (contextScrollbarSettings.showMinimap && !contextScrollbarSettings.showScrollbar)}
-                onClick={() => {
-                  const next = { ...contextScrollbarSettings, showMinimap: !contextScrollbarSettings.showMinimap }
-                  setContextScrollbarSettings(writeContextScrollbarSettings(next))
-                }}
-                className={`${toggleRowClass} disabled:cursor-not-allowed disabled:opacity-50`}
-              >
-                <span>{t('contextScrollbar.showMinimap')}</span>{toggle(timelineView !== 'conversation' && contextScrollbarSettings.showMinimap)}
-              </button>
+              {timelineView === 'conversation' ? (
+                <button type="button" role="switch" aria-checked={showTurnRail} onClick={() => writeShowTurnRail(!showTurnRail)} className={toggleRowClass}>
+                  <span>{t('turnRail.show')}</span>{toggle(showTurnRail)}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={contextScrollbarSettings.showMinimap}
+                  disabled={contextScrollbarSettings.showMinimap && !contextScrollbarSettings.showScrollbar}
+                  onClick={() => {
+                    const next = { ...contextScrollbarSettings, showMinimap: !contextScrollbarSettings.showMinimap }
+                    setContextScrollbarSettings(writeContextScrollbarSettings(next))
+                  }}
+                  className={`${toggleRowClass} disabled:cursor-not-allowed disabled:opacity-50`}
+                >
+                  <span>{t('contextScrollbar.showMinimap')}</span>{toggle(contextScrollbarSettings.showMinimap)}
+                </button>
+              )}
             </div>
           </div>
 

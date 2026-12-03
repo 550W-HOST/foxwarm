@@ -16,6 +16,8 @@ import type { Message } from './chatShared'
 import type { MemorySize } from './useChatConversationSync'
 import { useI18n } from '../i18n/react'
 import { formatCount } from '../i18n/format'
+import { getConversationTurn } from '../conversationTurns'
+import { getContextScrollbarAnchorKey } from '../chatViewportState'
 
 type ContextScrollbarProps = {
   settings: ContextScrollbarSettings
@@ -80,8 +82,9 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
   const [scaleMenu, setScaleMenu] = useState<{ x: number; y: number } | null>(null)
   const segments = useMemo(() => buildContextScrollbarScaleSegments(rawSegments, verticalScale, measuredAnchorHeights), [measuredAnchorHeights, rawSegments, verticalScale])
   const legendStats = useMemo(() => getContextScrollbarLegendStats(rawSegments), [rawSegments])
+  // Context usage is shown in the usage label and legend; the track always maps
+  // committed history onto its full height in every vertical scale.
   const contextUsage = useMemo(() => getContextScrollbarContextUsage(contextMessages, contextLimit), [contextLimit, contextMessages])
-  const effectiveContextUsage = verticalScale === 'rendered-height' ? null : contextUsage
   const totalEstimatedTokens = segments[segments.length - 1]?.endTokens || 0
   const [viewportRange, setViewportRange] = useState<ViewportRange>(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -122,7 +125,6 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
       setViewportRange(null)
       return
     }
-    const usedFraction = effectiveContextUsage ? effectiveContextUsage.usedTokens / effectiveContextUsage.capacityTokens : 1
     const timelineAnchors = Array.from(timeline.querySelectorAll<HTMLElement>(CONTEXT_SCROLLBAR_ANCHOR_SELECTOR))
     const nextMeasuredHeights = timelineAnchors.reduce<Record<string, number>>((heights, anchor) => {
       const key = anchor.getAttribute('data-context-scrollbar-anchor-key')
@@ -135,32 +137,14 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
       return keys.length === Object.keys(current).length && keys.every(key => Math.abs((current[key] || 0) - nextMeasuredHeights[key]) < 0.5) ? current : nextMeasuredHeights
     })
     const lastAnchor = timelineAnchors[timelineAnchors.length - 1]
-    const toCommittedPosition = (token: number) => clamp((token / totalEstimatedTokens) * usedFraction)
-    let topPosition = toCommittedPosition(topToken)
-    let bottomPosition = toCommittedPosition(bottomToken)
-    if (effectiveContextUsage && lastAnchor) {
-      const lastRect = lastAnchor.getBoundingClientRect()
-      const lastStartToken = interpolateContextScrollbarBoundary(segments, lastAnchor.getAttribute('data-context-scrollbar-anchor-key') || '', 0) ?? totalEstimatedTokens
-      const finalRowDensity = Math.max(0, usedFraction - toCommittedPosition(lastStartToken)) / Math.max(1, lastRect.height)
-      if (viewport.top > lastRect.bottom) {
-        topPosition = clamp(usedFraction + (viewport.top - lastRect.bottom) * finalRowDensity)
-      }
-      if (viewport.bottom > lastRect.bottom) {
-        // Extrapolate only the message density already framed by this
-        // viewport. Trailing composer/blank layout must not imply that all
-        // provider free context is visible at native scroll end.
-        const framedHeight = Math.max(1, lastRect.bottom - viewport.top)
-        const framedDensity = viewport.top < lastRect.bottom
-          ? Math.max(0, usedFraction - topPosition) / framedHeight
-          : finalRowDensity
-        bottomPosition = clamp(usedFraction + (viewport.bottom - lastRect.bottom) * framedDensity)
-      }
-    }
+    const topPosition = clamp(topToken / totalEstimatedTokens)
+    // Trailing composer/blank layout below the final row maps to the track end.
+    const bottomPosition = lastAnchor && viewport.bottom > lastAnchor.getBoundingClientRect().bottom ? 1 : clamp(bottomToken / totalEstimatedTokens)
     setViewportRange({
       top: topPosition,
       bottom: Math.max(topPosition, bottomPosition),
     })
-  }, [containerRef, effectiveContextUsage, segments, timelineRef, totalEstimatedTokens])
+  }, [containerRef, segments, timelineRef, totalEstimatedTokens])
 
   const scheduleViewportUpdate = useCallback(() => {
     if (frameRef.current !== null) return
@@ -193,10 +177,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     if (totalEstimatedTokens <= 0) return
     const rect = element.getBoundingClientRect()
     const fraction = clamp((clientY - rect.top) / Math.max(1, rect.height))
-    const usedFraction = effectiveContextUsage ? effectiveContextUsage.usedTokens / effectiveContextUsage.capacityTokens : 1
-    const estimatedPosition = usedFraction <= 0
-      ? totalEstimatedTokens
-      : clamp(fraction / usedFraction) * totalEstimatedTokens
+    const estimatedPosition = fraction * totalEstimatedTokens
     const segment = findContextScrollbarSegmentAt(segments, estimatedPosition)
     if (!segment) return
     const anchorKey = segment.anchorKey
@@ -205,13 +186,12 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     const start = matching[0]?.startTokens ?? segment.startTokens
     const end = matching[matching.length - 1]?.endTokens ?? segment.endTokens
     onNavigate(anchorKey, segment.category === 'snapshot' ? 0 : (end > start ? (estimatedPosition - start) / (end - start) : 0))
-  }, [effectiveContextUsage, onNavigate, segments, totalEstimatedTokens])
+  }, [onNavigate, segments, totalEstimatedTokens])
 
   const navigateToViewportTarget = useCallback((fraction: number, thumbFraction: number, element: HTMLElement) => {
     const container = containerRef.current
     const timeline = timelineRef.current
-    const usedFraction = effectiveContextUsage ? effectiveContextUsage.usedTokens / effectiveContextUsage.capacityTokens : 1
-    const targetToken = usedFraction <= 0 ? totalEstimatedTokens : clamp(fraction / usedFraction) * totalEstimatedTokens
+    const targetToken = clamp(fraction) * totalEstimatedTokens
     if (!container || !timeline || totalEstimatedTokens <= 0) {
       navigateAtClientY(element.getBoundingClientRect().top + clamp(fraction) * element.clientHeight, element)
       return
@@ -262,7 +242,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     const targetAnchor = anchors.find(anchor => anchor.bottom > targetScrollTop) || anchors[anchors.length - 1]
     if (!targetAnchor) return
     onNavigate(targetAnchor.key, clamp((targetScrollTop - targetAnchor.top) / Math.max(1, targetAnchor.bottom - targetAnchor.top)))
-  }, [containerRef, effectiveContextUsage, navigateAtClientY, onNavigate, segments, timelineRef, totalEstimatedTokens, viewportRange])
+  }, [containerRef, navigateAtClientY, onNavigate, segments, timelineRef, totalEstimatedTokens, viewportRange])
 
   const handlePointerDown = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -293,15 +273,33 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     dragThumbFractionRef.current = 0.5
   }, [])
 
-  const usedFraction = effectiveContextUsage ? clamp(effectiveContextUsage.usedTokens / effectiveContextUsage.capacityTokens) : 1
+  const usedFraction = contextUsage ? clamp(contextUsage.usedTokens / contextUsage.capacityTokens) : null
   const tooltipLegendStats = useMemo(() => {
-    if (!effectiveContextUsage) return legendStats
+    if (!contextUsage) return legendStats
     const rawTotal = legendStats.reduce((total, stat) => total + stat.estimatedTokens, 0)
     return legendStats.map(stat => {
-      const tokens = rawTotal > 0 ? effectiveContextUsage.usedTokens * stat.estimatedTokens / rawTotal : 0
-      return { ...stat, estimatedTokens: tokens, percentage: tokens / effectiveContextUsage.capacityTokens * 100 }
+      const tokens = rawTotal > 0 ? contextUsage.usedTokens * stat.estimatedTokens / rawTotal : 0
+      return { ...stat, estimatedTokens: tokens, percentage: tokens / contextUsage.capacityTokens * 100 }
     })
-  }, [effectiveContextUsage, legendStats])
+  }, [contextUsage, legendStats])
+  // Turn ticks share the Conversation turn scrollbar's notion of a turn.
+  const turnMarks = useMemo(() => {
+    if (totalEstimatedTokens <= 0) return []
+    const starts = new Map<string, number>()
+    for (const segment of segments) if (segment.anchorKey && !starts.has(segment.anchorKey)) starts.set(segment.anchorKey, segment.startTokens)
+    return messages.flatMap(message => {
+      const turn = getConversationTurn(message)
+      const key = turn && getContextScrollbarAnchorKey(message)
+      const start = key ? starts.get(key) : undefined
+      return turn && start !== undefined ? [{ key: key!, kind: turn.kind, top: start / totalEstimatedTokens }] : []
+    })
+  }, [messages, segments, totalEstimatedTokens])
+  const compactionEnd = useMemo(() => {
+    const block = segments.filter(segment => segment.tone === 'context-block').at(-1)
+    return block && totalEstimatedTokens > 0 ? block.endTokens / totalEstimatedTokens : null
+  }, [segments, totalEstimatedTokens])
+  const usagePercent = usedFraction === null ? null : Math.round(usedFraction * 100)
+  const formatTokens = (tokens: number) => `${formatCount(tokens / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}K`
   const viewportTop = viewportRange?.top ?? 0
   const viewportBottom = viewportRange?.bottom ?? viewportTop
 
@@ -317,8 +315,8 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         aria-label={t('contextScrollbar.scrollbar')}
         aria-controls={containerId}
         aria-valuemin={0}
-        aria-valuemax={effectiveContextUsage?.capacityTokens ?? totalEstimatedTokens}
-        aria-valuenow={Math.min(effectiveContextUsage?.capacityTokens ?? totalEstimatedTokens, Math.round((viewportTop / Math.max(usedFraction, 0.0001)) * totalEstimatedTokens))}
+        aria-valuemax={totalEstimatedTokens}
+        aria-valuenow={Math.round(viewportTop * totalEstimatedTokens)}
         onPointerDown={(event) => {
           if (event.button !== 0) return
           event.preventDefault()
@@ -333,14 +331,15 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
           if (event.key === 'End') navigateAtClientY(event.currentTarget.getBoundingClientRect().bottom, event.currentTarget)
         }}
       >
-        <div className="foxwarm-context-scrollbar-used" data-context-usage={effectiveContextUsage ? 'measured' : 'unknown'} style={{ height: `${usedFraction * 100}%` }}>
+        <div className="foxwarm-context-scrollbar-used" aria-hidden="true">
           {segments.map(segment => {
             if (segment.estimatedTokens <= 0) return null
             const height = totalEstimatedTokens > 0 ? (segment.estimatedTokens / totalEstimatedTokens) * 100 : 0
             return <div key={segment.key} data-context-category={segment.category} className={`foxwarm-context-scrollbar-segment foxwarm-context-scrollbar-tone-${segment.tone}${segment.category === 'model' ? ' foxwarm-context-scrollbar-segment-model-content' : ''}`} style={{ height: `${height}%` }} />
           })}
         </div>
-        {effectiveContextUsage && <div className="foxwarm-context-scrollbar-free" style={{ top: `${usedFraction * 100}%` }} />}
+        {turnMarks.map(mark => <div key={mark.key} aria-hidden="true" className="foxwarm-context-scrollbar-turn" data-turn-kind={mark.kind} style={{ top: `${mark.top * 100}%` }} />)}
+        {compactionEnd !== null && <div aria-hidden="true" className="foxwarm-context-scrollbar-compaction" style={{ top: `${compactionEnd * 100}%` }} />}
         {viewportRange && (
           <div className="foxwarm-context-scrollbar-viewport" style={{ top: `${viewportTop * 100}%`, height: `${(viewportBottom - viewportTop) * 100}%` }} />
         )}
@@ -350,21 +349,29 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         <button
           type="button"
           draggable={false}
-          className={`foxwarm-context-scrollbar-info-button ${memorySize?.overThreshold ? "text-fw-warning" : ""}`}
+          className="foxwarm-context-scrollbar-info-button"
           data-memory-warning={memorySize?.overThreshold || undefined}
-          aria-label={t('contextScrollbar.legendLabel')}
+          data-context-usage={usagePercent === null ? 'unknown' : 'measured'}
+          style={usedFraction === null ? undefined : { ['--foxwarm-context-usage' as string]: `${usedFraction * 100}%` }}
+          aria-label={usagePercent === null ? t('contextScrollbar.usageButtonUnknown') : t('contextScrollbar.usageButton', { percent: formatCount(usagePercent) })}
           onPointerDown={(event) => { event.preventDefault(); event.stopPropagation() }}
           onClick={(event) => event.stopPropagation()}
           onDragStart={(event) => event.preventDefault()}
         >
-          {memorySize?.overThreshold ? "!" : "i"}
+          {usagePercent === null ? '–' : formatCount(usedFraction!, { style: 'percent', maximumFractionDigits: 0 })}
         </button>
         <div className="foxwarm-context-scrollbar-tooltip" role="tooltip">
           {memorySize && <div className={`foxwarm-memory-size mb-2 text-xs leading-5 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
             <div>{t('contextScrollbar.memory', { size: formatCount(memorySize.bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), tokens: formatCount(memorySize.estimatedTokens) })}</div>
             {memorySize.overThreshold && <div>{t('contextScrollbar.memoryOver', { percent: formatCount(memorySize.thresholdFraction * 100) })}</div>}
           </div>}
-          {effectiveContextUsage?.estimated && <div className="mb-2 text-xs">{t('contextScrollbar.estimated')}</div>}
+          {contextUsage?.estimated && <div className="mb-1 text-xs">{t('contextScrollbar.estimated')}</div>}
+          {contextUsage && <>
+            <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatTokens(contextUsage.usedTokens), capacity: formatTokens(contextUsage.capacityTokens) })}</div>
+            <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
+              {tooltipLegendStats.map(stat => stat.percentage > 0 && <span key={stat.category} className={`foxwarm-context-scrollbar-category-${stat.category}`} style={{ width: `${stat.percentage}%` }} />)}
+            </div>
+          </>}
           {tooltipLegendStats.map(stat => (
             <div key={stat.category} className="foxwarm-context-scrollbar-legend-row">
               <span className={`foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-${stat.category}`} />
@@ -375,7 +382,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
           <div className="foxwarm-context-scrollbar-legend-row">
             <span className="foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-free" />
             <span className="foxwarm-context-scrollbar-legend-label">{t(legendLabels.free)}</span>
-            <span className="foxwarm-context-scrollbar-legend-value">{effectiveContextUsage ? formatTooltipValue(effectiveContextUsage.freeTokens, (1 - usedFraction) * 100) : t('contextScrollbar.unknown')}</span>
+            <span className="foxwarm-context-scrollbar-legend-value">{contextUsage ? formatTooltipValue(contextUsage.freeTokens, (1 - usedFraction!) * 100) : t('contextScrollbar.unknown')}</span>
           </div>
         </div>
       </div>

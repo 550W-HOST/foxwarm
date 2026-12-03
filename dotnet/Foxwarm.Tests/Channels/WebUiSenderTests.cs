@@ -140,6 +140,11 @@ public sealed class WebUiSenderTests
                 Assert.Equal(adminMessages.Count, aliceMessages.Count);
                 Assert.DoesNotContain(aliceMessages, message => Sender(message) is not null);
             }
+            // A scoped identity reads the same turn index for a Session it may open.
+            var adminTurns = (await admin.GetFromJsonAsync<JsonObject>("/api/sessions/chat/history/turns"))!;
+            var aliceTurns = (await alice.GetFromJsonAsync<JsonObject>("/api/sessions/chat/history/turns"))!;
+            Assert.Equal(adminTurns.ToJsonString(), aliceTurns.ToJsonString());
+            Assert.True(adminTurns["turns"]!.AsArray().Count >= 2);
             // System › Activity is administrator-only and validates its filters.
             using (
                 var scopedActivity = await alice.PostAsJsonAsync("/api/activity", new JsonObject())

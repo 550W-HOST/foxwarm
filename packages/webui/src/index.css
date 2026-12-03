@@ -21,7 +21,7 @@
 
   --foxwarm-content-width: 1100px;
   --foxwarm-content-gutter: 1rem;
-  --foxwarm-context-minimap-width: 32px;
+  --foxwarm-context-minimap-width: 20px;
 
   /*
    * Runtime visual-viewport top offset. On iOS the visual viewport can shift
@@ -387,17 +387,6 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
     padding: 0;
     background: transparent;
     z-index: 30;
-    opacity: 0.5;
-    transition: opacity 120ms ease;
-  }
-
-  .foxwarm-context-scrollbar-shell:hover,
-  .foxwarm-context-scrollbar-shell:has(.foxwarm-context-scrollbar:focus-visible) {
-    opacity: 1;
-  }
-
-  .foxwarm-context-scrollbar-shell[data-context-scrollbar-dragging="true"] {
-    opacity: 1;
   }
 
   .foxwarm-context-scrollbar-overlay {
@@ -432,10 +421,13 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
     padding-right: calc(var(--foxwarm-content-gutter) + var(--foxwarm-chat-scrollbar-gutter));
   }
 
+  /* A scrollbar-like track: committed history spans its full height. The 2px
+   * category hairline beside the thumb keeps composition visible; context usage
+   * lives in the label below it. */
   .foxwarm-context-scrollbar {
     position: relative;
     width: 100%;
-    height: 100%;
+    height: calc(100% - 22px);
     min-height: 24px;
     overflow: hidden;
     cursor: pointer;
@@ -444,19 +436,28 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
     -webkit-user-select: none;
     -webkit-user-drag: none;
     touch-action: none;
-    border-radius: 0.5rem 0 0 0.5rem;
-    background: color-mix(in srgb, var(--foxwarm-scrollbar-track) 72%, var(--foxwarm-scrollbar-thumb));
   }
 
-  .foxwarm-context-scrollbar:focus-visible {
+  .foxwarm-context-scrollbar::before {
+    content: "";
+    position: absolute;
+    inset: 0 auto 0 6px;
+    width: 8px;
+    border-radius: 4px;
+    background: rgb(var(--foxwarm-color-text-subtle-rgb) / 0.1);
+  }
+
+  .foxwarm-context-scrollbar:focus-visible::before {
     box-shadow: 0 0 0 2px rgb(var(--foxwarm-color-focus-ring-rgb) / 0.72);
   }
 
   .foxwarm-context-scrollbar-used {
     position: absolute;
-    inset: 0 auto auto 0;
-    width: 100%;
+    inset: 0 auto 0 2px;
+    width: 2px;
     overflow: hidden;
+    opacity: 0.85;
+    pointer-events: none;
   }
 
   .foxwarm-context-scrollbar-segment {
@@ -472,39 +473,55 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
   .foxwarm-context-scrollbar-tone-system { background: var(--foxwarm-color-info); }
   .foxwarm-context-scrollbar-tone-context-block { background: var(--foxwarm-color-text-subtle); }
 
-  .foxwarm-context-scrollbar-free {
+  .foxwarm-context-scrollbar-turn {
     position: absolute;
-    right: 0;
-    bottom: 0;
-    left: 0;
-    background: rgb(var(--foxwarm-color-text-subtle-rgb) / 0.12);
+    left: 6px;
+    width: 8px;
+    height: 1px;
+    background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.55);
+    pointer-events: none;
+  }
+
+  .foxwarm-context-scrollbar-turn[data-turn-kind="incoming"] {
+    height: 3px;
+    margin-top: -1px;
+    background: transparent;
+    box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.45);
+  }
+
+  .foxwarm-context-scrollbar-compaction {
+    position: absolute;
+    left: 2px;
+    width: 16px;
+    height: 0;
+    border-top: 1.5px solid var(--foxwarm-color-accent);
     pointer-events: none;
   }
 
   .foxwarm-context-scrollbar-viewport {
     position: absolute;
-    right: 0;
-    left: 0;
-    border-radius: 0;
+    left: 6px;
+    width: 8px;
+    min-height: 12px;
+    border-radius: 4px;
     background: rgb(var(--foxwarm-color-context-viewport-rgb) / 0.38);
-    box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-context-viewport-rgb) / 0.46);
     pointer-events: auto;
+    transition: background-color 120ms ease;
   }
 
-  .foxwarm-context-scrollbar-viewport:hover {
+  .foxwarm-context-scrollbar-viewport:hover,
+  .foxwarm-context-scrollbar:focus-visible .foxwarm-context-scrollbar-viewport {
     background: rgb(var(--foxwarm-color-context-viewport-rgb) / 0.56);
-    box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-context-viewport-rgb) / 0.68);
   }
 
   .foxwarm-context-scrollbar-shell[data-context-scrollbar-dragging="true"] .foxwarm-context-scrollbar-viewport {
     background: rgb(var(--foxwarm-color-context-viewport-rgb) / 0.47);
-    box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-context-viewport-rgb) / 0.57);
   }
 
   .foxwarm-context-scrollbar-info {
     position: absolute;
-    left: 16px;
-    bottom: calc((32px - 17px) / 2);
+    left: 50%;
+    bottom: 3px;
     z-index: 2;
     transform: translateX(-50%);
     user-select: none;
@@ -514,31 +531,57 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
 
   .foxwarm-context-scrollbar-info-button {
     display: grid;
-    width: 17px;
-    height: 17px;
+    min-width: 18px;
+    height: 16px;
+    padding: 0 1px 2px;
     place-items: center;
-    border: 1px solid rgb(var(--foxwarm-color-text-muted-rgb) / 0.56);
-    border-radius: 9999px;
-    background: rgb(var(--foxwarm-color-surface-rgb) / 0.72);
-    color: rgb(var(--foxwarm-color-text-rgb) / 0.86);
-    font-family: var(--foxwarm-code-font-family);
-    font-size: 11px;
-    font-weight: 700;
+    border: 0;
+    border-radius: 2px;
+    background: linear-gradient(to right, var(--foxwarm-color-accent) var(--foxwarm-context-usage, 0%), rgb(var(--foxwarm-color-text-subtle-rgb) / 0.28) var(--foxwarm-context-usage, 0%)) bottom / 100% 2px no-repeat;
+    color: var(--foxwarm-color-text-muted);
+    font-size: 9px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
     line-height: 1;
     cursor: help;
     touch-action: none;
   }
 
+  .foxwarm-context-scrollbar-info-button[data-context-usage="unknown"] {
+    background-size: 0 0;
+  }
+
   .foxwarm-context-scrollbar-info-button[data-memory-warning="true"] {
     color: var(--foxwarm-color-warning);
-    border-color: var(--foxwarm-color-warning);
   }
 
   .foxwarm-context-scrollbar-info-button:hover,
   .foxwarm-context-scrollbar-info-button:focus-visible {
-    background: var(--foxwarm-color-surface-raised);
+    color: var(--foxwarm-color-text);
     outline: none;
   }
+
+  .foxwarm-context-scrollbar-info-button:focus-visible {
+    box-shadow: 0 0 0 2px rgb(var(--foxwarm-color-focus-ring-rgb) / 0.72);
+  }
+
+  .foxwarm-context-scrollbar-usage-summary {
+    font-size: 10px;
+    line-height: 14px;
+    color: var(--foxwarm-color-text);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .foxwarm-context-scrollbar-usage-bar {
+    display: flex;
+    height: 6px;
+    margin: 2px 0 4px;
+    overflow: hidden;
+    border-radius: 3px;
+    background: rgb(var(--foxwarm-color-text-subtle-rgb) / 0.12);
+  }
+
+  .foxwarm-context-scrollbar-usage-bar > span { height: 100%; }
 
   .foxwarm-context-scrollbar-tooltip {
     position: absolute;
@@ -581,19 +624,19 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
 
   .foxwarm-context-scrollbar-legend-label { overflow: hidden; text-overflow: ellipsis; }
   .foxwarm-context-scrollbar-legend-value { color: var(--foxwarm-color-text-muted); font-variant-numeric: tabular-nums; }
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-snapshot,
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-system { background: var(--foxwarm-color-info); }
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-tools { background: var(--foxwarm-color-tool); }
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-user { background: var(--foxwarm-color-user-surface); }
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-reasoning { background: var(--foxwarm-color-text-subtle); }
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-free { background: rgb(var(--foxwarm-color-text-subtle-rgb) / 0.12); }
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-model,
+  .foxwarm-context-scrollbar-category-snapshot,
+  .foxwarm-context-scrollbar-category-system { background: var(--foxwarm-color-info); }
+  .foxwarm-context-scrollbar-category-tools { background: var(--foxwarm-color-tool); }
+  .foxwarm-context-scrollbar-category-user { background: var(--foxwarm-color-user-surface); }
+  .foxwarm-context-scrollbar-category-reasoning { background: var(--foxwarm-color-text-subtle); }
+  .foxwarm-context-scrollbar-category-free { background: rgb(var(--foxwarm-color-text-subtle-rgb) / 0.12); }
+  .foxwarm-context-scrollbar-category-model,
   .foxwarm-context-scrollbar-segment-model-content { background: var(--foxwarm-color-assistant-surface); }
-  .foxwarm-context-scrollbar-legend-swatch.foxwarm-context-scrollbar-category-model { box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.52); }
+  .foxwarm-context-scrollbar-category-model { box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.52); }
 
   .foxwarm-chat-message-region > button[aria-label="Scroll to top"],
   .foxwarm-chat-message-region > button[aria-label="Scroll to bottom"] {
-    right: calc(32px + 1rem) !important;
+    right: calc(var(--foxwarm-context-minimap-width) + 1rem) !important;
   }
 }
 
@@ -3047,3 +3090,191 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
 }
 .fw-exec-link-flash { animation: fw-exec-link-flash 1.8s ease-out; }
 @media (prefers-reduced-motion: reduce) { .fw-exec-link-flash { animation-duration: 0.01s; outline: 2px solid var(--foxwarm-color-accent); } }
+
+/* Conversation turn scrollbar (ConversationTurnRail). Below the 768px band it overlays the
+ * content gutter and stops above the Composer; in the band it takes the minimap column. */
+.foxwarm-context-scrollbar-overlay .foxwarm-turn-rail-shell {
+  position: absolute;
+  top: 0;
+  right: calc(-1 * var(--foxwarm-content-gutter));
+  width: var(--foxwarm-content-gutter);
+  height: calc(100cqh - var(--chat-composer-offset, 224px));
+  pointer-events: auto;
+  z-index: 30;
+}
+
+.foxwarm-chat-messages[data-turn-rail] {
+  position: relative;
+  container-type: size;
+  scrollbar-width: none;
+}
+
+.foxwarm-chat-messages[data-turn-rail]::-webkit-scrollbar {
+  display: none;
+}
+
+.foxwarm-chat-messages[data-turn-rail] > .foxwarm-context-scrollbar-overlay {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  height: 0;
+  pointer-events: none;
+}
+
+@container foxwarm-chat (min-width: 768px) {
+  .foxwarm-context-scrollbar-overlay .foxwarm-turn-rail-shell {
+    right: calc(-1 * (var(--foxwarm-content-gutter) + var(--foxwarm-context-minimap-width)));
+    width: var(--foxwarm-context-minimap-width);
+    height: 100cqh;
+  }
+}
+
+.foxwarm-turn-rail {
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: none;
+}
+
+.foxwarm-turn-rail-tick,
+.foxwarm-turn-rail-current,
+.foxwarm-turn-rail-hover {
+  position: absolute;
+  right: 6px;
+  width: 8px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.foxwarm-turn-rail-tick {
+  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.4);
+}
+
+.foxwarm-turn-rail-tick[data-turn-kind="incoming"] {
+  height: 4px;
+  margin-top: -2px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.5);
+}
+
+.foxwarm-turn-rail[data-dense] .foxwarm-turn-rail-tick {
+  height: 1px;
+  margin-top: 0;
+  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.22);
+}
+
+.foxwarm-turn-rail[data-dense] .foxwarm-turn-rail-tick[data-turn-kind="incoming"] {
+  box-shadow: none;
+  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.12);
+}
+
+.foxwarm-turn-rail-current {
+  width: 12px;
+  height: 3px;
+  margin-top: -1.5px;
+  background: var(--foxwarm-color-accent);
+}
+
+.foxwarm-turn-rail-current[data-turn-kind="incoming"] {
+  height: 5px;
+  margin-top: -2.5px;
+  background: var(--foxwarm-color-surface);
+  box-shadow: inset 0 0 0 1.5px var(--foxwarm-color-accent);
+}
+
+.foxwarm-turn-rail-hover {
+  width: 16px;
+  height: 2px;
+  background: var(--foxwarm-color-accent);
+  opacity: 0.8;
+}
+
+.foxwarm-turn-rail-thumb {
+  position: absolute;
+  right: 1px;
+  width: 3px;
+  border-radius: 2px;
+  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.5);
+  pointer-events: none;
+  transition: background-color 120ms ease;
+}
+
+.foxwarm-turn-rail:hover .foxwarm-turn-rail-thumb,
+.foxwarm-turn-rail-shell[data-turn-rail-pressed] .foxwarm-turn-rail-thumb {
+  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.75);
+}
+
+.foxwarm-turn-rail-focus {
+  position: absolute;
+  right: 2px;
+  width: 16px;
+  height: 8px;
+  margin-top: -4px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  pointer-events: none;
+  outline: none;
+}
+
+.foxwarm-turn-rail-focus:focus-visible {
+  box-shadow: 0 0 0 2px rgb(var(--foxwarm-color-focus-ring-rgb) / 0.72);
+}
+
+.foxwarm-turn-rail-preview {
+  position: absolute;
+  right: calc(100% + 6px);
+  transform: translateY(-50%);
+  width: max-content;
+  max-width: min(320px, 70cqw);
+  padding: 6px 9px;
+  border: 1px solid var(--foxwarm-color-border);
+  border-radius: 0.5rem;
+  background: var(--foxwarm-color-surface-raised);
+  color: var(--foxwarm-color-text);
+  box-shadow: 0 4px 14px rgb(var(--foxwarm-color-overlay-rgb) / var(--foxwarm-shadow-opacity));
+  font-size: 12px;
+  line-height: 1.4;
+  pointer-events: none;
+}
+
+.foxwarm-turn-rail-preview-meta {
+  display: flex;
+  gap: 0.5em;
+  margin-bottom: 2px;
+  color: var(--foxwarm-color-text-muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.foxwarm-turn-rail-preview-meta > span + span::before {
+  content: "·";
+  margin-right: 0.5em;
+}
+
+.foxwarm-turn-rail-preview-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+/* Touch: hidden at rest, shown while and shortly after scrolling, like a scroll indicator. */
+@media (pointer: coarse) {
+  .foxwarm-turn-rail-shell {
+    opacity: 0;
+    pointer-events: none !important;
+    transition: opacity 200ms ease;
+  }
+
+  .foxwarm-turn-rail-shell[data-turn-rail-touch-active] {
+    opacity: 1;
+    pointer-events: auto !important;
+  }
+}
