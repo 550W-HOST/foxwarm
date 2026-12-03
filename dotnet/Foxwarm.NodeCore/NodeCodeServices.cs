@@ -73,8 +73,12 @@ internal static class NodeCodeServices
         if (service == "vscode-git")
         {
             var workspace = AbsolutePath(args["workspace"], "workspace");
-            // A Code workspace sent in the mapped /C:/... form gets mapped paths back.
-            var mapped = CodeNativePaths.IsMapped(Text(args, "workspace") ?? "");
+            // A Code workspace sent in the mapped /C:/... form gets mapped paths back. The
+            // operand is a local on purpose: IsMapped is constant off Windows, and ILLink's
+            // constant propagation (the Apple SDK trims before NativeAOT) rewrote the call fed
+            // directly by `??` into IL with unbalanced stacks at the join, which the JIT rejects.
+            var workspaceText = Text(args, "workspace") ?? "";
+            var mapped = CodeNativePaths.IsMapped(workspaceText);
             try
             {
                 switch (operation)
