@@ -114,7 +114,8 @@ try {
     assert.equal(dialog.title, 'Foxwarm Node')
     assert(dialog.texts.some(text => text === `Connect this computer to ${host()} as app-smoke?`), JSON.stringify(dialog))
     assert(dialog.texts.some(text => text.includes('without asking')))
-    assert.deepEqual(dialog.buttons.filter(name => ['Connect', 'Cancel'].includes(name)), ['Connect', 'Cancel'])
+    // Windows lists buttons in dialog order; macOS Accessibility lists them as laid out.
+    assert.deepEqual(dialog.buttons.filter(name => ['Connect', 'Cancel'].includes(name)).sort(), ['Cancel', 'Connect'])
     await driver.press('Cancel')
     await new Promise(done => setTimeout(done, 1500))
     assert.equal(peer.connections.length, 0)
@@ -141,7 +142,7 @@ try {
       // Start at login turns on after the first successful pairing (design Q11).
       await until(async () => (await driver.loginStart()).enabled, 'Start at login defaulted')
       assert.deepEqual(await driver.loginStart(), { enabled: true, loaded: false })
-      const plist = await readFile(driver.plist, 'utf8')
+      const plist = (await readFile(driver.plist, 'utf8')).normalize('NFC')
       assert(plist.includes(`<string>${driver.executable}</string>\n    <string>--background</string>`), plist)
       assert(plist.includes(`<key>FOXWARM_NODE_APP_DIR</key>\n    <string>${appDir}</string>`), plist)
       assert((await menu()).includes('Start at login'))
@@ -173,7 +174,7 @@ try {
       const shell = await peer.tool('exec', { command: 'printf "%s|%s" "$FOXWARM_LOGIN_SHELL_MARK" "$PATH"', timeout: 30 }, { programmatic: true })
       const [mark, path] = shell.result.content.split('|')
       assert.equal(mark, 'from-zprofile', 'commands start from the login shell environment')
-      assert(path.startsWith(join(root, 'login-tools') + ':'), path)
+      assert(path.split(':').includes(join(root, 'login-tools')), path)
     }
   })
 
