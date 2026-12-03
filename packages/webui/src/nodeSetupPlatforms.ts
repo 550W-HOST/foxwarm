@@ -1,7 +1,7 @@
 import type { PlainMessageKey } from './i18n'
 
 /** The setup flows the New nodes dialog can render; each command-based kind names its Main command. */
-export type NodeSetupKind = 'bareMetal' | 'interactive' | 'docker' | 'shell' | 'windows' | 'windowsShell' | 'android' | 'browser'
+export type NodeSetupKind = 'bareMetal' | 'interactive' | 'docker' | 'shell' | 'windows' | 'windowsShell' | 'android' | 'browser' | 'app'
 /** Launcher options a method offers: systemd for Linux, a detached start for macOS, manual Compose for Docker. */
 export type NodeSetupOption = 'systemd' | 'background' | 'compose'
 
@@ -34,10 +34,12 @@ const interactive = method('interactive', 'interactive', 'nodeSetup.method.inter
 
 export const NODE_SETUP_PLATFORMS: readonly NodeSetupPlatform[] = [
   { id: 'windows', label: 'nodeSetup.platform.windows', methods: [
+    method('windowsApp', 'app', 'nodeSetup.method.app', 'nodeSetup.method.appWindowsDetail'),
     method('windows', 'windows', 'nodeSetup.method.windows', 'nodeSetup.method.windowsDetail'),
     method('windowsShell', 'windowsShell', 'nodeSetup.method.windowsShell', 'nodeSetup.method.windowsShellDetail'),
   ] },
   { id: 'macos', label: 'nodeSetup.platform.macos', methods: [
+    method('macosApp', 'app', 'nodeSetup.method.app', 'nodeSetup.method.appMacosDetail'),
     method('macos', 'bareMetal', 'nodeSetup.method.macos', 'nodeSetup.method.macosDetail', ['background'], 'macos'),
     { ...interactive, id: 'macosInteractive' },
   ] },

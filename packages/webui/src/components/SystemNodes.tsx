@@ -160,7 +160,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
       <ContextMenu open={!!menu} entries={menuEntries} anchorRect={menu?.anchor} preferredPlacement="bottom-end"
         onClose={() => { const trigger = menu?.trigger; setMenu(null); if (trigger?.isConnected) trigger.focus() }} />
       {nodeAction ? <NodeActionsModal key={`${nodeAction.node.id}:${nodeAction.action}`} {...nodeAction} onClose={() => setNodeAction(null)} onNodesChanged={onNodesChanged} /> : null}
-      {onboardingOpen ? <NodeOnboardingModal pending={pending} onClose={() => setOnboardingOpen(false)} onNodesChanged={onNodesChanged} /> : null}
+      {onboardingOpen ? <NodeOnboardingModal pending={pending} onClose={() => setOnboardingOpen(false)} onNodesChanged={onNodesChanged} nodeIds={rows.map(node => node.id)} /> : null}
     </div>
   )
 }

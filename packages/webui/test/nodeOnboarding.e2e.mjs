@@ -411,8 +411,8 @@ const DEVICES = {
   android: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36', platform: 'Linux armv8l', userAgentMetadata: { platform: 'Android', platformVersion: '14.0.0', architecture: '', model: 'Pixel 8', mobile: true } },
   chromeos: { userAgent: 'Mozilla/5.0 (X11; CrOS x86_64 14541.0.0) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36', platform: 'Linux x86_64', userAgentMetadata: { platform: 'Chrome OS', platformVersion: '14541.0.0', architecture: 'x86', model: '', mobile: false } },
 }
-const RECOMMENDED = { windows: 'windows', macos: 'macos', linux: 'bareMetal', android: 'android', browser: 'browser' }
-const OTHERS = { windows: ['windowsShell'], macos: ['macosInteractive'], linux: ['interactive', 'docker', 'shell'], android: [], browser: [] }
+const RECOMMENDED = { windows: 'windowsApp', macos: 'macosApp', linux: 'bareMetal', android: 'android', browser: 'browser' }
+const OTHERS = { windows: ['windows', 'windowsShell'], macos: ['macos', 'macosInteractive'], linux: ['interactive', 'docker', 'shell'], android: [], browser: [] }
 const dialogState = target => target.evaluate(() => ({
   platform: document.querySelector('[data-node-platform][aria-pressed="true"]')?.dataset.nodePlatform,
   platforms: [...document.querySelectorAll('[data-node-platform]')].map(button => button.dataset.nodePlatform),
@@ -464,10 +464,17 @@ test('the dialog preselects the device platform, groups methods and keeps platfo
   await page.click('[data-node-other-methods]')
   assert.deepEqual((await dialogState(page)).methods, ['bareMetal', 'docker'], 'collapsing keeps the selected other method visible')
 
+  // macOS recommends the Foxwarm Node app; its Intel note leads to the macOS CLI.
   await page.click('[data-node-platform="macos"]')
+  await page.waitForSelector('[data-node-method="macosApp"][aria-pressed="true"]')
+  assert.match(await page.$eval('[data-node-method="macosApp"]', element => element.textContent), /^Foxwarm Node appRecommendedInstall the app/)
+  assert.equal(await page.$('[data-node-command]'), null, 'the app method has no command')
+  assert.match(await page.$eval('[data-node-app-install]', element => element.textContent), /Open Anyway/)
+  assert.match(await page.$eval('[data-node-app-intel]', element => element.textContent), /On an Intel Mac, use macOS CLI instead\./)
+  await page.click('[data-node-app-intel] button')
   await page.waitForSelector('[data-node-method="macos"][aria-pressed="true"]')
-  assert.deepEqual((await dialogState(page)).methods, ['macos'])
-  assert.match(await page.$eval('[data-node-method="macos"]', element => element.textContent), /^macOS CLIRecommended.*Intel Macs need Node\.js\./)
+  assert.deepEqual((await dialogState(page)).methods, ['macosApp', 'macos'])
+  assert.match(await page.$eval('[data-node-method="macos"]', element => element.textContent), /^macOS CLIInstall a full CLI Node.*Intel Macs need Node\.js\./)
   assert.ok(!(await page.$eval('[role=dialog]', element => element.textContent)).includes('systemd'), 'macOS offers no systemd option')
   assert.ok((await command()).includes('/node/run.sh') && !(await command()).includes('--install'))
   const directoryField = () => page.$eval('input[aria-label="Installation directory"]', element => element.value)
@@ -476,7 +483,7 @@ test('the dialog preselects the device platform, groups methods and keeps platfo
   await page.evaluate(() => [...document.querySelectorAll('label')].find(element => element.textContent.trim() === 'Run in the background').querySelector('input').click())
   assert.ok((await command()).endsWith(' -d'))
   await page.click('[data-node-other-methods]')
-  assert.deepEqual((await dialogState(page)).methods, ['macos', 'macosInteractive'])
+  assert.deepEqual((await dialogState(page)).methods, ['macosApp', 'macos', 'macosInteractive'])
   await page.click('[data-node-method="macosInteractive"]')
   assert.ok((await command()).includes('/node/run-interactive.sh'))
   await page.click('[data-node-method="macos"]')
@@ -486,12 +493,15 @@ test('the dialog preselects the device platform, groups methods and keeps platfo
   await page.click('[data-node-platform="linux"]')
   assert.equal(await directoryField(), '/opt/foxwarm-node')
   assert.ok((await command()).includes("--dir='/opt/foxwarm-node'"))
-  await page.click('[data-node-platform="macos"]')
+  await pick('macOS CLI')
   assert.equal(await directoryField(), '~/foxwarm-node')
   assert.equal(commandReadCount(), readsBefore, 'switching platform does not regenerate commands')
 
   await page.click('[data-node-platform="windows"]')
-  await page.waitForSelector('[data-node-method="windows"][aria-pressed="true"]')
+  await page.waitForSelector('[data-node-method="windowsApp"][aria-pressed="true"]')
+  assert.match(await page.$eval('[data-node-app-install]', element => element.textContent), /Run anyway/)
+  assert.equal(await page.$('[data-node-app-intel]'), null, 'the Intel note is macOS only')
+  await pick('Windows CLI')
   assert.ok((await command()).includes('/node/run.ps1'))
   await page.click('[data-node-platform="android"]')
   await page.waitForSelector('[data-android-download]')
@@ -522,7 +532,7 @@ test('the dialog preselects the device platform, groups methods and keeps platfo
   }
   await page.setViewport({ width: 1280, height: 900 })
   await page.waitForSelector('.mobile-system-page', { hidden: true })
-  await page.click('[data-node-platform="macos"]')
+  await pick('macOS CLI')
   await replace('Installation directory', '/Users/Shared/foxwarm node')
   assert.equal(await page.$('[data-node-command]'), null, 'an edited directory waits for Update command')
   await page.click('[data-node-platform="linux"]')
@@ -530,7 +540,7 @@ test('the dialog preselects the device platform, groups methods and keeps platfo
   await click('Update command')
   await page.waitForFunction(() => document.querySelector('[data-node-command]')?.textContent.includes("--dir='/Users/Shared/foxwarm node'"))
   await idle()
-  await page.click('[data-node-platform="macos"]')
+  await pick('macOS CLI')
   assert.equal(await directoryField(), '/Users/Shared/foxwarm node')
   assert.ok((await command()).includes("--dir='/Users/Shared/foxwarm node'") && (await command()).endsWith(' -d'))
   assert.equal(createCallCount(), callsBefore, 'directory changes never create trust')

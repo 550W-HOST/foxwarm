@@ -94,7 +94,8 @@ function installFixture() {
     if (pathname.endsWith('/api/session-list/by-id')) return json({ revision: 'r1', results: (body.ids || []).map(id => ({ requestedId: id, session: sessions.find(item => item.id === id) || null })), paths: Object.fromEntries((body.ids || []).map(id => [id, [id]])) })
     if (pathname.includes('/api/session-list/')) return json({ sessions: [], results: [], children: [] })
     if (pathname.endsWith('/api/nodes/onboarding/pending')) return json({ items: [{ id: 'req-1', requestedName: 'gpu-2', nodeType: 'cli-node', requestedAt: now - 3 * minute, connected: true }], total: 1, nextOffset: null })
-    if (pathname.endsWith('/api/nodes/onboarding/commands')) return json({ baseUrl: 'https://foxwarm.example.com', defaultInstallDirs: { bareMetal: '/opt/foxwarm-node', macos: '~/foxwarm-node' }, commands: Object.fromEntries(['bareMetal', 'bareMetalBackground', 'bareMetalInstall', 'macos', 'macosBackground', 'interactive', 'docker', 'manualCompose', 'shell', 'windows', 'windowsShell'].map(key => [key, `curl -fsSL https://foxwarm.example.com/node/${key}.sh | sh`])) })
+    if (pathname.endsWith('/api/nodes/onboarding/create')) return json({ nodeId: body.nodeId, baseUrl: 'https://foxwarm.example.com', authToken: 'e'.repeat(64), commands: {}, androidPairing: { type: 'foxwarm-node', version: 1, baseUrl: 'https://foxwarm.example.com', nodeId: body.nodeId, authToken: 'e'.repeat(64) } })
+    if (pathname.endsWith('/api/nodes/onboarding/commands')) return json({ baseUrl: 'https://foxwarm.example.com', appDownloads: { windows: 'https://foxwarm.net/downloads/foxwarm-node-win-x64-setup-latest-v3.exe', macos: 'https://foxwarm.net/downloads/foxwarm-node-osx-arm64-latest-v3.zip' }, defaultInstallDirs: { bareMetal: '/opt/foxwarm-node', macos: '~/foxwarm-node' }, commands: Object.fromEntries(['bareMetal', 'bareMetalBackground', 'bareMetalInstall', 'macos', 'macosBackground', 'interactive', 'docker', 'manualCompose', 'shell', 'windows', 'windowsShell'].map(key => [key, `curl -fsSL https://foxwarm.example.com/node/${key}.sh | sh`])) })
     if (pathname.endsWith('/api/nodes/onboarding/browser')) return json({ baseUrl: 'https://foxwarm.example.com', pairingToken: 'example-pairing-token' })
     if (pathname.endsWith('/api/nodes/laptop/restart-command')) return json({ baseUrl: 'https://foxwarm.example.com', launchInfo: { method: 'bareMetal', installDir: '/opt/foxwarm-node' }, command: '/opt/foxwarm-node/foxwarm-node --server https://foxwarm.example.com', requiresToken: false })
     const appLaunch = { baseUrl: 'https://foxwarm.example.com', launchInfo: { method: 'app', platform: 'win32', version: '0.9.8' }, requiresToken: false }
@@ -186,7 +187,7 @@ const LATIN_ALLOWED = new Set([
   'msg', 'sessionId', 'code', 'filePath', 'args', 'mode', 'timeoutSecs', 'email', 'person', 'running', 'idle',
   'Linux', 'macOS', 'CLI', 'Shell', 'Windows', 'Docker', 'Android', 'req', 'systemd',
   // New nodes: platform requirements, client tools, browsers and the Browser Node extension's own buttons.
-  'Mac', 'Intel', 'Arm', 'x', 'POSIX', 'sh', 'curl', 'PowerShell', 'Chrome', 'Chromium', 'Firefox', 'ZIP', 'Connect', 'Ask', 'Auto',
+  'Mac', 'Intel', 'Arm', 'Apple', 'windows', 'x', 'POSIX', 'sh', 'curl', 'PowerShell', 'Chrome', 'Chromium', 'Firefox', 'Edge', 'ZIP', 'Connect', 'Ask', 'Auto',
 ])
 // Product names containing a word that is otherwise untranslated, and links.
 const LATIN_PHRASES = /Foxwarm Node|Browser Node|Node\.js|https?:\/\/\S+/g
@@ -316,8 +317,8 @@ test('System sections and their inspectors in Simplified Chinese at desktop widt
 test('New nodes platforms and methods in Simplified Chinese at desktop and phone width', async () => {
   const dialog = 'section[aria-labelledby="node-onboarding-title"]'
   const expected = {
-    windows: ['Windows CLI', '推荐', '其他方式', 'Windows Shell'],
-    macos: ['macOS CLI', '在 Mac 上安装完整的 CLI 节点。Intel 芯片的 Mac 需要 Node.js。', '在后台运行', '交互式 CLI'],
+    windows: ['Foxwarm Node 应用', '推荐', '其他方式', 'Windows CLI', 'Windows Shell', '1. 安装应用', '下载 Windows 版', '2. 连接这台电脑', '连接'],
+    macos: ['Foxwarm Node 应用', 'macOS CLI', '在 Mac 上安装完整的 CLI 节点。Intel 芯片的 Mac 需要 Node.js。', '交互式 CLI', '下载 macOS 版'],
     linux: ['Linux CLI', '通过 systemd 开机自启', 'Docker', 'Linux Shell'],
     android: ['Foxwarm Node 应用', '1. 安装应用'],
     browser: ['浏览器扩展', '配对令牌'],
@@ -345,6 +346,24 @@ test('New nodes platforms and methods in Simplified Chinese at desktop and phone
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
         await shot(page, `node-onboarding-${platform}-zh${mobile ? '-phone' : ''}.png`)
       }
+      // The app method's Connect, waiting status, not-opened hint and the unused-Node offer on close.
+      await page.click(`${dialog} [data-node-platform="windows"]`)
+      await page.waitForSelector(`${dialog} [data-node-app-connect]:not(:disabled)`)
+      await page.evaluate(() => { HTMLAnchorElement.prototype.click = function () { window.openedLink = this.href } })
+      await page.click(`${dialog} [data-node-app-connect]`)
+      await page.waitForSelector(`${dialog} [data-node-app-status="waiting"]`)
+      assert.match(await page.evaluate(() => window.openedLink), /^foxwarm-node:\/\/pair\?p=/)
+      await page.waitForSelector(`${dialog} [data-node-app-hint]`, { timeout: 20_000 })
+      const connect = await assertTranslated(page, dialog, 'New nodes › app')
+      for (const label of ['正在等待 Foxwarm Node…', '打开 Foxwarm Node', '复制配对码', '配对码']) assert.ok(connect.includes(label), label)
+      await shot(page, `node-onboarding-app-zh${mobile ? '-phone' : ''}.png`)
+      await page.click('button[aria-label="关闭添加节点"]')
+      await page.waitForSelector(`${dialog} [data-node-app-unused]`)
+      const unused = await assertTranslated(page, dialog, 'New nodes › unused')
+      for (const label of ['移除未使用的节点？', '保留', '移除']) assert.ok(unused.includes(label), label)
+      await shot(page, `node-onboarding-unused-zh${mobile ? '-phone' : ''}.png`)
+      await page.evaluate(() => [...document.querySelectorAll('[data-node-app-unused] button')].find(button => button.textContent.trim() === '保留').click())
+      await page.waitForSelector(dialog, { hidden: true })
       assert.deepEqual(page.pageErrors, [])
     } finally {
       await page.close()

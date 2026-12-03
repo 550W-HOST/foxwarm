@@ -31,8 +31,8 @@ test('platforms are ordered method lists with the recommended method first', () 
   assert.deepEqual(NODE_SETUP_PLATFORMS.map(platform => platform.id), ['windows', 'macos', 'linux', 'android', 'browser'])
   const shape = Object.fromEntries(NODE_SETUP_PLATFORMS.map(platform => [platform.id, platform.methods.map(method => `${method.id}:${method.kind}`)]))
   assert.deepEqual(shape, {
-    windows: ['windows:windows', 'windowsShell:windowsShell'],
-    macos: ['macos:bareMetal', 'macosInteractive:interactive'],
+    windows: ['windowsApp:app', 'windows:windows', 'windowsShell:windowsShell'],
+    macos: ['macosApp:app', 'macos:bareMetal', 'macosInteractive:interactive'],
     linux: ['bareMetal:bareMetal', 'interactive:interactive', 'docker:docker', 'shell:shell'],
     android: ['android:android'],
     browser: ['browser:browser'],
@@ -44,14 +44,14 @@ test('platforms are ordered method lists with the recommended method first', () 
 test('launcher options follow what each platform supports', () => {
   const options = id => Object.fromEntries(nodeSetupPlatform(id).methods.map(method => [method.id, [...method.options]]))
   assert.deepEqual(options('linux'), { bareMetal: ['systemd'], interactive: [], docker: ['compose'], shell: [] })
-  assert.deepEqual(options('macos'), { macos: ['background'], macosInteractive: [] }, 'macOS has no systemd')
-  assert.deepEqual(options('windows'), { windows: [], windowsShell: [] })
+  assert.deepEqual(options('macos'), { macosApp: [], macos: ['background'], macosInteractive: [] }, 'macOS has no systemd')
+  assert.deepEqual(options('windows'), { windowsApp: [], windows: [], windowsShell: [] })
 })
 
 test('macOS and Linux CLI use their own Main commands and default directories', () => {
   const commands = Object.fromEntries(NODE_SETUP_PLATFORMS.flatMap(platform => platform.methods.map(method => [method.id, method.command])))
   assert.deepEqual(commands, {
-    windows: 'windows', windowsShell: 'windowsShell', macos: 'macos', macosInteractive: 'interactive',
+    windowsApp: 'app', windows: 'windows', windowsShell: 'windowsShell', macosApp: 'app', macos: 'macos', macosInteractive: 'interactive',
     bareMetal: 'bareMetal', interactive: 'interactive', docker: 'docker', shell: 'shell', android: 'android', browser: 'browser',
   })
 })

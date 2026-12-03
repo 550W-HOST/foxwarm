@@ -4,7 +4,7 @@ import { build } from 'esbuild'
 
 const sourcePath = new URL('../src/nodeAppPairing.ts', import.meta.url).pathname
 const bundle = await build({ entryPoints: [sourcePath], bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' })
-const { nodeAppPairingLink, nodeAppPlatform } =
+const { nodeAppPairingLink, nodeAppPlatform, uniqueNodeName } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 
 const decode = link => {
@@ -32,4 +32,10 @@ test('only the reported Windows and macOS platforms name an app platform', () =>
   assert.equal(nodeAppPlatform('darwin'), 'macos')
   assert.equal(nodeAppPlatform('linux'), null)
   assert.equal(nodeAppPlatform(undefined), null)
+})
+
+test('the suggested app Node name is the first one no listed Node uses', () => {
+  assert.equal(uniqueNodeName('windows-pc', ['master', 'laptop']), 'windows-pc')
+  assert.equal(uniqueNodeName('windows-pc', ['windows-pc']), 'windows-pc-2')
+  assert.equal(uniqueNodeName('mac', ['mac', 'mac-2', 'mac-4']), 'mac-3')
 })
