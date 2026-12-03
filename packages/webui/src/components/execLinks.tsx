@@ -1,5 +1,6 @@
 import { createContext, memo, useContext, type MouseEvent, type ReactNode } from 'react'
 import type { Message } from './chatShared'
+import { useI18n } from '../i18n/react'
 
 /**
  * Cross-links between a background command's receipt (`[execId] Still running…`) and its
@@ -73,13 +74,14 @@ export const flashExecLink = (element: HTMLElement) => {
 export const counterpartRole = (role: ExecLinkRole): ExecLinkRole => role === 'receipt' ? 'completion' : 'receipt'
 
 export const ExecIdLink = memo(function ExecIdLink({ execId, role }: { execId: string; role: ExecLinkRole }) {
+  const { t } = useI18n()
   const controller = useContext(ExecLinkContext)
   const text = `[${execId}]`
   if (!controller) return <>{text}</>
   const present = controller.hasCounterpart(execId, role)
   const title = present
-    ? role === 'receipt' ? 'Show when it finished' : 'Show where it started'
-    : role === 'receipt' ? 'Not finished yet' : 'Start is not loaded'
+    ? role === 'receipt' ? t('tools.exec.showFinish') : t('tools.exec.showStart')
+    : role === 'receipt' ? t('tools.exec.notFinished') : t('tools.exec.startNotLoaded')
   const onClick = (event: MouseEvent) => {
     event.stopPropagation()
     event.preventDefault()

@@ -1,6 +1,7 @@
 import type { CompactionStep, CompactionTrigger, SessionRuntimeState, SessionRuntimeRetryDetails } from './sessionRuntimeState'
 import type { RuntimeFoxKind } from './components/RuntimeFox'
 import { t } from './i18n'
+import { formatDateTime } from './i18n/format'
 
 export interface RuntimeStatusView {
   kind: RuntimeFoxKind
@@ -20,17 +21,17 @@ export function describeRuntimeTool(runtime: SessionRuntimeState): { label: stri
   const tool = runtime.tool
   if (!tool) return { label: t('runtimeStatus.tool.executing'), details: [] }
   const name = tool.name.split(/[.:/]/).at(-1) || tool.name
-  const details: Array<[string, string]> = [['Tool', tool.name]]
-  if (tool.invocationName) details.push(['Invocation', tool.invocationName])
-  if (tool.source) details.push(['Source', tool.source])
-  if (tool.server) details.push(['MCP server', tool.server])
+  const details: Array<[string, string]> = [[t('runtimeStatus.detail.tool'), tool.name]]
+  if (tool.invocationName) details.push([t('runtimeStatus.detail.invocation'), tool.invocationName])
+  if (tool.source) details.push([t('runtimeStatus.detail.source'), tool.source])
+  if (tool.server) details.push([t('runtimeStatus.detail.mcpServer'), tool.server])
   let label = name === 'run_script' || name === 'continue_script' ? t('runtimeStatus.tool.script') : t('runtimeStatus.tool.executingName', { name })
   if (tool.source !== 'mcp' && name === 'node' && tool.action === 'list') label = t('runtimeStatus.tool.listNodes')
   if (tool.source !== 'mcp' && name === 'node' && tool.action === 'select') label = t('runtimeStatus.tool.selectNode')
   if (tool.source !== 'mcp' && name === 'read') label = tool.target ? t('runtimeStatus.tool.read', { target: tool.target }) : t('runtimeStatus.tool.readFile')
-  if (tool.executionNode) details.push(['Node', tool.executionNode])
-  if (typeof tool.index === 'number' && typeof tool.total === 'number') details.push(['Batch', `${tool.index + 1}/${tool.total}`])
-  if (tool.argsPreview) details.push(['Arguments', tool.argsPreview])
+  if (tool.executionNode) details.push([t('runtimeStatus.detail.node'), tool.executionNode])
+  if (typeof tool.index === 'number' && typeof tool.total === 'number') details.push([t('runtimeStatus.detail.batch'), `${tool.index + 1}/${tool.total}`])
+  if (tool.argsPreview) details.push([t('runtimeStatus.detail.arguments'), tool.argsPreview])
   if (tool.approval?.status === 'pending') return { label: t('runtimeStatus.tool.approval', { name }), details }
   return { label: tool.executionNode && tool.executionNode !== 'master' ? `${label} · ${tool.executionNode}` : label, details }
 }
@@ -39,14 +40,14 @@ export function describeRuntimeWaiting(runtime: SessionRuntimeState): { label: s
   const wait = runtime.waiting
   if (!wait) return { label: t('runtimeStatus.wait.generic'), details: [] }
   const details: Array<[string, string]> = []
-  if (wait.reason) details.push(['Reason', wait.reason])
-  if (wait.waitAllSessions?.length) details.push(['Sessions', `${wait.satisfiedSessions?.length || 0}/${wait.waitAllSessions.length} received`])
-  if (wait.pendingSessions?.length) details.push(['Pending', wait.pendingSessions.join('\n')])
-  if (wait.waitAnySessions?.length) details.push(['Expected sessions', wait.waitAnySessions.join('\n')])
-  if (wait.waitExecIds?.length) details.push(['Commands', wait.waitExecIds.join('\n')])
-  if (wait.waitQuestionIds?.length) details.push(['Questions', wait.waitQuestionIds.join('\n')])
-  if (wait.waitForInput) details.push(['Input', 'Waiting for external activity'])
-  if (wait.timeoutAt) details.push(['Wake deadline', new Date(wait.timeoutAt).toLocaleString()])
+  if (wait.reason) details.push([t('runtimeStatus.detail.reason'), wait.reason])
+  if (wait.waitAllSessions?.length) details.push([t('runtimeStatus.detail.sessions'), t('runtimeStatus.detail.sessionsReceived', { received: wait.satisfiedSessions?.length || 0, total: wait.waitAllSessions.length })])
+  if (wait.pendingSessions?.length) details.push([t('runtimeStatus.detail.pending'), wait.pendingSessions.join('\n')])
+  if (wait.waitAnySessions?.length) details.push([t('runtimeStatus.detail.expectedSessions'), wait.waitAnySessions.join('\n')])
+  if (wait.waitExecIds?.length) details.push([t('runtimeStatus.detail.commands'), wait.waitExecIds.join('\n')])
+  if (wait.waitQuestionIds?.length) details.push([t('runtimeStatus.detail.questions'), wait.waitQuestionIds.join('\n')])
+  if (wait.waitForInput) details.push([t('runtimeStatus.detail.input'), t('runtimeStatus.detail.waitingExternal')])
+  if (wait.timeoutAt) details.push([t('runtimeStatus.detail.wakeDeadline'), formatDateTime(wait.timeoutAt)])
   if (wait.waitingFor === 'question') return { label: t('sessionRow.question.waiting'), details }
   if (wait.waitingFor === 'all-sessions') {
     const count = wait.pendingSessions?.length ?? Math.max(0, (wait.waitAllSessions?.length || 0) - (wait.satisfiedSessions?.length || 0))
@@ -58,31 +59,37 @@ export function describeRuntimeWaiting(runtime: SessionRuntimeState): { label: s
   return { label: t('runtimeStatus.wait.wake'), details }
 }
 
-export const compactionTriggerLabels: Record<CompactionTrigger, string> = {
-  manual: 'On request', threshold: 'Context threshold', idle: 'Idle timer', 'in-context': 'In-context plan',
+const compactionTriggerKeys = {
+  manual: 'runtimeStatus.trigger.manual', threshold: 'runtimeStatus.trigger.threshold', idle: 'runtimeStatus.trigger.idle', 'in-context': 'runtimeStatus.trigger.inContext',
+} as const satisfies Record<CompactionTrigger, string>
+
+/** What started a compaction, or undefined for a trigger this build doesn't know. */
+export function compactionTriggerLabel(trigger: string | undefined): string | undefined {
+  return trigger && Object.hasOwn(compactionTriggerKeys, trigger) ? t(compactionTriggerKeys[trigger as CompactionTrigger]) : undefined
 }
 
-const compactionStepLabels: Record<CompactionStep, string> = {
-  preparing: 'Preparing context', 'waiting-for-model': 'Waiting for the model',
-  'waiting-for-revision': 'Waiting for a revised plan', checking: 'Checking the plan',
-  rejected: 'Plan rejected', repairing: 'Repairing the plan', 'waiting-for-tools': 'Waiting for tool results',
-  'waiting-to-apply': 'Waiting to apply', applying: 'Applying the plan', finishing: 'Finishing',
-}
+const compactionStepKeys = {
+  preparing: 'runtimeStatus.step.preparing', 'waiting-for-model': 'runtimeStatus.step.waitingForModel',
+  'waiting-for-revision': 'runtimeStatus.step.waitingForRevision', checking: 'runtimeStatus.step.checking',
+  rejected: 'runtimeStatus.step.rejected', repairing: 'runtimeStatus.step.repairing', 'waiting-for-tools': 'runtimeStatus.step.waitingForTools',
+  'waiting-to-apply': 'runtimeStatus.step.waitingToApply', applying: 'runtimeStatus.step.applying', finishing: 'runtimeStatus.step.finishing',
+} as const satisfies Record<CompactionStep, string>
 
 export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, fallbackBusy = false, now = Date.now()): RuntimeStatusView | null {
   const state = runtime?.state || (fallbackBusy ? 'requesting-model' : 'idle')
   const details: Array<[string, string]> = []
-  if (runtime?.active?.modelKey) details.push(['Model', runtime.active.modelKey])
-  if (runtime?.note) details.push(['State', runtime.note])
+  if (runtime?.active?.modelKey) details.push([t('runtimeStatus.detail.model'), runtime.active.modelKey])
+  if (runtime?.note) details.push([t('runtimeStatus.detail.state'), runtime.note])
   const compact = runtime?.compaction
   if (compact) {
-    const step = compact.step && compactionStepLabels[compact.step]
-    details.push(['Compaction', `${compact.background ? 'Background · ' : ''}${step || compact.phase}`])
-    if (compact.trigger && compactionTriggerLabels[compact.trigger]) details.push(['Trigger', compactionTriggerLabels[compact.trigger]])
-    if (compact.round) details.push(['Planner round', String(compact.round)])
+    const step = compact.step && Object.hasOwn(compactionStepKeys, compact.step) ? t(compactionStepKeys[compact.step]) : compact.phase
+    details.push([t('runtimeStatus.detail.compaction'), compact.background ? t('runtimeStatus.detail.background', { step }) : step])
+    const trigger = compactionTriggerLabel(compact.trigger)
+    if (trigger) details.push([t('runtimeStatus.detail.trigger'), trigger])
+    if (compact.round) details.push([t('runtimeStatus.detail.plannerRound'), String(compact.round)])
     if (compact.retry) {
-      details.push(['Request retry', retryLabel(compact.retry, now)])
-      if (compact.retry.reason) details.push(['Compaction error', compact.retry.reason])
+      details.push([t('runtimeStatus.detail.requestRetry'), retryLabel(compact.retry, now)])
+      if (compact.retry.reason) details.push([t('runtimeStatus.detail.compactionError'), compact.retry.reason])
     }
   }
   if (state === 'llm-failed') return { kind: 'error', tone: 'danger', label: t('runtimeStatus.failed'), details }
@@ -92,8 +99,8 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
     return { kind: retry ? 'retry' : 'compact', tone: retry ? 'warning' : 'accent', label: retry ? t('runtimeStatus.compactingRetry', { retry: retryLabel(retry, now) }) : compact?.phase === 'committing' ? t('runtimeStatus.compactionApplying') : compact?.phase === 'ready' || compact?.phase === 'enqueueing' ? t('runtimeStatus.compactionWaiting') : t('runtimeStatus.compacting'), details }
   }
   if (runtime?.retry) {
-    if (runtime.retry.final) return { kind: 'error', tone: 'danger', label: t('runtimeStatus.failed'), details: [...details, ...(runtime.retry.reason ? [['Error', runtime.retry.reason] as [string,string]] : [])] }
-    if (runtime.retry.reason) details.push(['Last error', runtime.retry.reason])
+    if (runtime.retry.final) return { kind: 'error', tone: 'danger', label: t('runtimeStatus.failed'), details: [...details, ...(runtime.retry.reason ? [[t('runtimeStatus.detail.error'), runtime.retry.reason] as [string,string]] : [])] }
+    if (runtime.retry.reason) details.push([t('runtimeStatus.detail.lastError'), runtime.retry.reason])
     return { kind: 'retry', tone: 'warning', label: retryLabel(runtime.retry, now), details }
   }
   if (state === 'requesting-model') return !runtime || runtime.active?.phase === 'unknown'

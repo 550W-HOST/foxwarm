@@ -136,7 +136,7 @@ export function buildQuestionAnswerBody(draft: readonly QuestionDraftEntry[], no
 }
 
 /** Display text of a stored secret answer. */
-export const storedSecretLabel = (name: string) => `Stored as secret ${name}`
+export const storedSecretLabel = (name: string) => t('questions.storedSecret', { name })
 
 export function buildQuestionSkipBody(note: string): QuestionAnswerBody {
   return note.trim() ? { skip: true, note: note.trim() } : { skip: true }
@@ -154,10 +154,10 @@ export function describeQuestionAnswer(record: QuestionRecord, index: number): s
 
 export function questionOutcomeLabel(record: Pick<QuestionRecord, 'status'>): string {
   switch (record.status) {
-    case 'answered': return 'Answered'
-    case 'skipped': return 'Skipped'
-    case 'closed': return 'Closed'
-    default: return 'Waiting for your answer'
+    case 'answered': return t('questions.outcome.answered')
+    case 'skipped': return t('questions.outcome.skipped')
+    case 'closed': return t('questions.outcome.closed')
+    default: return t('questions.waitingForAnswer')
   }
 }
 
@@ -188,7 +188,7 @@ export class QuestionAnswerError extends Error {
 
 export async function fetchSessionQuestions(sessionId: string, signal?: AbortSignal): Promise<SessionQuestionsView> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/questions`, { signal })
-  if (!response.ok) throw new Error(`Questions could not be loaded (${response.status})`)
+  if (!response.ok) throw new Error(t('questions.loadFailed', { status: response.status }))
   return response.json()
 }
 
@@ -200,5 +200,5 @@ export async function submitQuestionAnswer(sessionId: string, questionId: string
   })
   if (response.ok) return
   const payload = await response.json().catch(() => ({}))
-  throw new QuestionAnswerError(typeof payload?.error === 'string' ? payload.error : `The answer could not be sent (${response.status})`, response.status, payload?.code === 'QUESTION_NOT_OPEN')
+  throw new QuestionAnswerError(typeof payload?.error === 'string' ? payload.error : t('questions.sendFailedStatus', { status: response.status }), response.status, payload?.code === 'QUESTION_NOT_OPEN')
 }

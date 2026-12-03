@@ -1,6 +1,7 @@
 import type { NodeTargetService, WebUiNodeTarget } from '../nodeTargets'
 import { formatNodeTargetLabel, getNodeTargetAvailability, preserveSelectedNodeTarget } from '../nodeTargets'
 import Select from './Select'
+import { useI18n } from '../i18n/react'
 
 type NodeTargetSelectProps = {
   value: string
@@ -11,10 +12,11 @@ type NodeTargetSelectProps = {
 }
 
 export default function NodeTargetSelect({ value, nodes, requiredService, onChange, disabled = false }: NodeTargetSelectProps) {
+  const { t } = useI18n()
   const options = preserveSelectedNodeTarget(nodes, value)
   return (
     <Select
-      aria-label="Node"
+      aria-label={t('chat.codeLaunch.node')}
       value={value}
       onChange={onChange}
       disabled={disabled}

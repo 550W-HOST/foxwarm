@@ -1,3 +1,4 @@
+import { formatCount } from './i18n/format'
 import { API_BASE_PATH } from './config'
 import { formatCompactDuration } from './usageTiming'
 import { t, type MessageKey } from './i18n'
@@ -81,10 +82,10 @@ export const formatDetectionTime = (milliseconds: number) =>
 /** Rows for the usage details: what was replaced, then how long detection took. */
 export function textRedactionRows(summary: TextRedactionSummary): Array<[string, string]> {
   const labels = summary.labels.map(item => `${formatRedactionLabel(item.label)} ${item.detected + item.literal}`).join(', ')
-  const cached = summary.slots ? ` · ${Math.round(summary.cachedSlots / summary.slots * 100)}% cached` : ''
+  const cached = summary.slots ? t('timeline.redaction.cached', { percent: Math.round(summary.cachedSlots / summary.slots * 100) }) : ''
   return [
-    ['Redacted', summary.replaced ? `${summary.replaced.toLocaleString('en')}${labels ? ` · ${labels}` : ''}` : 'None'],
-    ['Detection', `${formatDetectionTime(summary.detectionMs)}${cached}`],
+    [t('timeline.redaction.redacted'), summary.replaced ? `${formatCount(summary.replaced)}${labels ? ` · ${labels}` : ''}` : t('timeline.redaction.none')],
+    [t('timeline.redaction.detection'), [formatDetectionTime(summary.detectionMs), cached].filter(Boolean).join(' · ')],
   ]
 }
 
@@ -187,9 +188,9 @@ export function sentVersionSegments(text: string, ranges: readonly SentVersionRa
 /** Heading for one slot of a message: its text, a tool argument or a tool result. */
 export function sentVersionSlotLabel(slot: SentVersionSlot): string {
   switch (slot.kind) {
-    case 'argument': return slot.path ? `${slot.name || 'Tool'} · ${slot.path}` : slot.name || 'Tool input'
-    case 'arguments': return `${slot.name || 'Tool'} · input`
-    case 'output': return `${slot.name || 'Tool'} · result`
-    default: return 'Text'
+    case 'argument': return slot.path ? `${slot.name || t('chat.sentVersion.tool')} · ${slot.path}` : slot.name || t('chat.sentVersion.toolInput')
+    case 'arguments': return t('chat.sentVersion.input', { tool: slot.name || t('chat.sentVersion.tool') })
+    case 'output': return t('chat.sentVersion.result', { tool: slot.name || t('chat.sentVersion.tool') })
+    default: return t('chat.sentVersion.text')
   }
 }

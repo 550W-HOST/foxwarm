@@ -14,6 +14,8 @@ import {
 } from './contextScrollbarModel'
 import type { Message } from './chatShared'
 import type { MemorySize } from './useChatConversationSync'
+import { useI18n } from '../i18n/react'
+import { formatCount } from '../i18n/format'
 
 type ContextScrollbarProps = {
   settings: ContextScrollbarSettings
@@ -35,19 +37,19 @@ type TimelineAnchorGeometry = { key: string; top: number; bottom: number }
 const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, value))
 const formatTooltipValue = (tokens: number, percentage: number) => `${(tokens / 1000).toFixed(1)}K (${percentage.toFixed(0)}%)`
 const legendLabels = {
-  snapshot: 'system prompt snapshot',
-  system: 'system events',
-  tools: 'tool calls',
-  user: 'user prompts',
-  reasoning: 'model reasoning',
-  model: 'model contents',
-  free: 'free context',
+  snapshot: 'contextScrollbar.legend.snapshot',
+  system: 'contextScrollbar.legend.system',
+  tools: 'contextScrollbar.legend.tools',
+  user: 'contextScrollbar.legend.user',
+  reasoning: 'contextScrollbar.legend.reasoning',
+  model: 'contextScrollbar.legend.model',
+  free: 'contextScrollbar.legend.free',
 } as const
-const verticalScaleLabels: Record<ContextScrollbarVerticalScale, string> = {
-  tokens: 'Token count',
-  'tokens-logarithmic': 'Token count (logarithmic)',
-  'rendered-height': 'Rendered height',
-}
+const verticalScaleLabels = {
+  tokens: 'contextScrollbar.scale.tokens',
+  'tokens-logarithmic': 'contextScrollbar.scale.tokensLogarithmic',
+  'rendered-height': 'contextScrollbar.scale.renderedHeight',
+} as const satisfies Record<ContextScrollbarVerticalScale, string>
 const VERTICAL_SCALE_STORAGE_KEY = 'foxwarm.contextScrollbar.verticalScale'
 
 const getBoundaryToken = (segments: ContextScrollbarSegment[], timeline: HTMLElement, viewportY: number): number | null => {
@@ -68,6 +70,7 @@ const getBoundaryToken = (segments: ContextScrollbarSegment[], timeline: HTMLEle
  * and asks Chat to perform scrolling; it never becomes a scroll container.
  */
 const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, contextMessages = messages, persistentMemorySnapshot, memorySize, contextLimit, historyComplete = true, containerId, containerRef, timelineRef, onNavigate }: ContextScrollbarProps) {
+  const { t } = useI18n()
   const rawSegments = useMemo(() => buildContextScrollbarSegments(messages, persistentMemorySnapshot), [messages, persistentMemorySnapshot])
   const [verticalScale, setVerticalScale] = useState<ContextScrollbarVerticalScale>(() => {
     const value = window.localStorage.getItem(VERTICAL_SCALE_STORAGE_KEY)
@@ -92,18 +95,18 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     setScaleMenu(null)
   }, [])
   const scaleMenuEntries = useMemo<ContextMenuEntry[]>(() => [
-    { key: 'scale-header', type: 'header' as const, label: 'Scale' },
+    { key: 'scale-header', type: 'header' as const, label: t('contextScrollbar.scale.header') },
     ...(Object.keys(verticalScaleLabels) as ContextScrollbarVerticalScale[]).map(scale => ({
       key: scale,
-      label: verticalScaleLabels[scale],
+      label: t(verticalScaleLabels[scale]),
       checked: verticalScale === scale,
       selection: 'radio' as const,
       onSelect: () => selectVerticalScale(scale),
     })),
-    { key: 'display-header', type: 'header' as const, label: 'Display' },
-    { key: 'show-scrollbar', label: 'Show scrollbar', checked: settings.showScrollbar, disabled: settings.showScrollbar && !settings.showMinimap, onSelect: () => writeContextScrollbarSettings({ ...settings, showScrollbar: !settings.showScrollbar }) },
-    { key: 'show-minimap', label: 'Show minimap', checked: settings.showMinimap, disabled: settings.showMinimap && !settings.showScrollbar, onSelect: () => writeContextScrollbarSettings({ ...settings, showMinimap: !settings.showMinimap }) },
-  ], [selectVerticalScale, settings, verticalScale])
+    { key: 'display-header', type: 'header' as const, label: t('contextScrollbar.display') },
+    { key: 'show-scrollbar', label: t('contextScrollbar.showScrollbar'), checked: settings.showScrollbar, disabled: settings.showScrollbar && !settings.showMinimap, onSelect: () => writeContextScrollbarSettings({ ...settings, showScrollbar: !settings.showScrollbar }) },
+    { key: 'show-minimap', label: t('contextScrollbar.showMinimap'), checked: settings.showMinimap, disabled: settings.showMinimap && !settings.showScrollbar, onSelect: () => writeContextScrollbarSettings({ ...settings, showMinimap: !settings.showMinimap }) },
+  ], [selectVerticalScale, settings, verticalScale, t])
 
   const updateViewportRange = useCallback(() => {
     const container = containerRef.current
@@ -305,13 +308,13 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
   if (!historyComplete) return null
 
   return (
-    <div className="foxwarm-context-scrollbar-shell" data-context-scrollbar-dragging={isDragging || undefined} aria-label="Context overview" onContextMenu={(event) => { event.preventDefault(); setScaleMenu({ x: event.clientX, y: event.clientY }) }}>
+    <div className="foxwarm-context-scrollbar-shell" data-context-scrollbar-dragging={isDragging || undefined} aria-label={t('contextScrollbar.label')} onContextMenu={(event) => { event.preventDefault(); setScaleMenu({ x: event.clientX, y: event.clientY }) }}>
       <div
         className="foxwarm-context-scrollbar"
         draggable={false}
         role="scrollbar"
         tabIndex={0}
-        aria-label="Context overview scrollbar"
+        aria-label={t('contextScrollbar.scrollbar')}
         aria-controls={containerId}
         aria-valuemin={0}
         aria-valuemax={effectiveContextUsage?.capacityTokens ?? totalEstimatedTokens}
@@ -349,7 +352,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
           draggable={false}
           className={`foxwarm-context-scrollbar-info-button ${memorySize?.overThreshold ? "text-fw-warning" : ""}`}
           data-memory-warning={memorySize?.overThreshold || undefined}
-          aria-label="Context overview legend"
+          aria-label={t('contextScrollbar.legendLabel')}
           onPointerDown={(event) => { event.preventDefault(); event.stopPropagation() }}
           onClick={(event) => event.stopPropagation()}
           onDragStart={(event) => event.preventDefault()}
@@ -358,21 +361,21 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         </button>
         <div className="foxwarm-context-scrollbar-tooltip" role="tooltip">
           {memorySize && <div className={`foxwarm-memory-size mb-2 text-xs leading-5 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
-            <div>Agent memory: {(memorySize.bytes / 1024).toFixed(1)} KB · ~{memorySize.estimatedTokens.toLocaleString()} tokens</div>
-            {memorySize.overThreshold && <div>Above the {(memorySize.thresholdFraction * 100).toLocaleString()}% memory limit</div>}
+            <div>{t('contextScrollbar.memory', { size: formatCount(memorySize.bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), tokens: formatCount(memorySize.estimatedTokens) })}</div>
+            {memorySize.overThreshold && <div>{t('contextScrollbar.memoryOver', { percent: formatCount(memorySize.thresholdFraction * 100) })}</div>}
           </div>}
-          {effectiveContextUsage?.estimated && <div className="mb-2 text-xs">Estimated context</div>}
+          {effectiveContextUsage?.estimated && <div className="mb-2 text-xs">{t('contextScrollbar.estimated')}</div>}
           {tooltipLegendStats.map(stat => (
             <div key={stat.category} className="foxwarm-context-scrollbar-legend-row">
               <span className={`foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-${stat.category}`} />
-              <span className="foxwarm-context-scrollbar-legend-label">{legendLabels[stat.category]}</span>
+              <span className="foxwarm-context-scrollbar-legend-label">{t(legendLabels[stat.category])}</span>
               <span className="foxwarm-context-scrollbar-legend-value">{formatTooltipValue(stat.estimatedTokens, stat.percentage)}</span>
             </div>
           ))}
           <div className="foxwarm-context-scrollbar-legend-row">
             <span className="foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-free" />
-            <span className="foxwarm-context-scrollbar-legend-label">{legendLabels.free}</span>
-            <span className="foxwarm-context-scrollbar-legend-value">{effectiveContextUsage ? formatTooltipValue(effectiveContextUsage.freeTokens, (1 - usedFraction) * 100) : 'unknown'}</span>
+            <span className="foxwarm-context-scrollbar-legend-label">{t(legendLabels.free)}</span>
+            <span className="foxwarm-context-scrollbar-legend-value">{effectiveContextUsage ? formatTooltipValue(effectiveContextUsage.freeTokens, (1 - usedFraction) * 100) : t('contextScrollbar.unknown')}</span>
           </div>
         </div>
       </div>

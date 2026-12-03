@@ -1,4 +1,5 @@
 import * as Diff from 'diff'
+import { t } from '../i18n/core'
 import { isAppWindow, linkOpenConfirmation } from '../appWindow'
 import type { CompactionTrigger } from '../sessionRuntimeState'
 import type { ToolApprovalMeta } from '../sessionApprovals'
@@ -444,7 +445,7 @@ export const copyTextToClipboard = async (text: string) => {
   document.body.removeChild(textarea)
 
   if (!copied) {
-    throw new Error('Copy command was rejected by the browser')
+    throw new Error(t('timeline.copyRejected'))
   }
 }
 
@@ -680,7 +681,7 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
     return {
       kind: messageType.kind,
       source: 'foxwarm-message',
-      previewPrefix: previewValue ? `From ${previewValue}: ` : '',
+      previewPrefix: previewValue ? `${t('timeline.system.from', { session: previewValue })} ` : '',
       ...(previewValue ? { previewSessionId: previewValue } : {}),
     }
   }
@@ -806,7 +807,7 @@ export const getSlashCommandCompletion = (value: string, commands: SlashCommandO
   const fallbackHints = placeholderHints.length === 0 && suggestions.length === 0 && (matchedNode?.usage || command.usage)
     ? [{
         key: `${tokens[0]}:usage`,
-        label: 'usage',
+        label: t('composer.commands.usage'),
         description: matchedNode?.description || command.description,
         usage: matchedNode?.usage || command.usage || null,
       }]
@@ -1028,7 +1029,7 @@ export const SessionHashLink = ({ sessionId, displayName, className = '' }: { se
   <a
     href={`#session/${encodeURIComponent(sessionId)}`}
     className={`foxwarm-session-hash-link ${displayName ? '' : 'font-mono'} underline decoration-dotted underline-offset-2 hover:text-fw-accent dark:hover:text-fw-accent ${className}`.trim()}
-    title={`Open session ${sessionId}`}
+    title={t('timeline.openSession', { sessionId })}
   >
     {displayName || sessionId}
   </a>

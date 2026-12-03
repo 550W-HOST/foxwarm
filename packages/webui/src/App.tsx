@@ -42,6 +42,7 @@ import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
+import { useDragAccessibility } from './components/dragAccessibility'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
 
@@ -559,6 +560,7 @@ function App() {
   const closingRouteTabIdsRef = useRef<Set<string>>(new Set())
   const didInitializeEmptyWorkbenchRef = useRef(false)
   const dragSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const dragAccessibility = useDragAccessibility()
 
   const allTabs = useMemo(() => Object.values(tabsById), [tabsById])
   const openTerminalIds = useMemo(() => new Set(allTabs.flatMap((tab) => tab.type === 'terminal' && tab.terminalId ? [tab.terminalId] : [])), [allTabs])
@@ -2203,6 +2205,7 @@ function App() {
   const renderWorkbenchSurface = (content: ReactNode) => (
     <DndContext
       sensors={dragSensors}
+      accessibility={dragAccessibility}
       collisionDetection={(args) => {
         const collisions = pointerWithin(args)
         if (args.active.data.current?.type === 'pane') {

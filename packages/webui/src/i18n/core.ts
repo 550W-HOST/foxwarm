@@ -4,18 +4,16 @@
 // that call `t` also work in Node tests (always English there).
 import en, { type EnglishCatalog } from './en'
 import type { Message, MessageArgs, Translation } from './types'
+import { LOCALE_STORAGE_KEY, browserLanguages, readStoredPreference, resolveLocale, type Locale, type LocalePreference } from './locale'
 
-export const LOCALES = ['en', 'zh-CN'] as const
-export type Locale = (typeof LOCALES)[number]
-export type LocalePreference = 'auto' | Locale
+export { LOCALES, LOCALE_STORAGE_KEY, localeForLanguage, parseLocalePreference, resolveLocale, type Locale, type LocalePreference } from './locale'
+
 export type MessageKey = keyof EnglishCatalog
 /** A key whose message takes no parameters, for label maps indexed at run time. */
 export type PlainMessageKey = { [Key in MessageKey]: MessageArgs<EnglishCatalog[Key]> extends [] ? Key : never }[MessageKey]
 
 /** Each language named in its own language, as the language setting lists them. */
 export const LOCALE_NAMES: Readonly<Record<Locale, string>> = { en: 'English', 'zh-CN': '简体中文' }
-
-export const LOCALE_STORAGE_KEY = 'foxwarm_locale_v1'
 
 type LoadedCatalog = Translation<EnglishCatalog>
 
@@ -32,28 +30,6 @@ let initialized: Promise<void> | null = null
 const loaded = new Map<Locale, LoadedCatalog>()
 const listeners = new Set<() => void>()
 const pluralRules = new Map<string, Intl.PluralRules>()
-
-/** Any `zh*` browser language is Simplified Chinese; everything else is English. */
-export function localeForLanguage(language: string | undefined): Locale {
-  return /^zh(?:-|_|$)/i.test(language?.trim() || '') ? 'zh-CN' : 'en'
-}
-
-export function resolveLocale(choice: LocalePreference, browserLanguages: readonly string[]): Locale {
-  return choice === 'auto' ? localeForLanguage(browserLanguages[0]) : choice
-}
-
-export function parseLocalePreference(value: unknown): LocalePreference {
-  return value === 'en' || value === 'zh-CN' ? value : 'auto'
-}
-
-function browserLanguages(): readonly string[] {
-  if (typeof navigator === 'undefined') return []
-  return navigator.languages?.length ? navigator.languages : navigator.language ? [navigator.language] : []
-}
-
-function readStoredPreference(): LocalePreference {
-  try { return parseLocalePreference(localStorage.getItem(LOCALE_STORAGE_KEY)) } catch { return 'auto' }
-}
 
 function notify() {
   version += 1

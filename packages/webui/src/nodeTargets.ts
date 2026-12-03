@@ -115,9 +115,9 @@ export function getNodeTargetAvailability(node: WebUiNodeTarget, service: NodeTa
 /** Short status for an execution Node that can't run tools right now; null when it can. */
 export function describeExecutionNodeProblem(nodes: readonly WebUiNodeTarget[], nodeId: string): string | null {
   const node = nodes.find(candidate => candidate.id === nodeId)
-  if (!node || node.unavailable) return 'Unavailable'
-  if (!node.online) return 'Offline'
-  if (node.protocolStatus === 'upgrade-required') return 'Update required'
+  if (!node || node.unavailable) return t('common.unavailable')
+  if (!node.online) return t('common.offline')
+  if (node.protocolStatus === 'upgrade-required') return t('composer.node.updateRequired')
   return null
 }
 
@@ -127,10 +127,10 @@ export function formatNodeTargetLabel(node: WebUiNodeTarget, service: NodeTarget
     : node.id
   if (node.id === 'master') {
     const availability = getNodeTargetAvailability(node, service)
-    return availability.available ? `${name} · local` : `${name} · local · ${availability.reason}`
+    return availability.available ? t('workbench.nodeTarget.local', { name }) : t('workbench.nodeTarget.localUnavailable', { name, reason: availability.reason || '' })
   }
   const availability = getNodeTargetAvailability(node, service)
   if (!availability.available) return `${name} · ${availability.reason}`
-  if (service === 'vscode-fs' && Number(node.services['vscode-git'] || 0) < 1) return `${name} · online · no Git`
-  return `${name} · online`
+  if (service === 'vscode-fs' && Number(node.services['vscode-git'] || 0) < 1) return t('workbench.nodeTarget.onlineNoGit', { name })
+  return t('workbench.nodeTarget.online', { name })
 }

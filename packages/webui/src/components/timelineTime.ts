@@ -1,3 +1,4 @@
+import { formatDateTime } from '../i18n/format'
 import type { Message } from './chatShared'
 
 export interface TimelineTimeMarker {
@@ -60,10 +61,10 @@ export const formatTimelineTimeMarker = (marker: TimelineTimeMarker, now = Date.
     ...(today ? {} : { month: 'short', day: 'numeric', ...(!sameYear ? { year: 'numeric' } : {}) }),
     hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }
-  const clock = new Intl.DateTimeFormat('en-US', options).format(date)
-  const title = new Intl.DateTimeFormat('en-US', {
+  const clock = formatDateTime(date, options)
+  const title = formatDateTime(date, {
     year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
     hourCycle: 'h23', timeZoneName: 'shortOffset',
-  }).format(date)
+  })
   return { text: clock, title }
 }

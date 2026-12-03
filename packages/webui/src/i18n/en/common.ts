@@ -14,4 +14,10 @@ export default {
   'common.back': 'Back',
   // Two sentences, or a sentence and a link, shown together.
   'common.sentences': '{first} {second}',
+  'common.retry': 'Retry',
+  'common.copied': 'Copied',
+  'common.copy': 'Copy',
+  'common.save': 'Save',
+  'common.close': 'Close',
+  'common.refresh': 'Refresh',
 } as const

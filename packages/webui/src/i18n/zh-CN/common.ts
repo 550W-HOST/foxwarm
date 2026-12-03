@@ -15,6 +15,12 @@ const zh: Translation<typeof en> = {
   'common.nodeLabel': '节点：{node}',
   'common.back': '返回',
   'common.sentences': '{first}{second}',
+  'common.retry': '重试',
+  'common.copied': '已复制',
+  'common.copy': '复制',
+  'common.save': '保存',
+  'common.close': '关闭',
+  'common.refresh': '刷新',
 }
 
 export default zh

@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { Check, Copy, X } from 'lucide-react'
 import { copyTextToClipboard } from './chatShared'
 import SimpleCodeEditor from './SimpleCodeEditor'
+import { useI18n } from '../i18n/react'
 
 interface JsonInspectorDialogProps {
   text: string
@@ -28,6 +29,7 @@ export default function JsonInspectorDialog({
   snapshotVersion = 0,
   language = 'json',
 }: JsonInspectorDialogProps) {
+  const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -104,16 +106,16 @@ export default function JsonInspectorDialog({
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fw-border px-3 py-3 sm:px-4">
           <div id={titleId} className="text-sm font-semibold text-fw-text-strong">{title}</div>
           <div className="flex items-center gap-2">
-            {onRefresh && <button onClick={onRefresh} className="rounded border border-fw-border px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover">Refresh</button>}
+            {onRefresh && <button onClick={onRefresh} className="rounded border border-fw-border px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover">{t('common.refresh')}</button>}
             <button onClick={handleCopy} disabled={!text || loading} className="inline-flex items-center gap-1 rounded border border-fw-border px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50">
               {copied ? <Check size={13} /> : <Copy size={13} />}
-              {copied ? 'Copied' : 'Copy'}
+              {copied ? t('common.copied') : t('common.copy')}
             </button>
-            <button ref={closeRef} onClick={onClose} aria-label="Close" title="Close" className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
+            <button ref={closeRef} onClick={onClose} aria-label={t('common.close')} title={t('common.close')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
           </div>
         </div>
         {status}
-        {loading && <div role="status" className="shrink-0 px-4 py-2 text-xs text-fw-text-muted">Loading…</div>}
+        {loading && <div role="status" className="shrink-0 px-4 py-2 text-xs text-fw-text-muted">{t('common.loading')}</div>}
         <div data-json-inspector-content className="min-h-0 flex-1">
           {text && <SimpleCodeEditor key={snapshotVersion} value={text} onChange={ignoreChange} language={language} readOnly height="100%" initialFoldLevel={language === 'json' ? 2 : undefined} focusRequest={1} ariaLabel={title} />}
         </div>

@@ -4,6 +4,7 @@ import { API_BASE_PATH } from '../config'
 import { formatCompactDuration } from '../usageTiming'
 import { ExecCommandText } from './ToolExecText'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
+import { useI18n } from '../i18n/react'
 
 export interface RunningCommand {
   execId: string
@@ -20,12 +21,12 @@ export interface RunningCommand {
 
 type StopOutcome = 'stopped' | 'killed' | 'ended' | 'finished' | 'already-requested' | 'unsupported' | 'unavailable' | 'unknown'
 
-const stopProblems: Partial<Record<StopOutcome | 'error', string>> = {
-  unsupported: "This Node can't stop commands.",
-  unavailable: "This Node isn't connected right now.",
-  unknown: "Couldn't confirm that the command stopped.",
-  error: "Couldn't stop this command.",
-}
+const stopProblems = {
+  unsupported: 'status.commands.stopUnsupported',
+  unavailable: 'status.commands.stopUnavailable',
+  unknown: 'status.commands.stopUnknown',
+  error: 'status.commands.stopFailed',
+} as const satisfies Partial<Record<StopOutcome | 'error', string>>
 
 export async function fetchRunningCommands(sessionId: string, signal?: AbortSignal): Promise<RunningCommand[]> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/execs`, { signal })
@@ -79,6 +80,7 @@ export function runningCommandLabel(command: Pick<RunningCommand, 'execId' | 'co
 }
 
 const RunningCommandRow = memo(function RunningCommandRow({ sessionId, command, onChanged }: { sessionId: string; command: RunningCommand; onChanged: () => void }) {
+  const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
   const [stopping, setStopping] = useState(!!command.stopRequested)
   const [problem, setProblem] = useState<string | null>(null)
@@ -88,7 +90,7 @@ const RunningCommandRow = memo(function RunningCommandRow({ sessionId, command, 
     setStopping(true)
     setProblem(null)
     const outcome = await stopRunningCommand(sessionId, command.execId)
-    const message = stopProblems[outcome]
+    const message = outcome in stopProblems ? t(stopProblems[outcome as keyof typeof stopProblems]) : null
     if (message) {
       setStopping(false)
       setProblem(message)
@@ -104,7 +106,7 @@ const RunningCommandRow = memo(function RunningCommandRow({ sessionId, command, 
       </button>
       <button type="button" data-running-command-stop disabled={stopping} onClick={() => void stop()}
         className="foxwarm-running-command-stop inline-flex h-7 shrink-0 items-center rounded-md px-2 text-xs text-fw-text-muted transition-colors hover:bg-fw-hover hover:text-fw-danger focus-visible:underline disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-fw-text-muted">
-        {stopping ? 'Stopping…' : 'Stop'}
+        {stopping ? t('runtimeStatus.stopping') : t('status.commands.stop')}
       </button>
     </div>
     {expanded && <pre data-running-command-text className="m-0 max-h-64 min-w-0 overflow-auto whitespace-pre-wrap break-all rounded-md bg-fw-surface-sunken px-2 py-1.5 font-mono text-xs text-fw-text cursor-text dark:bg-fw-canvas/50">
@@ -120,8 +122,9 @@ const RunningCommandRow = memo(function RunningCommandRow({ sessionId, command, 
 
 /** The commands a Session still runs in the background, each with a Stop action. */
 export const RunningCommandList = memo(function RunningCommandList({ sessionId, active, revision = 0, emptyText }: { sessionId: string; active: boolean; revision?: number; emptyText?: string }) {
+  const { t } = useI18n()
   const { commands, failed, reload } = useRunningCommands(sessionId, active, revision)
-  if (commands === null) return failed ? <p className="text-xs text-fw-text-muted">Couldn't load running commands.</p> : null
+  if (commands === null) return failed ? <p className="text-xs text-fw-text-muted">{t('status.commands.loadFailed')}</p> : null
   if (commands.length === 0) return emptyText ? <p className="text-xs text-fw-text-muted">{emptyText}</p> : null
   return <ul data-running-commands className="flex min-w-0 flex-col">
     {commands.map(command => <RunningCommandRow key={command.execId} sessionId={sessionId} command={command} onChanged={() => void reload()} />)}
@@ -130,6 +133,7 @@ export const RunningCommandList = memo(function RunningCommandList({ sessionId, 
 
 /** Compact trigger for Chat's status row; the list opens above it. */
 const RunningCommands = memo(function RunningCommands({ sessionId, count }: { sessionId: string; count: number }) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [placement, setPlacement] = useState<{ offset: number; maxWidth: number; anchorTop: number } | null>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -175,9 +179,9 @@ const RunningCommands = memo(function RunningCommands({ sessionId, count }: { se
   return <div ref={root} data-running-commands-control className="relative inline-flex min-w-0">
     <button type="button" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen(value => !value)}
       className="inline-flex h-8 shrink-0 items-center rounded-md px-2 text-sm text-fw-text-muted transition-colors hover:bg-fw-hover hover:text-fw-text-strong focus-visible:underline">
-      {count === 1 ? '1 running command' : `${count} running commands`}
+      {t('status.commands.count', { count })}
     </button>
-    {open && <div ref={popup} role="dialog" aria-label="Running commands" data-running-commands-popover
+    {open && <div ref={popup} role="dialog" aria-label={t('status.commands.title')} data-running-commands-popover
       style={{
         transform: `translateX(${placement?.offset ?? 0}px)`,
         visibility: placement ? 'visible' : 'hidden',
@@ -185,7 +189,7 @@ const RunningCommands = memo(function RunningCommands({ sessionId, count }: { se
         maxHeight: placement ? `min(24rem, 60dvh, calc(${Math.round(placement.anchorTop)}px - var(--foxwarm-safe-area-top) - ${MENU_VIEWPORT_GUTTER * 2}px))` : undefined,
       }}
       className="absolute bottom-full left-0 z-[60] mb-2 w-[min(28rem,calc(100vw-2rem))] overflow-y-auto rounded-lg border border-fw-border bg-fw-surface px-4 py-2 text-sm text-fw-text shadow-xl">
-      <RunningCommandList sessionId={sessionId} active={open} revision={count} emptyText="No commands are running." />
+      <RunningCommandList sessionId={sessionId} active={open} revision={count} emptyText={t('status.commands.empty')} />
     </div>}
   </div>
 })

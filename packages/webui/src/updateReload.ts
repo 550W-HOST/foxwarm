@@ -1,3 +1,4 @@
+import { bootText } from './i18n/bootText'
 import { parseFoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { parseFoxwarmPopupTarget } from './popupWebUi'
 
@@ -26,6 +27,6 @@ function prepareReload(target: Window): boolean {
  * Keep the normal browser beforeunload protections for other editors intact. */
 export function requestUpdateReload(confirmEdits = true): boolean {
   if (!prepareReload(window)) return false
-  if (!confirmEdits || window.confirm('Reload Foxwarm? Save any unsaved edits first.')) location.reload()
+  if (!confirmEdits || window.confirm(bootText('boot.confirmReload'))) location.reload()
   return true
 }

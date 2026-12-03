@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import type { Session } from './SessionListCore'
 import { listenForFocusIntoFrame } from './menuPositioning'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
 
 type SessionSearchResponse = { sessions?: Session[]; hasMore?: boolean }
 type SessionByIdResponse = { results?: Array<{ requestedId?: string; session?: Session | null }> }
@@ -26,11 +28,12 @@ function sessionLabel(session: Session): string {
 async function readJson<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(`${API_BASE_PATH}${path}`, { signal })
   const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(payload?.error || `Request failed (${response.status})`)
+  if (!response.ok) throw new Error(payload?.error || t('sessionSelector.requestFailed', { status: response.status }))
   return payload as T
 }
 
-export default function SessionSelector({ value, onChange, allowUnassigned = false, placeholder = 'Search Sessions', disabled = false }: SessionSelectorProps) {
+export default function SessionSelector({ value, onChange, allowUnassigned = false, placeholder, disabled = false }: SessionSelectorProps) {
+  const { t } = useI18n()
   const [query, setQuery] = useState('')
   const [options, setOptions] = useState<Session[]>([])
   const [selected, setSelected] = useState<Session | null>(null)
@@ -57,13 +60,13 @@ export default function SessionSelector({ value, onChange, allowUnassigned = fal
       signal: controller.signal,
     }).then(async response => {
       const payload = await response.json().catch(() => ({})) as SessionByIdResponse
-      if (!response.ok) throw new Error(payload?.results ? 'Unable to load Session.' : `Request failed (${response.status})`)
+      if (!response.ok) throw new Error(payload?.results ? t('sessionSelector.loadFailed') : t('sessionSelector.requestFailed', { status: response.status }))
       const next = payload.results?.[0]?.session || null
       if (controller.signal.aborted) return
       if (next) setSelected(next)
       else onChange(null)
     }).catch(cause => {
-      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Unable to load Session.')
+      if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('sessionSelector.loadFailed'))
     })
     return () => controller.abort()
   }, [onChange, value])
@@ -84,7 +87,7 @@ export default function SessionSelector({ value, onChange, allowUnassigned = fal
       void readJson<SessionSearchResponse>(`/session-list/search?${params}`, controller.signal).then(payload => {
         if (!controller.signal.aborted) setOptions(payload.sessions || [])
       }).catch(cause => {
-        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : 'Unable to search Sessions.')
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : t('sessionSelector.searchFailed'))
       }).finally(() => {
         if (!controller.signal.aborted) setLoading(false)
       })
@@ -154,16 +157,16 @@ export default function SessionSelector({ value, onChange, allowUnassigned = fal
         onFocus={() => setOpen(true)}
         onKeyDown={handleKeyDown}
         disabled={disabled}
-        placeholder={selected ? 'Change Session' : placeholder}
+        placeholder={selected ? t('sessionSelector.change') : placeholder ?? t('sessionSelector.search')}
         className="min-w-0 flex-1 bg-transparent text-sm text-fw-text outline-none placeholder:text-fw-text-muted disabled:opacity-60"
       />
-      {allowUnassigned && <button type="button" onClick={() => choose(null)} disabled={disabled || !hasValue} className="shrink-0 text-xs text-fw-text-muted hover:text-fw-text disabled:opacity-40">Clear</button>}
+      {allowUnassigned && <button type="button" onClick={() => choose(null)} disabled={disabled || !hasValue} className="shrink-0 text-xs text-fw-text-muted hover:text-fw-text disabled:opacity-40">{t('sessionSelector.clear')}</button>}
     </div>
     {open && !disabled && <div data-session-selector-options className="absolute z-30 mt-1 max-h-64 w-full min-w-[18rem] overflow-y-auto rounded border border-fw-border bg-fw-surface p-1 shadow-lg">
-      {loading && <p className="px-2 py-2 text-xs text-fw-text-muted">Searching…</p>}
+      {loading && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.searching')}</p>}
       {error && <p role="alert" className="px-2 py-2 text-xs text-fw-danger">{error}</p>}
-      {!loading && !error && !query.trim() && <p className="px-2 py-2 text-xs text-fw-text-muted">Type to search Sessions.</p>}
-      {!loading && !error && query.trim() && options.length === 0 && <p className="px-2 py-2 text-xs text-fw-text-muted">No Sessions found.</p>}
+      {!loading && !error && !query.trim() && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.typeToSearch')}</p>}
+      {!loading && !error && query.trim() && options.length === 0 && <p className="px-2 py-2 text-xs text-fw-text-muted">{t('sessionSelector.noResults')}</p>}
       {options.map((session, index) => <button key={session.id} type="button" data-session-option={session.id} onMouseEnter={() => setHighlightedIndex(index)} onClick={() => choose(session)} className={`block w-full rounded px-2 py-2 text-left text-sm text-fw-text hover:bg-fw-hover ${index === highlightedIndex ? 'bg-fw-hover' : ''}`}>
         <span className="block truncate">{displaySession(session)}</span>
         <span className="mt-0.5 block truncate text-xs text-fw-text-muted">{session.agent || 'main'} · {session.id}</span>

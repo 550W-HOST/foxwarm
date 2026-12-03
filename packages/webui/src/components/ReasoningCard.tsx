@@ -4,6 +4,7 @@ import MarkdownHtmlSegment from './MarkdownHtmlSegment'
 import ModelThreadCard, { modelThreadBodyClasses } from './ModelThreadCard'
 import type { ReasoningRunPart } from './reasoningParts'
 import { extractOpenAIReasoningSummaryTitles } from '../reasoningSummary'
+import { useI18n } from '../i18n/react'
 
 type ReasoningTone = 'message' | 'processing'
 
@@ -35,6 +36,7 @@ const ReasoningCard = memo(function ReasoningCard({
   parts,
   reasoningTokens,
 }: ReasoningCardProps) {
+  const { t } = useI18n()
   const [displayThinking, setDisplayThinking] = useState(thinking)
 
   useEffect(() => {
@@ -59,8 +61,8 @@ const ReasoningCard = memo(function ReasoningCard({
   return (
     <ModelThreadCard
       kind="reasoning"
-      label={`Reasoning${parts && parts.length > 1 ? ` ×${parts.length}` : ''}`}
-      headerInfo={reasoningTokens !== undefined ? <span data-reasoning-tokens className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title="Message reasoning tokens">{reasoningTokens} tokens</span> : undefined}
+      label={parts && parts.length > 1 ? t('timeline.reasoning.labelCount', { count: parts.length }) : t('timeline.group.reasoning')}
+      headerInfo={reasoningTokens !== undefined ? <span data-reasoning-tokens className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('timeline.reasoning.tokensTitle')}>{t('timeline.reasoning.tokens', { count: reasoningTokens })}</span> : undefined}
       preview={collapsedPreview.text}
       previewClassName={collapsedPreview.isOpenAISummary ? 'font-semibold' : 'font-normal'}
       tone={tone}

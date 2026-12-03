@@ -4,6 +4,7 @@ import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, readContextScrollbarSettings, writeContextScrollbarSettings } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
+import { useI18n } from '../i18n/react'
 
 type SendKeyMode = 'modEnter' | 'enter'
 
@@ -29,6 +30,10 @@ interface SessionUiSettingsMenuProps {
   onOpenDebugInfo?: () => void
 }
 
+const TIMELINE_VIEW_LABELS = {
+  detailed: 'sessionMenu.view.detailed', grouped: 'sessionMenu.view.grouped', conversation: 'sessionMenu.view.conversation',
+} as const
+
 export default function SessionUiSettingsMenu({
   mobile = false,
   onFind,
@@ -50,6 +55,7 @@ export default function SessionUiSettingsMenu({
   onShowUserMessageMetadataChange,
   onOpenDebugInfo,
 }: SessionUiSettingsMenuProps) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [menuOffset, setMenuOffset] = useState(0)
@@ -142,8 +148,8 @@ export default function SessionUiSettingsMenu({
         type="button"
         onClick={() => setOpen(current => !current)}
         className={`${mobile ? 'inline-flex h-11 w-11 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse`}
-        title="Session options"
-        aria-label="Open session options"
+        title={t('sessionMenu.title')}
+        aria-label={t('sessionMenu.open')}
         aria-expanded={open}
       >
         {mobile ? <MoreVertical size={20} /> : <Menu size={20} />}
@@ -157,14 +163,14 @@ export default function SessionUiSettingsMenu({
         >
           {mobile && <div className="border-b border-fw-border p-2">
             {[
-              {key: 'find', label: 'Find in chat', icon: Search, action: onFind},
+              {key: 'find', label: t('chat.header.find'), icon: Search, action: onFind},
               {key: 'code', label: 'Code', icon: Code2, action: onOpenCode},
-              {key: 'terminal', label: 'Terminal', icon: SquareTerminal, action: onOpenTerminal},
+              {key: 'terminal', label: t('chat.header.terminal'), icon: SquareTerminal, action: onOpenTerminal},
             ].filter(item => item.action).map(({key, label, icon: Icon, action}) => <button key={key} type="button" onClick={() => {setOpen(false); action?.()}}
               className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}</button>)}
           </div>}
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
-            <div className="mb-2 text-xs font-medium text-fw-text-muted">Input</div>
+            <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.input')}</div>
             <div className="flex gap-1">
               {([
                 { value: 'modEnter' as const, label: `${modifierLabel}+Enter` },
@@ -175,7 +181,7 @@ export default function SessionUiSettingsMenu({
                   type="button"
                   onClick={() => onSendKeyModeChange(option.value)}
                   className={`flex-1 rounded px-2 py-1 text-xs ${sendKeyMode === option.value ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}
-                  title={`${option.label} sends`}
+                  title={t('sessionMenu.sendKey', { key: option.label })}
                 >
                   {option.label}
                 </button>
@@ -184,33 +190,33 @@ export default function SessionUiSettingsMenu({
           </div>
 
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
-            <div className="mb-2 text-xs font-medium text-fw-text-muted">Chat</div>
+            <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
             <div className="space-y-1">
               <fieldset className="pb-2">
-                <legend className="px-2 py-1.5 text-xs text-fw-text">Timeline view</legend>
-                <div className="flex gap-1" role="radiogroup" aria-label="Timeline view">
+                <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>
+                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.timelineView')}>
                   {(['detailed', 'grouped', 'conversation'] as const).map(mode => (
                     <button key={mode} type="button" role="radio" aria-checked={timelineView === mode}
                       onClick={() => onTimelineViewChange(mode)}
                       className={`flex-1 rounded px-2 py-1 text-xs ${timelineView === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}>
-                      {mode[0].toUpperCase() + mode.slice(1)}
+                      {t(TIMELINE_VIEW_LABELS[mode])}
                     </button>
                   ))}
                 </div>
               </fieldset>
               {timelineView === 'conversation' && <>
                 <button type="button" role="switch" aria-checked={showInterAgentMessages} onClick={() => onShowInterAgentMessagesChange(!showInterAgentMessages)} className={toggleRowClass}>
-                  <span>Show inter-agent messages</span>{toggle(showInterAgentMessages)}
+                  <span>{t('sessionMenu.showInterAgent')}</span>{toggle(showInterAgentMessages)}
                 </button>
                 <button type="button" role="switch" aria-checked={showCommentary} onClick={() => onShowCommentaryChange(!showCommentary)} className={toggleRowClass}>
-                  <span>Show commentary</span>{toggle(showCommentary)}
+                  <span>{t('sessionMenu.showCommentary')}</span>{toggle(showCommentary)}
                 </button>
               </>}
               <button type="button" role="switch" aria-checked={fullWidth} onClick={() => onFullWidthChange(!fullWidth)} className={toggleRowClass}>
-                <span>Full width</span>{toggle(fullWidth)}
+                <span>{t('sessionMenu.fullWidth')}</span>{toggle(fullWidth)}
               </button>
               {!mobile && <button type="button" onClick={() => onShowUsageBadgeChange(!showUsageBadge)} className={toggleRowClass}>
-                <span>Show usage badges</span>{toggle(showUsageBadge)}
+                <span>{t('sessionMenu.showUsage')}</span>{toggle(showUsageBadge)}
               </button>}
               <button
                 type="button"
@@ -223,17 +229,17 @@ export default function SessionUiSettingsMenu({
                 }}
                 className={`${toggleRowClass} disabled:cursor-not-allowed disabled:opacity-50`}
               >
-                <span>Show minimap</span>{toggle(timelineView !== 'conversation' && contextScrollbarSettings.showMinimap)}
+                <span>{t('contextScrollbar.showMinimap')}</span>{toggle(timelineView !== 'conversation' && contextScrollbarSettings.showMinimap)}
               </button>
             </div>
           </div>
 
           {/* Rarely needed: message metadata and the Session's debug snapshot. */}
           <details data-session-ui-advanced className="px-4 py-3">
-            <summary className="cursor-pointer select-none text-xs font-medium text-fw-text-muted hover:text-fw-text">Advanced</summary>
+            <summary className="cursor-pointer select-none text-xs font-medium text-fw-text-muted hover:text-fw-text">{t('sessionMenu.advanced')}</summary>
             <div className="mt-2 space-y-1">
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
-                <span>Show user message metadata</span>{toggle(showUserMessageMetadata)}
+                <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>
               {onOpenDebugInfo && <button
                 type="button"
@@ -243,7 +249,7 @@ export default function SessionUiSettingsMenu({
                 }}
                 className="w-full rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover"
               >
-                Debug info
+                {t('sessionMenu.debugInfo')}
               </button>}
             </div>
           </details>

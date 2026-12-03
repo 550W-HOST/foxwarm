@@ -5,6 +5,7 @@ import { getNodeTargetAvailability, MASTER_NODE_TARGET, preserveSelectedNodeTarg
 import { selectLauncherDraftNode } from '../launcherDraft'
 import TerminalList, { type TerminalListOptions } from './TerminalList'
 import { listenForFocusIntoFrame } from './menuPositioning'
+import { useI18n } from '../i18n/react'
 
 interface CreateTabButtonProps {
   defaultNodeId: string
@@ -20,6 +21,7 @@ interface CreateTabButtonProps {
 }
 
 export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, nodeTargets, nodeTargetsError, onRefreshNodeTargets, inlineOptions = false, onCancel, terminalList }: CreateTabButtonProps) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(inlineOptions)
   const [nodeId, setNodeId] = useState(defaultNodeId || 'master')
   const [path, setPath] = useState(defaultPath || '')
@@ -54,14 +56,14 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
     return () => { stopFrameFocus(); document.removeEventListener('mousedown', handleClickOutside) }
   }, [open, inlineOptions])
 
-  const label = 'Terminal'
+  const label = t('chat.header.terminal')
   const baseClass = 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
   const availableTargets = nodeTargets || [MASTER_NODE_TARGET]
   const selectedTarget = preserveSelectedNodeTarget(availableTargets, nodeId).find(node => node.id === nodeId)
-  const selectedAvailability = selectedTarget ? getNodeTargetAvailability(selectedTarget, 'vscode-pty') : { available: false, reason: 'unavailable' }
+  const selectedAvailability = selectedTarget ? getNodeTargetAvailability(selectedTarget, 'vscode-pty') : { available: false, reason: t('nodes.reason.unavailable') }
   const customCreateAvailable = nodeTargets ? selectedAvailability.available : true
   const defaultTarget = preserveSelectedNodeTarget(availableTargets, defaultNodeId).find(node => node.id === defaultNodeId)
-  const defaultAvailability = defaultTarget ? getNodeTargetAvailability(defaultTarget, 'vscode-pty') : { available: false, reason: 'unavailable' }
+  const defaultAvailability = defaultTarget ? getNodeTargetAvailability(defaultTarget, 'vscode-pty') : { available: false, reason: t('nodes.reason.unavailable') }
   const defaultCreateAvailable = nodeTargets ? defaultAvailability.available : true
 
   const handleDefaultCreate = () => {
@@ -94,7 +96,7 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
           onClick={handleDefaultCreate}
           disabled={!defaultCreateAvailable}
           className={`inline-flex flex-1 items-center justify-center gap-2 rounded-lg border border-fw-border-strong px-3 py-2 text-sm font-medium transition-colors ${baseClass}`}
-          title={defaultCreateAvailable ? `Create ${label.toLowerCase()} tab` : defaultAvailability.reason}
+          title={defaultCreateAvailable ? t('workbench.create.terminalTab') : defaultAvailability.reason}
         >
           <SquareTerminal className="h-4 w-4" />
           <span>{label}</span>
@@ -102,7 +104,7 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
         <button
           onClick={toggleOptions}
           className={`inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors ${baseClass}`}
-          title={terminalList ? 'Terminals' : `Custom ${label.toLowerCase()} tab`}
+          title={terminalList ? t('workbench.create.terminals') : t('workbench.create.customTerminalTab')}
         >
           <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
         </button>
@@ -110,10 +112,10 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
 
       {open && (
         <div className={inlineOptions ? 'min-w-0' : 'absolute left-0 top-full z-50 mt-2 w-80 max-w-[calc(100vw-2rem)] rounded-xl border border-fw-border bg-fw-surface p-3 shadow-xl dark:border-fw-border dark:bg-fw-surface'}>
-          {!inlineOptions && <div className="text-sm font-semibold text-fw-text-strong">Create {label.toLowerCase()} tab</div>}
+          {!inlineOptions && <div className="text-sm font-semibold text-fw-text-strong">{t('workbench.create.terminalTab')}</div>}
           <div className="mt-3 space-y-3">
             {nodeTargets && <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">Node</label>
+              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('chat.codeLaunch.node')}</label>
               <NodeTargetSelect
                 value={nodeId}
                 nodes={availableTargets}
@@ -122,11 +124,11 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
               />
               {nodeTargetsError && <div className="mt-1 text-xs text-fw-danger dark:text-fw-danger">{nodeTargetsError}</div>}
               {!selectedAvailability.available && !nodeTargetsError && (
-                <div className="mt-1 text-xs text-fw-warning dark:text-fw-warning">Selected node is {selectedAvailability.reason}.</div>
+                <div className="mt-1 text-xs text-fw-warning dark:text-fw-warning">{t('chat.codeLaunch.selectedUnavailable', { reason: selectedAvailability.reason || '' })}</div>
               )}
             </div>}
             <div>
-              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">Path</label>
+              <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('nodes.path')}</label>
               <input
                 value={path}
                 onChange={(event) => setPath(event.target.value)}
@@ -139,14 +141,14 @@ export default function CreateTabButton({ defaultNodeId, defaultPath, onCreate, 
                 onClick={() => { setOpen(false); onCancel?.() }}
                 className="rounded-lg border border-fw-border-strong px-3 py-2 text-sm text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 onClick={handleCustomCreate}
                 disabled={!customCreateAvailable}
                 className="rounded-lg bg-fw-accent px-3 py-2 text-sm text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Create tab
+                {t('workbench.create.createTab')}
               </button>
             </div>
           </div>

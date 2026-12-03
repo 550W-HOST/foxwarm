@@ -1,4 +1,5 @@
 import { API_BASE_PATH } from './config'
+import { t } from './i18n/core'
 
 export type ToolApprovalStatus = 'pending' | 'approved' | 'rejected' | 'expired' | 'cancelled'
 
@@ -70,11 +71,11 @@ export function approvalToolLabel(tool: ToolApprovalRecord['tool']): string {
 
 export function approvalStatusLabel(status: ToolApprovalStatus): string {
   switch (status) {
-    case 'approved': return 'Approved'
-    case 'rejected': return 'Rejected'
-    case 'expired': return 'Expired'
-    case 'cancelled': return 'Cancelled'
-    default: return 'Waiting for approval'
+    case 'approved': return t('approvals.status.approved')
+    case 'rejected': return t('approvals.status.rejected')
+    case 'expired': return t('approvals.status.expired')
+    case 'cancelled': return t('approvals.status.cancelled')
+    default: return t('approvals.status.pending')
   }
 }
 
@@ -82,38 +83,40 @@ export function approvalStatusLabel(status: ToolApprovalStatus): string {
 export function approvalDeciderLabel(approval: Pick<ToolApprovalMeta, 'status' | 'decidedBy'>): string {
   const by = approval.decidedBy
   if (!by) return ''
-  if (by.kind === 'identity' && by.id) return `by ${by.id}`
-  if (by.kind === 'system' && by.reason === 'restart') return 'at restart'
-  if (by.kind === 'system' && by.reason === 'stop') return 'by Stop'
-  if (by.kind === 'system' && by.reason === 'shutdown') return 'at shutdown'
+  if (by.kind === 'identity' && by.id) return t('approvals.decider.identity', { id: by.id })
+  if (by.kind === 'system' && by.reason === 'restart') return t('approvals.decider.restart')
+  if (by.kind === 'system' && by.reason === 'stop') return t('approvals.decider.stop')
+  if (by.kind === 'system' && by.reason === 'shutdown') return t('approvals.decider.shutdown')
   return ''
 }
 
 /** One-line outcome, for example "Approved by reviewer" or "Approved by reviewer · cancelled by Stop". */
 export function describeApprovalOutcome(approval: Pick<ToolApprovalMeta, 'status' | 'decidedBy' | 'approvedBy'>): string {
   if (approval.status === 'cancelled' && approval.approvedBy) {
-    const approved = ['Approved', approvalDeciderLabel({ status: 'approved', decidedBy: approval.approvedBy })].filter(Boolean).join(' ')
+    const approver = approvalDeciderLabel({ status: 'approved', decidedBy: approval.approvedBy })
+    const approved = approver ? t('approvals.outcome.withDecider', { status: t('approvals.status.approved'), decider: approver }) : t('approvals.status.approved')
     const ended = approvalDeciderLabel(approval)
-    return `${approved} · ${ended ? `cancelled ${ended}` : 'not run'}`
+    return ended ? t('approvals.outcome.thenCancelled', { approved, decider: ended }) : t('approvals.outcome.notRun', { approved })
   }
-  return [approvalStatusLabel(approval.status), approvalDeciderLabel(approval)].filter(Boolean).join(' ')
+  const decider = approvalDeciderLabel(approval)
+  return decider ? t('approvals.outcome.withDecider', { status: approvalStatusLabel(approval.status), decider }) : approvalStatusLabel(approval.status)
 }
 
 /** Where an exec command will run, as the approver reads it; empty for other tools. */
 export function approvalWorkingDirectoryLabel(record: Pick<ToolApprovalRecord, 'tool' | 'workingDirectory'>): string {
-  if (record.workingDirectory) return `in ${record.workingDirectory}`
-  return record.tool.source === 'node' && record.tool.name === 'exec' ? "in the Node's default directory" : ''
+  if (record.workingDirectory) return t('approvals.inDirectory', { path: record.workingDirectory })
+  return record.tool.source === 'node' && record.tool.name === 'exec' ? t('approvals.inDefaultDirectory') : ''
 }
 
 /** Remaining time before a pending request expires, such as "4m left"; empty without a deadline. */
 export function approvalTimeLeft(expiresAt: number | undefined, now = Date.now()): string {
   if (!expiresAt) return ''
   const seconds = Math.max(0, Math.ceil((expiresAt - now) / 1000))
-  if (seconds < 60) return `${seconds}s left`
+  if (seconds < 60) return t('approvals.timeLeft.seconds', { count: seconds })
   const minutes = Math.ceil(seconds / 60)
-  if (minutes < 120) return `${minutes}m left`
+  if (minutes < 120) return t('approvals.timeLeft.minutes', { count: minutes })
   const hours = Math.round(minutes / 60)
-  return hours < 48 ? `${hours}h left` : `${Math.round(hours / 24)}d left`
+  return hours < 48 ? t('approvals.timeLeft.hours', { count: hours }) : t('approvals.timeLeft.days', { count: Math.round(hours / 24) })
 }
 
 /** Argument text for review: stored arguments, or the stored preview when they were too large. */
@@ -136,9 +139,9 @@ export function approvalTargets(record: Pick<ToolApprovalRecord, 'facts' | 'tool
     const value = path.resolved || path.raw
     if (value) targets.push(path.node ? `${path.node}:${value}` : value)
   }
-  for (const node of facts.nodeTargets || []) if (node !== record.tool?.executionNode) targets.push(`Node ${node}`)
-  if (facts.sessionTarget?.id) targets.push(`Session ${facts.sessionTarget.id}`)
-  for (const name of facts.secrets || []) targets.push(`Secret ${name}`)
+  for (const node of facts.nodeTargets || []) if (node !== record.tool?.executionNode) targets.push(t('approvals.target.node', { node }))
+  if (facts.sessionTarget?.id) targets.push(t('approvals.target.session', { session: facts.sessionTarget.id }))
+  for (const name of facts.secrets || []) targets.push(t('approvals.target.secret', { name }))
   return targets
 }
 
@@ -146,16 +149,18 @@ export function approvalTargets(record: Pick<ToolApprovalRecord, 'facts' | 'tool
 export function approvalCheckLines(record: Pick<ToolApprovalRecord, 'checks'>): string[] {
   return (record.checks || []).map(check => {
     const targets = approvalTargets(check)
-    const node = check.tool.executionNode && check.tool.executionNode !== 'master' && !targets.length ? ` on ${check.tool.executionNode}` : ''
-    return [approvalToolLabel(check.tool) + node, ...targets].join(' ')
+    const tool = check.tool.executionNode && check.tool.executionNode !== 'master' && !targets.length
+      ? t('approvals.toolOnNode', { tool: approvalToolLabel(check.tool), node: check.tool.executionNode })
+      : approvalToolLabel(check.tool)
+    return [tool, ...targets].join(' ')
   })
 }
 
 export function approvalOriginLabel(origin: ToolApprovalRecord['origin']): string {
   switch (origin) {
-    case 'script': return 'From a script'
-    case 'timer': return 'From a scheduled run'
-    case 'webhook': return 'From a webhook'
+    case 'script': return t('approvals.origin.script')
+    case 'timer': return t('approvals.origin.timer')
+    case 'webhook': return t('approvals.origin.webhook')
     default: return ''
   }
 }
@@ -166,9 +171,9 @@ export class ApprovalDecisionError extends Error {
 
 export async function fetchApprovalArgs(sessionId: string, approvalId: string, signal?: AbortSignal): Promise<unknown> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/approvals/${encodeURIComponent(approvalId)}`, { signal })
-  if (!response.ok) throw new Error(`Arguments could not be loaded (${response.status})`)
+  if (!response.ok) throw new Error(t('approvals.args.loadFailedStatus', { status: response.status }))
   const payload = await response.json()
-  if (payload?.args === undefined) throw new Error('The full arguments are no longer available.')
+  if (payload?.args === undefined) throw new Error(t('approvals.args.gone'))
   return payload.args
 }
 
@@ -180,5 +185,5 @@ export async function submitApprovalDecision(sessionId: string, approvalId: stri
   })
   if (response.ok) return
   const payload = await response.json().catch(() => ({}))
-  throw new ApprovalDecisionError(typeof payload?.error === 'string' ? payload.error : `The decision could not be sent (${response.status})`, response.status, payload?.code === 'APPROVAL_NOT_PENDING')
+  throw new ApprovalDecisionError(typeof payload?.error === 'string' ? payload.error : t('approvals.decisionFailedStatus', { status: response.status }), response.status, payload?.code === 'APPROVAL_NOT_PENDING')
 }

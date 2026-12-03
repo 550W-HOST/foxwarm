@@ -4,6 +4,7 @@ import NodeTargetSelect from './NodeTargetSelect'
 import { getNodeTargetAvailability, preserveSelectedNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { selectLauncherDraftNode } from '../launcherDraft'
 import { newWindowCopy, useAppWindow } from '../appWindow'
+import { useI18n } from '../i18n/react'
 
 interface CodeLaunchButtonProps {
   path: string
@@ -31,19 +32,20 @@ export default function CodeLaunchButton({
   onOpenInNewWindowChange,
   onCancel,
 }: CodeLaunchButtonProps) {
+  const { t } = useI18n()
   const [draftPath, setDraftPath] = useState(path)
   const [draftNodeId, setDraftNodeId] = useState(nodeId)
   const [pathError, setPathError] = useState('')
   const copy = newWindowCopy(useAppWindow())
 
   const selectedTarget = preserveSelectedNodeTarget(nodeTargets, draftNodeId).find(node => node.id === draftNodeId)
-  const selectedAvailability = selectedTarget ? getNodeTargetAvailability(selectedTarget, 'vscode-fs') : { available: false, reason: 'unavailable' }
+  const selectedAvailability = selectedTarget ? getNodeTargetAvailability(selectedTarget, 'vscode-fs') : { available: false, reason: t('nodes.reason.unavailable') }
 
   const submit = () => {
     if (!selectedAvailability.available) return
     const normalized = normalizeCodePath(draftPath)
     if (!normalized) {
-      setPathError('Enter an absolute POSIX path.')
+      setPathError(t('nodes.pathInvalid'))
       return
     }
     setPathError('')
@@ -64,7 +66,7 @@ export default function CodeLaunchButton({
     <div className="min-w-0">
       <div className="mt-3 space-y-3">
         <div>
-          <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">Node</label>
+          <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('chat.codeLaunch.node')}</label>
           <NodeTargetSelect
             value={draftNodeId}
             nodes={nodeTargets}
@@ -73,11 +75,11 @@ export default function CodeLaunchButton({
           />
           {nodeTargetsError && <div className="mt-1 text-xs text-fw-danger dark:text-fw-danger">{nodeTargetsError}</div>}
           {!selectedAvailability.available && !nodeTargetsError && (
-            <div className="mt-1 text-xs text-fw-warning dark:text-fw-warning">Selected node is {selectedAvailability.reason}.</div>
+            <div className="mt-1 text-xs text-fw-warning dark:text-fw-warning">{t('chat.codeLaunch.selectedUnavailable', { reason: selectedAvailability.reason || '' })}</div>
           )}
         </div>
         <div>
-          <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">Path</label>
+          <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('nodes.path')}</label>
           <input
             value={draftPath}
             onChange={(event) => {
@@ -108,7 +110,7 @@ export default function CodeLaunchButton({
             onClick={() => onCancel?.()}
             className="rounded-lg border border-fw-border-strong px-3 py-2 text-sm text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -116,7 +118,7 @@ export default function CodeLaunchButton({
             disabled={!selectedAvailability.available}
             className="rounded-lg bg-fw-accent px-3 py-2 text-sm text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50"
           >
-            Open code
+            {t('nodes.openCode')}
           </button>
         </div>
       </div>

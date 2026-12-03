@@ -1,4 +1,5 @@
 import type { SessionRuntimeState } from './sessionRuntimeState'
+import { t } from './i18n/core'
 
 /** Response shape of POST /api/session-sequence. */
 export interface SequenceSession {
@@ -340,33 +341,34 @@ export const formatSequenceDuration = (ms: number) => {
   return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
 }
 
-const LINK_TITLES: Record<SequenceLinkKind, string> = {
-  message: 'Message',
-  task: 'Task',
-  spawn: 'New session',
-  user: 'Your message',
-  channel: 'Channel message',
-  timer: 'Timer',
-  event: 'Notice',
-}
+const LINK_TITLES = {
+  message: 'sequence.link.message',
+  task: 'timeline.task.label',
+  spawn: 'sequence.link.newSession',
+  user: 'sequence.link.user',
+  channel: 'sequence.link.channel',
+  timer: 'sequence.link.timer',
+  event: 'sequence.link.notice',
+} as const satisfies Record<SequenceLinkKind, string>
 
 // The events Task notifications carry; a transfer reads differently for the new and the previous owner.
-const TASK_EVENTS: Record<string, string> = {
-  assigned: 'Task assigned',
-  transferred: 'Task reassigned',
-  released: 'Task released',
-  note: 'Task note',
-  completed: 'Task completed',
-}
+const TASK_EVENTS = {
+  assigned: 'timeline.task.assigned',
+  transferred: 'timeline.task.reassigned',
+  released: 'sequence.task.released',
+  note: 'timeline.task.note',
+  completed: 'timeline.task.completed',
+} as const
 
 export function sequenceLinkTitle(link: SequenceLink): string {
   if (link.kind === 'task') {
-    if (link.taskEvent === 'transferred' && link.taskRecipient === 'previous-owner') return 'Task transferred'
-    return (link.taskEvent && TASK_EVENTS[link.taskEvent]) || 'Task update'
+    if (link.taskEvent === 'transferred' && link.taskRecipient === 'previous-owner') return t('sequence.task.transferred')
+    const event = link.taskEvent && Object.hasOwn(TASK_EVENTS, link.taskEvent) ? TASK_EVENTS[link.taskEvent as keyof typeof TASK_EVENTS] : null
+    return event ? t(event) : t('sequence.task.update')
   }
-  if (link.kind === 'spawn') return link.mode === 'history-inherited' ? 'Forked session' : link.mode === 'user-child-created' ? 'Session created by you' : 'New session'
+  if (link.kind === 'spawn') return link.mode === 'history-inherited' ? t('sequence.link.forked') : link.mode === 'user-child-created' ? t('sequence.link.createdByYou') : t('sequence.link.newSession')
   if (link.kind === 'event' && link.from.label) return link.from.label
-  return LINK_TITLES[link.kind]
+  return t(LINK_TITLES[link.kind])
 }
 
 /** The pinned Session and every Session it exchanged deliveries, creation or Tasks with. */

@@ -6,6 +6,7 @@ import {
   type SentVersion, type SentVersionSlot,
 } from '../textRedaction'
 import { IconToggleButton } from './chatShared'
+import { useI18n } from '../i18n/react'
 
 /** Whether the shown Session's model redacts text, so messages offer their sent version. */
 export const SentVersionContext = createContext<{ sessionId: string; enabled: boolean }>({ sessionId: '', enabled: false })
@@ -35,11 +36,12 @@ export const useSentVersionAvailable = () => {
 
 /** The message action that opens the sent version. Renders nothing for Sessions without redaction. */
 export function SentVersionButton({ targets, size = 12 }: { targets: SentVersionTarget[]; size?: number }) {
+  const { t } = useI18n()
   const { sessionId, enabled } = useContext(SentVersionContext)
   const [open, setOpen] = useState(false)
   if (!enabled || !sessionId || !targets.length) return null
   return <>
-    <IconToggleButton onClick={(event) => { event.stopPropagation(); setOpen(true) }} active={open} title="Sent version">
+    <IconToggleButton onClick={(event) => { event.stopPropagation(); setOpen(true) }} active={open} title={t('chat.sentVersion.title')}>
       <ShieldCheck size={size} />
     </IconToggleButton>
     {open ? <SentVersionDialog sessionId={sessionId} targets={targets} onClose={() => setOpen(false)} /> : null}
@@ -47,12 +49,13 @@ export function SentVersionButton({ targets, size = 12 }: { targets: SentVersion
 }
 
 function SlotText({ slot }: { slot: SentVersionSlot }) {
+  const { t } = useI18n()
   return (
     <pre className="max-w-full whitespace-pre-wrap break-words rounded-lg bg-fw-section px-3 py-2 font-mono text-xs leading-relaxed text-fw-text-strong" data-sent-version-text>
       {sentVersionSegments(slot.text, slot.ranges).map((segment, index) => {
         if (!segment.range) return <span key={index}>{segment.text}</span>
         const label = formatRedactionLabel(segment.range.label)
-        const description = segment.range.source === 'literal' ? `${label} · known value` : `${label} · detected`
+        const description = segment.range.source === 'literal' ? t('chat.sentVersion.rangeKnown', { label }) : t('chat.sentVersion.rangeDetected', { label })
         return (
           <mark key={index} title={description} data-sent-version-range={segment.range.source} data-sent-version-label={segment.range.label}
             className={`rounded-sm px-0.5 text-inherit ${segment.range.source === 'literal' ? 'bg-fw-special/20 outline outline-1 outline-dashed outline-fw-special/60' : 'bg-fw-warning/25'}`}>
@@ -69,6 +72,7 @@ const visibleSlots = (version: SentVersion, callId?: string): SentVersionSlot[] 
   version.enabled ? version.slots.filter(slot => !callId || slot.callId === callId) : []
 
 export function SentVersionDialog({ sessionId, targets, onClose }: { sessionId: string; targets: SentVersionTarget[]; onClose: () => void }) {
+  const { t } = useI18n()
   const titleId = useId()
   const closeRef = useRef<HTMLButtonElement>(null)
   const [versions, setVersions] = useState<SentVersion[] | null>(null)
@@ -95,6 +99,7 @@ export function SentVersionDialog({ sessionId, targets, onClose }: { sessionId: 
   const known = slots.filter(slot => slot.available)
   const missing = slots.length - known.length
   const replaced = known.reduce((sum, slot) => sum + (slot.ranges?.length || 0), 0)
+  const replacedSummary = replaced === 0 ? t('chat.sentVersion.unchanged') : t('chat.sentVersion.replaced', { count: replaced })
   const status = error ? 'error' : !versions ? 'loading' : !slots.length ? 'empty' : !known.length ? 'unavailable' : missing ? 'partial' : 'available'
 
   return createPortal(
@@ -111,23 +116,22 @@ export function SentVersionDialog({ sessionId, targets, onClose }: { sessionId: 
         className="flex max-h-[85vh] min-h-0 w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:bg-fw-canvas"
         onClick={(event) => event.stopPropagation()}>
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fw-border px-4 py-3">
-          <div id={titleId} className="flex items-center gap-1.5 text-sm font-semibold text-fw-text-strong"><ShieldCheck className="h-4 w-4 text-fw-text-muted" aria-hidden="true" />Sent version</div>
-          <button ref={closeRef} onClick={onClose} aria-label="Close" title="Close" className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
+          <div id={titleId} className="flex items-center gap-1.5 text-sm font-semibold text-fw-text-strong"><ShieldCheck className="h-4 w-4 text-fw-text-muted" aria-hidden="true" />{t('chat.sentVersion.title')}</div>
+          <button ref={closeRef} onClick={onClose} aria-label={t('common.close')} title={t('common.close')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
         </div>
         <div className="min-h-0 flex-1 space-y-4 overflow-auto px-4 py-3" aria-busy={status === 'loading'}>
           <p role="status" className="text-xs text-fw-text-muted" data-sent-version-summary>
-            {status === 'loading' ? 'Loading…'
-              : status === 'error' ? 'The sent version could not be loaded.'
-                : status === 'empty' ? 'This message has no text to redact.'
-                  : status === 'unavailable' ? 'The sent version is no longer available.'
-                    : replaced === 0 ? 'Sent unchanged.'
-                      : `${replaced.toLocaleString('en')} ${replaced === 1 ? 'range was' : 'ranges were'} replaced before sending.`}
-            {status === 'partial' ? ' Some parts are no longer available.' : ''}
+            {status === 'loading' ? t('common.loading')
+              : status === 'error' ? t('chat.sentVersion.loadFailed')
+                : status === 'empty' ? t('chat.sentVersion.empty')
+                  : status === 'unavailable' ? t('chat.sentVersion.unavailable')
+                    : status === 'partial' ? t('common.sentences', { first: replacedSummary, second: t('chat.sentVersion.partial') })
+                      : replacedSummary}
           </p>
           {known.length && replaced ? (
             <div className="flex flex-wrap items-center gap-3 text-[11px] text-fw-text-muted" aria-hidden="true">
-              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-fw-warning/25" />Detected</span>
-              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-fw-special/20 outline outline-1 outline-dashed outline-fw-special/60" />Known value</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-fw-warning/25" />{t('chat.sentVersion.detected')}</span>
+              <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-4 rounded-sm bg-fw-special/20 outline outline-1 outline-dashed outline-fw-special/60" />{t('chat.sentVersion.known')}</span>
             </div>
           ) : null}
           {known.map((slot, index) => (

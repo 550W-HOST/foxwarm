@@ -2,6 +2,7 @@ import { memo, useCallback, useMemo, useRef } from 'react'
 import type { ReactNode, UIEvent } from 'react'
 import { Diff } from './chatShared'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
+import { useI18n } from '../i18n/react'
 
 /** The unified renderer shows unchanged context once, not once per input side. */
 export const getUnifiedDiffSearchText = (oldText: string, newText: string): string => (
@@ -9,6 +10,7 @@ export const getUnifiedDiffSearchText = (oldText: string, newText: string): stri
 )
 
 const DiffPreview = memo(function DiffPreview({ oldText, newText, diffViewMode, filePath }: { oldText: string; newText: string; diffViewMode: 'unified' | 'split'; filePath?: string }) {
+  const { t } = useI18n()
   const lineChanges = useMemo(() => Diff.diffLines(oldText, newText), [oldText, newText])
   const diffOldScrollRefs = useRef<HTMLDivElement | null>(null)
   const diffNewScrollRefs = useRef<HTMLDivElement | null>(null)
@@ -150,13 +152,13 @@ const DiffPreview = memo(function DiffPreview({ oldText, newText, diffViewMode, 
     <div className="foxwarm-diff-preview font-mono text-xs border border-fw-border-strong rounded overflow-hidden cursor-text">
       <div className="grid grid-cols-2">
         <div className="bg-fw-surface-sunken dark:bg-fw-canvas">
-          <div className="foxwarm-diff-removed-header bg-fw-diff-removed-surface text-fw-diff-removed-text font-semibold px-2 py-1 border-b border-fw-border-strong">- Old</div>
+          <div className="foxwarm-diff-removed-header bg-fw-diff-removed-surface text-fw-diff-removed-text font-semibold px-2 py-1 border-b border-fw-border-strong">- {t('timeline.diff.old')}</div>
           <div ref={diffOldScrollRefs} onScroll={handleOldScroll} className="p-2 whitespace-pre overflow-auto max-h-[80vh]">
             <div className="inline-block min-w-full">{oldElements}</div>
           </div>
         </div>
         <div className="bg-fw-surface-sunken dark:bg-fw-canvas border-l border-fw-border-strong">
-          <div className="foxwarm-diff-added-header bg-fw-diff-added-surface text-fw-diff-added-text font-semibold px-2 py-1 border-b border-fw-border-strong">+ New</div>
+          <div className="foxwarm-diff-added-header bg-fw-diff-added-surface text-fw-diff-added-text font-semibold px-2 py-1 border-b border-fw-border-strong">+ {t('timeline.diff.new')}</div>
           <div ref={diffNewScrollRefs} onScroll={handleNewScroll} className="p-2 whitespace-pre overflow-auto max-h-[80vh]">
             <div className="inline-block min-w-full">{newElements}</div>
           </div>

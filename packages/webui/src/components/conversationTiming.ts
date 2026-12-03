@@ -1,3 +1,4 @@
+import { t } from '../i18n/core'
 import { receivedSessionCommunication } from './sessionCommunications'
 import type { Message } from './chatShared'
 import { getLlmErrorMessageDetails, parseFoxwarmMetadataLine } from './chatShared'
@@ -187,10 +188,10 @@ export function applyConversationTiming(
       const waitingStart = Math.max(start, row.timeMarker?.timestamp ?? start)
       const { busy, waiting } = measureIntervals(spans, start, end, waitingStart)
       const labels = complete
-        ? [busy > 0 || dynamic && liveRequestStart !== undefined ? `Worked ${formatCompactDuration(busy)}` : '', waiting > 0 ? `Waited ${formatCompactDuration(waiting)}` : ''].filter(Boolean)
-        : [`Elapsed ${formatCompactDuration(end - start)}`]
-      const counts = row.activity!.summary === 'Activity' ? '' : row.activity!.summary
-      result[timedRowIndex] = { ...row, activity: { ...row.activity!, summary: [...labels, counts].filter(Boolean).join(' · ') || 'Activity', dynamic } }
+        ? [busy > 0 || dynamic && liveRequestStart !== undefined ? t('timeline.activity.worked', { duration: formatCompactDuration(busy) }) : '', waiting > 0 ? t('timeline.activity.waited', { duration: formatCompactDuration(waiting) }) : ''].filter(Boolean)
+        : [t('timeline.activity.elapsed', { duration: formatCompactDuration(end - start) })]
+      const counts = row.activity!.summary === t('timeline.activity.label') ? '' : row.activity!.summary
+      result[timedRowIndex] = { ...row, activity: { ...row.activity!, summary: [...labels, counts].filter(Boolean).join(' · ') || t('timeline.activity.label'), dynamic } }
     }
     pending = []
   }

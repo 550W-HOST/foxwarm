@@ -6,6 +6,7 @@ import { ClipboardList, Code2, FileText, MessageSquareText, History, Network, Se
 import { useWorkbenchTabMenu, type WorkbenchTabMenuOptions } from './useWorkbenchTabMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
+import { useI18n } from '../i18n/react'
 
 export interface WorkbenchTabRevealRequest {
   tabId: string
@@ -44,6 +45,7 @@ export const WorkbenchTabVisual = forwardRef<HTMLDivElement, {
   dragging?: boolean
   onClose?: () => void
 } & HTMLAttributes<HTMLDivElement>>(function WorkbenchTabVisual({ tab, active, dragging, onClose, className, ...rest }, ref) {
+  const { t } = useI18n()
   const isPreview = tab.type === 'chat' && tab.preview
   const closeClassName = 'foxwarm-workbench-tab-close rounded p-0.5 text-fw-text-muted opacity-70 hover:bg-fw-overlay/5 hover:text-fw-text group-hover:opacity-100 dark:hover:bg-fw-surface/10 dark:hover:text-fw-text-strong'
   return (
@@ -65,7 +67,8 @@ export const WorkbenchTabVisual = forwardRef<HTMLDivElement, {
             onClose()
           }}
           className={closeClassName}
-          title="Close tab"
+          title={t('workbench.closeTab')}
+          aria-label={t('workbench.closeTab')}
         >
           <X className="h-3.5 w-3.5" />
         </button>
@@ -131,6 +134,7 @@ function TabStripRow({
   onKeepTab: (tabId: string) => void
   onOpenContextMenu: (tabId: string, event: React.MouseEvent<HTMLDivElement>) => void
 }) {
+  const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement>(null)
   const [scrollMetrics, setScrollMetrics] = useState({ left: 0, max: 0, thumb: 0 })
   const updateScrollMetrics = () => {
@@ -269,7 +273,7 @@ function TabStripRow({
       </SortableContext>
       {scrollMetrics.max > 0 && <input
         type="range" min={0} max={scrollMetrics.max} step={1} value={scrollMetrics.left}
-        aria-label="Scroll tabs" className="foxwarm-tab-overflow"
+        aria-label={t('workbench.scrollTabs')} className="foxwarm-tab-overflow"
         style={{ '--foxwarm-tab-scroll-thumb': `${scrollMetrics.thumb}px` } as CSSProperties}
         onPointerDown={event => event.stopPropagation()}
         onMouseDown={event => event.stopPropagation()}
