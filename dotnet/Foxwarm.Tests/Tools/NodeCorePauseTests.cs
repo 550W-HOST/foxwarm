@@ -150,9 +150,10 @@ public sealed class NodeCorePauseTests
         // Reconnect stays suspended, also against a Kick.
         host.Client.Kick();
         Assert.True(await peer.NoConnectionWithin(TimeSpan.FromMilliseconds(500)));
-        // The first command finishes while paused; its completion waits in the retry queue.
+        // The first command finishes while paused; its completion waits in the retry queue, and
+        // it is no longer listed as running.
         await host.Until(() => File.Exists(marker) ? "" : null, 15);
-        Assert.Contains(host.Client.Activity().Execs, exec => exec.ExecId == "calm-bay");
+        await host.Until(() => host.Client.Activity().Execs.Any(exec => exec.ExecId == "calm-bay") ? null : "", 15);
         Assert.True(await peer.NoConnectionWithin(TimeSpan.FromMilliseconds(200)));
 
         host.Client.Resume();

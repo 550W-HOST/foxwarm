@@ -72,7 +72,7 @@ The admission gate is separate from `ToolCallInterceptor`: installing the interc
 
 ## Activity and local stop
 
-`NodeClient.Activity()` returns a read-only snapshot: tracked execs of Sessions and external owners (exec ID, Agent and Session or external ID, first nonblank command line, start time, foreground or background, PID, whether a stop was requested), ordinary tool calls in flight (call ID and tool name only), the terminal count and the number of file transfers in flight. It carries no arguments, output or file contents and no approval semantics.
+`NodeClient.Activity()` returns a read-only snapshot: running execs of Sessions and external owners (a tracked exec whose status file exists has finished and is left out while its completion waits for delivery, for example during Pause) (exec ID, Agent and Session or external ID, first nonblank command line, start time, foreground or background, PID, whether a stop was requested), ordinary tool calls in flight (call ID and tool name only), the terminal count and the number of file transfers in flight. It carries no arguments, output or file contents and no approval semantics.
 
 `NodeClient.StopLocally(exec)` stops a tracked command from the computer it runs on, foreground or background, Session or external, through the shared `ExecStop` with `stopRequestedAt` and `stopSource: "local"` on its record. A foreground result then adds the line `Stopped on this computer.`; a completion's first line says `Stopped on this computer` instead of `Stopped on request`. Outcomes match Main's stop: `stopped`, `killed`, `ended`, `finished`, `already-requested`, `not-found`.
 

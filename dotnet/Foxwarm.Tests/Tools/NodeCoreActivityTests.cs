@@ -93,6 +93,24 @@ public sealed class NodeCoreActivityTests
     }
 
     [Fact]
+    public async Task A_finished_command_awaiting_delivery_is_not_running()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        using var temp = new TempDirectory();
+        await using var peer = await NodeCorePeer.Start();
+        await using var host = new NodeCoreClient(peer.Url, temp.Path).Start();
+        var socket = await peer.Accept();
+        await socket.Register();
+        await socket.Send(ExecCall("call-done", "tidy-wren", "sleep 5; echo done", timeout: 1));
+        await socket.Next("tool_call_response");
+        Assert.Single(host.Client.Activity().Execs);
+        // The completion is sent but never accepted, so the command stays tracked.
+        await socket.Next("session_event", 20);
+        Assert.Empty(host.Client.Activity().Execs);
+    }
+
+    [Fact]
     public async Task Base_environment_replaces_the_process_environment_for_exec()
     {
         if (!OperatingSystem.IsLinux())

@@ -38,6 +38,9 @@ internal sealed partial class NodeClient
         new(
             AllManagers()
                 .SelectMany(manager => manager.Tracked)
+                // A command whose status file exists has finished; it stays tracked only until
+                // its completion is delivered (for example after Pause), and isn't running.
+                .Where(entry => !Finished(entry))
                 .Select(ExecActivity)
                 .OrderBy(exec => exec.StartedAt)
                 .ToArray(),
@@ -45,6 +48,9 @@ internal sealed partial class NodeClient
             pty?.TerminalCount ?? 0,
             Math.Max(0, Volatile.Read(ref transferCount))
         );
+
+    internal static bool Finished(JsonObject entry) =>
+        NodeExecManager.Text(entry, "statusPath") is { Length: > 0 } status && File.Exists(status);
 
     internal static NodeExecActivity ExecActivity(JsonObject entry)
     {
