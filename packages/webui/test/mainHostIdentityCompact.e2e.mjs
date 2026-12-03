@@ -49,7 +49,10 @@ try {
   for (const kind of ['planning', 'ready', 'awaited']) {
     const id = 'compact-' + kind; await seed(id, kind === 'awaited' ? 'sync' : undefined); held.delete('plan')
     if (kind !== 'awaited') { await command(id, 'IDENTITY-COMPACT:held-' + kind); await until(() => held.has('held-' + kind), 'real held busy foreground') }
-    const compact = await command(id, '/compact'); assert.equal(compact.status, 200); assert.equal(compact.body.success, true); await until(() => held.has('plan'), 'real manual planner')
+    // Busy clears before the foreground processor retires; awaited compaction is admitted only after both.
+    if (kind === 'awaited') await until(async () => { const runtime = (await owned.api('GET', route(id) + '/state')).body.session; return !runtime.busy && !runtime.runtimeState?.processing && !runtime.runtimeState?.compaction }, 'awaited seed settled')
+    const compact = await owned.api('POST', route(id) + '/message', { text: '/compact', controlRequestId: 'identity-compact-' + kind })
+    assert.equal(compact.status, 202, JSON.stringify(compact.body)); assert.equal(compact.body.accepted, true, JSON.stringify(compact.body)); await until(() => held.has('plan'), 'real manual planner')
     const plan = held.get('plan'), before = await authority(id)
     if (kind === 'ready') { plan.release(); await until(async () => (await authority(id)).queue.some(item => item.type === 'compact-commit'), 'ready wake saved behind real foreground') }
     const target = await moved(id); assert.equal((await authority(target)).promptCacheKey, before.promptCacheKey)
