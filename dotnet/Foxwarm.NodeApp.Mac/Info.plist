@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>Foxwarm Node</string>
+  <key>CFBundleDisplayName</key><string>Foxwarm Node</string>
+  <key>CFBundleIdentifier</key><string>net.foxwarm.node</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>Foxwarm</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <!-- A menu-bar app: no Dock icon and no app menu. -->
+  <key>LSUIElement</key><true/>
+  <!-- Pairing links (foxwarm-node://pair?p=...) arrive as GetURL Apple Events. -->
+  <key>CFBundleURLTypes</key><array><dict>
+    <key>CFBundleURLName</key><string>net.foxwarm.node.pairing</string>
+    <key>CFBundleURLSchemes</key><array><string>foxwarm-node</string></array>
+  </dict></array>
+</dict></plist>

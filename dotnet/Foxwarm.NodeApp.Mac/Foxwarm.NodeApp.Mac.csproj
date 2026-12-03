@@ -1,0 +1,87 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Foxwarm Node for macOS: a NativeAOT menu-bar app bundle (`Foxwarm Node.app`) over the
+       Node core and the shared UI-neutral layer, through AppKit as Foxwarm Desktop's macOS host. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-macos</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <!-- The executable in Contents/MacOS, named as the Windows one. -->
+    <AssemblyName>FoxwarmNode</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>Foxwarm.NodeApp</RootNamespace>
+    <SupportedOSPlatformVersion>15.0</SupportedOSPlatformVersion>
+    <RuntimeIdentifier>osx-arm64</RuntimeIdentifier>
+    <TargetLatestRuntimePatch>true</TargetLatestRuntimePatch>
+    <!-- The Apple SDK names the bundle after the title: Foxwarm Node.app. -->
+    <ApplicationTitle>Foxwarm Node</ApplicationTitle>
+    <ApplicationDisplayVersion>$(Version)</ApplicationDisplayVersion>
+    <!-- CFBundleVersion is the release build number (the commit time in seconds). -->
+    <ApplicationVersion Condition="'$(FoxwarmBuild)' != ''">$(FoxwarmBuild)</ApplicationVersion>
+    <ApplicationVersion Condition="'$(FoxwarmBuild)' == ''">1</ApplicationVersion>
+    <!-- The Apple SDK would otherwise add an unsigned installer package to Release publishes. -->
+    <CreatePackage>false</CreatePackage>
+    <IsAotCompatible>true</IsAotCompatible>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <!-- The Node core's connection and transfers use the same managed handler as the CLI. -->
+    <UseNativeHttpHandler>false</UseNativeHttpHandler>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Foxwarm.NodeApp.Shared/Foxwarm.NodeApp.Shared.csproj" />
+    <ProjectReference Include="../Foxwarm.NodeCore/Foxwarm.NodeCore.csproj" />
+    <ProjectReference Include="../Foxwarm.NodePrimitives/Foxwarm.NodePrimitives.csproj" />
+    <BundleResource Include="../../LICENSE" LogicalName="LICENSE.txt" />
+    <BundleResource Include="../Foxwarm.Desktop.Mac/Foxwarm.icns" LogicalName="Foxwarm.icns" />
+    <BundleResource
+      Include="../../packages/webui/public/favicon.LICENSE.txt"
+      LogicalName="Foxwarm-icon-LICENSE.txt"
+    />
+    <BundleResource Include="Localization/en.lproj/InfoPlist.strings" LogicalName="en.lproj/InfoPlist.strings" />
+    <BundleResource Include="Localization/zh-Hans.lproj/InfoPlist.strings" LogicalName="zh-Hans.lproj/InfoPlist.strings" />
+    <!-- The prebuilt browser host, as beside the CLI executable (browser_* tools when Node.js
+         and Chromium are installed). The delivery asset step builds it (npm run build:host). -->
+    <Content
+      Include="../../packages/browser-host/dist/browser-host.bundle.cjs"
+      Condition="Exists('../../packages/browser-host/dist/browser-host.bundle.cjs')"
+      Link="browser-host.bundle.cjs"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+      PublishFolderType="Assembly"
+    />
+    <Content
+      Include="../../packages/browser-host/dist/browser-host.bundle.cjs.LEGAL.txt"
+      Condition="Exists('../../packages/browser-host/dist/browser-host.bundle.cjs.LEGAL.txt')"
+      Link="browser-host.bundle.cjs.LEGAL.txt"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+      PublishFolderType="Assembly"
+    />
+  </ItemGroup>
+  <!-- Keep the core's resource-relative paths beneath AppContext.BaseDirectory
+       (Contents/MonoBundle), as Foxwarm Desktop does. The Apple SDK cannot infer locations for
+       Content inherited through project references (the PTY helper), and it links every bundled
+       dylib into the executable unless it is a PluginLibrary, which is copied to the same place.
+       The core loads libfoxwarm-pty.dylib by path, and the library finds foxwarm-pty-helper
+       beside itself. -->
+  <Target Name="PrepareMacBundleResources" BeforeTargets="_ComputePublishLocation">
+    <RemoveDuplicates Inputs="@(ResolvedFileToPublish)">
+      <Output TaskParameter="Filtered" ItemName="_MacPublishFiles" />
+    </RemoveDuplicates>
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" />
+      <ResolvedFileToPublish Include="@(_MacPublishFiles)" />
+      <ResolvedFileToPublish
+        Update="@(ResolvedFileToPublish)"
+        Condition="'%(ResolvedFileToPublish.MSBuildSourceProjectFile)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == '' and '%(ResolvedFileToPublish.Extension)' != '.dylib'"
+      >
+        <PublishFolderType>Assembly</PublishFolderType>
+      </ResolvedFileToPublish>
+      <ResolvedFileToPublish
+        Update="@(ResolvedFileToPublish)"
+        Condition="'%(ResolvedFileToPublish.Extension)' == '.dylib' and '%(ResolvedFileToPublish.PublishFolderType)' == '' and !$([System.String]::Copy('%(ResolvedFileToPublish.NuGetPackageId)').StartsWith('Microsoft.NETCore.App.Runtime.')) and !$([System.String]::Copy('%(ResolvedFileToPublish.NuGetPackageId)').StartsWith('Microsoft.macOS.Runtime.'))"
+      >
+        <PublishFolderType>PluginLibrary</PublishFolderType>
+      </ResolvedFileToPublish>
+    </ItemGroup>
+  </Target>
+</Project>

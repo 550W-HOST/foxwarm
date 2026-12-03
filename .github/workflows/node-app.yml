@@ -108,3 +108,79 @@ jobs:
             .temp/node-app/defender.json
           if-no-files-found: ignore
           retention-days: 7
+  macos:
+    name: Node app osx-arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # The Xcode release the pinned macos workload below is built for (as the macos-desktop job).
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.403'
+      - name: Confirm the native runner and install the pinned macOS workload
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          dotnet --version
+          printf '{"microsoft.net.sdk.macos":"26.2.10233/10.0.100"}' > "$RUNNER_TEMP/macos-workload.json"
+          dotnet workload config --update-mode manifests
+          dotnet workload install macos --from-rollback-file "$RUNNER_TEMP/macos-workload.json"
+          dotnet workload list
+      - name: Build the browser host bundle
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:host
+      - name: Publish NativeAOT, check the bundle and zip it
+        run: |
+          mkdir -p .temp/node-app/assets/downloads
+          node scripts/release/node-app/package-macos.mjs \
+            --output .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip \
+            --build "$(git show -s --format=%ct HEAD)" --summary .temp/node-app/size.json 2>&1 | tee .temp/node-app/build.log
+          bytes=$(stat -f %z .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip)
+          echo "Foxwarm Node macOS zip: $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Prepare the isolated protocol driver
+        run: |
+          npm install --prefix "$RUNNER_TEMP/node-app-driver" --ignore-scripts --no-audit --no-fund ws@8.21.0
+          echo "NODE_PATH=$RUNNER_TEMP/node-app-driver/node_modules" >> "$GITHUB_ENV"
+      - name: Qualify the extracted app
+        run: |
+          node scripts/release/node-app/qualify.mjs --package .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip \
+            --report .temp/node-app/qualification.json
+      - name: Upload the qualified app and build evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-app-osx-arm64-${{ github.sha }}
+          path: |
+            .temp/node-app/assets/
+            .temp/node-app/build.log
+            .temp/node-app/size.json
+            .temp/node-app/qualification.json
+            ${{ inputs.standalone-artifacts && '!.temp/node-app/assets/downloads/*.zip' || '' }}
+          if-no-files-found: error
+          retention-days: 30
+      - name: Upload the release package
+        if: inputs.standalone-artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain failed qualification diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-app-failed-osx-arm64-${{ github.sha }}
+          path: |
+            .temp/node-app/build.log
+            .temp/node-app/qualification.json
+          if-no-files-found: ignore
+          retention-days: 7

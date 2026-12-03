@@ -8,7 +8,7 @@
 // Usage: node scripts/release/node-app/qualify.mjs --package <setup.exe | app zip> [--report <file>]
 // Needs `ws` on NODE_PATH (an isolated install, as for the native CLI qualification).
 import assert from 'node:assert/strict'
-import { mkdir, readFile, writeFile, rm, realpath } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm, realpath, chmod, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir, platform, release } from 'node:os'
@@ -29,7 +29,13 @@ const appDir = join(root, 'data')
 const driver = new Driver(root)
 const peer = new NodePeer()
 const evidence = { os: { platform: platform(), release: release() }, steps: [] }
-const environment = language => ({ ...process.env, FOXWARM_NODE_APP_DIR: appDir, FOXWARM_NODE_APP_LANGUAGE: language, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost' })
+// macOS: the app resolves commands' environment from the user's login shell (design 2.6). An
+// owned zsh startup directory proves it: its .zprofile adds a variable and a PATH entry.
+const loginShell = join(root, 'login-shell')
+const environment = language => ({
+  ...process.env, FOXWARM_NODE_APP_DIR: appDir, FOXWARM_NODE_APP_LANGUAGE: language, NO_PROXY: '127.0.0.1,localhost', no_proxy: '127.0.0.1,localhost',
+  ...(windows ? {} : { SHELL: loginShell }),
+})
 const env = environment('en')
 const host = () => `127.0.0.1:${peer.port}`
 const agent = join(appDir, 'agents', 'main')
@@ -65,13 +71,26 @@ try {
   await peer.start()
   peer.issue('app-smoke', 'synthetic-app-first')
 
-  await step('silent install into a non-ASCII directory registers the scheme and sign-in start', async () => {
-    evidence.setupLog = await driver.install(options.package)
-    const registrations = await driver.registrations()
-    assert.equal(registrations.scheme, `"${driver.executable}" --open-url "%1"`)
-    assert.equal(registrations.protocol, '')
-    assert.equal(registrations.run, `"${driver.executable}" --background`)
-  })
+  if (windows)
+    await step('silent install into a non-ASCII directory registers the scheme and sign-in start', async () => {
+      evidence.setupLog = await driver.install(options.package)
+      const registrations = await driver.registrations()
+      assert.equal(registrations.scheme, `"${driver.executable}" --open-url "%1"`)
+      assert.equal(registrations.protocol, '')
+      assert.equal(registrations.run, `"${driver.executable}" --background`)
+    })
+  else
+    await step('the extracted bundle in a non-ASCII directory handles foxwarm-node links', async () => {
+      evidence.installed = await driver.install(options.package)
+      const zdot = join(root, 'zdot')
+      await mkdir(zdot, { recursive: true })
+      await writeFile(join(zdot, '.zprofile'), `export FOXWARM_LOGIN_SHELL_MARK=from-zprofile\nexport PATH="${join(root, 'login-tools')}:$PATH"\necho 'profile output'\n`)
+      await writeFile(loginShell, `#!/bin/sh\nZDOTDIR='${zdot}' exec /bin/zsh "$@"\n`)
+      await chmod(loginShell, 0o755)
+      const registrations = await driver.registrations()
+      assert.equal(registrations.scheme, driver.app, 'LaunchServices sends foxwarm-node links to the extracted bundle')
+      assert.equal(registrations.loginStart, false)
+    })
 
   await step('not paired: the menu offers the paste path', async () => {
     await startApp()
@@ -79,6 +98,8 @@ try {
     assert.equal(items[0], 'Not connected')
     assert.deepEqual(items.slice(1, 3), ['Paste pairing code', 'How to connect…'])
     assert(items.includes('Quit Foxwarm Node'))
+    // macOS: About, the logs and Uninstall sit in More.
+    if (!windows) assert.deepEqual(items.slice(-2), ['More', 'Quit Foxwarm Node'])
   })
 
   await step('a link through ShellExecute shows the confirmation; Cancel changes nothing', async () => {
@@ -106,8 +127,19 @@ try {
     assert.equal(launch.stateDir, join(appDir, 'state'))
     assert.equal(connection.registration.nodeType, 'cli-node')
     await waitLine(`Connected to ${host()} as app-smoke`, 'connected line')
-    const stored = await readFile(join(appDir, 'state', windows ? 'credential.bin' : 'credential.json'))
+    const credential = join(appDir, 'state', windows ? 'credential.bin' : 'credential.json')
+    const stored = await readFile(credential)
     if (windows) assert(!stored.includes('synthetic-app-first'), 'the credential is protected')
+    else assert.equal((await stat(credential)).mode & 0o777, 0o600, 'the credential file is owner-only')
+    if (capabilities.launchAgent) {
+      // Start at login turns on after the first successful pairing (design Q11).
+      await until(async () => (await driver.loginStart()).enabled, 'Start at login defaulted')
+      assert.deepEqual(await driver.loginStart(), { enabled: true, loaded: false })
+      const plist = await readFile(driver.plist, 'utf8')
+      assert(plist.includes(`<string>${driver.executable}</string>\n    <string>--background</string>`), plist)
+      assert(plist.includes(`<key>FOXWARM_NODE_APP_DIR</key>\n    <string>${appDir}</string>`), plist)
+      assert((await menu()).includes('Start at login'))
+    }
     evidence.registration = { launchInfo: launch, capabilities: Object.keys(connection.registration.capabilities ?? {}) }
   })
 
@@ -131,6 +163,12 @@ try {
     assert.equal((await once(helper, 'exit'))[0], 0, 'the GUI-subsystem trigger helper reports its exit code')
     assert.deepEqual(JSON.parse(output), { success: true })
     assert(peer.framesOf('session_event').some(frame => frame.message === 'app trigger é🙂'))
+    if (!windows) {
+      const shell = await peer.tool('exec', { command: 'printf "%s|%s" "$FOXWARM_LOGIN_SHELL_MARK" "$PATH"', timeout: 30 }, { programmatic: true })
+      const [mark, path] = shell.result.content.split('|')
+      assert.equal(mark, 'from-zprofile', 'commands start from the login shell environment')
+      assert(path.startsWith(join(root, 'login-tools') + ':'), path)
+    }
   })
 
   await step('Pause: foreground exec moves to the background, the connection closes, new work waits', async () => {
@@ -284,10 +322,35 @@ try {
     await until(async () => (await running()).length === 0, 'quit')
   })
 
+  if (capabilities.launchAgent)
+    await step('LaunchAgent: launchd starts the app, restarts it after a crash, not after Quit', async () => {
+      // The app wrote the plist at the first pairing; the test loads it into the GUI domain
+      // under its own label, as launchd does at login.
+      assert((await driver.loginStart()).enabled, 'Start at login is still on after Forget')
+      await driver.bootstrap()
+      const first = await until(async () => (await driver.job()).pid, 'launchd started the app')
+      assert.equal((await running()).length, 1)
+      assert.equal((await running())[0].commandLine, `${driver.executable} --background`)
+      process.kill(first, 'SIGKILL')
+      const second = await until(async () => { const { pid } = await driver.job(); return pid && pid !== first && pid }, 'KeepAlive restarted the crashed app', 60000)
+      await until(async () => (await running()).length === 1, 'restarted instance runs')
+      await quitApp()
+      await new Promise(done => setTimeout(done, 15000))
+      assert.equal((await running()).length, 0, 'no restart after Quit')
+      const job = await driver.job()
+      assert.equal(job.loaded, true)
+      assert.equal(job.pid, 0)
+      await driver.bootout()
+      assert.equal((await driver.job()).loaded, false)
+      evidence.launchAgent = { label: driver.label, first, second }
+    })
+
   await step('uninstall leaves no registration behind', async () => {
+    if (!windows) await startApp(['--background'])
     await driver.uninstall()
     const leftovers = await driver.leftovers()
-    assert.deepEqual(leftovers, { schemeKey: false, runValue: false, programFiles: false, processes: 0 })
+    for (const [name, value] of Object.entries(leftovers)) assert(!value, `${name} left behind: ${JSON.stringify(leftovers)}`)
+    if (!windows) assert(existsSync(join(agent, 'ordinary é🙂.txt')), 'Agent files are kept')
   })
   evidence.result = 'passed'
 } catch (error) {

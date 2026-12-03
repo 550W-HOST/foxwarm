@@ -121,7 +121,7 @@ public sealed class NodeAppMacOSTests
         }
     }
 
-    private static NodeAppLaunchAgent Agent(string root, Launchctl launchctl, string executable = "/Applications/Foxwarm Node.app/Contents/MacOS/Foxwarm.NodeApp.Mac", Dictionary<string, string>? environment = null) =>
+    private static NodeAppLaunchAgent Agent(string root, Launchctl launchctl, string executable = "/Applications/Foxwarm Node.app/Contents/MacOS/FoxwarmNode", Dictionary<string, string>? environment = null) =>
         new(
             "net.foxwarm.node.test-1",
             Path.Combine(root, "LaunchAgents", "net.foxwarm.node.test-1.plist"),
@@ -134,12 +134,12 @@ public sealed class NodeAppMacOSTests
     public void LaunchAgent_plist_runs_the_app_in_the_background_with_crash_restart_only()
     {
         using var root = new TempDirectory();
-        var agent = Agent(root.Path, new Launchctl(), "/Users/a&b/Apps/Foxwarm Node.app/Contents/MacOS/Foxwarm.NodeApp.Mac",
+        var agent = Agent(root.Path, new Launchctl(), "/Users/a&b/Apps/Foxwarm Node.app/Contents/MacOS/FoxwarmNode",
             new Dictionary<string, string> { ["FOXWARM_NODE_APP_DIR"] = "/tmp/<owned>" });
         var plist = agent.Plist();
         Assert.Contains("<key>Label</key>\n  <string>net.foxwarm.node.test-1</string>", plist);
         Assert.Contains(
-            "<key>ProgramArguments</key>\n  <array>\n    <string>/Users/a&amp;b/Apps/Foxwarm Node.app/Contents/MacOS/Foxwarm.NodeApp.Mac</string>\n    <string>--background</string>\n  </array>",
+            "<key>ProgramArguments</key>\n  <array>\n    <string>/Users/a&amp;b/Apps/Foxwarm Node.app/Contents/MacOS/FoxwarmNode</string>\n    <string>--background</string>\n  </array>",
             plist
         );
         Assert.Contains("<key>RunAtLoad</key>\n  <true/>", plist);
@@ -190,13 +190,13 @@ public sealed class NodeAppMacOSTests
     {
         using var root = new TempDirectory();
         var launchctl = new Launchctl();
-        var translocated = Agent(root.Path, launchctl, "/private/var/folders/xy/T/AppTranslocation/0A1B/d/Foxwarm Node.app/Contents/MacOS/Foxwarm.NodeApp.Mac");
+        var translocated = Agent(root.Path, launchctl, "/private/var/folders/xy/T/AppTranslocation/0A1B/d/Foxwarm Node.app/Contents/MacOS/FoxwarmNode");
         Assert.True(translocated.Translocated);
         Assert.Throws<NodeAppTranslocatedException>(() => translocated.SetEnabled(true));
         Assert.Throws<NodeAppTranslocatedException>(translocated.ApplyDefault);
         Assert.False(translocated.IsEnabled);
 
-        var old = Agent(root.Path, launchctl, "/Users/someone/Downloads/Foxwarm Node.app/Contents/MacOS/Foxwarm.NodeApp.Mac");
+        var old = Agent(root.Path, launchctl, "/Users/someone/Downloads/Foxwarm Node.app/Contents/MacOS/FoxwarmNode");
         old.SetEnabled(true);
         var moved = Agent(root.Path, launchctl);
         Assert.False(moved.Translocated);
