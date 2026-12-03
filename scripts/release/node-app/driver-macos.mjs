@@ -97,7 +97,8 @@ export class Driver {
     const { stdout } = await exec('osascript', ['-l', 'JavaScript', '-e', `ObjC.import('AppKit')
       const url = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL($.NSURL.URLWithString('foxwarm-node://pair'))
       url.isNil() ? '' : url.path.js`])
-    return { scheme: stdout.trim(), loginStart: existsSync(this.plist) }
+    // LaunchServices returns the decomposed (NFD) form of non-ASCII paths.
+    return { scheme: stdout.trim().normalize('NFC'), loginStart: existsSync(this.plist) }
   }
 
   // The bundle executable with a per-launch environment. A process started this way checks in
@@ -192,7 +193,8 @@ export class Driver {
     // A UTF-8 locale, so ps prints the non-ASCII installation path instead of escaping it.
     const { stdout } = await exec('ps', ['-axww', '-o', 'pid=,args='], { maxBuffer: 16 << 20, env: { ...process.env, LC_ALL: 'en_US.UTF-8' } })
     return stdout.split('\n').map(line => line.trim().match(/^(\d+)\s+(.*)$/)).filter(Boolean)
-      .map(([, pid, commandLine]) => ({ pid: Number(pid), commandLine }))
+      // Processes LaunchServices started carry the decomposed (NFD) path.
+      .map(([, pid, commandLine]) => ({ pid: Number(pid), commandLine: commandLine.normalize('NFC') }))
       .filter(row => row.commandLine === this.executable || row.commandLine.startsWith(this.executable + ' '))
   }
 
