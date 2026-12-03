@@ -47,3 +47,11 @@ test('launcher options follow what each platform supports', () => {
   assert.deepEqual(options('macos'), { macos: ['background'], macosInteractive: [] }, 'macOS has no systemd')
   assert.deepEqual(options('windows'), { windows: [], windowsShell: [] })
 })
+
+test('macOS and Linux CLI use their own Main commands and default directories', () => {
+  const commands = Object.fromEntries(NODE_SETUP_PLATFORMS.flatMap(platform => platform.methods.map(method => [method.id, method.command])))
+  assert.deepEqual(commands, {
+    windows: 'windows', windowsShell: 'windowsShell', macos: 'macos', macosInteractive: 'interactive',
+    bareMetal: 'bareMetal', interactive: 'interactive', docker: 'docker', shell: 'shell', android: 'android', browser: 'browser',
+  })
+})

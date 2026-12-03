@@ -97,7 +97,11 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
   const method = selected.kind
   const [baseUrl, setBaseUrl] = useState('')
   const [nodeId, setNodeId] = useState('my-node')
-  const [installDir, setInstallDir] = useState('/opt/foxwarm-node')
+  // Null until edited: each platform then shows Main's default and requests omit the directory.
+  const [installDir, setInstallDir] = useState<string | null>(null)
+  const [defaultInstallDirs, setDefaultInstallDirs] = useState<Record<string, string>>({})
+  const directory = installDir ?? defaultInstallDirs[selected.command] ?? ''
+  const directoryInput = installDir === null ? {} : { installDir }
   const [commands, setCommands] = useState<Commands>({})
   const [tokenMode, setTokenMode] = useState(false)
   const [created, setCreated] = useState<CreatedNode | null>(null)
@@ -150,7 +154,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
     setBusy(true)
     const fallbackUrl = `${window.location.origin}${API_BASE_PATH.slice(0, -4)}`
     void post('commands', { fallbackUrl }).then(payload => {
-      if (mounted.current) { setBaseUrl(payload.baseUrl); setCommands(payload.commands) }
+      if (mounted.current) { setBaseUrl(payload.baseUrl); setCommands(payload.commands); setDefaultInstallDirs(payload.defaultInstallDirs || {}) }
     }).catch(failure => { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.loadCommands')) })
       .finally(() => { if (mounted.current) setBusy(false) })
     return () => { mounted.current = false; requests.current.forEach(controller => controller.abort()); requests.current.clear(); document.removeEventListener('keydown', escape); if (previousFocus instanceof HTMLElement) previousFocus.focus() }
@@ -159,7 +163,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
   const updateCommands = async () => {
     setBusy(true); setError(''); setCopied(false)
     try {
-      const payload = await post('commands', { baseUrl: address, nodeId: name, installDir, ...(direct && created ? { authToken: created.authToken } : {}) })
+      const payload = await post('commands', { baseUrl: address, nodeId: name, ...directoryInput, ...(direct && created ? { authToken: created.authToken } : {}) })
       if (mounted.current) {
         if (direct && created) setCreated({ ...created, commands: payload.commands })
         else { setBaseUrl(payload.baseUrl); setCommands(payload.commands) }
@@ -170,7 +174,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
   const createNode = async () => {
     setBusy(true); setError(''); setCopied(false)
     try {
-      const payload = await post('create', { baseUrl, nodeId, installDir })
+      const payload = await post('create', { baseUrl, nodeId, ...directoryInput })
       if (mounted.current) { setCreated(payload); await onNodesChanged() }
     } catch (failure) { if (mounted.current) setError(failure instanceof Error ? failure.message : t('nodeSetup.error.create')) }
     finally { if (mounted.current) setBusy(false) }
@@ -208,9 +212,9 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
       if (mounted.current) setBrowserCopied(field)
     } catch { if (mounted.current) setError(field === 'address' ? t('nodeSetup.error.copyAddress') : t('nodeSetup.error.copyToken')) }
   }
-  const commandKey = selected.options.includes('systemd') && install ? 'bareMetalInstall'
-    : selected.options.includes('background') && background ? 'bareMetalBackground'
-      : selected.options.includes('compose') && compose ? 'manualCompose' : method
+  const commandKey = selected.options.includes('systemd') && install ? `${selected.command}Install`
+    : selected.options.includes('background') && background ? `${selected.command}Background`
+      : selected.options.includes('compose') && compose ? 'manualCompose' : selected.command
   const command = (direct ? created?.commands[commandKey] : commands[commandKey]) || ''
   const fieldClass = 'mt-1 w-full rounded-lg border border-fw-border bg-fw-canvas px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border'
   const close = useCallback(() => closeRef.current(), [])
@@ -268,7 +272,7 @@ export default function NodeOnboardingModal({ pending, onClose, onNodesChanged }
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')}<input aria-label={method === 'android' ? t('nodeSetup.mainAddress') : t('nodeSetup.reachableAddress')} readOnly={method === 'android' && !!created} disabled={busy || (direct && !!created && method !== 'android')} value={address} onChange={event => { setBaseUrl(event.target.value); setCommands({}); setCopied(false) }} className={fieldClass} /></label>
           <label className="text-xs font-medium">{method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')}<input aria-label={method === 'android' ? t('nodeSetup.nodeId') : t('nodeSetup.nodeName')} readOnly={method === 'android' && !!created} value={name} onChange={event => { setNodeId(event.target.value); setCommands({}); setCopied(false) }} disabled={busy || (direct && !!created && method !== 'android')} className={fieldClass} /></label>
-          {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={installDir} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
+          {method === 'bareMetal' ? <label className="text-xs font-medium">{t('nodeSetup.installDir')}<input aria-label={t('nodeSetup.installDir')} disabled={busy} value={directory} onChange={event => { setInstallDir(event.target.value); setCommands({}); setCreated(current => current ? { ...current, commands: { ...current.commands, bareMetal: '', bareMetalBackground: '', bareMetalInstall: '', macos: '', macosBackground: '' } } : null); setCopied(false) }} className={fieldClass} /></label> : null}
         </div>
         {selected.options.includes('systemd') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={install} onChange={event => { setInstall(event.target.checked); setCopied(false) }} />{t('nodeSetup.systemd')}</label> : null}
         {selected.options.includes('background') ? <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={busy} checked={background} onChange={event => { setBackground(event.target.checked); setCopied(false) }} />{t('nodeSetup.background')}</label> : null}

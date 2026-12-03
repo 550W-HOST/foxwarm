@@ -341,7 +341,7 @@ internal static class NodeRoutes
         );
     }
 
-    private static (string Url, string Id, string Directory) CommandInput(
+    private static (string Url, string Id, string? Directory) CommandInput(
         JsonObject body,
         string? configured
     )
@@ -349,7 +349,8 @@ internal static class NodeRoutes
         var url = NodeBootstrap.OnboardingBaseUrl(body, configured);
         var id = Field(body, "nodeId", "my-node", "Node name", 48);
         ApprovedNodeRegistry.ValidateId(id);
-        return (url, id, Field(body, "installDir", "/opt/foxwarm-node", "installation directory"));
+        // Without installDir each platform's command uses its own default directory.
+        return (url, id, body.ContainsKey("installDir") ? Field(body, "installDir", "", "installation directory") : null);
     }
 
     private static string Field(

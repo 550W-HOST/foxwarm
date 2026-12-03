@@ -75,7 +75,7 @@ internal sealed partial class NodeBootstrap
             throw new InvalidDataException("Choose a launch method.");
         launch["installDir"] ??= SessionWait.Text(launch["method"]) == "windows"
             ? @"C:\foxwarm-node"
-            : "/opt/foxwarm-node";
+            : LinuxInstallDirectory;
         return launch;
     }
 

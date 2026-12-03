@@ -9,6 +9,11 @@ export type NodeSetupMethod = {
   /** Unique across platforms; the same kind can appear under several platforms with different copy and options. */
   id: string
   kind: NodeSetupKind
+  /**
+   * The Main command key, also the key of its default installation directory. The systemd and
+   * background options select `<command>Install` and `<command>Background`.
+   */
+  command: string
   label: PlainMessageKey
   detail: PlainMessageKey
   options: readonly NodeSetupOption[]
@@ -22,8 +27,8 @@ export type NodeSetupPlatform = {
 }
 export type NodeSetupPlatformId = NodeSetupPlatform['id']
 
-const method = (id: string, kind: NodeSetupKind, label: PlainMessageKey, detail: PlainMessageKey, options: readonly NodeSetupOption[] = []): NodeSetupMethod =>
-  ({ id, kind, label, detail, options })
+const method = (id: string, kind: NodeSetupKind, label: PlainMessageKey, detail: PlainMessageKey, options: readonly NodeSetupOption[] = [], command: string = kind): NodeSetupMethod =>
+  ({ id, kind, command, label, detail, options })
 
 const interactive = method('interactive', 'interactive', 'nodeSetup.method.interactive', 'nodeSetup.method.interactiveDetail')
 
@@ -33,7 +38,7 @@ export const NODE_SETUP_PLATFORMS: readonly NodeSetupPlatform[] = [
     method('windowsShell', 'windowsShell', 'nodeSetup.method.windowsShell', 'nodeSetup.method.windowsShellDetail'),
   ] },
   { id: 'macos', label: 'nodeSetup.platform.macos', methods: [
-    method('macos', 'bareMetal', 'nodeSetup.method.macos', 'nodeSetup.method.macosDetail', ['background']),
+    method('macos', 'bareMetal', 'nodeSetup.method.macos', 'nodeSetup.method.macosDetail', ['background'], 'macos'),
     { ...interactive, id: 'macosInteractive' },
   ] },
   { id: 'linux', label: 'nodeSetup.platform.linux', methods: [
