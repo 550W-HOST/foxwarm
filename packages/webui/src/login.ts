@@ -1,4 +1,4 @@
-import { recoverBrowserCookie, writeBrowserAuthCookie } from './browserAuth'
+import { recoverBrowserCookie, signedInDestination, writeBrowserAuthCookie } from './browserAuth'
 import { initializeThemeRuntime } from './theme/runtime'
 
 try {
@@ -95,10 +95,10 @@ function mountLogin() {
             copy.textContent = 'Copied'
           } catch { if (document.execCommand('copy')) copy.textContent = 'Copied' }
         }
-        document.getElementById('continue')!.onclick = () => location.replace('./')
+        document.getElementById('continue')!.onclick = () => location.replace(signedInDestination())
         return
       }
-      window.setTimeout(() => location.replace('./'), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180)
+      window.setTimeout(() => location.replace(signedInDestination()), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180)
     } catch {
       if (timedOut) fail('Connection timed out. Try again.')
       else if (!controller.signal.aborted) fail('Couldn’t connect. Try again.')

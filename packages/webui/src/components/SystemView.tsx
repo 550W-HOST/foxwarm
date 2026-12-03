@@ -113,7 +113,7 @@ export default function SystemView({
   const [modelFilter, setModelFilter] = useState<string | null>(null)
   const [sessionsView, setSessionsView] = useState<'list' | 'timeline'>('list')
   const [inspectedSessionId, setInspectedSessionId] = useState<string | null>(currentSession || null)
-  const { nodes: nodeTargets, agentDefaultNode, error: nodeTargetsError, reload: reloadNodes } = useNodeDirectory()
+  const { nodes: nodeTargets, agentDefaultNode, previewSupport, error: nodeTargetsError, reload: reloadNodes } = useNodeDirectory()
   const [section, setSectionState] = useState<SystemSection>(requestedSection || 'sessions')
   useEffect(() => { if (requestedSection) setSectionState(requestedSection) }, [requestedSection])
   const onSectionChangeRef = useRef(onSectionChange); onSectionChangeRef.current = onSectionChange
@@ -639,7 +639,7 @@ export default function SystemView({
     ) : section === 'timers' ? (
       <SystemTimers phone={phone} sessionFilter={timersSessionFilter} onSessionFilterChange={setTimersSessionFilter} onInspectSession={inspectSessionFromSection} onOpenSession={onSelectSession} />
     ) : (
-      <SystemNodes nodes={nodeTargets} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} />
+      <SystemNodes nodes={nodeTargets} previewSupport={previewSupport} error={nodeTargetsError} sessions={sessions} sessionCounts={nodeSessionCounts} phone={phone} onNodesChanged={reloadNodes} onShowSessions={showNodeSessions} />
     )
   )
 

@@ -1,7 +1,7 @@
 # Unit: webui-nodes
 
 Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/useNodeDirectory.ts
-Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/components/NodePicker.tsx, packages/webui/src/App.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/utils.ts, packages/webui/test/nodeOnboarding.e2e.mjs, packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/test/popupMove.e2e.mjs, packages/webui/test/mainHostSystem.e2e.mjs, packages/webui/test/mainHostNodeActions.e2e.mjs
+Secondary files: packages/webui/src/components/NodePortsDialog.tsx, packages/webui/src/components/SystemView.tsx, packages/webui/src/components/NodePicker.tsx, packages/webui/src/App.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/utils.ts, packages/webui/test/nodeOnboarding.e2e.mjs, packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/test/popupMove.e2e.mjs, packages/webui/test/mainHostSystem.e2e.mjs, packages/webui/test/mainHostNodeActions.e2e.mjs
 
 ## Purpose
 
@@ -22,6 +22,8 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 - The visible Nodes section owns the [pending approvals hook](./webui-node-onboarding.md). Leaving the section, document hiding or modal close preserve the hook/modal cancellation boundaries. Only explicitly opening New nodes mounts the onboarding modal; directory, pending and catalog reads never load setup credentials. Existing-Node token reissue has the separate mounted-dialog lifetime below.
 
 ## Existing Node actions
+
+When previews are configured, a Node that can serve them has a Ports button in its row actions, also on master and Provider-owned rows that have no row menu. It opens the [Node previews](./webui-node-previews.md) dialog. Ports sits on the Node row because the port list belongs to one Node and System › Nodes is where each Node's status and per-Node actions already are; the sidebar Code and Terminal launchers open workbench tabs and choose a Node only as their target.
 
 [Restart/revocation](./external-nodes.md#d-node-restart-and-revocation) governs the actions. Approved CLI and Shell rows offer Start command in their row menu; all native approved rows offer Delete. Master, Provider-owned and unavailable placement rows have no row menu. Opening a command reads only non-secret launch facts and the credential-free restart suggestion. Method, address and relevant paths remain editable until explicit reissue. Changing an input clears the stale command until Update command; no edit rotates credentials.
 

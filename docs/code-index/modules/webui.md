@@ -19,6 +19,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.
 - [webui-session-question-hint](../units/webui-session-question-hint.md) — floating hint that leads back to the scrolled-away `Needs your answer` section.
 - [webui-nodes](../units/webui-nodes.md) — System's Nodes section: Node directory, status, Session placement and onboarding.
+- [webui-node-previews](../units/webui-node-previews.md) — a Node's port list, opening private HTTP previews in a new window, and the `preview-enter` sign-in bounce.
 - [webui-system-view](../units/webui-system-view.md) — System page: Agents, Sessions and Nodes sections, navigation and saved-layout normalization.
 - [webui-session-sequence](../units/webui-session-sequence.md) — System's Sessions Timeline: Session columns with paired deliveries.
 - [webui-chat](../units/webui-chat.md) — per-session history, logical realtime events, sending/commands, ASR, and viewport state.
@@ -49,6 +50,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - Main WebUI and the persistent Code frame validate exact origin plus window source. Nested Foxwarm leaf iframes post to their parent with `'*'`; the outer Code extension validates exact source plus channel/version/random nonce (not `event.origin`), then sends outer-to-inner messages to the exact leaf `frameOrigin`. These bridges are not API URL transport.
 - Top-level tab popups use a separate versioned same-origin URL mode. They mount one Chat, terminal, Agents, Search, Logs, Tasks, Nodes, or Setup leaf without the workbench store; Code uses its existing standalone `/vscode-web/` URL. Popup target IDs may be URL parameters, but authentication tokens never are.
 - Download and extension routes preserve reverse-proxy prefixes and do not assume site root.
+- `<base>preview-enter` is a document beside the WebUI root, not a directory: the API base drops that leaf, and sign-in there continues to the same URL. Contract: [webui-node-previews](../units/webui-node-previews.md).
 
 ## State ownership
 

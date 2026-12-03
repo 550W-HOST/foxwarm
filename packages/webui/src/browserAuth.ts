@@ -6,6 +6,14 @@ export function browserAuthPath() {
   return location.pathname.replace(/[^/]+$/, '') || '/'
 }
 
+/**
+ * Where sign-in continues: the preview entry route returns to itself with its query, so a visitor
+ * bounced from a preview reaches it; every other entry goes to the WebUI root.
+ */
+export function signedInDestination() {
+  return location.pathname.endsWith('/preview-enter') ? location.pathname + location.search : './'
+}
+
 export function writeBrowserAuthCookie(token: string) {
   document.cookie = `${cookieName}=${encodeURIComponent(token)}; path=${browserAuthPath()}; max-age=31536000; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`
 }
@@ -42,6 +50,6 @@ export async function recoverBrowserCookie(signal: AbortSignal, canNavigate: () 
     if (signal.aborted || !canNavigate()) return
     renewAuthenticatedBrowserCookie()
     sessionStorage.setItem(key, '1')
-    location.replace('./')
+    location.replace(signedInDestination())
   } catch { /* Offline/expired cookies leave the ordinary sign-in form usable. */ }
 }

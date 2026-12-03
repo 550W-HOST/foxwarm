@@ -16,6 +16,7 @@
     "test:image-input": "node --test test/imageInputSupport.test.mjs",
     "test:model-filter": "node --test test/modelFilter.test.mjs",
     "test:launcher-draft": "node --test test/launcherDraft.test.mjs",
+    "test:node-previews": "node --test test/nodePreviews.test.mjs test/nodePorts.e2e.mjs test/previewEnter.e2e.mjs",
     "test:setup-models-e2e": "node --test test/setupModels.e2e.mjs",
     "test:theme-e2e": "node --test test/themeMarkdownStyles.e2e.mjs",
     "test:theme-system": "node --test test/themeSystem.test.mjs",

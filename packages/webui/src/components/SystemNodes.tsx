@@ -1,13 +1,15 @@
 // System › Nodes: every Node in one table. Sessions are not listed here (the Sidebar groups them
 // by Node); each row's count opens the Sessions list filtered to that Node.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, MoreHorizontal, Plus, Terminal, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, EthernetPort, MoreHorizontal, Plus, Terminal, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
 import type { Session } from './SessionListCore'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { NodeStatusBadge, StatusBadge } from './StatusBadge'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodeActionsModal from './NodeActionsModal'
+import NodePortsDialog from './NodePortsDialog'
+import { canPreviewNode, type NodePreviewSupport } from '../nodePreviews'
 import { getArchitectureSessionNodeId } from '../architectureOperations'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
 import { formatActivityTime } from '../activityTime'
@@ -15,8 +17,12 @@ import { formatActivityTime } from '../activityTime'
 /** Pane width below which the table becomes a two-line list. */
 const NODE_TABLE_MIN_WIDTH = 640
 
-export default function SystemNodes({ nodes, error, sessions, sessionCounts, phone, onNodesChanged, onShowSessions }: {
+const NO_PREVIEWS: NodePreviewSupport = { enabled: false, master: false }
+
+export default function SystemNodes({ nodes, error, sessions, sessionCounts, phone, previewSupport = NO_PREVIEWS, onNodesChanged, onShowSessions }: {
   nodes: WebUiNodeTarget[]
+  /** Whether previews are configured; Nodes that can serve them get a Ports action. */
+  previewSupport?: NodePreviewSupport
   error?: string | null
   /** Loaded Sessions, for the active count. */
   sessions: Session[]
@@ -41,6 +47,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
   const [nodeAction, setNodeAction] = useState<{ node: WebUiNodeTarget; action: 'command' | 'delete' } | null>(null)
   const [menu, setMenu] = useState<{ node: WebUiNodeTarget; anchor: ContextMenuAnchorRect; trigger: HTMLButtonElement } | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [portsNode, setPortsNode] = useState<WebUiNodeTarget | null>(null)
   const pending = useNodePendingApprovals(true)
   const active = useMemo(() => {
     const result = new Map<string, number>()
@@ -77,11 +84,18 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
     const running = active.get(node.id) || 0
     return <button type="button" data-node-sessions-link={node.id} onClick={() => onShowSessions(node.id)} className="whitespace-nowrap text-fw-accent hover:underline">{total}{running ? <span className="ml-1 text-fw-text-muted">({running} active)</span> : null}</button>
   }
-  const actions = (node: WebUiNodeTarget) => node.credentialManaged ? (
-    <button type="button" aria-label={`More actions for ${node.displayName}`} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
-      onClick={event => setMenu({ node, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget })}
-      className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><MoreHorizontal className="h-4 w-4" /></button>
-  ) : null
+  const actions = (node: WebUiNodeTarget) => {
+    const ports = canPreviewNode(node, previewSupport)
+    if (!ports && !node.credentialManaged) return null
+    return <div className="flex items-center justify-end gap-0.5">
+      {ports ? <button type="button" aria-label={`Ports on ${node.displayName}`} title="Ports" data-node-ports-open={node.id}
+        onClick={() => setPortsNode(node)}
+        className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><EthernetPort className="h-4 w-4" /></button> : null}
+      {node.credentialManaged ? <button type="button" aria-label={`More actions for ${node.displayName}`} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
+        onClick={event => setMenu({ node, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget })}
+        className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><MoreHorizontal className="h-4 w-4" /></button> : null}
+    </div>
+  }
   const menuEntries: ContextMenuEntry[] = menu ? [
     ...(menu.node.type === 'cli-node' || menu.node.type === 'shell-node' ? [{ key: 'command', label: 'Start command', icon: <Terminal size={16} />, onSelect: () => setNodeAction({ node: menu.node, action: 'command' }) }] : []),
     { key: 'delete', label: 'Delete', icon: <Trash2 size={16} />, danger: true, onSelect: () => setNodeAction({ node: menu.node, action: 'delete' }) },
@@ -123,7 +137,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
         ) : (
           <table className="w-full text-left text-xs" data-system-node-table="table">
             <thead className="text-[11px] text-fw-text-muted">
-              <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">Node</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Type</th><th className="px-3 py-2 font-medium">Last seen</th><th className="px-3 py-2 font-medium">Sessions</th><th className="w-10 px-2 py-2"><span className="sr-only">Actions</span></th></tr>
+              <tr className="border-b border-fw-border-muted"><th className="px-4 py-2 font-medium">Node</th><th className="px-3 py-2 font-medium">Status</th><th className="px-3 py-2 font-medium">Type</th><th className="px-3 py-2 font-medium">Last seen</th><th className="px-3 py-2 font-medium">Sessions</th><th className="w-16 px-2 py-2"><span className="sr-only">Actions</span></th></tr>
             </thead>
             <tbody className="divide-y divide-fw-border-muted">
               {rows.map(node => (
@@ -146,6 +160,7 @@ export default function SystemNodes({ nodes, error, sessions, sessionCounts, pho
       <ContextMenu open={!!menu} entries={menuEntries} anchorRect={menu?.anchor} preferredPlacement="bottom-end"
         onClose={() => { const trigger = menu?.trigger; setMenu(null); if (trigger?.isConnected) trigger.focus() }} />
       {nodeAction ? <NodeActionsModal key={`${nodeAction.node.id}:${nodeAction.action}`} {...nodeAction} onClose={() => setNodeAction(null)} onNodesChanged={onNodesChanged} /> : null}
+      {portsNode ? <NodePortsDialog key={portsNode.id} node={portsNode} onClose={() => setPortsNode(null)} /> : null}
       {onboardingOpen ? <NodeOnboardingModal pending={pending} onClose={() => setOnboardingOpen(false)} onNodesChanged={onNodesChanged} /> : null}
     </div>
   )

@@ -12,10 +12,12 @@ import { initializeWindowFrame } from './windowFrame'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
+import { isPreviewEnterPath } from './nodePreviews'
 
 const App = lazy(() => import('./App'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
 const PopupWebUiApp = lazy(() => import('./PopupWebUiApp'))
+const PreviewEnterApp = lazy(() => import('./PreviewEnterApp'))
 const EmbeddedSidebarApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedSidebarApp })))
 const EmbeddedChatApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedChatApp })))
 const EmbeddedAgentsApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedAgentsApp })))
@@ -32,6 +34,7 @@ window.addEventListener('resize', syncViewportHeight)
 window.addEventListener('orientationchange', syncViewportHeight)
 window.addEventListener('pageshow', syncViewportHeight)
 
+const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search)
 const content = popupTarget
@@ -69,9 +72,10 @@ function AuthenticatedWebUiRoot() {
     return () => { active = false }
   }, [])
   useEffect(() => { if (failed) markBootReady() }, [failed])
-  if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href="login.html">Sign in again</a></div>
+  // The preview entry page signs in at its own URL, which keeps the preview to continue to.
+  if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>Sign in again</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}<BootReadySignal />{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}<BootReadySignal />{isStandaloneWebUi() && <BuildUpdateNotice />}</>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

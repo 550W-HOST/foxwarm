@@ -44,6 +44,8 @@ An existing same-name/domain/path HttpOnly cookie blocks script replacement. The
 
 `POST ./api/auth` remains relative to the deployment prefix and accepts administrator or restricted WebUI tokens without a new role selector. Pending state prevents duplicate submissions and keeps the input read-only. Invalid credentials, server errors, network failures and the 15-second timeout return to an editable form without persisting the attempted token or displaying response bodies. Errors clear when editing resumes.
 
+On `<base>preview-enter`, sign-in and old-cookie recovery continue to that path and query (`signedInDestination`) so the visitor reaches the preview; see [Node previews](./webui-node-previews.md).
+
 Successful authentication keeps the existing `foxwarm_token` cookie/local-storage keys under [the cookie ownership contract](#d-login-cookie-ownership). Local-storage denial does not prevent the cookie path from succeeding. Credentials remain masked by default and are cleared from the input after success. Legacy `#token=` links are consumed after handlers exist; the fragment is removed from history before submission, and malformed encoding leaves a usable form. Navigation replaces the current entry with the same directory root, with only a short decorative success fade (none under reduced motion). Page departure aborts an outstanding request.
 
 ## Design decisions

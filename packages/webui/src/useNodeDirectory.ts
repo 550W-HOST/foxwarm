@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews'
 
 /**
  * Directory/status only; pending approvals and setup credentials have separate owners.
@@ -9,6 +10,7 @@ import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } fr
 export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {}) {
   const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
   const [agentDefaultNode, setAgentDefaultNode] = useState<string | null>(null)
+  const [previewSupport, setPreviewSupport] = useState<NodePreviewSupport>(() => parseNodePreviewSupport(null))
   const [error, setError] = useState('')
   const [loaded, setLoaded] = useState(false)
   const requestRef = useRef<AbortController | null>(null)
@@ -24,6 +26,10 @@ export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {})
       if (requestRef.current === request) {
         setNodes(parseWebUiNodeTargets(payload))
         setAgentDefaultNode(parseAgentDefaultNode(payload))
+        setPreviewSupport(current => {
+          const next = parseNodePreviewSupport(payload)
+          return next.enabled === current.enabled && next.master === current.master ? current : next
+        })
         setError('')
         setLoaded(true)
       }
@@ -53,5 +59,5 @@ export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {})
     }
   }, [enabled, reload])
 
-  return { nodes, agentDefaultNode, error, loaded, reload }
+  return { nodes, agentDefaultNode, previewSupport, error, loaded, reload }
 }
