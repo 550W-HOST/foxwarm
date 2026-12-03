@@ -35,8 +35,18 @@ async function accessibility(pid, body, ...args) {
     const result = (() => { ${body} })()
     return JSON.stringify(result === undefined ? null : result)
   }`
-  const { stdout } = await exec('osascript', ['-l', 'JavaScript', '-e', script, String(pid), ...args.map(String)], { timeout: 60_000, maxBuffer: 16 << 20 })
-  return JSON.parse(stdout)
+  // A process that has just started isn't in System Events, or has no status item, until
+  // NSApplication has finished launching; those two answers are retried briefly.
+  const end = Date.now() + 20_000
+  for (;;) {
+    try {
+      const { stdout } = await exec('osascript', ['-l', 'JavaScript', '-e', script, String(pid), ...args.map(String)], { timeout: 60_000, maxBuffer: 16 << 20 })
+      return JSON.parse(stdout)
+    } catch (error) {
+      if (Date.now() > end || !/Foxwarm Node is not running|No Foxwarm Node status item/.test(String(error.stderr ?? error.message))) throw error
+      await new Promise(done => setTimeout(done, 500))
+    }
+  }
 }
 
 // The status item: the menu-bar item whose description is the app's tooltip.
