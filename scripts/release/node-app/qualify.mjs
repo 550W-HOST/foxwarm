@@ -251,7 +251,8 @@ try {
     await waitLine(new RegExp(`^Can't reach ${host().replace(/[.]/g, '\\.')} — retrying \\(connection refused\\)$`), 'unreachable', 120000)
     const before = peer.connections.length
     await peer.start(port)
-    await driver.menuCommand('Retry now')
+    // The backoff may reconnect first; then the menu no longer offers Retry now.
+    await driver.menuCommand('Retry now').catch(error => { if (!/Menu item not found/.test(error.message)) throw error })
     await registered(before)
     await waitLine(`Connected to ${host()} as app-smoke`, 'reconnected')
   })
@@ -273,7 +274,8 @@ try {
     const before = peer.connections.length
     await driver.openLink(pairingLink(peer.url, 'app-smoke', 'synthetic-app-second'), env)
     const dialog = await driver.dialog()
-    assert(dialog.texts.some(text => text === `This replaces the current connection to ${host()} as app-smoke.`), JSON.stringify(dialog))
+    // The body paragraphs are one TaskDialog content text.
+    assert(dialog.texts.some(text => text.includes(`This replaces the current connection to ${host()} as app-smoke.`)), JSON.stringify(dialog))
     await driver.press('Connect')
     await registered(before)
     await waitLine(`Connected to ${host()} as app-smoke`, 'repaired')

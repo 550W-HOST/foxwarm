@@ -170,7 +170,15 @@ switch ($Command) {
         $menu = Wait-For { $menus = Menus; if ($menus.Count -ge $depth) { , $menus[$depth - 1] } } 'the submenu'
       }
       $index = Index-Of $menu[1] $parts[$parts.Length - 1]
+      # A click during the menu's fade-in animation can be lost: the menu then stays open, and
+      # the click is repeated once.
+      Start-Sleep -Milliseconds 300
+      $owner = App-Process
       [FoxwarmNodeUi]::Click($menu[1], [uint32]$index, $true)
+      $closed = $false
+      # The app may exit on this click (Quit); its window is then gone.
+      for ($wait = 0; $wait -lt 15 -and -not $closed; $wait++) { Start-Sleep -Milliseconds 100; $closed = [FoxwarmNodeUi]::Menus($owner).Count -eq 0 }
+      if (-not $closed) { [FoxwarmNodeUi]::Click($menu[1], [uint32]$index, $true) }
       ConvertTo-Json -Compress @{ invoked = $Path }
     } catch {
       Close-Menu
