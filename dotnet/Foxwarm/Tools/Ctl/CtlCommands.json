@@ -1796,6 +1796,59 @@
       }
     },
     {
+      "path": "node ports",
+      "summary": "List the TCP ports listening on a Node's loopback.",
+      "help": "Defaults to the Session's selected Node. Shows ports that accept connections on 127.0.0.1, ::1 or all addresses, with the process name where known, and the preview URL of any port that has one.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "node",
+        "name": "port_list"
+      },
+      "params": [
+        {
+          "name": "nodeId",
+          "type": "string",
+          "kind": "positional",
+          "help": "Node to inspect instead of the Session's selected Node."
+        }
+      ]
+    },
+    {
+      "path": "node preview",
+      "summary": "Get a browser URL for an HTTP service on a Node.",
+      "help": "Defaults to the Session's selected Node. Returns the preview URL for the port, creating it on first use; the same port keeps the same URL. The service must listen on 127.0.0.1, ::1 or all addresses of that Node. Opening the URL requires the user's WebUI sign-in. Share it with the user as a link. --remove deletes the preview and its URL.",
+      "ingress": [
+        "model"
+      ],
+      "target": {
+        "source": "node",
+        "name": "port_preview"
+      },
+      "params": [
+        {
+          "name": "port",
+          "type": "integer",
+          "kind": "positional",
+          "required": true,
+          "help": "TCP port of the HTTP service inside the Node."
+        },
+        {
+          "name": "nodeId",
+          "type": "string",
+          "kind": "flag",
+          "help": "Node to use instead of the Session's selected Node."
+        },
+        {
+          "name": "remove",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Delete the preview instead of returning it."
+        }
+      ]
+    },
+    {
       "path": "node select",
       "summary": "Select this Session's execution Node, or clear the selection with --none.",
       "ingress": [

@@ -54,6 +54,10 @@ internal sealed record TenantLimits
 
     internal Sessions.AgentStoreLimits AgentStore { get; init; } = Sessions.AgentStoreLimits.Default;
 
+    internal int Previews { get; init; } = 32;
+    internal int PreviewStreams { get; init; } = 32;
+    internal int PreviewIdleSeconds { get; init; } = 600;
+
     internal int DbStatements { get; init; } = 8;
 
     internal static TenantLimits Defaults { get; } = new();
@@ -84,6 +88,9 @@ internal sealed record TenantLimits
         ["agentStoreBytes"] = (long.MaxValue, (l, v) => l with { AgentStore = l.AgentStore with { TotalBytes = v } }),
         ["agentStoreFiles"] = (long.MaxValue, (l, v) => l with { AgentStore = l.AgentStore with { Files = v } }),
         ["agentFileBytes"] = (long.MaxValue, (l, v) => l with { AgentStore = l.AgentStore with { FileBytes = v } }),
+        ["previews"] = (int.MaxValue, (l, v) => l with { Previews = (int)v }),
+        ["previewStreams"] = (int.MaxValue, (l, v) => l with { PreviewStreams = (int)v }),
+        ["previewIdleSeconds"] = (86400, (l, v) => l with { PreviewIdleSeconds = (int)v }),
         ["dbStatements"] = (int.MaxValue, (l, v) => l with { DbStatements = (int)v }),
         ["hotOwnerBytes"] = (long.MaxValue, (l, v) => l with { HotOwnerBytes = v }),
         ["busyTurns"] = (int.MaxValue, (l, v) => l with { BusyTurns = (int)v }),

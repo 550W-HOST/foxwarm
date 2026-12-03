@@ -15,7 +15,14 @@ internal sealed partial class SessionToolExecutor
     // arguments (its action), so help for a permitted action does not list a denied one.
     private bool CtlVisible(CtlCommand command) =>
         command.Local is not null
-        || sessions.ToolVisible(hosted, command.Source!, command.Name!, fixedArgs: command.Fixed);
+        || sessions.ToolVisible(
+            hosted,
+            command.Source!,
+            command.Name!,
+            // A Node tool's command can name any Node; it is shown when one might allow it.
+            unknownNode: command.Source == "node",
+            fixedArgs: command.Fixed
+        );
 
     private async Task<JsonObject> ExecuteCtlAsync(JsonObject args, CancellationToken token)
     {

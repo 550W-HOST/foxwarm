@@ -45,6 +45,7 @@ internal static class AppConfigurationSplit
     internal static readonly IReadOnlyList<string> DeploymentPaths =
     [
         "url",
+        "previewDomain",
         "bot.httpHost",
         "bot.httpPort",
         "bot.enableWebUI",

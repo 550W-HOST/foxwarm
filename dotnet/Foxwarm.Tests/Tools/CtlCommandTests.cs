@@ -779,6 +779,9 @@ public sealed class CtlCommandTests
             var properties = schema["properties"] as JsonObject ?? new JsonObject();
             foreach (var parameter in command.Parameters)
             {
+                // A Node tool's command takes its target Node from `nodeId`, not a tool argument.
+                if (command.Source == "node" && parameter.Arg == "nodeId")
+                    continue;
                 // A dotted Arg names a field of an object argument.
                 var path = parameter.Arg.Split('.');
                 Assert.True(properties.ContainsKey(path[0]), command.Path + " " + parameter.Arg);

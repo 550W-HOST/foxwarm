@@ -30,6 +30,7 @@ The store implementations, the lease monitor and the hosted startup build on it.
   - `foxwarm db …` reports that the build has no hosted mode, exit 2.
   - Hosted startup fails the same way (hosted startup unit).
 - Code outside `Hosted/` reaches hosted types only under `#if FOXWARM_HOSTED`.
+- `Yarp.ReverseProxy` and its notice (`Licenses/YARP-LICENSE.txt`) are in every build, because [Node HTTP previews](./node-previews.md) proxy through it in file mode too; the preview feature stays off until a preview domain is configured.
 
 Npgsql is pinned to 10.0.4. Npgsql 11 requires `Microsoft.Extensions.*` 11, which is above the ASP.NET 10 shared framework.
 

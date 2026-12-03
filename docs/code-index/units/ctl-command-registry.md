@@ -92,6 +92,8 @@ An MCP or Node result of `tool search` writes its descriptor so it can be pasted
 
 `call_tool` is no longer a model tool; a model call to it is `Unknown tool`. The ToolScript `call_tool` host function remains, and the ToolScript host function `ctl(command, values=None)` is the same call as `call_tool("ctl", …)` ([ToolScript](./toolscript.md)).
 
+A command may target a Node tool (`target.source: node`): its `nodeId` parameter, when given, becomes the descriptor's Node (default: the Session's current Node) and the remaining arguments are the tool's (`CtlParser.NodeToolCall`). Help lists such a command when the caller might be allowed it on some Node. `node ports` and `node preview` are the current ones ([Node HTTP previews](./node-previews.md#agent-commands-and-authorization)).
+
 ## Discovery rendering
 
 ### D-ctl-tool-search-rendering

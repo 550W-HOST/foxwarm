@@ -26,6 +26,8 @@ A hosted tenant's configuration and secrets live in the database, beside an oper
 
 The runtimes host owns the deployment `mesh.port` and reads `FOXWARM_ADVERTISE_ADDRESS` and `FOXWARM_MESH_SECRET_FILE` for its [replica mesh](./hosted-forwarding.md#d-hosted-mesh-authentication). The single-tenant host keeps its public forwarding address until cutover.
 
+`previewDomain` is a deployment path: the DNS suffix of [Node HTTP previews](./node-previews.md#identity-persistence-and-hostnames), unset by default (feature off). It may not contain the tenant WebUI's URL host.
+
 ## D-hosted-config-documents
 
 **Approved plan §7 (P0 tool-authorization constraint).**

@@ -5,6 +5,8 @@ Usage: node-provider-services.py ROOT [MODE]
 
 Mode `per-tenant` declares hosted per-tenant tenancy with a fixed resource namespace. Every
 response echoes the request's tenant and namespace identity, as a hosted Provider must.
+Mode `cli-stdio` hands each connect pipe to the real CLI Node (`foxwarm-node --stdio`) and
+declares the services it serves, `port-tunnel` included. `per-tenant+cli-stdio` combines both.
 
 One-shot operations (describe, list) answer one request and exit. `connect` keeps stdin/stdout
 open and serves the node_service_* frames as NDJSON until stdin reaches EOF. Every process start
@@ -27,12 +29,18 @@ import uuid
 
 root = pathlib.Path(sys.argv[1])
 mode = sys.argv[2] if len(sys.argv) > 2 else "normal"
+if mode == "per-tenant+cli-stdio":
+    tenancy, mode = "per-tenant", "cli-stdio"
+else:
+    tenancy = mode
 root.mkdir(parents=True, exist_ok=True)
 (root / "work").mkdir(exist_ok=True)
 log_lock = threading.Lock()
 out_lock = threading.Lock()
 
 SERVICES = {"vscode-fs": 1, "vscode-git": 2 if mode == "cli-stdio" else 1, "vscode-pty": 1}
+if mode == "cli-stdio":
+    SERVICES["port-tunnel"] = 1
 
 
 def log(entry):
@@ -91,7 +99,7 @@ def one_shot(request):
             "description": "Fixture with persistent Code services.",
             "lifecycle": [],
         })
-        if mode == "per-tenant":
+        if tenancy == "per-tenant":
             response["result"]["tenancy"] = "per-tenant"
             if "tenantId" in request:
                 response["result"]["resourceNamespace"] = "fixture-namespace"

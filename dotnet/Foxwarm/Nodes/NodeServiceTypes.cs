@@ -17,7 +17,7 @@ internal sealed record NodeServiceEvent(NodeServiceTarget Target, JsonObject Eve
 /// <summary>Reply handling shared by the resident WebSocket transport and the Provider channel.</summary>
 internal static class NodeServiceReplies
 {
-    internal static readonly string[] FixedServices = ["vscode-fs", "vscode-git", "vscode-pty"];
+    internal static readonly string[] FixedServices = ["vscode-fs", "vscode-git", "vscode-pty", PortTunnelProtocol.Service];
 
     internal static void Complete(
         JsonObject message,

@@ -73,6 +73,8 @@ Primitive transfer requests contain at most 1 MiB of bytes. The initial write us
 
 The existing [persistent exec owner](./tools-local-io.md#provider-exec) persists exact provider ID, qualified Node ID, private reference, original log path, start/known cwd and target PID in its single active registry. Recovered jobs query that exact configured backend, including its recorded hosted namespace, even when discovery is unavailable or the Session now selects another Node. Missing provider configuration and transient query errors retain tracking; explicit lost status has unknown exit and estimated duration. No native fallback, Source-registry migration, target cleanup or command replay is introduced.
 
+A Provider Node may declare `port-tunnel` among its fixed services; Main offers previews and the port tools for it only when the descriptor and the connected generation both declare it. Stream commands are sent without caller cancellation, because an interrupted write ends the generation. See [Node HTTP previews](./node-previews.md#data-path).
+
 ## Tests
 
 `NodeAuthorizationTreeTests.FileAuthorization` starts cold and verifies global compound target denial and ancestor-Agent compound source denial precede all provider filesystem requests. It also checks image export writes no denied bytes and a denied file-backed ToolScript source is neither read nor evaluated. Warm refusals and permitted real-byte/interpreter controls distinguish policy enforcement from unavailable endpoints; a compound-only all-endpoint grant works without ordinary read/write grants.

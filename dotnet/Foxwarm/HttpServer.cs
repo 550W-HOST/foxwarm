@@ -32,6 +32,7 @@ internal sealed class HttpServer
     internal McpInboundHttp InboundMcp { get; }
     internal bool WebUiEnabled { get; }
     internal Channels.WebUi.WebUiDownloadSignatures Downloads { get; }
+    internal Foxwarm.Previews.PreviewHttp? Previews { get; }
 
     public HttpServer(
         string[] args,
@@ -54,24 +55,34 @@ internal sealed class HttpServer
         var hosted = sessions.Models.ConfigurationOwner?.Hosted == true;
         Uri? cookieOrigin = hosted || address.HasConfiguredOrigin ? new Uri(address.Origin) : null;
         Func<string, CancellationToken, Task<bool>>? ownsHostname = null;
+        string? tenantSlug = null;
+        var tenantIdentity = "file";
 #if FOXWARM_HOSTED
         if (server is Hosted.Runtimes.TenantServer tenantServer)
         {
             hosted = true;
             ownsHostname = tenantServer.OwnsHostname;
+            tenantSlug = tenantServer.Slug;
+            tenantIdentity = "tenant-" + tenantServer.TenantId;
             if (SessionWait.Text(sessions.Models.ConfigurationOwner?.AppConfiguration["url"]) is null)
                 cookieOrigin = tenantServer.PublicUrl;
         }
 #endif
+        // Preview hosts are never an origin of this installation, whatever else matches.
+        var previewDomain = Foxwarm.Previews.PreviewDomain.Read(sessions.Models.ConfigurationOwner?.AppConfiguration);
         string signingKey = apiToken;
         Func<string, bool> matches = candidate => apiToken.Length > 0 && Equal(candidate, apiToken);
         bool versioned = false;
+        long credentialVersion = 0;
+        var credentialRevoked = CancellationToken.None;
 #if FOXWARM_HOSTED
         if (sessions.Storage.Credentials is Hosted.Postgres.PgInstanceCredentials { DownloadKey: { } signed } owner)
         {
             matches = owner.Matches;
             signingKey = signed;
             versioned = true;
+            credentialVersion = owner.Version;
+            credentialRevoked = owner.Revoked;
         }
 #endif
         Downloads = new(signingKey);
@@ -162,7 +173,32 @@ internal sealed class HttpServer
         });
         InboundMcp = new(accessConfiguration, new McpInboundCatalog(sessions));
         builder.Services.AddSingleton<IHostedService>(InboundMcp);
+        var previewsEnabled = previewDomain is not null && WebUiEnabled;
+        if (previewsEnabled)
+            builder.Services.AddHttpForwarder();
         var app = builder.Build();
+        Foxwarm.Previews.PreviewHttp? previewHttp = null;
+        if (previewsEnabled)
+        {
+            var origin = cookieOrigin ?? new Uri(address.Origin);
+            var previewService = new Foxwarm.Previews.PreviewService(
+                sessions,
+                new(previewDomain!, origin, origin.GetLeftPart(UriPartial.Authority) + address.CookiePath, tenantSlug, tenantIdentity, signingKey, credentialVersion),
+                listening => Foxwarm.Nodes.LoopbackListeners.OwnPorts().Contains(listening)
+                    || listening == port
+                    || app.Urls.Any(url => Uri.TryCreate(url.Replace("*", "localhost").Replace("+", "localhost"), UriKind.Absolute, out var bound) && bound.Port == listening)
+            );
+            previewHttp = new(
+                previewService,
+                app.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(),
+                candidate => matches(candidate) || WebUiEnabled && accessConfiguration.Authenticate(candidate) is not null,
+                credentialRevoked,
+                sessions.Capabilities.Limits?.UploadBytes ?? 1024L * 1024 * 1024
+            );
+            sessions.Previews = previewService;
+            app.Lifetime.ApplicationStopped.Register(previewHttp.Dispose);
+        }
+        Previews = previewHttp;
         app.Lifetime.ApplicationStopped.Register(access.Dispose);
         // Without a master Node the workbench serves only the tenant's Nodes, and its per-Node
         // workspaces are a state document instead of files under the data directory.
@@ -221,6 +257,17 @@ internal sealed class HttpServer
             }
         );
         // The tenant's request rate and WebSocket limits (none in file mode).
+        // A preview host serves only the preview routes: nothing below ever sees it. Preview
+        // traffic is bounded by the tenant's preview stream limit rather than its API request
+        // rate: a dev server's page load alone can exceed the API burst.
+        if (previewHttp is { } previewRoutes)
+            app.Use(async (context, next) =>
+            {
+                if (previewRoutes.Owns(context))
+                    await previewRoutes.HandleAsync(context);
+                else
+                    await next();
+            });
         if (sessions.Admission is { } admission)
             app.Use((context, next) => Foxwarm.Limits.RequestLimits.InvokeAsync(context, admission, next));
         app.UseResponseCompression();
@@ -287,7 +334,7 @@ internal sealed class HttpServer
                 var scoped = !admin && WebUiEnabled ? access.Authenticate(context) : null;
                 if ((adminCookie || scoped?.FromCookie == true)
                     && (context.WebSockets.IsWebSocketRequest || context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE")
-                    && !await CookieOriginAllowedAsync(context, cookieOrigin, hosted, ownsHostname))
+                    && !await CookieOriginAllowedAsync(context, cookieOrigin, hosted, ownsHostname, previewDomain))
                 {
                     context.Response.StatusCode = StatusCodes.Status403Forbidden;
                     await context.Response.WriteAsync("Cross-origin request refused.");
@@ -300,6 +347,7 @@ internal sealed class HttpServer
                     && context.Request.Method == "GET"
                     && (
                         context.Request.Path == "/"
+                        || previewHttp is not null && context.Request.Path == Foxwarm.Previews.PreviewHttp.EnterPage
                         || context.Request.Path == "/login.html"
                         || context.Request.Path.StartsWithSegments("/assets")
                     );
@@ -388,7 +436,7 @@ internal sealed class HttpServer
                     await context.Response.WriteAsync(manifest.ToJsonText(), context.RequestAborted);
                     return;
                 }
-                if (context.Request.Method == "GET" && path == "/")
+                if (context.Request.Method == "GET" && (path == "/" || previewHttp is not null && path == Foxwarm.Previews.PreviewHttp.EnterPage))
                 {
                     var html = await dist.ReadTextAsync(prefix + "index.html", context.RequestAborted);
                     const string marker = "<meta name=\"foxwarm-host\" content=\"dotnet\">";
@@ -485,6 +533,7 @@ internal sealed class HttpServer
         );
         new WebhookHttp(accessConfiguration, new SessionRuntime(sessions)).Register(app, address);
         Foxwarm.Nodes.NodeRoutes.Register(app, sessions, address, usePublicTemplateUrl: sessions.Models.ConfigurationOwner?.Hosted == true);
+        previewHttp?.RegisterApi(app);
         McpOAuthRoutes.Register(app, sessions.OutboundMcp);
         InboundMcp.Register(app);
         new RuntimeMcpService(sessions.RuntimeCredentials).Register(app);
@@ -506,7 +555,7 @@ internal sealed class HttpServer
     }
 
     private static async Task<bool> CookieOriginAllowedAsync(HttpContext context, Uri? configured, bool hosted,
-        Func<string, CancellationToken, Task<bool>>? ownsHostname)
+        Func<string, CancellationToken, Task<bool>>? ownsHostname, Foxwarm.Previews.PreviewDomain? previewDomain = null)
     {
         var request = context.Request;
         var upgrade = context.WebSockets.IsWebSocketRequest;
@@ -521,6 +570,8 @@ internal sealed class HttpServer
             return true;
         }
         if (!Uri.TryCreate(text, UriKind.Absolute, out var origin) || origin.Scheme is not ("http" or "https")) return Mismatch();
+        // Preview content runs on its own hosts and must never act as the installation.
+        if (previewDomain?.Contains(origin.IdnHost) == true) return false;
         var authority = origin.GetLeftPart(UriPartial.Authority);
         if (origin.UserInfo.Length != 0 || !(string.Equals(text, authority, StringComparison.OrdinalIgnoreCase)
             || origin.IsDefaultPort && string.Equals(text, authority + ":" + origin.Port, StringComparison.OrdinalIgnoreCase))) return Mismatch();

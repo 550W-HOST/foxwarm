@@ -76,6 +76,7 @@ internal static class HostedEntry
             {
                 Role = bootstrap.Role,
                 ScratchRoot = bootstrap.RequireScratchRoot(),
+                PreviewDomain = Previews.PreviewDomain.Read(deployment.Root),
                 MountedOperatorPath = deployment.MountedOperatorPath(),
                 OperatorHostname = deployment.Root.ContainsKey("operator") ? Operator.OperatorListener.ReadSettings(deployment).Host : null,
                 Mesh = mesh,

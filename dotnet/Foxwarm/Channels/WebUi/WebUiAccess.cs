@@ -103,7 +103,7 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
         if (
             context.Request.Method == "GET"
             && (
-                context.Request.Path is { Value: "/" or "/login.html" }
+                context.Request.Path is { Value: "/" or "/login.html" or Foxwarm.Previews.PreviewHttp.EnterPage }
                 || context.Request.Path.StartsWithSegments("/assets")
                 || HttpServer.IsBrandAsset(context.Request.Path)
             )

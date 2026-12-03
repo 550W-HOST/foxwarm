@@ -214,7 +214,7 @@ internal sealed partial class ExecutableNodeProvider(string id, JsonObject confi
     }
 
     /// <summary>Fixed Code/Terminal services a Provider Node may declare.</summary>
-    internal static readonly string[] ServiceNames = ["vscode-fs", "vscode-git", "vscode-pty"];
+    internal static readonly string[] ServiceNames = ["vscode-fs", "vscode-git", "vscode-pty", PortTunnelProtocol.Service];
 
     // Shape is validated strictly; names Main does not know are ignored so a newer adapter's
     // extra declarations do not invalidate its whole inventory.

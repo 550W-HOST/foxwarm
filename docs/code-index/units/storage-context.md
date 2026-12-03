@@ -112,6 +112,8 @@ The write half (`WriteAsync` with a generation check, `DeleteAsync`, `RenameAsyn
 
 **Derived design.** [2026-11-26] Chosen instead of one interface per state file. Timers, the running-exec registry, channel bindings, the Node registry, MCP OAuth grants, Agent and installation metadata and the encrypted secret documents share one semantics: read the whole document, replace it atomically. One `IStateDocuments` store serves them, with a closed name set: a name is added with its owning class, never chosen by a caller. The file implementation keeps each file's existing failure classification and file mode as per-name rules. A database context maps it to one documents table keyed by tenant and name, with replace under the tenant's lease fence.
 
+`StateDocumentName.Previews` (`state/previews.json`, owner-only file; `previews` in PostgreSQL) holds the [Node HTTP previews](./node-previews.md#identity-persistence-and-hostnames) catalog; hosted import copies it.
+
 ## D-session-authority-representations
 
 **User decision (2026-11-26) for a database-backed hosted mode; file mode is unchanged.** There, a Session's authority is a document head plus immutable history segments instead of a whole-document save. File mode keeps one complete JSON document per Session, saved in full.

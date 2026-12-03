@@ -22,6 +22,7 @@ Main-owned [authorization forests](../behaviors/nodes-workspaces-and-permissions
 - [External Shell HTTP exec transport](../units/external-shell-http.md)
 - [External Node trust and ordinary tools](../units/external-nodes.md)
 - [External Node Code service transport](../units/external-node-services.md)
+- [Node HTTP previews](../units/node-previews.md) — `port-tunnel`, the preview proxy, hostnames, grants and the port tools.
 - [External Node file consumers](../units/external-node-files.md)
 - [External exec authority and Node Session events](../units/remote-exec.md)
 - [Unified tools and Session tool execution](../units/tools-registry.md)

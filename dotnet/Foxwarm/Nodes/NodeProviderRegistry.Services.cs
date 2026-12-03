@@ -169,6 +169,20 @@ internal sealed partial class NodeProviderRegistry : IAsyncDisposable
             : throw Unavailable($"Node '{id}' has no live service channel.");
     }
 
+    /// <summary>
+    /// Whether a non-master Node currently offers a service at a version: a resident Node's
+    /// live connection, or a ready, admitted Provider Node's discovered declaration. Starts nothing.
+    /// </summary>
+    internal bool Advertises(string id, string service, int minimumVersion)
+    {
+        if (!IsProviderNode(id))
+            return native.Services(service).Any(target => target.NodeId == id && target.Version >= minimumVersion);
+        return discovered.TryGetValue(id, out var known)
+            && SessionWait.Text(known["availability"]) == "ready"
+            && Admitted(id)
+            && DeclaredVersion(known, service) >= minimumVersion;
+    }
+
     /// <summary>Currently known Nodes advertising a service, from the discovery projection.</summary>
     internal string[] ServiceNodes(string service) =>
         native

@@ -23,6 +23,7 @@ internal enum StateDocumentName
     /// own file under <c>state/vscode-web/</c> and never opens this document.
     /// </summary>
     CodeWorkspaces,
+    Previews,
 }
 
 /// <summary>Write-stage observation for tests of the file implementation.</summary>
@@ -146,6 +147,7 @@ internal sealed class FileStateDocuments(string dataRoot) : IStateDocuments
                 Absence.Exists,
                 privateFile: true
             ),
+            StateDocumentName.Previews => new File(root, "state/previews.json", options, Absence.NotFound, privateFile: true),
             StateDocumentName.CodeWorkspaces => new File(
                 root,
                 "state/code-workspaces.json",

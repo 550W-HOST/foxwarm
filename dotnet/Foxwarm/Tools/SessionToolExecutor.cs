@@ -276,7 +276,7 @@ internal sealed partial class SessionToolExecutor(
     private readonly List<string> handoffTargets = [];
     internal SessionOwner Hosted => hosted;
     internal MainBrowserTools Browser => sessions.Browser;
-    private SessionManager Manager => sessions;
+    internal SessionManager Manager => sessions;
     private readonly AsyncLocal<TurnToolInvocation?> invocation = new();
 
     private sealed record ExecSnapshot(string Node, string? Cwd);
@@ -1473,6 +1473,9 @@ internal sealed partial class SessionToolExecutor(
         handlers["node_pair_approve"] = (owner, args, _) =>
             owner.Manager.NodePairApproveAsync(args, owner.Hosted);
         handlers["ctl"] = (owner, args, token) => owner.ExecuteCtlAsync(args, token);
+        foreach (var name in new[] { Foxwarm.Previews.PreviewTools.List, Foxwarm.Previews.PreviewTools.Preview })
+            handlers[name] = (owner, args, token) =>
+                Foxwarm.Previews.PreviewTools.ExecuteAsync(owner.Manager, name, "master", args, token);
         handlers["mcp_notifications"] = (owner, args, token) =>
             owner.Manager.ManageMcpNotificationsAsync(owner.Hosted, args, token);
         handlers["send_to_channel"] = (owner, args, token) =>
@@ -1498,7 +1501,7 @@ internal sealed partial class SessionToolExecutor(
         foreach (var definition in definitions.OfType<JsonObject>())
         {
             var name = SessionWait.Text(definition["name"])!;
-            var source = name is "read" or "write" or "edit" or "exec" ? "node" : "builtin";
+            var source = name is "read" or "write" or "edit" or "exec" || Foxwarm.Previews.PreviewTools.Owns(name) ? "node" : "builtin";
             registry.Register(definition, source, DefaultBuiltins.Contains(name), handlers[name]
             );
         }

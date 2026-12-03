@@ -22,6 +22,7 @@ internal static class AppConfigurationRules
         );
         if (app.ContainsKey("url"))
             HttpUrl(app["url"], "app config `url`");
+        _ = Previews.PreviewDomain.Read(app);
         Channels(app["channels"], app.ContainsKey("channels"));
         Llm(app["llm"]);
         Tree(app["agentTree"], app.ContainsKey("agentTree"), "agentTree");

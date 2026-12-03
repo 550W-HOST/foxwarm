@@ -37,6 +37,9 @@ internal sealed class PgInstanceCredentials(TenantDb database, Func<InstanceKeys
     private byte[]? verifier;
     internal string? DownloadKey { get; private set; }
 
+    /// <summary>The credential generation captured for this runtime (0 before the first rotation).</summary>
+    internal long Version => version;
+
     // Capture once, under this runtime's grant. Redemption publishes a new verifier to
     // the same owner after commit; later owners read only its digest from this snapshot.
     internal bool CaptureVersionedHttp()

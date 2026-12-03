@@ -52,6 +52,8 @@ internal sealed record TenantReplicaOptions(
 
     internal System.Text.RegularExpressions.Regex? MountedOperatorPath { get; init; }
 
+    internal Previews.PreviewDomain? PreviewDomain { get; init; }
+
     internal string? OperatorHostname { get; init; }
 
     internal string? ScratchRoot { get; init; }
@@ -111,7 +113,7 @@ internal sealed class TenantReplica
         options.Timings.Validate();
         this.options = options;
         this.app = app;
-        hostnames = new HostnameDirectory(app);
+        hostnames = new HostnameDirectory(app, previewDomain: options.PreviewDomain);
         this.connectionString = connectionString;
         this.factory = factory;
         this.log = log;
@@ -285,7 +287,7 @@ internal sealed class TenantReplica
         var database = new TenantDb(app, context.Grant.TenantId, context.Grant.Epoch, maxInFlight: context.Grant.DbStatements ?? options.MaxInFlight);
         context.Fence.Attach(database);
         var slug = context.Generation.Tenant;
-        var server = new TenantServer(options.PublicUrl(slug), hostnames, context.Grant.TenantId);
+        var server = new TenantServer(options.PublicUrl(slug), hostnames, context.Grant.TenantId) { Slug = slug };
         var built = Interlocked.Read(ref operatorVersion);
         var runtime = await factory(new(context, database, server), token).ConfigureAwait(false);
         var wakeups = runtime is MainHostRuntime main ? new Autonomous.RuntimeWakeups(main.Host.Sessions, database) : null;
@@ -741,7 +743,7 @@ internal sealed record HostTenant(string Slug, int Id);
 /// nor trusted: it is repeated. Expired entries are evicted, and entries for unknown hosts are
 /// bounded. It routes only; suspension and deletion are the lease row's.
 /// </summary>
-internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock = null)
+internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock = null, Previews.PreviewDomain? previewDomain = null)
 {
     internal static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(30);
 
@@ -785,7 +787,7 @@ internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock =
         await using var command = new Npgsql.NpgsqlCommand("SELECT h.hostname,t.name,t.tenant_id FROM tenant_hostnames h JOIN tenants t USING (tenant_id)", connection);
         await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
         while (await reader.ReadAsync(token).ConfigureAwait(false))
-            positive.Add(reader.GetString(0), new(reader.GetString(1), reader.GetInt32(2)));
+            positive.Add("host:" + reader.GetString(0), new(reader.GetString(1), reader.GetInt32(2)));
         lock (gate)
         {
             if (generation != started) return;
@@ -799,9 +801,15 @@ internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock =
 
     private static string Key(string host) => (host.EndsWith('.') ? host[..^1] : host).ToLowerInvariant();
 
+    internal bool ReservedForPreviews(string host) => previewDomain?.Contains(host) == true;
+
+    private string? RouteKey(string host) => !ReservedForPreviews(host) ? "host:" + Key(host)
+        : previewDomain!.Parse(host, hosted: true) is { Slug: { } slug } ? "slug:" + slug : null;
+
     internal bool TryCached(string host, out HostTenant? tenant)
     {
-        lock (gate) return TryCachedLocked(Key(host), out tenant);
+        if (RouteKey(host) is not { } key) { tenant = null; return true; }
+        lock (gate) return TryCachedLocked(key, out tenant);
     }
 
     private bool TryCachedLocked(string key, out HostTenant? tenant)
@@ -817,7 +825,7 @@ internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock =
 
     internal async Task<HostTenant?> ResolveAsync(string host, CancellationToken token)
     {
-        var key = Key(host);
+        if (RouteKey(host) is not { } key) return null;
         while (true)
         {
             long started;
@@ -869,10 +877,11 @@ internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock =
     {
         await using var connection = await database.OpenAsync(token).ConfigureAwait(false);
         await using var command = new Npgsql.NpgsqlCommand(
+            key.StartsWith("slug:", StringComparison.Ordinal) ? "SELECT name,tenant_id FROM tenants WHERE name=$1" :
             "SELECT t.name,t.tenant_id FROM tenant_hostnames h JOIN tenants t USING (tenant_id) WHERE h.hostname = $1",
             connection
         );
-        command.Parameters.Add(new Npgsql.NpgsqlParameter<string> { TypedValue = key });
+        command.Parameters.Add(new Npgsql.NpgsqlParameter<string> { TypedValue = key[(key.IndexOf(':')+1)..] });
         await using var reader = await command.ExecuteReaderAsync(token).ConfigureAwait(false);
         return await reader.ReadAsync(token).ConfigureAwait(false) ? new(reader.GetString(0), reader.GetInt32(1)) : null;
     }

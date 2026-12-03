@@ -13,6 +13,8 @@ The [operator](./hosted-operator.md#custom-domains) adds only verified custom al
 
 A wake-up or recovery scanner calls `TenantRouter.MayStartAutonomousAsync(slug, graceElapsed, token)` before a local claim. The scan excludes tenants for which no eligible role is live before applying its row limit. The router checks for a live owner and local drain/capacity, then ranks eligible boots once: rank one before grace, any eligible local boot afterward. The scanner passes the original cause to the same `TenantActivations.ActivateAsync` used by on-demand requests. The winning generation reads its persisted wake-up row itself.
 
+Preview hostnames (`<id>--<slug>.<previewDomain>`) route by their parsed slug through `HostnameDirectory` with no `tenant_hostnames` row; every name under the preview suffix is reserved and never satisfies `OwnsHostname`. The rule and its rationale are owned by [D-preview-origin-isolation](./node-previews.md#d-preview-origin-isolation).
+
 ## D-hosted-mesh-authentication
 
 The mesh uses HTTP/2 on its own `mesh.port`; `FOXWARM_ADVERTISE_ADDRESS` is its advertised host and port. `FOXWARM_MESH_SECRET_FILE` supplies a base64-encoded 32-byte shared key distinct from tenant credentials and encryption keys. This is hop authentication over a trusted cluster network, not encryption or body integrity. The public listener strips `Forwarded`, `X-Forwarded-*`, `Foxwarm-Mesh` and `Foxwarm-Mesh-*` before routing. Mesh-control headers are removed before tenant dispatch.

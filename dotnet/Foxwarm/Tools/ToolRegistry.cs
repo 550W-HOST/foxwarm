@@ -137,6 +137,8 @@ internal sealed class ToolRegistry(
             return (invocation, args, false, null);
         return CtlParser.Parse(args) switch
         {
+            // A Node tool's command runs it on the Node its `nodeId` names (default: current).
+            CtlTarget { Source: "node" } target => ("call_tool", CtlParser.NodeToolCall(target), true, target.Command.Path),
             CtlTarget target => (target.Name, target.Args, true, target.Command.Path),
             CtlCall call => ("call_tool", call.Descriptor, true, call.Command.Path),
             _ => ("ctl", args, true, null),
@@ -316,6 +318,9 @@ internal sealed class ToolRegistry(
                     owner.Hosted,
                     generation
                 )
+            // Main runs the port tools for their target Node, over its tunnel service.
+            : resolved is { Source: "node", AgentFolder: false } && Foxwarm.Previews.PreviewTools.Owns(resolved.Name)
+                ? await Foxwarm.Previews.PreviewTools.ExecuteAsync(owner.Manager, resolved.Name, resolved.ExecutionNode, resolved.Args, cancellationToken)
             : resolved is { Source: "node", Name: "exec" }
             && providers?.IsProviderNode(resolved.ExecutionNode) == true
                 ? await owner.ExecuteProviderExecAsync(resolved, cancellationToken)
@@ -435,11 +440,25 @@ internal sealed class ToolRegistry(
             )
             : Definitions(id);
 
-    private JsonArray Definitions(string id) =>
-        providers?.Definitions(id)
-        ?? (nodes ?? throw new InvalidDataException("Remote Nodes are unavailable.")).Definitions(
-            id
-        );
+    private JsonArray Definitions(string id)
+    {
+        var definitions =
+            providers?.Definitions(id)
+            ?? (nodes ?? throw new InvalidDataException("Remote Nodes are unavailable.")).Definitions(id);
+        // A Node offering the tunnel service has the port tools, which Main runs for it.
+        if (
+            providers?.Advertises(id, Foxwarm.Nodes.PortTunnelProtocol.Service, Foxwarm.Nodes.PortTunnelProtocol.Version)
+            ?? nodes?.Services(Foxwarm.Nodes.PortTunnelProtocol.Service).Any(target => target.NodeId == id) == true
+        )
+        {
+            // Main's own implementation replaces any same-named tool the Node declares.
+            foreach (var declared in definitions.Where(value => Foxwarm.Previews.PreviewTools.Owns(SessionWait.Text(value?["name"]) ?? "")).ToArray())
+                definitions.Remove(declared);
+            foreach (var definition in Foxwarm.Previews.PreviewTools.Definitions())
+                definitions.Add(definition?.DeepClone());
+        }
+        return definitions;
+    }
 
     internal Task RefreshNodeAsync(string id, CancellationToken token) =>
         providers?.RefreshAsync(id, token) ?? Task.CompletedTask;

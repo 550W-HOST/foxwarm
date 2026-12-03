@@ -26,6 +26,8 @@ The host's normal instance-token/cookie authentication grants administrator API 
 
 `vscode-fs` and `vscode-pty` require version 1; status/content require `vscode-git` version 1 and immutable commit details require version 2. The matching client owns operation validation and actual filesystem/Git/process effects. The [.NET CLI](./dotnet-cli-node.md#fixed-code-services) implements filesystem version 1, Git version 2 and PTY version 1 only when its native backend is available.
 
+`port-tunnel` v1 uses the same transports, version checks and generation binding, with one-way stream commands and events instead of terminal frames; its protocol, opt-in and only consumer are owned by [Node HTTP previews](./node-previews.md#data-path).
+
 ## Tests
 
 `dotnet/Foxwarm.Tests/Tools/NodeServiceTransportTests.cs` covers service discovery/version rejection, exact connection/request/service correlation, cancellation, replacement, disconnect and authenticated event identity using real HTTP/WebSocket transports. `packages/webui/test/mainHostNodeCode.e2e.mjs` connects unchanged official CLI services to owned real hosts and browser consumers, including real files, Git, PTYs, resize, fanout, detach/close, reconnect, helper ownership and optional official Code assets.

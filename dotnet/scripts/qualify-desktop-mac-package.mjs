@@ -43,7 +43,7 @@ async function validateBundle() {
     'ToolScript/native/monty', 'liblancedb_ffi.dylib', 'libfoxwarm-pty.dylib',
     'node_modules/esbuild/lib/main.js', 'node_modules/sharp/lib/index.js',
     'node_modules/@img/sharp-darwin-arm64/lib/sharp-darwin-arm64.node', 'foxwarm-pty-helper',
-    'LICENSE.txt', 'LanceDB-LICENSE.txt', 'SkiaSharp-LICENSE.txt', 'ToolScript/MONTY-LICENSE',
+    'LICENSE.txt', 'LanceDB-LICENSE.txt', 'SkiaSharp-LICENSE.txt', 'YARP-LICENSE.txt', 'ToolScript/MONTY-LICENSE',
     '../Resources/Foxwarm.icns', '../Resources/Foxwarm-icon-LICENSE.txt',
   ]) assert((await stat(join(resources, file))).size > 0, `Missing or empty bundle file: ${file}`)
   const pack = readPack(join(resources, packName))

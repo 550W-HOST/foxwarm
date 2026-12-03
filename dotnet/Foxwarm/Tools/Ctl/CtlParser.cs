@@ -84,10 +84,26 @@ internal static partial class CtlParser
     internal static CtlDescription? Describe(JsonObject args) =>
         Parse(args) switch
         {
+            CtlTarget { Source: "node" } target => DescribeCall(NodeToolCall(target)),
             CtlTarget target => new(target.Source, target.Name, target.Args, null, null),
             CtlCall call => DescribeCall(call.Descriptor),
             _ => null,
         };
+
+    // A command naming a Node tool takes the Node from its `nodeId` argument (the Session's
+    // current Node when omitted) and passes the rest as the tool's arguments.
+    internal static JsonObject NodeToolCall(CtlTarget target)
+    {
+        var args = (JsonObject)target.Args.DeepClone();
+        var descriptor = new JsonObject { ["source"] = "node", ["name"] = target.Name };
+        if (args["nodeId"] is { } node)
+        {
+            args.Remove("nodeId");
+            descriptor["nodeId"] = node;
+        }
+        descriptor["args"] = args;
+        return descriptor;
+    }
 
     // The name a ctl call is shown under: the command path (noun verb) of a command naming a
     // capability; for `tool call`, the command path of a builtin target (its name when it has

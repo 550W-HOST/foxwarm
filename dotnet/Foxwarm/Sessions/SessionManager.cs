@@ -79,6 +79,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
     /// <summary>The runtime's capability profile, fixed at construction.</summary>
     internal RuntimeCapabilities Capabilities { get; }
 
+    /// <summary>The runtime's Node HTTP previews; null until its HTTP server starts them, and when no preview domain is configured.</summary>
+    internal Foxwarm.Previews.PreviewService? Previews { get; set; }
+
     // The Agent store, when the Agents' files are in one: with a storage context that has one
     // and no master Node. A runtime with a master Node keeps Agent folders on it, whatever its
     // Session stores are.
@@ -348,6 +351,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in FileDeliveryDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in ExecControlDefinitions.Definitions())
+            definitions.Add(definition?.DeepClone());
+        foreach (var definition in Foxwarm.Previews.PreviewTools.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in MainLocalToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());

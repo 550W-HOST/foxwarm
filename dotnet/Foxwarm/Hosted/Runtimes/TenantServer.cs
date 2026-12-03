@@ -63,10 +63,13 @@ internal sealed class TenantServer : IServer
 
     internal TenantServer(string publicUrl, HostnameDirectory directory, int tenantId) : this(publicUrl)
     {
-        OwnsHostname = async (host, token) => (await directory.ResolveAsync(host, token).ConfigureAwait(false))?.Id == tenantId;
+        TenantId = tenantId;
+        OwnsHostname = async (host, token) => !directory.ReservedForPreviews(host) && (await directory.ResolveAsync(host, token).ConfigureAwait(false))?.Id == tenantId;
     }
 
     internal Func<string, CancellationToken, Task<bool>>? OwnsHostname { get; }
+    internal string? Slug { get; init; }
+    internal int TenantId { get; }
     internal Uri PublicUrl { get; }
 
     internal MainLog? Log { private get; set; }

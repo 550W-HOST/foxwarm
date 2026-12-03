@@ -1,11 +1,12 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 
 namespace Foxwarm.CliNode;
 
 internal sealed partial class NodeClient
 {
     private Task DispatchService(Connection connection, JsonObject frame) =>
-        NodeServiceDispatch.Dispatch(frame, pty, connection, value => connection.Send(value));
+        NodeServiceDispatch.Dispatch(frame, pty, connection, value => connection.Send(value), connection.Tunnels);
 }
 
 // Executes one fixed Code/Terminal service frame and produces its reply frames. Shared by the
@@ -18,7 +19,8 @@ internal static class NodeServiceDispatch
         JsonObject frame,
         NodePtyService? pty,
         object owner,
-        Func<JsonObject, Task> send
+        Func<JsonObject, Task> send,
+        NodePortTunnel? tunnels = null
     )
     {
         var service = Text(frame, "service") ?? "";
@@ -37,7 +39,14 @@ internal static class NodeServiceDispatch
                             ["result"] = result,
                         }
                     );
-            if (service == "vscode-pty" && pty is not null)
+            if (service == PortTunnelProtocol.Service && tunnels is not null)
+            {
+                if (command)
+                    tunnels.Command(operation, frame["args"] as JsonObject ?? new());
+                else
+                    await Reply(await tunnels.Request(operation, frame["args"] as JsonObject ?? new()));
+            }
+            else if (service == "vscode-pty" && pty is not null)
                 await pty.Dispatch(operation, frame["args"] as JsonObject ?? new(), owner, Reply);
             else
                 await Reply(

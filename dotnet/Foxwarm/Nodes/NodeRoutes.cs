@@ -29,6 +29,9 @@ internal static class NodeRoutes
                         ["agentDefaultNode"] = sessions.Models
                             .ConfigurationOwner
                             ?.AgentDefaultNode,
+                        // Node previews are configured: master and Nodes offering
+                        // `port-tunnel` have ports to preview.
+                        ["previews"] = sessions.Previews is not null,
                     }
                 )
         );

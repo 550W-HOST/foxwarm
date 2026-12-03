@@ -1,5 +1,6 @@
 using System.Net.WebSockets;
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Tools;
 
 namespace Foxwarm.CliNode;
@@ -121,6 +122,7 @@ internal sealed partial class NodeClient
                         )
                 );
                 using var connection = new Connection();
+                connection.Tunnels = new NodePortTunnel(value => connection.Send(value));
                 using var closeApprovals = stop.Register(connection.CloseApprovals);
                 connection.Socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(30);
                 connection.Socket.Options.KeepAliveTimeout = TimeSpan.FromSeconds(10);
@@ -163,6 +165,7 @@ internal sealed partial class NodeClient
                     if (ReferenceEquals(registeredConnection, connection))
                         registeredConnection = null;
                     pty?.Disconnect(connection);
+                    await connection.Tunnels!.DisposeAsync();
                     connection.RejectPending();
                 }
                 if (
@@ -335,6 +338,14 @@ internal sealed partial class NodeClient
                         break;
                     case "exec_control_request":
                         ScheduleExecControl(connection, frame);
+                        break;
+                    case "node_service_command"
+                        when Text(frame, "service") == PortTunnelProtocol.Service:
+                        // Stream frames keep their arrival order; handling only queues work.
+                        connection.Tunnels?.Command(
+                            Text(frame, "operation") ?? "",
+                            frame["args"] as JsonObject ?? new()
+                        );
                         break;
                     case "node_service_request":
                     case "node_service_command":
@@ -662,6 +673,10 @@ internal sealed partial class NodeClient
             capabilities.Remove("services");
         if (NodePtyService.IsSupported && capabilities["services"] is JsonObject services)
             services["vscode-pty"] = 1;
+        // A loopback tunnel reaches what exec on this Node reaches, so it is offered only with
+        // exec, and never while a local approver decides each tool call.
+        if (ExecNative.Supported && !intercepted && capabilities["services"] is JsonObject offered)
+            offered[PortTunnelProtocol.Service] = PortTunnelProtocol.Version;
         return capabilities;
     }
 
@@ -733,6 +748,7 @@ internal sealed partial class NodeClient
         private readonly object sendGate = new();
         private Task sending = Task.CompletedTask;
         internal Task PtyDispatch { get; set; } = Task.CompletedTask;
+        internal NodePortTunnel? Tunnels { get; set; }
         private readonly System.Collections.Concurrent.ConcurrentDictionary<
             string,
             TaskCompletionSource<JsonObject>
