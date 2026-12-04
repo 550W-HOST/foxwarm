@@ -10,6 +10,9 @@ import { createHostFixture, requiredCompactOperations, saveModelsInOriginalApp, 
 import { functionCall, responsesSystemPrompt } from './ctlModelCalls.mjs'
 
 const fixture = await createHostFixture('fork-clear'), records = [], errors = [], connections = [], held = new Map(), heldOnce = new Set(), commandNotices = []
+// The page's recent WebSocket frames, between the commands posted, show on failure whether its
+// session subscription was live when a command reply was due.
+const pageFrames = []
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 const history = async id => (await fixture.api('GET', route(id) + '/history')).body
 // Idle-only commands need the exact owner quiescent: busy released, its processor run retired
@@ -90,6 +93,7 @@ const base = 'http://127.0.0.1:' + peer.address().port
 const config = { default: 'a', providers: { a: { providerType: 'openai-ws', baseUrl: base + '/ws', apiKey: 'synthetic-ws', models: ['wire'], contextLimit: 20000 }, sync: { providerType: 'openai-responses', baseUrl: base + '/http', apiKey: 'synthetic-http', models: ['wire'], contextLimit: 20000, extraFields: { cache: '${SESSION_CACHE_KEY}' }, asyncCompact: false } } }
 async function command(id, text) {
   const before = commandNotices.length
+  pageFrames.push({ at: Date.now(), posted: text.slice(0, 40), sessionId: id })
   const response = await fixture.api('POST', route(id) + '/message', { text })
   if (text === '/session clear' || text.startsWith('/fork ')) {
     await until(() => commandNotices.slice(before).some(row => row.sessionId === id), 'original App command reply')
@@ -127,6 +131,7 @@ try {
   cdp.on('Network.webSocketFrameReceived', event => {
     try {
       const row = JSON.parse(event.response.payloadData)
+      pageFrames.push({ at: Date.now(), type: row.type, sessionId: row.sessionId, command: !!row.message?.__meta?.isCommandResponse }); if (pageFrames.length > 200) pageFrames.shift()
       if (row.type === 'message' && row.message?.__meta?.isCommandResponse) commandNotices.push({ sessionId: row.sessionId, text: row.message.parts.map(part => part.text || '').join('') })
     } catch {}
   })
@@ -267,7 +272,8 @@ try {
 } catch (error) {
   const counts = Object.fromEntries([...new Set(records.map(row => `${row.kind}:${row.scenario}:${row.planning ? 'plan' : 'chat'}`))].map(key => [key, records.filter(row => `${row.kind}:${row.scenario}:${row.planning ? 'plan' : 'chat'}` === key).length]))
   console.error('Synthetic peer requests:', JSON.stringify({ counts, held: [...held.keys()], errors, last: records.slice(-12).map(row => ({ kind: row.kind, scenario: row.scenario, planning: row.planning, inputTail: inputText(row.full).slice(-500) })) }))
-  console.error(error.stack); console.error(fixture.output); throw error
+  console.error('Recent page WebSocket frames:', JSON.stringify(pageFrames.slice(-60)))
+  console.error(error.stack); console.error(fixture.output); await fixture.retainDiagnostics(); throw error
 } finally {
   await writeFile(join(fixture.root, 'synthetic-peer-records.json'), JSON.stringify(records.map(({ body, full, kind, headers, scenario, planning }) => ({ body, full, kind, headers, scenario, planning })), null, 2))
   console.log(JSON.stringify({ ownedRoot: fixture.root, ownedHostPids: fixture.hostPids, ownedPeerPid: process.pid }))

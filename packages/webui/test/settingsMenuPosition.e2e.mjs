@@ -31,9 +31,12 @@ async function buildFixtureBundle() {
           sessions: Array.from({ length: 50 }, (_, i) => ({ id: 'demo/s' + i, displayName: 'Session ' + i, messageCount: 2, lastMessageTime: 100-i, parentSessionId: null })),
           agents: [], currentSession: 'demo/s0', currentView: view,
           onSelectSession: noop, onSelectArchitecture: noop, onSelectSearch: noop, onSelectSetup: () => setView('setup'), onSelectLogs: () => setView('logs'),
-          codePath: '/', codeNodeId: 'master', codeOpenInNewWindow: false, codeActive: false,
-          nodeTargets: [], onRefreshNodeTargets: noop, onOpenCode: noop, onCodeNodeChange: noop,
-          onCodePathChange: noop, onCodeOpenInNewWindowChange: noop, onCreateTerminalTab: noop,
+          nodesMenu: {
+            nodeTargets: [], onRefreshNodeTargets: noop, current: { nodeId: 'master', cwd: '/' },
+            openInNewWindow: false, onOpenInNewWindowChange: noop, onOpenCode: noop, onOpenTerminal: noop,
+            pending: { items: [], total: 0, nextOffset: null, offset: 0, setOffset: noop, error: '', refresh: async () => {}, watch: () => noop, interval: 30000 },
+            onNodesChanged: async () => {}, onOpenAllNodes: noop, active: false,
+          },
           onCreateAgent: async () => {}, onCreateSession: async () => {}, onToggleCollapsed: noop,
           idleNotificationModes: {}, onToggleIdleNotificationMode: noop,
         })

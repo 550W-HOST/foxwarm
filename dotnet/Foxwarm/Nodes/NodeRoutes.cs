@@ -106,16 +106,16 @@ internal static class NodeRoutes
             (body, _) =>
             {
                 var input = CommandInput(body, configuredBaseUrl);
-                return Task.FromResult(
-                    bootstrap.Commands(
-                        input.Url,
-                        input.Id,
-                        input.Directory,
-                        body.ContainsKey("authToken")
-                            ? Field(body, "authToken", "", "auth token")
-                            : null
-                    )
+                var result = bootstrap.Commands(
+                    input.Url,
+                    input.Id,
+                    input.Directory,
+                    body.ContainsKey("authToken")
+                        ? Field(body, "authToken", "", "auth token")
+                        : null
                 );
+                result["appDownloads"] = NodeBootstrap.AppDownloads();
+                return Task.FromResult(result);
             }
         );
         MapPost(
@@ -217,8 +217,16 @@ internal static class NodeRoutes
                 if (reissue)
                 {
                     var credential = hub.Reissue(id);
-                    result = bootstrap.ExistingCommand(url, id, launch, credential["authToken"]!.GetValue<string>());
-                    result["authToken"] = credential["authToken"]!.DeepClone();
+                    var token = credential["authToken"]!.GetValue<string>();
+                    result = bootstrap.ExistingCommand(url, id, launch, token);
+                    result["authToken"] = token;
+                    // A WebSocket Node can also take the replacement as a pairing link or QR code.
+                    if (!result["requiresToken"]!.GetValue<bool>())
+                        result["androidPairing"] = NodeBootstrap.AndroidPairing(
+                            result["baseUrl"]!.GetValue<string>(),
+                            id,
+                            token
+                        );
                 }
                 return Task.FromResult(result);
             });
@@ -346,7 +354,7 @@ internal static class NodeRoutes
         );
     }
 
-    private static (string Url, string Id, string Directory) CommandInput(
+    private static (string Url, string Id, string? Directory) CommandInput(
         JsonObject body,
         string? configured
     )
@@ -354,7 +362,8 @@ internal static class NodeRoutes
         var url = NodeBootstrap.OnboardingBaseUrl(body, configured);
         var id = Field(body, "nodeId", "my-node", "Node name", 48);
         ApprovedNodeRegistry.ValidateId(id);
-        return (url, id, Field(body, "installDir", "/opt/foxwarm-node", "installation directory"));
+        // Without installDir each platform's command uses its own default directory.
+        return (url, id, body.ContainsKey("installDir") ? Field(body, "installDir", "", "installation directory") : null);
     }
 
     private static string Field(

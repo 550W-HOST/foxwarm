@@ -33,6 +33,8 @@ Each [release](https://github.com/550W-HOST/foxwarm/releases/latest) provides:
 | [`foxwarm-desktop-win-x64-setup.exe`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-desktop-win-x64-setup.exe) | Windows x64 desktop app installer; see [Windows desktop app](#windows-desktop-app) |
 | [`foxwarm-desktop-win-x64.zip`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-desktop-win-x64.zip) | The same Windows desktop app as a portable ZIP |
 | [`foxwarm-desktop-osx-arm64.zip`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-desktop-osx-arm64.zip) | Apple Silicon Mac desktop app; macOS 15 or later, see [macOS desktop app](#macos-desktop-app) |
+| [`foxwarm-node-win-x64-setup.exe`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-node-win-x64-setup.exe) | Foxwarm Node for Windows x64, which connects this computer to a Foxwarm server as a Node; see [Foxwarm Node for Windows](#node-app-windows) |
+| [`foxwarm-node-osx-arm64.zip`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-node-osx-arm64.zip) | Foxwarm Node for Apple Silicon Macs; macOS 15 or later, see [Foxwarm Node for macOS](#node-app-macos) |
 | [`foxwarm-android-node.apk`](https://foxwarm.net/android) | Android Node app; Android 11 or later, sideload installation; see [Android Node](#android-node) |
 | [`SHA256SUMS`](https://github.com/550W-HOST/foxwarm/releases/latest/download/SHA256SUMS) | Checksums of the release files |
 
@@ -61,6 +63,44 @@ F9:E3:C6:5A:44:F3:08:23:D2:FF:23:DE:F4:70:8F:6E:8B:0C:42:42:18:70:85:69:3C:72:45
 ```
 
 Later releases use the same signing key and can update the app in place while keeping its data. If you installed a debug-signed development build, uninstall it before installing the release and pair again; uninstalling clears the saved credential.
+
+<a id="node-app-windows"></a>
+
+## Foxwarm Node for Windows
+
+Foxwarm Node connects a Windows computer to an existing Foxwarm server as a Node, so Agents can run commands and work with files on it. It runs in the notification area and needs Windows 10 or 11 on x64.
+
+Download [Foxwarm Node for Windows](https://foxwarm.net/node/windows). The app isn't signed yet, so Edge and Windows ask before you run it:
+
+1. Edge holds the download and says the file isn't commonly downloaded. Point to the download, choose **⋯**, then **Keep**.
+2. Edge asks you to make sure you trust the file (Publisher: Unknown). Open the arrow next to **Delete** and choose **Keep anyway**.
+3. Open the downloaded file. If Windows says **Windows protected your PC**, choose **More info**, then **Run anyway**.
+
+Setup installs Foxwarm Node for your Windows account, without administrator rights, into `%LOCALAPPDATA%\Programs\Foxwarm Node`, and adds it to the Start menu and to **Settings → Apps**. **Start Foxwarm Node when I sign in to Windows** is selected by default. Once installed, the app starts without these questions.
+
+To connect this computer, open **System → Nodes → New nodes** in the WebUI, choose **Windows** and **Foxwarm Node app**, check the name and choose **Connect**. When Edge asks whether to open Foxwarm Node, choose **Open**; Edge selects **Cancel** by default. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. Agents on that server can then run commands and read and change files on this computer without asking. To connect another computer, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that computer.
+
+Foxwarm Node keeps Agent files in `%USERPROFILE%\Foxwarm\agents`, and its connection, settings and logs in `%LOCALAPPDATA%\Foxwarm\Node`. Its menu shows the connection and running commands, and can pause the connection or stop commands. When it shows **Update available**, choose it to download the new setup and run it; the update keeps the connection. To uninstall, select Foxwarm Node in **Settings → Apps**. Uninstall asks whether to remove this computer's connection too, and keeps the files in the Agent folder.
+
+<a id="node-app-macos"></a>
+
+## Foxwarm Node for macOS
+
+Foxwarm Node connects a Mac to an existing Foxwarm server as a Node. It runs in the menu bar and needs macOS 15 or later on Apple Silicon; on an Intel Mac, use the [Node client](/docs/nodes/) instead.
+
+Download [Foxwarm Node for macOS](https://foxwarm.net/node/macos), open the ZIP and drag **Foxwarm Node** to **Applications**, then open it from there. Started from Downloads, it asks to be moved first. The app isn't signed or notarized yet, so macOS blocks its first start:
+
+1. macOS says **“Foxwarm Node” Not Opened**. Choose **Done**.
+2. Open **System Settings → Privacy & Security**. In **Security**, next to **“Foxwarm Node” was blocked to protect your Mac.**, choose **Open Anyway**.
+3. macOS asks **Open “Foxwarm Node”?** Choose **Open Anyway** and confirm with Touch ID or your password.
+
+If you prefer Terminal, remove the quarantine from the app you decided to trust instead: `xattr -dr com.apple.quarantine "/Applications/Foxwarm Node.app"`.
+
+To connect this Mac, open **System → Nodes → New nodes** in the WebUI, choose **macOS** and **Foxwarm Node app**, check the name and choose **Connect**. When Safari asks **Do you want to allow this website to open “Foxwarm Node”?**, choose **Allow**; **Always Allow** skips this question for that server next time. Foxwarm Node names the server and the Node and asks you to confirm; choose **Connect**. To connect another Mac, choose **Copy pairing code** in the WebUI, then **Paste pairing code** in Foxwarm Node's menu on that Mac.
+
+macOS asks before a command or file operation from Foxwarm Node uses your Documents, Desktop or Downloads folder or a removable or network volume, or before a command controls another app; the Agent waits until you answer. Agent files are in `~/Foxwarm/agents`, outside those folders. To let Agents use protected folders without asking, turn on Foxwarm Node in **System Settings → Privacy & Security → Full Disk Access**. Because the app isn't signed, macOS may ask again after an update.
+
+Foxwarm Node keeps its connection and settings in `~/Library/Application Support/Foxwarm/Node` and its logs in `~/Library/Logs/Foxwarm Node`. When its menu shows **Update available**, choose it to download the new version, quit Foxwarm Node, replace the app in Applications and open it again; macOS asks as on the first start. To uninstall, choose **More → Uninstall Foxwarm Node…** in its menu. It asks whether to remove this Mac's connection too, keeps the files in the Agent folder and moves the app to the Trash. If you deleted the app yourself, also delete `~/Library/LaunchAgents/net.foxwarm.node.plist` and the two folders above.
 
 ## Requirements
 

@@ -235,7 +235,9 @@ try {
   assert.deepEqual(fileResponse.__meta.resolvedPaths, [{ raw: join(repo, 'renamed.txt'), resolved: join(repo, 'renamed.txt'), nodeId: 'official-code' }]); assert(!JSON.stringify(fileResponse.response).includes('__foxwarmResolvedToolPaths'))
   assert.equal((await fixture.api('POST', '/api/sessions/main/cwd', { cwd: repo })).status, 200)
   await page.waitForFunction(repo => [...document.querySelectorAll('[data-session-header-subtitle]')].some(header => header.textContent.includes(repo)), {}, repo)
-  await page.waitForSelector('button[title="Create terminal tab"]:not([disabled])'); await page.click('button[title="Create terminal tab"]')
+  // The Sidebar's Nodes menu lists the Session's Node first and opens a terminal at its cwd.
+  const currentTerminal = '[data-nodes-row="official-code"][data-current] [data-node-launch="terminal"]'
+  await page.click('[data-sidebar-nav="nodes"]'); await page.waitForSelector(`${currentTerminal}:not([aria-disabled])`); await page.click(currentTerminal)
   const appTerminal = await until(async () => (await fixture.api('GET', '/api/terminals')).body.terminals.find(row => row.nodeId === 'official-code'), 'original App remote terminal')
   await page.waitForSelector('.xterm-screen, .xterm-rows'); await page.click('.xterm-screen, .xterm-rows'); await page.keyboard.type("printf 'APP-REMOTE\\n' > app-remote.txt"); await page.keyboard.press('Enter')
   assert.equal(appTerminal.cwd, repo)

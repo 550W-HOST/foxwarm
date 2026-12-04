@@ -115,25 +115,35 @@ internal sealed class SessionRuntime(SessionManager manager)
         await use.Owner.StartProcessing(retry: true);
     }
 
-    public async Task SubmitAndRunAsync(string id, QueueItem item)
+    public async Task SubmitAndRunAsync(
+        string id,
+        QueueItem item,
+        QueueDelivery delivery = QueueDelivery.Now
+    )
     {
         using var use = await manager.UseRequiredAsync(id);
         var owner = use.Owner;
-        await owner.Registry.Ingress.EnqueueAsync(owner.Id, item);
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
     }
 
     internal async Task SubmitAndRunAsync(
         SessionOwner owner,
         QueueItem item,
-        Action? beforeAdmission = null
+        Action? beforeAdmission = null,
+        QueueDelivery delivery = QueueDelivery.Now
     )
     {
         await manager.WaitForIdentityMutationAsync(owner.Id);
         manager.RequireFileIngressOwner(owner);
         if (beforeAdmission is null)
-            await owner.Registry.Ingress.EnqueueAsync(owner.Id, item);
+            await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
         else
-            await owner.Registry.Ingress.EnqueueCheckedAsync(owner.Id, item, beforeAdmission);
+            await owner.Registry.Ingress.EnqueueCheckedAsync(
+                owner.Id,
+                item,
+                beforeAdmission,
+                delivery
+            );
     }
 
     internal async Task SubmitChannelAsync(SessionOwner owner, QueueItem item, bool polled = false, string? receipt = null)
@@ -319,6 +329,21 @@ internal sealed class SessionRuntime(SessionManager manager)
         var owner = use.Owner;
         return await owner.Registry.Control.DequeueAsync(owner.Id);
     }
+
+    /// <summary>Changes the delivery of a queued WebUI message, or removes it when null.</summary>
+    public async Task<QueuedInputChange> ChangeQueuedInputAsync(
+        string id,
+        string clientMessageId,
+        QueueDelivery? delivery
+    )
+    {
+        var owner = await manager.RequiredAsync(id);
+        return await owner.Registry.Control.ChangeQueuedInputAsync(
+            owner.Id,
+            clientMessageId,
+            delivery
+        );
+    }
 }
 
 internal sealed partial class SessionOwner
@@ -373,7 +398,7 @@ internal sealed partial class SessionOwner
             if (external is not null)
                 external["canContinue"] = ClaudeRuntimeState.CanContinue(
                     envelope,
-                    state.Queue.Any(SessionCompactor.Ordinary)
+                    state.Queue.Any(SessionTurnRunner.Deliverable)
                 );
             return new SessionMetadata(
                 Id,

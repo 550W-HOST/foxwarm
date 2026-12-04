@@ -1,4 +1,5 @@
 import { isKnownCommand } from '../commandIngress'
+import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { applyToolCallActivity, type ToolCallActivity, type ToolCallActivityEvent } from '../toolCallActivity'
 import type { SessionQuestionsProjection } from '../sessionQuestions'
 import { CHAT_BOOTSTRAP_TAIL_LENGTH, peekPreparedChatHistory, peekPreparedChatArchive, discardPreparedChatHistory } from '../preparedChatHistory'
@@ -29,9 +30,11 @@ import {
   projectPendingSendQueue,
   reconcileHistoryMessage,
 } from '../chatHistoryState'
+import { t } from '../i18n/core'
 
 const HISTORY_BOOTSTRAP_TAIL_LENGTH = CHAT_BOOTSTRAP_TAIL_LENGTH
-type ArchivePageDirection = 'initial' | 'earlier' | 'later' | 'latest'
+// 'around' replaces the loaded pages with two pages surrounding a chosen seq (a turn jump).
+type ArchivePageDirection = 'initial' | 'earlier' | 'later' | 'latest' | 'around'
 
 type ChatSessionRecord = {
   id: string
@@ -188,7 +191,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       if (!request) {
         request = fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/context-blocks/${id}/expand`)
           .then(async response => {
-            if (!response.ok) throw new Error('History could not be loaded')
+            if (!response.ok) throw new Error(t('chat.history.failedShort'))
             return (await response.json()).messages as Message[]
           }).catch(error => { blockExpansionCache.delete(id); throw error })
         blockExpansionCache.set(id, request)
@@ -219,23 +222,31 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
   // A prepared Archive window is only a seed: its read can precede the
   // parallel active snapshot even when that snapshot already matches live state.
   const archiveSnapshotRevisionRef = useRef(-1)
-  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => void): Promise<Message[]> => {
+  // The last turn jump's seq, so Retry after a failed 'around' load repeats it.
+  const lastAroundSeqRef = useRef<number | undefined>(undefined)
+  const loadArchivePage = useCallback(async (direction: ArchivePageDirection = 'initial', beforePublish?: (rows: Message[]) => void, aroundSeq?: number): Promise<Message[]> => {
+    if (direction === 'around') {
+      aroundSeq ??= lastAroundSeqRef.current
+      if (aroundSeq === undefined) return []
+      lastAroundSeqRef.current = aroundSeq
+    }
     if (archiveRequestRef.current) {
-      if (direction !== 'latest') return []
+      if (direction !== 'latest' && direction !== 'around') return []
       archiveRequestRef.current.abort()
     }
     const controller = new AbortController()
     archiveRequestRef.current = controller
-    const restoringAnchor = direction === 'initial' && initialArchiveSeq !== undefined
+    const anchorSeq = direction === 'around' ? aroundSeq : direction === 'initial' ? initialArchiveSeq : undefined
+    const restoringAnchor = anchorSeq !== undefined
     setArchivePage(previous => ({ ...previous, loading: true, error: false, direction, ...(restoringAnchor ? { hasLater: true } : {}) }))
     const boundary = archiveBoundaryRef.current
-    const replace = direction === 'initial' || direction === 'latest'
+    const replace = direction === 'initial' || direction === 'latest' || direction === 'around'
     dispatchTimeline({ type: 'archive-start', replace })
     const seq = direction === 'earlier' ? boundary.firstSeq : direction === 'later' ? boundary.lastSeq : undefined
     const query = seq ? `?${direction === 'earlier' ? 'beforeSeq' : 'afterSeq'}=${seq}` : ''
     const fetchPage = async (pageQuery: string) => {
       const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/history/continuous${pageQuery}`, { signal: controller.signal })
-      if (!response.ok) throw new Error('History could not be loaded')
+      if (!response.ok) throw new Error(t('chat.history.failedShort'))
       return response.json()
     }
     try {
@@ -244,8 +255,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       let data
       if (restoringAnchor) {
         const [earlier, later] = await Promise.all([
-          fetchPage(`?beforeSeq=${initialArchiveSeq! + 1}`),
-          fetchPage(`?afterSeq=${initialArchiveSeq}`),
+          fetchPage(`?beforeSeq=${anchorSeq! + 1}`),
+          fetchPage(`?afterSeq=${anchorSeq}`),
         ])
         data = { messages: [...earlier.messages, ...later.messages],
           firstSeq: earlier.firstSeq ?? later.firstSeq, lastSeq: later.lastSeq ?? earlier.lastSeq,
@@ -676,7 +687,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         if (!isCurrent()) return true
         const missing = handleMissing(response)
         if (missing !== null) return missing
-        if (!response.ok) throw new Error(data.error || `Failed to fetch history (${response.status})`)
+        if (!response.ok) throw new Error(data.error || t('chat.history.fetchFailed', { status: response.status }))
         const snapshotMessages = Array.isArray(data.messages) ? data.messages : []
         await prepareSnapshotContext(snapshotMessages)
         if (!isCurrent()) return true
@@ -697,7 +708,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           if (!isCurrent()) return true
           const missing = handleMissing(response)
           if (missing !== null) return missing
-          if (!response.ok) throw new Error(data.error || `Failed to fetch recent history (${response.status})`)
+          if (!response.ok) throw new Error(data.error || t('chat.history.fetchRecentFailed', { status: response.status }))
           const tailMessages = Array.isArray(data.messages) ? data.messages : []
           await prepareSnapshotContext(tailMessages)
           if (!isCurrent()) return true
@@ -755,7 +766,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         const missing = handleMissing(response)
         if (missing !== null) return missing
         if (response.status === 409 && data.code === 'SESSION_HISTORY_BOUNDARY_STALE') return fetchAndApplyFull()
-        if (!response.ok) throw new Error(data.error || `Failed to reconcile history (${response.status})`)
+        if (!response.ok) throw new Error(data.error || t('chat.history.reconcileFailed', { status: response.status }))
         const appendedMessages = Array.isArray(data.messages) ? data.messages : []
         const pending = pendingQueueAppendRef.current
         const responseLatestSeq = typeof data.latestSeq === 'number' ? data.latestSeq : getLatestCommittedMessageSeq(appendedMessages)
@@ -1157,7 +1168,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       const timer = window.setTimeout(() => {
         if (pendingControlRef.current?.id !== id) return
         clearPendingControl()
-        setControlFeedback({ action, status: 'error', message: 'Action not confirmed', details: 'Check the session state before trying again.' })
+        setControlFeedback({ action, status: 'error', message: t('chat.control.notConfirmed'), details: t('chat.control.checkState') })
       }, 30000)
       pendingControlRef.current = { id, action, timer, accepted: false, queuedAtStart: sessionQueueLengthRef.current }
       setPendingControl(action)
@@ -1170,19 +1181,19 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       })
       if (!response.ok) {
         const data = await response.json().catch(() => ({}))
-        throw new Error(data?.error || `Command failed (${response.status})`)
+        throw new Error(data?.error || t('chat.control.commandFailed', { status: response.status }))
       }
       return true
     } catch (error) {
       if (action && pendingControlRef.current?.id === id) {
         clearPendingControl()
-        setControlFeedback({ action, status: 'error', message: 'Action not confirmed', details: error instanceof Error ? error.message.slice(0, 4096) : 'The request could not be completed.' })
+        setControlFeedback({ action, status: 'error', message: t('chat.control.notConfirmed'), details: error instanceof Error ? error.message.slice(0, 4096) : t('chat.control.requestFailed') })
       }
       return false
     }
   }, [clearPendingControl, sessionId, sessionMissing])
 
-  const sendMessage = useCallback(async ({ text, attachments }: { text: string; attachments: Array<{ ref: string; file: File }> }) => {
+  const sendMessage = useCallback(async ({ text, attachments, delivery = 'now' }: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => {
     if (sessionMissing || (!text.trim() && attachments.length === 0) || loading) return false
     if (!webUiIdentityMode && attachments.length === 0 && getSessionControlAction(text)) return sendSessionCommand(text.trim())
 
@@ -1205,7 +1216,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     } catch (err) {
       console.error('File upload failed:', err)
       setLoading(false)
-      setMessages(prev => [...prev, { role: 'model', parts: [{ text: `Error: ${err instanceof Error ? err.message : 'Failed to upload attachment'}` }], __meta: { temporary: true, timestamp: Date.now() } }])
+      setMessages(prev => [...prev, { role: 'model', parts: [{ text: t('chat.error.uploadAttachment', { error: err instanceof Error ? err.message : t('chat.error.uploadAttachmentFallback') }) }], __meta: { temporary: true, timestamp: Date.now() } }])
       return false
     }
 
@@ -1223,7 +1234,8 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
 
     const previewParts = buildReferencedAttachmentParts(messageText, attachmentDisplays)
 
-    const appendOptimistic = !isSlashCommand
+    const held = isHeldDelivery(delivery) && !isSlashCommand
+    const appendOptimistic = !isSlashCommand && !held
       && shouldAppendOptimisticMessage(sessionBusyRef.current, sessionQueueLengthRef.current)
     if (appendOptimistic) {
       pendingSentMessageIdsRef.current.add(clientMessageId)
@@ -1239,6 +1251,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
         parts: previewParts,
         timestamp: sendTimestamp,
         queued: true,
+        ...(held ? { delivery } : {}),
       })])
     }
 
@@ -1247,6 +1260,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
           parts,
           uploadedFiles: toLegacyUploadedFiles(uploadedFiles),
           ...(!isSlashCommand ? { clientMessageId } : {}),
+          ...(held ? { delivery } : {}),
       })
       if (!appendOptimistic && !isSlashCommand) {
         acceptedLocalQueueRef.current.set(clientMessageId, queuedMessagesRef.current)
@@ -1273,7 +1287,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
               message.__meta?.optimistic
               && getClientMessageId(message) === clientMessageId
             )),
-            createLocalSessionNotice('Message not confirmed', 'Draft kept.', e instanceof Error ? e.message : 'Failed to send message'),
+            createLocalSessionNotice(t('chat.send.notConfirmed'), t('chat.send.draftKept'), e instanceof Error ? e.message : t('chat.send.failed')),
           ]
       })
       setLoading(false)
@@ -1284,6 +1298,26 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     return true
   }, [loading, scheduleHistoryRefresh, sendSessionCommand, sessionId, sessionMissing, webUiIdentityMode])
 
+
+  /** Changes the delivery of, or removes, one of the user's queued messages; the queue then refreshes. */
+  const changeQueuedMessage = useCallback(async (clientMessageId: string, delivery: SendDelivery | null) => {
+    const path = `${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/queue/${encodeURIComponent(clientMessageId)}`
+    try {
+      const response = await fetch(path, delivery
+        ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delivery }) }
+        : { method: 'DELETE' })
+      // 409: it was delivered meanwhile; the refresh shows where it went.
+      if (!response.ok && response.status !== 409) {
+        const data = await response.json().catch(() => ({}))
+        throw new Error(data?.error || t('chat.queue.changeFailedStatus', { status: response.status }))
+      }
+    } catch (error) {
+      setMessages(prev => [...prev, createLocalSessionNotice(t('chat.queue.changeFailed'), (error instanceof Error && error.message) || t('chat.queue.changeFailedStatus', { status: 0 }))])
+    } finally {
+      queueRefreshNeededRef.current = true
+      scheduleHistoryRefresh()
+    }
+  }, [scheduleHistoryRefresh, sessionId])
 
   // Confirmed settings do not advance history/runtime authority or invalidate an active draft.
   const mergeConfirmedSettings = useCallback((settings: ConfirmedSessionSettings) => {
@@ -1350,6 +1384,7 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
     retryEarlierHistory,
     sendMessage,
     sendSessionCommand,
+    changeQueuedMessage,
     mergeConfirmedSettings,
   }
 }

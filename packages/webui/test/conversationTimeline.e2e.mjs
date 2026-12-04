@@ -610,7 +610,7 @@ test('Conversation keeps the 08:11 processing disclosure and 08:15 body under on
   await page.waitForFunction(() => document.querySelector('#timeline').textContent.includes('UNIT_DONE'))
   const expected = [new Date(base).toISOString(),new Date(base+660000).toISOString()]
   assert.deepEqual(await dividerTimes(), expected, 'the later request start is not a divider inside the processing/body unit')
-  assert.deepEqual(await headers(), ['Worked 10s · Waited 50s · 1 call','Worked 1m5s · Waited 2m'], 'visible communication separates work periods without duplicating measured work or wait')
+  assert.deepEqual(await headers(), ['Worked 10s · Waited 50s · 1 call','Worked 1m 5s · Waited 2m'], 'visible communication separates work periods without duplicating measured work or wait')
   assert.deepEqual(await page.$eval('#timeline', root => [...root.querySelectorAll('[data-timeline-time-separator], [data-timeline-activity], .foxwarm-assistant-message-card')].map(node => node.matches('[data-timeline-time-separator]') ? node.querySelector('time').dateTime : node.matches('[data-timeline-activity]') ? 'activity' : node.querySelector('.foxwarm-assistant-message-markdown').textContent.trim())), [...expected,'activity','activity','UNIT_DONE'])
   assert.equal(await countMatches('UNIT_DONE'),1)
   await page.evaluate(() => { window.unitBody=document.querySelector('#timeline .foxwarm-assistant-message-card') })
@@ -677,7 +677,7 @@ test('Activity omits each short overhead gap before summing waiting without chan
     return records
   }
   for (const [records,expected] of [
-    [work(.405,30,31),'Worked 1m2s · 1 call'],
+    [work(.405,30,31),'Worked 1m 2s · 1 call'],
     [work(.388,20,19),'Worked 40s · 1 call'],
     [work(.4,1,1,0,10),'Worked 21s · 10 calls'],
     [work(1.999,20,19),'Worked 40s · 1 call'],
@@ -725,7 +725,7 @@ test('Conversation clocks share logical request timing across a commentary prefi
   const expected = [base,base+1597055].map(value=>new Date(value).toISOString())
   assert.deepEqual(await dividerTimes(),expected,'neither a 75-second generation gap nor the suffix whole-request rewind is an idle separator')
   const unchanged = await headers()
-  assert.deepEqual(unchanged, ['Worked 1m14s', 'Worked 2m2s · Waited 14m36s · 3 calls · 1 received', 'Worked 59s'])
+  assert.deepEqual(unchanged, ['Worked 1m 14s', 'Worked 2m 2s · Waited 14m 36s · 3 calls · 1 received', 'Worked 59s'])
   await page.evaluate(() => { window.segmentBody=[...document.querySelectorAll('#timeline .foxwarm-assistant-message-card')].find(card => card.textContent.includes('SEGMENT_FINAL')); document.querySelectorAll('#timeline [aria-label="Expand activity"]').forEach(button=>button.click()) })
   await page.waitForFunction(() => document.querySelectorAll('#timeline [data-activity-details]').length===3)
   assert.deepEqual(await dividerTimes(),expected)

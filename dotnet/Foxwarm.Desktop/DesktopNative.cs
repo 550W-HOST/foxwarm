@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
+using Foxwarm.WindowsShell;
 using Microsoft.UI.Windowing;
 using Windows.Graphics;
 
@@ -8,7 +9,6 @@ namespace Foxwarm.Desktop;
 // WinUI owns the window and dispatcher; these Win32 APIs supply its tray and session messages.
 internal sealed class DesktopNative : IDisposable
 {
-    private const uint TrayMessage = 0x8001;
     private readonly nint hwnd;
     private readonly uint taskbarCreatedMessage;
     private readonly SubclassProcedure procedure;
@@ -17,7 +17,7 @@ internal sealed class DesktopNative : IDisposable
     private readonly Action shutdown;
     private readonly Action instances;
     private readonly nint icon;
-    private NotifyIconData tray;
+    private readonly WindowsTrayIcon tray;
     private bool disposed;
     private const int ShortcutId = 1;
 
@@ -28,9 +28,7 @@ internal sealed class DesktopNative : IDisposable
         this.exit = exit;
         this.shutdown = shutdown;
         hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
-        taskbarCreatedMessage = RegisterWindowMessage("TaskbarCreated");
-        if (taskbarCreatedMessage == 0)
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        taskbarCreatedMessage = WindowsTrayIcon.TaskbarCreatedMessage();
         procedure = WindowProcedure;
         if (!SetWindowSubclass(hwnd, procedure, 1, 0))
             throw new Win32Exception(Marshal.GetLastWin32Error());
@@ -48,20 +46,7 @@ internal sealed class DesktopNative : IDisposable
         icon = LoadImage(0, iconPath, 1, 0, 0, 0x10 | 0x40);
         if (icon == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error());
-        tray = new NotifyIconData
-        {
-            Size = (uint)Marshal.SizeOf<NotifyIconData>(),
-            Window = hwnd,
-            Id = 1,
-            Flags = 1 | 2 | 4,
-            CallbackMessage = TrayMessage,
-            Icon = icon,
-            Tip = "Foxwarm",
-            Info = "",
-            InfoTitle = "",
-        };
-        if (!ShellNotifyIcon(0, ref tray))
-            throw new Win32Exception(Marshal.GetLastWin32Error());
+        tray = new WindowsTrayIcon(hwnd, 1, icon, "Foxwarm");
     }
 
     internal void Foreground() => SetForegroundWindow(hwnd);
@@ -91,13 +76,13 @@ internal sealed class DesktopNative : IDisposable
         {
             // Explorer recreates the taskbar without retaining notification icons.
             if (!disposed)
-                ShellNotifyIcon(0, ref tray);
+                tray.Restore();
             return 0;
         }
 
         switch (message)
         {
-            case TrayMessage:
+            case WindowsTrayIcon.CallbackMessage:
                 if ((uint)lParam == 0x203) // WM_LBUTTONDBLCLK
                     open();
                 else if ((uint)lParam == 0x205) // WM_RBUTTONUP
@@ -124,28 +109,21 @@ internal sealed class DesktopNative : IDisposable
 
     private void ShowMenu()
     {
-        var menu = CreatePopupMenu();
-        try
-        {
-            AppendMenu(menu, 0, 1, "Open");
-            AppendMenu(menu, 0, 3, "Switch instance…");
-            AppendMenu(menu, 0x800, 0, null); // MF_SEPARATOR
-            AppendMenu(menu, 0, 2, "Exit");
-            GetCursorPos(out var point);
-            SetForegroundWindow(hwnd);
-            var selected = TrackPopupMenu(menu, 0x100 | 0x2, point.X, point.Y, 0, hwnd, 0);
-            PostMessage(hwnd, 0, 0, 0);
-            if (selected == 1)
-                open();
-            else if (selected == 2)
-                exit();
-            else if (selected == 3)
-                instances();
-        }
-        finally
-        {
-            DestroyMenu(menu);
-        }
+        var selected = WindowsPopupMenu.Show(
+            hwnd,
+            [
+                new(1, "Open"),
+                new(3, "Switch instance…"),
+                WindowsMenuItem.Line,
+                new(2, "Exit"),
+            ]
+        );
+        if (selected == 1)
+            open();
+        else if (selected == 2)
+            exit();
+        else if (selected == 3)
+            instances();
     }
 
     public void Dispose()
@@ -154,26 +132,9 @@ internal sealed class DesktopNative : IDisposable
             return;
         ActivateShortcut(false);
         disposed = true;
-        ShellNotifyIcon(2, ref tray);
+        tray.Dispose();
         RemoveWindowSubclass(hwnd, procedure, 1);
         DestroyIcon(icon);
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct NotifyIconData
-    {
-        public uint Size;
-        public nint Window;
-        public uint Id, Flags, CallbackMessage;
-        public nint Icon;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string Tip;
-        public uint State, StateMask;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string Info;
-        public uint Timeout;
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string InfoTitle;
-        public uint InfoFlags;
-        public Guid Guid;
-        public nint BalloonIcon;
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -202,10 +163,6 @@ internal sealed class DesktopNative : IDisposable
     [DllImport("comctl32.dll")]
     private static extern nint DefSubclassProc(nint hwnd, uint message, nuint wParam, nint lParam);
 
-    [DllImport("shell32.dll", EntryPoint = "Shell_NotifyIconW", SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool ShellNotifyIcon(uint operation, ref NotifyIconData data);
-
     [DllImport("user32.dll", EntryPoint = "LoadImageW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern nint LoadImage(nint instance, string name, uint type, int width, int height, uint flags);
 
@@ -216,9 +173,6 @@ internal sealed class DesktopNative : IDisposable
     [DllImport("user32.dll", EntryPoint = "MessageBoxW", CharSet = CharSet.Unicode)]
     private static extern int MessageBox(nint hwnd, string text, string title, uint type);
 
-    [DllImport("user32.dll")]
-    private static extern nint CreatePopupMenu();
-
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool RegisterHotKey(nint window, int id, uint modifiers, uint key);
@@ -227,31 +181,9 @@ internal sealed class DesktopNative : IDisposable
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool UnregisterHotKey(nint window, int id);
 
-    [DllImport("user32.dll", EntryPoint = "AppendMenuW", CharSet = CharSet.Unicode)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool AppendMenu(nint menu, uint flags, nuint id, string? text);
-
-    [DllImport("user32.dll")]
-    private static extern uint TrackPopupMenu(nint menu, uint flags, int x, int y, int reserved, nint hwnd, nint rect);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool DestroyMenu(nint menu);
-
-    [DllImport("user32.dll")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool GetCursorPos(out Point point);
-
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool SetForegroundWindow(nint hwnd);
-
-    [DllImport("user32.dll", EntryPoint = "PostMessageW")]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool PostMessage(nint hwnd, uint message, nuint wParam, nint lParam);
-
-    [DllImport("user32.dll", EntryPoint = "RegisterWindowMessageW", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern uint RegisterWindowMessage(string message);
 
     [DllImport("user32.dll")]
     private static extern uint GetDpiForWindow(nint hwnd);

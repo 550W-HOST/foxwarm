@@ -33,12 +33,16 @@ import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsCha
 import { defaultNodeTarget, getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
+import type { NodesMenuOptions } from './components/NodesMenu'
+import { useNodePendingApprovals } from './components/NodeOnboardingModal'
+import type { SystemNodeLaunch } from './components/SystemNodes'
 import { parseTerminalRegistry, requestTerminalKill, terminalKillConfirmation, type TerminalRegistryRecord } from './terminalRegistry'
 import { reloadInstallationChatDefaults, useChatPreferences } from './chatPreferences'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
+import { useDragAccessibility } from './components/dragAccessibility'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
 
@@ -534,6 +538,8 @@ function App() {
   const launcherCodeNodeId = codeMasterState === true || codeNodeId !== 'master'
     ? codeNodeId
     : (nodeOnlyTargets.find(node => getNodeTargetAvailability(node, 'vscode-fs').available) ?? nodeOnlyTargets[0])?.id ?? codeNodeId
+  // The first directory load has completed or failed: until then a Node missing from it is loading, not unavailable.
+  const [nodeTargetsLoaded, setNodeTargetsLoaded] = useState(false)
 
 
   const tabsById = useWorkbenchStore((state) => state.tabsById)
@@ -563,6 +569,7 @@ function App() {
   const closingRouteTabIdsRef = useRef<Set<string>>(new Set())
   const didInitializeEmptyWorkbenchRef = useRef(false)
   const dragSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const dragAccessibility = useDragAccessibility()
 
   const allTabs = useMemo(() => Object.values(tabsById), [tabsById])
   const openTerminalIds = useMemo(() => new Set(allTabs.flatMap((tab) => tab.type === 'terminal' && tab.terminalId ? [tab.terminalId] : [])), [allTabs])
@@ -600,6 +607,13 @@ function App() {
     })
     return selectVisibleSessionIds(activeSessionIds, !isMobile || !showSessionList)
   }, [isMobile, showSessionList, focusedPane, paneNodes, tabsById])
+  // Node approvals for the Sidebar's Nodes dot, shared with System › Nodes: slow in the background,
+  // fast while System › Nodes, the Nodes menu or New nodes shows them.
+  const systemNodesVisible = !isMobile && paneNodes.some(pane => {
+    const tab = !pane.collapsed && pane.activeTabId ? tabsById[pane.activeTabId] : null
+    return tab?.type === 'agents' && tab.section === 'nodes'
+  })
+  const nodePendingApprovals = useNodePendingApprovals(!isMobile, { background: true, watched: systemNodesVisible })
   const exactSessionIds = useMemo(() => allTabs.flatMap(tab => isChatTab(tab) ? [tab.sessionId] : []), [allTabs])
   const boundedSessions = useBoundedSessionList({ focusIds: currentContextSessionId ? [currentContextSessionId] : [], exactIds: exactSessionIds, includeGlobalSummary: true, groupable: true, childWindow: 'recent' })
   const sessions = boundedSessions.knownSessions
@@ -844,6 +858,8 @@ function App() {
     } catch (error) {
       console.error('Failed to fetch nodes:', error)
       setNodeTargetsError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setNodeTargetsLoaded(true)
     }
   }
 
@@ -1291,6 +1307,26 @@ function App() {
     onOpen: (terminal) => openTerminalTab({ terminalId: terminal.id }),
     onKill: (terminal) => { void killTerminal(terminal) },
     onRefresh: () => { void fetchActiveTerminals() },
+  }
+
+  const nodeLaunch: SystemNodeLaunch = {
+    current: { nodeId: currentContextSessionRecord?.currentNode, cwd: currentContextSessionRecord?.cwd },
+    onOpenCode: (nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' }),
+    onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/' }),
+  }
+  const nodesMenuOptions: NodesMenuOptions = {
+    ...nodeLaunch,
+    nodeTargets,
+    nodeTargetsError,
+    nodeTargetsLoaded,
+    onRefreshNodeTargets: () => { void fetchNodeTargets() },
+    openInNewWindow: codeOpenInNewWindow,
+    onOpenInNewWindowChange: updateCodeOpenInNewWindow,
+    terminalList: terminalListOptions,
+    pending: nodePendingApprovals,
+    onNodesChanged: fetchNodeTargets,
+    onOpenAllNodes: () => openNodesTab(),
+    active: focusedActiveTab?.type === 'vscode' || focusedActiveTab?.type === 'terminal',
   }
 
   const closeTerminalTabsFor = (terminalId: string) => {
@@ -1826,6 +1862,8 @@ function App() {
             sessionsRequest={sessionsFilterRequest}
             usageRequest={usageRequest}
             onOpenSetupAuthorization={() => openSetupView({ tab: 'authorization' })}
+            nodeLaunch={nodeLaunch}
+            nodePendingApprovals={isMobile ? undefined : nodePendingApprovals}
             onOpenAgentMemory={!codeMaster ? undefined : (memoryRoot: string, filePath?: string) => {
               const workspace = { nodeId: 'master', path: memoryRoot }
               if (filePath) openCodeFile({ kind: 'openFile', nodeId: 'master', path: filePath }, workspace)
@@ -2196,6 +2234,7 @@ function App() {
   const renderWorkbenchSurface = (content: ReactNode) => (
     <DndContext
       sensors={dragSensors}
+      accessibility={dragAccessibility}
       collisionDetection={(args) => {
         const collisions = pointerWithin(args)
         if (args.active.data.current?.type === 'pane') {
@@ -2295,9 +2334,7 @@ function App() {
           codePath={codePath}
           codeNodeId={launcherCodeNodeId}
           codeNodeRequired={codeMasterState !== true}
-          codeNodeChosen={codeMasterState === true || codeNodeId !== 'master'}
           codeOpenInNewWindow={codeOpenInNewWindow}
-          codeActive={focusedActiveTab?.type === 'vscode'}
           nodeTargets={nodeTargets}
           nodeTargetsError={nodeTargetsError}
           onRefreshNodeTargets={() => { void fetchNodeTargets() }}
@@ -2343,21 +2380,7 @@ function App() {
             onSelectSetup={openSetupView}
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
-            codePath={codePath}
-            codeNodeId={launcherCodeNodeId}
-          codeNodeRequired={codeMasterState !== true}
-          codeNodeChosen={codeMasterState === true || codeNodeId !== 'master'}
-            codeOpenInNewWindow={codeOpenInNewWindow}
-            codeActive={focusedActiveTab?.type === 'vscode'}
-            nodeTargets={nodeTargets}
-            nodeTargetsError={nodeTargetsError}
-            onRefreshNodeTargets={() => { void fetchNodeTargets() }}
-            onOpenCode={(nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' })}
-            onCodeNodeChange={updateCodeNodeId}
-            onCodePathChange={updateCodePath}
-            onCodeOpenInNewWindowChange={updateCodeOpenInNewWindow}
-            onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || defaultNodeTarget(nodeTargets, currentContextSessionRecord?.currentNode, 'vscode-pty'), path: options?.path || currentContextSessionRecord?.cwd || '/' })}
-            terminalList={terminalListOptions}
+            nodesMenu={nodesMenuOptions}
             onCreateAgent={handleCreateAgent}
             onCreateSession={handleCreateSession}
             onToggleCollapsed={() => setSidebarCollapsed(true)}
@@ -2387,6 +2410,7 @@ function App() {
           onCreateSession={handleQuickCreateSession}
           onToggleCollapsed={() => setSidebarCollapsed(false)}
           unreadSessionIds={unreadSessionIds}
+          nodesMenu={nodesMenuOptions}
         />
       )}
       <div className="foxwarm-workbench-frame flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">

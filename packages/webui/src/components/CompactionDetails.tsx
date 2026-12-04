@@ -1,12 +1,16 @@
 import { Fragment, type ReactNode } from 'react'
-import { compactionTriggerLabels } from '../runtimeStatus'
+import { compactionTriggerLabel } from '../runtimeStatus'
+import { t } from '../i18n/core'
+import { formatCount } from '../i18n/format'
+import { useI18n } from '../i18n/react'
 import type { FunctionResponse, MessageCompaction } from './chatShared'
 
 type Planner = NonNullable<MessageCompaction['planner']>
 type Outcome = 'rejected' | 'repair' | 'repair-failed' | 'repair-canceled' | 'canceled'
-const outcomeLabels: Record<Outcome, string> = {
-  rejected: 'Rejected', repair: 'Repaired', 'repair-failed': 'Repair failed', 'repair-canceled': 'Repair canceled', canceled: 'Canceled',
-}
+const outcomeKeys = {
+  rejected: 'timeline.compaction.outcome.rejected', repair: 'timeline.compaction.outcome.repaired', 'repair-failed': 'timeline.compaction.outcome.repairFailed',
+  'repair-canceled': 'timeline.compaction.outcome.repairCanceled', canceled: 'timeline.compaction.outcome.canceled',
+} as const satisfies Record<Outcome, string>
 
 function feedbackOutcome({ name, response }: FunctionResponse): Outcome | undefined {
   if (response?.error != null) return 'rejected'
@@ -53,8 +57,7 @@ const compactCount = (count: number) => {
   const unit = count < 1_000_000 ? 1000 : 1_000_000
   return `${Number((count / unit).toFixed(count < unit * 10 ? 1 : 0))}${unit === 1000 ? 'k' : 'M'}`
 }
-const exactCount = (count: number) => count.toLocaleString()
-const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`
+const exactCount = (count: number) => formatCount(count)
 
 function tokenFacts({ inputTokens, cachedTokens, outputTokens, reasoningTokens }: Usage, compact: boolean) {
   const format = compact ? compactCount : exactCount
@@ -62,26 +65,28 @@ function tokenFacts({ inputTokens, cachedTokens, outputTokens, reasoningTokens }
   if (cachedTokens != null) {
     const total = inputTokens != null ? cachedTokens + inputTokens : 0
     const share = !compact && total > 0 ? ` (${Math.round(100 * cachedTokens / total)}%)` : ''
-    facts.push(compact ? `${format(cachedTokens)} cached` : `Cached ${format(cachedTokens)}${share}`)
+    facts.push(compact ? t('timeline.compaction.cachedShort', { count: format(cachedTokens) }) : t('timeline.compaction.cached', { count: format(cachedTokens), share }))
   }
   if (inputTokens != null) {
-    facts.push(compact ? `${format(inputTokens)} input` : `Input ${format(inputTokens)}`)
+    facts.push(compact ? t('timeline.compaction.inputShort', { count: format(inputTokens) }) : t('timeline.compaction.input', { count: format(inputTokens) }))
   }
   if (outputTokens != null) {
-    const reasoning = reasoningTokens != null ? ` (${format(reasoningTokens)} reasoning)` : ''
-    facts.push(compact ? `${format(outputTokens)} output` : `Output ${format(outputTokens)}${reasoning}`)
+    facts.push(compact ? t('timeline.compaction.outputShort', { count: format(outputTokens) })
+      : reasoningTokens != null ? t('timeline.compaction.outputReasoning', { count: format(outputTokens), reasoning: format(reasoningTokens) })
+        : t('timeline.compaction.output', { count: format(outputTokens) }))
   } else if (!compact && reasoningTokens != null) {
-    facts.push(`${format(reasoningTokens)} reasoning`)
+    facts.push(t('timeline.compaction.reasoning', { count: format(reasoningTokens) }))
   }
   return facts
 }
 
 export function compactionSummary({ planner, blocks, trigger }: MessageCompaction): string {
   const facts = []
-  if (trigger && compactionTriggerLabels[trigger]) facts.push(compactionTriggerLabels[trigger])
-  if (blocks) facts.push(counted(blocks.length, 'block'))
+  const triggerLabel = compactionTriggerLabel(trigger)
+  if (triggerLabel) facts.push(triggerLabel)
+  if (blocks) facts.push(t('timeline.compaction.blocks', { count: blocks.length }))
   if (planner?.usage) facts.push(...tokenFacts(planner.usage, true))
-  if (planner?.steps != null && planner.steps > 1) facts.push(counted(planner.steps, 'round'))
+  if (planner?.steps != null && planner.steps > 1) facts.push(t('timeline.compaction.rounds', { count: planner.steps }))
   return facts.join(' · ')
 }
 
@@ -93,27 +98,29 @@ export default function CompactionDetails({ compaction, placement }: {
   compaction: MessageCompaction
   placement?: { currentNode?: string; cwd?: string }
 }) {
+  useI18n()
   const { planner, blocks, trigger } = compaction
+  const triggerLabel = compactionTriggerLabel(trigger)
   const calls = planner ? plannerCalls(planner) : []
   const rounds = planner?.steps
   const showCalls = calls.length > 0 && !(rounds === 1 && calls.length === 1 && !calls[0].outcome)
   const tokens = planner?.usage ? tokenFacts(planner.usage, false) : []
   return <dl data-compaction-details className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-1 py-1 text-xs leading-[1.125rem] tabular-nums text-fw-text">
-    {trigger && compactionTriggerLabels[trigger] && <Detail label="Trigger">{compactionTriggerLabels[trigger]}</Detail>}
-    {blocks && <Detail label="New blocks">{blocks.length ? <div className="flex flex-wrap gap-1">
+    {triggerLabel && <Detail label={t('runtimeStatus.detail.trigger')}>{triggerLabel}</Detail>}
+    {blocks && <Detail label={t('timeline.compaction.newBlocks')}>{blocks.length ? <div className="flex flex-wrap gap-1">
       {blocks.map(({ id, level }) => <code key={id} className="rounded bg-fw-neutral-surface px-1.5 text-[11px] ring-1 ring-inset ring-fw-border/60">B#{id} L{level}</code>)}
     </div> : '0'}</Detail>}
-    {tokens.length > 0 && <Detail label="Tokens">{tokens.map((fact, i) => <Fragment key={i}>
+    {tokens.length > 0 && <Detail label={t('timeline.compaction.tokens')}>{tokens.map((fact, i) => <Fragment key={i}>
       {i > 0 && ' · '}<span className="inline-block max-w-full">{fact}</span>
     </Fragment>)}</Detail>}
-    {(rounds != null || showCalls) && <Detail label="Planner">
-      {rounds != null && counted(rounds, 'round')}{rounds != null && showCalls && ': '}
+    {(rounds != null || showCalls) && <Detail label={t('timeline.compaction.planner')}>
+      {rounds != null && (showCalls ? t('timeline.compaction.roundsWithCalls', { count: rounds }) : t('timeline.compaction.rounds', { count: rounds }))}
       {showCalls && calls.map(({ name, outcome }, i) => <Fragment key={i}>
         {i > 0 && <span className="text-fw-text-muted"> → </span>}
-        <code>{name}</code>{outcome && <> <span data-planner-outcome={outcome} className="inline-block rounded bg-fw-neutral-surface px-1.5 text-[10px] font-medium leading-4 text-fw-text-muted ring-1 ring-inset ring-fw-border/50">{outcomeLabels[outcome]}</span></>}
+        <code>{name}</code>{outcome && <> <span data-planner-outcome={outcome} className="inline-block rounded bg-fw-neutral-surface px-1.5 text-[10px] font-medium leading-4 text-fw-text-muted ring-1 ring-inset ring-fw-border/50">{t(outcomeKeys[outcome])}</span></>}
       </Fragment>)}
     </Detail>}
-    {(placement?.currentNode || placement?.cwd) && <Detail label="Node">{placement.currentNode}{placement.currentNode && placement.cwd && ' '}
+    {(placement?.currentNode || placement?.cwd) && <Detail label={t('runtimeStatus.detail.node')}>{placement.currentNode}{placement.currentNode && placement.cwd && ' '}
       {placement.cwd && <code className="text-fw-text-muted">{placement.cwd}</code>}
     </Detail>}
   </dl>

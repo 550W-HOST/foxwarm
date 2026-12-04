@@ -1,4 +1,5 @@
 import { API_BASE_PATH } from './config'
+import { t } from './i18n'
 
 /** One running terminal as listed by `/terminals`, across Nodes. */
 export type TerminalRegistryRecord = {
@@ -35,20 +36,13 @@ export function terminalShellName(shell: string): string {
   return name.replace(/\.exe$/i, '')
 }
 
-/** Compact age of a terminal for list rows: `now`, `5m`, `3h`, `2d`. */
-export function formatTerminalAge(createdAt: number, now: number): string {
-  if (!Number.isFinite(createdAt) || createdAt <= 0) return ''
-  const minutes = Math.floor(Math.max(0, now - createdAt) / 60_000)
-  if (minutes < 1) return 'now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  if (hours < 24) return `${hours}h`
-  return `${Math.floor(hours / 24)}d`
-}
-
 export function terminalKillConfirmation(terminal: { cwd?: string; nodeId?: string }): string {
-  const where = [terminal.cwd, terminal.nodeId ? `on ${terminal.nodeId}` : ''].filter(Boolean).join(' ')
-  return `Kill the terminal${where ? ` in ${where}` : ''}? Programs running in it will stop.`
+  const path = terminal.cwd
+  const node = terminal.nodeId
+  if (path && node) return t('nodes.terminals.killConfirmPathNode', { path, node })
+  if (path) return t('nodes.terminals.killConfirmPath', { path })
+  if (node) return t('nodes.terminals.killConfirmNode', { node })
+  return t('nodes.terminals.killConfirm')
 }
 
 /** Ends a terminal's process. A terminal that is already gone counts as ended. */

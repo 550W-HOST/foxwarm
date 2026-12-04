@@ -438,28 +438,50 @@ internal sealed partial class SessionManager
                             "sessionId",
                             "message",
                             "currentSessionTurnAction",
+                            "delivery",
                             .. RemovedHandoffFields,
                         ],
                         ["sessionId", "message"]
                     );
                     var after = CurrentSessionTurnAction(args);
+                    var delivery = OptionalString(args, "delivery") switch
+                    {
+                        null or "now" => QueueDelivery.Now,
+                        "no_wake" => QueueDelivery.NoWake,
+                        "when_idle" => QueueDelivery.WhenIdle,
+                        _ => throw new InvalidDataException(
+                            "delivery must be now, no_wake or when_idle."
+                        ),
+                    };
+                    if (delivery == QueueDelivery.NoWake && after == "wait")
+                        throw new InvalidDataException(
+                            "currentSessionTurnAction=wait can't be combined with delivery=no_wake: the message doesn't wake the target, so it may never reply."
+                        );
                     var requested = RequiredString(args, "sessionId");
+                    var deliveredNow = new System.Runtime.CompilerServices.StrongBox<bool>();
                     var target = await SendAsync(
                         source,
                         requested,
                         RequiredString(args, "message"),
                         toolScriptRunId: toolScriptRunId,
-                        delivered: sessionMessageDelivered
+                        delivered: sessionMessageDelivered,
+                        delivery: delivery,
+                        deliveredNow: deliveredNow
                     );
-                    return (
-                        Output(
-                            target == requested
-                                ? $"Message sent to session `{target}`"
-                                : $"Message sent to session `{target}` (requested `{requested}`)",
-                            after == "wait" ? target : null
-                        ),
-                        after == "end_turn"
-                    );
+                    var sent =
+                        target == requested
+                            ? $"Message sent to session `{target}`"
+                            : $"Message sent to session `{target}` (requested `{requested}`)";
+                    sent = delivery switch
+                    {
+                        QueueDelivery.NoWake => $"{sent} without waking it.",
+                        QueueDelivery.WhenIdle when deliveredNow.Value =>
+                            $"{sent}; `{target}` was idle, so it was delivered now.",
+                        QueueDelivery.WhenIdle =>
+                            $"{sent}; it will be delivered when `{target}` is idle.",
+                        _ => sent,
+                    };
+                    return (Output(sent, after == "wait" ? target : null), after == "end_turn");
                 }
                 case "refresh_session_snapshot":
                 {

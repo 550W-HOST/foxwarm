@@ -383,6 +383,12 @@ internal static class AgentToolDefinitions
                             "end_turn",
                             "wait"
                         ),
+                        ["delivery"] = Choice(
+                            "When the target reads the message. now (default): wakes an idle or waiting target; a running target reads it at its next step. no_wake: doesn't start a turn or end a wait; a running target reads it at its next step, otherwise the target reads it the next time something wakes it. when_idle: held while the target is running or waiting, and delivered when it would otherwise go idle; delivered at once to an idle target.",
+                            "now",
+                            "no_wake",
+                            "when_idle"
+                        ),
                     },
                     "sessionId",
                     "message"

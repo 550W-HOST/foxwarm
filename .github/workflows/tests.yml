@@ -12,8 +12,6 @@ on:
       hosted_candidate:
         description: 'Full candidate commit for that rollout (required with hosted_baseline)'
         type: string
-  schedule:
-    - cron: '17 3 * * *'
 
 permissions:
   contents: read

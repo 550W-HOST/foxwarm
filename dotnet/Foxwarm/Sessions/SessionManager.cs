@@ -962,6 +962,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             secrets: secrets,
             threadAvailability: threadAvailability
         );
+        JsonArray Definitions(ConcreteHostModel leaf) =>
+            ModelDefinitions(CaptureModelTools(hosted), leaf);
         var chat = new SessionChatService(
             requests,
             clientOptions,
@@ -976,7 +978,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     new JsonObject { ["text"] = update.Text, ["reasoning"] = update.Reasoning }
                 );
             },
-            () => ModelDefinitions(hosted),
+            Definitions,
             Tasks
         );
         var registry = new SessionRegistry(
@@ -1005,7 +1007,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             clientOptions,
             requests,
             memory,
-            () => ModelDefinitions(hosted)
+            Definitions
         );
         registry.OnTurnFailure = async (error, durable) =>
         {

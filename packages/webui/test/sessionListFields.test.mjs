@@ -13,6 +13,7 @@ const result = await build({
 })
 const {
   SESSION_LIST_DETAILED_FIELDS,
+  SESSION_LIST_DETAILED_OPTIONS,
   DEFAULT_SESSION_LIST_DETAILED_FIELDS,
   SESSION_LIST_DETAILED_FIELDS_KEY,
   loadSessionListDetailedFields,
@@ -34,7 +35,10 @@ test('detailed field defaults, order, and browser-local storage parsing', () => 
     'children',
     'sessionId',
   ])
+  // The Status line toggle comes first and is stored with the fields.
+  assert.deepEqual([...SESSION_LIST_DETAILED_OPTIONS], ['status', ...SESSION_LIST_DETAILED_FIELDS])
   assert.deepEqual(DEFAULT_SESSION_LIST_DETAILED_FIELDS, {
+    status: true,
     model: true,
     node: true,
     cwd: false,
@@ -63,8 +67,13 @@ test('detailed field defaults, order, and browser-local storage parsing', () => 
     },
   )
 
+  // A selection saved before the Status toggle existed keeps the Status line on.
+  const legacy = { model: false, node: true, cwd: false, cost: false, runningExecs: false, children: false, sessionId: false }
+  assert.deepEqual(loadSessionListDetailedFields({ getItem: () => JSON.stringify(legacy) }), { ...legacy, status: true })
+  assert.equal(loadSessionListDetailedFields({ getItem: () => JSON.stringify({ ...legacy, status: false }) }).status, false)
+
   const saved = new Map()
-  const custom = { ...DEFAULT_SESSION_LIST_DETAILED_FIELDS, cwd: true, sessionId: true, cost: false }
+  const custom = { ...DEFAULT_SESSION_LIST_DETAILED_FIELDS, status: false, cwd: true, sessionId: true, cost: false }
   saveSessionListDetailedFields(custom, { setItem: (k, v) => saved.set(k, v) })
   assert.deepEqual(loadSessionListDetailedFields({ getItem: k => saved.get(k) ?? null }), custom)
 })

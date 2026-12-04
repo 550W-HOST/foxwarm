@@ -38,6 +38,16 @@ async function click(text) {
   const button = await page.evaluateHandle(text => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === text || button.getAttribute('aria-label') === text), text)
   assert(button.asElement(), 'Button: ' + text); await button.asElement().click(); await button.dispose()
 }
+// The dialog is platform-first; methods other than the recommended one sit under Other methods.
+async function platform(id) {
+  await page.waitForSelector(`[data-node-platform="${id}"]:not(:disabled)`)
+  await page.click(`[data-node-platform="${id}"]`)
+}
+async function pick(platformId, method) {
+  await platform(platformId)
+  if (!await page.$(`[data-node-method="${method}"]`)) await page.click('[data-node-other-methods]')
+  await page.click(`[data-node-method="${method}"]:not(:disabled)`)
+}
 async function assertQr(selector, value) {
   const { modules } = QRCode.create(value, { errorCorrectionLevel: 'M' })
   const actual = await page.$eval(selector, (image, size) => {
@@ -114,11 +124,11 @@ try {
   assert((await command()).includes(pairingToken))
   assert.deepEqual(await approved(), [])
   failBrowser = true
-  await click('Browser')
+  await platform('browser')
   await page.waitForFunction(() => document.querySelector('[role="alert"]')?.textContent === 'Could not load Browser setup.')
   assert.equal(await page.$eval('[aria-label="Browser pairing token"]', input => input.value), '')
   assert.equal(requests.filter(request => request.url.endsWith('/onboarding/browser')).length, 1, 'failed setup is not retried automatically')
-  await click('Browser')
+  await platform('browser')
   assert.equal(await page.$('[data-node-command]'), null)
   assert.equal(await page.$eval('a[download]', link => new URL(link.href).pathname), prefix + '/node/browser-extension.zip')
   await page.waitForFunction(token => document.querySelector('[aria-label="Browser pairing token"]')?.value === token, {}, pairingToken)
@@ -161,7 +171,7 @@ try {
   await replace('Browser Main server address', host)
   assert.equal(await page.$eval('[aria-label="Browser Main server address"]', input => input.value), host)
   assert.equal(requests.filter(request => request.url.includes('/onboarding/create')).length, 0)
-  await click('Linux CLI')
+  await pick('linux', 'bareMetal')
   assert.equal(await page.$('[data-node-command]'), null, 'edited Browser address invalidates stale pairing commands')
   await click('Update command'); await readyCommand('--pairing=')
   // The default mode still runs the actual shared-token request/approve/register lifecycle.
@@ -180,10 +190,10 @@ try {
   assert.equal(credential.baseUrl, host)
   assert.match(token, /^[a-f0-9]{64}$/)
   assert.deepEqual((await approved()).sort(), ['browser-direct', 'paired-browser'])
-  await click('Browser')
+  await platform('browser')
   assert.equal(await page.$eval('[aria-label="Browser pairing token"]', input => input.value), pairingToken, 'Browser always uses the shared token, not the created Node credential')
   assert.equal(requests.filter(request => request.url.endsWith('/onboarding/browser')).length, browserReads, 'method switching reuses the modal-owned shared token')
-  await click('Linux CLI'); await page.click('[role="dialog"] input[type="checkbox"]'); await readyCommand('--install')
+  await pick('linux', 'bareMetal'); await page.click('[role="dialog"] input[type="checkbox"]'); await readyCommand('--install')
   await replace('Installation directory', "/opt/browser node's directory")
   assert.equal(await page.$('[data-node-command]'), null)
   await click('Update command'); await readyCommand("--dir='/opt/browser node'\"'\"'s directory'")
@@ -207,7 +217,7 @@ try {
   // A Browser credential request belongs only to its own mounted modal.
   delayBrowser = true
   await click('New nodes'); await readyCommand('--pairing=')
-  await click('Browser')
+  await platform('browser')
   await until(() => delayedBrowser.length === 1, 'delayed Browser credential request')
   await page.keyboard.press('Escape')
   await page.waitForSelector('[role="dialog"]', { hidden: true })
@@ -215,9 +225,9 @@ try {
   for (const request of delayedBrowser.splice(0)) await request.continue().catch(() => {})
   await until(() => abortedBrowser.includes('net::ERR_ABORTED'), 'Browser request aborted on close')
   await click('New nodes'); await readyCommand('--pairing=')
-  await click('Browser')
+  await platform('browser')
   await page.waitForFunction(token => document.querySelector('[aria-label="Browser pairing token"]')?.value === token, {}, pairingToken)
-  await click('Linux Shell')
+  await pick('linux', 'shell')
   assert.equal(await page.$('[data-node-command]'), null, 'closed direct credential is not reused')
   assert.equal(requests.filter(request => request.url.endsWith('/onboarding/create')).length, 1)
   await click('Close New nodes')
@@ -229,12 +239,12 @@ try {
   await page.click('[data-system-tab="nodes"]')
   await page.waitForSelector('[data-node-surface]')
   await click('New nodes'); await readyCommand('--pairing=')
-  await click('Browser')
+  await platform('browser')
   await page.waitForFunction(token => document.querySelector('[aria-label="Browser pairing token"]')?.value === token, {}, pairingToken)
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
   assert.equal(await page.$eval('[role="dialog"]', dialog => dialog.scrollWidth > dialog.clientWidth), false)
   await screenshot('browser-onboarding-narrow.png')
-  await click('Android')
+  await platform('android')
   await page.waitForSelector('[data-android-download] img')
   const downloadQr = await page.$eval('[data-android-download] img', image => image.src)
   await assertQr('[data-android-download] img', 'https://foxwarm.net/android')
@@ -265,7 +275,7 @@ try {
   await screenshot('android-onboarding-narrow.png')
   await click('Close New nodes')
   await click('New nodes'); await readyCommand('--pairing=')
-  await click('Android')
+  await platform('android')
   assert.equal(await page.$('[data-android-pairing]'), null, 'closing discards the Android credential and QR')
   await click('Close New nodes')
   await fixture.stop(); await fixture.start()

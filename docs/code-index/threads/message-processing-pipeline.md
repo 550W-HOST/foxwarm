@@ -69,6 +69,18 @@ Passive ingress joins the same identity/admission, wait transition, queue or man
 
 Worker placement appends the same durable mailbox intent without ensuring, spawning or invoking the Worker. Passive-only mailbox rows do not become startup work; passive hot rows do not prevent idle release. A later ordinary input or explicit retry/dequeue consumes them through the existing exact-owner append/save-before-ack path. Authorization, deletion claims and supported managed-session placement restrictions remain unchanged. No second queue or hidden-input tool is added.
 
+### D-pipeline-send-delivery-modes
+
+**User decision (2026-12-04).** Users (WebUI composer and queue) and agents (`send_to_session` only, not `create_child_session`) choose how a message reaches its target: `now` (ordinary), `no-wake` or `when-idle`. The typed mode enters through `SessionIngress`/`SessionManager.SendAsync`; callers still cannot supply a passive marker as an item field.
+
+- **no-wake** is exactly the [passive contract](#d-pipeline-passive-task-notification) plus a `delivery` marker: it never starts a turn, ends a wait, satisfies `waitAll` or answers a question. A running Session reads it at its next step, including continuing past a final answer, like ordinary queued input. Stop commits it unrun; Run queued runs it.
+- **when-idle** is admitted as ordinary input when the target is neither busy, stopping nor waiting (`llm-failed` counts as idle). Otherwise it is held: passive, wait-neutral and skipped by every safe-point, retry and turn-start drain, so later ordinary input overtakes it. It is released (made ordinary, same queue position) only when a turn is about to go idle: a completed final answer (including `[NO_ACTION]`) or an error-free `end_turn` batch, with no ordinary input left and no wait declared. A final answer releases it in the same processor (`ReleaseHeldAsync` from the runner's outer loop, after `OnTurnCompleted`); an `end_turn` ending and input that arrived after the last check are released inside `ReleaseBusyAsync` in the busy-release save, and the ordinary post-release trigger runs them. Waits (including input and question waits), failed, stopped, interrupted and loop-limited turns release nothing; Run queued releases everything. Held input counts as pending at a final answer, so the child handoff is evaluated at the next final.
+- Only a `now` send to the parent sets the child-report receipt. `currentSessionTurnAction:"wait"` with `no_wake` is rejected before delivery. Receipts name the mode, and when-idle to an idle target says it was delivered now.
+- The model sees a per-mode `queueInputHint` on the opening source wrapper, added once at canonical append ([D-pipeline-queued-input-hint](#d-pipeline-queued-input-hint)): no-wake gets its own hint unless the request that followed its arrival read it (`SessionState.RequestToken`, renewed at busy claim and before each request, runtime-only, so restart always hints); held when-idle input always gets its hint; when-idle admitted as ordinary gets none. `__meta.delivery` records the mode for presentation only.
+- The WebUI may change the delivery of, or remove, a user's own queued WebUI message by client message ID (`ChangeQueuedInputAsync`). Sending it now applies the ordinary wait/question admission transition in place. A drain that already selected a replaced or removed item skips it (`Withdrawn`/`UserReplacement`) instead of failing the append.
+
+Persisted queue items carry `delivery: "no-wake" | "when-idle"`; held items also carry `trigger:false`. Old queues read as ordinary; an older Main reads both modes as passive input.
+
 ## Invariants
 
 - Only one queue processor claims a session at a time.

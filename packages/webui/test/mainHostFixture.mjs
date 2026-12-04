@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import { spawn, execFileSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
@@ -135,11 +135,25 @@ export async function createHostFixture(name, options = {}) {
   async function crash() {
     if (host && host.child.exitCode === null && host.child.signalCode === null) { const exited = once(host.child, 'exit').catch(() => {}); host.child.kill('SIGKILL'); await exited }
   }
+  // A failing test calls this before cleanup. The owned Main log and the host output tail go to the
+  // runner's per-attempt artifact directory, which CI uploads on failure. Session state, journals,
+  // tokens, models and the browser profile stay out of uploaded artifacts.
+  async function retainDiagnostics() {
+    const artifacts = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+    if (!artifacts) return
+    const target = join(artifacts, 'owned-main')
+    try {
+      await mkdir(target, { recursive: true })
+      await cp(join(data, 'state/logs'), join(target, 'logs'), { recursive: true }).catch(error => { if (error?.code !== 'ENOENT') throw error })
+      if (host) await writeFile(join(target, 'host-output-tail.log'), host.output)
+      console.error('Retained owned Main diagnostics: ' + target)
+    } catch (error) { console.error('Could not retain owned Main diagnostics: ' + (error?.stack || error)) }
+  }
   async function cleanup() {
     if (browser) await browser.close().catch(() => {})
     await crash()
     // On Windows a command the test started can still hold its working directory for a moment.
     if (process.env.FOXWARM_KEEP_E2E_ROOT !== '1') await rm(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 }); else console.log('Retained owned root: ' + root)
   }
-  return { root, data, work, modelPath, origin, token, port, api, start, openApp, save, stop, signalStop, waitForExit, crash, sql, cleanup, hostPids, get output() { return host?.output } }
+  return { root, data, work, modelPath, origin, token, port, api, start, openApp, save, stop, signalStop, waitForExit, crash, sql, retainDiagnostics, cleanup, hostPids, get output() { return host?.output } }
 }

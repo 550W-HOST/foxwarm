@@ -5,6 +5,8 @@ import { getMermaidSourcePolicyError } from './mermaidPolicy'
 import { mermaidThemeFromSnapshot } from '../theme/integrations'
 import type { ThemeRuntimeSnapshot } from '../theme/runtime'
 import { useTheme } from '../theme/useTheme'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
 
 type SpecialBlockProps = {
   kind: 'latex' | 'mermaid'
@@ -14,6 +16,7 @@ type SpecialBlockProps = {
 }
 
 const SpecialBlock = memo(function SpecialBlock({ kind, label, raw, children }: SpecialBlockProps) {
+  const { t } = useI18n()
   const [rawVisible, setRawVisible] = useState(false)
   const [copied, setCopied] = useState(false)
   const copyResetTimeoutRef = useRef<number | null>(null)
@@ -51,13 +54,13 @@ const SpecialBlock = memo(function SpecialBlock({ kind, label, raw, children }: 
         </span>
       ) : null}
       <div data-special-block-controls className="absolute right-1 top-1 z-20 flex gap-0.5">
-        <IconToggleButton onClick={() => setRawVisible(false)} active={!rawVisible} title={`Rendered ${label}`}>
+        <IconToggleButton onClick={() => setRawVisible(false)} active={!rawVisible} title={t('timeline.special.rendered', { label })}>
           <Eye size={12} />
         </IconToggleButton>
-        <IconToggleButton onClick={() => setRawVisible(true)} active={rawVisible} title={`Raw ${label}`}>
+        <IconToggleButton onClick={() => setRawVisible(true)} active={rawVisible} title={t('timeline.special.raw', { label })}>
           <Code size={12} />
         </IconToggleButton>
-        <IconToggleButton onClick={handleCopy} active={copied} title={copied ? 'Copied' : `Copy Raw ${label}`}>
+        <IconToggleButton onClick={handleCopy} active={copied} title={copied ? t('common.copied') : t('timeline.special.copyRaw', { label })}>
           {copied ? <Check size={12} /> : <Copy size={12} />}
         </IconToggleButton>
       </div>
@@ -113,7 +116,7 @@ const sanitizeSvgCssUrls = (value: string): { value: string; removed: boolean } 
 export const sanitizeMermaidSvg = (svg: string): string => {
   const documentNode = new DOMParser().parseFromString(svg, 'image/svg+xml')
   if (documentNode.querySelector('parsererror') || documentNode.documentElement.localName.toLowerCase() !== 'svg') {
-    throw new Error('Mermaid returned invalid SVG output.')
+    throw new Error(t('timeline.mermaid.invalidSvg'))
   }
 
   const root = documentNode.documentElement
@@ -158,7 +161,7 @@ export const sanitizeMermaidSvg = (svg: string): string => {
 
   const serialized = new XMLSerializer().serializeToString(root)
   if (/<\/?(?:script|foreignObject|image|a|link)\b|\s(?:on\w+|href|xlink:href|src)\s*=/i.test(serialized)) {
-    throw new Error('Mermaid returned unsupported interactive or resource-bearing SVG output.')
+    throw new Error(t('timeline.mermaid.unsupportedSvg'))
   }
   return serialized
 }
@@ -189,6 +192,7 @@ const renderMermaid = (source: string, themeSnapshot: ThemeRuntimeSnapshot): Pro
 }
 
 export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source: string }) {
+  const { t } = useI18n()
   const theme = useTheme()
   const [svg, setSvg] = useState('')
   const [error, setError] = useState('')
@@ -203,7 +207,7 @@ export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source:
     }).catch((reason: unknown) => {
       if (cancelled) return
       const message = reason instanceof Error ? reason.message : String(reason)
-      setError(message.trim().slice(0, 500) || 'Unable to render this Mermaid diagram.')
+      setError(message.trim().slice(0, 500) || t('timeline.mermaid.renderFailed'))
     })
 
     return () => { cancelled = true }
@@ -212,14 +216,14 @@ export const MermaidDiagram = memo(function MermaidDiagram({ source }: { source:
   if (error) {
     return (
       <div data-mermaid-error role="alert" className="max-h-40 overflow-y-auto rounded border border-fw-warning-border bg-fw-warning-surface px-2 py-1.5 text-xs text-fw-warning dark:border-fw-warning-border dark:bg-fw-warning-surface-strong/30 dark:text-fw-warning">
-        <strong className="block">Mermaid could not render this diagram.</strong>
+        <strong className="block">{t('timeline.mermaid.errorTitle')}</strong>
         <span className="mt-1 block whitespace-pre-wrap break-words font-mono opacity-80">{error}</span>
       </div>
     )
   }
 
   if (!svg) {
-    return <div data-mermaid-loading aria-busy="true" className="py-4 text-center text-xs text-fw-text-muted dark:text-fw-text-muted">Rendering diagram…</div>
+    return <div data-mermaid-loading aria-busy="true" className="py-4 text-center text-xs text-fw-text-muted dark:text-fw-text-muted">{t('timeline.mermaid.rendering')}</div>
   }
 
   return (

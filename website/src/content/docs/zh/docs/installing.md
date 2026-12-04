@@ -31,6 +31,8 @@ Foxwarm 服务器支持 **Linux x64**（包括 x64 WSL）、**macOS arm64**（Ap
 | [`foxwarm-desktop-win-x64-setup.exe`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-desktop-win-x64-setup.exe) | Windows x64 桌面版安装程序，见 [Windows 桌面版](#windows-桌面版) |
 | [`foxwarm-desktop-win-x64.zip`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-desktop-win-x64.zip) | 同一 Windows 桌面版的便携版 ZIP |
 | [`foxwarm-desktop-osx-arm64.zip`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-desktop-osx-arm64.zip) | Apple Silicon Mac 桌面版；需要 macOS 15 或更新版本，见 [macOS 桌面版](#macos-桌面版) |
+| [`foxwarm-node-win-x64-setup.exe`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-node-win-x64-setup.exe) | Windows x64 版 Foxwarm Node，把这台电脑作为节点连接到 Foxwarm 服务器，见 [Windows 版 Foxwarm Node](#node-app-windows) |
+| [`foxwarm-node-osx-arm64.zip`](https://github.com/550W-HOST/foxwarm/releases/latest/download/foxwarm-node-osx-arm64.zip) | Apple Silicon Mac 版 Foxwarm Node；需要 macOS 15 或更新版本，见 [macOS 版 Foxwarm Node](#node-app-macos) |
 | [`foxwarm-android-node.apk`](https://foxwarm.net/android) | Android Node 应用；需要 Android 11 或更新版本，通过 APK 侧载安装，见 [Android Node](#android-node) |
 | [`SHA256SUMS`](https://github.com/550W-HOST/foxwarm/releases/latest/download/SHA256SUMS) | Release 中各文件的校验和 |
 
@@ -59,6 +61,44 @@ F9:E3:C6:5A:44:F3:08:23:D2:FF:23:DE:F4:70:8F:6E:8B:0C:42:42:18:70:85:69:3C:72:45
 ```
 
 后续 Release 使用同一签名密钥，可直接安装更新并保留应用数据。若已安装使用调试密钥签名的开发版，需要先卸载再安装正式版，然后重新配对；卸载会清除保存的凭据。
+
+<a id="node-app-windows"></a>
+
+## Windows 版 Foxwarm Node
+
+Foxwarm Node 把 Windows 电脑作为节点连接到已有的 Foxwarm 服务器，让 Agent 在这台电脑上运行命令、处理文件。它在通知区域中运行，需要 x64 的 Windows 10 或 11。
+
+下载 [Windows 版 Foxwarm Node](https://foxwarm.net/node/windows)。应用暂未签名，Edge 和 Windows 会在运行前询问：
+
+1. Edge 会拦截下载，提示此文件不常被下载。指向该下载项，选择 **⋯**，然后选择**保留**。
+2. Edge 提示请确认你信任此文件（发布者：未知）。展开**删除**旁的箭头，选择**仍然保留**。
+3. 打开下载的文件。如果 Windows 提示 **Windows 已保护你的电脑**，选择**更多信息**，然后选择**仍要运行**。
+
+安装程序为当前 Windows 账户安装 Foxwarm Node，不需要管理员权限，安装位置是 `%LOCALAPPDATA%\Programs\Foxwarm Node`，并在开始菜单和**设置 → 应用**中添加它。**登录 Windows 时启动 Foxwarm Node** 默认已勾选。安装后，应用启动时不再出现这些询问。
+
+要连接这台电脑，在 WebUI 中打开**系统 → 节点 → 添加节点**，选择 **Windows** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Edge 询问是否打开 Foxwarm Node 时，选择**打开**；Edge 默认选中的是**取消**。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。此后，该服务器上的 Agent 无需询问即可在这台电脑上运行命令、读取和修改文件。要连接另一台电脑，在 WebUI 中选择**复制配对码**，再在那台电脑上的 Foxwarm Node 菜单中选择**粘贴配对码**。
+
+Foxwarm Node 把 Agent 文件保存在 `%USERPROFILE%\Foxwarm\agents`，把连接、设置和日志保存在 `%LOCALAPPDATA%\Foxwarm\Node`。它的菜单显示连接状态和正在运行的命令，可以暂停连接或停止命令。菜单出现**有可用更新**时，选择它下载新的安装程序并运行；更新会保留连接。卸载时，在**设置 → 应用**中选择 Foxwarm Node 并卸载。卸载时会询问是否同时移除这台电脑的连接，Agent 文件夹中的文件会保留。
+
+<a id="node-app-macos"></a>
+
+## macOS 版 Foxwarm Node
+
+Foxwarm Node 把 Mac 作为节点连接到已有的 Foxwarm 服务器。它在菜单栏中运行，需要 Apple Silicon 上的 macOS 15 或更新版本；Intel 芯片的 Mac 请改用 [Node 客户端](/docs/nodes/)（英文）。
+
+下载 [macOS 版 Foxwarm Node](https://foxwarm.net/node/macos)，打开 ZIP，把 **Foxwarm Node** 拖到“应用程序”，然后从那里打开。如果从“下载”文件夹启动，它会先请你移动它。应用暂未签名或公证，macOS 会阻止它第一次启动：
+
+1. macOS 提示未打开“Foxwarm Node”时，选择**完成**。
+2. 打开**系统设置 → 隐私与安全性**。在**安全性**中，“Foxwarm Node”已被阻止的提示旁，选择**仍要打开**。
+3. macOS 再次询问是否打开“Foxwarm Node”时，选择**仍要打开**，然后用触控 ID 或密码确认。
+
+如果习惯使用终端，也可以改为对你决定信任的应用移除隔离标记：`xattr -dr com.apple.quarantine "/Applications/Foxwarm Node.app"`。
+
+要连接这台 Mac，在 WebUI 中打开**系统 → 节点 → 添加节点**，选择 **macOS** 和 **Foxwarm Node 应用**，确认名称后选择**连接**。Safari 询问是否允许此网站打开“Foxwarm Node”时，选择**允许**；选择**始终允许**后，下次连接该服务器时不再询问。Foxwarm Node 会显示服务器和节点名称并请你确认，选择**连接**。要连接另一台 Mac，在 WebUI 中选择**复制配对码**，再在那台 Mac 上的 Foxwarm Node 菜单中选择**粘贴配对码**。
+
+当 Foxwarm Node 的命令或文件操作要使用“文稿”“桌面”“下载”文件夹或可移除宗卷、网络宗卷，或者命令要控制其他应用时，macOS 会先询问你，Agent 会等到你回答。Agent 文件保存在这些文件夹之外的 `~/Foxwarm/agents`。如果希望 Agent 无需询问即可使用受保护的文件夹，在**系统设置 → 隐私与安全性 → 完全磁盘访问权限**中打开 Foxwarm Node。由于应用未签名，更新后 macOS 可能会再次询问。
+
+Foxwarm Node 把连接和设置保存在 `~/Library/Application Support/Foxwarm/Node`，把日志保存在 `~/Library/Logs/Foxwarm Node`。菜单出现**有可用更新**时，选择它下载新版本，退出 Foxwarm Node，替换“应用程序”中的应用后重新打开；macOS 会像第一次启动时一样询问。卸载时，在菜单中选择**更多 → 卸载 Foxwarm Node…**。它会询问是否同时移除这台 Mac 的连接，保留 Agent 文件夹中的文件，并把应用移到废纸篓。如果你自己删除了应用，还要删除 `~/Library/LaunchAgents/net.foxwarm.node.plist` 和上面两个文件夹。
 
 ## 环境要求
 

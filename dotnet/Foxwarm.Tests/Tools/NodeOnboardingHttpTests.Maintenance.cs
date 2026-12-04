@@ -49,6 +49,10 @@ public sealed partial class NodeOnboardingHttpTests
         var result = (await response.Content.ReadFromJsonAsync<JsonObject>())!;
         var replacement = result["authToken"]!.GetValue<string>();
         Assert.NotEqual(auth, replacement);
+        Assert.True(JsonNode.DeepEquals(
+            NodeBootstrap.AndroidPairing("https://example.invalid/prefix", "restart", replacement),
+            result["androidPairing"]
+        ));
         Assert.False(fixture.Hub.Connected("restart"));
         Assert.False(fixture.Hub.Registry.Authenticate("restart", auth));
         Assert.True(new ApprovedNodeRegistry(fixture.Data).Authenticate("restart", replacement));
@@ -78,6 +82,66 @@ public sealed partial class NodeOnboardingHttpTests
         successor.Abort();
     }
 
+    [Fact]
+    public async Task App_Nodes_keep_their_launch_facts_and_reissue_a_pairing_link_instead_of_a_command()
+    {
+        await using var fixture = await Fixture.Start();
+        var protocol = NodeConnectionHub.Protocol(new JsonObject())["master"]!["max"]!.GetValue<int>();
+        var downloads = (await fixture.Post("commands", new { baseUrl = "https://example.invalid" }))["appDownloads"]!;
+        Assert.Equal($"https://foxwarm.net/downloads/foxwarm-node-win-x64-setup-latest-v{protocol}.exe", downloads["windows"]!.GetValue<string>());
+        Assert.Equal($"https://foxwarm.net/downloads/foxwarm-node-osx-arm64-latest-v{protocol}.zip", downloads["macos"]!.GetValue<string>());
+
+        var auth = fixture.Hub.Registry.Create("restart")["authToken"]!.GetValue<string>();
+        using var old = await Register(fixture, auth, new JsonObject
+        {
+            ["method"] = "app", ["platform"] = "win32", ["version"] = "0.9.8",
+            ["stateDir"] = @"C:\Users\someone\AppData\Local\Foxwarm\Node",
+        });
+        var node = (await fixture.Admin.GetFromJsonAsync<JsonObject>("api/nodes"))!["nodes"]!.AsArray()
+            .Single(value => value!["id"]!.GetValue<string>() == "restart")!;
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["method"] = "app", ["platform"] = "win32" }, node["launch"]));
+        Assert.Equal("0.9.8", node["launchInfo"]!["version"]!.GetValue<string>());
+
+        var body = new { baseUrl = "https://example.invalid/prefix" };
+        using var restart = await fixture.Admin.PostAsJsonAsync("api/nodes/restart/restart-command", body);
+        restart.EnsureSuccessStatusCode();
+        var restartBody = (await restart.Content.ReadFromJsonAsync<JsonObject>())!;
+        Assert.Null(restartBody["command"]);
+        Assert.False(restartBody["requiresToken"]!.GetValue<bool>());
+        Assert.Equal("app", restartBody["launchInfo"]!["method"]!.GetValue<string>());
+        Assert.Null(restartBody["launchInfo"]!["installDir"]);
+
+        using var reissue = await fixture.Admin.PostAsJsonAsync("api/nodes/restart/reissue-token", body);
+        reissue.EnsureSuccessStatusCode();
+        var result = (await reissue.Content.ReadFromJsonAsync<JsonObject>())!;
+        var replacement = result["authToken"]!.GetValue<string>();
+        Assert.NotEqual(auth, replacement);
+        Assert.Null(result["command"]);
+        Assert.True(JsonNode.DeepEquals(
+            NodeBootstrap.AndroidPairing("https://example.invalid/prefix", "restart", replacement),
+            result["androidPairing"]
+        ));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        Assert.Equal(WebSocketMessageType.Close, (await old.ReceiveAsync(new byte[4096], timeout.Token)).MessageType);
+        using var successor = await Register(fixture, replacement);
+        Assert.True(fixture.Hub.Connected("restart"));
+        // A registration without launch facts keeps the stored ones.
+        node = (await fixture.Admin.GetFromJsonAsync<JsonObject>("api/nodes"))!["nodes"]!.AsArray()
+            .Single(value => value!["id"]!.GetValue<string>() == "restart")!;
+        Assert.Equal("app", node["launch"]!["method"]!.GetValue<string>());
+        successor.Abort();
+    }
+
+    [Fact]
+    public void Launch_facts_keep_a_bounded_version_and_drop_unknown_methods()
+    {
+        var kept = NodeBootstrap.LaunchInfo(new JsonObject { ["method"] = "app", ["platform"] = "darwin", ["version"] = "1.2.3-beta.4+5" })!;
+        Assert.Equal("1.2.3-beta.4+5", kept["version"]!.GetValue<string>());
+        foreach (var version in new[] { new string('9', 65), "1.0 beta", "1.0\n", "" })
+            Assert.Null(NodeBootstrap.LaunchInfo(new JsonObject { ["method"] = "app", ["version"] = version })!["version"]);
+        Assert.Null(NodeBootstrap.LaunchInfo(new JsonObject { ["method"] = "tray", ["platform"] = "win32" }));
+    }
+
     [Theory]
     [InlineData("bareMetal", "run.sh")]
     [InlineData("bareMetalBackground", " -d")]
@@ -105,6 +169,8 @@ public sealed partial class NodeOnboardingHttpTests
             using var reissue = await fixture.Admin.PostAsJsonAsync("api/nodes/restart/reissue-token", body);
             result = (await reissue.Content.ReadFromJsonAsync<JsonObject>())!;
             Assert.Contains(result["authToken"]!.GetValue<string>(), result["command"]!.GetValue<string>());
+            // A Shell Node can't use a WebSocket pairing link.
+            Assert.Null(result["androidPairing"]);
         }
         Assert.Contains(expected, result["command"]!.GetValue<string>());
     }

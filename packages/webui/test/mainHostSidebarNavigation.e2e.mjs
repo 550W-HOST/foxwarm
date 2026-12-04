@@ -4,6 +4,7 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { writeModelFixture } from './mainModelFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const options = { env: {} }
 const fixture = await createHostFixture('sidebar-navigation', options)
@@ -21,6 +22,7 @@ const chooseDisplay = async (page, label) => {
   await page.evaluate(text => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === text).click(), label)
 }
 
+const browserErrors = []
 try {
   await fixture.start()
   assert.ok([200, 201].includes((await fixture.api('POST', '/api/agents', { agentId: 'beta' })).status))
@@ -28,18 +30,17 @@ try {
   assert.equal((await fixture.api('POST', '/api/sessions/lead/pin', { pinned: true })).status, 200)
   const page = globalThis.sidebarPage = await fixture.openApp()
   await page.setViewport({ width: 1400, height: 900 })
-  const browserErrors = []
   page.on('pageerror', error => browserErrors.push(error.message))
 
-  // Brand row with settings and collapse; navigation rows; no footer.
+  // Brand row with settings and collapse; one row of navigation buttons; no footer.
   await page.waitForSelector('[data-sidebar-nav-list]')
-  assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => row.textContent.trim())), ['System', 'Tasks', 'Search', 'Code', 'Terminal'])
+  assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', buttons => buttons.map(button => button.getAttribute('aria-label') || button.textContent.trim())), ['System', 'Tasks', 'Search', 'Nodes'])
   assert.ok(await page.$('[data-sidebar-brand] button[aria-label="Open setup"]'))
   assert.ok(await page.$('[data-sidebar-brand] button[aria-label="Open UI settings"]'))
   assert.equal(await page.$('.foxwarm-sidebar-panel [data-sidebar-footer]'), null)
   // Toolbar: search, new session, display options.
   assert.deepEqual(await page.$$eval('.foxwarm-sidebar-panel :is(input[aria-label="Search sessions"], button[aria-label="New session"], button[aria-label="Session display options"])', items => items.map(item => item.getAttribute('aria-label'))), ['Search sessions', 'New session', 'Session display options'])
-  await page.click('[data-sidebar-nav="system"] > button')
+  await page.click('[data-sidebar-nav="system"]')
   await page.waitForSelector('[data-sidebar-nav="system"][data-active]')
   await page.waitForSelector('[data-session-id="worker"]')
   await shot(page, 'sidebar-ungrouped.png', sidebarClip)
@@ -65,6 +66,28 @@ try {
   await page.waitForSelector('[role="menu"]')
   await shot(page, 'session-context-menu.png', { x: 0, y: 0, width: 560, height: 900 })
   await page.keyboard.press('Escape')
+  // A fine pointer has no row menu button; Shift+F10 on the focused row opens the same menu.
+  const workerMenu = '[data-session-id="worker"] .session-menu-trigger'
+  // Rows can re-render after the menu closes, so the trigger is read once it is attached.
+  const triggerDisplay = await page.waitForFunction(selector => { const button = document.querySelector(selector); return button ? getComputedStyle(button).display : false }, {}, workerMenu)
+  assert.equal(await triggerDisplay.jsonValue(), 'none')
+  await page.focus('[data-session-id="worker"]')
+  await page.keyboard.down('Shift')
+  await page.keyboard.press('F10')
+  await page.keyboard.up('Shift')
+  await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]'))
+  assert.ok((await menuLabels(page)).includes('menuitem:Rename'))
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.activeElement?.getAttribute('data-session-id') === 'worker')
+  // Touch emulation keeps the button. Toggling touch reloads the page, and the entry splash
+  // covers the app and takes pointer input until the reloaded app is ready.
+  await page.setViewport({ width: 1400, height: 900, hasTouch: true })
+  await waitForWebUiReady(page)
+  await until(() => page.evaluate(() => matchMedia('(pointer: coarse)').matches), 'touch emulation applies')
+  await page.waitForFunction(selector => { const button = document.querySelector(selector); return !!button && getComputedStyle(button).display !== 'none' }, {}, workerMenu)
+  await page.setViewport({ width: 1400, height: 900 })
+  await waitForWebUiReady(page)
+  await until(() => page.evaluate(() => !matchMedia('(pointer: coarse)').matches), 'touch emulation ends')
 
   // A filter offers message search with the text prefilled, in the Search tab.
   await page.type('input[aria-label="Search sessions"]', 'deploy notes')
@@ -102,13 +125,17 @@ try {
   // The collapsed rail keeps the same entries at the top.
   await page.click('button[title="Collapse sidebar"]')
   await page.waitForSelector('.w-12 [data-sidebar-nav-list]')
-  assert.deepEqual(await page.$$eval('.w-12 [data-sidebar-nav-list] button[aria-label]', buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history'])
+  assert.deepEqual(await page.$$eval('.w-12 [data-sidebar-nav-list] button[aria-label]', buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history', 'Nodes'])
   await shot(page, 'sidebar-collapsed.png', { x: 0, y: 0, width: 120, height: 400 })
 
   assert.deepEqual(browserErrors, [])
   console.log('sidebar navigation e2e passed')
 } catch (error) {
-  if (process.env.FOXWARM_SIDEBAR_FAILURE_SCREENSHOT) await globalThis.sidebarPage?.screenshot({ path: process.env.FOXWARM_SIDEBAR_FAILURE_SCREENSHOT }).catch(() => {})
+  // The runner's per-attempt screenshot directory is uploaded with failed CI jobs.
+  const failureShot = process.env.FOXWARM_SIDEBAR_FAILURE_SCREENSHOT || (process.env.FOXWARM_E2E_SCREENSHOT_DIR && join(process.env.FOXWARM_E2E_SCREENSHOT_DIR, 'failure.png'))
+  if (failureShot) await globalThis.sidebarPage?.screenshot({ path: failureShot }).catch(() => {})
+  if (browserErrors.length) console.error('Browser errors:', JSON.stringify(browserErrors))
+  await fixture.retainDiagnostics()
   throw error
 } finally {
   await fixture.cleanup()

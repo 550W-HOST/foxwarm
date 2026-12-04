@@ -3,6 +3,7 @@ import { THREAD_CARD_HEADER_PREVIEW_CLASS, THREAD_CARD_HEADER_ROW_CLASS, ToolTag
 import ThreadLineButton from './ThreadLineButton'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
 import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
+import { useI18n } from '../i18n/react'
 
 type ModelThreadTone = 'message' | 'processing'
 
@@ -61,13 +62,13 @@ const ModelThreadCard = ({
   defaultExpanded,
   searchReveal = false,
 }: ModelThreadCardProps) => {
+  const { t } = useI18n()
   const [manualExpanded, setExpanded] = useState(defaultExpanded ?? tone === 'processing')
   const expanded = manualExpanded || searchReveal
   const { ref: heightRef, prepare } = useThreadCardHeightTransition(expanded)
   const toggle = () => { prepare(); setExpanded(current => !current) }
   const previewFade = useThreadCardOverflowFade<HTMLSpanElement>('right', !expanded)
   const semanticPrefix = `foxwarm-${kind}`
-  const readableKind = kind === 'web-search' ? 'web search' : kind
 
   return (
     <div
@@ -80,7 +81,9 @@ const ModelThreadCard = ({
       <ThreadLineButton
         expanded={expanded}
         onToggle={toggle}
-        label={expanded ? `Collapse ${readableKind}` : `Expand ${readableKind}`}
+        label={kind === 'web-search'
+          ? expanded ? t('timeline.webSearch.collapse') : t('timeline.webSearch.expand')
+          : expanded ? t('timeline.reasoning.collapse') : t('timeline.reasoning.expand')}
         className={`${semanticPrefix}-thread-line ${lineToneClasses[tone]}`}
       />
       <div

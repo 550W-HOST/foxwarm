@@ -150,6 +150,15 @@ async function buildFixtureBundle() {
         if (window.fixtureDelayBlockIds?.includes(id)) return new Promise(resolve => { window.fixtureDelayedBlocks[id] = () => resolve(reply()) })
         return reply()
       }
+      if (url.includes('/history/turns')) {
+        // The Archive turn index: plain user rows of the fixture Archive are turns.
+        window.fixtureTurnRequests = [...(window.fixtureTurnRequests || []), url]
+        if (window.fixtureFailTurns) return new Response('{}', { status: 503 })
+        const after = Number(new URL(url, location.href).searchParams.get('afterSeq')) || 0
+        const turns = window.fixtureArchive.filter(message => message.role === 'user' && message.__meta.seq > after && !message.parts.some(part => part.system))
+          .map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: window.fixtureIncomingTurns?.includes(message.__meta.seq) ? 'incoming' : 'user', preview: (message.parts[0]?.text || '').slice(0, 160) }))
+        return new Response(JSON.stringify({ turns, latestSeq: window.fixtureArchive.at(-1)?.__meta.seq || 0 }), { status: 200 })
+      }
       if (url.includes('/history/continuous')) {
         window.fixtureArchiveRequests.push(url)
         const archiveAtRequest = window.fixtureArchive.slice()

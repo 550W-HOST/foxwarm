@@ -124,7 +124,7 @@ public sealed class PreparedCancellationTests(Xunit.Abstractions.ITestOutputHelp
         };
         jsonOptions.Converters.Add(converter);
         JsonArray? tools = null;
-        JsonArray Definitions() =>
+        JsonArray Definitions(ConcreteHostModel _) =>
             tools = [
                 new JsonObject
                 {

@@ -256,7 +256,7 @@ internal sealed partial class SessionManager
             owner.Entry.RecordBestEffortFailure,
             token,
             ModelRequestScope.LowLevel,
-            () => new JsonArray(),
+            _ => new JsonArray(),
             null,
             "toolscript-one-shot",
             0

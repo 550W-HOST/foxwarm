@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import { webUiRealtime } from '../realtime'
 import { mergeSequenceData, trimSequenceData, type SequenceCursor, type SequenceData } from '../sessionSequence'
+import { t } from '../i18n/core'
 
 export const SEQUENCE_PAGE_LIMIT = 400
 // Rows are committed slightly after their timestamps; live requests overlap by this much.
@@ -13,7 +14,7 @@ const KEEP_PAGES = 3
 export async function fetchSequence(body: Record<string, unknown>, signal?: AbortSignal): Promise<SequenceData> {
   const response = await fetch(`${API_BASE_PATH}/session-sequence`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal })
   const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(payload.error || `Timeline unavailable (${response.status})`)
+  if (!response.ok) throw new Error(payload.error || t('sequence.unavailable', { status: response.status }))
   return payload as SequenceData
 }
 

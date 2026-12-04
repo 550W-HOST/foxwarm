@@ -1,5 +1,8 @@
 import { API_BASE_PATH } from './config'
 import { isUsageRedaction, type UsageRedaction } from './textRedaction'
+import { formatDateTime, t, type MessageKey } from './i18n'
+
+type PurposeKey = Extract<MessageKey, `systemUsage.purpose.${string}`>
 
 /** Installation usage from GET /api/usage: recorded estimates only, never repriced. */
 export type UsageTotals = {
@@ -42,32 +45,32 @@ export type UsageReport = {
 export type UsagePeriod = 'today' | 'week' | 'month' | 'custom'
 export type UsageRange = { boundaries: number[]; unit: 'hour' | 'day' }
 
-export const USAGE_PERIODS: Array<{ id: UsagePeriod; label: string }> = [
-  { id: 'today', label: 'Today' },
-  { id: 'week', label: 'This week' },
-  { id: 'month', label: 'This month' },
-  { id: 'custom', label: 'Custom' },
-]
+export const USAGE_PERIODS = [
+  { id: 'today', label: 'systemUsage.period.today' },
+  { id: 'week', label: 'systemUsage.period.week' },
+  { id: 'month', label: 'systemUsage.period.month' },
+  { id: 'custom', label: 'systemUsage.period.custom' },
+] as const satisfies ReadonlyArray<{ id: UsagePeriod; label: MessageKey }>
 
-export const USAGE_GROUPINGS: Array<{ id: UsageGrouping; label: string }> = [
-  { id: 'agent', label: 'Agent' },
-  { id: 'tree', label: 'Session tree' },
-  { id: 'session', label: 'Session' },
-  { id: 'model', label: 'Model' },
-  { id: 'provider', label: 'Provider' },
-  { id: 'purpose', label: 'Purpose' },
-]
+export const USAGE_GROUPINGS = [
+  { id: 'agent', label: 'systemUsage.grouping.agent', lower: 'systemUsage.grouping.agentLower' },
+  { id: 'tree', label: 'systemUsage.grouping.tree', lower: 'systemUsage.grouping.treeLower' },
+  { id: 'session', label: 'systemUsage.grouping.session', lower: 'systemUsage.grouping.sessionLower' },
+  { id: 'model', label: 'systemUsage.grouping.model', lower: 'systemUsage.grouping.modelLower' },
+  { id: 'provider', label: 'systemUsage.grouping.provider', lower: 'systemUsage.grouping.providerLower' },
+  { id: 'purpose', label: 'systemUsage.grouping.purpose', lower: 'systemUsage.grouping.purposeLower' },
+] as const satisfies ReadonlyArray<{ id: UsageGrouping; label: MessageKey; lower: MessageKey }>
 
-export const USAGE_PURPOSE_LABELS: Record<string, string> = {
-  'normal-turn': 'Conversation turns',
-  normal: 'Older conversation turns',
-  'compact-plan': 'Context compaction',
-  btw: 'Side questions',
-  'toolscript-one-shot': 'ToolScript model calls',
-  background: 'Session titles',
-  'setup-test': 'Setup checks',
-  cli: 'Command line',
-  'low-level': 'Other requests',
+const USAGE_PURPOSE_LABELS: Readonly<Record<string, PurposeKey>> = {
+  'normal-turn': 'systemUsage.purpose.normalTurn',
+  normal: 'systemUsage.purpose.normal',
+  'compact-plan': 'systemUsage.purpose.compactPlan',
+  btw: 'systemUsage.purpose.btw',
+  'toolscript-one-shot': 'systemUsage.purpose.toolscript',
+  background: 'systemUsage.purpose.background',
+  'setup-test': 'systemUsage.purpose.setupTest',
+  cli: 'systemUsage.purpose.cli',
+  'low-level': 'systemUsage.purpose.lowLevel',
 }
 
 /** Matches the server's bucket limit. */
@@ -171,8 +174,8 @@ export function isUsageReport(value: unknown): value is UsageReport {
 export async function loadUsage(url: string, signal?: AbortSignal): Promise<UsageReport> {
   const response = await fetch(url, { signal })
   const payload: unknown = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(record(payload) && typeof payload.error === 'string' && payload.error ? payload.error : `Usage request failed (${response.status})`)
-  if (!isUsageReport(payload)) throw new Error('Usage is unavailable.')
+  if (!response.ok) throw new Error(record(payload) && typeof payload.error === 'string' && payload.error ? payload.error : t('systemUsage.error.request', { status: response.status }))
+  if (!isUsageReport(payload)) throw new Error(t('systemUsage.error.unavailable'))
   return payload
 }
 
@@ -180,13 +183,13 @@ export const usageTokens = (usage: UsageTotals) => usage.cachedTokens + usage.in
 
 export function usageGroupLabel(group: UsageGroup): string {
   switch (group.kind) {
-    case 'none': return 'Outside sessions'
-    case 'unknown': return 'Unattributed sessions'
-    case 'deleted': return 'Deleted sessions'
-    case 'purpose': return USAGE_PURPOSE_LABELS[group.key || ''] || group.key || 'Unknown'
+    case 'none': return t('systemUsage.group.none')
+    case 'unknown': return t('systemUsage.group.unattributed')
+    case 'deleted': return t('systemUsage.group.deleted')
+    case 'purpose': return USAGE_PURPOSE_LABELS[group.key || ''] ? t(USAGE_PURPOSE_LABELS[group.key || '']) : group.key || t('systemUsage.group.unknown')
     case 'tree':
-    case 'session': return group.label?.trim() || group.key || 'Unknown'
-    default: return group.key || 'Unknown'
+    case 'session': return group.label?.trim() || group.key || t('systemUsage.group.unknown')
+    default: return group.key || t('systemUsage.group.unknown')
   }
 }
 
@@ -206,7 +209,7 @@ export type UsageSeries = { id: string; label: string; values: number[] }
 /** Chart series: the groups that carry buckets, plus the remainder of each bucket as Other. */
 export function usageSeries(report: UsageReport, metric: UsageMetric): UsageSeries[] {
   const totals = report.buckets.map(bucket => usageMetricValue(bucket, metric))
-  if (!report.groups?.length) return [{ id: 'total', label: 'Total', values: totals }]
+  if (!report.groups?.length) return [{ id: 'total', label: t('systemUsage.series.total'), values: totals }]
   // Groups with nothing to draw for this measure (an unpriced group on the cost chart) stay out of the legend.
   const series = report.groups.filter(group => group.buckets).map(group => ({
     id: `${group.kind}:${group.key ?? ''}`,
@@ -216,13 +219,13 @@ export function usageSeries(report: UsageReport, metric: UsageMetric): UsageSeri
   const other = totals.map((total, index) => Math.max(0, total - series.reduce((sum, item) => sum + item.values[index], 0)))
   // Floating-point remainders of summed costs are not a real Other share.
   const threshold = metric === 'cost' ? 1e-9 : 0
-  if (other.some(value => value > threshold)) series.push({ id: 'other', label: 'Other', values: other.map(value => value > threshold ? value : 0) })
+  if (other.some(value => value > threshold)) series.push({ id: 'other', label: t('systemUsage.series.other'), values: other.map(value => value > threshold ? value : 0) })
   return series
 }
 
 export function usageBucketLabel(start: number, unit: UsageRange['unit']): string {
   const date = new Date(start)
   return unit === 'hour'
-    ? date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-    : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+    ? formatDateTime(date, { hour: '2-digit', minute: '2-digit' })
+    : formatDateTime(date, { month: 'short', day: 'numeric' })
 }

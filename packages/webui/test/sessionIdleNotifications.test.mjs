@@ -416,7 +416,7 @@ test('session context menu exposes an accessible once item with a trailing alway
   assert.doesNotMatch(menu, /entry\.trailingControl \? itemClass/)
   assert.match(menu, /mr-3 inline-flex shrink-0 items-center gap-1 text-sm/)
   assert.match(menu, /<SelectionMark checked=\{control\.checked\} kind="toggle" \/>/)
-  assert.match(list, /label: 'Notify on idle'/)
+  assert.match(list, /label: t\('sessionList\.menu\.notifyIdle'\)/)
   assert.match(list, /BellRing size=\{14\} className="text-fw-accent dark:text-fw-accent"/)
   assert.match(list, /Bell size=\{14\}/)
   assert.match(list, /checked: idleNotificationMode === 'once'/)
@@ -425,7 +425,7 @@ test('session context menu exposes an accessible once item with a trailing alway
   const collapsed = await readFile(new URL('../src/components/CollapsedSidebar.tsx', import.meta.url), 'utf8')
   assert.match(collapsed, /top-0\.5 right-0\.5/)
   assert.match(collapsed, /bottom-0\.5 right-0\.5/)
-  assert.match(collapsed, /Unread idle completion/)
+  assert.match(collapsed, /t\('sessionRow\.unread'\)/)
 })
 
 test('session row announces an unread idle completion in both densities and in the drag preview', async () => {

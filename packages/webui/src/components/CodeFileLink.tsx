@@ -4,6 +4,7 @@ import { computeLinkBases, decodeLinkBase, resolveFileLink, type CodeLinkBase } 
 import { makeVscodeWebUrl, normalizeCodePath, type CodeFileTarget } from '../vscodeWeb'
 import type { Message } from './chatShared'
 import type { FileLinkRenderer } from './markdownRenderer'
+import { useI18n } from '../i18n/react'
 
 export type CodeLines = { startLine?: number; endLine?: number }
 export type ResolvedCodePath = { nodeId: string; resolvedPath: string }
@@ -82,6 +83,7 @@ export const CodeFileLink = memo(function CodeFileLink({ label, lines, target, o
   className?: string
   children: ReactNode
 }) {
+  const { t } = useI18n()
   const path = target ? normalizeCodePath(target.resolvedPath) : null
   const href = target && path ? codeFileHref({ kind: 'openFile', nodeId: target.nodeId, path, ...lines }) : undefined
   return (
@@ -92,7 +94,7 @@ export const CodeFileLink = memo(function CodeFileLink({ label, lines, target, o
       rel={href ? 'noopener noreferrer' : undefined}
       role={href ? undefined : 'link'}
       tabIndex={href ? undefined : 0}
-      title={`Open ${label} in Code`}
+      title={t('tools.openInCode', { label })}
       data-code-label={label}
       data-code-node={target?.nodeId}
       data-code-path={target?.resolvedPath}

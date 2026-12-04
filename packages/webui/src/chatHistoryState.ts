@@ -199,6 +199,7 @@ export function buildOptimisticUserMessage(options: {
   parts: MessagePart[]
   timestamp: number
   queued?: boolean
+  delivery?: string
 }): Message {
   return {
     role: 'user',
@@ -209,6 +210,7 @@ export function buildOptimisticUserMessage(options: {
       temporary: true,
       timestamp: options.timestamp,
       ...(options.queued ? { queuedPreview: true, queueType: 'user' } : {}),
+      ...(options.delivery ? { delivery: options.delivery } : {}),
     },
   }
 }

@@ -56,6 +56,8 @@ import { isAskUserCall } from '../sessionQuestions'
 import type { ReasoningBadgeInfo } from './reasoningParts'
 import { SentVersionButton, sentVersionTargets } from './SentVersionDialog'
 import { ctlAsUnified, ctlCommandText, ctlConcrete, ctlSummary } from '../ctlCall'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
 
 // The same text the model receives for this result (see the shared formatter).
 const formatToolResponseText = (resp: FunctionResponse): string => resp.__meta?.toolScriptSubCalls !== undefined
@@ -122,10 +124,11 @@ const CollapsedExecutionCode = ({ text, script }: { text: string; script: boolea
 )
 
 const ExecutionCode = ({ text, script }: { text: string; script: boolean }) => {
+  useI18n()
   const [copied, setCopied] = useState(false)
   return <div className="foxwarm-tool-execution-code relative min-w-0">
     <div data-search-exclude className="absolute right-0 top-0">
-      <IconToggleButton active={copied} title={copied ? 'Copied' : script ? 'Copy script' : 'Copy command'} onClick={async event => {
+      <IconToggleButton active={copied} title={copied ? t('common.copied') : script ? t('tools.copyScript') : t('tools.copyCommand')} onClick={async event => {
         event.stopPropagation()
         try { await copyTextToClipboard(text); setCopied(true) } catch (error) { console.error('Failed to copy tool source', error) }
       }}>{copied ? <Check size={13} /> : <Copy size={13} />}</IconToggleButton>
@@ -202,6 +205,7 @@ const getToolInvocationDuration = (timing: FunctionResponse['executionTiming']):
 }
 
 const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName, agentFile }: ToolDownload) {
+  useI18n()
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const download = async () => {
@@ -210,7 +214,7 @@ const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName, age
     try {
       triggerBrowserDownload(await (agentFile ? requestAgentFileDownloadUrl(url) : requestPathDownloadUrl(url)), fileName)
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Download unavailable')
+      setError(reason instanceof Error ? reason.message : t('timeline.files.downloadUnavailable'))
     } finally {
       setPending(false)
     }
@@ -226,10 +230,10 @@ const ToolDownloadButton = memo(function ToolDownloadButton({ url, fileName, age
           void download()
         }}
         className="inline-flex items-center gap-1 rounded-lg border border-fw-accent-border bg-fw-accent-surface px-2 py-1 text-xs font-medium text-fw-accent hover:bg-fw-accent-surface dark:border-fw-accent-border dark:bg-fw-accent-surface-strong/20 dark:text-fw-accent dark:hover:bg-fw-accent-surface-strong/30"
-        title={fileName ? `Download ${fileName}` : 'Download file'}
+        title={fileName ? t('timeline.files.download', { name: fileName }) : t('tools.downloadFile')}
       >
         <Download size={12} />
-        <span>{fileName ? `Download ${fileName}` : 'Download file'}</span>
+        <span>{fileName ? t('timeline.files.download', { name: fileName }) : t('tools.downloadFile')}</span>
       </button>
       {error && <span role="alert" className="ml-2 text-xs text-fw-warning">{error}</span>}
     </span>
@@ -262,6 +266,7 @@ export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, 
   expanded?: boolean
   children?: ReactNode
 }) {
+  useI18n()
   const countedItems = useMemo(() => summarizeToolTagCounts(items).map(item => item.toolCall && item.tone === 'success' ? { ...item, tone: 'neutral' as const } : item), [items])
   return (
     <div
@@ -273,7 +278,7 @@ export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, 
       <ThreadLineButton
         expanded={expanded}
         onToggle={onExpand}
-        label={expanded ? 'Collapse tool group' : 'Expand tool group'}
+        label={expanded ? t('tools.collapseGroup') : t('tools.expandGroup')}
         className={toolThreadLineToneClasses.neutral}
       />
       <div
@@ -338,8 +343,9 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
   prefix?: string
   collapsed?: boolean
 }) {
+  useI18n()
   const pathFade = useThreadCardOverflowFade<HTMLSpanElement>('right', collapsed)
-  const displayPath = typeof filePath === 'string' ? filePath : 'Path unavailable'
+  const displayPath = typeof filePath === 'string' ? filePath : t('tools.pathUnavailable')
   const canOpenCode = !collapsed && target !== null && typeof filePath === 'string' && !!onOpenCodeFile && (!!target || !!normalizeCodePath(filePath))
   const layoutClass = collapsed
     ? 'foxwarm-tool-code-path-collapsed min-w-0 max-w-full truncate whitespace-nowrap'
@@ -393,7 +399,7 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
   if (options.partial) {
     const argsFormatted = typeof call.args === 'string' ? call.args : formatToolArguments(mcpToolArgs(call) ?? call.args, { singleLine: true })
     const preview = argsFormatted.length > 200 ? `${argsFormatted.slice(0, 200)}...` : argsFormatted
-    return <span className="truncate break-all text-fw-text-muted">{preview || 'streaming tool call…'}</span>
+    return <span className="truncate break-all text-fw-text-muted">{preview || t('tools.streaming')}</span>
   }
 
   const target = toolActivityTarget(call)
@@ -451,7 +457,7 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
             </span>
           )
         ) : (
-          <span className="shrink-0 text-xs text-fw-text-muted">legacy payload unavailable</span>
+          <span className="shrink-0 text-xs text-fw-text-muted">{t('tools.legacyUnavailable')}</span>
         )}
         {call.name === 'edit' ? <ToolCodePath collapsed filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /> : <span className="truncate">{call.args.filePath}</span>}
       </span>
@@ -462,17 +468,17 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
     try {
       const operations = parseApplyPatchPreview(patchText(call))
       const totalHunks = operations.reduce((sum, operation) => sum + (operation.action === 'update' ? operation.hunks.length : 0), 0)
-      const fileSummary = operations.length === 1 ? operations[0].filePath : `${operations[0].filePath} +${operations.length - 1} more`
+      const fileSummary = operations.length === 1 ? operations[0].filePath : t('tools.patch.moreFiles', { path: operations[0].filePath, count: operations.length - 1 })
       return (
         <span className="flex items-center gap-2 min-w-0">
-          <span className="shrink-0 text-xs text-fw-text-muted">{operations.length} op{operations.length > 1 ? 's' : ''}{totalHunks > 0 ? ` • ${totalHunks} hunk${totalHunks > 1 ? 's' : ''}` : ''}</span>
+          <span className="shrink-0 text-xs text-fw-text-muted">{totalHunks > 0 ? t('tools.patch.opsHunks', { ops: t('tools.patch.ops', { count: operations.length }), hunks: t('tools.patch.hunks', { count: totalHunks }) }) : t('tools.patch.ops', { count: operations.length })}</span>
           {call.name !== 'apply_patch_memory' && operations.length === 1
             ? <ToolCodePath collapsed filePath={operations[0].filePath} target={resolvedCodePath(options.resolvedPaths, operations[0].filePath)} onOpenCodeFile={options.onOpenCodeFile} />
             : <span className="truncate">{fileSummary}</span>}
         </span>
       )
     } catch {
-      return <span className="text-fw-danger">invalid patch</span>
+      return <span className="text-fw-danger">{t('tools.patch.invalid')}</span>
     }
   }
 
@@ -482,7 +488,7 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
     const preview = message.length > 160 ? `${message.slice(0, 160)}...` : message
     return (
       <span className="flex items-center gap-1 min-w-0" title={`${targetSessionId}: ${message}`}>
-        <span className="foxwarm-tool-session-prefix shrink-0">To</span>
+        <span className="foxwarm-tool-session-prefix shrink-0">{t('timeline.communication.to')}</span>
         <span className="shrink-0">{isSpecialSessionAlias(targetSessionId) ? <span className="font-mono">{targetSessionId}</span> : <SessionHashLink sessionId={targetSessionId} />}</span>
         <span className="truncate">: {preview}</span>
       </span>
@@ -499,14 +505,16 @@ const renderToolCallPreview = (original: FunctionCall, options: { partial?: bool
 
   if (call.name === 'create_child_session') {
     const suffix = typeof call.args.suffix === 'string' && call.args.suffix.trim() ? call.args.suffix.trim() : '[auto]'
-    const mode = call.args.fork ? 'fork' : 'new'
+    const fork = !!call.args.fork
     const hasInitialMessage = typeof call.args.message === 'string' && call.args.message.trim().length > 0
     const taskId = typeof call.args.taskId === 'string' && call.args.taskId.trim() ? call.args.taskId.trim() : undefined
     return (
-      <span className="flex items-center gap-1 min-w-0" title={`create ${mode} child session ${suffix}${taskId ? ` for task ${taskId}` : ''}${hasInitialMessage ? ' with initial message' : ''}`}>
-        <span className="shrink-0 text-fw-text-muted">child</span>
+      <span className="flex items-center gap-1 min-w-0" title={taskId
+        ? hasInitialMessage ? t(fork ? 'tools.child.titleForkTaskMessage' : 'tools.child.titleNewTaskMessage', { suffix, taskId }) : t(fork ? 'tools.child.titleForkTask' : 'tools.child.titleNewTask', { suffix, taskId })
+        : hasInitialMessage ? t(fork ? 'tools.child.titleForkMessage' : 'tools.child.titleNewMessage', { suffix }) : t(fork ? 'tools.child.titleFork' : 'tools.child.titleNew', { suffix })}>
+        <span className="shrink-0 text-fw-text-muted">{t('tools.child.label')}</span>
         <span className="truncate font-mono">{suffix}</span>
-        <span className="shrink-0 text-fw-text-muted">({mode}{taskId ? ', task' : ''}{hasInitialMessage ? ', message' : ''})</span>
+        <span className="shrink-0 text-fw-text-muted">{t('tools.child.modes', { modes: [fork ? t('tools.child.fork') : t('tools.child.new'), ...(taskId ? [t('tools.child.task')] : []), ...(hasInitialMessage ? [t('tools.child.message')] : [])].join(t('tools.listSeparator')) })}</span>
       </span>
     )
   }
@@ -546,7 +554,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     return <div className="space-y-2">
       <div className="text-xs text-fw-text"><ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /></div>
       {call.args.edits.map((edit: { oldText: string; newText: string; replaceAll?: boolean }, index: number) => <div key={index}>
-        {edit.replaceAll && <div className="text-xs text-fw-text-muted">Replace all occurrences</div>}
+        {edit.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
         <DiffPreview oldText={edit.oldText} newText={edit.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
       </div>)}
     </div>
@@ -557,7 +565,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     return hasLegacyDiff ? (
       <div className="space-y-2">
         <div className="text-xs text-fw-text">{call.name === 'edit' ? <ToolCodePath filePath={call.args.filePath} target={resolvedCodePath(options.resolvedPaths, call.args.filePath)} onOpenCodeFile={options.onOpenCodeFile} /> : call.args.filePath}</div>
-        {call.args.replaceAll && <div className="text-xs text-fw-text-muted">Replace all occurrences</div>}
+        {call.args.replaceAll && <div className="text-xs text-fw-text-muted">{t('tools.replaceAll')}</div>}
         <DiffPreview oldText={call.args.oldText} newText={call.args.newText} diffViewMode={diffViewMode} filePath={call.args.filePath} />
       </div>
     ) : (
@@ -586,7 +594,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
                           {snippets.oldText || snippets.newText ? (
                             <DiffPreview oldText={snippets.oldText} newText={snippets.newText} diffViewMode={diffViewMode} filePath={operation.filePath} />
                           ) : (
-                            <div className="rounded border border-fw-border-strong bg-fw-surface-sunken px-2 py-1 font-mono text-[11px] text-fw-text-muted dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted">anchor-only hunk</div>
+                            <div className="rounded border border-fw-border-strong bg-fw-surface-sunken px-2 py-1 font-mono text-[11px] text-fw-text-muted dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted">{t('tools.patch.anchorOnly')}</div>
                           )}
                         </div>
                       )
@@ -620,7 +628,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     const message = formatToolArgumentValue(call.args.message)
     return (
       <div className="space-y-1">
-        <div className="whitespace-pre-wrap break-all"><span className="foxwarm-tool-session-prefix mr-1">To</span>{isSpecialSessionAlias(targetSessionId) ? <span className="font-mono">{targetSessionId}</span> : <SessionHashLink sessionId={targetSessionId} />}<span>:</span></div>
+        <div className="whitespace-pre-wrap break-all"><span className="foxwarm-tool-session-prefix mr-1">{t('timeline.communication.to')}</span>{isSpecialSessionAlias(targetSessionId) ? <span className="font-mono">{targetSessionId}</span> : <SessionHashLink sessionId={targetSessionId} />}<span>:</span></div>
         <div className="whitespace-pre-wrap break-all">{message}</div>
       </div>
     )
@@ -632,23 +640,23 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
 
   if (call.name === 'create_child_session') {
     const suffix = typeof call.args.suffix === 'string' && call.args.suffix.trim() ? call.args.suffix.trim() : '[auto]'
-    const mode = call.args.fork ? 'forked from parent' : 'new session'
+    const mode = call.args.fork ? t('tools.child.forkedFromParent') : t('tools.child.newSession')
     const initialMessage = typeof call.args.message === 'string' ? call.args.message : ''
     const optionalFields = ([
-      ['Task ID', call.args.taskId],
+      [t('tools.child.taskId'), call.args.taskId],
       ['Agent', call.args.agentName],
-      ['Display name', call.args.displayName],
-      ['Node', call.args.node],
-      ['Model', call.args.model],
-      ['Force model', call.args.forceModel],
+      [t('tools.child.displayName'), call.args.displayName],
+      [t('runtimeStatus.detail.node'), call.args.node],
+      [t('runtimeStatus.detail.model'), call.args.model],
+      [t('tools.child.forceModel'), call.args.forceModel],
       // Calls persisted before the rename recorded afterSend.
-      ['Turn action', call.args.currentSessionTurnAction ?? call.args.afterSend],
+      [t('tools.child.turnAction'), call.args.currentSessionTurnAction ?? call.args.afterSend],
     ] as Array<[string, unknown]>).filter(([, value]) => value !== undefined && value !== null && value !== '')
     return (
       <div className="space-y-1">
-        <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">Child suffix</span><span className="font-mono">{suffix}</span><span className="ml-1 text-fw-text-muted">({mode})</span></div>
-        {optionalFields.map(([label, value]) => <div key={label} className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{label}:</span>{formatToolArgumentValue(value)}</div>)}
-        {initialMessage && <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">Initial message:</span>{initialMessage}</div>}
+        <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.child.suffix')}</span><span className="font-mono">{suffix}</span><span className="ml-1 text-fw-text-muted">{t('tools.child.modes', { modes: mode })}</span></div>
+        {optionalFields.map(([label, value]) => <div key={label} className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.fieldLabel', { label })}</span>{formatToolArgumentValue(value)}</div>)}
+        {initialMessage && <div className="whitespace-pre-wrap break-all"><span className="mr-1 text-fw-text-muted">{t('tools.child.initialMessage')}</span>{initialMessage}</div>}
       </div>
     )
   }
@@ -666,7 +674,7 @@ const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, ca
         : formatToolResponseText(resp)
     return expanded
       ? <pre className="whitespace-pre-wrap text-xs overflow-x-auto cursor-text"><SyntaxHighlightedText text={fileContent} filePath={call?.args?.filePath} /></pre>
-      : <div className="whitespace-pre-wrap break-all cursor-text">{fileContent ? <SyntaxHighlightedText text={truncateToolResultPreview(fileContent)} filePath={call?.args?.filePath} /> : 'Completed'}</div>
+      : <div className="whitespace-pre-wrap break-all cursor-text">{fileContent ? <SyntaxHighlightedText text={truncateToolResultPreview(fileContent)} filePath={call?.args?.filePath} /> : t('tools.completed')}</div>
   }
 
   if (resp.name === 'edit' && getToolResponseStatus(resp) !== 'success') {
@@ -706,7 +714,7 @@ const renderToolResponseContent = (resp: FunctionResponse, expanded: boolean, ca
   }
 
   if (getToolResponseStatus(resp) === 'success') {
-    return expanded ? <div className="text-fw-text-muted">Completed</div> : <div>Completed</div>
+    return expanded ? <div className="text-fw-text-muted">{t('tools.completed')}</div> : <div>{t('tools.completed')}</div>
   }
 
   return renderTextResult(formatToolResponseText(resp), expanded)
@@ -788,7 +796,7 @@ const renderToolScriptResultContent = (resp: FunctionResponse, expanded: boolean
   const displayText = expanded ? primaryText : truncateToolResultPreview(primaryText)
   return (
     <div className="space-y-1">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">ToolScript result</div>
+      <div className="text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted">{t('tools.toolScriptResult')}</div>
       <div className="whitespace-pre-wrap break-all cursor-text">{withLeadingExecLink(displayText, 'receipt', rest => rest)}</div>
     </div>
   )
@@ -826,6 +834,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   neutralSuccess?: boolean
   reasoningBadges?: readonly ReasoningBadgeInfo[]
 }) {
+  useI18n()
   // A ctl command renders as the call it runs; the command stays visible beside it.
   const ctlCommand = ctlCommandText(storedCall)
   // Its own summary, unless the tool it runs states one; shown like an exec purpose.
@@ -926,8 +935,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
     <div className={`text-fw-text ${showDiffToggles ? 'relative' : ''}`}>
       {showDiffToggles && (
         <div data-search-exclude className={`foxwarm-tool-action-buttons ${actionButtonsToneClass} absolute top-1 right-0 flex gap-1`} onClick={(e) => e.stopPropagation()}>
-          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('unified') }} active={displayedDiffViewMode === 'unified'} title="Unified">Unified</MiniToggleButton>
-          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('split') }} active={displayedDiffViewMode === 'split'} title="Split">Split</MiniToggleButton>
+          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('unified') }} active={displayedDiffViewMode === 'unified'} title={t('tools.diffUnified')}>{t('tools.diffUnified')}</MiniToggleButton>
+          <MiniToggleButton onClick={(e) => { e.stopPropagation(); setDiffMode('split') }} active={displayedDiffViewMode === 'split'} title={t('tools.diffSplit')}>{t('tools.diffSplit')}</MiniToggleButton>
         </div>
       )}
       {ctlPurpose !== undefined && call.name !== 'ctl' && <div data-ctl-summary className="mb-1 whitespace-pre-wrap break-all">{ctlPurpose}</div>}
@@ -962,7 +971,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
             : renderToolCallPreview(call, { partial: partialToolCall, purposeOnly: hideCollapsedContent, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths })}</div>}
           {viewButtons}
         </div>
-        {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title="Tool call duration"><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
+        {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('tools.duration')}><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
         <ReasoningTokenBadge badges={reasoningBadges} />
       </div>
       {includeExpandedCall && expandedCallContent && (
@@ -986,7 +995,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       <ThreadLineButton
         expanded={expanded}
         onToggle={toggle}
-        label={expanded ? `Collapse ${primaryLabel} tool` : `Expand ${primaryLabel} tool`}
+        label={expanded ? t('tools.collapse', { name: primaryLabel }) : t('tools.expand', { name: primaryLabel })}
         className={`foxwarm-tool-thread-line ${toolThreadLineToneClasses[tagTone]}`}
       />
 
@@ -995,7 +1004,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           <div className="space-y-1">
             {header(true)}
             {approvalNotice}
-            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || showRunning) && <div ref={resultFade.ref} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{showRunning ? 'Running...' : responsePreview}</div>}
+            {!hideCollapsedContent && ((responsePreview && !hasToolScriptProgress) || showRunning) && <div ref={resultFade.ref} {...resultFade.overflowFadeProps} className="foxwarm-tool-result-preview pr-2 text-fw-text" style={{ ...clampContentStyle(3), ...resultFade.overflowFadeProps.style }}>{showRunning ? t('tools.running') : responsePreview}</div>}
             {!hideCollapsedContent && hasToolScriptProgress && <ToolScriptSubCallsTags subCalls={toolScriptSubCalls!} neutralSuccess={neutralSuccess} />}
           </div>
         </div>
@@ -1006,7 +1015,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
 
           {(hasResponseContent || hasToolScriptProgress || showRunning) && (
             <div className="foxwarm-tool-expanded-content foxwarm-tool-result-content mt-1 min-w-0 max-w-full cursor-default pr-2" onClick={(e) => e.stopPropagation()}>
-              {showRunning && <div className="text-fw-text">Running...</div>}
+              {showRunning && <div className="text-fw-text">{t('tools.running')}</div>}
               {hasResponseContent && !hasToolScriptProgress && (
                 <div className="text-fw-text">
                   {responses.length > 0 && responses.map((resp, idx) => (
@@ -1130,6 +1139,7 @@ const toolCallDisclosureKey = (call: FunctionCall, index: number): string => (
 )
 
 export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, nextMsg, messageKeyPrefix, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges }: { msg: Message; runningTool?: boolean; nextMsg: Message; messageKeyPrefix: string; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+  useI18n()
   const entries = useMemo(() => getGroupedToolEntries(msg, nextMsg, messageKeyPrefix), [messageKeyPrefix, msg, nextMsg])
 
   return (
@@ -1160,6 +1170,7 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
 })
 
 export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+  useI18n()
   const functionCalls = useMemo(() => msg.parts.filter(p => p.functionCall).map(p => p.functionCall!), [msg.parts])
   if (functionCalls.length === 0) return null
 
@@ -1190,6 +1201,7 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
 })
 
 export const ToolResponsesBlock = memo(function ToolResponsesBlock({ msg, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess }: { msg: Message; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+  useI18n()
   const functionResponses = useMemo(() => msg.parts.filter(p => p.functionResponse).map(p => p.functionResponse!), [msg.parts])
   if (functionResponses.length === 0) return null
 

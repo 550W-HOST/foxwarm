@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { ArrowLeft } from 'lucide-react'
+import { useI18n } from '../i18n/react'
 import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, WorkbenchTabIcon, useWorkbenchTabHeader } from './WorkbenchTabHeader'
 
 interface ContentHeaderProps {
@@ -14,11 +15,12 @@ interface ContentHeaderProps {
 }
 
 export default function ContentHeader({ icon, title, subtitle, actions, onBack, sticky = false, compact = false, below }: ContentHeaderProps) {
+  const { t } = useI18n()
   const tabHeader = useWorkbenchTabHeader()
   if (compact) return (
     <div data-mobile-chat-header className="mobile-chat-floating-header mobile-top-fade pointer-events-none absolute inset-x-0 top-0 z-40">
       <div className="grid min-w-0 grid-cols-[84px_minmax(0,1fr)_84px] items-center gap-1 px-3 py-2">
-        {onBack && <button type="button" onClick={onBack} title="Back" aria-label="Back to sessions" className="mobile-glass-surface mobile-header-back pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center text-fw-text-strong"><ArrowLeft size={20} /></button>}
+        {onBack && <button type="button" onClick={onBack} title={t('chat.header.back')} aria-label={t('chat.header.backToSessions')} className="mobile-glass-surface mobile-header-back pointer-events-auto inline-flex h-11 w-11 shrink-0 items-center justify-center text-fw-text-strong"><ArrowLeft size={20} /></button>}
         {!onBack && <span aria-hidden="true" />}
         <h1 className="min-w-0 truncate text-center text-sm font-semibold text-fw-text-strong">{title}</h1>
         {actions ? <div className="mobile-glass-surface mobile-header-capsule pointer-events-auto justify-self-end flex h-11 shrink-0 items-center gap-0 px-0.5">
@@ -36,7 +38,7 @@ export default function ContentHeader({ icon, title, subtitle, actions, onBack, 
             <button
               onClick={onBack}
               className={`${compact ? 'inline-flex h-11 w-11 shrink-0 items-center justify-center' : 'p-2'} rounded-lg text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover`}
-              title="Back"
+              title={t('chat.header.back')}
             >
               <ArrowLeft className="h-5 w-5" />
             </button>

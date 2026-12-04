@@ -1,5 +1,6 @@
 import { parseFoxwarmMetadataLine, type Message, type FunctionCall } from './chatShared'
 import { ctlAsUnified } from '../ctlCall'
+import { t } from '../i18n/core'
 
 /** The recipient's role in a Task notification: the owner it hands work or a note to, a previous owner, or the creator it reports to. */
 export type TaskRecipientRole = 'owner' | 'previous-owner' | 'creator'
@@ -44,11 +45,11 @@ export const isTaskCommunication = (task: SessionCommunicationTask | undefined):
 
 export function taskEventLabel(task: SessionCommunicationTask): string {
   switch (task.event) {
-    case 'assigned': return 'Task assigned'
-    case 'transferred': return 'Task reassigned'
-    case 'completed': return 'Task completed'
-    case 'note': return 'Task note'
-    default: return 'Task'
+    case 'assigned': return t('timeline.task.assigned')
+    case 'transferred': return t('timeline.task.reassigned')
+    case 'completed': return t('timeline.task.completed')
+    case 'note': return t('timeline.task.note')
+    default: return t('timeline.task.label')
   }
 }
 

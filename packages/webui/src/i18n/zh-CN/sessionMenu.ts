@@ -1,0 +1,23 @@
+import type en from '../en/sessionMenu'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'sessionMenu.title': '会话选项',
+  'sessionMenu.open': '打开会话选项',
+  'sessionMenu.input': '输入',
+  'sessionMenu.sendKey': '按 {key} 发送',
+  'sessionMenu.chat': '显示',
+  'sessionMenu.timelineView': '时间线视图',
+  'sessionMenu.view.detailed': '详细',
+  'sessionMenu.view.grouped': '分组',
+  'sessionMenu.view.conversation': '对话',
+  'sessionMenu.showInterAgent': '显示 Agent 间消息',
+  'sessionMenu.showCommentary': '显示过程说明',
+  'sessionMenu.fullWidth': '全宽',
+  'sessionMenu.showUsage': '显示用量标记',
+  'sessionMenu.advanced': '高级',
+  'sessionMenu.showMetadata': '显示用户消息元数据',
+  'sessionMenu.debugInfo': '调试信息',
+}
+
+export default zh

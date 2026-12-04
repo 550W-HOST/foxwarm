@@ -28,3 +28,15 @@ export const writeContextScrollbarSettings = (next: ContextScrollbarSettings) =>
   window.dispatchEvent(new Event(CONTEXT_SCROLLBAR_SETTINGS_EVENT))
   return settings
 }
+
+// Conversation's turn scrollbar has its own browser-local choice, independent of the
+// Detailed/Grouped minimap and native-scrollbar preferences above.
+export const TURN_RAIL_SETTINGS_EVENT = 'foxwarm-turn-rail-settings'
+const SHOW_TURN_RAIL_STORAGE_KEY = 'foxwarm.turnRail.show'
+
+export const readShowTurnRail = (): boolean => localStorage.getItem(SHOW_TURN_RAIL_STORAGE_KEY) !== 'false'
+
+export const writeShowTurnRail = (show: boolean) => {
+  localStorage.setItem(SHOW_TURN_RAIL_STORAGE_KEY, show ? 'true' : 'false')
+  window.dispatchEvent(new Event(TURN_RAIL_SETTINGS_EVENT))
+}

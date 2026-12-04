@@ -291,6 +291,7 @@ internal sealed partial class WebUIChannel(
                                 or "filePaths"
                                 or "clientMessageId"
                                 or "controlRequestId"
+                                or "delivery"
                             )
                     )
                 )
@@ -333,6 +334,30 @@ internal sealed partial class WebUIChannel(
                     return Results.BadRequest(
                         new JsonObject { ["error"] = "Invalid clientMessageId" }
                     );
+                var delivery = QueueDelivery.Now;
+                if (input.ContainsKey("delivery"))
+                {
+                    var requested = SessionWait.Text(input["delivery"]);
+                    delivery = requested switch
+                    {
+                        "now" => QueueDelivery.Now,
+                        _ => SessionQueueJson.ParseDelivery(requested),
+                    };
+                    if (requested != "now" && delivery == QueueDelivery.Now)
+                        return Results.BadRequest(
+                            new JsonObject { ["error"] = "Invalid delivery" }
+                        );
+                    if (
+                        delivery != QueueDelivery.Now
+                        && MessageRouter.IsKnownCommand(text, allowMention: true)
+                    )
+                        return Results.BadRequest(
+                            new JsonObject
+                            {
+                                ["error"] = "Session commands are sent without a delivery mode.",
+                            }
+                        );
+                }
                 var controlId = SessionWait.Text(input["controlRequestId"]);
                 if (
                     input.ContainsKey("controlRequestId")
@@ -342,6 +367,15 @@ internal sealed partial class WebUIChannel(
                         new JsonObject { ["error"] = "Invalid controlRequestId" }
                     );
                 var scoped = WebUiAccess.Request(request);
+                if (scoped is not null && delivery != QueueDelivery.Now)
+                    return Results.Json(
+                        new JsonObject
+                        {
+                            ["error"] = "WebUI identity tokens send ordinary messages only.",
+                            ["code"] = "WEBUI_DELIVERY_DISABLED",
+                        },
+                        statusCode: 403
+                    );
                 if (scoped is not null)
                 {
                     if (
@@ -450,7 +484,8 @@ internal sealed partial class WebUIChannel(
                             WebUiAccess.Sender(request)
                         ),
                         hasUploads || scoped is not null ? ingressOwner : null,
-                        scoped is null ? null : () => scoped.Require(ingressOwner!.Id)
+                        scoped is null ? null : () => scoped.Require(ingressOwner!.Id),
+                        delivery
                     );
                     return Results.Json(JsonData.WebNode(result.Value), statusCode: result.Status);
                 }
@@ -550,6 +585,62 @@ internal sealed partial class WebUIChannel(
                     return Results.Problem(error.Message, statusCode: 500);
                 }
             }
+        );
+        // A user's own queued WebUI message: change its delivery (POST {delivery}) or remove it.
+        async Task<IResult> ChangeQueued(
+            string id,
+            string clientMessageId,
+            HttpRequest request,
+            bool remove
+        )
+        {
+            QueueDelivery? delivery = null;
+            if (!remove)
+            {
+                JsonObject? input;
+                try
+                {
+                    input = await JsonNode.ParseAsync(request.Body) as JsonObject;
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = "Invalid JSON" });
+                }
+                var requested = input is { Count: 1 } ? SessionWait.Text(input["delivery"]) : null;
+                delivery = requested switch
+                {
+                    "now" => QueueDelivery.Now,
+                    "no-wake" => QueueDelivery.NoWake,
+                    "when-idle" => QueueDelivery.WhenIdle,
+                    _ => null,
+                };
+                if (delivery is null)
+                    return Results.BadRequest(new JsonObject { ["error"] = "Invalid delivery" });
+            }
+            var hosted = await FindRouteAsync(request, id);
+            if (hosted is null)
+                return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+            var result = await runtime.ChangeQueuedInputAsync(hosted.Id, clientMessageId, delivery);
+            return result == QueuedInputChange.Missing
+                ? Results.Json(
+                    new JsonObject
+                    {
+                        ["error"] = "The message is no longer queued.",
+                        ["code"] = "QUEUED_MESSAGE_GONE",
+                    },
+                    statusCode: 409
+                )
+                : Results.Ok(new JsonObject { ["changed"] = result == QueuedInputChange.Changed });
+        }
+        app.MapPost(
+            "/api/sessions/{id}/queue/{clientMessageId}",
+            (string id, string clientMessageId, HttpRequest request) =>
+                ChangeQueued(id, clientMessageId, request, remove: false)
+        );
+        app.MapDelete(
+            "/api/sessions/{id}/queue/{clientMessageId}",
+            (string id, string clientMessageId, HttpRequest request) =>
+                ChangeQueued(id, clientMessageId, request, remove: true)
         );
         app.MapGet(
             "/api/sessions/{id}/stream",

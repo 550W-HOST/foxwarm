@@ -30,7 +30,7 @@ internal sealed partial class SessionManager
         ChatResult? result = null;
         try
         {
-            var definitions = ModelDefinitions(source);
+            var visibleTools = CaptureModelTools(source);
             var requestId = Guid.NewGuid().ToString();
             var catalog = models.Capture();
             var selected = catalog.Select(snapshot.AuthorityEnvelope);
@@ -103,7 +103,7 @@ internal sealed partial class SessionManager
                 source.Entry.RecordBestEffortFailure,
                 admissionStop.Token,
                 ModelRequestScope.Btw,
-                () => (JsonArray)definitions.DeepClone(),
+                leaf => ModelDefinitions(visibleTools, leaf),
                 journalPurpose: "btw"
             );
             var message = result.AssistantMessage;

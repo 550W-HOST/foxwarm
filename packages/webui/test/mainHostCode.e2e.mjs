@@ -11,9 +11,6 @@ import sharp from 'sharp'
 import { WebSocket } from 'ws'
 import { writeModelFixture } from './mainModelFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
-
-const NODE_SELECT = '[role="combobox"][aria-label="Node"]'
 
 const startedAt = Date.now()
 let currentStage
@@ -232,11 +229,13 @@ try {
   })
   const launch = async (nodeId, path) => {
     const firstResult = await page.evaluate(() => window.codeOpenResults.length)
-    await page.click('button[aria-label="Open code options"]')
-    await until(async () => (await readSelectOptions(page, NODE_SELECT)).some(option => option.value === nodeId && !option.disabled), 'Node ' + nodeId + ' is available')
-    await chooseSelectOption(page, NODE_SELECT, nodeId)
-    await page.click('input[placeholder="/"]', { clickCount: 3 }); await page.type('input[placeholder="/"]', path)
-    await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Open code')?.click())
+    // The Sidebar's Nodes menu: the Node row's path editor opens Code at another path.
+    const row = `[data-nodes-row=${JSON.stringify(nodeId)}]`
+    await page.click('[data-sidebar-nav="nodes"]')
+    await until(async () => page.$eval(`${row} [data-node-launch="code"]`, button => button.getAttribute('aria-disabled') !== 'true').catch(() => false), 'Node ' + nodeId + ' is available')
+    await page.click(`${row} [data-nodes-row-name]`)
+    await page.click('[data-nodes-path]', { clickCount: 3 }); await page.type('[data-nodes-path]', path)
+    await page.click('[data-nodes-path-open="code"]')
     // Completion includes the workspace write and Explorer focus. Starting the next
     // launcher interaction during that focus transition can redirect its typing.
     await page.waitForFunction(({ nodeId, firstResult }) => window.codeOpenResults.slice(firstResult).some(result => result.nodeId === nodeId), { timeout: 30000 }, { nodeId, firstResult })
@@ -346,9 +345,14 @@ try {
   // the App last refreshed that list. End it and let the opened list show the current registry,
   // so the toggle starts the App's own terminal.
   for (const terminal of (await owned.api('GET', '/api/terminals')).body.terminals) assert.equal((await owned.api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
-  await page.click('[data-sidebar-nav="terminal"] button[aria-label="Terminals"]')
-  await page.waitForFunction(() => document.querySelector('[data-terminal-list]')?.textContent.includes('No running terminals'))
-  await page.click('[data-sidebar-nav="terminal"] button[aria-label="Terminals"]'); await page.waitForSelector('[data-terminal-list]', { hidden: true })
+  // Opening the Nodes menu refreshes that registry. Code may take focus back while its terminal ends,
+  // which closes the menu; whichever happens, the registry read and a closed menu are the precondition.
+  const registryRead = page.waitForResponse(response => new URL(response.url()).pathname === '/api/terminals' && response.request().method() === 'GET')
+  await page.click('[data-sidebar-nav="nodes"]')
+  await registryRead
+  await page.waitForFunction(() => !document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]'))
+  if (await page.evaluate(() => { const filter = document.querySelector('[data-nodes-popover] [data-nodes-filter]'); filter?.focus(); return !!filter })) await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-nodes-popover]', { hidden: true })
   const appTerminalsBefore = (await owned.api('GET', '/api/terminals')).body.terminals
   await page.click('[data-workbench-status-bar] button[aria-label="Toggle terminal panel"]')
   await until(async () => (await owned.api('GET', '/api/terminals')).body.terminals.length === appTerminalsBefore.length + 1, 'original App terminal backend', 30000)
@@ -374,7 +378,7 @@ try {
   await page.locator(terminalClose).click()
   await page.waitForFunction(id => { const saved = JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4') || '{}'); return !(saved.state || saved).tabsById?.[id] }, {}, persistedTabId)
   assert.equal((await owned.api('GET', `/api/terminals/${encodeURIComponent(appTerminal.id)}`)).body.terminal.pid, appTerminal.pid, 'tab Close detaches')
-  await page.click('[data-sidebar-nav="terminal"] button[aria-label="Terminals"]')
+  await page.click('[data-sidebar-nav="nodes"]')
   const killFromList = `[data-terminal-row=${JSON.stringify(appTerminal.id)}] button[aria-label="Kill terminal"]`
   await page.waitForSelector(killFromList, { visible: true })
   page.once('dialog', dialog => { void dialog.accept() })
@@ -417,12 +421,12 @@ try {
   const persisted = JSON.parse(await readFile(join(owned.data, 'state/vscode-web/node-master.code-workspace'), 'utf8')); assert(persisted.folders.length >= 2); assert.equal(persisted.settings['yaml.schemaStore.enable'], false)
   assert.equal((await owned.api('GET', '/api/vscode-web/git/commit?workspace=' + encodeURIComponent(owned.work) + '&id=' + rootCommit)).body.comparison.mode, 'empty-tree')
   await page.evaluate(() => window.foxwarmTest.switchToSession('main'))
-  await page.click('button[aria-label="Open code options"]')
+  await page.click('[data-sidebar-nav="nodes"]')
   await page.evaluate(() => {
-    const option = [...document.querySelectorAll('label')].find(label => label.textContent.trim() === 'Open in new browser tab').querySelector('input')
+    const option = [...document.querySelectorAll('[data-nodes-popover] label')].find(label => label.textContent.trim() === 'Open in new browser tab').querySelector('input')
     if (!option.checked) option.click()
   })
-  await page.click('button[aria-label="Open code options"]')
+  await page.keyboard.press('Escape'); await page.waitForSelector('[data-nodes-popover]', { hidden: true })
   stage('standalone Code popup')
   const popupReady = once(page, 'popup'); await page.click('.foxwarm-chat-root button[title="Code"]'); const [popup] = await popupReady; extraPage = popup; observeNativeDialogs(popup, 'code-popup'); popup.on('pageerror', error => browserErrors.push(error.message))
   await popup.waitForSelector('.monaco-workbench', { timeout: 30000 }); const configuration = await popup.evaluate(() => JSON.parse(document.querySelector('#vscode-workbench-web-configuration').getAttribute('data-settings')))

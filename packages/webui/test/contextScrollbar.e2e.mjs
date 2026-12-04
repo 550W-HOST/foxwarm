@@ -34,6 +34,7 @@ async function buildFixtureBundle() {
     }))
     window.fetch = async (input) => {
       const url = String(input)
+      if (url.includes('/history/turns')) return new Response(JSON.stringify({ turns: allMessages.filter(message => message.role === 'user' && message.modelVisible !== false).map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: 'user', preview: message.parts[0].text })), latestSeq: 1200 }), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (url.includes('/history')) { const params = new URL(location.href).searchParams; const compact = params.get('compact') === '1' || params.get('short') === '1'; const messages = compact ? allMessages.slice(-101).map(message => message.__meta.seq === 1101 ? { ...message, modelVisible: false } : message) : allMessages; const persistentMemorySnapshot = params.get('snapshot') === '1' ? 'expanded persistent snapshot '.repeat(800) : undefined; return new Response(JSON.stringify({ session: { id: 'fixture/main', busy: true, runtimeState: { state: 'requesting-model' }, queueLength: 0, modelKey: 'fixture/model' }, messages, persistentMemorySnapshot, memorySize: persistentMemorySnapshot ? { bytes: 21600, estimatedTokens: 7128, contextFraction: 7128 / (Number(params.get('contextLimit')) || 1000), thresholdFraction: .15, overThreshold: 7128 > (Number(params.get('contextLimit')) || 1000) * .15 } : undefined, queuedMessages: [], queueLength: 0 }), { status: 200, headers: { 'Content-Type': 'application/json' } }) }
       if (url.includes('/models')) { const params = new URL(location.href).searchParams; const contextLimit = params.get('unknownFree') === '1' ? null : Number(params.get('contextLimit')) || 1000; return new Response(JSON.stringify({ models: [{ key: 'fixture/model', contextLimit }] }), { status: 200, headers: { 'Content-Type': 'application/json' } }) }
       if (url.includes('/asr/status')) return new Response(JSON.stringify({ configured: false, available: false }), { status: 200, headers: { 'Content-Type': 'application/json' } })
@@ -81,36 +82,47 @@ before(async () => {
 
 after(async () => { await browser?.close(); await new Promise(resolve => server?.close(resolve)) })
 
-test('desktop reserves a flush 32px context track with full-history semantic bars and real free share', async () => {
+// The thumb follows native scroll in the frame that paints it; read it after that frame.
+const renderedFrame = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
+
+test('desktop reserves a flush 20px scrollbar whose history spans the full track beside a usage label', async () => {
   await mount()
   const state = await page.evaluate(() => {
     const shell = document.querySelector('.foxwarm-context-scrollbar-shell')
     const container = document.querySelector('.foxwarm-chat-messages')
     const segments = [...document.querySelectorAll('.foxwarm-context-scrollbar-segment')]
-    const used = document.querySelector('.foxwarm-context-scrollbar-used')
+    const used = document.querySelector('.foxwarm-context-scrollbar-used').getBoundingClientRect()
+    const label = document.querySelector('.foxwarm-context-scrollbar-info-button')
     const shellRect = shell.getBoundingClientRect()
     const containerRect = container.getBoundingClientRect()
     const trackRect = document.querySelector('.foxwarm-context-scrollbar').getBoundingClientRect()
     const thumb = document.querySelector('.foxwarm-context-scrollbar-viewport')
     const content = document.querySelector('.foxwarm-chat-messages-content')
-    return { shellWidth: getComputedStyle(shell).width, trackWidth: `${trackRect.width}px`, shellBackground: getComputedStyle(shell).backgroundColor, contentToTrackGap: trackRect.left - content.getBoundingClientRect().right, trackToContainerRight: containerRect.right - trackRect.right, scrollbarWidth: getComputedStyle(container).scrollbarWidth, segments: segments.length, tones: segments.map(x => x.className), usedHeight: Number.parseFloat(used.style.height), usedOverflow: used.scrollHeight - used.clientHeight, leftMargin: trackRect.left - shellRect.left, bottomMargin: shellRect.bottom - trackRect.bottom, rightInset: shellRect.right - trackRect.right, thumbBackground: getComputedStyle(thumb).backgroundColor }
+    return { shellWidth: getComputedStyle(shell).width, trackWidth: `${trackRect.width}px`, shellBackground: getComputedStyle(shell).backgroundColor, contentToTrackGap: trackRect.left - content.getBoundingClientRect().right, trackToContainerRight: containerRect.right - trackRect.right, scrollbarWidth: getComputedStyle(container).scrollbarWidth, segments: segments.length, tones: segments.map(x => x.className), usedTop: used.top - trackRect.top, usedBottom: trackRect.bottom - used.bottom, usedWidth: used.width, labelTop: label.getBoundingClientRect().top - trackRect.bottom, labelText: label.textContent, labelName: label.getAttribute('aria-label'), turnTicks: document.querySelectorAll('.foxwarm-context-scrollbar-turn').length, free: !!document.querySelector('.foxwarm-context-scrollbar-free'), thumbRadius: getComputedStyle(thumb).borderRadius, leftMargin: trackRect.left - shellRect.left, bottomMargin: shellRect.bottom - trackRect.bottom, rightInset: shellRect.right - trackRect.right, thumbBackground: getComputedStyle(thumb).backgroundColor }
   })
-  assert.equal(state.shellWidth, '32px')
-  assert.equal(state.trackWidth, '32px')
+  assert.equal(state.shellWidth, '20px')
+  assert.equal(state.trackWidth, '20px')
   assert.equal(state.scrollbarWidth, 'none')
   assert.ok(state.contentToTrackGap >= 15.5, 'the column keeps its outer gutter before the minimap')
   assert.ok(Math.abs(state.trackToContainerRight) <= 0.1, 'track reaches the scroll container outer right edge')
   assert.ok(state.segments > 800, 'full history should be represented before all rows mount')
   assert.ok(state.tones.some(tone => tone.includes('tool-success')))
   assert.ok(state.tones.some(tone => tone.includes('user')))
-  assert.ok(state.usedHeight > 0 && state.usedHeight <= 100)
-  assert.ok(state.usedOverflow <= 1, 'subpixel segments must not accumulate into a taller overflowed stack')
+  assert.ok(Math.abs(state.usedTop) <= 0.1 && Math.abs(state.usedBottom) <= 0.1, 'committed history spans the full track height in token scale')
+  assert.equal(state.usedWidth, 2, 'categories form a 2px hairline beside the thumb')
+  assert.equal(state.free, false, 'free capacity is not part of the track')
+  assert.ok(state.labelTop >= 0, 'the usage label sits below the track')
+  assert.match(state.labelText, /^\d+%$/)
+  assert.match(state.labelName, /^Context usage \d+%, show details$/)
+  assert.ok(state.turnTicks > 200, 'turn ticks are shared with the Conversation turn scrollbar')
+  assert.equal(state.thumbRadius, '4px')
   assert.equal(state.shellBackground, 'rgba(0, 0, 0, 0)')
   assert.ok(Math.abs(state.leftMargin) <= 0.1)
-  assert.ok(Math.abs(state.bottomMargin) <= 0.1)
+  assert.ok(Math.abs(state.bottomMargin - 22) <= 0.1, 'the track leaves room for the usage label')
   assert.ok(Math.abs(state.rightInset) <= 0.1, 'track should be flush to the gutter right edge')
   await page.hover('.foxwarm-context-scrollbar-viewport')
-  await new Promise(resolve => setTimeout(resolve, 40))
+  // Hover styling applies at the next rendered frame and then eases in; wait for it to start.
+  await page.waitForFunction(rest => getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor !== rest, { timeout: 5000 }, state.thumbBackground)
   const hoverBackground = await page.$eval('.foxwarm-context-scrollbar-viewport', element => getComputedStyle(element).backgroundColor)
   assert.notEqual(hoverBackground, state.thumbBackground, 'overlay thumb should visibly brighten on hover')
 })
@@ -140,6 +152,7 @@ test('click and drag drive native scroll and detach streaming follow without a s
   await page.mouse.up()
   const afterDrag = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
   assert.notEqual(afterDrag, afterClick.top)
+  await renderedFrame()
   const draggedThumb = await page.$eval('.foxwarm-context-scrollbar-viewport', element => {
     const rect = element.getBoundingClientRect()
     return { point: rect.top + rect.height / 3 }
@@ -149,6 +162,27 @@ test('click and drag drive native scroll and detach streaming follow without a s
   await new Promise(resolve => setTimeout(resolve, 40))
   const afterStream = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
   assert.ok(Math.abs(afterStream - afterDrag) < 3, 'custom navigation must retain existing follow-detach behavior')
+
+  // A long history draws its short logical span at the minimum thumb height. Grabbing the drawn
+  // thumb below that span is still a grab: the thumb neither jumps nor slips under the pointer.
+  const drawn = await page.$eval('.foxwarm-context-scrollbar-viewport', element => {
+    const rect = element.getBoundingClientRect()
+    return { logical: Number.parseFloat(element.style.height) / 100 * element.parentElement.clientHeight, top: rect.top, height: rect.height }
+  })
+  assert.ok(drawn.logical < drawn.height * 0.6, 'fixture draws a short logical span at the minimum thumb height')
+  const lowGrab = 0.85
+  await page.mouse.move(box.x + box.width / 2, drawn.top + drawn.height * lowGrab)
+  await page.mouse.down()
+  const afterLowDown = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
+  assert.ok(Math.abs(afterLowDown - afterStream) < 1, 'grabbing the drawn thumb below its logical span must not jump')
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8, { steps: 4 })
+  await page.mouse.up()
+  await renderedFrame()
+  const lowDragged = await page.$eval('.foxwarm-context-scrollbar-viewport', (element, grab) => {
+    const rect = element.getBoundingClientRect()
+    return rect.top + rect.height * grab
+  }, lowGrab)
+  assert.ok(Math.abs(lowDragged - (box.y + box.height * 0.8)) < 2, 'drag keeps the grabbed point of the drawn thumb under the pointer')
 })
 
 test('track remains sticky inside the native timeline scroll chain for wheel and trackpad gestures', async () => {
@@ -210,22 +244,19 @@ test('a tall persistent snapshot has its own ContextScrollbar anchor and keeps a
   assert.equal(await page.$('[data-context-scrollbar-anchor-key="persistent-memory-snapshot"]'), null, 'continuous history does not insert the active-context snapshot')
 })
 
-test('overview dims as a whole at rest, strengthens its thumb on hover, and keeps an intermediate pressed state', async () => {
+test('scrollbar stays opaque, strengthens its thumb on hover, and keeps an intermediate pressed state', async () => {
   await mount()
   const initial = await page.evaluate(() => ({
     shellOpacity: getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-shell')).opacity,
     thumb: getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor,
     thumbRadius: getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).borderRadius,
   }))
-  assert.equal(initial.shellOpacity, '0.5')
+  assert.equal(initial.shellOpacity, '1')
   assert.equal(initial.thumb, 'rgba(0, 0, 0, 0.38)')
-  assert.equal(initial.thumbRadius, '0px')
+  assert.equal(initial.thumbRadius, '4px')
 
   await page.hover('.foxwarm-context-scrollbar-viewport')
-  await page.waitForFunction(() =>
-    getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-shell')).opacity === '1'
-    && getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor === 'rgba(0, 0, 0, 0.56)'
-  )
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor === 'rgba(0, 0, 0, 0.56)')
   const hovered = await page.evaluate(() => ({
     shellOpacity: getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-shell')).opacity,
     thumb: getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor,
@@ -244,11 +275,8 @@ test('overview dims as a whole at rest, strengthens its thumb on hover, and keep
   assert.equal(pressed.opacity, '1')
   assert.equal(pressed.thumb, 'rgba(0, 0, 0, 0.47)', 'pressed thumb stays between resting and hover fills without dimming the overview itself')
   await page.mouse.up()
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-shell')).opacity === '0.5')
-  assert.equal(await page.$eval('.foxwarm-context-scrollbar-shell', shell => getComputedStyle(shell).opacity), '0.5', 'pointer focus must settle back to the non-hover opacity after release')
-  await page.focus('.foxwarm-context-scrollbar')
-  await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-shell')).opacity === '1')
-  assert.equal(await page.$eval('.foxwarm-context-scrollbar-shell', shell => getComputedStyle(shell).opacity), '1', 'keyboard-visible focus retains an accessible full-opacity state')
+  await page.mouse.move(1, 1)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor === 'rgba(0, 0, 0, 0.38)')
   await page.evaluate(() => window.setFixtureTheme('dark'))
   await page.mouse.move(1, 1)
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-viewport')).backgroundColor === 'rgba(255, 255, 255, 0.38)')
@@ -276,20 +304,17 @@ test('a non-scrollable initial lazy subset proactively expands hidden history', 
   assert.ok(await page.$('[data-chat-message-anchor-key="seq-local-1100"]'), 'the one hidden older row becomes mounted without a scroll event')
 })
 
-test('viewport thumb includes free context when its lower edge passes the final message', async () => {
+test('with free capacity measured, the thumb still reaches the track end at the latest message', async () => {
   await mount(1000, 50000, 720, false, true)
   await page.$eval('.foxwarm-chat-messages', element => { element.scrollTop = element.scrollHeight - element.clientHeight })
   await new Promise(resolve => setTimeout(resolve, 80))
   const state = await page.evaluate(() => {
     const track = document.querySelector('.foxwarm-context-scrollbar').getBoundingClientRect()
     const thumb = document.querySelector('.foxwarm-context-scrollbar-viewport').getBoundingClientRect()
-    const free = document.querySelector('.foxwarm-context-scrollbar-free')
-    const freeTop = Number.parseFloat(free.style.top)
-    return { thumbBottom: thumb.bottom, trackBottom: track.bottom, freeTop, freeBoundary: track.top + track.height * freeTop / 100 }
+    return { thumbBottom: thumb.bottom, trackBottom: track.bottom, label: document.querySelector('.foxwarm-context-scrollbar-info-button').textContent }
   })
-  assert.ok(state.freeTop < 100, 'fixture exposes measured free context')
-  assert.ok(state.thumbBottom > state.freeBoundary, 'trailing viewport blank extends the thumb into represented free context')
-  assert.ok(state.thumbBottom < state.trackBottom - 1, 'trailing layout does not make all free context appear visible')
+  assert.ok(Number.parseInt(state.label) < 100, 'fixture exposes measured free context')
+  assert.ok(Math.abs(state.thumbBottom - state.trackBottom) <= 1, 'free capacity leaves the track: the latest message is its end')
 })
 
 test('zero-token display-only user rows keep the viewport thumb at both viewport boundaries', async () => {
@@ -333,8 +358,10 @@ test('info control exposes a stable legend without starting track navigation or 
   const displayedTokens = legend.map(row => Number(row.text.match(/(\d+\.\d)K/)?.[1]) * 1000)
   assert.ok(Math.abs(displayedTokens.reduce((sum, tokens) => sum + tokens, 0) - 50000) <= 500, 'occupied display tokens plus free tokens represent the provider capacity')
   assert.ok(displayedTokens.at(-1) > 0 && percentages.at(-1) > 0, 'fixture has substantial measured free capacity')
-  const freeSurface = await page.$eval('.foxwarm-context-scrollbar-free', element => getComputedStyle(element).backgroundColor)
-  assert.equal(await page.$eval('.foxwarm-context-scrollbar-category-free', element => getComputedStyle(element).backgroundColor), freeSurface)
+  const summary = await page.$eval('.foxwarm-context-scrollbar-usage-summary', element => element.textContent)
+  assert.match(summary, /^\d+\.\dK of 50\.0K used$/)
+  const barShare = await page.$$eval('.foxwarm-context-scrollbar-usage-bar > span', spans => spans.reduce((sum, span) => sum + Number.parseFloat(span.style.width), 0))
+  assert.ok(Math.abs(barShare - (100 - percentages.at(-1))) <= 1, 'the stacked bar fills the used share; the rest is free')
   await page.focus(info)
   assert.equal(await page.$eval('.foxwarm-context-scrollbar-tooltip', element => getComputedStyle(element).display), 'grid')
   const before = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
@@ -442,7 +469,6 @@ test('per-pane composer clearance and gutter controls stay above the composer', 
   const constrained = await page.evaluate(() => {
     const root = document.querySelector('.foxwarm-chat-root').getBoundingClientRect()
     const composer = document.querySelector('.foxwarm-chat-composer-inner').getBoundingClientRect()
-    const shell = document.querySelector('.foxwarm-context-scrollbar-shell').getBoundingClientRect()
     const icon = document.querySelector('.foxwarm-context-scrollbar-info-button').getBoundingClientRect()
     const tooltip = document.querySelector('.foxwarm-context-scrollbar-tooltip')
     const tooltipRect = tooltip.getBoundingClientRect()
@@ -454,16 +480,16 @@ test('per-pane composer clearance and gutter controls stay above the composer', 
       rightGap: root.right - composer.right,
       iconCenter: icon.left + icon.width / 2,
       trackCenter: document.querySelector('.foxwarm-context-scrollbar').getBoundingClientRect().left + document.querySelector('.foxwarm-context-scrollbar').getBoundingClientRect().width / 2,
-      sideGap: icon.left - document.querySelector('.foxwarm-context-scrollbar').getBoundingClientRect().left,
-      bottomGap: document.querySelector('.foxwarm-context-scrollbar').getBoundingClientRect().bottom - icon.bottom,
+      belowTrack: icon.top - document.querySelector('.foxwarm-context-scrollbar').getBoundingClientRect().bottom,
+      shellBottomGap: document.querySelector('.foxwarm-context-scrollbar-shell').getBoundingClientRect().bottom - icon.bottom,
       shellZ: Number(getComputedStyle(document.querySelector('.foxwarm-context-scrollbar-shell')).zIndex),
       composerZ: Number(getComputedStyle(composerLayer).zIndex),
       tooltipTopmost: !!topElement?.closest('.foxwarm-context-scrollbar-tooltip'),
     }
   })
-  assert.ok(Math.abs(constrained.rightGap - 48) < 0.1, 'constrained pane reserves the shared outer gutter and minimap width')
-  assert.ok(Math.abs(constrained.iconCenter - constrained.trackCenter) < 0.1, 'info icon is centered in the visible track')
-  assert.ok(Math.abs(constrained.sideGap - 7.5) < 0.1 && Math.abs(constrained.bottomGap - 7.5) < 0.1, 'icon has equal 7.5px track-relative side and bottom gaps')
+  assert.ok(Math.abs(constrained.rightGap - 36) < 0.1, 'constrained pane reserves the shared outer gutter and minimap width')
+  assert.ok(Math.abs(constrained.iconCenter - constrained.trackCenter) < 0.1, 'usage label is centered under the track')
+  assert.ok(constrained.belowTrack >= 0 && Math.abs(constrained.shellBottomGap - 3) < 0.1, 'usage label sits below the track, 3px above the shell end')
   assert.ok(constrained.shellZ > constrained.composerZ, 'context shell and tooltip layer above the z-20 composer')
   assert.equal(constrained.tooltipTopmost, true, 'tooltip is not covered by the composer')
 
@@ -474,7 +500,7 @@ test('per-pane composer clearance and gutter controls stay above the composer', 
     const composer = document.querySelector('.foxwarm-chat-composer-inner').getBoundingClientRect()
     return { leftGap: composer.left - root.left, rightGap: root.right - composer.right }
   })
-  assert.ok(Math.abs(wide.rightGap - wide.leftGap - 32) < 0.1, 'wide pane centers the column after reserving the minimap')
+  assert.ok(Math.abs(wide.rightGap - wide.leftGap - 20) < 0.1, 'wide pane centers the column after reserving the minimap')
 })
 
 test('mobile leaves the native chat layout and hides the custom gutter', async () => {
@@ -499,24 +525,27 @@ for (const preferences of [{ showScrollbar: false, showMinimap: true }, { showSc
     for (const timelineView of ['conversation', 'detailed', 'grouped', 'conversation']) {
       const conversation = timelineView === 'conversation'
       const historyMode = conversation === preferences.showScrollbar ? 'continuous' : 'active'
-      const native = conversation || preferences.showScrollbar
+      // Conversation's continuous history shows the turn scrollbar in the reserved column instead.
+      const rail = conversation && historyMode === 'continuous'
+      const native = conversation ? !rail : preferences.showScrollbar
       const minimap = !conversation && preferences.showMinimap
+      const reserved = minimap || rail
       await page.evaluate(({ timelineView, historyMode, fullWidth }) => window.renderScrollbarChat(timelineView, historyMode, fullWidth), { timelineView, historyMode, fullWidth })
-      await page.waitForFunction(({ native, minimap, fullWidth, timelineView }) => {
+      await page.waitForFunction(({ native, reserved, fullWidth, timelineView }) => {
         const container = document.querySelector('.foxwarm-chat-messages')
         const content = document.querySelector('.foxwarm-chat-messages-content').getBoundingClientRect()
         const composer = document.querySelector('.foxwarm-chat-composer-inner').getBoundingClientRect()
         const gutter = container.offsetWidth - container.clientWidth
         return document.querySelector('[role="radiogroup"][aria-label="Timeline view"] [aria-checked="true"]')?.textContent.trim().toLowerCase() === timelineView
           && !!container.querySelector('[data-chat-message-anchor-key]')
-          && container.dataset.showSystemScrollbar === String(native) && container.dataset.showContextMinimap === String(minimap)
+          && container.dataset.showSystemScrollbar === String(native) && container.dataset.showContextMinimap === String(reserved)
           && (fullWidth ? Math.abs(content.left + content.right - composer.left - composer.right) < 2
             : Math.abs(content.left - composer.left) < 1 && Math.abs(content.right - composer.right) < 1)
-          && Number.parseFloat(getComputedStyle(document.querySelector('.foxwarm-chat-composer')).paddingRight) === (minimap ? 48 : 16) + gutter
-      }, {}, { native, minimap, fullWidth, timelineView })
+          && Number.parseFloat(getComputedStyle(document.querySelector('.foxwarm-chat-composer')).paddingRight) === (reserved ? 36 : 16) + gutter
+      }, {}, { native, reserved, fullWidth, timelineView })
       const state = await page.evaluate(() => {
         const container = document.querySelector('.foxwarm-chat-messages')
-        const toggle = [...document.querySelectorAll('[data-session-ui-settings-menu] button')].find(button => button.textContent.includes('Show minimap'))
+        const toggle = [...document.querySelectorAll('[data-session-ui-settings-menu] button')].find(button => button.textContent.includes('Show minimap') || button.textContent.includes('Show turn scrollbar'))
         const content = document.querySelector('.foxwarm-chat-messages-content').getBoundingClientRect()
         return {
           nativeWidth: getComputedStyle(container).scrollbarWidth,
@@ -524,7 +553,8 @@ for (const preferences of [{ showScrollbar: false, showMinimap: true }, { showSc
           padding: Number.parseFloat(getComputedStyle(container).paddingRight),
           overlay: !!document.querySelector('.foxwarm-context-scrollbar-overlay'),
           track: !!document.querySelector('.foxwarm-context-scrollbar-shell'),
-          toggle: { checked: toggle.getAttribute('aria-checked'), disabled: toggle.disabled },
+          rail: !!document.querySelector('.foxwarm-turn-rail-shell'),
+          toggle: { label: toggle.querySelector('span')?.textContent, checked: toggle.getAttribute('aria-checked'), disabled: toggle.disabled },
           preferences: [localStorage.getItem('foxwarm.contextScrollbar.showScrollbar'), localStorage.getItem('foxwarm.contextScrollbar.showMinimap')],
           width: content.width,
           scrollable: container.scrollHeight > container.clientHeight,
@@ -533,10 +563,13 @@ for (const preferences of [{ showScrollbar: false, showMinimap: true }, { showSc
       assert.equal(state.scrollable, true, 'the real committed timeline overflows and exercises the native gutter')
       assert.equal(state.nativeWidth === 'none', !native)
       assert.equal(state.webkitDisplay === 'none', !native)
-      assert.equal(state.padding, minimap ? 48 : 16, 'no unused minimap reservation')
-      assert.equal(state.overlay, minimap, 'disabled minimap is unmounted, not a hidden layout owner')
+      assert.equal(state.padding, reserved ? 36 : 16, 'no unused minimap reservation')
+      assert.equal(state.overlay, reserved, 'disabled minimap is unmounted, not a hidden layout owner')
       assert.equal(state.track, minimap)
-      assert.deepEqual(state.toggle, { checked: String(minimap), disabled: conversation || preferences.showMinimap && !preferences.showScrollbar })
+      assert.equal(state.rail, rail)
+      assert.deepEqual(state.toggle, conversation
+        ? { label: 'Show turn scrollbar', checked: 'true', disabled: false }
+        : { label: 'Show minimap', checked: String(minimap), disabled: preferences.showMinimap && !preferences.showScrollbar })
       assert.deepEqual(state.preferences, [String(preferences.showScrollbar), String(preferences.showMinimap)])
       if (!fullWidth) assert.ok(Math.abs(state.width - 1100) < 1, 'constrained reading width remains shared')
       else assert.ok(state.width > 1100, 'Full width removes only the Timeline cap, keeping the Composer centered')
@@ -555,7 +588,9 @@ test('memory size appears in the context overview and highlights the configured 
   assert.match(warning.text, /7,128 tokens/)
   assert.match(warning.text, /15% memory limit/)
   assert.equal(warning.warning, 'true')
-  assert.equal(await page.$eval('.foxwarm-context-scrollbar-info-button', el => el.textContent), '!')
+  const label = await page.$eval('.foxwarm-context-scrollbar-info-button', el => ({ text: el.textContent, warning: el.dataset.memoryWarning, color: getComputedStyle(el).color }))
+  assert.match(label.text, /^\d+%$/)
+  assert.equal(label.warning, 'true', 'the usage label takes the warning colour over the memory limit')
   if (process.env.FOXWARM_MEMORY_SCREENSHOT_DIR) {
     await page.screenshot({ path: process.env.FOXWARM_MEMORY_SCREENSHOT_DIR + '/memory-warning.png' })
   }
@@ -565,6 +600,7 @@ test('memory size appears in the context overview and highlights the configured 
   assert.equal(normal.warning, 'false')
   assert.doesNotMatch(normal.text, /Above/)
   assert.notEqual(normal.color, warning.color)
+  assert.notEqual(await page.$eval('.foxwarm-context-scrollbar-info-button', el => getComputedStyle(el).color), label.color)
   if (process.env.FOXWARM_MEMORY_SCREENSHOT_DIR) {
     await page.screenshot({ path: process.env.FOXWARM_MEMORY_SCREENSHOT_DIR + '/memory-normal.png' })
   }

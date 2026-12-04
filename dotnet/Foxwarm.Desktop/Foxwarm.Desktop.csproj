@@ -23,6 +23,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Foxwarm/Foxwarm.csproj" />
+    <!-- Tray, menu and single-instance pieces shared with Foxwarm Node. -->
+    <Compile Include="../Foxwarm.WindowsShell/*.cs" LinkBase="WindowsShell" />
     <PackageReference
       Include="Microsoft.Web.WebView2"
       Version="1.0.4258.31"

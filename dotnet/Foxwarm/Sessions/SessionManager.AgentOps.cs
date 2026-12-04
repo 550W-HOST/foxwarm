@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
@@ -525,7 +526,9 @@ internal sealed partial class SessionManager
         bool trigger = true,
         JsonObject? taskNotification = null,
         string? toolScriptRunId = null,
-        Action<SessionDelivery>? delivered = null
+        Action<SessionDelivery>? delivered = null,
+        QueueDelivery delivery = QueueDelivery.Now,
+        StrongBox<bool>? deliveredNow = null
     )
     {
         var targetId = ResolveSessionReference(source, requestedTarget);
@@ -582,21 +585,25 @@ internal sealed partial class SessionManager
             : $"<foxwarm-message type=\"task\" taskId=\"{Escape(taskId)}\" event=\"{Escape(taskEvent)}\" recipient=\"{Escape(TaskRecipientRole(taskRecipient))}\" sourceSessionId=\"{Escape(source.Id)}\"{deliveryAttribute} time=\"{Escape(time)}\" hint=\"{Escape(taskHint)}\">\n"
                 + message
                 + "\n</foxwarm-message>";
-        var item = new QueueItem(
-            QueueItemType.Intersession,
-            [new JsonObject { ["system"] = wrapper }],
-            SourceSessionId: source.Id,
-            SourceSessionRelation: relation,
-            Trigger: trigger
+        var item = SessionIngress.WithDelivery(
+            new QueueItem(
+                QueueItemType.Intersession,
+                [new JsonObject { ["system"] = wrapper }],
+                SourceSessionId: source.Id,
+                SourceSessionRelation: relation
+            ),
+            delivery,
+            trigger
         );
+        deliveredNow ??= new StrongBox<bool>();
         try
         {
-            await target.Entry.SaveLane.CommitInterSessionAsync(item);
+            await target.Entry.SaveLane.CommitInterSessionAsync(item, deliveredNow);
         }
         catch (AuthorityCommittedException)
         {
             if (
-                item.Trigger
+                (item.Trigger || deliveredNow.Value)
                 && Accepting
                 && !target.Entry.WithState(state => state.Busy || state.Stopping)
                 && target.Registry.HasRunnableWork(target.Entry)
@@ -605,13 +612,18 @@ internal sealed partial class SessionManager
             throw;
         }
         if (
-            trigger
+            (item.Trigger || deliveredNow.Value)
             && Accepting
             && !target.Entry.WithState(state => state.Busy || state.Stopping)
             && target.Registry.HasRunnableWork(target.Entry)
         )
             target.Registry.Trigger(target.Id);
-        if (relation == "direct-child" && successfulSendReceipt.Value is { } receipt)
+        // Only a send that wakes the parent is the child's report.
+        if (
+            relation == "direct-child"
+            && delivery == QueueDelivery.Now
+            && successfulSendReceipt.Value is { } receipt
+        )
             receipt.Target = target.Id;
         if (delivered is not null)
         {

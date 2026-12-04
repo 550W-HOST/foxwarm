@@ -1,0 +1,56 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Foxwarm Node for Windows: a NativeAOT notification-area app (FoxwarmNode.exe) over the
+       shared Node app layer and the Node core. Plain Win32 through P/Invoke; release builds
+       publish with -r win-x64 -p:PublishAot=true; other builds only compile. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <!-- Plain net10.0 (Windows-only through SupportedOSPlatform in AssemblyInfo.cs), so
+         the managed code also compiles where no Windows targeting packs are installed. -->
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <AssemblyName>FoxwarmNode</AssemblyName>
+    <RootNamespace>Foxwarm.NodeApp</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>FoxwarmNode.ico</ApplicationIcon>
+    <Product>Foxwarm Node</Product>
+    <AssemblyTitle>Foxwarm Node</AssemblyTitle>
+    <Company>Foxwarm Contributors</Company>
+    <!-- The version resource's product version carries the release build number. -->
+    <InformationalVersion Condition="'$(FoxwarmBuild)' != ''">$(Version)+$(FoxwarmBuild)</InformationalVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Foxwarm.NodeApp.Shared/Foxwarm.NodeApp.Shared.csproj" />
+    <ProjectReference Include="../Foxwarm.NodeCore/Foxwarm.NodeCore.csproj" />
+    <ProjectReference Include="../Foxwarm.NodePrimitives/Foxwarm.NodePrimitives.csproj" />
+    <!-- Tray, menu and single-instance pieces shared with Foxwarm Desktop. -->
+    <Compile Include="../Foxwarm.WindowsShell/*.cs" LinkBase="WindowsShell" />
+    <Content Include="FoxwarmNode.ico" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content
+      Include="../../packages/webui/public/favicon.LICENSE.txt"
+      Link="FoxwarmNode-icon-LICENSE.txt"
+      CopyToPublishDirectory="PreserveNewest"
+    />
+    <!-- The prebuilt browser host sits beside the executable, as for the CLI. The package step
+         builds it (npm run build:host); compilation never invokes npm. -->
+    <Content
+      Include="../../packages/browser-host/dist/browser-host.bundle.cjs"
+      Condition="Exists('../../packages/browser-host/dist/browser-host.bundle.cjs')"
+      Link="browser-host.bundle.cjs"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+    />
+    <Content
+      Include="../../packages/browser-host/dist/browser-host.bundle.cjs.LEGAL.txt"
+      Condition="Exists('../../packages/browser-host/dist/browser-host.bundle.cjs.LEGAL.txt')"
+      Link="browser-host.bundle.cjs.LEGAL.txt"
+      CopyToOutputDirectory="PreserveNewest"
+      CopyToPublishDirectory="PreserveNewest"
+    />
+  </ItemGroup>
+</Project>

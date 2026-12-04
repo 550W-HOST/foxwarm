@@ -52,8 +52,8 @@ test('app windows are the Desktop hosts and installed PWAs in standalone or wind
 })
 
 test('Code copy says new window in app windows and new browser tab in the browser', () => {
-  assert.deepEqual(appWindow.newWindowCopy(true), { codeTooltip: 'Open code in a new window', codeOption: 'Open in new window' })
-  assert.deepEqual(appWindow.newWindowCopy(false), { codeTooltip: 'Open code in a new browser tab', codeOption: 'Open in new browser tab' })
+  assert.deepEqual(appWindow.newWindowCopy(true), { codeOption: 'Open in new window' })
+  assert.deepEqual(appWindow.newWindowCopy(false), { codeOption: 'Open in new browser tab' })
 })
 
 test('link confirmation names a new window for same-origin links and the browser for others in app windows', () => {

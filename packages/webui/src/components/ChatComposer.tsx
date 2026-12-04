@@ -1,9 +1,10 @@
+import { formatUsdCostCompact } from '../usageCost'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowUp, Check, ChevronDown, GitBranch, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
+import { ArrowUp, BellOff, Check, ChevronDown, ChevronUp, GitBranch, Hourglass, Link2, SlidersHorizontal, Mic, Paperclip, Plus, RefreshCw, Settings, Square } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { loadPageOnce } from '../modelOptionsLoader'
 import {
@@ -23,8 +24,10 @@ import { buildChildModelComposerState, type ChildPolicyChainEntry } from './chil
 import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineComposerEditor'
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
-import { IMAGE_INPUT_UNSUPPORTED_HINT, shouldShowImageInputHint } from '../imageInputSupport'
+import { shouldShowImageInputHint } from '../imageInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
+import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
+import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
 import {
   clearComposerDraft,
   getPlainComposerDraftText,
@@ -35,6 +38,9 @@ import {
   type ComposerDraft,
   type ComposerAttachmentSegment,
 } from '../composerDraft'
+import { listenForFocusIntoFrame } from './menuPositioning'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
 
 export type ModelOption = {
   key: string
@@ -98,7 +104,9 @@ interface ChatComposerProps {
   aboveInput?: ReactNode
   /** The Session is waiting on a question, so a sent message answers it. */
   answersQuestion?: boolean
-  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }> }) => Promise<boolean>
+  onSend: (payload: { text: string; attachments: Array<{ ref: string; file: File }>; delivery?: SendDelivery }) => Promise<boolean>
+  /** Offers the delivery choices (without waking, when idle) beside Send. */
+  sendDeliveryChoices?: boolean
   onCreateStreamingTranscriber: (options: {
     signal: AbortSignal
     draftText: string
@@ -113,9 +121,29 @@ interface ChatComposerProps {
   }>
 }
 
+const EFFORT_NAMES = {
+  none: 'composer.effort.name.none', minimal: 'composer.effort.name.minimal', low: 'composer.effort.name.low', medium: 'composer.effort.name.medium',
+  high: 'composer.effort.name.high', xhigh: 'composer.effort.name.xhigh', max: 'composer.effort.name.max', default: 'composer.effort.name.default',
+} as const
+const EFFORT_VALUES = {
+  none: 'composer.effort.value.none', minimal: 'composer.effort.value.minimal', low: 'composer.effort.value.low', medium: 'composer.effort.value.medium',
+  high: 'composer.effort.value.high', xhigh: 'composer.effort.value.xhigh', max: 'composer.effort.value.max',
+} as const
+const EFFORT_SHORT = {
+  none: 'composer.effort.short.none', low: 'composer.effort.short.low', medium: 'composer.effort.short.medium',
+  high: 'composer.effort.short.high', xhigh: 'composer.effort.short.xhigh', max: 'composer.effort.short.max',
+} as const
+const known = <Keys extends Record<string, string>>(keys: Keys, value: string): value is Extract<keyof Keys, string> => Object.hasOwn(keys, value)
+
+/** An effort level as a label (`High`); a level this build doesn't know shows capitalized. */
 function formatEffortLabel(value: string): string {
-  if (value === 'xhigh') return 'XHigh'
+  if (known(EFFORT_NAMES, value)) return t(EFFORT_NAMES[value])
   return value ? value.charAt(0).toUpperCase() + value.slice(1) : value
+}
+
+/** An effort level inside a sentence (`high`); unknown levels show as stored. */
+function formatEffortValue(value: string): string {
+  return known(EFFORT_VALUES, value) ? t(EFFORT_VALUES[value]) : value
 }
 
 function getBrowserScrollbarWidth(): number {
@@ -140,6 +168,7 @@ function EffortRangeControl({
   descriptionId: string
   onCommit: (value: string | null) => Promise<void>
 }) {
+  const { t } = useI18n()
   const [draft, setDraft] = useState<{ value: string | null } | null>(null)
   const [saving, setSaving] = useState(false)
   const pendingRef = useRef(false)
@@ -153,9 +182,12 @@ function EffortRangeControl({
   const resolvedIndex = resolvedValue ? values.indexOf(resolvedValue) : -1
   const safeIndex = Math.max(0, resolvedIndex)
   const progress = values.length <= 1 ? 0 : safeIndex / (values.length - 1) * 100
-  const shortValue = ({ none: 'Off', low: 'Low', medium: 'Med', high: 'High', xhigh: 'XHigh', max: 'Max' } as Record<string, string>)[resolvedValue || ''] || 'Auto'
-  const policyLabel = scopeLabel === 'Child' ? 'Follow this session' : 'Use model default'
-  const description = `${scopeLabel} effort: ${isStale ? staleLabel : `${isFollowing ? policyLabel + ' · ' : ''}${resolvedValue || 'per-leaf default'}`}`
+  const child = scopeLabel === 'Child'
+  const shortValue = resolvedValue && known(EFFORT_SHORT, resolvedValue) ? t(EFFORT_SHORT[resolvedValue]) : t('composer.effort.short.auto')
+  const policyLabel = child ? t('composer.effort.followSession') : t('composer.effort.useModelDefault')
+  const levelText = resolvedValue ? formatEffortValue(resolvedValue) : t('composer.effort.perLeafDefault')
+  const valueText = isStale ? staleLabel || '' : isFollowing ? t('composer.effort.following', { policy: policyLabel, value: levelText }) : levelText
+  const description = child ? t('composer.effort.descriptionChild', { value: valueText }) : t('composer.effort.descriptionCurrent', { value: valueText })
   const PolicyIcon = scopeLabel === 'Child' ? Link2 : SlidersHorizontal
   const tone = `var(--foxwarm-color-${({ max: 'danger', xhigh: 'special', high: 'warning', medium: 'success', low: 'info', none: 'neutral' } as Record<string, string>)[resolvedValue || ''] || 'accent'})`
 
@@ -184,7 +216,7 @@ function EffortRangeControl({
         onClick={() => void commit(isFollowing ? resolvedValue : null)}
         className={`flex h-6 w-6 shrink-0 items-center justify-center rounded hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${isFollowing ? 'text-fw-accent' : 'text-fw-text-muted opacity-40'}`}
         title={policyLabel}
-        aria-label={`${scopeLabel}: ${policyLabel}`}
+        aria-label={child ? t('composer.effort.policyChild', { policy: policyLabel }) : t('composer.effort.policyCurrent', { policy: policyLabel })}
       >
         <PolicyIcon aria-hidden="true" className="h-3.5 w-3.5" />
       </button>
@@ -200,7 +232,7 @@ function EffortRangeControl({
         </span>
         <input
           type="range"
-          aria-label={`${scopeLabel} effort`}
+          aria-label={child ? t('composer.effort.labelChild') : t('composer.effort.labelCurrent')}
           aria-describedby={descriptionId}
           aria-valuetext={description}
           data-unresolved={resolvedIndex < 0 ? "true" : undefined}
@@ -300,6 +332,7 @@ function ModelSelector({
   onRefreshModels: () => void
   onOpenModelSettings: () => void
 }) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [activeScope, setActiveScope] = useState<ModelSelectorScope>('current')
   const [childColumnRequested, setChildColumnRequested] = useState(false)
@@ -335,13 +368,13 @@ function ModelSelector({
   const currentStaleEffort = effort && !currentAllowedEfforts.includes(effort) ? effort : null
   const childStaleEffort = childEffortDefault && !childAllowedEfforts.includes(childEffortDefault) ? childEffortDefault : null
   const currentFallbackLabel = effectiveEffort === 'default'
-    ? 'per-leaf default'
-    : (effectiveEffort || currentConfiguredDefault || 'per-leaf default')
+    ? t('composer.effort.perLeafDefault')
+    : (effectiveEffort || currentConfiguredDefault || t('composer.effort.perLeafDefault'))
   const childFallbackLabel = effectiveChildEffort === 'default'
-    ? 'per-leaf default'
-    : (effectiveChildEffort || childConfiguredDefault || 'per-leaf default')
+    ? t('composer.effort.perLeafDefault')
+    : (effectiveChildEffort || childConfiguredDefault || t('composer.effort.perLeafDefault'))
   const currentStaleFullLabel = currentStaleEffort
-    ? `${currentStaleEffort} (unavailable; using ${currentFallbackLabel})`
+    ? t('composer.effort.staleCurrent', { effort: formatEffortValue(currentStaleEffort), fallback: formatEffortValue(currentFallbackLabel) })
     : null
   const childModelState = buildChildModelComposerState({
     childModelDefault,
@@ -356,14 +389,14 @@ function ModelSelector({
   })
   const childStaleFullLabel = childModelState.staleEffortLabel
 
-  const currentDisplayName = resolveModelTriggerDisplayName(currentModelKey || defaultModelKey, options) || 'model'
-  const currentKeyFull = currentModelKey || defaultModelKey || 'model'
+  const currentDisplayName = resolveModelTriggerDisplayName(currentModelKey || defaultModelKey, options) || t('composer.model.fallback')
+  const currentKeyFull = currentModelKey || defaultModelKey || t('composer.model.fallback')
   const triggerEffort = formatEffortLabel(effectiveEffort || effort || 'default')
-  const currentDefaultTargetName = resolveModelTriggerDisplayName(defaultModelKey || currentModelKey, options) || 'model'
+  const currentDefaultTargetName = resolveModelTriggerDisplayName(defaultModelKey || currentModelKey, options) || t('composer.model.fallback')
   const childResolvedTargetName = resolveModelTriggerDisplayName(
     childModelDefault || effectiveChildModelKey || currentModelKey || defaultModelKey,
     options,
-  ) || 'model'
+  ) || t('composer.model.fallback')
   const updatePopupPosition = useCallback(() => {
     const rect = buttonRef.current?.getBoundingClientRect()
     if (!rect) return
@@ -459,6 +492,7 @@ function ModelSelector({
 
     document.addEventListener('mousedown', handlePointerDown, true)
     document.addEventListener('keydown', handleKeyDown)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
     window.addEventListener('resize', handleReposition)
     window.addEventListener('scroll', handleReposition, true)
     const anchorContainer = rootRef.current?.closest('.foxwarm-chat-root') || rootRef.current
@@ -466,6 +500,7 @@ function ModelSelector({
     if (anchorContainer) observer.observe(anchorContainer)
     return () => {
       observer.disconnect()
+      stopFrameFocus()
       document.removeEventListener('mousedown', handlePointerDown, true)
       document.removeEventListener('keydown', handleKeyDown)
       window.removeEventListener('resize', handleReposition)
@@ -544,7 +579,7 @@ function ModelSelector({
     const optionGroups = groupModelOptionsByProvider(matchingOptions)
     return (
     optionGroups.length === 0
-      ? <div className="px-3 py-3 text-xs text-fw-text-muted">No matching models</div>
+      ? <div className="px-3 py-3 text-xs text-fw-text-muted">{t('composer.model.noMatches')}</div>
       : optionGroups.map(group => (
         <div key={group.provider || '__unscoped__'} data-model-option-group={group.provider || ''}>
           {group.provider && (
@@ -606,7 +641,9 @@ function ModelSelector({
         <span className="shrink-0 text-fw-text-muted" data-model-trigger-effort="true">{triggerEffort}</span>
         {error && <span className="shrink-0 text-fw-danger" aria-hidden="true">!</span>}
         {childConfigured && (
-          <span title={`Children: ${childModelDefault || 'Follow this session'}${childEffortDefault ? ` · ${formatEffortLabel(childEffortDefault)}` : ''}`} data-model-trigger-child="true" className="foxwarm-model-child-trigger inline-flex min-w-0 items-center gap-1 text-xs text-fw-text-muted">
+          <span title={childEffortDefault
+            ? t('composer.model.childrenTitleEffort', { model: childModelDefault || t('composer.effort.followSession'), effort: formatEffortLabel(childEffortDefault) })
+            : t('composer.model.childrenTitle', { model: childModelDefault || t('composer.effort.followSession') })} data-model-trigger-child="true" className="foxwarm-model-child-trigger inline-flex min-w-0 items-center gap-1 text-xs text-fw-text-muted">
             <GitBranch aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
             <span className="truncate">{childResolvedTargetName}{childEffortDefault ? ` · ${formatEffortLabel(childEffortDefault)}` : ''}</span>
           </span>
@@ -625,7 +662,7 @@ function ModelSelector({
           } as React.CSSProperties}
           role="dialog"
           aria-modal="false"
-          aria-label="Model selection"
+          aria-label={t('composer.model.selection')}
           data-model-selector-popup="true"
           data-model-layout={compact === undefined ? undefined : compact ? "compact" : "wide"}
           data-model-saving={busy ? "true" : undefined}
@@ -635,15 +672,15 @@ function ModelSelector({
               const isCurrent = scope === 'current'
               const staleLabel = isCurrent ? currentStaleFullLabel : childStaleFullLabel
               return (
-                <section key={scope} className="foxwarm-model-column flex min-h-0 min-w-0 flex-col" data-model-column={scope} aria-label={isCurrent ? 'Current session' : 'Children'}>
+                <section key={scope} className="foxwarm-model-column flex min-h-0 min-w-0 flex-col" data-model-column={scope} aria-label={isCurrent ? t('composer.model.currentSession') : t('composer.model.children')}>
                   <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-fw-border bg-fw-surface-sunken px-3">
-                    <span className="text-xs font-semibold text-fw-text-strong">{isCurrent ? 'Current session' : 'Children'}</span>
+                    <span className="text-xs font-semibold text-fw-text-strong">{isCurrent ? t('composer.model.currentSession') : t('composer.model.children')}</span>
                     {isCurrent && !childColumnVisible && (
                       <button type="button" data-model-child-mode="specific" onClick={() => {
                         setActiveScope('child')
                         setChildColumnRequested(true)
                       }} className="inline-flex items-center gap-1 rounded px-1.5 py-1 text-[11px] text-fw-text-muted hover:bg-fw-hover">
-                        <GitBranch className="h-3 w-3" aria-hidden="true" />Child defaults
+                        <GitBranch className="h-3 w-3" aria-hidden="true" />{t('composer.model.childDefaults')}
                       </button>
                     )}
                   </div>
@@ -656,25 +693,25 @@ function ModelSelector({
                       onKeyDown={event => handleFilterKeyDown(event, scope)}
                       onCompositionStart={() => { filterComposingRef.current = true }}
                       onCompositionEnd={() => { filterComposingRef.current = false }}
-                      aria-label={isCurrent ? 'Filter models' : 'Filter child models'}
-                      placeholder="Filter models"
+                      aria-label={isCurrent ? t('composer.model.filter') : t('composer.model.filterChild')}
+                      placeholder={t('composer.model.filter')}
                       className="foxwarm-model-filter-input h-7 w-full min-w-0 rounded-md border border-fw-border bg-fw-surface px-2 text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring"
                     />
                   </div>
                   <div className="min-h-0 flex-1 overflow-y-auto" data-model-selector-scroll="true">
                     {isCurrent && renderOptionRow({
                       optionKey: null,
-                      label: 'Use global default',
+                      label: t('composer.model.useGlobalDefault'),
                       selected: currentIsDefault,
-                      title: `Global default (${currentDefaultTargetName})`,
+                      title: t('composer.model.globalDefault', { model: currentDefaultTargetName }),
                       resolvedTarget: currentDefaultTargetName,
                       onSelect: () => applyCurrentModel(null),
                     })}
                     {!isCurrent && renderOptionRow({
                       optionKey: null,
-                      label: 'Follow this session',
+                      label: t('composer.effort.followSession'),
                       selected: childFollows,
-                      title: `Follow this session (${currentDisplayName})`,
+                      title: t('composer.model.followSession', { model: currentDisplayName }),
                       resolvedTarget: currentDisplayName,
                       childMode: 'follow',
                       onSelect: () => { if (!childFollows) applyChildModel(null) },
@@ -699,8 +736,8 @@ function ModelSelector({
               onClick={() => void onRefreshModels()}
               disabled={refreshing}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-60 dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              aria-label="Refresh models"
-              title="Refresh models"
+              aria-label={t('composer.model.refresh')}
+              title={t('composer.model.refresh')}
             >
               <RefreshCw aria-hidden="true" className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
             </button>
@@ -711,8 +748,8 @@ function ModelSelector({
                 onOpenModelSettings()
               }}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              aria-label="Configure models"
-              title="Configure models"
+              aria-label={t('composer.model.configure')}
+              title={t('composer.model.configure')}
             >
               <Settings aria-hidden="true" className="h-3.5 w-3.5" />
             </button>
@@ -770,8 +807,10 @@ const ChatComposer = memo(function ChatComposer({
   aboveInput,
   answersQuestion = false,
   onSend,
+  sendDeliveryChoices = false,
   onCreateStreamingTranscriber,
 }: ChatComposerProps) {
+  const { t } = useI18n()
   const attachmentEnabled = !sessionMessageMode || sessionMessageAttachments
   const loadedDraft = useMemo(() => loadComposerDraft(sessionId), [sessionId])
   const [draftState, setDraftState] = useState<{ sessionId: string; draft: ComposerDraft }>(() => ({ sessionId, draft: loadedDraft }))
@@ -836,7 +875,7 @@ const ChatComposer = memo(function ChatComposer({
     } catch (error) {
       console.error('Failed to persist composer draft:', error)
       if (activeSessionIdRef.current === targetSessionId) {
-        setDraftPersistenceError('Draft could not be saved in this browser. Copy it before leaving this session.')
+        setDraftPersistenceError(t('composer.draft.saveFailed'))
       }
       return false
     }
@@ -872,7 +911,7 @@ const ChatComposer = memo(function ChatComposer({
       try {
         const commands = await loadPageOnce<SlashCommandOption[]>('webui:commands', async () => {
           const res = await fetch(`${API_BASE_PATH}/commands`)
-          if (!res.ok) throw new Error(`Failed to load commands (${res.status})`)
+          if (!res.ok) throw new Error(t('composer.commands.loadFailedStatus', { status: res.status }))
           const data = await res.json()
           return Array.isArray(data.commands) ? data.commands : []
         })
@@ -882,7 +921,7 @@ const ChatComposer = memo(function ChatComposer({
       } catch (e) {
         if (!cancelled) {
           console.error('Failed to fetch commands:', e)
-          setCommandsError(e instanceof Error ? e.message : 'Failed to load commands')
+          setCommandsError(e instanceof Error ? e.message : t('composer.commands.loadFailed'))
           setAvailableCommands([])
         }
       } finally {
@@ -1075,14 +1114,14 @@ const ChatComposer = memo(function ChatComposer({
   const showImageInputHint = sessionRuntime !== 'claude-code'
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
-  const handleSubmit = useCallback(async (e?: React.FormEvent) => {
+  const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
     if (sessionMissing || loading || recordingLockRef.current || submitInFlightRef.current) return
     const submittedDraft = editorRef.current?.flushForSubmit() || draftRef.current
     const submittedInput = serializeComposerDraft(submittedDraft)
     if (!submittedInput.trim() && attachmentSegments.length === 0) return
     if (hasMissingAttachments) {
-      setDraftPersistenceError('One or more attachments must be reattached or removed before sending.')
+      setDraftPersistenceError(t('composer.draft.reattach'))
       return
     }
 
@@ -1093,7 +1132,7 @@ const ChatComposer = memo(function ChatComposer({
     submitInFlightRef.current = true
     let accepted = false
     try {
-      accepted = await onSend({ text: submittedInput.trim(), attachments: availableAttachments })
+      accepted = await onSend({ text: submittedInput.trim(), attachments: availableAttachments, ...(delivery === 'now' ? {} : { delivery }) })
     } finally {
       submitInFlightRef.current = false
       if (!accepted && sendFocusRef.current === focusRequest) sendFocusRef.current = null
@@ -1115,10 +1154,31 @@ const ChatComposer = memo(function ChatComposer({
     } catch (error) {
       console.error('Failed to clear composer draft:', error)
       if (activeSessionIdRef.current === targetSessionId) {
-        setDraftPersistenceError('The sent draft could not be cleared from browser storage.')
+        setDraftPersistenceError(t('composer.draft.clearFailed'))
       }
     }
   }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, sessionMissing])
+
+  const [sendMenuAnchor, setSendMenuAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
+    const choice = (delivery: SendDelivery, icon: ReactNode, label: string, description: string) => ({
+      key: delivery,
+      icon,
+      label: <span className="flex min-w-0 flex-1 items-start justify-between gap-4">
+        <span className="flex min-w-0 flex-col">
+          <span>{label}</span>
+          <span className="text-[11px] leading-4 text-fw-text-muted">{description}</span>
+        </span>
+        {!mobileUi && <kbd className="shrink-0 pt-px font-sans text-[11px] text-fw-text-muted">{deliveryShortcutLabel(delivery, sendKeyMode)}</kbd>}
+      </span>,
+      onSelect: () => { void handleSubmit(undefined, delivery) },
+    })
+    return [
+      choice('now', <ArrowUp size={14} />, t('composer.delivery.now'), t('composer.delivery.nowDescription')),
+      choice('when-idle', <Hourglass size={14} />, t('composer.delivery.whenIdle'), t('composer.delivery.whenIdleDescription')),
+      choice('no-wake', <BellOff size={14} />, t('composer.delivery.noWake'), t('composer.delivery.noWakeDescription')),
+    ]
+  }, [handleSubmit, mobileUi, sendKeyMode])
 
   const handleCommandKeyDown = useCallback((e: KeyboardEvent): boolean => {
     if (isImeComposing(e)) {
@@ -1161,13 +1221,20 @@ const ChatComposer = memo(function ChatComposer({
       return false
     }
 
+    const delivery = sendDeliveryChoices ? deliveryForSendKey(e, sendKeyMode) : null
+    if (delivery) {
+      e.preventDefault()
+      void handleSubmit(undefined, delivery)
+      return true
+    }
+
     if (isSendKey(e, sendKeyMode)) {
       e.preventDefault()
       void handleSubmit()
       return true
     }
     return false
-  }, [applySlashCommand, handleSubmit, highlightedCommandIndex, input, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
+  }, [applySlashCommand, handleSubmit, highlightedCommandIndex, input, sendDeliveryChoices, sendKeyMode, showSlashCommandMenu, slashCommandSuggestions])
   commandKeyDownRef.current = handleCommandKeyDown
   const handleCommandKeyDownBridge = useCallback((event: KeyboardEvent) => commandKeyDownRef.current(event), [])
 
@@ -1316,7 +1383,7 @@ const ChatComposer = memo(function ChatComposer({
       } catch (e) {
         if (activeSessionIdRef.current !== sessionId) return
         console.error('Failed to stop streaming audio recording:', e)
-        setTranscribeError(e instanceof Error ? e.message : 'Failed to stop streaming audio recording')
+        setTranscribeError(e instanceof Error ? e.message : t('composer.recording.stopFailed'))
         pushAsrDebug(`rec stop error; ${e instanceof Error ? e.message : 'Failed to stop streaming audio recording'}`)
         setTranscribingAudio(false)
         recordingGenerationRef.current += 1
@@ -1338,7 +1405,7 @@ const ChatComposer = memo(function ChatComposer({
     setRecordingLocked(true)
 
     if (!navigator.mediaDevices?.getUserMedia) {
-      setTranscribeError('Current browser does not support microphone recording')
+      setTranscribeError(t('composer.recording.unsupported'))
       controller.abort()
       recordingAbortRef.current = null
       unlockRecording()
@@ -1450,7 +1517,7 @@ const ChatComposer = memo(function ChatComposer({
       pendingStream?.getTracks().forEach(track => track.stop())
       if (!isCurrent()) return
       console.error('Failed to start microphone recording:', e)
-      setTranscribeError(e instanceof Error ? e.message : 'Failed to start microphone recording')
+      setTranscribeError(e instanceof Error ? e.message : t('composer.recording.startFailed'))
       pushAsrDebug(`rec start error; ${e instanceof Error ? e.message : 'Failed to start microphone recording'}`)
       recordingGenerationRef.current += 1
       recordingAbortRef.current?.abort()
@@ -1473,7 +1540,7 @@ const ChatComposer = memo(function ChatComposer({
         <div className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
           <div className="inline-flex items-center gap-2 rounded-lg border border-fw-accent-border dark:border-fw-accent-border bg-fw-surface/90 dark:bg-fw-canvas/80 px-4 py-3 text-fw-accent dark:text-fw-accent text-base font-semibold shadow-sm">
             <Paperclip size={18} />
-            <span>{'Drop files here to upload'}</span>
+            <span>{t('composer.dropFiles')}</span>
           </div>
         </div>
       )}
@@ -1486,12 +1553,12 @@ const ChatComposer = memo(function ChatComposer({
       >
         {transcribeError && (
           <div role="alert" className="mb-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning dark:border-fw-warning-border/80 dark:bg-fw-warning-surface-strong/20 dark:text-fw-warning">
-            Transcription failed: {transcribeError}
+            {t('composer.recording.transcriptionFailed', { error: transcribeError })}
           </div>
         )}
         {sessionMissing && (
           <div className="mb-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning dark:border-fw-warning-border/80 dark:bg-fw-warning-surface-strong/20 dark:text-fw-warning">
-            Session not found. Select an existing session from the list, or create a new session instead of opening a missing hash directly.
+            {t('composer.sessionMissing')}
           </div>
         )}
 
@@ -1500,18 +1567,18 @@ const ChatComposer = memo(function ChatComposer({
           {showSlashCommandMenu && (
             <div className="absolute inset-x-0 bottom-[calc(100%+0.5rem)] z-10 flex max-h-[min(20rem,calc(100vh-1rem))] flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-canvas" data-slash-command-overlay="true">
             <div className="flex items-center justify-between gap-2 border-b border-fw-border px-3 py-2 text-xs font-medium text-fw-text-muted dark:border-fw-border dark:text-fw-text-muted">
-              <span>Slash commands</span>
-              <span className="text-[11px]">↑↓ select · Enter/Tab apply · Esc dismiss</span>
+              <span>{t('composer.commands.title')}</span>
+              <span className="text-[11px]">{t('composer.commands.keys')}</span>
             </div>
             <div ref={slashMenuRef} className="min-h-0 flex-1 overflow-y-auto">
               {commandsLoading && (
-                <div className="px-3 py-2 text-sm text-fw-text-muted">Loading commands...</div>
+                <div className="px-3 py-2 text-sm text-fw-text-muted">{t('composer.commands.loading')}</div>
               )}
               {!commandsLoading && commandsError && slashCommandSuggestions.length === 0 && slashCommandHints.length === 0 && (
                 <div className="px-3 py-2 text-sm text-fw-danger dark:text-fw-danger">{commandsError}</div>
               )}
               {!commandsLoading && !commandsError && slashCommandSuggestions.length === 0 && slashCommandHints.length === 0 && (
-                <div className="px-3 py-2 text-sm text-fw-text-muted">No matching commands.</div>
+                <div className="px-3 py-2 text-sm text-fw-text-muted">{t('composer.commands.noMatches')}</div>
               )}
               {slashCommandSuggestions.map((command, index) => {
                 const isActive = index === highlightedCommandIndex
@@ -1530,7 +1597,7 @@ const ChatComposer = memo(function ChatComposer({
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-mono text-sm text-fw-text-strong">{command.label}</span>
                       {command.requiresSession === false && (
-                        <span className="rounded bg-fw-neutral-surface px-1.5 py-0.5 text-[10px] text-fw-text-muted dark:bg-fw-surface dark:text-fw-text-muted">global</span>
+                        <span className="rounded bg-fw-neutral-surface px-1.5 py-0.5 text-[10px] text-fw-text-muted dark:bg-fw-surface dark:text-fw-text-muted">{t('composer.commands.global')}</span>
                       )}
                     </div>
                     <div className="mt-0.5 text-xs text-fw-text">{command.description}</div>
@@ -1589,9 +1656,9 @@ const ChatComposer = memo(function ChatComposer({
           value={draft}
           disabled={loading || sessionMissing || recordingLocked}
           placeholder={sessionMissing
-            ? 'Session not found'
-            : answersQuestion ? 'Reply to answer the question'
-            : mobileUi ? '' : `${webUiIdentityMode ? 'Send a message' : sessionMessageMode ? 'Message this session' : 'Ask Foxwarm anything, + to add files, / for commands'} · ${sendShortcutLabel(sendKeyMode)} to send`}
+            ? t('composer.placeholder.missing')
+            : answersQuestion ? t('composer.placeholder.answer')
+            : mobileUi ? '' : t(webUiIdentityMode ? 'composer.placeholder.identity' : sessionMessageMode ? 'composer.placeholder.sessionMessage' : 'composer.placeholder.default', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
             commitDraft(nextDraft)
             setDismissedSlashQuery(null)
@@ -1610,7 +1677,7 @@ const ChatComposer = memo(function ChatComposer({
           onCommandKeyDown={handleCommandKeyDownBridge}
         />
         {draftPersistenceError && <div className="px-3 pb-1 text-xs text-fw-danger" role="alert">{draftPersistenceError}</div>}
-        {showImageInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-image-input-hint="true">{IMAGE_INPUT_UNSUPPORTED_HINT}</div>}
+        {showImageInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-image-input-hint="true">{t('composer.imageUnsupported')}</div>}
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto pb-0.5">
@@ -1618,8 +1685,8 @@ const ChatComposer = memo(function ChatComposer({
                 htmlFor="file-upload"
                 onClick={(event) => { if (recordingLockRef.current) event.preventDefault() }}
                 className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse ${recordingLocked ? 'pointer-events-none opacity-50' : ''}`}
-                title="Attach files"
-                aria-label="Attach files"
+                title={t('composer.attachFiles')}
+                aria-label={t('composer.attachFiles')}
               >
                 <Plus size={18} />
               </label>}
@@ -1629,14 +1696,14 @@ const ChatComposer = memo(function ChatComposer({
                   onClick={() => void handleRecordToggle()}
                   disabled={transcribingAudio}
                   className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition disabled:cursor-not-allowed ${isRecordingAudio ? 'bg-fw-danger-surface text-fw-danger hover:bg-fw-danger-surface-strong dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger dark:hover:bg-fw-danger-surface-strong/60' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'} ${transcribingAudio ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : ''}`}
-                  title={transcribingAudio ? 'Finalizing transcription' : isRecordingAudio ? 'Stop recording and transcribe' : 'Start recording'}
-                  aria-label={transcribingAudio ? 'Finalizing transcription' : isRecordingAudio ? 'Stop recording and transcribe' : 'Start recording'}
+                  title={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
+                  aria-label={transcribingAudio ? t('composer.recording.finalizing') : isRecordingAudio ? t('composer.recording.stop') : t('composer.recording.start')}
                 >
                   {isRecordingAudio ? <Square size={13} className="shrink-0" /> : <Mic size={13} className="shrink-0" />}
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && sessionRuntime === 'claude-code' && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title="Model managed by Claude Code">Claude Code · {currentModelKey || 'Configured model'}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · CLI estimate $${externalCostEstimate.toFixed(4)}`}</span>}
+            {!webUiIdentityMode && sessionRuntime === 'claude-code' && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.claudeCode.title')}>Claude Code · {currentModelKey || t('composer.claudeCode.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.claudeCode.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
             {!webUiIdentityMode && sessionRuntime !== 'claude-code' && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}
@@ -1673,6 +1740,28 @@ const ChatComposer = memo(function ChatComposer({
               onChangeNode={onChangeNode}
             />}
           </div>
+          {sendDeliveryChoices && !showStop && <button
+            type="button"
+            disabled={sessionMissing || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
+            onClick={(event) => {
+              const rect = event.currentTarget.getBoundingClientRect()
+              setSendMenuAnchor(sendMenuAnchor ? null : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
+            }}
+            className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
+            aria-haspopup="menu"
+            aria-expanded={!!sendMenuAnchor}
+            aria-label={t('composer.delivery.options')}
+            title={t('composer.delivery.options')}
+          >
+            <ChevronUp size={16} />
+          </button>}
+          <ContextMenu
+            open={!!sendMenuAnchor}
+            anchorRect={sendMenuAnchor}
+            preferredPlacement="bottom-end"
+            onClose={() => setSendMenuAnchor(null)}
+            entries={sendMenuEntries}
+          />
           <button
             type={showStop ? 'button' : 'submit'}
             onClick={showStop ? () => {
@@ -1683,9 +1772,14 @@ const ChatComposer = memo(function ChatComposer({
             } : undefined}
             disabled={sessionMissing || recordingLocked || (showStop && stopPending) || (!showStop && (loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)))}
             className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
+            onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
+              event.preventDefault()
+              const rect = event.currentTarget.getBoundingClientRect()
+              setSendMenuAnchor({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
+            } : undefined}
             data-composer-action={showStop ? 'stop' : 'send'}
-            aria-label={showStop ? 'Stop session' : 'Send message'}
-            title={showStop ? 'Stop session' : `Send (${sendShortcutLabel(sendKeyMode)})`}
+            aria-label={showStop ? t('composer.stop') : t('composer.send')}
+            title={showStop ? t('composer.stop') : t('composer.sendWithKey', { key: sendShortcutLabel(sendKeyMode) })}
           >
             {showStop ? <Square size={14} fill="currentColor" /> : <ArrowUp size={18} />}
           </button>

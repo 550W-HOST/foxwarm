@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "check:i18n": "node scripts/check-i18n.mjs",
     "build:demo": "tsc -p demo/tsconfig.json && vite build --config vite.demo.config.ts --configLoader runner",
     "demo:generate": "node demo/scripts/generate.mjs",
     "test:tasks-e2e": "node --test test/tasksView.e2e.mjs",

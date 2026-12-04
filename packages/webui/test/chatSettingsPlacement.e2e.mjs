@@ -266,7 +266,9 @@ test('session menu preserves the minimap re-enable invariant and fits mobile', a
   })
   assert.ok(geometry.left >= 7.5)
   assert.ok(geometry.right <= geometry.viewport - 7.5)
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-session-ui-settings-menu] button')].find(button => button.textContent?.includes('Show minimap'))?.disabled), true)
+  // Conversation offers its turn scrollbar instead of the minimap; the stored pair still normalizes.
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-session-ui-settings-menu] button')].some(button => button.textContent?.includes('Show minimap'))), false)
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('[data-session-ui-settings-menu] button')].find(button => button.textContent?.includes('Show turn scrollbar'))?.getAttribute('aria-checked')), 'true')
   assert.deepEqual(await page.evaluate(() => ({ scrollbar: localStorage.getItem('foxwarm.contextScrollbar.showScrollbar'), minimap: localStorage.getItem('foxwarm.contextScrollbar.showMinimap') })), { scrollbar: 'false', minimap: 'true' })
 })
 

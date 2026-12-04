@@ -3,6 +3,7 @@ import { FolderOpen, MemoryStick } from 'lucide-react'
 import Select from './Select'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
+import { useI18n } from '../i18n/react'
 
 /** Mutable Agent settings shared by the New agent dialog and the Agents inspector. */
 export type AgentSettingsDraft = {
@@ -57,6 +58,7 @@ export default function AgentSettingsFields({ value, onChange, agentId, agents, 
   inheritanceChain?: ReactNode
   disabled?: boolean
 }) {
+  const { t } = useI18n()
   const set = (patch: Partial<AgentSettingsDraft>) => onChange({ ...value, ...patch })
   const known = (id: string) => !id || nodes.some(node => node.id === id)
   const withSaved = (ids: string[]) => {
@@ -72,28 +74,28 @@ export default function AgentSettingsFields({ value, onChange, agentId, agents, 
   return (
     <div data-agent-settings className="space-y-4">
       <section>
-        <h3 className={sectionTitle}><MemoryStick className="h-3.5 w-3.5" /> Memory inheritance</h3>
+        <h3 className={sectionTitle}><MemoryStick className="h-3.5 w-3.5" /> {t('agentCreation.settings.memory')}</h3>
         {inheritanceChain}
         <label className={labelClass}>
-          Inherit agent
-          <Select data-agent-settings-inherit value={value.inheritAgent} disabled={disabled} onChange={inheritAgent => set({ inheritAgent })} className={controlClass} options={[{ value: '', label: 'None' }, ...inheritOptions.map(agent => ({ value: agent.id, label: agent.id }))]} />
+          {t('agentCreation.settings.inherit')}
+          <Select data-agent-settings-inherit value={value.inheritAgent} disabled={disabled} onChange={inheritAgent => set({ inheritAgent })} className={controlClass} options={[{ value: '', label: t('agentCreation.settings.inheritNone') }, ...inheritOptions.map(agent => ({ value: agent.id, label: agent.id }))]} />
         </label>
       </section>
 
       <section className="border-t border-fw-border-muted pt-4 dark:border-fw-border">
-        <h3 className={sectionTitle}><FolderOpen className="h-3.5 w-3.5" /> Session defaults</h3>
+        <h3 className={sectionTitle}><FolderOpen className="h-3.5 w-3.5" /> {t('agentCreation.settings.sessionDefaults')}</h3>
         <label className={labelClass}>
-          Node
+          {t('agentCreation.settings.node')}
           <Select data-agent-default-node value={startNode === 'master' && !installDefault ? '' : startNode} disabled={disabled} onChange={defaultNode => set({ defaultNode })} className={controlClass} options={[
-            { value: '', label: installDefault ? `Installation default (${nodeDisplayName(nodeOptions, installDefault)})` : `${nodeDisplayName(nodes, 'master')} (default)` },
+            { value: '', label: installDefault ? t('agentCreation.settings.installationDefault', { node: nodeDisplayName(nodeOptions, installDefault) }) : t('agentCreation.settings.defaultNode', { node: nodeDisplayName(nodes, 'master') }) },
             ...(installDefault ? [{ value: 'master', label: nodeDisplayName(nodes, 'master') }] : []),
-            ...nodeOptions.filter(node => node.id !== 'master').map(node => ({ value: node.id, label: `${node.displayName}${node.online ? '' : ' · offline'}` })),
+            ...nodeOptions.filter(node => node.id !== 'master').map(node => ({ value: node.id, label: node.online ? node.displayName : t('agentCreation.settings.offlineNode', { node: node.displayName }) })),
           ]} />
         </label>
         <label className={labelClass}>
-          Working directory
-          <input data-agent-default-cwd value={value.defaultCwd} disabled={disabled} onChange={event => set({ defaultCwd: event.target.value })} placeholder={`Absolute path on ${nodeDisplayName(nodeOptions, startNode || installDefault || 'master')}`} spellCheck={false} autoComplete="off" className={`${controlClass} font-mono`} />
-          <span className={hintClass}>Existing sessions keep their current directory.</span>
+          {t('agentCreation.settings.cwd')}
+          <input data-agent-default-cwd value={value.defaultCwd} disabled={disabled} onChange={event => set({ defaultCwd: event.target.value })} placeholder={t('agentCreation.settings.cwdPlaceholder', { node: nodeDisplayName(nodeOptions, startNode || installDefault || 'master') })} spellCheck={false} autoComplete="off" className={`${controlClass} font-mono`} />
+          <span className={hintClass}>{t('agentCreation.settings.cwdHint')}</span>
         </label>
       </section>
 

@@ -4,6 +4,8 @@ import { Check, Server, ServerOff } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { describeExecutionNodeProblem } from '../nodeTargets'
 import { useNodeDirectory } from '../useNodeDirectory'
+import { listenForFocusIntoFrame } from './menuPositioning'
+import { useI18n } from '../i18n/react'
 
 type NodeOption = { id: string; label: string; selectable: boolean; reason: string | null; hint?: string | null }
 
@@ -14,6 +16,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   disabled: boolean
   onChangeNode: (nodeId: string, signal: AbortSignal) => Promise<void>
 }) {
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const [nodes, setNodes] = useState<NodeOption[]>([])
   const [loading, setLoading] = useState(false)
@@ -33,8 +36,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   const problem = remote && directory.loaded && !directory.error
     ? describeExecutionNodeProblem(directory.nodes, currentNode)
     : null
-  const triggerLabel = none ? 'Execution node: none'
-    : problem ? `Execution node: ${currentNode} · ${problem}` : `Execution node: ${currentNode}`
+  const triggerLabel = none ? 'Execution node: none' : problem ? t('composer.node.triggerProblem', { node: currentNode, problem }) : t('composer.node.trigger', { node: currentNode })
   const TriggerIcon = problem || none ? ServerOff : Server
 
   const positionPopup = useCallback(() => {
@@ -81,11 +83,11 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
       try {
         const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/nodes`, { signal: controller.signal })
         const data = await response.json()
-        if (!response.ok) throw new Error(data.error || 'Could not load nodes.')
+        if (!response.ok) throw new Error(data.error || t('composer.node.loadFailed'))
         if (controller.signal.aborted) return
         setNodes(data.nodes)
       } catch (error) {
-        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not load nodes.')
+        if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t('composer.node.loadFailed'))
       } finally {
         if (!controller.signal.aborted) setLoading(false)
       }
@@ -104,6 +106,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
     }
     document.addEventListener('mousedown', outside, true)
     document.addEventListener('keydown', escape)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
     window.addEventListener('resize', positionPopup)
     window.addEventListener('scroll', positionPopup, true)
     const observer = new ResizeObserver(positionPopup)
@@ -111,6 +114,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
     if (anchor) observer.observe(anchor)
     return () => {
       observer.disconnect()
+      stopFrameFocus()
       document.removeEventListener('mousedown', outside, true)
       document.removeEventListener('keydown', escape)
       window.removeEventListener('resize', positionPopup)
@@ -134,7 +138,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
       await onChangeNode(nodeId, controller.signal)
       if (!controller.signal.aborted) setOpen(false)
     } catch (error) {
-      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : 'Could not switch node.')
+      if (!controller.signal.aborted) setError(error instanceof Error ? error.message : t('chat.error.switchNode'))
     } finally {
       pendingRef.current = null
       if (!controller.signal.aborted) setSaving(false)
@@ -142,7 +146,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   }
 
   const options = currentNode === null || nodes.some(node => node.id === currentNode) || loading ? nodes : [
-    ...nodes, { id: currentNode, label: currentNode, selectable: false, reason: 'Unavailable' },
+    ...nodes, { id: currentNode, label: currentNode, selectable: false, reason: t('common.unavailable') },
   ]
 
   return (
@@ -176,13 +180,13 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
           ref={popupRef}
           tabIndex={-1}
           role="dialog"
-          aria-label="Execution node"
+          aria-label={t('composer.node.title')}
           data-node-picker-popup="true"
           style={popupStyle}
           className="z-50 flex flex-col overflow-hidden rounded-lg border border-fw-border bg-fw-surface text-sm text-fw-text shadow-lg outline-none dark:bg-fw-canvas"
         >
-          <div className="shrink-0 border-b border-fw-border px-3 py-2 font-medium">Execution node</div>
-          {loading && <div className="px-3 py-2 text-fw-text-muted">Loading nodes...</div>}
+          <div className="shrink-0 border-b border-fw-border px-3 py-2 font-medium">{t('composer.node.title')}</div>
+          {loading && <div className="px-3 py-2 text-fw-text-muted">{t('composer.node.loading')}</div>}
           {error && <div role="alert" className="px-3 py-2 text-fw-danger">{error}</div>}
           <div ref={listRef} className="min-h-0 overflow-y-auto">
             {options.map(node => (
@@ -204,7 +208,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
               </button>
             ))}
           </div>
-          {saving && <div role="status" className="shrink-0 px-3 py-2 text-fw-text-muted">Switching node...</div>}
+          {saving && <div role="status" className="shrink-0 px-3 py-2 text-fw-text-muted">{t('composer.node.switching')}</div>}
         </div>, document.body,
       )}
     </div>

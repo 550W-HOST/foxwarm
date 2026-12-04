@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { File, Image, X } from 'lucide-react'
 import type { ComposerAttachmentSegment } from '../composerDraft'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
+import { useI18n } from '../i18n/react'
+import { formatCount } from '../i18n/format'
 
 interface AttachmentTileProps {
   attachment: ComposerAttachmentSegment
@@ -13,6 +15,7 @@ interface AttachmentTileProps {
 }
 
 function AttachmentTile({ attachment, file, number, disabled, onOpen, onRemove }: AttachmentTileProps) {
+  const { t } = useI18n()
   const image = isSafeImagePreviewMime(attachment.mimeType)
   const [preview, setPreview] = useState<{ file: File; url: string }>()
   const [failed, setFailed] = useState(false)
@@ -27,15 +30,15 @@ function AttachmentTile({ attachment, file, number, disabled, onOpen, onRemove }
   const Icon = image ? Image : File
   return <div role="listitem" data-attachment-preview-ref={attachment.ref} className="composer-attachment-tile">
     <button type="button" disabled={disabled} onClick={onOpen}
-      aria-label={`Preview attachment ${number}: ${attachment.name}${file ? '' : ', reattach required'}`}
-      title={`${attachment.name} · ${attachment.mimeType} · ${attachment.size.toLocaleString()} B`}
+      aria-label={file ? t('composer.attachment.preview', { number, name: attachment.name }) : t('composer.attachment.previewReattach', { number, name: attachment.name })}
+      title={`${attachment.name} · ${attachment.mimeType} · ${formatCount(attachment.size)} B`}
       className="composer-attachment-preview">
       {src && !failed ? <img src={src} alt="" onError={() => setFailed(true)} /> : <Icon size={26} aria-hidden="true" className="text-fw-text-muted" />}
       <span aria-hidden="true" data-attachment-number className="composer-attachment-number">{number}</span>
       <span className="composer-attachment-filename">{attachment.name}</span>
-      {!file && <span className="composer-attachment-missing">Reattach</span>}
+      {!file && <span className="composer-attachment-missing">{t('composer.attachment.reattach')}</span>}
     </button>
-    <button type="button" disabled={disabled} onClick={onRemove} aria-label={`Remove attachment ${attachment.name}`}
+    <button type="button" disabled={disabled} onClick={onRemove} aria-label={t('composer.attachment.removeNamed', { name: attachment.name })}
       className="composer-attachment-remove"><X size={14} aria-hidden="true" /></button>
   </div>
 }
@@ -47,8 +50,9 @@ export default function ComposerAttachmentGrid({ attachments, resolveFile, disab
   onOpen: (ref: string) => void
   onRemove: (ref: string) => void
 }) {
+  const { t } = useI18n()
   if (!attachments.length) return null
-  return <div role="list" aria-label="Attachments" className="composer-attachment-grid">
+  return <div role="list" aria-label={t('composer.attachment.list')} className="composer-attachment-grid">
     {attachments.map((attachment, index) => <AttachmentTile key={attachment.ref}
       attachment={attachment} file={resolveFile(attachment.ref)} number={index + 1} disabled={disabled}
       onOpen={() => onOpen(attachment.ref)} onRemove={() => onRemove(attachment.ref)} />)}

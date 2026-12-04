@@ -254,6 +254,14 @@ internal sealed partial class NodeConnectionHub : IDisposable
                         : new JsonArray();
                 if (connection?.Protocol is not null)
                     record["protocolCompatibility"] = connection.Protocol.DeepClone();
+                // How the Node was launched, without its paths, for the type shown beside it.
+                if (NodeBootstrap.LaunchInfo(record["launchInfo"]) is { } launch)
+                {
+                    var summary = new JsonObject { ["method"] = launch["method"]!.DeepClone() };
+                    if (launch["platform"] is { } platform)
+                        summary["platform"] = platform.DeepClone();
+                    record["launch"] = summary;
+                }
                 record.Remove("capabilities"); // Offline snapshots are not live capabilities.
             }
         return records;

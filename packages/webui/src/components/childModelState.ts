@@ -1,3 +1,4 @@
+import { t } from '../i18n/core'
 // Pure, synchronous presentation helpers for the ChatComposer child-model area.
 // They turn the server-provided `childModelDefault` / `effectiveChildModelKey` /
 // `childPolicyChain` triple into explicit labels so the composer never has to
@@ -82,9 +83,9 @@ export function buildChildModelComposerState(input: ChildModelComposerInput): Ch
   const label = pinned ? pinned : `Follow parent → ${target || 'model'}`
 
   const stale = trimOrNull(input.childStaleEffort)
-  const fallback = trimOrNull(input.childFallbackLabel) || trimOrNull(input.effectiveChildEffort) || 'per-leaf default'
+  const fallback = trimOrNull(input.childFallbackLabel) || trimOrNull(input.effectiveChildEffort) || t('composer.effort.perLeafDefault')
   const staleEffortLabel = stale
-    ? `${stale} is unavailable for ${target || 'the target model'} (not in its allowed efforts); using ${fallback}`
+    ? target ? t('composer.effort.staleChild', { effort: stale, target, fallback }) : t('composer.effort.staleChildNoTarget', { effort: stale, fallback })
     : null
 
   const chain = normalizeChain(input.childPolicyChain || [])

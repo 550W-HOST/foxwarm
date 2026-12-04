@@ -286,6 +286,8 @@ internal static class ExecOutput
             "Exit code: " + (status["exitCode"]?.ToJsonText() ?? "unknown"),
             "Duration: " + CompletedDuration(entry, status),
         };
+        if (StoppedLocally(entry))
+            lines.Add(StoppedLocallyText + ".");
         if (Text(status, "error") is { } error)
             lines.Add("Error: " + error);
         if (warning is not null)
@@ -444,6 +446,12 @@ internal static class ExecOutput
 
     private static string Compact(string value) => Regex.Replace(value, "\\s+", " ").Trim();
 
+    // A Node host's local Stop marks its entry with stopSource "local"; Main's records never do.
+    internal const string StoppedLocallyText = "Stopped on this computer";
+
+    private static bool StoppedLocally(JsonObject entry) =>
+        entry["stopRequestedAt"] is not null && Text(entry, "stopSource") == "local";
+
     internal static string CommandPreview(string? value)
     {
         var command = Compact(value ?? "");
@@ -476,7 +484,8 @@ internal static class ExecOutput
         var error = Text(status, "error");
         var duration = CompletedDuration(entry, status);
         var state =
-            entry["stopRequestedAt"] is not null ? "Stopped on request"
+            StoppedLocally(entry) ? StoppedLocallyText
+            : entry["stopRequestedAt"] is not null ? "Stopped on request"
             : error?.StartsWith("Execution lost:", StringComparison.Ordinal) == true ? "Lost"
             : "Finished";
         var lines = new List<string>

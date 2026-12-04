@@ -1,4 +1,5 @@
 // System › Timers: list projection, filters and edit validation.
+import { formatDateTime, t, type MessageKey } from './i18n'
 
 export type TimerRunOutcome = 'delivered' | 'failed' | 'completed' | 'paused' | 'skipped'
 
@@ -42,13 +43,13 @@ export type TimerAction = 'message' | 'toolscript'
 export type TimerStateFilter = 'all' | 'scheduled' | 'paused' | 'failing' | 'inactive'
 export type TimerOwner = { displayName?: string; agent?: string }
 
-export const TIMER_STATE_OPTIONS: Array<{ id: TimerStateFilter; label: string }> = [
-  { id: 'all', label: 'All states' },
-  { id: 'scheduled', label: 'Scheduled' },
-  { id: 'paused', label: 'Paused' },
-  { id: 'failing', label: 'Last run failed' },
-  { id: 'inactive', label: 'Not scheduled' },
-]
+export const TIMER_STATE_OPTIONS = [
+  { id: 'all', label: 'systemTimers.state.all' },
+  { id: 'scheduled', label: 'systemTimers.state.scheduled' },
+  { id: 'paused', label: 'systemTimers.state.paused' },
+  { id: 'failing', label: 'systemTimers.state.failing' },
+  { id: 'inactive', label: 'systemTimers.state.notScheduled' },
+] as const satisfies ReadonlyArray<{ id: TimerStateFilter; label: MessageKey }>
 
 export const timerAction = (timer: TimerRow): TimerAction => timer.action === 'toolscript' ? 'toolscript' : 'message'
 
@@ -67,28 +68,28 @@ export const timerRunFailed = (timer: TimerRow) => lastTimerRun(timer)?.outcome 
 
 /** One-line summary of what the timer does. */
 export function timerSummary(timer: TimerRow): string {
-  if (timerAction(timer) === 'message') return (timer.message || '').replace(/\s+/g, ' ').trim() || 'Empty message'
+  if (timerAction(timer) === 'message') return (timer.message || '').replace(/\s+/g, ' ').trim() || t('systemTimers.summary.emptyMessage')
   const script = timer.script || {}
   if (script.code !== undefined) {
     const first = script.code.split('\n').map(line => line.trim()).find(line => line && !line.startsWith('#'))
-    return first ? `Inline script: ${first}` : 'Inline script'
+    return first ? t('systemTimers.summary.inlineScriptLine', { line: first }) : t('systemTimers.summary.inlineScript')
   }
-  return `Script file ${script.filePath || ''}`.trim()
+  return t('systemTimers.summary.scriptFile', { path: script.filePath || '' }).trim()
 }
 
 export function timerTarget(timer: TimerRow): string {
-  if (timerAction(timer) === 'toolscript') return 'Runs for the owner session'
-  if (!timer.newSession) return 'Owner session'
-  return `New session in ${timer.agentName || 'main'} · prefix ${timer.sessionPrefix || 'timer'}`
+  if (timerAction(timer) === 'toolscript') return t('systemTimers.target.script')
+  if (!timer.newSession) return t('systemTimers.target.owner')
+  return t('systemTimers.target.newSession', { agent: timer.agentName || 'main', prefix: timer.sessionPrefix || 'timer' })
 }
 
-export const TIMER_OUTCOME_LABELS: Record<TimerRunOutcome, string> = {
-  delivered: 'Delivered',
-  failed: 'Failed',
-  completed: 'Completed',
-  paused: 'Script paused',
-  skipped: 'Skipped · previous run still active',
-}
+export const TIMER_OUTCOME_LABELS = {
+  delivered: 'systemTimers.outcome.delivered',
+  failed: 'systemTimers.outcome.failed',
+  completed: 'systemTimers.outcome.completed',
+  paused: 'systemTimers.outcome.paused',
+  skipped: 'systemTimers.outcome.skipped',
+} as const satisfies Record<TimerRunOutcome, MessageKey>
 
 export const timerOutcomeTone = (outcome: TimerRunOutcome) =>
   outcome === 'failed' ? 'danger' : outcome === 'paused' || outcome === 'skipped' ? 'warning' : 'success'
@@ -140,20 +141,20 @@ export function buildTimerUpdate(timer: TimerRow, draft: TimerEditDraft): Record
   const body: Record<string, unknown> = {}
   const schedule = draft.schedule
   if (schedule.kind === 'cron') {
-    if (!schedule.cron.trim()) throw new Error('Enter a cron schedule.')
+    if (!schedule.cron.trim()) throw new Error(t('systemTimers.error.cron'))
     if (schedule.cron.trim() !== timer.cron) body.cron = schedule.cron.trim()
   } else if (schedule.kind === 'at') {
     const at = new Date(schedule.local).getTime()
-    if (!schedule.local || !Number.isFinite(at)) throw new Error('Choose a date and time.')
+    if (!schedule.local || !Number.isFinite(at)) throw new Error(t('systemTimers.error.dateTime'))
     body.at = at
   } else if (schedule.kind === 'after') {
     const seconds = Number(schedule.seconds)
-    if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('Enter a positive number of seconds.')
+    if (!Number.isFinite(seconds) || seconds <= 0) throw new Error(t('systemTimers.error.seconds'))
     body.afterSeconds = seconds
   }
   if (timerAction(timer) === 'message') {
     if (draft.message !== undefined && draft.message !== (timer.message || '')) {
-      if (!draft.message.trim()) throw new Error('Enter a message.')
+      if (!draft.message.trim()) throw new Error(t('systemTimers.error.message'))
       body.message = draft.message
     }
   } else if (draft.script !== undefined) {
@@ -161,12 +162,12 @@ export function buildTimerUpdate(timer: TimerRow, draft: TimerEditDraft): Record
     try {
       script = JSON.parse(draft.script)
     } catch {
-      throw new Error('The script settings must be a JSON object.')
+      throw new Error(t('systemTimers.error.scriptObject'))
     }
-    if (!script || typeof script !== 'object' || Array.isArray(script)) throw new Error('The script settings must be a JSON object.')
+    if (!script || typeof script !== 'object' || Array.isArray(script)) throw new Error(t('systemTimers.error.scriptObject'))
     if (JSON.stringify(script) !== JSON.stringify(timer.script || {})) body.script = script
   }
-  if (!Object.keys(body).length) throw new Error('No changes to save.')
+  if (!Object.keys(body).length) throw new Error(t('systemTimers.error.noChanges'))
   return body
 }
 
@@ -179,9 +180,9 @@ export function toLocalInput(epoch?: number | null): string {
 }
 
 export function formatTimerTime(epoch: number, now = Date.now()): string {
-  const absolute = new Date(epoch).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const time = formatDateTime(epoch, { dateStyle: 'medium', timeStyle: 'short' })
   const diff = epoch - now
   const span = Math.abs(diff)
-  const unit = span < 60_000 ? '<1m' : span < 3_600_000 ? `${Math.round(span / 60_000)}m` : span < 86_400_000 ? `${Math.round(span / 3_600_000)}h` : `${Math.round(span / 86_400_000)}d`
-  return `${absolute} (${diff >= 0 ? `in ${unit}` : `${unit} ago`})`
+  const unit = span < 60_000 ? t('systemTimers.time.underMinute') : span < 3_600_000 ? t('format.age.minutes', { count: Math.round(span / 60_000) }) : span < 86_400_000 ? t('format.age.hours', { count: Math.round(span / 3_600_000) }) : t('format.age.days', { count: Math.round(span / 86_400_000) })
+  return diff >= 0 ? t('systemTimers.time.future', { time, span: unit }) : t('systemTimers.time.past', { time, span: unit })
 }

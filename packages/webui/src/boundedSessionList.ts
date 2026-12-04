@@ -3,7 +3,7 @@ import { API_BASE_PATH } from './config'
 import type { Session } from './components/SessionListCore'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync, type SessionListRefreshScheduler } from './sessionListRefresh'
 import { loadStoredSessionListGrouping, type SessionListGroup, type SessionListGrouping, type SessionListOrderMode } from './sessionListPresentation'
-import { INITIAL_BRANCH_WINDOW, applyExactMissTombstone, captureExactAliasKeys, chunkBoundedIds, createEpochRows, mergeDeltaRows, mergeHttpRows, preserveKnownChildTotals, preserveKnownSequenceMessageCounts, pruneEpochRows, replayAtomicWindows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from './boundedSessionReplay'
+import { INITIAL_BRANCH_WINDOW, OPENED_BRANCH_WINDOW, applyExactMissTombstone, branchCountBase, branchExpansionTarget, captureExactAliasKeys, chunkBoundedIds, createEpochRows, mergeDeltaRows, mergeHttpRows, preserveKnownChildTotals, preserveKnownSequenceMessageCounts, pruneEpochRows, replayAtomicWindows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from './boundedSessionReplay'
 import { dispatchSessionIdleDeleted, getSessionIdleUnreadIds, SESSION_IDLE_UNREAD_EVENT } from './sessionIdleAttention'
 import { webUiRealtime } from './realtime'
 
@@ -72,9 +72,10 @@ export interface BoundedSessionListController { sessions: Session[]; knownSessio
 
 export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: string[]; rootLimit?: number; childLimit?: number; childWindow?: 'recent'; connectStream?: boolean; includeGlobalSummary?: boolean; includeIdleWatches?: boolean; groupable?: boolean }): BoundedSessionListController {
   const rootLimit = options.rootLimit || 50; const childLimit = options.childLimit || 5
-  // With `recent`, a branch's first child window holds the children active in the last 24 hours (one to five) instead of a fixed count.
+  // With `recent`, a branch's first child window holds the children active in the last 24 hours (none to five) instead of a fixed count;
+  // a branch the user opens by hand shows at least three of its most recent children.
   const childWindow = options.childWindow
-  const initialBranchTarget = useCallback((loaded: number) => childWindow === 'recent' ? INITIAL_BRANCH_WINDOW : Math.max(childLimit, loaded), [childWindow, childLimit])
+  const initialBranchTarget = useCallback((loaded: number, opened = false) => childWindow === 'recent' ? (opened ? OPENED_BRANCH_WINDOW : INITIAL_BRANCH_WINDOW) : Math.max(childLimit, loaded), [childWindow, childLimit])
   const [mode, setModeState] = useState<SessionListOrderMode>('default'); const [query, setQueryState] = useState('')
   const [grouping, setGroupingState] = useState<SessionListGrouping>(() => options.groupable ? loadStoredSessionListGrouping() : 'none')
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => loadCollapsedGroups(grouping))
@@ -281,17 +282,23 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       console.error('Failed bounded Session branch replay', error)
     }
   }, [replayOwnedWindows, isCurrentOwner])
-  const expandBranches = useCallback(async (ids: string[]) => {
+  // Automatic expansion (the current Session's path) takes the initial window as it is. Expansion by
+  // hand asks for at least three children, and upgrades an initial window that is already owned,
+  // since an empty one renders collapsed.
+  const acquireBranches = useCallback(async (ids: string[], opened: boolean) => {
     const current = stateRef.current; const targets = new Map(branchTargetsRef.current); const acquired: string[] = []
-    for (const id of dedupe(ids.filter(Boolean))) if (!targets.has(id)) {
+    for (const id of dedupe(ids.filter(Boolean))) {
+      const target = branchExpansionTarget(targets.get(id), initialBranchTarget(current.childPages.get(id)?.ids.length || 0, opened))
+      if (target === null) continue
       const knownTotal = current.childPages.get(id)?.total ?? current.rows.get(id)?.childTotal
       if (knownTotal === 0) continue
-      targets.set(id, initialBranchTarget(current.childPages.get(id)?.ids.length || 0)); acquired.push(id)
+      targets.set(id, target); acquired.push(id)
     }
     if (!acquired.length) return
     branchTargetsRef.current = targets; await replayBranchIntent(acquired, targets)
   }, [initialBranchTarget, replayBranchIntent])
-  const expandBranch = useCallback(async (id: string) => expandBranches([id]), [expandBranches])
+  const expandBranches = useCallback(async (ids: string[]) => acquireBranches(ids, false), [acquireBranches])
+  const expandBranch = useCallback(async (id: string) => acquireBranches([id], true), [acquireBranches])
   const retryBranch = useCallback(async (id: string) => {
     const current = stateRef.current; const targets = new Map(branchTargetsRef.current)
     if (!targets.has(id)) targets.set(id, initialBranchTarget(current.childPages.get(id)?.ids.length || 0))
@@ -309,8 +316,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       console.error('Failed bounded Session collapse replay', error)
     }) }, [replayOwnedWindows, isCurrentOwner])
   const loadMoreRoots = useCallback(async () => { const current = stateRef.current; await replayOwnedWindows(current.rootTarget + 50, new Map(branchTargetsRef.current)) }, [replayOwnedWindows])
-  // An initial window (target 0) grows from the rows it loaded.
-  const loadMoreChildren = useCallback(async (id: string) => { const current = stateRef.current; const targets = new Map(branchTargetsRef.current); targets.set(id, (targets.get(id) || current.childPages.get(id)?.ids.length || 0) + 10); branchTargetsRef.current = targets; await replayBranchIntent([id], targets) }, [replayBranchIntent])
+  // An initial window grows from the rows it loaded.
+  const loadMoreChildren = useCallback(async (id: string) => { const current = stateRef.current; const targets = new Map(branchTargetsRef.current); targets.set(id, branchCountBase(targets.get(id), current.childPages.get(id)?.ids.length || 0) + 10); branchTargetsRef.current = targets; await replayBranchIntent([id], targets) }, [replayBranchIntent])
 
   const subscriptionIds = useMemo(() => dedupe([...exactIds, ...(state.searchIds || []), ...structuralIds(state)]), [exactIds.join('\0'), (state.searchIds || []).join('\0'), structuralIds(state).join('\0')])
   useEffect(() => {

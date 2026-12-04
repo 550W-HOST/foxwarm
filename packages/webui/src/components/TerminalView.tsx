@@ -17,6 +17,7 @@ import {
 } from '../terminalPinchZoom'
 import TerminalVirtualKeyboard, { TerminalKeyboardHeaderControl } from './TerminalVirtualKeyboard'
 import { attachTerminalUnloadGuard, copyTerminalText, isApplePlatform, terminalShortcutAction } from '../terminalShortcuts'
+import { attachTerminalInput, replayTerminalBacklog } from '../terminalInput'
 import { requestTerminalKill, terminalKillConfirmation } from '../terminalRegistry'
 import { terminalThemeFromSnapshot } from '../theme/integrations'
 import { getThemeSnapshot, THEME_CHANGED_EVENT } from '../theme/runtime'
@@ -60,7 +61,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
   const onSessionsChangedRef = useRef(onSessionsChanged)
   const onTerminalReadyRef = useRef(onTerminalReady)
   const onTerminalClosedRef = useRef(onTerminalClosed)
-  const suppressInputForwardRef = useRef(false)
+  const parsingBacklogRef = useRef(false)
 
   const [status, setStatus] = useState<TerminalStatus>('connecting')
   const statusRef = useRef<TerminalStatus>(status)
@@ -248,8 +249,16 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
 
     let disposed = false
     let exited = false
-    let inputDisposable: { dispose: () => void } | null = null
-    let binaryDisposable: { dispose: () => void } | null = null
+    const input = attachTerminalInput(term, () => parsingBacklogRef.current, () => {
+      setError('Too much input while connecting. Retype it when the terminal is ready.')
+    })
+
+    const reportError = (message: string) => {
+      // A remote PTY can also report an operation error after a successful attach.
+      input.failAttach()
+      setError(message)
+      setStatus('error')
+    }
 
     setStatus('connecting')
     setKeyboardResetVersion(version => version + 1)
@@ -269,6 +278,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
           if (lookupRes.status === 404) {
             // A view shows a terminal; it never replaces one that ended without being asked.
             exited = true
+            input.dispose()
             setStatus('closed')
             term.writeln('[terminal is no longer running]')
             onSessionsChangedRef.current?.()
@@ -310,9 +320,8 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
           terminalId = createData.terminal.id
         }
 
-        if (disposed || !terminalId) {
-          return
-        }
+        if (disposed) return
+        if (!terminalId) throw new Error('Failed to create terminal')
 
         terminalIdRef.current = terminalId
 
@@ -321,22 +330,6 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
         const ws = new WebSocket(wsUrl)
         wsRef.current = ws
         const isCurrentConnection = () => !disposed && !exited && wsRef.current === ws
-
-        const forwardInput = (input: string) => {
-          if (!isCurrentConnection() || suppressInputForwardRef.current) {
-            return
-          }
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'input', data: input }))
-          }
-        }
-
-        inputDisposable = term.onData((input) => {
-          forwardInput(input)
-        })
-        binaryDisposable = term.onBinary((input) => {
-          forwardInput(input)
-        })
 
         ws.onopen = () => {
           if (!isCurrentConnection()) return
@@ -348,23 +341,16 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
           try {
             const payload = JSON.parse(event.data)
             if (payload.type === 'ready') {
-              term.reset()
-              setKeyboardResetVersion(version => version + 1)
-              setTerminalInfo(payload.terminal)
-              setStatus('ready')
-              setReconnecting(false)
-              onTerminalReadyRef.current?.(payload.terminal)
-              suppressInputForwardRef.current = true
-              const finishReadyReplay = () => {
-                if (!isCurrentConnection()) return
-                suppressInputForwardRef.current = false
+              const backlog = typeof payload.backlog === 'string' ? payload.backlog : ''
+              replayTerminalBacklog(term, backlog, parsing => { parsingBacklogRef.current = parsing }, () => {
+                if (!isCurrentConnection() || !input.connect(ws)) return
+                setKeyboardResetVersion(version => version + 1)
+                setTerminalInfo(payload.terminal)
+                setStatus('ready')
+                setReconnecting(false)
+                onTerminalReadyRef.current?.(payload.terminal)
                 fitAndNotifyResizeRef.current?.()
-              }
-              if (typeof payload.backlog === 'string' && payload.backlog.length > 0) {
-                term.write(payload.backlog, finishReadyReplay)
-              } else {
-                finishReadyReplay()
-              }
+              })
               return
             }
 
@@ -375,6 +361,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
 
             if (payload.type === 'exit') {
               exited = true
+              input.dispose()
               setStatus('closed')
               setTerminalInfo((current) => current ? { ...current, cwd: payload.cwd || current.cwd } : current)
               term.writeln('')
@@ -387,32 +374,29 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
             }
 
             if (payload.type === 'error') {
-              setError(payload.message || 'Terminal stream error')
-              setStatus('error')
+              reportError(payload.message || 'Terminal stream error')
             }
           } catch (err) {
-            setError(err instanceof Error ? err.message : String(err))
-            setStatus('error')
+            reportError(err instanceof Error ? err.message : String(err))
           }
         }
 
         ws.onerror = () => {
           if (!isCurrentConnection()) return
-          setStatus('error')
-          setError('Terminal websocket error')
+          reportError('Terminal websocket error')
         }
 
         ws.onclose = () => {
           if (disposed || wsRef.current !== ws) return
           wsRef.current = null
+          input.dispose()
           setKeyboardResetVersion(version => version + 1)
           if (!exited) setStatus('disconnected')
         }
       } catch (err) {
         if (disposed) return
         const message = err instanceof Error ? err.message : String(err)
-        setError(message)
-        setStatus('error')
+        reportError(message)
         term.writeln(`Error: ${message}`)
       }
     }
@@ -421,9 +405,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
 
     return () => {
       disposed = true
-      suppressInputForwardRef.current = false
-      inputDisposable?.dispose()
-      binaryDisposable?.dispose()
+      input.dispose()
       const ws = wsRef.current
       wsRef.current = null
       ws?.close()

@@ -131,7 +131,7 @@ internal static class ImageGenerationRequests
             warning,
             token,
             ModelRequestScope.LowLevel,
-            () => new JsonArray(),
+            _ => new JsonArray(),
             null,
             Purpose,
             0,

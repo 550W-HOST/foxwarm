@@ -1,0 +1,43 @@
+import type en from '../en/sequence'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'sequence.link.message': '消息',
+  'sequence.link.newSession': '新会话',
+  'sequence.link.user': '你的消息',
+  'sequence.link.channel': '渠道消息',
+  'sequence.link.timer': '定时器',
+  'sequence.link.notice': '通知',
+  'sequence.link.forked': '分叉会话',
+  'sequence.link.createdByYou': '你创建的会话',
+  'sequence.task.released': '任务已释放',
+  'sequence.task.transferred': '任务已转交',
+  'sequence.task.update': '任务更新',
+  'sequence.unavailable': '时间线不可用（{status}）',
+  'sequence.openAtPoint': '在此处打开会话',
+  'sequence.failed': '失败',
+  'sequence.canceled': '已取消',
+  'sequence.responding': '正在回复',
+  'sequence.notRead': '尚未读取',
+  'sequence.readImmediately': '已立即读取',
+  'sequence.readAfter': '{duration} 后读取',
+  'sequence.matchedByTime': '按时间匹配',
+  'sequence.state.running': '运行中',
+  'sequence.state.waiting': '等待中',
+  'sequence.state.idle': '空闲',
+  'sequence.thisSession': '当前会话',
+  'sequence.otherSession': '其他会话',
+  'sequence.loadingEarlier': '正在加载更早的活动…',
+  'sequence.startOfHistory': '历史开头',
+  'sequence.description': '并排显示各会话的活动，以及它们之间的消息。',
+  'sequence.shown': '显示的会话',
+  'sequence.all': '全部',
+  'sequence.connected': '与 {session} 相关',
+  'sequence.connectedTitle': '{session}，以及与它互发消息、创建会话或任务的会话',
+  'sequence.reload': '重新加载',
+  'sequence.loadEarlier': '加载更早的活动',
+  'sequence.empty': '还没有会话活动。',
+  'sequence.newest': '最新',
+}
+
+export default zh

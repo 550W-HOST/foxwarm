@@ -798,6 +798,75 @@ public sealed partial class CompactLifecycleTests
         Assert.False(fixture.Owner.Entry.Snapshot().Busy);
     }
 
+    [Fact]
+    public async Task Completion_records_the_estimated_context_before_and_after()
+    {
+        await using var fixture = await CompactFixture.CreateAsync();
+        await fixture.SeedAsync();
+        var expectedBefore = fixture
+            .Owner.Entry.Snapshot()
+            .History.Materialize()
+            .Sum(CompactPlannerHistory.EstimatedTokens);
+        await fixture.Owner.Compactor.StartManualAsync();
+        await fixture.Peer.PlanReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        fixture.Peer.ReleasePlan();
+        await fixture.Owner.Compactor.DrainAsync();
+        await fixture.Owner.DrainForegroundAsync();
+
+        var stored = (await fixture.Store.LoadAsync("s"))!;
+        var memory = CompactCandidateBuilder.Tokens(
+            SessionWait.Text(stored.AuthorityEnvelope["persistentMemorySnapshot"]) ?? ""
+        );
+        var history = stored.History.Materialize();
+        var completion = Assert.Single(history, CompactCandidateBuilder.Completion);
+        var estimate = completion["compaction"]!["estimatedTokens"]!;
+        Assert.Equal(memory + expectedBefore, estimate["before"]!.GetValue<long>());
+        Assert.Equal(
+            memory
+                + history.Where(row => row != completion).Sum(CompactPlannerHistory.EstimatedTokens),
+            estimate["after"]!.GetValue<long>()
+        );
+        Assert.True(estimate["after"]!.GetValue<long>() < (memory + expectedBefore) / 2);
+    }
+
+    [Fact]
+    public void Consecutive_compactions_keep_the_estimate_from_before_the_first()
+    {
+        JsonObject Completion(long before) =>
+            new()
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["system"] =
+                            "<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" />",
+                    }
+                ),
+                ["compaction"] = new JsonObject
+                {
+                    ["estimatedTokens"] = new JsonObject { ["before"] = before, ["after"] = 10 },
+                },
+            };
+        JsonObject Reply(bool usage) =>
+            new()
+            {
+                ["role"] = "model",
+                ["parts"] = new JsonArray(new JsonObject { ["text"] = "reply" }),
+                ["__meta"] = usage
+                    ? new JsonObject { ["usage"] = new JsonObject { ["inputTokens"] = 5 } }
+                    : new JsonObject(),
+            };
+
+        Assert.Null(SessionCompactor.PendingEstimateBefore([Reply(true)]));
+        Assert.Equal(900, SessionCompactor.PendingEstimateBefore([Reply(true), Completion(900)]));
+        Assert.Equal(
+            900,
+            SessionCompactor.PendingEstimateBefore([Completion(900), Reply(false)])
+        );
+        Assert.Null(SessionCompactor.PendingEstimateBefore([Completion(900), Reply(true)]));
+    }
+
     [Theory]
     [InlineData(false, "currentNode=\"master\"")]
     [InlineData(true, "currentNode=\"build/worker\" cwd=\"/src/a  &amp; b\"")]

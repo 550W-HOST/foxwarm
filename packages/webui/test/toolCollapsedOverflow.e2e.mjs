@@ -134,6 +134,10 @@ before(async () => {
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
   })
   page = await browser.newPage()
+  // Expanding a card animates its height and moves every card below it, so a click aimed while an
+  // earlier card still grows can land above its target or on a link the growing card still clips.
+  // Without motion each expansion lays out at once; these tests check layout and links, not motion.
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
 })
 
 after(async () => {
@@ -192,6 +196,7 @@ test('desktop collapsed exec/wait/edit summaries stay one-line ellipsized; direc
   assert.ok(expandedPath.rootOverflow <= 1)
 
   await page.click('#exec .foxwarm-tool-tag')
+  await page.waitForSelector('#exec .foxwarm-tool-call-args')
   const expandedExec = await page.$eval('#exec .foxwarm-tool-call-args .whitespace-pre-wrap', (content) => {
     const style = getComputedStyle(content)
     return {
@@ -211,6 +216,7 @@ test('mobile 550A collapsed exec/wait/edit summaries retain the same one-line bo
   await assertCollapsedTools()
 
   await page.click('#wait .foxwarm-tool-tag')
+  await page.waitForSelector('#wait .foxwarm-tool-call-args')
   const expandedWait = await page.$eval('#wait .foxwarm-tool-call-args .whitespace-pre-wrap', (content) => {
     const style = getComputedStyle(content)
     return {

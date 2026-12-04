@@ -1,0 +1,107 @@
+# WebUI Simplified Chinese glossary
+
+Terms used by the zh-CN catalog. Translators of later areas use these words, extend the table when a
+new term appears and note where it came from. "Website" means the existing Chinese pages under
+`website/src/content/docs/zh` and `website/src/content/blog/*/zh.md`.
+
+## Terms
+
+| English | 简体中文 | Source |
+| --- | --- | --- |
+| Agent | Agent | User decision, 2026-12-03 |
+| Node | 节点 | User decision, 2026-12-03; website |
+| Session | 会话 | User decision, 2026-12-03; website |
+| Task | 任务 | User decision, 2026-12-03; website |
+| Tool | 工具 | User decision, 2026-12-03; website |
+| Skill | 技能 | User decision, 2026-12-03 (the website still writes "Skill") |
+| Child session | 子会话 | Website |
+| Descendant sessions (all levels below) | 下级会话 | Proposed |
+| Archive / archived | 归档 / 已归档 | Website |
+| Pin to top / pinned | 置顶 | Proposed |
+| Fork (a Session) | 分叉 | Proposed; the website only shows the `/fork` command |
+| Timer | 定时器 | Website |
+| Terminal | 终端 | Website |
+| Compaction, compact | 压缩 | Website |
+| Context | 上下文 | Website |
+| Model | 模型 | Website |
+| Search | 搜索 | Website |
+| Logs | 日志 | Website |
+| Approve (a Node) | 批准 | Website ("批准它") |
+| Approval (of a tool call) | 审批 | Website ("审批规则", "审批卡片") |
+| Provider | Provider | Website keeps the English word |
+| Setup (the page) | 设置 | Proposed |
+| UI settings (the quick menu) | 界面设置 | Proposed |
+| System (the page) | 系统 | Proposed |
+| Workspace | 工作区 | Proposed |
+| Instance | 实例 | Proposed |
+| Working directory | 工作目录 | Proposed |
+| Online / Offline | 在线 / 离线 | Proposed |
+| Idle | 空闲 | Proposed |
+| Running, active (a Session or command) | 运行中 | Proposed |
+| Queued (messages) | 排队中 | Proposed |
+| Unread | 未读 | Proposed |
+| Question (ask_user) | 问题 | Proposed |
+| Display name | 显示名称 | Proposed |
+| Cost / estimated cost | 费用 / 预估费用 | Proposed |
+| Installation (its rules, prompt additions, usage) | 实例 | Website ("我的实例") |
+| Main server | 主服务器 | Proposed |
+| Memory (an Agent's) | 记忆 | Website |
+| Prompt | 提示词 | Website |
+| Framework prompt / Installation additions | 框架提示词 / 实例附加内容 | Proposed |
+| Rule (tool authorization) | 规则 | Website |
+| Allowlist | 允许列表 | Website |
+| Token (a credential) / pairing token | 令牌 / 配对令牌 | Website |
+| Token (model usage) | token | Website ("token 用量") |
+| Credential | 凭据 | Website |
+| Usage | 用量 | Website |
+| Activity (System section) | 活动 | Proposed |
+| Text redaction | 文本脱敏 | Proposed |
+| Webhook / delivery | Webhook / 投递 | Proposed |
+| Channel | 渠道 | Website |
+| Owner (of a Task) / Created by | 负责人 / 创建者 | Proposed / website |
+| Task statuses Open, Active, Completed, Cancelled | 待处理、进行中、已完成、已取消 | Proposed |
+| Task scopes Work, All, History | 待办、全部、历史 | Proposed |
+| Table / Board (views) | 表格 / 看板 | Proposed |
+| Session tree | 会话树 | Proposed |
+| Placement (Session inspector) | 位置 | Proposed |
+| Runtime (state) / runtime (Foxwarm or Claude Code) | 运行状态 / 运行时 | Proposed |
+| Scheduled / not scheduled (Timer) | 已计划 / 未计划 | Coordinator decision |
+| Reject (an approval request) / rejected | 驳回 / 已驳回 | Coordinator decision |
+| Deny (by a rule) / denied | 拒绝 / 已拒绝 | Coordinator decision |
+| Started by (initiator) | 发起者 | Proposed |
+| Scoped user | 受限用户 | Proposed |
+| Reissue (a token) | 重新签发 | Proposed |
+| Pairing code (the Foxwarm Node app's pairing link) | 配对码 | Proposed |
+| Foxwarm Node app | Foxwarm Node 应用 | Existing Android copy |
+| Computer (the one a Node runs on) | 电脑 | Proposed |
+| Platform (New nodes) | 平台 | Proposed |
+| Setup method / Other methods (New nodes) | 连接方式 / 其他方式 | Proposed; matches the existing "连接方式" intro |
+| Recommended | 推荐 | Proposed |
+| ToolScript, MCP, cron, Docker, systemd, Shell, CLI | unchanged | Product and protocol names |
+| Reasoning effort, effort | 推理强度 | Proposed |
+| Reasoning (model) | 推理 | Proposed |
+| Activity (a turn's process) | 活动 | Proposed |
+| Commentary | 过程说明 | Proposed |
+| Workbench / pane / tab | 工作台 / 窗格 / 标签页 | Proposed |
+| Execution node | 执行节点 | Proposed |
+| Slash command | 斜杠命令 | Proposed |
+| Attachment / reattach | 附件 / 重新附加 | Proposed |
+| Draft | 草稿 | Proposed |
+| Secret | 密钥 | Proposed |
+| Redact / redacted; Sent version | 脱敏 / 已脱敏；发送版本 | Proposed |
+| Minimap | 缩略图 | Proposed |
+| Turn (a user prompt and its response) | 轮次 | Proposed |
+| Commit (Git) | 提交 | Proposed |
+| CTX-BLOCK, JSON, Markdown | unchanged | Identifiers and format names |
+| Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |
+
+## Style
+
+- Concise, natural UI Chinese; address the user as 你, as the website does.
+- Spaces between Chinese and Latin letters or digits: `打开 Code`, `3 个会话`, `Agent 设置`.
+- Short labels (buttons, menu items, headings, badges, field names) carry no full-width punctuation,
+  except Chinese quotes around text the user typed: `在消息中搜索“{query}”`.
+- Sentences (dialog text, errors, confirmations, explanatory tooltips) use full-width punctuation
+  (`，。？：；`). Key-value tooltips use the full-width colon: `节点：gpu-1`.
+- Progress keeps the single ellipsis character: `正在加载…`.
+- Chinese has no plural forms: a plural English message becomes one string with `{count}`.

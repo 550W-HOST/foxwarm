@@ -94,13 +94,13 @@ Request prefixes ([D-request-prefix-stability](../overview.md#d-request-prefix-s
 
 `SessionManager.ModelDefinitions` is the shared projection for chat, compaction, BTW and the external runtime. Direct, unified and ToolScript calls still resolve their actual execution Node and enforce capability admission and authorization before effects. `search_tools` keeps target-specific advertised descriptions, schemas and visibility, and remote-only capabilities remain accessible through explicit discovery and `call_tool`. A declaration is not an invocation grant.
 
-Inputs of the default declaration list, in `SessionManager.ModelDefinitions`:
+Inputs of the default declaration list, in `SessionManager.CaptureModelTools` and `ModelDefinitions`:
 
 - Process-fixed: the framework definitions registered once at construction. `MontyWorker.IsSupported` and `LocalExecManager.IsSupported` (host capability) include or omit the ToolScript and local exec families.
 - Session-fixed or rule-driven, intentional: the external runtime (`ClaudeRuntimeToolSupport`/`Project`, fixed by the Session's authority envelope), and the global and Agent rule layers evaluated by `ToolAuthorizationEvaluation.Visible`. A tool denied by identity alone (no Node, argument or path selector) is not declared; editing rules is an explicit configuration change, separate from execution placement. An unreadable Agent rule chain declares only the Node builtins.
 - The concrete request leaf may additionally inject `generate_image` under the [separate image policy](./session-image-generation.md); this is independent of execution-Node placement.
 - Provider-native declarations (web search, image generation) come from the selected model's configuration and are appended by the request plan; secret masking and text redaction rewrite the serialized list per their own configuration.
-- Never an input: the current Node, Node capabilities, connection state, registry ancestry, channel attachments and Session cwd.
+- Never an input: whether a foreground turn is running, the current Node, Node capabilities, connection state, registry ancestry, channel attachments and Session cwd.
 
 `send_file` and `image_write_to_file` choose their Node per call (`node`, defaulting to the current Node). They are no longer declared by default; when an explicit schema or help listing evaluates them, their visibility evaluates with unknown target Node and unknown Node targets, so Node selectors, `node: {current: true}` and argument matchers keep the tool declared, and the current Node does not influence the result. The Node-dependent checks run when the tool is called: the concrete Node authorization of the resolved target, which fails with `tool_authorization_denied` before any file effect.
 

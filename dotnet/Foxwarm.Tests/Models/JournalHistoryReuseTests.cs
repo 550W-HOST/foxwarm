@@ -233,7 +233,7 @@ public sealed class JournalHistoryReuseTests
                 null,
                 null,
                 default,
-                definitions: () => tools
+                definitions: _ => tools
             );
             return await journal.ReconstructAsync(result.JournalRequestId!);
         }

@@ -94,7 +94,7 @@ const OVERVIEW = `This Agent holds a gallery of how Foxwarm shows a conversation
 | --- | --- |
 | Messages and Markdown | Reasoning, commentary, final answers, tables, code, math and diagrams |
 | Files and commands | \`exec\` in the foreground and background, \`read\`, \`write\`, \`edit\` and patches, images and file deliveries |
-| ToolScript, discovery and timers | Skills, \`search_tools\`, \`call_tool\`, \`run_script\` and a timer firing |
+| ToolScript, discovery and timers | Skills, \`ctl tool search\`, \`run_script\` and a timer firing |
 | Delegation and tasks | Tasks, a child Session, a message to another Agent and \`wait\` |
 | Compaction and recall | A context block written by the model and a \`recall\` of the original |
 | Errors and interruptions | Tool errors, a failed model request and a stopped turn |
@@ -106,9 +106,9 @@ Switch between **Conversation**, **Grouped** and **Detailed** in the Session men
 
 const SCRIPT = `tests = call_tool("exec", {"summary": "Run the test suite", "command": "npm test 2>&1 | tail -8"})
 changelog = call_tool("read", {"filePath": "CHANGELOG.md"})
-entries = [line[2:] for line in changelog.splitlines() if line.startswith("- ")]
+entries = [line[2:] for line in changelog["content"].splitlines() if line.startswith("- ")]
 print(f"{len(entries)} changelog entries")
-return {"passing": "fail 0" in tests, "entries": entries}
+return {"passing": "fail 0" in tests["output"], "entries": entries}
 `
 
 function delegationReply({ input }) {
@@ -170,7 +170,7 @@ export function turns({ workspace }) {
         {
           callIds: ['fs-9'],
           items: ({ outputs }) => {
-            const execId = /execId[^A-Za-z0-9]+([A-Za-z0-9_-]+)/.exec(outputs['fs-8'] || '')?.[1]
+            const execId = /\[([a-z]+-[a-z]+)\] Still running/.exec(outputs['fs-8'] || '')?.[1]
             return [call('fs-9', 'wait', { reason: 'Waiting for the test matrix', waitExecIds: execId ? [execId] : [] })]
           },
         },
@@ -179,16 +179,16 @@ export function turns({ workspace }) {
     {
       match: 'type="background-process-finished"',
       steps: [
-        { items: [call('fs-10', 'send_file', { filePath: 'docs/revenue-by-plan.png', caption: 'Revenue by plan, last five months' }), call('fs-11', 'send_file', { filePath: 'docs/plans.csv', caption: 'Plan prices' })] },
+        { items: [call('fs-10', 'ctl', { command: 'file send docs/revenue-by-plan.png --caption @caption', values: { caption: 'Revenue by plan, last five months' } }), call('fs-11', 'ctl', { command: 'file send docs/plans.csv --caption @caption', values: { caption: 'Plan prices' } })] },
         { items: [text('The background run finished and all tests pass, including the new clamp test.\n\n- `src/proration.js` now clamps plan changes to the billing period.\n- `docs/NOTES.md` records the rounding rule.\n- `test/clamp.test.js` covers a change before the period starts.\n\nI also attached the revenue chart and the plan price list.')] },
       ],
     },
     {
       match: 'Find the timer tools',
       steps: [
-        { items: [call('au-1', 'skill', { action: 'load', skillName: 'timer-automation' })] },
-        { items: [call('au-2', 'search_tools', { query: 'timer', limit: 3, includeSchema: false })] },
-        { items: [commentary('I\'ll schedule the check and collect the release facts in one script meanwhile.'), call('au-3', 'call_tool', { toolId: 'builtin:create_timer', args: { afterSeconds: 5, message: 'Check whether the nightly test matrix passed and post a one-line status.' } })] },
+        { items: [call('au-1', 'ctl', { command: 'skill load timer-automation' })] },
+        { items: [call('au-2', 'ctl', { command: 'tool search timer --limit 3' })] },
+        { items: [commentary('I\'ll schedule the check and collect the release facts in one script meanwhile.'), call('au-3', 'ctl', { command: 'timer create --after-seconds 5 Check whether the nightly test matrix passed and post a one-line status.' })] },
         { items: [call('au-4', 'run_script', { summary: 'Collect test and changelog facts', code: SCRIPT })] },
         { items: [text('The timer is set to check the nightly matrix shortly. The script found the suite passing and three changelog entries for 0.5.0:\n\n- Clamp plan changes outside the billing period.\n- Round invoice line totals, tax and total to cents.\n- Credit mid-day plan changes by the fraction of the day left.')] },
       ],
@@ -251,7 +251,7 @@ export function turns({ workspace }) {
       match: 'Tidy up the context',
       steps: [
         { items: [call('cx-1', 'submit_compact_plan', { inContext: true, replaceAsBlocks: [{ level: 1, sourceKind: 'message', sourceStart: 1, sourceEnd: 4, summary: 'The user asked how the billing helpers work. prorate() credits the unused fraction of a period in milliseconds; invoice totals round each line, the tax and the total to cents.' }] })] },
-        { items: [call('cx-2', 'recall', { target: 'msg#2' })] },
+        { items: [call('cx-2', 'ctl', { command: 'history recall msg#2' })] },
         { items: [text('I folded the first two answers into one context block. The original wording is still in the archive; I just recalled message #2 to check the summary against it.')] },
       ],
     },

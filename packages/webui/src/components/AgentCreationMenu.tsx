@@ -2,10 +2,11 @@ import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, X } from 'lucide-react'
 import { makeApiUrl } from '../config'
-import { RANDOM_SESSION_ID_PLACEHOLDER, agentStartLocation, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary } from '../agentCreation'
+import { agentStartLocation, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
+import { useI18n } from '../i18n/react'
 
 type CreationMode = 'agent' | 'session'
 /** Opens the New session dialog for a child of an existing Session. */
@@ -46,6 +47,7 @@ export default function AgentCreationMenu({
   directCreate = false,
   optionsTriggerClassName,
 }: AgentCreationMenuProps) {
+  const { t, rich } = useI18n()
   const [mode, setMode] = useState<CreationMode | null>(null)
   const [agentId, setAgentId] = useState('')
   const [agentSettings, setAgentSettings] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
@@ -207,12 +209,12 @@ export default function AgentCreationMenu({
       const validationError = validateAgentId(agentId)
       if (validationError) return setError(validationError)
       if (agentSettings.inheritAgent && agentSettings.inheritAgent === agentId.trim()) {
-        return setError('Agent cannot inherit from itself.')
+        return setError(t('agentCreation.error.selfInherit'))
       }
     } else if (mode === 'session') {
-      if (!sessionAgent) return setError('Choose an agent.')
+      if (!sessionAgent) return setError(t('agentCreation.error.chooseAgent'))
       if (runtime === 'claude-code' && !claudeAvailable) {
-        return setError('Claude Code is unavailable.')
+        return setError(t('agentCreation.error.claudeUnavailable'))
       }
       const validationError = validateSessionId(sessionId)
       if (validationError) return setError(validationError)
@@ -247,8 +249,8 @@ export default function AgentCreationMenu({
         className={`${triggerClassName ?? (compact
           ? 'inline-flex items-center justify-center rounded-lg border border-fw-border-strong px-2 transition-colors bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised/60 dark:text-fw-text-strong dark:hover:bg-fw-hover'
           : 'inline-flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition')}${direct ? ' rounded-r-none' : ''}`}
-        title="New session"
-        aria-label="New session"
+        title={t('sidebar.newSession')}
+        aria-label={t('sidebar.newSession')}
         aria-haspopup={direct ? undefined : 'dialog'}
         data-new-session-direct={direct || undefined}
       >
@@ -260,8 +262,8 @@ export default function AgentCreationMenu({
           type="button"
           onClick={() => openSessionModal()}
           className={`${optionsTriggerClassName ?? 'inline-flex h-8 w-5 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong transition'} rounded-l-none`}
-          title="New session options"
-          aria-label="New session options"
+          title={t('sidebar.newSessionOptions')}
+          aria-label={t('sidebar.newSessionOptions')}
           aria-haspopup="dialog"
           aria-expanded={mode !== null}
         >
@@ -275,8 +277,8 @@ export default function AgentCreationMenu({
         }}>
           <form onSubmit={submit} role="dialog" aria-modal="true" aria-labelledby="creation-dialog-title" className="max-h-[calc(100dvh-2rem)] w-full min-w-0 max-w-md overflow-y-auto rounded-xl border border-fw-border bg-fw-surface p-5 shadow-xl dark:border-fw-border dark:bg-fw-surface">
             <div className="mb-4 flex items-center justify-between gap-3">
-              <h2 id="creation-dialog-title" className="text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? 'New agent' : parent ? 'New child session' : 'New session'}</h2>
-              <button type="button" onClick={closeDialog} disabled={loading} className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' ? 'Back to new session' : 'Close'}>
+              <h2 id="creation-dialog-title" className="text-lg font-semibold text-fw-text-strong">{mode === 'agent' ? t('agentCreation.title.agent') : parent ? t('agentCreation.title.childSession') : t('agentCreation.title.session')}</h2>
+              <button type="button" onClick={closeDialog} disabled={loading} className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text-muted dark:hover:bg-fw-hover" aria-label={mode === 'agent' ? t('agentCreation.backToSession') : t('agentCreation.close')}>
                 <X className="h-5 w-5" />
               </button>
             </div>
@@ -284,9 +286,9 @@ export default function AgentCreationMenu({
             {mode === 'agent' ? (
               <div className="space-y-4">
                 <label className="block text-sm font-medium text-fw-text-strong">
-                  Agent ID
+                  {t('agentCreation.agentId')}
                   <input ref={agentIdInputRef} value={agentId} onChange={event => setAgentId(event.target.value)} autoComplete="off" placeholder="my-agent" className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" />
-                  <span className="mt-1 block text-xs font-normal text-fw-text-muted">Letters, numbers, hyphens, and underscores.</span>
+                  <span className="mt-1 block text-xs font-normal text-fw-text-muted">{t('agentCreation.agentIdHint')}</span>
                 </label>
                 <AgentSettingsFields value={agentSettings} onChange={setAgentSettings} agentId={agentId} agents={agents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={loading} />
               </div>
@@ -294,12 +296,12 @@ export default function AgentCreationMenu({
               <div className="space-y-4">
                 {parent && (
                   <p className="min-w-0 truncate text-sm text-fw-text-muted" data-creation-parent={parent.sessionId} title={parent.sessionId}>
-                    Parent: <span className="font-medium text-fw-text-strong">{parent.label}</span>
+                    {rich('agentCreation.parent', { parent: <span className="font-medium text-fw-text-strong">{parent.label}</span> })}
                   </p>
                 )}
                 <fieldset disabled={loading} className="min-w-0">
-                  <legend className="text-sm font-medium text-fw-text-strong">Agent</legend>
-                  <div className="mt-2 flex min-w-0 flex-wrap gap-2" aria-label="Choose an agent">
+                  <legend className="text-sm font-medium text-fw-text-strong">{t('agentCreation.agent')}</legend>
+                  <div className="mt-2 flex min-w-0 flex-wrap gap-2" aria-label={t('agentCreation.chooseAgent')}>
                     {agents.map(agent => {
                       const selected = agent.id === sessionAgent
                       return (
@@ -324,33 +326,33 @@ export default function AgentCreationMenu({
                       ref={newAgentButtonRef}
                       type="button"
                       onClick={openAgentModal}
-                      aria-label="New agent"
-                      title="New agent"
+                      aria-label={t('agentCreation.title.agent')}
+                      title={t('agentCreation.title.agent')}
                       className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-dashed border-fw-border-strong bg-fw-surface-sunken text-fw-text-muted transition-colors hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-accent focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/30 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-muted dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-accent"
                     >
                       <Plus className="h-4 w-4" />
                     </button>
                   </div>
-                  {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">No agents yet. Create one to start a session.</p>}
+                  {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
                   {startLocation && (
                     <p data-creation-start-location className="mt-2 min-w-0 truncate text-xs text-fw-text-muted" title={startLocation.cwd || undefined}>
-                      Starts on {nodeDisplayName(nodes, startLocation.node)}
+                      {t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}
                       {startLocation.cwd && <> · <span className="font-mono">{startLocation.cwd}</span></>}
                     </p>
                   )}
                 </fieldset>
                 <details data-creation-more-options open={moreOptionsOpen} onToggle={event => setMoreOptionsOpen(event.currentTarget.open)}>
-                  <summary className="cursor-pointer select-none text-sm font-medium text-fw-text hover:text-fw-text-strong">More options</summary>
+                  <summary className="cursor-pointer select-none text-sm font-medium text-fw-text hover:text-fw-text-strong">{t('agentCreation.moreOptions')}</summary>
                   <div className="mt-3 space-y-4">
                 <label className="block text-sm font-medium text-fw-text-strong">
-                  Session ID <span className="font-normal text-fw-text-muted">(optional)</span>
-                  <input ref={sessionIdInputRef} value={sessionId} onChange={event => setSessionId(event.target.value)} autoComplete="off" placeholder={RANDOM_SESSION_ID_PLACEHOLDER} className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" />
+                  {t('agentCreation.sessionId')} <span className="font-normal text-fw-text-muted">{t('agentCreation.optional')}</span>
+                  <input ref={sessionIdInputRef} value={sessionId} onChange={event => setSessionId(event.target.value)} autoComplete="off" placeholder={t('agentCreation.sessionIdPlaceholder')} className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" />
                 </label>
                 <label className="block text-sm font-medium text-fw-text-strong">
-                  Runtime
-                  <Select aria-label="Session runtime" value={runtime} onChange={value => setRuntime(value as 'foxwarm' | 'claude-code')} className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 font-normal text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" options={[
+                  {t('agentCreation.runtime')}
+                  <Select aria-label={t('agentCreation.runtimeLabel')} value={runtime} onChange={value => setRuntime(value as 'foxwarm' | 'claude-code')} className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 font-normal text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" options={[
                     { value: 'foxwarm', label: 'Foxwarm' },
-                    { value: 'claude-code', label: `Claude Code${claudeAvailable ? '' : ' — unavailable'}`, disabled: !claudeAvailable },
+                    { value: 'claude-code', label: claudeAvailable ? 'Claude Code' : t('agentCreation.claudeUnavailableOption'), disabled: !claudeAvailable },
                   ]} />
                 </label>
                   </div>
@@ -361,9 +363,9 @@ export default function AgentCreationMenu({
             {error && <div role="alert" className="mt-4 rounded-lg bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger dark:bg-fw-danger-surface-strong/40 dark:text-fw-danger">{error}</div>}
 
             <div className="mt-5 flex justify-end gap-2">
-              <button type="button" onClick={closeDialog} disabled={loading} className="rounded-lg px-3 py-2 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text dark:hover:bg-fw-hover">Cancel</button>
+              <button type="button" onClick={closeDialog} disabled={loading} className="rounded-lg px-3 py-2 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text dark:hover:bg-fw-hover">{t('common.cancel')}</button>
               <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || (runtime === 'claude-code' && !claudeAvailable)))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
-                {loading ? 'Creating…' : 'Create'}
+                {loading ? t('agentCreation.creating') : t('agentCreation.create')}
               </button>
             </div>
           </form>

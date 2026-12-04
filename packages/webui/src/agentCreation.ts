@@ -1,3 +1,5 @@
+import { t } from './i18n/core'
+
 export type SessionRuntimeKind = 'foxwarm' | 'claude-code'
 
 export type AgentSummary = {
@@ -36,18 +38,16 @@ export function agentStartLocation(agent: AgentSummary | undefined, installDefau
   return { node: defaultNode || 'master', cwd: agent.defaultCwd || null }
 }
 
-export const RANDOM_SESSION_ID_PLACEHOLDER = 'Random ID (for example, 0712_ab123)'
-
 export function validateAgentId(agentId: string): string | null {
-  if (!agentId.trim()) return 'Agent ID is required.'
+  if (!agentId.trim()) return t('agentCreation.error.agentIdRequired')
   if (!/^[a-zA-Z0-9_-]+$/.test(agentId.trim())) {
-    return 'Use only letters, numbers, hyphens, and underscores.'
+    return t('agentCreation.error.agentIdCharacters')
   }
   return null
 }
 
 export function validateSessionId(sessionId: string): string | null {
-  if (sessionId.includes('/')) return 'Session ID cannot contain “/”.'
+  if (sessionId.includes('/')) return t('agentCreation.error.sessionIdSlash')
   return null
 }
 

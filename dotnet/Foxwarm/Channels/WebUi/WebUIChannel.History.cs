@@ -261,6 +261,34 @@ internal sealed partial class WebUIChannel
             }
         );
         app.MapGet(
+            "/api/sessions/{id}/history/turns",
+            (string id, HttpRequest request) =>
+            {
+                // Archive-only presentation read: resolve through the catalog and read the
+                // Archive without hydrating the Session owner.
+                if (RouteIdentity(request) is not { } routeId)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                var scoped = WebUiAccess.Request(request);
+                scoped?.Bind(routeId);
+                var canonicalId = CatalogRoute(request);
+                if (canonicalId is null || runtime.Catalog.Get(canonicalId) is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                scoped?.Require(canonicalId);
+                if (
+                    !TryReadHistoryQuery(request, ["afterSeq"], out var query, out var error)
+                    || !TryParseSafe(query.GetValueOrDefault("afterSeq"), "afterSeq", out var after, out error)
+                )
+                    return Results.BadRequest(new JsonObject { ["error"] = error });
+                var resident = sessions.Find(canonicalId)?.Entry.Snapshot().NextMessageSeq - 1;
+                var index = WebUiTurnIndex.Read(
+                    sessions.ArchiveReader(canonicalId),
+                    after ?? 0,
+                    resident
+                );
+                return Results.Ok(JsonData.WebNode(index));
+            }
+        );
+        app.MapGet(
             "/api/sessions/{id}/archive/messages/{seq}",
             async (string id, string seq, HttpRequest request) =>
             {

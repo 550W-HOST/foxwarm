@@ -27,6 +27,9 @@ import { countPastedTextCharacters, getPastedTextPreview } from '../pastedText'
 import { PastedTextModal } from './PastedTextBlock'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
+import { formatCount } from '../i18n/format'
 
 const NO_DRAFT_IMAGES: readonly ImageGalleryEntry[] = []
 
@@ -117,18 +120,18 @@ class ComposerChipWidget extends WidgetType {
     preview.textContent = getPastedTextPreview(segment.text)
     const counter = document.createElement('span')
     counter.className = 'foxwarm-composer-pasted-text-count shrink-0 text-fw-text-muted'
-    counter.textContent = count.toLocaleString()
+    counter.textContent = formatCount(count)
     const open = document.createElement('button')
     open.type = 'button'
     open.className = 'inline-flex min-w-0 items-center gap-1.5 rounded text-left focus:outline-none focus:ring-2 focus:ring-fw-focus-ring'
     open.dataset.composerBlockOpen = 'true'
-    open.setAttribute('aria-label', `Edit pasted text, ${count} characters`)
+    open.setAttribute('aria-label', t('composer.pasted.edit', { count }))
     open.append(icon, preview, counter)
     const remove = document.createElement('button')
     remove.type = 'button'
     remove.className = 'ml-1 shrink-0 rounded px-1 text-fw-text-muted hover:text-fw-danger focus:outline-none focus:ring-2 focus:ring-fw-focus-ring'
     remove.dataset.composerBlockRemove = 'true'
-    remove.setAttribute('aria-label', 'Remove pasted text block')
+    remove.setAttribute('aria-label', t('composer.pasted.remove'))
     remove.textContent = '×'
     chip.append(open, remove)
   }
@@ -137,11 +140,11 @@ class ComposerChipWidget extends WidgetType {
     chip.className = 'foxwarm-composer-attachment-chip'
     chip.dataset.composerAttachmentRef = segment.ref
     chip.dataset.attachmentMissing = String(!file)
-    chip.title = `${segment.name}${file ? '' : ' · Reattach required'}`
+    chip.title = file ? segment.name : t('composer.attachment.reattachRequiredTitle', { name: segment.name })
     const open = document.createElement('button')
     open.type = 'button'
     open.dataset.composerBlockOpen = 'true'
-    open.setAttribute('aria-label', `Attachment ${segment.name}${file ? '' : ', reattach required'}`)
+    open.setAttribute('aria-label', file ? t('composer.attachment.label', { name: segment.name }) : t('composer.attachment.labelReattach', { name: segment.name }))
     chip.append(open)
   }
 
@@ -154,7 +157,7 @@ class ComposerChipWidget extends WidgetType {
     }
     if (this.chip.segment.type === 'attachment') {
       const open = chip.querySelector('button')
-      if (open) open.textContent = `FILE ${this.number}`
+      if (open) open.textContent = t('composer.attachment.chip', { number: this.number })
     }
   }
 }
@@ -269,6 +272,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
   onCommandKeyDown,
   onCompositionPresenceChange,
 }, forwardedRef) {
+  useI18n()
   const hostRef = useRef<HTMLDivElement | null>(null)
   const viewRef = useRef<EditorView | null>(null)
   const callbacksRef = useRef({ onChange, onAttachFiles, onCommandKeyDown, onCompositionPresenceChange, resolveAttachmentFile })
@@ -426,7 +430,7 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
     EditorView.lineWrapping,
     EditorView.contentAttributes.of({
       role: 'textbox',
-      'aria-label': 'Message',
+      'aria-label': t('composer.editorLabel'),
       'aria-multiline': 'true',
       spellcheck: 'true',
       autocorrect: 'on',
@@ -731,14 +735,14 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
       </ImageGalleryContext.Provider>}
       {!disabled && activeAttachment && activeAttachmentChip && !activeImageSrc && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50 p-4" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setActiveAttachmentRef(null) }}>
-          <div role="dialog" aria-modal="true" aria-label="Attachment information" className="w-full max-w-lg rounded-lg border border-fw-border bg-fw-surface p-4 shadow-xl">
+          <div role="dialog" aria-modal="true" aria-label={t('composer.attachment.info')} className="w-full max-w-lg rounded-lg border border-fw-border bg-fw-surface p-4 shadow-xl">
             <div className="font-medium text-fw-text-strong">{activeAttachment.name}</div>
-            <div className="mt-1 text-sm text-fw-text-muted">{activeAttachment.mimeType || 'application/octet-stream'} · {activeAttachment.size.toLocaleString()} B</div>
-            {!activeAttachmentFile && <div className="mt-2 text-sm text-fw-warning">This attachment must be reattached or removed before sending.</div>}
+            <div className="mt-1 text-sm text-fw-text-muted">{activeAttachment.mimeType || 'application/octet-stream'} · {formatCount(activeAttachment.size)} B</div>
+            {!activeAttachmentFile && <div className="mt-2 text-sm text-fw-warning">{t('composer.attachment.mustReattach')}</div>}
             <div className="mt-4 flex flex-wrap justify-end gap-2">
               {!activeAttachmentFile && (
                 <label className="cursor-pointer rounded border border-fw-border px-3 py-1.5 text-sm text-fw-text">
-                  Reattach
+                  {t('composer.attachment.reattach')}
                   <input type="file" className="hidden" onChange={(event) => {
                     const file = event.currentTarget.files?.[0]
                     const view = viewRef.current
@@ -757,8 +761,8 @@ const InlineComposerEditor = forwardRef<InlineComposerEditorHandle, InlineCompos
                 const view = viewRef.current
                 if (view) removeChip(view, activeAttachmentChip)
                 setActiveAttachmentRef(null)
-              }}>Remove</button>
-              <button type="button" className="rounded bg-fw-accent px-3 py-1.5 text-sm text-fw-accent-text" onClick={() => setActiveAttachmentRef(null)}>Close</button>
+              }}>{t('composer.attachment.remove')}</button>
+              <button type="button" className="rounded bg-fw-accent px-3 py-1.5 text-sm text-fw-accent-text" onClick={() => setActiveAttachmentRef(null)}>{t('common.close')}</button>
             </div>
           </div>
         </div>, document.body,

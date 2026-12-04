@@ -5,10 +5,8 @@ import { execFileSync } from 'node:child_process'
 import { access, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
-import { chooseSelectOption, readSelectOptions } from './selectDriver.mjs'
 
 const NODE = 'relay/svc'
-const NODE_SELECT = '[role="combobox"][aria-label="Node"]'
 const workbenchDir = resolve('dotnet/Foxwarm/bin/Debug/net10.0/packages/vscode-web/assets/vscode-web')
 await access(join(workbenchDir, 'out/vs/workbench/workbench.web.main.internal.js'))
 const cli = process.env.FOXWARM_CLI_EXECUTABLE || resolve('dotnet/Foxwarm.CliNode/bin/Debug/net10.0/Foxwarm.CliNode')
@@ -36,7 +34,16 @@ await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', provi
 
 const errors = [], notFound = []
 let page
-const offersNode = async () => (await readSelectOptions(page, NODE_SELECT)).some(option => option.value === NODE && !option.disabled)
+// The Sidebar's Nodes menu opens Code or a terminal on the Provider Node through its row's path editor.
+const nodeRow = `[data-nodes-row=${JSON.stringify(NODE)}]`
+const offersNode = action => page.$eval(`${nodeRow} [data-node-launch="${action}"]`, button => button.getAttribute('aria-disabled') !== 'true').catch(() => false)
+async function openOnNode(action, path) {
+  await page.click('[data-sidebar-nav="nodes"]')
+  await until(() => offersNode(action), `Provider Node offered for ${action === 'code' ? 'Code' : 'Terminal'}`)
+  await page.click(`${nodeRow} [data-nodes-row-name]`)
+  await page.click('[data-nodes-path]', { clickCount: 3 }); await page.type('[data-nodes-path]', path)
+  await page.click(`[data-nodes-path-open="${action}"]`)
+}
 const channelLog = async () => (await readFile(join(target, 'channel.jsonl'), 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line))
 const codeFrame = () => until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').pathname.endsWith('/vscode-web/') && frame.parentFrame() === page.mainFrame()), 'embedded official workbench', 40000)
 const text = frame => frame.evaluate(() => document.body.innerText)
@@ -59,20 +66,12 @@ try {
   page.on('pageerror', error => errors.push(error.stack))
   page.on('response', response => { if (response.status() === 404) notFound.push(new URL(response.url()).pathname.slice(0, 160)) })
   page.on('console', message => { if (message.type() === 'error') errors.push('console: ' + message.text()) })
-  await page.waitForSelector('[data-sidebar-nav="code"]')
+  await page.waitForSelector('[data-sidebar-nav="nodes"]')
   assert.equal((await fixture.api('GET', '/api/terminals')).body.terminals.length, 0)
   assert.equal((await channelLog()).filter(row => row.connect).length, 0, 'the page-load terminal list must not start the channel')
 
   // Open the Provider Node folder through the original Code launcher.
-  await page.click('button[aria-label="Open code options"]')
-  await until(offersNode, 'Provider Node offered for Code')
-  await chooseSelectOption(page, NODE_SELECT, NODE)
-  await page.evaluate(path => {
-    const input = [...document.querySelectorAll('input')].find(item => item.placeholder === '/')
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-    setter.call(input, path); input.dispatchEvent(new Event('input', { bubbles: true }))
-  }, repo)
-  await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Open code').click())
+  await openOnNode('code', repo)
   await page.waitForSelector(`iframe[data-code-node="${NODE}"]`)
   const frameUrl = new URL(await page.$eval(`iframe[data-code-node="${NODE}"]`, frame => frame.src))
   assert.equal(frameUrl.searchParams.get('nodeId'), NODE)
@@ -136,15 +135,7 @@ try {
 
   // A terminal tab in the original WebUI on the same Node.
   await page.evaluate(() => { location.hash = '' })
-  await page.click('[data-sidebar-nav="terminal"] button[aria-label="Terminals"]')
-  await until(offersNode, 'Provider Node offered for Terminal')
-  await chooseSelectOption(page, NODE_SELECT, NODE)
-  await page.evaluate(path => {
-    const input = [...document.querySelectorAll('input')].find(item => item.placeholder === '/tmp')
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-    setter.call(input, path); input.dispatchEvent(new Event('input', { bubbles: true }))
-  }, repo)
-  await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Create tab').click())
+  await openOnNode('terminal', repo)
   const appTerminal = await until(async () => (await fixture.api('GET', '/api/terminals')).body.terminals.find(row => row.nodeId === NODE && row.id !== codeTerminal.id), 'WebUI terminal on the Provider Node')
   assert.notEqual(appTerminal.id, codeTerminal.id)
   await page.waitForSelector('.xterm-screen, .xterm-rows'); await page.click('.xterm-screen, .xterm-rows')
