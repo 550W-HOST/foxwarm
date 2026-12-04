@@ -107,15 +107,106 @@ public sealed class WebUiTurnIndexTests(ITestOutputHelper output)
         Assert.Equal(6, Assert.Single(later["turns"]!.AsArray())!["seq"]!.GetValue<long>());
         Assert.Equal(6, later["latestSeq"]!.GetValue<long>());
 
-        foreach (var query in new[] { "afterSeq=1.5", "afterSeq=-1", "other=1", "afterSeq=1&afterSeq=2" })
+        // The tail page and earlier pages.
+        var tail = (await f.Admin.GetFromJsonAsync<JsonObject>(route + "?limit=2"))!;
+        Assert.Equal(new long[] { 4, 6 }, Seqs(tail));
+        Assert.True(tail["hasEarlier"]!.GetValue<bool>());
+        Assert.Equal(6, tail["latestSeq"]!.GetValue<long>());
+        var earlier = (await f.Admin.GetFromJsonAsync<JsonObject>(route + "?beforeSeq=4&limit=2"))!;
+        Assert.Equal(new long[] { 1 }, Seqs(earlier));
+        Assert.False(earlier["hasEarlier"]!.GetValue<bool>());
+        Assert.False(index["hasEarlier"]!.GetValue<bool>());
+
+        foreach (
+            var query in new[]
+            {
+                "afterSeq=1.5", "afterSeq=-1", "other=1", "afterSeq=1&afterSeq=2",
+                "beforeSeq=0", "beforeSeq=x", "limit=0", "limit=2001", "limit=-5",
+            }
+        )
             Assert.Equal(HttpStatusCode.BadRequest, (await f.Admin.GetAsync(route + "?" + query)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await f.Admin.GetAsync(route + "?limit=2000")).StatusCode);
         Assert.Equal(
             HttpStatusCode.NotFound,
             (await f.Admin.GetAsync("api/sessions/missing/history/turns")).StatusCode
         );
     }
 
-    // Opt-in measurement on a large synthetic Archive:
+    private static long[] Seqs(JsonObject page) =>
+        page["turns"]!.AsArray().Select(turn => turn!["seq"]!.GetValue<long>()).ToArray();
+
+    private static ArchiveMessageRecord Row(string owner, long seq)
+    {
+        // Every third row starts a turn; the others are a notice and a reply.
+        var message = (seq % 3) switch
+        {
+            0 => Input(Text("turn " + seq)),
+            1 => Input(System("<foxwarm-system kind=\"event\" type=\"notice\">n</foxwarm-system>")),
+            _ => new JsonObject { ["role"] = "model", ["parts"] = new JsonArray(Text("reply")) },
+        };
+        message["__meta"] = new JsonObject { ["seq"] = seq, ["timestamp"] = seq * 1000 };
+        return ArchiveMessageRecord.Create(owner, "main", seq, seq * 1000, message);
+    }
+
+    [Fact]
+    public void Pages_walk_backwards_across_fork_lineage_and_report_earlier_turns()
+    {
+        using var temp = new TempDirectory();
+        var db = Path.Combine(temp.Path, "archive.sqlite");
+        var parent = new SqliteArchiveMessageStore(db, "parent");
+        parent.Initialize();
+        parent.EnsureBranch();
+        parent.WriteMessages(Enumerable.Range(1, 240).Select(seq => Row("parent", seq)).ToArray());
+        var child = new SqliteArchiveMessageStore(db, "child");
+        child.EnsureBranch("parent", 205, 0);
+        child.WriteMessages(Enumerable.Range(206, 10).Select(seq => Row("child", seq)).ToArray());
+        var nested = new SqliteArchiveMessageStore(db, "nested");
+        nested.EnsureBranch("child", 210, 0);
+        nested.WriteMessages(Enumerable.Range(211, 3).Select(seq => Row("nested", seq)).ToArray());
+        nested = new SqliteArchiveMessageStore(db, "nested");
+        // Effective turns: every multiple of 3 through 213, from all three lineage parts.
+        long[] Expected(long first, long last) =>
+            Enumerable.Range(1, 213).Where(seq => seq % 3 == 0 && seq >= first && seq <= last).Select(seq => (long)seq).ToArray();
+        Assert.Equal(Expected(1, 213), Seqs(WebUiTurnIndex.Read(nested, 0)));
+
+        // Backward pages chain through beforeSeq until nothing is earlier; each page is
+        // larger than one batch of user-role rows, so the read continues across batches.
+        var pages = new List<long[]>();
+        long? before = null;
+        while (true)
+        {
+            var page = WebUiTurnIndex.Read(nested, 0, before, 40);
+            Assert.Equal(213, page["latestSeq"]!.GetValue<long>());
+            pages.Add(Seqs(page));
+            if (!page["hasEarlier"]!.GetValue<bool>())
+                break;
+            before = pages[^1][0];
+        }
+        Assert.Equal(new[] { 40, 31 }, pages.Select(page => page.Length));
+        Assert.Equal(Expected(96, 213), pages[0]);
+        Assert.Equal(Expected(1, 213), pages.AsEnumerable().Reverse().SelectMany(page => page).ToArray());
+
+        // hasEarlier is exact at the boundary.
+        Assert.False(WebUiTurnIndex.Read(nested, 0, 66, 21)["hasEarlier"]!.GetValue<bool>());
+        Assert.True(WebUiTurnIndex.Read(nested, 0, 66, 20)["hasEarlier"]!.GetValue<bool>());
+        Assert.Equal(Expected(6, 63), Seqs(WebUiTurnIndex.Read(nested, 0, 66, 20)));
+        // beforeSeq is exclusive, afterSeq is exclusive, and both bound one page.
+        Assert.Equal(Expected(63, 99), Seqs(WebUiTurnIndex.Read(nested, 60, 100, 100)));
+        var bounded = WebUiTurnIndex.Read(nested, 60, 100, 5);
+        Assert.Equal(Expected(87, 99), Seqs(bounded));
+        Assert.True(bounded["hasEarlier"]!.GetValue<bool>());
+        Assert.False(WebUiTurnIndex.Read(nested, 60, 100, 13)["hasEarlier"]!.GetValue<bool>());
+        Assert.Empty(Seqs(WebUiTurnIndex.Read(nested, 0, 3, 10)));
+        Assert.False(WebUiTurnIndex.Read(nested, 0, 3, 10)["hasEarlier"]!.GetValue<bool>());
+        // A resident owner's frontier bounds the tail; a later beforeSeq does not pass it.
+        Assert.Equal(Expected(180, 207), Seqs(WebUiTurnIndex.Read(nested, 0, 500, 10, bound: 208)));
+        Assert.Equal(208, WebUiTurnIndex.Read(nested, 0, 500, 10, bound: 208)["latestSeq"]!.GetValue<long>());
+        // The parent's rows past the fork and the child's past the nested fork are not read.
+        Assert.Equal(Expected(1, 213), Seqs(WebUiTurnIndex.Read(nested, 0, null, 2000)));
+    }
+
+    // Opt-in measurement on a large synthetic Archive, one turn per
+    // FOXWARM_TURN_INDEX_BENCH_PERIOD rows (default 8, as in a long real Session):
     // FOXWARM_TURN_INDEX_BENCH=<messages> dotnet test --filter WebUiTurnIndexTests.Large
     [Fact]
     public void Large_archive_index_read()
@@ -125,6 +216,10 @@ public sealed class WebUiTurnIndexTests(ITestOutputHelper output)
             || count <= 0
         )
             return;
+        var period = int.TryParse(Environment.GetEnvironmentVariable("FOXWARM_TURN_INDEX_BENCH_PERIOD"), out var configured)
+            && configured >= 4
+            ? configured
+            : 8;
         using var temp = new TempDirectory();
         var store = new SqliteArchiveMessageStore(Path.Combine(temp.Path, "archive.sqlite"), "bench");
         store.Initialize();
@@ -132,8 +227,8 @@ public sealed class WebUiTurnIndexTests(ITestOutputHelper output)
         var rows = new List<ArchiveMessageRecord>();
         for (var seq = 1L; seq <= count; seq++)
         {
-            // About one turn per 53 rows: a prompt, a notice, then tool exchanges and a reply.
-            var position = seq % 53;
+            // A prompt, a notice, then tool exchanges and a reply.
+            var position = seq % period;
             var message = position switch
             {
                 1 => Input(Text("Prompt " + seq + " " + new string('p', 300))),
@@ -160,16 +255,22 @@ public sealed class WebUiTurnIndexTests(ITestOutputHelper output)
         }
         store.WriteMessages(rows);
         var reader = new SqliteArchiveMessageStore(Path.Combine(temp.Path, "archive.sqlite"), "bench");
-        for (var round = 0; round < 3; round++)
+        string Measure(Func<JsonObject> read)
         {
             var clock = Stopwatch.StartNew();
-            var index = WebUiTurnIndex.Read(reader, 0);
-            var full = clock.Elapsed;
-            clock.Restart();
-            WebUiTurnIndex.Read(reader, count - 100);
+            var page = read();
+            return $"{clock.Elapsed.TotalMilliseconds:F1} ms/{page["turns"]!.AsArray().Count} turns/{page.ToJsonString().Length / 1024} KiB";
+        }
+        for (var round = 0; round < 3; round++)
+        {
+            // The whole index in one read, as before paging.
+            var full = Measure(() => WebUiTurnIndex.Read(reader, 0, null, int.MaxValue));
+            var tail = Measure(() => WebUiTurnIndex.Read(reader, 0));
+            var max = Measure(() => WebUiTurnIndex.Read(reader, 0, null, WebUiTurnIndex.MaxLimit));
+            var early = Measure(() => WebUiTurnIndex.Read(reader, 0, count / 10));
+            var incremental = Measure(() => WebUiTurnIndex.Read(reader, count - 100));
             output.WriteLine(
-                $"{count} rows, {index["turns"]!.AsArray().Count} turns: full {full.TotalMilliseconds:F0} ms, "
-                    + $"incremental {clock.Elapsed.TotalMilliseconds:F1} ms, {index.ToJsonString().Length / 1024} KiB"
+                $"{count} rows: full {full}; tail {tail}; max page {max}; page before {count / 10} {early}; afterSeq {count - 100} {incremental}"
             );
         }
     }

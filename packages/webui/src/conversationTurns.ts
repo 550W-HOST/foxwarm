@@ -2,7 +2,7 @@ import type { Message } from './components/chatShared'
 
 /**
  * Turns of the Conversation turn scrollbar: one per committed input that starts work.
- * The server's `/history/turns` index covers the Archive; rows committed after its
+ * The server's `/history/turns` pages cover the Archive; rows committed after its
  * `latestSeq` are classified here with the same rules (`WebUiTurnIndex`, which reads
  * `TurnInitiator`): a person's input (WebUI, console or channel sender) is `user`; Task
  * notifications, inter-agent and inbound MCP or webhook input are `incoming`; background

@@ -18,10 +18,12 @@ before(async () => {
 
 after(() => fixture?.close())
 
-async function openChat({ touch = false, turns = 300, width, height = 760, locale, fullWidth = true, range } = {}) {
+async function openChat({ touch = false, turns = 300, width, height = 760, locale, fullWidth = true, range, pageSize, delayEarlier = false } = {}) {
   const page = await browser.newPage()
   await page.setViewport({ width: width ?? (touch ? 390 : 1000), height, hasTouch: touch })
-  await page.evaluateOnNewDocument((turns, fullWidth, range) => {
+  await page.evaluateOnNewDocument((turns, fullWidth, range, pageSize, delayEarlier) => {
+    if (pageSize) window.fixtureTurnPageSize = pageSize
+    if (delayEarlier) window.fixtureDelayEarlierTurns = true
     if (turns !== 300) window.fixtureArchiveOverride = Array.from({ length: turns * 2 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Original narrative ' + (index + 1) + ' ' + 'Readable history. '.repeat(5) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
     // The latest turn (seq 599 of the default Archive) comes from another Session.
     window.fixtureIncomingTurns = [turns * 2 - 1]
@@ -29,7 +31,7 @@ async function openChat({ touch = false, turns = 300, width, height = 760, local
     // Pages share the fixture origin's storage; each starts from its own range.
     if (range) localStorage.setItem('foxwarm.turnRail.range', range)
     else localStorage.removeItem('foxwarm.turnRail.range')
-  }, turns, fullWidth, range)
+  }, turns, fullWidth, range, pageSize, delayEarlier)
   await page.goto(`${fixtureUrl}?continuous=1`, { waitUntil: 'load' })
   if (locale) await page.evaluate(locale => window.setFixtureLocale(locale), locale)
   await page.waitForFunction(() => window.fixtureHistoryRequestCount === 1)
@@ -345,6 +347,7 @@ test('a Session smaller than the window spreads its turns over the whole rail, w
     await page.mouse.click(point.x, point.y)
     await waitForTurnAtTop(page, 41)
     assert.equal((await railState(page)).overview, false)
+    assert.deepEqual(await page.evaluate(() => window.fixtureTurnRequests.map(url => new URL(url, location.href).search)), [''], 'one page holds every turn')
     await page.close()
   }
 })
@@ -379,4 +382,108 @@ test('the floating scroll buttons stay clear of the rail and its caps in every l
     for (const button of geometry.buttons) assert.ok(button.right <= geometry.railLeft - 4, `${name}: ${button.name} button ends at ${button.right}, the rail starts at ${geometry.railLeft}`)
     await page.close()
   }
+})
+
+const turnRequests = page => page.evaluate(() => window.fixtureTurnRequests.map(url => new URL(url, location.href).search))
+const focusLabel = page => page.$eval('.foxwarm-turn-rail-focus', element => element.getAttribute('aria-label'))
+
+test('a long Session loads the latest page; earlier pages load as the window nears the first loaded turn and Home loads the rest', async () => {
+  // 300 turns in pages of 150: the latest 150 cover the window with room to spare.
+  const page = await openChat({ pageSize: 150, delayEarlier: true })
+  const rail = await railState(page)
+  assert.deepEqual(await turnRequests(page), [''])
+  assert.equal(rail.earlier, `${150 - rail.indices.length}+`, 'the top cap counts a lower bound')
+  const cap = await capPoint(page, 'earlier')
+  await page.mouse.move(cap.x, cap.y)
+  await page.waitForSelector('[data-cap-preview="earlier"]')
+  assert.equal(await page.$eval('[data-cap-preview]', element => element.textContent), `${150 - rail.indices.length}+ earlier turnsShow all turns`)
+  const point = await turnPoint(page, 140)
+  await page.mouse.move(point.x, point.y)
+  await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-preview')?.textContent.includes('Original narrative 581'))
+  assert.doesNotMatch(await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent), /\/ 150|\/ 300/, 'turns are not numbered while earlier ones are unknown')
+  await page.mouse.move(400, 300)
+
+  // Keyboard focus moves up; the window follows it toward the first loaded turn and asks
+  // for the page before it.
+  await page.focus('.foxwarm-turn-rail-focus')
+  assert.match(await focusLabel(page), /^Turn from another session: Original narrative 599/)
+  for (let step = 0; step < 15 && (await turnRequests(page)).length < 2; step++) {
+    await page.keyboard.press('PageUp')
+    await new Promise(resolve => setTimeout(resolve, 50))
+  }
+  assert.deepEqual(await turnRequests(page), ['', '?beforeSeq=301'])
+  const label = await focusLabel(page)
+  const seq = Number(/^Turn: Original narrative (\d+) /.exec(label)?.[1])
+  assert.ok(seq >= 301, label)
+  await page.evaluate(() => window.fixtureEarlierTurnResolvers.splice(0).forEach(resolve => resolve()))
+  // The page is prepended: the focused turn stays the same turn, now numbered.
+  await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-focus')?.getAttribute('aria-label').startsWith('Turn ') && !document.querySelector('.foxwarm-turn-rail-focus').getAttribute('aria-label').startsWith('Turn:'))
+  const index = (seq - 1) / 2
+  assert.match(await focusLabel(page), new RegExp(`^Turn ${index + 1} of 300: Original narrative ${seq} `))
+  const after = await railState(page)
+  assert.equal(after.earlier, after.indices[0] > 0 ? String(after.indices[0]) : null, 'with every turn loaded the cap is exact')
+  assert.ok(after.indices.includes(index), `the window still holds the focused turn: ${after.indices[0]}–${after.indices.at(-1)}`)
+  await page.keyboard.press('Enter')
+  await waitForTurnAtTop(page, seq)
+  await waitForCurrent(page, index)
+  await page.close()
+
+  // Home loads every earlier page and focuses the Session's first turn.
+  const home = await openChat({ pageSize: 120 })
+  await home.focus('.foxwarm-turn-rail-focus')
+  await home.keyboard.press('Home')
+  await home.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-focus')?.getAttribute('aria-label').startsWith('Turn 1 of 300: Original narrative 1 '))
+  assert.deepEqual(await turnRequests(home), ['', '?beforeSeq=361&limit=2000'])
+  await home.keyboard.press('Enter')
+  await waitForTurnAtTop(home, 1)
+  await waitForCurrent(home, 0)
+  await home.close()
+})
+
+test('the overview loads every turn; a jump made before they arrive still lands on its turn', async () => {
+  const page = await openChat({ pageSize: 150, delayEarlier: true })
+  await page.mouse.click(...Object.values(await capPoint(page, 'earlier')))
+  await page.waitForSelector('.foxwarm-turn-rail[data-overview]')
+  await page.waitForFunction(() => window.fixtureTurnRequests.length === 2)
+  assert.deepEqual(await turnRequests(page), ['', '?beforeSeq=301&limit=2000'])
+  // Only the loaded turns are spread over the track while the rest load.
+  const point = await fullPoint(page, 30, 150)
+  await page.mouse.move(point.x, point.y)
+  await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-preview')?.textContent.includes('Original narrative 361'))
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.evaluate(() => window.fixtureEarlierTurnResolvers.splice(0).forEach(resolve => resolve()))
+  await waitForTurnAtTop(page, 361)
+  await waitForCurrent(page, 180)
+  const after = await railState(page)
+  assert.equal(after.overview, false)
+  assert.ok(after.indices.includes(180) && after.indices[0] > 120 && after.indices.at(-1) < 240, `centred on the turn: ${after.indices[0]}–${after.indices.at(-1)}`)
+  assert.equal(after.earlier, String(after.indices[0]))
+
+  // With every turn loaded, the overview numbers them and a jump lands exactly.
+  await page.mouse.click(...Object.values(await capPoint(page, 'earlier')))
+  await page.waitForSelector('.foxwarm-turn-rail[data-overview]')
+  const far = await fullPoint(page, 40)
+  await page.mouse.move(far.x, far.y)
+  assert.match(await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent), /^41 \/ 300/)
+  await page.mouse.down()
+  await page.mouse.up()
+  await waitForTurnAtTop(page, 81)
+  await waitForCurrent(page, 40)
+  assert.equal((await turnRequests(page)).length, 2, 'nothing more to load')
+  await page.close()
+})
+
+test('All turns loads every earlier page and spreads every turn over the rail', async () => {
+  const page = await openChat({ pageSize: 150, range: 'all' })
+  await page.waitForFunction(() => window.fixtureTurnRequests.length === 2)
+  assert.deepEqual(await turnRequests(page), ['', '?beforeSeq=301&limit=2000'])
+  const point = await fullPoint(page, 100)
+  await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-focus')?.getAttribute('aria-label').startsWith('Turn 300 of 300'))
+  await page.mouse.move(point.x, point.y)
+  assert.match(await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent), /^101 \/ 300/)
+  await page.mouse.click(point.x, point.y)
+  await waitForTurnAtTop(page, 201)
+  await waitForCurrent(page, 100)
+  await page.close()
 })

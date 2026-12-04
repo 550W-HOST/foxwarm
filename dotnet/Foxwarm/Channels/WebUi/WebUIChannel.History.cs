@@ -264,14 +264,25 @@ internal sealed partial class WebUIChannel
                     return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
                 scoped?.Require(canonicalId);
                 if (
-                    !TryReadHistoryQuery(request, ["afterSeq"], out var query, out var error)
+                    !TryReadHistoryQuery(request, ["afterSeq", "beforeSeq", "limit"], out var query, out var error)
                     || !TryParseSafe(query.GetValueOrDefault("afterSeq"), "afterSeq", out var after, out error)
+                    || !TryParseSafe(query.GetValueOrDefault("beforeSeq"), "beforeSeq", out var before, out error)
+                    || !TryParseSafe(query.GetValueOrDefault("limit"), "limit", out var limit, out error)
                 )
                     return Results.BadRequest(new JsonObject { ["error"] = error });
+                if (limit > WebUiTurnIndex.MaxLimit)
+                    return Results.BadRequest(
+                        new JsonObject
+                        {
+                            ["error"] = $"limit must be at most {WebUiTurnIndex.MaxLimit}.",
+                        }
+                    );
                 var resident = sessions.Find(canonicalId)?.Entry.Snapshot().NextMessageSeq - 1;
                 var index = WebUiTurnIndex.Read(
                     sessions.ArchiveReader(canonicalId),
                     after ?? 0,
+                    before,
+                    (int)(limit ?? WebUiTurnIndex.DefaultLimit),
                     resident
                 );
                 return Results.Ok(JsonData.WebNode(index));

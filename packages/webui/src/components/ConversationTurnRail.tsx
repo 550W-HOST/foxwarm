@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { CHAT_MESSAGE_ANCHOR_ATTRIBUTE, CHAT_MESSAGE_ANCHOR_SELECTOR } from '../chatViewportState'
 import { nextTurnWindowStart, type ConversationTurn, type TurnWindowMode } from '../conversationTurns'
 import { writeShowTurnRail, writeTurnRailRange, type TurnRailRange } from '../contextScrollbarSettings'
+import type { EarlierTurnsRequest } from '../useConversationTurns'
 import { useI18n } from '../i18n/react'
 import { formatCount, formatDateTime } from '../i18n/format'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
@@ -16,12 +17,18 @@ import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
  * reach the top), and the latest turn is current while following or at the end. Pointer,
  * touch and keyboard navigation report a turn's seq to the Chat, which mounts or loads it and
  * scrolls its first row to the top.
+ *
+ * The Chat may hold only the latest turns (`hasEarlier`). The rail then asks for earlier pages
+ * when the window comes near the first loaded turn, and for all of them in the overview, the
+ * `all` range or on Home. Until they arrive the top cap counts a lower bound and turns are not
+ * numbered. Loaded pages are prepended: index state shifts with them, and a press holds the
+ * turns it started with until release.
  */
 
 /** Positions in turn units over the whole Session; `anchor` is the turn the window keeps in view. */
 type Geometry = { current: number; anchor: number; start: number; end: number }
 /** The turns drawn on the track (`start`, `size`) and the px reserved above and below them. */
-type View = { start: number; size: number; top: number; bottom: number; earlier: number; later: number }
+type View = { start: number; size: number; top: number; bottom: number; earlier: number; later: number; more: boolean }
 type Cap = 'earlier' | 'later'
 
 const TRACK_PADDING_PX = 6
@@ -66,8 +73,20 @@ const TurnTicks = memo(function TurnTicks({ turns, view, dense }: { turns: reado
   ))}</>
 })
 
-const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, containerRef, timelineRef, following, atLatest, onNavigate }: {
+/** A lower bound for the cap: 380+, then floored 1K+, 12K+, 1M+. */
+const capLowerBound = (value: number) => `${value < 1000 ? value : value < 1e6 ? `${Math.floor(value / 1000)}K` : `${Math.floor(value / 1e6)}M`}+`
+
+/** Index of `seq` in sorted turns, or -1. */
+function indexOfSeq(turns: readonly ConversationTurn[], seq: number) {
+  const index = turnAt(turns, seq)
+  return index >= 0 && turns[index].seq === seq ? index : -1
+}
+
+const ConversationTurnRail = memo(function ConversationTurnRail({ turns: liveTurns, hasEarlier: liveHasEarlier, onNeedEarlier, range, containerRef, timelineRef, following, atLatest, onNavigate }: {
   turns: readonly ConversationTurn[]
+  /** Turns before the first of `turns` exist but are not loaded. */
+  hasEarlier: boolean
+  onNeedEarlier: (request: EarlierTurnsRequest) => void
   range: TurnRailRange
   containerRef: RefObject<HTMLDivElement>
   timelineRef: RefObject<HTMLDivElement>
@@ -77,6 +96,11 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
   onNavigate: (seq: number) => void
 }) {
   const { t } = useI18n()
+  // A press keeps the turns it started with, so pages arriving mid-gesture never move the
+  // pointer's mapping.
+  const [held, setHeld] = useState<{ turns: readonly ConversationTurn[]; hasEarlier: boolean } | null>(null)
+  const turns = held?.turns ?? liveTurns
+  const hasEarlier = held?.hasEarlier ?? liveHasEarlier
   const count = turns.length
   const [geometry, setGeometry] = useState<Geometry>({ current: count - 1, anchor: count - 1, start: Math.max(0, count - 1), end: count })
   const [hovered, setHovered] = useState<number | null>(null)
@@ -101,16 +125,54 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
 
   const coarse = isCoarsePointer()
   const capacity = Math.max(MIN_WINDOW, Math.floor((trackHeight - TRACK_PADDING_PX * 2 - CAP_PX * 2) / (coarse ? TOUCH_TICK_PITCH_PX : TICK_PITCH_PX)))
-  const windowed = range === 'nearby' && count > capacity
+  const windowed = range === 'nearby' && (count > capacity || hasEarlier)
   const [windowStart, setWindowStart] = useState(() => Math.max(0, count - capacity))
   const nearby = windowed && !overview
+  const windowSize = Math.min(capacity, count)
+  const nearbyStart = clamp(windowStart, 0, Math.max(0, count - windowSize))
   const view = useMemo<View>(() => {
-    if (!nearby) return { start: 0, size: Math.max(1, count), top: TRACK_PADDING_PX, bottom: TRACK_PADDING_PX, earlier: 0, later: 0 }
-    const start = clamp(windowStart, 0, count - capacity)
+    if (!nearby) return { start: 0, size: Math.max(1, count), top: TRACK_PADDING_PX, bottom: TRACK_PADDING_PX, earlier: 0, later: 0, more: false }
+    const start = nearbyStart
     const earlier = start
-    const later = count - start - capacity
-    return { start, size: capacity, top: TRACK_PADDING_PX + (earlier > 0 ? CAP_PX : 0), bottom: TRACK_PADDING_PX + (later > 0 ? CAP_PX : 0), earlier, later }
-  }, [capacity, count, nearby, windowStart])
+    const later = count - start - windowSize
+    return { start, size: Math.max(1, windowSize), top: TRACK_PADDING_PX + (earlier > 0 || hasEarlier ? CAP_PX : 0), bottom: TRACK_PADDING_PX + (later > 0 ? CAP_PX : 0), earlier, later, more: hasEarlier }
+  }, [count, hasEarlier, nearby, nearbyStart, windowSize])
+  const complete = !hasEarlier
+
+  // Earlier pages prepend turns: index state moves with them before anything reads it. The
+  // render that first sees them still holds unshifted state, which later effects skip.
+  const render = {}
+  const staleRenderRef = useRef<object | null>(null)
+  const firstSeqRef = useRef(turns[0]?.seq)
+  const shownStartRef = useRef<number | null>(null)
+  // Home waits for every earlier page and then focuses the first turn.
+  const homeRef = useRef(false)
+  useLayoutEffect(() => {
+    const previous = firstSeqRef.current
+    firstSeqRef.current = turns[0]?.seq
+    if (previous === undefined || previous === turns[0]?.seq) return
+    const shift = indexOfSeq(turns, previous)
+    if (shift <= 0) return
+    staleRenderRef.current = render
+    const move = (index: number | null) => index === null ? null : index + shift
+    setGeometry(previous => ({ current: previous.current + shift, anchor: previous.anchor + shift, start: previous.start + shift, end: previous.end + shift }))
+    setWindowStart(previous => previous + shift)
+    setHovered(move)
+    const home = homeRef.current
+    setFocused(previous => home ? 0 : move(previous))
+    if (targetRef.current) targetRef.current.index += shift
+    lastNavigatedRef.current = move(lastNavigatedRef.current)
+    if (shownStartRef.current !== null) shownStartRef.current += shift
+  })
+  const stale = () => staleRenderRef.current === render
+
+  // Earlier turns load when the window nears the first loaded one, and all of them for every
+  // turn: the overview, the `all` range and Home.
+  useEffect(() => {
+    if (!liveHasEarlier) { homeRef.current = false; return }
+    if (range === 'all' || overview || homeRef.current) onNeedEarlier('all')
+    else if (windowed && nearbyStart < capacity / 2) onNeedEarlier('page')
+  }, [capacity, liveHasEarlier, nearbyStart, onNeedEarlier, overview, range, windowed, focused])
 
   const measure = useCallback(() => {
     const container = containerRef.current
@@ -219,7 +281,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
   // The window follows reading, holds still under a press or drag, and keeps the keyboard
   // focus inside it.
   useLayoutEffect(() => {
-    if (!windowed || overview) return
+    if (!windowed || overview || stale()) return
     let mode: TurnWindowMode
     let anchor = geometry.anchor
     if (pressed) mode = 'hold'
@@ -230,8 +292,8 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
   }, [capacity, count, focused, following, geometry.anchor, overview, pointerInside, pressed, windowed])
 
   // When the window moves, its ticks slide from where they were.
-  const shownStartRef = useRef<number | null>(null)
   useLayoutEffect(() => {
+    if (stale()) return
     const previous = shownStartRef.current
     shownStartRef.current = nearby ? view.start : null
     const layer = layerRef.current
@@ -267,7 +329,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
     const rect = trackRef.current?.getBoundingClientRect()
     if (!rect || count === 0) return null
     const y = clientY - rect.top
-    if (view.earlier > 0 && y < view.top) return 'earlier'
+    if ((view.earlier > 0 || view.more) && y < view.top) return 'earlier'
     if (view.later > 0 && y > rect.height - view.bottom) return 'later'
     return clamp(view.start + Math.floor((y - view.top) / Math.max(1, rect.height - view.top - view.bottom) * view.size), view.start, view.start + view.size - 1)
   }, [count, view])
@@ -293,6 +355,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
     if (press?.timer) window.clearTimeout(press.timer)
     pressRef.current = null
     setPressed(false)
+    setHeld(null)
     lastNavigatedRef.current = null
     return press
   }
@@ -303,6 +366,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
     if (hit === null) return
     event.preventDefault()
     event.currentTarget.setPointerCapture?.(event.pointerId)
+    setHeld({ turns, hasEarlier })
     const touch = event.pointerType === 'touch'
     if (hit === 'earlier' || hit === 'later') {
       // A cap opens every turn; dragging on from it scrubs them, releasing in place keeps
@@ -368,6 +432,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
     const from = focused ?? geometry.current
     const step: Record<string, number> = { ArrowUp: -1, ArrowDown: 1, PageUp: -10, PageDown: 10 }
     let next: number | null = null
+    homeRef.current = event.key === 'Home' && hasEarlier
     if (event.key in step) next = clamp(from + step[event.key], 0, count - 1)
     else if (event.key === 'Home') next = 0
     else if (event.key === 'End') next = count - 1
@@ -392,6 +457,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
   const label = (index: number) => {
     const turn = turns[index]
     const values = { n: index + 1, total: count, preview: turn.preview }
+    if (!complete) return turn.kind === 'incoming' ? t('turnRail.markIncomingUnnumbered', values) : t('turnRail.markUnnumbered', values)
     return turn.kind === 'incoming' ? t('turnRail.markIncoming', values) : t('turnRail.mark', values)
   }
   const keyboardIndex = clamp(focused ?? geometry.current, 0, Math.max(0, count - 1))
@@ -436,10 +502,10 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
         }}
         onDragStart={event => event.preventDefault()}
       >
-        {view.earlier > 0 && (
+        {(view.earlier > 0 || view.more) && (
           <div className="foxwarm-turn-rail-cap" data-cap="earlier" data-hovered={hoveredCap === 'earlier' || undefined} aria-hidden="true" style={{ top: TRACK_PADDING_PX, height: CAP_PX }}>
             <span className="foxwarm-turn-rail-cap-chevron" />
-            <span className="foxwarm-turn-rail-cap-count">{capCount(view.earlier)}</span>
+            {view.earlier > 0 && <span className="foxwarm-turn-rail-cap-count">{view.more ? capLowerBound(view.earlier) : capCount(view.earlier)}</span>}
           </div>
         )}
         {view.later > 0 && (
@@ -450,7 +516,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
         )}
         <div ref={layerRef} className="foxwarm-turn-rail-layer" style={{ top: view.top, bottom: view.bottom }}>
           {overview && windowed && (
-            <div aria-hidden="true" className="foxwarm-turn-rail-window" style={{ top: layerTop(view, clamp(windowStart, 0, count - capacity)), height: `${capacity / view.size * 100}%` }} />
+            <div aria-hidden="true" className="foxwarm-turn-rail-window" style={{ top: layerTop(view, nearbyStart), height: `${windowSize / view.size * 100}%` }} />
           )}
           <div
             className="foxwarm-turn-rail-thumb"
@@ -475,7 +541,7 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
       {shown && shownIndex !== null && (
         <div className="foxwarm-turn-rail-preview" aria-hidden="true" style={{ top: viewTop(view, clamp(shownIndex, view.start, view.start + view.size - 1) + 0.5) }}>
           <div className="foxwarm-turn-rail-preview-meta">
-            <span>{t('turnRail.position', { n: shownIndex + 1, total: count })}</span>
+            {complete && <span>{t('turnRail.position', { n: shownIndex + 1, total: count })}</span>}
             {shown.timestamp > 0 && <span>{formatDateTime(shown.timestamp, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>}
             {shown.kind === 'incoming' && <span>{t('turnRail.incoming')}</span>}
           </div>
@@ -484,9 +550,15 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, 
       )}
       {hoveredCap && !shown && (
         <div className="foxwarm-turn-rail-preview" data-cap-preview={hoveredCap} aria-hidden="true" style={hoveredCap === 'earlier' ? { top: TRACK_PADDING_PX + CAP_PX / 2 } : { top: `calc(100% - ${TRACK_PADDING_PX + CAP_PX / 2}px)` }}>
-          <div className="foxwarm-turn-rail-preview-meta">
-            <span>{hoveredCap === 'earlier' ? t('turnRail.earlier', { count: view.earlier, formatted: formatCount(view.earlier) }) : t('turnRail.later', { count: view.later, formatted: formatCount(view.later) })}</span>
-          </div>
+          {(hoveredCap === 'later' || view.earlier > 0) && (
+            <div className="foxwarm-turn-rail-preview-meta">
+              <span>{hoveredCap === 'later'
+                ? t('turnRail.later', { count: view.later, formatted: formatCount(view.later) })
+                : view.more
+                  ? t('turnRail.earlier', { count: Math.max(2, view.earlier), formatted: `${formatCount(view.earlier)}+` })
+                  : t('turnRail.earlier', { count: view.earlier, formatted: formatCount(view.earlier) })}</span>
+            </div>
+          )}
           <div className="foxwarm-turn-rail-preview-text">{t('turnRail.showAll')}</div>
         </div>
       )}

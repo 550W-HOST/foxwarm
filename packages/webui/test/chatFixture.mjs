@@ -157,10 +157,17 @@ async function buildFixtureBundle() {
         // The Archive turn index: plain user rows of the fixture Archive are turns.
         window.fixtureTurnRequests = [...(window.fixtureTurnRequests || []), url]
         if (window.fixtureFailTurns) return new Response('{}', { status: 503 })
-        const after = Number(new URL(url, location.href).searchParams.get('afterSeq')) || 0
-        const turns = window.fixtureArchive.filter(message => message.role === 'user' && message.__meta.seq > after && !message.parts.some(part => part.system))
+        // The newest limit turns after afterSeq and before beforeSeq (default page 500, as on
+        // the server; fixtureTurnPageSize shrinks it).
+        const query = new URL(url, location.href).searchParams
+        const after = Number(query.get('afterSeq')) || 0
+        const before = Number(query.get('beforeSeq')) || Infinity
+        const limit = Number(query.get('limit')) || window.fixtureTurnPageSize || 500
+        const all = window.fixtureArchive.filter(message => message.role === 'user' && message.__meta.seq > after && message.__meta.seq < before && !message.parts.some(part => part.system))
           .map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: window.fixtureIncomingTurns?.includes(message.__meta.seq) ? 'incoming' : 'user', preview: (message.parts[0]?.text || '').slice(0, 160) }))
-        return new Response(JSON.stringify({ turns, latestSeq: window.fixtureArchive.at(-1)?.__meta.seq || 0 }), { status: 200 })
+        const reply = () => new Response(JSON.stringify({ turns: all.slice(-limit), latestSeq: window.fixtureArchive.at(-1)?.__meta.seq || 0, hasEarlier: all.length > limit }), { status: 200 })
+        if (window.fixtureDelayEarlierTurns && query.has('beforeSeq')) return new Promise(resolve => (window.fixtureEarlierTurnResolvers ||= []).push(() => resolve(reply())))
+        return reply()
       }
       if (url.includes('/history/continuous')) {
         window.fixtureArchiveRequests.push(url)

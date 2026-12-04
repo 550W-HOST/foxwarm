@@ -2040,6 +2040,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
             <div className="foxwarm-context-scrollbar-overlay">
               <ConversationTurnRail
                 turns={railTurnsShown!}
+                hasEarlier={conversationTurns.hasEarlier}
+                onNeedEarlier={conversationTurns.loadEarlier}
                 range={turnRailRange}
                 containerRef={messagesContainerRef}
                 timelineRef={committedTimelineRef}

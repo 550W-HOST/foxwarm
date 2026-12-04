@@ -244,6 +244,32 @@ public sealed partial class SqliteArchiveMessageStore
             .ToArray();
 
     /// <summary>
+    /// At most <paramref name="limit"/> effective <c>user</c>-role rows after
+    /// <paramref name="after"/> through <paramref name="last"/>, newest first: a backward page
+    /// of the same rows <see cref="ReadEffectiveInputMessages"/> reads.
+    /// </summary>
+    internal IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessagesDescending(
+        long after,
+        long last,
+        int limit
+    ) =>
+        Lineage()
+            .Where(part => part.Messages > after)
+            .SelectMany(part =>
+                part.Store.ReadMessagesNumericRange(
+                    after + 1,
+                    MinCap(last, part.Messages),
+                    limit,
+                    descending: true,
+                    role: "user"
+                )
+            )
+            .OrderByDescending(row => row.Seq)
+            .ThenBy(row => row.Timestamp)
+            .Take(limit)
+            .ToArray();
+
+    /// <summary>
     /// Effective rows whose recorded timestamp is at least <paramref name="startTime"/> and before
     /// <paramref name="endTime"/>, independent of active-history compaction.
     /// </summary>
@@ -312,6 +338,11 @@ public sealed partial class SqliteArchiveMessageStore
 
     private static double? MinCap(double? requested, long cap) =>
         requested is null ? cap : Math.Min(requested.Value, cap);
+
+    /// <summary>The effective last seq, as <see cref="EffectiveMessageStats"/> reports it,
+    /// without counting rows.</summary>
+    internal long? EffectiveLastMessageSeq() =>
+        Lineage().Select(part => part.Store.LastMessageSeq(part.Messages)).Max();
 
     internal ArchiveStats EffectiveMessageStats(long first = 1, long last = 9007199254740991)
     {

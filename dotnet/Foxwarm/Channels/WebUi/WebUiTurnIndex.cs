@@ -18,18 +18,59 @@ internal static class WebUiTurnIndex
 {
     internal const int PreviewLength = 160;
 
+    /// <summary>Turns per page by default: the nearby window of a 2,560px rail (311 turns at
+    /// an 8px pitch) with half a window to spare.</summary>
+    internal const int DefaultLimit = 500;
+
+    /// <summary>The largest page, used to load every earlier turn.</summary>
+    internal const int MaxLimit = 2000;
+
+    /// <summary>
+    /// The newest <paramref name="limit"/> turns after <paramref name="after"/> and before
+    /// <paramref name="before"/>, oldest first. The read walks <c>user</c>-role rows backwards
+    /// and stops once it has one turn more than the page, so its cost follows the page, not
+    /// the Session's length; <c>hasEarlier</c> reports that extra turn.
+    /// </summary>
     /// <param name="bound">The resident owner's last committed seq, when it is loaded; like
     /// continuous history, the index never reads past it.</param>
-    internal static JsonObject Read(SqliteArchiveMessageStore archive, long after, long? bound = null)
+    internal static JsonObject Read(
+        SqliteArchiveMessageStore archive,
+        long after,
+        long? before = null,
+        int limit = DefaultLimit,
+        long? bound = null
+    )
     {
-        var stored = archive.EffectiveMessageStats().Last ?? 0;
-        var latest = bound is long limit ? Math.Min(limit, stored) : stored;
-        var turns = new JsonArray();
-        if (latest > after)
-            foreach (var record in archive.ReadEffectiveInputMessages(after, latest))
+        var stored = archive.EffectiveLastMessageSeq() ?? 0;
+        var latest = bound is long resident ? Math.Min(resident, stored) : stored;
+        var cursor = before is long exclusive ? Math.Min(latest, exclusive - 1) : latest;
+        var newest = new List<JsonObject>();
+        // Most user-role rows are turns; the batch grows when notices dominate.
+        var batch = Math.Clamp(limit, 63, 4095) + 1;
+        while (cursor > after && newest.Count <= limit)
+        {
+            var rows = archive.ReadEffectiveInputMessagesDescending(after, cursor, batch);
+            foreach (var record in rows)
                 if (Turn(record.Seq, record.Timestamp, record.Message) is { } turn)
-                    turns.Add(turn);
-        return new JsonObject { ["turns"] = turns, ["latestSeq"] = Math.Max(latest, after) };
+                {
+                    newest.Add(turn);
+                    if (newest.Count > limit)
+                        break;
+                }
+            if (rows.Count < batch)
+                break;
+            cursor = rows[^1].Seq - 1;
+            batch = Math.Min(batch * 2, 4096);
+        }
+        var turns = new JsonArray();
+        for (var index = Math.Min(limit, newest.Count) - 1; index >= 0; index--)
+            turns.Add(newest[index]);
+        return new JsonObject
+        {
+            ["turns"] = turns,
+            ["latestSeq"] = Math.Max(latest, after),
+            ["hasEarlier"] = newest.Count > limit,
+        };
     }
 
     internal static JsonObject? Turn(long seq, double timestamp, JsonObject message)
