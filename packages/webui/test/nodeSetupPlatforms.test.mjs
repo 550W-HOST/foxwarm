@@ -4,7 +4,7 @@ import { build } from 'esbuild'
 
 const sourcePath = new URL('../src/nodeSetupPlatforms.ts', import.meta.url).pathname
 const bundle = await build({ entryPoints: [sourcePath], bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent' })
-const { NODE_SETUP_PLATFORMS, detectNodeSetupPlatform, nodeSetupPlatform } =
+const { NODE_SETUP_PLATFORMS, detectNodeSetupPlatform, nodeSetupPlatform, nodeSetupFromLaunch, nodeLaunchMethod } =
   await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 
 test('the device platform is preselected, with Linux for everything else', () => {
@@ -54,4 +54,37 @@ test('macOS and Linux CLI use their own Main commands and default directories', 
     windowsApp: 'app', windows: 'windows', windowsShell: 'windowsShell', macosApp: 'app', macos: 'macos', macosInteractive: 'interactive',
     bareMetal: 'bareMetal', interactive: 'interactive', docker: 'docker', shell: 'shell', android: 'android', browser: 'browser',
   })
+})
+
+test('an existing Node preselects the platform and method of its launch facts, and each method maps back', () => {
+  const cases = [
+    [{ method: 'app', platform: 'win32' }, false, 'windows', 'windowsApp', 'app'],
+    [{ method: 'app', platform: 'darwin' }, false, 'macos', 'macosApp', 'app'],
+    [{ method: 'windows', platform: 'win32' }, false, 'windows', 'windows', 'windows'],
+    [{ method: 'windowsShell', platform: 'win32' }, true, 'windows', 'windowsShell', 'windowsShell'],
+    [{ method: 'bareMetal', platform: 'darwin' }, false, 'macos', 'macos', 'bareMetal'],
+    [{ method: 'bareMetalBackground', platform: 'darwin' }, false, 'macos', 'macos', 'bareMetalBackground'],
+    [{ method: 'bareMetalBackground', platform: 'linux' }, false, 'linux', 'bareMetal', 'bareMetalBackground'],
+    [{ method: 'bareMetalInstall', platform: 'linux' }, false, 'linux', 'bareMetal', 'bareMetalInstall'],
+    [{ method: 'interactive', platform: 'darwin' }, false, 'macos', 'macosInteractive', 'interactive'],
+    [{ method: 'interactive', platform: 'linux' }, false, 'linux', 'interactive', 'interactive'],
+    [{ method: 'docker', platform: 'linux' }, false, 'linux', 'docker', 'docker'],
+    [{ method: 'shell', platform: 'posix' }, true, 'linux', 'shell', 'shell'],
+    // Without launch facts, Main assumes the Linux CLI, or the Linux Shell for a Shell Node.
+    [undefined, false, 'linux', 'bareMetal', 'bareMetal'],
+    [undefined, true, 'linux', 'shell', 'shell'],
+  ]
+  for (const [launch, shell, platform, method, launchMethod] of cases) {
+    const setup = nodeSetupFromLaunch(launch, shell)
+    assert.equal(setup.platform, platform, JSON.stringify(launch))
+    assert.equal(setup.method, method, JSON.stringify(launch))
+    const choice = nodeSetupPlatform(setup.platform).methods.find(item => item.id === setup.method)
+    assert.ok(choice, `${setup.method} is offered under ${setup.platform}`)
+    assert.equal(nodeLaunchMethod(choice, setup), launchMethod)
+  }
+  // Android and Browser can't take over an existing Node.
+  for (const id of ['android', 'browser']) assert.equal(nodeLaunchMethod(nodeSetupPlatform(id).methods[0], { systemd: false, background: false }), null)
+  // macOS has no systemd: only the background option applies there.
+  const macos = nodeSetupPlatform('macos').methods.find(item => item.id === 'macos')
+  assert.equal(nodeLaunchMethod(macos, { systemd: true, background: false }), 'bareMetal')
 })

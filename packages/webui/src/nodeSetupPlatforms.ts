@@ -61,6 +61,38 @@ export function nodeSetupPlatform(id: NodeSetupPlatformId): NodeSetupPlatform {
   return NODE_SETUP_PLATFORMS.find(platform => platform.id === id)!
 }
 
+/** Launcher choices of a method's options, as the setup panels hold them. */
+export type NodeSetupOptions = { systemd: boolean; background: boolean }
+
+/**
+ * The launch method Main reports and reissues for a setup method: null for Android and Browser,
+ * which can't take over an existing Node.
+ */
+export function nodeLaunchMethod(method: NodeSetupMethod, options: NodeSetupOptions): string | null {
+  switch (method.kind) {
+    case 'android': case 'browser': return null
+    case 'bareMetal': return options.systemd && method.options.includes('systemd') ? 'bareMetalInstall' : options.background ? 'bareMetalBackground' : 'bareMetal'
+    default: return method.kind
+  }
+}
+
+/**
+ * The platform, method and options a Node runs with, from its reported launch facts. Nodes without
+ * facts run the Linux CLI, or the Linux Shell for a Shell Node, as Main assumes for them.
+ */
+export function nodeSetupFromLaunch(launch: { method?: string; platform?: string } | undefined, shellNode = false): { platform: NodeSetupPlatformId; method: string } & NodeSetupOptions {
+  const method = launch?.method || (shellNode ? 'shell' : 'bareMetal')
+  const platform = launch?.platform
+  const options = { systemd: method === 'bareMetalInstall', background: method === 'bareMetalBackground' }
+  switch (method) {
+    case 'app': return { platform: platform === 'darwin' ? 'macos' : 'windows', method: platform === 'darwin' ? 'macosApp' : 'windowsApp', ...options }
+    case 'windows': case 'windowsShell': return { platform: 'windows', method, ...options }
+    case 'docker': case 'shell': return { platform: 'linux', method, ...options }
+    case 'interactive': return platform === 'darwin' ? { platform: 'macos', method: 'macosInteractive', ...options } : { platform: 'linux', method, ...options }
+    default: return platform === 'darwin' ? { platform: 'macos', method: 'macos', ...options } : { platform: 'linux', method: 'bareMetal', ...options }
+  }
+}
+
 type NavigatorLike = { userAgent?: string; platform?: string; maxTouchPoints?: number; userAgentData?: { platform?: string } }
 
 /**

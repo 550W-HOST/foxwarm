@@ -61,7 +61,7 @@ export function useNodesMenu(options: NodesMenuOptions, placement: 'below' | 'be
   const element = (
     <>
       {open ? <NodesPopover options={options} anchorRef={triggerRef} placement={placement} onClose={close} onOpenOnboarding={() => { setOpen(false); setOnboarding(true) }} /> : null}
-      {onboarding ? <NodeOnboardingModal pending={options.pending} onClose={() => setOnboarding(false)} onNodesChanged={options.onNodesChanged} nodeIds={options.nodeTargets.map(node => node.id)} /> : null}
+      {onboarding ? <NodeOnboardingModal pending={options.pending} onClose={() => setOnboarding(false)} onNodesChanged={options.onNodesChanged} nodes={options.nodeTargets} /> : null}
     </>
   )
   return { open, toggle, triggerRef, element, pendingTotal }

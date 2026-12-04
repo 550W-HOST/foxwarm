@@ -54,7 +54,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `systemAgents` | System › Agents: rows, inspector tabs (Overview, Prompt, Rules, Settings), prompt and rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
 | `agentCreation` | New session / New agent dialog, its validation messages and the shared Agent settings fields |
 | `systemNodes` | System › Nodes table, cards and row actions |
-| `nodeSetup` | New nodes dialog (platforms and methods, Browser and Android steps, pending approvals) and a Node's start command, token reissue and deletion |
+| `nodeSetup` | New nodes dialog (platforms and methods, Browser and Android steps, pending approvals), its reconnect mode for an existing Node and Node deletion |
 | `systemTimers` | System › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |
 | `systemWebhooks` | System › Webhooks: summary, verification and action labels, deliveries, inspector |
 | `systemUsage` | System › Usage: periods, groupings, purposes, totals, charts, tables, text redaction statistics and failure reasons |
