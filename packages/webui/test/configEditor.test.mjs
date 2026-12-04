@@ -85,7 +85,7 @@ test('idle compaction schema validates models defaults and concrete overrides', 
 })
 
 test('WebSocket settings validate in defaults and only on openai-ws providers and models', () => {
-  const settings = { wsKeepAliveMs: 0, wsIdleTimeoutMs: 10, wsMaxAgeMs: 100, wsMaxIdleConnections: 0 }
+  const settings = { wsSteering: true, wsKeepAliveMs: 0, wsIdleTimeoutMs: 10, wsMaxAgeMs: 100, wsMaxIdleConnections: 0 }
   assert.equal(validateModelsSchema({ defaults: settings, providers: { p: {}, ws: { providerType: 'openai-ws', ...settings, models: [{ id: 'm', ...settings }] } } }), true)
   for (const [field, value] of Object.entries(settings)) {
     for (const provider of [

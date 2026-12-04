@@ -70,10 +70,11 @@ WebSocket 传输会在后续请求中复用已打开的连接。完整对话仍�
 
 ### WebSocket 连接
 
-以下选项按优先级从高到低依次读取 `openai-ws` 模型、所属服务商和根级 `defaults` 的设置。这些默认值只对 `openai-ws` 模型生效。四项设置都接受不超过 2147483647 的整数；空闲超时和最长复用时间必须大于零。
+以下选项按优先级从高到低依次读取 `openai-ws` 模型、所属服务商和根级 `defaults` 的设置。这些默认值只对 `openai-ws` 模型生效。四项连接参数接受不超过 2147483647 的整数；空闲超时和最长复用时间必须大于零。
 
 | 选项 | 默认值 | 作用 |
 | --- | ---: | --- |
+| `wsSteering` | `false` | 让运行中会话的排队输入（delivery 为 `now` 或 `no_wake`）通过 `response.steer` 送达模型，而不必等到下一步。服务端在当前响应之后启动的响应会读取它；发送后不能再移出队列。需要端点支持 `response.steer`，默认关闭。 |
 | `wsKeepAliveMs` | 30000 | 连接没有流量时发送心跳的间隔，单位为毫秒。设为 `0` 可关闭心跳。 |
 | `wsIdleTimeoutMs` | 600000 | 连接归还后允许闲置的毫秒数。超时仍未复用就关闭。 |
 | `wsMaxAgeMs` | 3600000 | 连接可以被复用的最长时间，单位为毫秒。[OpenAI 会在 60 分钟后关闭连接](https://developers.openai.com/api/docs/guides/websocket-mode)。 |

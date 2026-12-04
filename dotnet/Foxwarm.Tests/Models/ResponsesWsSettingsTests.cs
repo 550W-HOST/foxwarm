@@ -65,6 +65,21 @@ public sealed class ResponsesWsSettingsTests
         Assert.Equal(new ResponsesWsSettings(0, 21, 2, 0), Parse().Resolve("ws/m").WsSettings);
     }
 
+    [Fact]
+    public void Steering_is_opt_in_per_resolved_websocket_leaf()
+    {
+        var document = Document();
+        HostModels Parse() => HostModels.Parse(document, new JsonObject());
+        Assert.False(Parse().Resolve("ws/m").WsSettings.Steering);
+        document["defaults"]!["wsSteering"] = true;
+        document["providers"]!["ws"]!["models"]![1]!["wsSteering"] = false;
+        Assert.True(Parse().Resolve("ws/inherit").WsSettings.Steering);
+        Assert.False(Parse().Resolve("ws/m").WsSettings.Steering);
+        Assert.False(Parse().Resolve("http").WsSettings.Steering);
+        document["providers"]!["ws"]!["wsSteering"] = "yes";
+        Assert.Throws<InvalidDataException>(() => Parse());
+    }
+
     [Theory]
     [InlineData("wsKeepAliveMs", 0)]
     [InlineData("wsIdleTimeoutMs", 1)]

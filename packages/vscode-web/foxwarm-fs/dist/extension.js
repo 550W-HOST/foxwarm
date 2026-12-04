@@ -1009,6 +1009,7 @@ var defaultTextRedaction = {
   }]
 };
 var wsConnectionProperties = {
+  wsSteering: { type: "boolean", default: false, description: "Steer eligible queued input into the response in progress with `response.steer`, instead of waiting for the next step. Enable only for endpoints that support it; off by default." },
   wsKeepAliveMs: { type: "integer", minimum: 0, maximum: 2147483647, default: 3e4, description: "Heartbeat interval in milliseconds for new openai-ws connections. Set to 0 to disable heartbeats." },
   wsIdleTimeoutMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 6e5, description: "How long an openai-ws connection can stay idle after release, in milliseconds." },
   wsMaxAgeMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 36e5, description: "Maximum age in milliseconds for reusing an openai-ws connection. OpenAI closes connections after 60 minutes." },
