@@ -26,6 +26,7 @@ internal static class NodeRoutes
                                 token
                             )
                         ),
+                        ["masterNode"] = sessions.Capabilities.MasterNode,
                         ["agentDefaultNode"] = sessions.Models
                             .ConfigurationOwner
                             ?.AgentDefaultNode,

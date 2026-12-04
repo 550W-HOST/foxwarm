@@ -13,7 +13,7 @@ type NodeTargetSelectProps = {
 
 export default function NodeTargetSelect({ value, nodes, requiredService, onChange, disabled = false }: NodeTargetSelectProps) {
   const { t } = useI18n()
-  const options = preserveSelectedNodeTarget(nodes, value)
+  const options = value === 'master' && !nodes.some(node => node.id === 'master') ? nodes : preserveSelectedNodeTarget(nodes, value)
   return (
     <Select
       aria-label={t('chat.codeLaunch.node')}

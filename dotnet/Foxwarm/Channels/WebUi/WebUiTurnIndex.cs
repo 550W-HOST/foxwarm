@@ -20,7 +20,7 @@ internal static class WebUiTurnIndex
 
     /// <param name="bound">The resident owner's last committed seq, when it is loaded; like
     /// continuous history, the index never reads past it.</param>
-    internal static JsonObject Read(SqliteArchiveMessageStore archive, long after, long? bound = null)
+    internal static JsonObject Read(IArchiveSession archive, long after, long? bound = null)
     {
         var stored = archive.EffectiveMessageStats().Last ?? 0;
         var latest = bound is long limit ? Math.Min(limit, stored) : stored;

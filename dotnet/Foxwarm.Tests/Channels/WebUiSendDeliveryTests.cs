@@ -8,6 +8,7 @@ using Foxwarm.Sessions;
 namespace Foxwarm.Tests;
 
 // WebUI send delivery modes and the queued-message routes, through the real HTTP host.
+[Trait("Backend", "neutral")]
 public sealed class WebUiSendDeliveryTests
 {
     [Fact]

@@ -12,6 +12,16 @@ namespace Foxwarm.Tests;
 // The CLI Node's `port-tunnel` service, driven frame by frame as Main drives it.
 public sealed class NodePortTunnelTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Shared_core_offers_tunnels_only_with_headless_exec(bool intercepted)
+    {
+        var caps = NodeClient.Capabilities(intercepted);
+        var hasExec = caps["tools"]!.AsArray().Any(tool => (string?)tool?["name"] == "exec");
+        Assert.Equal(hasExec && !intercepted, caps["services"]?[PortTunnelProtocol.Service] is not null);
+    }
+
     private sealed class Peer : IAsyncDisposable
     {
         internal readonly Channel<JsonObject> Events = Channel.CreateUnbounded<JsonObject>();

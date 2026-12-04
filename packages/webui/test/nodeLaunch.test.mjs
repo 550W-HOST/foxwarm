@@ -22,6 +22,7 @@ test('the current Session Node comes first and stays listed when missing from th
   const nodes = [node('master'), node('alpha'), node('gpu')]
   assert.deepEqual(orderNodeLaunchTargets(nodes, 'gpu').map(item => item.id), ['gpu', 'master', 'alpha'])
   assert.deepEqual(orderNodeLaunchTargets(nodes, null).map(item => item.id), ['master', 'alpha', 'gpu'])
+  assert.deepEqual(orderNodeLaunchTargets([node('gpu')], null).map(item => item.id), ['gpu'])
   const missing = orderNodeLaunchTargets(nodes, 'gone')
   assert.equal(missing[0].id, 'gone')
   assert.equal(missing[0].unavailable, true)

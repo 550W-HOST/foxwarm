@@ -72,18 +72,14 @@ test('hosted Node Code tab saves a file and runs a terminal without master', { s
     await waitForWebUiReady(page)
 
     // Code opens only a chosen Node: the launcher offers the Node list, never master.
-    // The sidebar re-renders as the Node list arrives; click the current element.
-    await page.waitForSelector('[data-sidebar-nav="code"] button')
-    await page.evaluate(() => document.querySelector('[data-sidebar-nav="code"] button').click())
-    await page.waitForFunction(() => [...document.querySelectorAll('button')].some(button => button.textContent === 'Open code'))
-    await page.click('[aria-label="Node"]')
-    await page.waitForSelector('[role="option"]')
-    const options = await page.$$eval('[role="option"]', options => options.map(option => option.textContent))
-    assert(!options.some(text => /master/i.test(text)), 'master is not a Code target: ' + options.join(', '))
-    await page.evaluate(() => [...document.querySelectorAll('[role="option"]')].find(option => option.textContent.startsWith('Service node')).click())
-    const path = await page.$('input[placeholder="/"]')
+    await page.click('[data-sidebar-nav="nodes"]')
+    const nodeRow = `[data-nodes-row="${node}"]`
+    await page.waitForSelector(nodeRow)
+    assert.equal(await page.$('[data-nodes-row="master"]'), null)
+    await page.click(`${nodeRow} [data-nodes-row-name]`)
+    const path = await page.$(`${nodeRow} [data-nodes-path]`)
     await path.click({ clickCount: 3 }); await path.type(work)
-    await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Open code').click())
+    await page.click(`${nodeRow} [data-nodes-path-open="code"]`)
     const tabId = 'vscode-web:' + node
     await page.waitForSelector(`[data-tab-id="${tabId}"]`)
     const code = await until(() => page.frames().find(frame => { const url = new URL(frame.url() || 'about:blank'); return url.pathname.endsWith('/vscode-web/') && url.searchParams.get('nodeId') === node }), 'the Node Code frame', 30_000)

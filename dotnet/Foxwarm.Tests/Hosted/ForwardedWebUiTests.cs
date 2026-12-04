@@ -120,6 +120,16 @@ public sealed class ForwardedWebUiTests
             var script = await http.GetStringAsync("node/run.sh");
             Assert.Contains("https://alpha.test/bot", script);
             Assert.DoesNotContain("untrusted.test", script);
+            using var commands = await http.PostAsJsonAsync("api/nodes/onboarding/commands", new { });
+            commands.EnsureSuccessStatusCode();
+            var command = (await commands.Content.ReadFromJsonAsync<JsonObject>())!;
+            Assert.Contains("https://alpha.test/bot", command["commands"]!["windows"]!.ToString());
+            Assert.StartsWith("https://foxwarm.net/downloads/", command["appDownloads"]!["windows"]!.ToString());
+            using var created = await http.PostAsJsonAsync("api/nodes/onboarding/create", new { nodeId = "app-client" });
+            created.EnsureSuccessStatusCode();
+            var pairing = (await created.Content.ReadFromJsonAsync<JsonObject>())!["androidPairing"]!;
+            Assert.Equal("https://alpha.test/bot", pairing["baseUrl"]!.ToString());
+            Assert.Equal("app-client", pairing["nodeId"]!.ToString());
             return;
         }
         foreach (var (size, status) in new[] { (3 * 1024 * 1024, HttpStatusCode.OK), (6 * 1024 * 1024, HttpStatusCode.RequestEntityTooLarge) })

@@ -324,6 +324,14 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId, Acti
         )
             is not null;
 
+    public IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessages(long after, long last) =>
+        database.Read(tx => Lineage(tx, sessionId)
+            .Where(part => part.Messages > after)
+            .SelectMany(part => Messages(tx, part.SessionId, " AND role = 'user' AND seq > $2 AND seq <= $3", "seq", after, Math.Min(last, part.Messages)))
+            .OrderBy(row => row.Seq)
+            .ThenBy(row => row.Timestamp)
+            .ToArray(), snapshot: true);
+
     public IReadOnlyList<ArchiveMessageRecord> ReadEffectiveMessagesRange(long first, long last) =>
         database.Read(
             tx =>

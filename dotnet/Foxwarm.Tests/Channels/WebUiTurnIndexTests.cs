@@ -8,6 +8,7 @@ using Xunit.Abstractions;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class WebUiTurnIndexTests(ITestOutputHelper output)
 {
     private static JsonObject Input(params JsonObject[] parts) =>

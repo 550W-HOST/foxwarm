@@ -4,7 +4,7 @@ Files: `dotnet/Foxwarm.NodeCore/Foxwarm.NodeCore.csproj`, `dotnet/Foxwarm.NodeCo
 
 ## Purpose and boundaries
 
-`Foxwarm.NodeCore` is the class library that runs a resident Node: the authenticated WebSocket client (`NodeClient` and its partials), native file tools and transfers, persistent exec (`NodeExecManager`), the fixed Code and terminal services, the browser-tool adapter, proxy selection, path roots, the loopback trigger and its same-executable helper, and the embedded capability declaration. Its protocol, file, exec and trigger behavior is documented by the [.NET CLI Node unit](./dotnet-cli-node.md), which keeps owning those contracts.
+`Foxwarm.NodeCore` is the class library that runs a resident Node: the authenticated WebSocket client (`NodeClient` and its partials), native file tools and transfers, persistent exec (`NodeExecManager`), the fixed Code, terminal and [port-tunnel](./node-previews.md#data-path) services, the browser-tool adapter, proxy selection, path roots, the loopback trigger and its same-executable helper, and the embedded capability declaration. Its protocol, file, exec and trigger behavior is documented by the [.NET CLI Node unit](./dotnet-cli-node.md), which keeps owning those contracts.
 
 `Foxwarm.CliNode` is a thin host executable over the library: argument parsing, signals, the interactive console (`ConsoleNode`, `InteractiveNode`), the stdio service mode (`NodeStdioHost`) and the browser host bundle beside the executable. Other host executables, such as a desktop Node app with a tray or menu-bar UI, embed the same core and supply the host options below.
 

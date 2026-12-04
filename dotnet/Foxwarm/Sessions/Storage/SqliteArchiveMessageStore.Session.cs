@@ -65,6 +65,9 @@ public sealed partial class SqliteArchiveMessageStore : IArchiveSession
     void IArchiveSession.RollbackInsertedBranch(ArchiveBranch? branch) =>
         RollbackInsertedBranch(branch);
 
+    IReadOnlyList<ArchiveMessageRecord> IArchiveSession.ReadEffectiveInputMessages(long after, long last) =>
+        ReadEffectiveInputMessages(after, last);
+
     IReadOnlyList<ArchiveMessageRecord> IArchiveSession.ReadEffectiveMessagesRange(
         long first,
         long last

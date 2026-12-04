@@ -30,7 +30,7 @@ import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
 import { codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileTarget, type CodeTarget, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary } from './agentCreation'
-import { defaultNodeTarget, getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { defaultNodeTarget, getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
 import type { NodesMenuOptions } from './components/NodesMenu'
@@ -527,7 +527,7 @@ function App() {
   const [codePath, setCodePath] = useState(loadStoredCodePath)
   const [codeNodeId, setCodeNodeId] = useState(loadStoredCodeNodeId)
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
-  const [directoryNodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([MASTER_NODE_TARGET])
+  const [directoryNodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([])
   const [nodeTargetsError, setNodeTargetsError] = useState('')
   // A runtime without a master Node reports no app/data roots: Code and terminals serve its Nodes
   // only. Null until the roots answer; the launcher then offers the Node list instead of opening.
@@ -1310,7 +1310,7 @@ function App() {
   }
 
   const nodeLaunch: SystemNodeLaunch = {
-    current: { nodeId: currentContextSessionRecord?.currentNode, cwd: currentContextSessionRecord?.cwd },
+    current: { nodeId: currentContextSessionRecord?.currentNode ?? (codeMasterState === true ? 'master' : null), cwd: currentContextSessionRecord?.cwd },
     onOpenCode: (nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' }),
     onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/' }),
   }

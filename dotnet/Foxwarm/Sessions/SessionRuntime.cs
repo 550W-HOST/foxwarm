@@ -337,7 +337,8 @@ internal sealed class SessionRuntime(SessionManager manager)
         QueueDelivery? delivery
     )
     {
-        var owner = await manager.RequiredAsync(id);
+        using var use = await manager.UseRequiredAsync(id);
+        var owner = use.Owner;
         return await owner.Registry.Control.ChangeQueuedInputAsync(
             owner.Id,
             clientMessageId,

@@ -104,7 +104,7 @@ function NodesPopover({ options, anchorRef, placement, onClose, onOpenOnboarding
   const [editing, setEditing] = useState<string | null>(null)
   const [draftPath, setDraftPath] = useState('')
   const [pathError, setPathError] = useState('')
-  const currentNode = options.current.nodeId || 'master'
+  const currentNode = options.current.nodeId
   const rows = useMemo(() => filterNodeLaunchTargets(orderNodeLaunchTargets(options.nodeTargets, currentNode, options.nodeTargetsLoaded), query), [options.nodeTargets, options.nodeTargetsLoaded, currentNode, query])
   const pendingTotal = options.pending.error ? 0 : options.pending.total
   const watchPending = options.pending.watch

@@ -524,11 +524,7 @@ internal sealed partial class NodeClient
                     case "node_service_command"
                         when Text(frame, "service") == PortTunnelProtocol.Service:
                         // Stream frames keep their arrival order; handling only queues work.
-                        if (Admit(out _))
-                            connection.Tunnels?.Command(
-                            Text(frame, "operation") ?? "",
-                            frame["args"] as JsonObject ?? new()
-                        );
+                        await Dispatch(connection, frame, null);
                         break;
                     case "node_service_request":
                     case "node_service_command":

@@ -39,7 +39,8 @@ export function parseWebUiNodeTargets(payload: unknown): WebUiNodeTarget[] {
     ? (payload as { nodes: unknown[] }).nodes
     : []
   const byId = new Map<string, WebUiNodeTarget>()
-  byId.set('master', MASTER_NODE_TARGET)
+  // Older directories omit master even on installations that provide it.
+  if ((payload as { masterNode?: boolean } | null)?.masterNode !== false) byId.set('master', MASTER_NODE_TARGET)
 
   for (const raw of rawNodes) {
     if (!raw || typeof raw !== 'object') continue

@@ -59,6 +59,10 @@ test('legacy Source responses without a master descriptor retain their existing 
   assert.deepEqual(getNodeTargetAvailability(master, 'vscode-pty'), { available: true })
 })
 
+test('a runtime without a master Node does not get a legacy local target', () => {
+  assert.deepEqual(parseWebUiNodeTargets({ masterNode: false, nodes: [] }), [])
+})
+
 test('generic provider Nodes retain canonical IDs and status without inventing Code or terminal support', () => {
   const node = parseWebUiNodeTargets({ nodes: [{ id: 'external:linux', displayName: 'Build machine', online: true, availability: 'ready', services: {} }] }).find(item => item.id === 'external:linux')
   assert.ok(node)

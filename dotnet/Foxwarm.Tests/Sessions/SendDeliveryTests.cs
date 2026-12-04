@@ -6,6 +6,7 @@ namespace Foxwarm.Tests;
 /// <summary>
 /// No-wake and when-idle delivery through the real ingress, save lane, turn runner and controls.
 /// </summary>
+[Trait("Backend", "neutral")]
 public sealed partial class SendDeliveryTests
 {
     private const string NoWakeHint =

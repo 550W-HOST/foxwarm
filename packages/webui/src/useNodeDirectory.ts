@@ -8,7 +8,7 @@ import { parseNodePreviewSupport, type NodePreviewSupport } from './nodePreviews
  * `enabled: false` performs no reads and keeps the last published result.
  */
 export function useNodeDirectory({ enabled = true }: { enabled?: boolean } = {}) {
-  const [nodes, setNodes] = useState<WebUiNodeTarget[]>(() => parseWebUiNodeTargets({ nodes: [] }))
+  const [nodes, setNodes] = useState<WebUiNodeTarget[]>([])
   const [agentDefaultNode, setAgentDefaultNode] = useState<string | null>(null)
   const [previewSupport, setPreviewSupport] = useState<NodePreviewSupport>(() => parseNodePreviewSupport(null))
   const [error, setError] = useState('')
