@@ -1,6 +1,7 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
+import { existsSync } from 'node:fs'
 import { readdir, readFile } from 'node:fs/promises'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
@@ -21,12 +22,13 @@ async function buildFixtureBundle() {
     import { ToolCallsBlock } from ${JSON.stringify(toolEntry)}
 
     const longPath = '/workspace/' + 'deep-directory-segment/'.repeat(20) + 'target-file.tsx'
+    const filePath = location.search === '?shortPath' ? '/workspace/project/src/components/timeline/check_header_overflow.tsx' : longPath
     const calls = {
       exec: { id: 'exec-call', name: 'exec', args: { command: 'printf ' + 'very-long-command-argument '.repeat(40) } },
       wait: { id: 'wait-call', name: 'wait', args: { reason: 'very-long-wait-reason '.repeat(50), timeoutSeconds: 0, waitAllSessions: [], waitExecIds: [] } },
-      read: { id: 'read-call', name: 'read', args: { filePath: longPath, startLine: 7, endLine: 13 } },
-      write: { id: 'write-call', name: 'write', args: { filePath: longPath, content: 'updated content' } },
-      edit: { id: 'edit-call', name: 'edit', args: { filePath: longPath, oldText: 'before', newText: 'after' } },
+      read: { id: 'read-call', name: 'read', args: { filePath, startLine: 7, endLine: 13 } },
+      write: { id: 'write-call', name: 'write', args: { filePath, content: 'updated content' } },
+      edit: { id: 'edit-call', name: 'edit', args: { filePath, oldText: 'before', newText: 'after' } },
       apply: { id: 'apply-call', name: 'apply_patch', args: { input: ['*** Begin Patch', '*** Update File: ' + longPath, '@@', '-before', '+after', '*** End Patch'].join('\\n') } },
     }
 
@@ -132,6 +134,10 @@ before(async () => {
     args: ['--no-sandbox', '--disable-setuid-sandbox'],
   })
   page = await browser.newPage()
+  // Expanding a card animates its height and moves every card below it, so a click aimed while an
+  // earlier card still grows can land above its target or on a link the growing card still clips.
+  // Without motion each expansion lays out at once; these tests check layout and links, not motion.
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
 })
 
 after(async () => {
@@ -190,6 +196,7 @@ test('desktop collapsed exec/wait/edit summaries stay one-line ellipsized; direc
   assert.ok(expandedPath.rootOverflow <= 1)
 
   await page.click('#exec .foxwarm-tool-tag')
+  await page.waitForSelector('#exec .foxwarm-tool-call-args')
   const expandedExec = await page.$eval('#exec .foxwarm-tool-call-args .whitespace-pre-wrap', (content) => {
     const style = getComputedStyle(content)
     return {
@@ -209,6 +216,7 @@ test('mobile 550A collapsed exec/wait/edit summaries retain the same one-line bo
   await assertCollapsedTools()
 
   await page.click('#wait .foxwarm-tool-tag')
+  await page.waitForSelector('#wait .foxwarm-tool-call-args')
   const expandedWait = await page.$eval('#wait .foxwarm-tool-call-args .whitespace-pre-wrap', (content) => {
     const style = getComputedStyle(content)
     return {
@@ -221,4 +229,42 @@ test('mobile 550A collapsed exec/wait/edit summaries retain the same one-line bo
   assert.equal(expandedWait.whiteSpace, 'pre-wrap')
   assert.ok(expandedWait.height > expandedWait.lineHeight * 1.5, 'expanded wait args remain wrappable')
   assert.ok(expandedWait.rootOverflow <= 1)
+})
+
+async function checkPathMasks(browser) {
+  const page = await browser.newPage()
+  try {
+    for (const clipped of [false, true]) {
+      await page.goto(fixtureUrl + (clipped ? '' : '?shortPath'))
+      await page.waitForSelector('#edit .foxwarm-tool-code-path')
+      for (const name of ['read', 'write', 'edit']) {
+        const { textWidth, summaryWidth, mask } = await page.$eval(`#${name} .foxwarm-tool-code-path`, path => {
+          const range = document.createRange()
+          range.selectNodeContents(path)
+          return {
+            textWidth: range.getBoundingClientRect().width,
+            summaryWidth: path.closest('.foxwarm-tool-call-summary').clientWidth,
+            mask: getComputedStyle(path).maskImage,
+          }
+        })
+        assert.equal(textWidth > summaryWidth + 1, clipped, `${name}: fixture path should ${clipped ? 'overflow' : 'fit'}`)
+        if (clipped) assert.match(mask, /linear-gradient\(to right,/, `${name}: clipped path`)
+        else assert.equal(mask, 'none', `${name}: fitting path`)
+      }
+    }
+  } finally {
+    await page.close()
+  }
+}
+
+test('Chromium fades only clipped file paths in collapsed headers', () => checkPathMasks(browser))
+
+const firefoxPath = process.env.FOXWARM_E2E_FIREFOX || '/usr/bin/firefox-esr'
+test('Firefox fades only clipped file paths in collapsed headers', { skip: !existsSync(firefoxPath) }, async () => {
+  const firefox = await puppeteer.launch({ browser: 'firefox', executablePath: firefoxPath, headless: true })
+  try {
+    await checkPathMasks(firefox)
+  } finally {
+    await firefox.close()
+  }
 })

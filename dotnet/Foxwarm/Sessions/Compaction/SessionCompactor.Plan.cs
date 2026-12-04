@@ -16,14 +16,11 @@ internal sealed partial class SessionCompactor
         string cacheKey,
         ModelRequestScope scope,
         string capturedDefault,
-        CompactRun? run = null
+        CompactRun run
     )
     {
-        var detached = snapshot
-            .History.Take(Math.Max(0, candidates.Split))
-            .Select(row => row.ToJson())
-            .ToList();
-        var plannerHistoryStart = detached.Count;
+        var history = new CompactPlannerHistory(candidates);
+        var detached = history.PlannerMessages;
         var plannerToolCalls = new List<string>();
         JsonObject? plannerUsage = null;
         var taskSource = sessions;
@@ -56,6 +53,16 @@ internal sealed partial class SessionCompactor
         // after this many budget repair rounds.
         var budgetRejections = 0;
         var continuing = false;
+        var requestStep = "waiting-for-model";
+        void Progress(int round, string step)
+        {
+            lock (gate)
+            {
+                run.Round = round + 1;
+                run.PlanningStep = step;
+                PublishRuntime(run);
+            }
+        }
         try
         {
             for (var round = 0; round < 15; round++)
@@ -73,31 +80,29 @@ internal sealed partial class SessionCompactor
                 ChatResult result;
                 try
                 {
+                    Progress(round, requestStep);
+                    requestStep = "waiting-for-model";
                     result = await requests.RequestAsync(
                         hosted.Id,
-                        catalog,
-                        routeKey,
-                        rawEffort,
+                        requests.Capture(catalog, routeKey, rawEffort),
                         cacheKey,
                         turnId,
-                        detached,
+                        history.ForRequest(),
                         ResolvePrompt,
                         value =>
                         {
-                            if (run is not null)
+                            lock (gate)
                             {
-                                lock (gate)
-                                    run.Retry = SessionOwner.RetryProjection(value);
+                                run.Retry = SessionOwner.RetryProjection(value);
                                 PublishRuntime(run);
                             }
                             return Task.FromResult(false);
                         },
                         () =>
                         {
-                            if (run is not null)
+                            lock (gate)
                             {
-                                lock (gate)
-                                    run.Retry = null;
+                                run.Retry = null;
                                 PublishRuntime(run);
                             }
                         },
@@ -108,7 +113,9 @@ internal sealed partial class SessionCompactor
                         definitions,
                         null,
                         "compact-plan",
-                        round
+                        round,
+                        fullActiveHistory: snapshot.History,
+                        plannerHistory: history
                     );
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -171,6 +178,7 @@ internal sealed partial class SessionCompactor
                 {
                     try
                     {
+                        Progress(round, "repairing");
                         var controlled = ToolCallControls.Plan([calls[0]!])[0];
                         if (controlled.Preset is not null)
                         {
@@ -218,6 +226,8 @@ internal sealed partial class SessionCompactor
                 }
                 if (calls.Length != 1 || wrongName is not null)
                 {
+                    Progress(round, "rejected");
+                    requestStep = "waiting-for-revision";
                     prompt =
                         CompactPrompt.InvalidTool(wrongName, calls.Length, repairFile is not null)
                         + (repairFile is null ? "" : " " + RepairInstructions(repairFile));
@@ -228,6 +238,8 @@ internal sealed partial class SessionCompactor
                 var controlledPlan = ToolCallControls.Plan([submitted])[0];
                 if (controlledPlan.Preset is not null)
                 {
+                    Progress(round, "rejected");
+                    requestStep = "waiting-for-revision";
                     AppendToolFeedback(detached, submitted, controlledPlan.Preset.ToJsonText());
                     continue;
                 }
@@ -235,6 +247,7 @@ internal sealed partial class SessionCompactor
                 var submittedPendingFile = false;
                 try
                 {
+                    Progress(round, "checking");
                     var args = CompactPlanInput.Arguments(controlledPlan.Call);
                     if (CompactPlanInput.FilePath(args) is string path)
                     {
@@ -270,7 +283,7 @@ internal sealed partial class SessionCompactor
                         acceptOverBudget: budgetRejections >= 2
                     );
                     var messages = new JsonArray();
-                    foreach (var message in detached.Skip(plannerHistoryStart))
+                    foreach (var message in detached)
                     {
                         messages.Add(message.DeepClone());
                     }
@@ -287,6 +300,8 @@ internal sealed partial class SessionCompactor
                 }
                 catch (CompactPlanInvalidException error)
                 {
+                    Progress(round, "rejected");
+                    requestStep = "waiting-for-revision";
                     if (error is CompactPlanBudgetException)
                         budgetRejections++;
                     prompt = PlanRejected(error.Message, repairFile);
@@ -336,6 +351,8 @@ internal sealed partial class SessionCompactor
                                 or ToolAuthorizationDeniedException
                     )
                 {
+                    Progress(round, "rejected");
+                    requestStep = "waiting-for-revision";
                     prompt = "Plan file input failed: " + error.Message;
                     AppendRejectedCalls(
                         detached,

@@ -1,4 +1,5 @@
 import { Component, type ErrorInfo, type ReactNode } from 'react'
+import { useI18n } from '../i18n/react'
 
 interface WorkbenchTabErrorBoundaryProps {
   tabId: string
@@ -32,32 +33,37 @@ export default class WorkbenchTabErrorBoundary extends Component<WorkbenchTabErr
       return this.props.children
     }
 
-    return (
-      <div className="flex h-full min-h-0 items-center justify-center bg-fw-surface-sunken px-6 text-center text-sm text-fw-text-muted dark:bg-fw-canvas-edge">
-        <div className="max-w-sm space-y-3">
-          <div className="text-base font-medium text-fw-text-strong">This tab couldn&apos;t be displayed.</div>
-          <div className="flex items-center justify-center gap-2">
+    return <TabErrorView canClose={this.props.canClose} onRetry={this.retry} onClose={this.props.onClose} />
+  }
+}
+
+function TabErrorView({ canClose, onRetry, onClose }: { canClose: boolean; onRetry: () => void; onClose: () => void }) {
+  const { t } = useI18n()
+  return (
+    <div className="flex h-full min-h-0 items-center justify-center bg-fw-surface-sunken px-6 text-center text-sm text-fw-text-muted dark:bg-fw-canvas-edge">
+      <div className="max-w-sm space-y-3">
+        <div className="text-base font-medium text-fw-text-strong">{t('workbench.tabError.title')}</div>
+        <div className="flex items-center justify-center gap-2">
+          <button
+            type="button"
+            aria-label={t('workbench.tabError.retry')}
+            onClick={onRetry}
+            className="rounded-lg border border-fw-border bg-fw-surface px-3 py-1.5 font-medium text-fw-text transition hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-accent"
+          >
+            {t('common.retry')}
+          </button>
+          {canClose && (
             <button
               type="button"
-              aria-label="Retry tab"
-              onClick={this.retry}
+              aria-label={t('workbench.closeTab')}
+              onClick={onClose}
               className="rounded-lg border border-fw-border bg-fw-surface px-3 py-1.5 font-medium text-fw-text transition hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-accent"
             >
-              Retry
+              {t('common.close')}
             </button>
-            {this.props.canClose && (
-              <button
-                type="button"
-                aria-label="Close tab"
-                onClick={this.props.onClose}
-                className="rounded-lg border border-fw-border bg-fw-surface px-3 py-1.5 font-medium text-fw-text transition hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-accent"
-              >
-                Close
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </div>
-    )
-  }
+    </div>
+  )
 }

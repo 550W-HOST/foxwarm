@@ -30,10 +30,13 @@ before(async () => {
     import ContextMenu from ${JSON.stringify(componentEntry)}
 
     function Fixture() {
+      const [subA, setSubA] = React.useState(true)
+      const [closed, setClosed] = React.useState(0)
+      window.__fixtureClosed = () => closed
       return React.createElement(ContextMenu, {
         open: true,
         point: { x: 24, y: 24 },
-        onClose() {},
+        onClose() { setClosed(c => c + 1) },
         entries: [{
           key: 'idle',
           label: 'Notify on idle',
@@ -46,7 +49,22 @@ before(async () => {
         { key: 'sep', type: 'separator' },
         { key: 'head-rows', type: 'header', label: 'Rows' },
         { key: 'detailed', label: 'Detailed rows', checked: true, onSelect() {} },
-        { key: 'compact', label: 'Compact', checked: false, onSelect() {} }],
+        { key: 'compact', label: 'Compact', checked: false, onSelect() {} },
+        {
+          key: 'fields',
+          label: 'Fields',
+          submenu: [
+            { key: 'sub-a', label: 'Model', checked: subA, keepOpen: true, onSelect() { setSubA(v => !v) } },
+          ],
+        },
+        {
+          key: 'disabled-sub',
+          label: 'Locked submenu',
+          disabled: true,
+          submenu: [
+            { key: 'sub-b', label: 'Hidden', checked: false, keepOpen: true, onSelect() {} },
+          ],
+        }],
       })
     }
     createRoot(document.getElementById('root')).render(React.createElement(Fixture))
@@ -117,4 +135,17 @@ test('checked items are visible, and radio choices differ from toggles', async (
   // fixture has no theme variables, so the accent token itself is checked by class.)
   const labels = await page.$$eval('[role="menu"] [role="menuitemradio"] span.flex-1', spans => spans.map(span => ({ weight: getComputedStyle(span).fontWeight, accent: span.classList.contains('text-fw-accent') })))
   assert.deepEqual(labels, [{ weight: '500', accent: true }, { weight: '400', accent: false }])
+})
+
+test('submenus respect disabled state and keepOpen checkboxes stay open when toggled', async () => {
+  await page.click('[data-context-menu-submenu="disabled-sub"]')
+  assert.equal(await page.$('[data-context-menu-submenu-panel="disabled-sub"]'), null)
+  await page.click('[data-context-menu-submenu="fields"]')
+  await page.waitForSelector('[data-context-menu-submenu-panel="fields"]')
+  assert.equal(await page.$eval('[data-context-menu-submenu-panel="fields"] button', el => el.getAttribute('aria-checked')), 'true')
+  const closedBefore = await page.evaluate(() => window.__fixtureClosed())
+  await page.click('[data-context-menu-submenu-panel="fields"] button')
+  assert.equal(await page.$eval('[data-context-menu-submenu-panel="fields"] button', el => el.getAttribute('aria-checked')), 'false')
+  assert.equal(await page.evaluate(() => window.__fixtureClosed()), closedBefore)
+  assert.ok(await page.$('[data-context-menu-submenu-panel="fields"]'))
 })

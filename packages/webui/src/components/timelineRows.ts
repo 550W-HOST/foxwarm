@@ -1,3 +1,4 @@
+import { t } from '../i18n/core'
 import { projectSessionCommunications, receivedSessionCommunication, type SessionCommunication } from './sessionCommunications'
 import { getSessionNotice } from '../sessionNotices'
 import type { TimelineView } from '../chatPreferences'
@@ -200,8 +201,8 @@ const formatUsageModel = (msg: Message): string => {
     ? msg.__meta.virtualModelKey.trim()
     : null
 
-  if (virtualModelKey) return `${virtualModelKey} → ${modelId || 'unavailable'}`
-  return modelId || 'unavailable'
+  if (virtualModelKey) return `${virtualModelKey} → ${modelId || t('timeline.usage.unavailable')}`
+  return modelId || t('timeline.usage.unavailable')
 }
 
 const getUsageTimestamp = (msg: Message): number | null | 'invalid' => {
@@ -243,7 +244,9 @@ const getGroupableSystemKind = (msg: Message): 'event' | 'goal-reminder' | 'task
   return wrapper.slice(opening.length).trimEnd().endsWith('</foxwarm-system>') ? kind : null
 }
 
-const systemKindLabels = { event: 'Event', 'goal-reminder': 'Goal reminder', 'task-reminder': 'Task reminder' } as const
+const systemKindLabel = (kind: 'event' | 'goal-reminder' | 'task-reminder') => (
+  kind === 'event' ? t('timeline.group.event') : kind === 'goal-reminder' ? t('timeline.group.goalReminder') : t('timeline.group.taskReminder')
+)
 
 const isGroupableSystemMessage = (msg: Message): boolean => getGroupableSystemKind(msg) !== null
 
@@ -461,17 +464,17 @@ const deriveGroup = (messages: Message[], scan: GroupScan, requestTimings: Deriv
     if (systemKind === 'llm-error') {
       const details = getLlmErrorMessageDetails(msg)
       for (let line = 0; line < (details?.lineCount || 0); line++) {
-        items.push({ name: 'system-llm-error', label: 'LLM error', tone: 'system' })
+        items.push({ name: 'system-llm-error', label: t('timeline.group.llmError'), tone: 'system' })
       }
     } else if (systemKind) {
-      items.push({ name: `system-${systemKind}`, label: systemKindLabels[systemKind], tone: 'system' })
+      items.push({ name: `system-${systemKind}`, label: systemKindLabel(systemKind), tone: 'system' })
     }
     const parts = index === start ? msg.parts.slice(startPartFrom) : msg.parts
     parts.forEach((part) => {
       // Thinking folds into the summary whenever the group holds tool calls, including messages
       // that also carry text.
       if (isReasoningPart(part) && groupHasToolCalls) {
-        items.push({ name: 'reasoning', label: 'Reasoning', tone: 'neutral' })
+        items.push({ name: 'reasoning', label: t('timeline.group.reasoning'), tone: 'neutral' })
       }
       if (part.functionCall) {
         const status = part.functionCall.id ? toolStatusById.get(part.functionCall.id) : undefined
@@ -514,7 +517,7 @@ const deriveGroup = (messages: Message[], scan: GroupScan, requestTimings: Deriv
       : trailing.parts.slice(0, trailingFirstContentIdx).filter(isReasoningPart)
     if (foldedThoughts.length > 0) {
       foldedThinkingIdx = contentBreakIdx
-      foldedThoughts.forEach(() => items.push({ name: 'reasoning', label: 'Reasoning', tone: 'neutral' }))
+      foldedThoughts.forEach(() => items.push({ name: 'reasoning', label: t('timeline.group.reasoning'), tone: 'neutral' }))
     }
   }
 
@@ -851,7 +854,8 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         const request = requests.get(source)
         if (request && !requestOwners.has(request)) requestOwners.set(request, activityKey)
       }
-      const activity = old && old.summary === summary && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
+      // A reused Activity keeps the usage totals added under the badge preference; drop them once it is off.
+      const activity = old && (showUsageBadge || !('usage' in old)) && old.summary === summary && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
         && old.messages.length === activityMessages.length && old.messages.every((msg, i) => msg === activityMessages[i])
         && old.sources?.length === sources.length && old.sources.every((msg, i) => msg === sources[i])
         ? old : { messages: activityMessages, sources, preview, summary, closedAt }
@@ -1000,7 +1004,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     const liveStart = getConversationLiveRequestStart(input.timing)
     if (nestedDepth === 0 && historyMessages && input.timing?.now !== undefined && liveStart !== undefined && messages.length
       && !rows.at(-1)?.activity?.messages.some(message => !isCompactCompletionMaintenanceMessage(message))) {
-      emitRow(messages.length - 1, null, false, null, { key: 'conversation-live-request', activity: { messages: [], summary: 'Activity', runtimeOnly: true } })
+      emitRow(messages.length - 1, null, false, null, { key: 'conversation-live-request', activity: { messages: [], summary: t('timeline.activity.label'), runtimeOnly: true } })
       const row = rows.at(-1)!
       const last = historyMessages.findLast(message => isCommittedHistoryMessage(message) && !isCompactCompletionMaintenanceMessage(message))
       const lastBoundary = historyMessages.findLast(message => isCommittedHistoryMessage(message) && !!boundary(message))

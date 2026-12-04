@@ -2,6 +2,7 @@ import { Lexer, Marked, walkTokens, type Token, type Tokens } from 'marked'
 import { unescapeFoxwarmAttributeValue } from '../../shared/src/foxwarmMarkup'
 import { splitGeneratedAttachmentName } from './attachmentRefs'
 import { parsePastedTextSegments } from './pastedText'
+import { t } from './i18n/core'
 
 export interface QuestionAttachment {
   ref: string
@@ -104,7 +105,9 @@ export function projectQuestionContent(text: string, viaMessage = false): Questi
   })
   markdown = markdown.replace(/<attachment-ref\s+ref="(attachment[1-9]\d*)"\s*\/>/g, (_raw, ref: string) => {
     const attachment = attachments.get(ref)
-    return escapeMarkdown(attachment ? `[${attachment.kind === 'image' ? 'Image' : 'File'}: ${attachment.name}]` : `[Attachment ${ref.slice('attachment'.length)}]`)
+    return escapeMarkdown(attachment
+      ? attachment.kind === 'image' ? t('questions.attachment.image', { name: attachment.name }) : t('questions.attachment.file', { name: attachment.name })
+      : t('questions.attachment.missing', { number: ref.slice('attachment'.length) }))
   })
   // These are message envelopes, not content. Normal answers have already lost them,
   // but older records and channel inputs may still carry opening/closing lines.
@@ -124,5 +127,5 @@ export function questionContentSummary(text: string, viaMessage = false): string
     return 'text' in token && typeof token.text === 'string' ? token.text : ' '
   }).join('')
   const summary = plain(Lexer.lex(markdown)).replace(/\s+/g, ' ').trim()
-  return summary || (markdown ? 'Answer received' : '')
+  return summary || (markdown ? t('questions.answerReceived') : '')
 }

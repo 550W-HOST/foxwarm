@@ -28,6 +28,19 @@ internal sealed partial class NodeBootstrap(
     internal static string NativePlatformDownloadUrl(string platform, string extension) =>
         $"https://foxwarm.net/downloads/native-cli-node-{platform}-latest-v{NodeConnectionHub.CurrentProtocolVersion}.{extension}";
 
+    /// <summary>
+    /// The Foxwarm Node desktop app downloads on the Main protocol channel, so a Main only links an
+    /// app that speaks its protocol.
+    /// </summary>
+    internal static JsonObject AppDownloads() =>
+        new()
+        {
+            ["windows"] =
+                $"https://foxwarm.net/downloads/foxwarm-node-win-x64-setup-latest-v{NodeConnectionHub.CurrentProtocolVersion}.exe",
+            ["macos"] =
+                $"https://foxwarm.net/downloads/foxwarm-node-osx-arm64-latest-v{NodeConnectionHub.CurrentProtocolVersion}.zip",
+        };
+
     private static readonly string[] Sources =
     [
         "packages/shared",
@@ -53,10 +66,15 @@ internal sealed partial class NodeBootstrap(
 
     private static string ComposeQuote(string value) => "'" + value.Replace("'", "\\'") + "'";
 
+    /// <summary>Bare-metal installation roots used when the caller gives none, by command key.</summary>
+    internal const string LinuxInstallDirectory = "/opt/foxwarm-node";
+    /// <summary>run.sh expands the leading <c>~</c> on the Node's machine; the generated command keeps it quoted.</summary>
+    internal const string MacInstallDirectory = "~/foxwarm-node";
+
     internal JsonObject Commands(
         string? baseUrl = null,
         string? id = null,
-        string directory = "/opt/foxwarm-node",
+        string? directory = null,
         string? authToken = null,
         bool storedCredentials = false,
         JsonObject? launch = null
@@ -66,8 +84,11 @@ internal sealed partial class NodeBootstrap(
         var shellId = id ?? "my-shell";
         id ??= "my-node";
         ApprovedNodeRegistry.ValidateId(id);
-        if (directory.Length == 0 || directory.Any(c => c is '\0' or '\r' or '\n'))
+        if (directory is not null && (directory.Length == 0 || directory.Any(c => c is '\0' or '\r' or '\n')))
             throw new InvalidDataException("Enter an installation directory.");
+        // An explicit directory applies to every platform; otherwise each platform keeps its default.
+        var macDirectory = directory ?? MacInstallDirectory;
+        directory ??= LinuxInstallDirectory;
         string Download(string name) =>
             "curl -fsSL " + Quote(url + "/node/" + name) + " | bash -s --";
         var credential = authToken ?? (storedCredentials ? "" : hub.Registry.PairingToken);
@@ -85,6 +106,11 @@ internal sealed partial class NodeBootstrap(
         return new JsonObject
         {
             ["baseUrl"] = url,
+            ["defaultInstallDirs"] = new JsonObject
+            {
+                ["bareMetal"] = LinuxInstallDirectory,
+                ["macos"] = MacInstallDirectory,
+            },
             ["commands"] = new JsonObject
             {
                 ["shell"] = ShellCommand(url, shellId, authToken ?? "YOUR_PER_NODE_AUTH_TOKEN"),
@@ -101,6 +127,9 @@ internal sealed partial class NodeBootstrap(
                     Download("run.sh") + " --dir=" + Quote(directory) + arguments + " -d",
                 ["bareMetalInstall"] =
                     Download("run.sh") + " --dir=" + Quote(directory) + arguments + " --install",
+                ["macos"] = Download("run.sh") + " --dir=" + Quote(macDirectory) + arguments,
+                ["macosBackground"] =
+                    Download("run.sh") + " --dir=" + Quote(macDirectory) + arguments + " -d",
                 ["docker"] = directoryPrefix + Download("run-docker.sh") + arguments
                     + (stateDir is null ? "" : " --state-dir=" + Quote(stateDir))
                     + (launch?["composeFile"] is null ? "" : " --compose-file=" + Quote(launch["composeFile"]!.GetValue<string>()))

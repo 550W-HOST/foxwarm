@@ -13,7 +13,7 @@ Main keeps authorization, Session/cwd policy, cached-write references, interpret
 | Symbol | Responsibility |
 |---|---|
 | `TerminalNative`, `WindowsPseudoConsole` | Native interactive process/PTY handles, IO, resize, cancellation, exact wait and release; no independent exec ownership. |
-| `CodeHelperServer`, `CodeHelperClient`, `NativeHelperEntry` | Local random capability IPC, Source argument/path/location semantics and early same-executable helper dispatch; no Main/browser token. Main supplies Windows Code path presentation. |
+| `CodeHelperServer`, `CodeHelperClient`, `NativeHelperEntry` | Local random capability IPC, Source argument/path/location semantics and early same-executable helper dispatch; no Main/browser token. `AttachParentConsole` gives a GUI-subsystem Windows host's shell-started helpers the parent console. Main supplies Windows Code path presentation. |
 | `CodeFileOperations` | Native Code stat/link/list/read/write/mkdir/delete/rename, inclusive 50 MiB limits and partial effects, independent of model-file defaults. Windows Code `/` is a synthetic directory of drive roots that is never mutated. |
 | `CodeNativePaths` | Windows Code `/` and `/C:/...` to native path mapping shared by Main and the CLI Node; the virtual root marker and Git working-directory rejection. |
 | `CodeGitOperations` | Optional external Git execution, bounded status/content and immutable commit details; no staging/commit/push API. |

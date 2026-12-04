@@ -8,14 +8,16 @@ internal static class ConcreteRequestHistory
     internal static IReadOnlyList<JsonObject> Prepare(
         IReadOnlyList<JsonObject> history,
         string destinationModelId,
-        ModelHistoryCompatibility? compatibility = null
-    ) => PrepareCore(history, destinationModelId, compatibility, copyMessages: true);
+        ModelHistoryCompatibility? compatibility = null,
+        bool websocket = false
+    ) => PrepareCore(history, destinationModelId, compatibility, copyMessages: true, websocket);
 
     private static IReadOnlyList<JsonObject> PrepareCore(
         IReadOnlyList<JsonObject> history,
         string destinationModelId,
         ModelHistoryCompatibility? compatibility,
-        bool copyMessages
+        bool copyMessages,
+        bool websocket = false
     )
     {
         var prepared = new List<JsonObject>();
@@ -53,6 +55,16 @@ internal static class ConcreteRequestHistory
                             response["contextSeq"] = seq.Value;
                     }
             }
+            if (
+                websocket
+                && SessionWait.Text(message["__meta"]?["wsSteeredModel"]) is { } steeredModel
+                && (compatibility ?? ModelHistoryCompatibility.Exact).Matches(
+                    steeredModel,
+                    destinationModelId
+                )
+                && message["parts"] is JsonArray steeredParts
+            )
+                InputWrapperMetadata.SetAttribute(steeredParts, "seq", null);
             message.Remove("__meta");
             ProjectDisplayMetadata(message);
             if (
@@ -139,19 +151,22 @@ internal static class ConcreteRequestHistory
     internal static IReadOnlyList<JsonObject> PrepareRequest(
         IReadOnlyList<JsonObject> history,
         string destinationModelId,
-        ModelHistoryCompatibility? compatibility = null
+        ModelHistoryCompatibility? compatibility = null,
+        bool websocket = false
     ) =>
         PrepareCore(
             RequestHistoryRepair.SelectAndRepair(history),
             destinationModelId,
             compatibility,
-            copyMessages: false
+            copyMessages: false,
+            websocket: websocket
         );
 
     internal sealed class ChatService(
         IChatService inner,
         string destinationModelId,
-        ModelHistoryCompatibility? compatibility = null
+        ModelHistoryCompatibility? compatibility = null,
+        bool websocket = false
     ) : IChatService
     {
         public Task<ChatResult> ChatAsync(
@@ -161,7 +176,7 @@ internal static class ConcreteRequestHistory
         ) =>
             inner.ChatAsync(
                 sessionId,
-                PrepareRequest(history, destinationModelId, compatibility),
+                PrepareRequest(history, destinationModelId, compatibility, websocket),
                 cancellationToken
             );
     }

@@ -20,7 +20,7 @@ public sealed partial class SessionSaveLane
                 EffectiveRequestSelection.Read(state.Meta["lastEffectiveRequest"]) == selection
                 && (
                     !messageEffort
-                    || AnthropicMessageEffort.InForce(state.History, selection.ModelId)
+                    || MessageEffort.InForce(state.History, selection.ModelId)
                         is not { } inForce
                     || inForce == selection.Effort
                 )
@@ -39,7 +39,7 @@ public sealed partial class SessionSaveLane
                         );
                         var notice = selection.Notice(previous, failover);
                         var change = messageEffort
-                            ? AnthropicMessageEffort.Change(state.History, selection, previous)
+                            ? MessageEffort.Change(state.History, selection, previous)
                             : null;
                         JsonObject[] additions =
                         [

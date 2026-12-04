@@ -69,6 +69,11 @@ internal sealed partial class SessionManager
         if (snapshot.BusyStartedAt is { } started)
             raw["busyStartedAt"] = started;
         raw["queueLength"] = snapshot.Queue.Count(SessionCompactor.Ordinary);
+        var excerpt = SessionReplyExcerpt.FromHistory(snapshot.History);
+        if (excerpt is not null)
+            raw["lastReplyExcerpt"] = excerpt;
+        else if (!SessionReplyExcerpt.HasContextBlock(snapshot.History))
+            raw["lastReplyExcerpt"] = null;
         return raw;
     }
 
@@ -125,7 +130,8 @@ internal sealed partial class SessionManager
             LlmFailed: SessionCatalog.Flag(row["meta"]?["llmFailed"]),
             Runtime: T(row["runtime"]) ?? "foxwarm",
             ExternalRuntime: row["externalRuntime"]?.DeepClone() as JsonObject,
-            Questions: SessionCatalog.QuestionProjection(row["meta"]?["questions"])
+            Questions: SessionCatalog.QuestionProjection(row["meta"]?["questions"]),
+            LastReplyExcerpt: T(row["lastReplyExcerpt"])
         );
     }
 
@@ -149,6 +155,13 @@ internal sealed partial class SessionManager
             Archived = SessionCatalog.Flag(main["archived"]),
             Pinned = SessionCatalog.Flag(main["pinned"]),
             SidebarOrder = SessionCatalog.Number(main["sidebarOrder"]),
+            LastReplyExcerpt =
+                value.LastReplyExcerpt
+                ?? (
+                    value.PreserveCatalogReplyExcerpt
+                        ? SessionCatalog.Text(main["lastReplyExcerpt"])
+                        : null
+                ),
         };
     }
 
@@ -223,6 +236,10 @@ internal sealed partial class SessionManager
         var persisted = Catalog.Get(owner.Id);
         if (persisted is not null)
             SessionCatalog.OverlayMain(projected, persisted);
+        if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
+            projected["lastReplyExcerpt"] = lastReplyExcerpt;
+        else
+            projected.Remove("lastReplyExcerpt");
         var differs =
             persisted is null
             || !JsonNode.DeepEquals(VisibleSignature(projected), VisibleSignature(persisted));
@@ -259,6 +276,7 @@ internal sealed partial class SessionManager
                 "childEffortDefault",
                 "currentNode",
                 "cwd",
+                "lastReplyExcerpt",
             }
         )
             signature[field] = SessionCatalog.Text(row[field]);

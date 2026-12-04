@@ -4,6 +4,7 @@
 import { useEffect, useLayoutEffect, useRef } from 'react'
 import { FoxwarmMark } from './FoxwarmMark'
 import { hasHostChannel, requestInstanceMenu } from '../windowFrame'
+import { useI18n } from '../i18n/react'
 
 export type InstanceBranding = { instanceName: string; tabIcon: string }
 
@@ -45,6 +46,7 @@ export default function InstanceBrand({ branding, hosted = hasHostChannel() }: {
   const icon = branding.tabIcon.trim()
   const name = branding.instanceName.trim()
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const { t } = useI18n()
 
   // Marks the heading while the full name doesn't fit; after the macOS lights index.css then
   // shows the icon alone instead of a truncated name. Re-measured whenever the row, the
@@ -78,7 +80,7 @@ export default function InstanceBrand({ branding, hosted = hasHostChannel() }: {
             type="button"
             data-instance-menu=""
             aria-haspopup="menu"
-            title="Switch instance"
+            title={t('sidebar.switchInstance')}
             onClick={event => { requestInstanceMenu(event.currentTarget.getBoundingClientRect()) }}
             className="foxwarm-instance-menu-button -mx-1.5 flex min-w-0 items-center gap-2 rounded-lg px-1.5 py-0.5 text-inherit hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
           >{content}</button>

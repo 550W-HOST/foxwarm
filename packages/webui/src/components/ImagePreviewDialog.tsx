@@ -4,6 +4,7 @@ import { createPortal, flushSync } from 'react-dom'
 import { ChevronLeft, ChevronRight, Download, X, ZoomIn, ZoomOut } from 'lucide-react'
 import { requestImageDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import { ImageGalleryContext, type ImageGalleryEntry } from './imageGallery'
+import { useI18n } from '../i18n/react'
 
 const raster = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
 export const isSafeImagePreviewMime = (mimeType: unknown) => typeof mimeType === 'string' && raster.has(mimeType.toLowerCase())
@@ -68,6 +69,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
   onNavigate: (step: Step) => void
   onClose: () => void
 }) {
+  const { t } = useI18n()
   const { src, mimeType, title } = image
   const bodyRef = useRef<HTMLDivElement>(null)
   const stageRef = useRef<HTMLDivElement>(null)
@@ -272,7 +274,7 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
       }
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : ''
-      if (!controller.signal.aborted) setError(message === 'Image unavailable' || message === 'File unavailable' ? message : 'Download unavailable')
+      if (!controller.signal.aborted) setError(message === t('timeline.files.imageUnavailable') || message === t('timeline.files.fileUnavailable') ? message : t('timeline.files.downloadUnavailable'))
     } finally {
       if (requestRef.current === controller) requestRef.current = null
       if (!controller.signal.aborted) setPending(false)
@@ -284,12 +286,12 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
     <header className="image-preview-header" data-frame-row="column" data-frame-drag>
       <h2 id={titleId} title={title}>{title}</h2>
       {multiple && <span className="image-preview-position" data-image-preview-position>{index + 1} / {count}</span>}
-      <button type="button" className="image-preview-action" data-preview-control="size" disabled={failed || !loaded} aria-label={actualSize ? 'Fit image' : 'Actual size'} aria-pressed={actualSize} title={actualSize ? 'Fit image' : 'Actual size'} onClick={toggleSize}>{actualSize ? <ZoomOut size={20} /> : <ZoomIn size={20} />}</button>
-      <button type="button" className="image-preview-action" data-preview-control="download" disabled={own?.onDownload ? own.downloadPending : pending} aria-label={`Download ${title}`} title="Download" onClick={() => { void download() }}><Download size={20} /></button>
-      <button type="button" className="image-preview-action" data-preview-control="close" aria-label="Close image preview" title="Close" onClick={onClose}><X size={22} /></button>
+      <button type="button" className="image-preview-action" data-preview-control="size" disabled={failed || !loaded} aria-label={actualSize ? t('timeline.image.fit') : t('timeline.image.actualSize')} aria-pressed={actualSize} title={actualSize ? t('timeline.image.fit') : t('timeline.image.actualSize')} onClick={toggleSize}>{actualSize ? <ZoomOut size={20} /> : <ZoomIn size={20} />}</button>
+      <button type="button" className="image-preview-action" data-preview-control="download" disabled={own?.onDownload ? own.downloadPending : pending} aria-label={t('timeline.files.download', { name: title })} title={t('timeline.image.download')} onClick={() => { void download() }}><Download size={20} /></button>
+      <button type="button" className="image-preview-action" data-preview-control="close" aria-label={t('timeline.image.close')} title={t('common.close')} onClick={onClose}><X size={22} /></button>
     </header>
     <div ref={bodyRef} className="image-preview-body">
-      <div ref={stageRef} className="image-preview-stage" data-actual-size={actualSize || undefined} data-dragging={dragging || undefined} tabIndex={0} aria-label="Image preview"
+      <div ref={stageRef} className="image-preview-stage" data-actual-size={actualSize || undefined} data-dragging={dragging || undefined} tabIndex={0} aria-label={t('timeline.image.preview')}
         onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerEnd} onPointerCancel={pointerEnd} onLostPointerCapture={pointerEnd}
         onContextMenu={event => {
           // Long-press belongs to touch pan/pinch. Mouse/keyboard context menus
@@ -299,16 +301,16 @@ function Preview({ image, own, index, count, titleId, onNavigate, onClose }: {
         }}
         onClickCapture={event => { if (suppressClick.current) { event.preventDefault(); event.stopPropagation() } }}
         onClick={event => { if (!actualSize && (event.target === event.currentTarget || event.target === surfaceRef.current)) onClose() }}>
-        {failed ? <span role="status">Image unavailable</span> : <>
-          {!loaded && <span role="status" className="image-preview-loading">Loading image…</span>}
+        {failed ? <span role="status">{t('timeline.files.imageUnavailable')}</span> : <>
+          {!loaded && <span role="status" className="image-preview-loading">{t('timeline.image.loading')}</span>}
           <div ref={surfaceRef} className="image-preview-surface" style={{ width: Math.max(bounds.width, imageWidth), height: Math.max(bounds.height, imageHeight) }}>
             <img ref={imageRef} src={src} alt={title} draggable={false} style={{ width: imageWidth, height: imageHeight }} onLoad={event => { setNatural({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight }); setLoaded(true) }} onError={() => { setFailed(true); setLoaded(false) }} onClick={() => { toggleSize(); stageRef.current?.focus({ preventScroll: true }) }} />
           </div>
         </>}
       </div>
       {multiple && <>
-        <button type="button" className="image-preview-nav" data-preview-control="previous" data-direction="previous" disabled={index <= 0} aria-label="Previous image" title="Previous image" onClick={() => onNavigate(-1)}><ChevronLeft size={24} /></button>
-        <button type="button" className="image-preview-nav" data-preview-control="next" data-direction="next" disabled={index >= count - 1} aria-label="Next image" title="Next image" onClick={() => onNavigate(1)}><ChevronRight size={24} /></button>
+        <button type="button" className="image-preview-nav" data-preview-control="previous" data-direction="previous" disabled={index <= 0} aria-label={t('timeline.image.previous')} title={t('timeline.image.previous')} onClick={() => onNavigate(-1)}><ChevronLeft size={24} /></button>
+        <button type="button" className="image-preview-nav" data-preview-control="next" data-direction="next" disabled={index >= count - 1} aria-label={t('timeline.image.next')} title={t('timeline.image.next')} onClick={() => onNavigate(1)}><ChevronRight size={24} /></button>
       </>}
     </div>
     {alert && <div role="alert" className="image-preview-error">{alert}</div>}

@@ -20,7 +20,7 @@ internal sealed partial class SessionCompactor
     private readonly ResponsesClientOptions baseOptions;
     private readonly ModelRequestOwner requests;
     private readonly AgentMemory memory;
-    private readonly Func<JsonArray>? definitions;
+    private readonly Func<ConcreteHostModel, JsonArray>? definitions;
     private readonly object gate = new();
     private readonly ConcurrentDictionary<CompactRun, Task> lifetimes = new();
     private CompactRun? active;
@@ -30,7 +30,8 @@ internal sealed partial class SessionCompactor
         HostModels catalog,
         double keep,
         bool background,
-        bool standalone
+        bool standalone,
+        string trigger
     )
     {
         internal readonly SessionSnapshot Snapshot = snapshot;
@@ -49,7 +50,10 @@ internal sealed partial class SessionCompactor
             TaskCreationOptions.RunContinuationsAsynchronously
         );
         internal readonly string OperationId = Guid.NewGuid().ToString("N");
+        internal readonly string Trigger = trigger;
         internal string Phase = "planning";
+        internal string PlanningStep = "preparing";
+        internal int? Round;
         internal JsonObject? Retry;
         internal bool PruneTools;
         internal bool Committed,
@@ -73,7 +77,7 @@ internal sealed partial class SessionCompactor
         ResponsesClientOptions baseOptions,
         ModelRequestOwner requests,
         AgentMemory memory,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         TimeProvider? timeProvider = null
     )
     {
@@ -135,7 +139,8 @@ internal sealed partial class SessionCompactor
         HostModels catalog,
         double keep,
         bool background,
-        bool standalone
+        bool standalone,
+        string trigger
     )
     {
         lock (gate)
@@ -145,7 +150,7 @@ internal sealed partial class SessionCompactor
                 return null;
             if (active is not null)
                 return null;
-            var run = new CompactRun(snapshot, catalog, keep, background, standalone);
+            var run = new CompactRun(snapshot, catalog, keep, background, standalone, trigger);
             active = run;
             CancelIdleSchedule();
             lifetimes[run] = run.Completion.Task;
@@ -157,8 +162,21 @@ internal sealed partial class SessionCompactor
     private void PublishRuntime(CompactRun run)
     {
         lock (gate)
-            if (ReferenceEquals(active, run))
-                hosted.SetCompactRuntime(run.OperationId, run.Phase, run.Background, run.Retry);
+        {
+            if (!ReferenceEquals(active, run))
+                return;
+            var step = run.Phase switch
+            {
+                "planning" => run.PlanningStep,
+                "awaiting-tool-response" => "waiting-for-tools",
+                _ when run.Plan is null => "finishing",
+                "committing" => "applying",
+                _ => "waiting-to-apply",
+            };
+            hosted.SetCompactRuntime(
+                run.OperationId, run.Phase, run.Background, run.Retry, run.Trigger, run.Round, step
+            );
+        }
     }
 
     private void Report(Exception error)
@@ -261,7 +279,8 @@ internal sealed partial class SessionCompactor
                     catalog,
                     keepPercent ?? catalog.CompactKeepFraction,
                     background,
-                    !background
+                    !background,
+                    idle ? "idle" : "manual"
                 );
                 if (started is not null && idleDue is not null)
                 {
@@ -364,7 +383,7 @@ internal sealed partial class SessionCompactor
             return false;
         var snapshot = hosted.Entry.Snapshot();
         var background = SupportsBackground(snapshot, catalog);
-        var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false);
+        var run = Begin(snapshot, catalog, catalog.CompactKeepFraction, background, false, "threshold");
         if (run is null)
             return false;
         var handedOff = false;
@@ -408,6 +427,12 @@ internal sealed partial class SessionCompactor
         return run.Committed;
     }
 
+    internal bool NeedsThresholdMaintenance(ChatResult result) =>
+        UsageTotal(result)
+        > hosted.Entry.WithState(state =>
+            SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
+        );
+
     private static double UsageTotal(ChatResult result)
     {
         var usage = result.Usage ?? result.AssistantMessage?["__meta"]?["usage"] as JsonObject;
@@ -446,12 +471,7 @@ internal sealed partial class SessionCompactor
             });
             if (committed)
                 return;
-            if (
-                UsageTotal(result)
-                <= hosted.Entry.WithState(state =>
-                    SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
-                )
-            )
+            if (!NeedsThresholdMaintenance(result))
                 return;
             var applied = await AutoAfterTurnAsync(result);
             if (!overLimit)
@@ -808,7 +828,8 @@ internal sealed partial class SessionCompactor
                         run.Snapshot,
                         run.Candidates!,
                         run.Plan!,
-                        archiveMaximum
+                        archiveMaximum,
+                        run.Trigger
                     );
                 },
                 run.Cancellation.Token,

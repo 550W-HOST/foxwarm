@@ -140,6 +140,31 @@ public sealed class WebUiSenderTests
                 Assert.Equal(adminMessages.Count, aliceMessages.Count);
                 Assert.DoesNotContain(aliceMessages, message => Sender(message) is not null);
             }
+            // A scoped identity reads the same turn index for a Session it may open.
+            var adminTurns = (await admin.GetFromJsonAsync<JsonObject>("/api/sessions/chat/history/turns"))!;
+            var aliceTurns = (await alice.GetFromJsonAsync<JsonObject>("/api/sessions/chat/history/turns"))!;
+            Assert.Equal(adminTurns.ToJsonString(), aliceTurns.ToJsonString());
+            Assert.True(adminTurns["turns"]!.AsArray().Count >= 2);
+            // Earlier pages go through the same route check.
+            var latestTurn = adminTurns["turns"]!.AsArray()[^1]!["seq"]!.GetValue<long>();
+            var earlierPage = $"/api/sessions/chat/history/turns?beforeSeq={latestTurn}&limit=1";
+            var aliceEarlier = (await alice.GetFromJsonAsync<JsonObject>(earlierPage))!;
+            Assert.Equal(
+                (await admin.GetFromJsonAsync<JsonObject>(earlierPage))!.ToJsonString(),
+                aliceEarlier.ToJsonString()
+            );
+            Assert.Single(aliceEarlier["turns"]!.AsArray());
+            await manager.CreateNamedAsync("main", "other", null, null);
+            using (
+                var outside = await alice.GetAsync(
+                    "/api/sessions/other/history/turns?beforeSeq=2&limit=1"
+                )
+            )
+                Assert.Equal(HttpStatusCode.Forbidden, outside.StatusCode);
+            Assert.Equal(
+                HttpStatusCode.OK,
+                (await admin.GetAsync("/api/sessions/other/history/turns?beforeSeq=2&limit=1")).StatusCode
+            );
             // System › Activity is administrator-only and validates its filters.
             using (
                 var scopedActivity = await alice.PostAsJsonAsync("/api/activity", new JsonObject())

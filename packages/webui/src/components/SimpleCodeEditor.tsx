@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { loadYamlMonacoSupport } from '../yamlMonacoSupport'
 import { monacoThemeFromSnapshot } from '../theme/integrations'
 import { getThemeSnapshot, THEME_CHANGED_EVENT } from '../theme/runtime'
+import { useI18n } from '../i18n/react'
 
 interface SimpleCodeEditorProps {
   value: string
@@ -32,9 +33,10 @@ export default function SimpleCodeEditor({
   readOnly = false,
   modelUri,
   focusRequest = 0,
-  ariaLabel = 'Code editor',
+  ariaLabel,
   initialFoldLevel,
 }: SimpleCodeEditorProps) {
+  const { t } = useI18n()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const wrapperRef = useRef<HTMLDivElement | null>(null)
   const editorRef = useRef<any>(null)
@@ -212,7 +214,7 @@ export default function SimpleCodeEditor({
       >
         <div className="flex min-h-0 flex-1 flex-col">
           <div className="border-b border-fw-warning-border bg-fw-warning-surface px-3 py-1.5 text-xs text-fw-warning dark:border-fw-warning-border dark:bg-fw-warning-surface-strong/40 dark:text-fw-warning">
-            {readOnly ? 'Advanced editor features are unavailable.' : 'Advanced editor features are unavailable. You can still edit and save this YAML.'}
+            {readOnly ? t('editor.fallbackReadOnly') : t('editor.fallback')}
           </div>
           <textarea
             ref={fallbackRef}
@@ -220,7 +222,7 @@ export default function SimpleCodeEditor({
             onChange={(event) => onChangeRef.current(event.target.value)}
             readOnly={readOnly}
             placeholder={placeholder}
-            aria-label={ariaLabel}
+            aria-label={ariaLabel ?? t('editor.label')}
             className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-[13px] leading-5 text-fw-text-strong outline-none dark:text-fw-text-strong"
             spellCheck={false}
           />
@@ -237,7 +239,7 @@ export default function SimpleCodeEditor({
       data-monaco-model-uri={modelUri}
       data-editor-ready="false"
       data-marker-count="0"
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? t('editor.label')}
     >
       <div ref={containerRef} className="h-full w-full" />
     </div>

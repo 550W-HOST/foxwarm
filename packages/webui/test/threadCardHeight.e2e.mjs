@@ -558,7 +558,8 @@ test('mobile chevron treatment keeps the outer card header and contained disclos
     const view = document.querySelector('.foxwarm-chat-messages')
     return { stroke: getComputedStyle(stroke).display, icon: getComputedStyle(icon).display, header: header.textContent,
       lineRect: line.getBoundingClientRect().toJSON(), headerRect: header.getBoundingClientRect().toJSON(),
-      usageCount: node.querySelectorAll('[data-usage-badge]').length, viewRect: view.getBoundingClientRect().toJSON(),
+      usageCount: node.querySelectorAll('[data-usage-badge]').length,
+      usageOutside: [...node.querySelectorAll('[data-usage-badge]')].filter(badge => { const rect = badge.getBoundingClientRect(); return rect.left < view.getBoundingClientRect().left - 1 || rect.right > view.getBoundingClientRect().right + 1 }).length, viewRect: view.getBoundingClientRect().toJSON(),
       horizontalOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth }
   })
   assert.equal(result.stroke, 'none')
@@ -566,7 +567,8 @@ test('mobile chevron treatment keeps the outer card header and contained disclos
   assert.equal(result.header, beforeHeader)
   assert.ok(result.lineRect.left >= result.viewRect.left - 1 && result.lineRect.right <= result.viewRect.right, 'contained chevron remains clickable')
   assert.ok(result.horizontalOverflow <= 1)
-  assert.equal(result.usageCount, 0, 'root-mobile presentation hides usage without removing the disclosure')
+  assert.ok(result.usageCount > 0, 'phone width keeps member usage badges beside the disclosure')
+  assert.equal(result.usageOutside, 0, 'member usage badges stay inside the message view')
   await page.click('[data-tool-group] .foxwarm-tool-group-header')
   await wait(350)
   assert.equal(await page.$eval('[data-tool-group]', node => node.dataset.toolGroupExpanded), 'false')

@@ -22,7 +22,7 @@ Shared presentation of cumulative token usage for System and status-bar popovers
 - These lifetime counters are separate from one logical request's context occupancy or current compaction budget.
 - Accessible bar text and title include exact counts while the visible numbers stay compact.
 
-Optional cost displays as a recorded estimate separately from token totals, percentages and bars. Loaded-window aggregation includes only present costs; global and single-Session callers pass their existing scopes. Unknown costs do not become zero. The accounting contract is [D-model-usage-cost](../threads/model-request-and-streaming.md#d-model-usage-cost).
+Optional cost displays as a recorded estimate separately from token totals, percentages and bars. Shared USD formatting uses two decimals at $1 and above, up to two significant digits below $1 (two to four decimals, without extra trailing zeros beyond two decimals), and `<$0.0001` for smaller nonzero values. Compact displays omit the USD suffix and use whole dollars when the cent-rounded amount reaches $100; full displays retain two decimals and the USD suffix. Loaded-window aggregation includes only present costs; global and single-Session callers pass their existing scopes. Unknown costs do not become zero. The accounting contract is [D-model-usage-cost](../threads/model-request-and-streaming.md#d-model-usage-cost).
 
 ## Status bar Total
 

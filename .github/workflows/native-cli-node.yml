@@ -14,6 +14,13 @@ on:
       - 'package.json'
       - 'LICENSE'
       - '.github/workflows/native-cli-node.yml'
+      # The Foxwarm Node app channels deploy with the CLI channels.
+      - 'scripts/release/node-app/**'
+      - 'scripts/release/foxwarm-node.iss'
+      - 'scripts/release/install-inno-setup.ps1'
+      - 'scripts/release/windows-imports.mjs'
+      - 'packages/webui/public/favicon.LICENSE.txt'
+      - '.github/workflows/node-app.yml'
   workflow_dispatch:
   workflow_call:
     inputs:
@@ -34,6 +41,13 @@ jobs:
     uses: ./.github/workflows/native-cli-platforms.yml
     with:
       standalone-artifacts: ${{ inputs.standalone-artifacts || false }}
+
+  # The Foxwarm Node desktop apps, whose channel files the deploy job publishes with the CLI's.
+  # Only this workflow's own runs build them here: the release workflow calls node-app.yml itself
+  # for its release assets, and its reuse of this workflow never deploys.
+  node-app:
+    if: github.workflow == 'Native CLI Node'
+    uses: ./.github/workflows/node-app.yml
 
   build:
     runs-on: ubuntu-24.04
@@ -122,8 +136,9 @@ jobs:
     # foxwarm.net/downloads (user, 2026-11-17). The account ID and API token are
     # repository secrets; the protected environment still gates the job. A failed
     # deploy leaves the previous downloads in place and doesn't affect releases.
+    # A deployment replaces every download, so the CLI and app channels publish together.
     if: github.workflow == 'Native CLI Node' && github.ref == 'refs/heads/main'
-    needs: [build, platforms]
+    needs: [build, platforms, node-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: native-cli-downloads
@@ -147,11 +162,26 @@ jobs:
         with:
           pattern: native-cli-*-*-${{ github.sha }}
           path: .temp/native-platforms
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: node-app-win-x64-${{ github.sha }}
+          path: .temp/node-app/win-x64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: node-app-osx-arm64-${{ github.sha }}
+          path: .temp/node-app/osx-arm64
       - name: Stage all qualified platform channels in the same download manifest
         run: |
+          downloads=.temp/native-cli-downloads/assets/downloads
           for target in win-x64 osx-arm64; do
-            cp .temp/native-platforms/native-cli-$target-${{ github.sha }}/assets/downloads/* .temp/native-cli-downloads/assets/downloads/
+            cp .temp/native-platforms/native-cli-$target-${{ github.sha }}/assets/downloads/* "$downloads/"
+            cp .temp/node-app/$target/assets/downloads/* "$downloads/"
           done
+          # The app's update check reads this manifest of its channel.
+          node scripts/release/node-app/channel-manifest.mjs --downloads "$downloads" \
+            --windows-summary .temp/node-app/win-x64/size.json --macos-summary .temp/node-app/osx-arm64/size.json \
+            --commit "$GITHUB_SHA"
+          ls -l "$downloads"
       - name: Require publishing configuration and activate only the approved download route
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}

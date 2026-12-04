@@ -11,7 +11,7 @@ The maintained C# owner implements [the optional idle trigger](./context-compact
 ## Snapshots and jobs
 
 - Compact planning snapshots preserve custom memory sources and mutate prompt state only on the detached clone; commit refreshes live memory using its recorded concrete snapshot identity. Canonical prompt behavior: [conditional memory snapshots](./conditional-memory-snapshots.md).
-- Async and awaited modes use the same snapshot/job/result path. Planning mutates a transient session clone; live state changes only during a compatible commit. For a selected `openai-ws` leaf, actual background planning receives the scoped outbound key while awaited/synchronous planning shares the normal Session key; persisted prompt-cache lineage is unchanged. Canonical key contract: [D-model-routing-openai-ws-prompt-cache-key](./model-routing.md#d-model-routing-openai-ws-prompt-cache-key).
+- Async and awaited modes use the same snapshot/job/result path. Planning mutates a transient session clone; live state changes only during a compatible commit. For a selected `openai-ws` leaf, both planning modes use the normal Session key; background planning matches only background planner connection chains; persisted prompt-cache lineage is unchanged. Canonical key contract: [D-model-routing-openai-ws-prompt-cache-key](./model-routing.md#d-model-routing-openai-ws-prompt-cache-key).
 - Awaited planning publishes the existing transient `requesting-model` / `compaction` phase from operation admission through preparation, provider retries, commit, cancellation, failure, or no-op cleanup. Its owned release cannot clear a newer runtime phase. Background planning does not publish or replace a concurrent foreground phase.
 
 ## Commit and safe points

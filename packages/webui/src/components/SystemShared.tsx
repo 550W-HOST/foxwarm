@@ -4,6 +4,9 @@ import { ChevronRight } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import UsageDetails, { formatUsageNumber as usageNumber, type TokenUsage } from './TokenUsageDetails'
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
+import { listenForFocusIntoFrame } from './menuPositioning'
+import { formatDuration } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 /**
  * First column of the Usage tables. Below md the table keeps its natural layout inside a
@@ -12,16 +15,7 @@ import { getSessionRuntimeTone } from '../sessionRuntimeState'
  */
 export const USAGE_TABLE_FIRST_COLUMN = 'max-md:sticky max-md:left-0 max-md:z-[1] max-md:w-full max-md:min-w-[7rem] max-md:max-w-0 max-md:bg-fw-surface'
 
-export const formatBusyDuration = (startedAt?: number | null, now: number = Date.now()) => {
-  if (!startedAt) return '—'
-  const totalSeconds = Math.floor(Math.max(0, now - startedAt) / 1000)
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
-  if (hours > 0) return `${hours}h ${minutes}m`
-  if (minutes > 0) return `${minutes}m ${seconds}s`
-  return `${seconds}s`
-}
+export const formatBusyDuration = (startedAt?: number | null, now: number = Date.now()) => startedAt ? formatDuration(now - startedAt) : '—'
 
 export const formatTokenCount = (value: number | undefined) => {
   const tokens = value || 0
@@ -46,6 +40,7 @@ export const getStatusTone = (session: Session) => {
 }
 
 export function UsagePie({ usage, loaded = false, global = false }: { usage?: TokenUsage; loaded?: boolean; global?: boolean }) {
+  const { t } = useI18n()
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const popup = useRef<HTMLDivElement>(null)
@@ -63,23 +58,24 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
     document.addEventListener('keydown', escape)
     window.addEventListener('resize', close)
     window.addEventListener('scroll', close, true)
-    return () => { document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
+    const stopFrameFocus = listenForFocusIntoFrame(close)
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
   }, [position])
   return <>
-    <button ref={trigger} type="button" aria-label={global ? 'Global token usage' : loaded ? 'Loaded token usage' : 'Token usage'} aria-haspopup="dialog" aria-expanded={!!position}
-      title={usage ? `${usageNumber(total)} ${global ? 'tokens in conversation turns of existing sessions' : loaded ? 'loaded tokens' : 'tokens'}` : 'Token usage unavailable'}
+    <button ref={trigger} type="button" aria-label={global ? t('system.usagePie.global') : loaded ? t('system.usagePie.loaded') : t('system.usagePie.label')} aria-haspopup="dialog" aria-expanded={!!position}
+      title={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: usageNumber(total) }) : t('system.usagePie.unavailable')}
       onKeyDown={event => event.stopPropagation()}
       onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setPosition(position ? null : { left: Math.max(8, Math.min(rect.right - 280, window.innerWidth - 288)), top: rect.bottom + 210 < window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - 210) }) }}
       className={`flex shrink-0 items-center rounded-lg transition-colors hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${global ? 'gap-3 px-3 py-1.5 text-left' : 'h-8 w-8 justify-center'}`}>
       <span aria-hidden="true" className={`${global ? 'h-8 w-8' : 'h-5 w-5'} shrink-0 rounded-full ring-1 ring-inset ring-fw-border/30`} style={{ background: total ? `conic-gradient(var(--foxwarm-color-text-subtle) 0% ${cached}%, var(--foxwarm-color-accent) ${cached}% ${inputEnd}%, var(--foxwarm-color-special) ${inputEnd}% 100%)` : 'var(--foxwarm-color-border)' }} />
       {global ? <>
-        <span className="flex flex-col gap-0.5"><span className="text-[10px] font-medium tracking-wide text-fw-text-muted">Conversation turns</span><strong className="text-lg font-semibold leading-none tabular-nums text-fw-text-strong">{usage ? usageNumber(total) : '—'}</strong></span>
+        <span className="flex flex-col gap-0.5"><span className="text-[10px] font-medium tracking-wide text-fw-text-muted">{t('system.usagePie.turns')}</span><strong className="text-lg font-semibold leading-none tabular-nums text-fw-text-strong">{usage ? usageNumber(total) : '—'}</strong></span>
         <ChevronRight aria-hidden="true" className={`ml-1 h-3.5 w-3.5 text-fw-text-muted transition-transform ${position ? '-rotate-90' : 'rotate-90'}`} />
       </> : null}
     </button>
-    {position ? createPortal(<div ref={popup} role="dialog" aria-label="Token usage" onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
+    {position ? createPortal(<div ref={popup} role="dialog" aria-label={t('system.usagePie.label')} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
       className="fixed z-[1000] w-[280px] max-w-[calc(100vw-16px)] rounded-xl border border-fw-border bg-fw-surface p-4 shadow-xl" style={position}>
-      {global ? <p className="mb-3 text-xs text-fw-text-muted" data-usage-pie-scope>Conversation turns of existing sessions. System › Usage counts every model request.</p> : null}
+      {global ? <p className="mb-3 text-xs text-fw-text-muted" data-usage-pie-scope>{t('system.usagePie.scope')}</p> : null}
       <UsageDetails usage={usage} loaded={loaded} detailed />
     </div>, document.body) : null}
   </>

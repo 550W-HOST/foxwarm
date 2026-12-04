@@ -52,7 +52,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
     internal TaskService Tasks { get; }
-    private readonly ResponsesWsTransport websockets = new();
+    private readonly AnthropicThreadAvailability threadAvailability = new();
+    private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
     internal ToolRegistry ToolRegistry => tools;
     internal Foxwarm.ToolScript.MainToolScript ToolScript { get; }
@@ -77,6 +78,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     )
     {
         this.hostPaths = hostPaths;
+        websockets = new(clock: options.Clock, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
         Storage =
             storage
@@ -671,8 +673,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
             journal: Journal,
             diagnostics: diagnostics,
             retryIntervals: models.GetRetryIntervals,
-            secrets: secrets
+            secrets: secrets,
+            threadAvailability: threadAvailability
         );
+        JsonArray Definitions(ConcreteHostModel leaf) =>
+            ModelDefinitions(CaptureModelTools(hosted), leaf);
         var chat = new SessionChatService(
             requests,
             clientOptions,
@@ -687,7 +692,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     new JsonObject { ["text"] = update.Text, ["reasoning"] = update.Reasoning }
                 );
             },
-            () => ModelDefinitions(hosted),
+            Definitions,
             Tasks
         );
         var registry = new SessionRegistry(
@@ -716,7 +721,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             clientOptions,
             requests,
             memory,
-            () => ModelDefinitions(hosted)
+            Definitions
         );
         registry.OnTurnFailure = async (error, durable) =>
         {

@@ -1,3 +1,5 @@
+import { t } from './i18n'
+
 export type WebUiNodeTarget = {
   id: string
   type: string
@@ -8,8 +10,12 @@ export type WebUiNodeTarget = {
   services: Record<string, number>
   credentialManaged?: boolean
   unavailable?: boolean
+  /** Listed before the first directory load has settled: nothing is known about it yet. */
+  pending?: boolean
   protocolStatus?: 'compatible' | 'upgrade-required'
   protocolMessage?: string
+  /** How the Node reported it was launched, without paths: `app` is the Foxwarm Node desktop app. */
+  launch?: { method: string; platform?: string }
 }
 
 export type NodeTargetService = 'vscode-fs' | 'vscode-pty'
@@ -55,6 +61,12 @@ export function parseWebUiNodeTargets(payload: unknown): WebUiNodeTarget[] {
       ...(['ready', 'offline', 'unavailable', 'error'].includes(String(item.availability)) ? { availability: item.availability as WebUiNodeTarget['availability'] } : {}),
       ...(Number.isFinite(item.lastSeenAt) ? { lastSeenAt: Number(item.lastSeenAt) } : {}),
       services,
+      ...(item.launch && typeof item.launch === 'object' && typeof (item.launch as Record<string, unknown>).method === 'string'
+        ? { launch: {
+            method: (item.launch as Record<string, string>).method,
+            ...(typeof (item.launch as Record<string, unknown>).platform === 'string' ? { platform: (item.launch as Record<string, string>).platform } : {}),
+          } }
+        : {}),
       ...(
         item.protocolCompatibility && typeof item.protocolCompatibility === 'object'
         && (item.protocolCompatibility as Record<string, unknown>).status === 'upgrade-required'
@@ -79,25 +91,31 @@ export function parseAgentDefaultNode(payload: unknown): string | null {
   return normalizeNodeId(value, '') || null
 }
 
-export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string): WebUiNodeTarget[] {
+/**
+ * A row for a Node the directory doesn't list. Once the directory has loaded (or failed to) it is
+ * unavailable; before that it is pending, because nothing is known about it yet.
+ */
+export function missingNodeTarget(id: string, pending = false): WebUiNodeTarget {
+  return pending
+    ? { id, type: '', displayName: id, online: false, services: {}, pending: true }
+    : { id, type: 'unavailable', displayName: id, online: false, services: {}, unavailable: true }
+}
+
+export function preserveSelectedNodeTarget(nodes: readonly WebUiNodeTarget[], selectedNodeId: string, pending = false): WebUiNodeTarget[] {
   const normalizedId = normalizeNodeId(selectedNodeId)
   if (nodes.some(node => node.id === normalizedId)) return [...nodes]
-  return [...nodes, {
-    id: normalizedId,
-    type: 'unavailable',
-    displayName: normalizedId,
-    online: false,
-    services: {},
-    unavailable: true,
-  }]
+  return [...nodes, missingNodeTarget(normalizedId, pending)]
 }
 
 export function getNodeTargetAvailability(node: WebUiNodeTarget, service: NodeTargetService): { available: boolean; reason?: string } {
-  if (node.unavailable) return { available: false, reason: 'unavailable' }
-  if (!node.online) return { available: false, reason: node.protocolStatus === 'upgrade-required' ? 'offline · upgrade required' : 'offline' }
-  if (node.protocolStatus === 'upgrade-required') return { available: false, reason: node.protocolMessage || 'upgrade required' }
+  if (node.pending) return { available: false, reason: t('common.loading') }
+  if (node.unavailable) return { available: false, reason: t('nodes.reason.unavailable') }
+  if (!node.online) return { available: false, reason: node.protocolStatus === 'upgrade-required' ? t('nodes.reason.offlineUpgrade') : t('nodes.reason.offline') }
+  if (node.protocolStatus === 'upgrade-required') {
+    return { available: false, reason: node.protocolMessage === 'protocol incompatible' ? t('nodes.reason.protocolIncompatible') : t('nodes.reason.upgradeRequired') }
+  }
   if (Number(node.services[service] || 0) < 1) {
-    return { available: false, reason: service === 'vscode-pty' ? 'terminal unavailable' : 'filesystem unavailable' }
+    return { available: false, reason: service === 'vscode-pty' ? t('nodes.reason.terminalUnavailable') : t('nodes.reason.filesystemUnavailable') }
   }
   return { available: true }
 }
@@ -105,9 +123,9 @@ export function getNodeTargetAvailability(node: WebUiNodeTarget, service: NodeTa
 /** Short status for an execution Node that can't run tools right now; null when it can. */
 export function describeExecutionNodeProblem(nodes: readonly WebUiNodeTarget[], nodeId: string): string | null {
   const node = nodes.find(candidate => candidate.id === nodeId)
-  if (!node || node.unavailable) return 'Unavailable'
-  if (!node.online) return 'Offline'
-  if (node.protocolStatus === 'upgrade-required') return 'Update required'
+  if (!node || node.unavailable) return t('common.unavailable')
+  if (!node.online) return t('common.offline')
+  if (node.protocolStatus === 'upgrade-required') return t('composer.node.updateRequired')
   return null
 }
 
@@ -117,10 +135,10 @@ export function formatNodeTargetLabel(node: WebUiNodeTarget, service: NodeTarget
     : node.id
   if (node.id === 'master') {
     const availability = getNodeTargetAvailability(node, service)
-    return availability.available ? `${name} · local` : `${name} · local · ${availability.reason}`
+    return availability.available ? t('workbench.nodeTarget.local', { name }) : t('workbench.nodeTarget.localUnavailable', { name, reason: availability.reason || '' })
   }
   const availability = getNodeTargetAvailability(node, service)
   if (!availability.available) return `${name} · ${availability.reason}`
-  if (service === 'vscode-fs' && Number(node.services['vscode-git'] || 0) < 1) return `${name} · online · no Git`
-  return `${name} · online`
+  if (service === 'vscode-fs' && Number(node.services['vscode-git'] || 0) < 1) return t('workbench.nodeTarget.onlineNoGit', { name })
+  return t('workbench.nodeTarget.online', { name })
 }

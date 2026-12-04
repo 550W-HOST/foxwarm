@@ -20,7 +20,9 @@ async function buildFixtureBundle() {
     import Chat from ${JSON.stringify(chatEntry)}
     import { storeChatViewportState } from './src/chatViewportState'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
-    window.initializeFixtureTheme = () => { initializeThemeRuntime(); setThemeSelection({themeId:'foxwarm.default',colorMode:'dark'}) }
+    import { setLocalePreference } from './src/i18n/core'
+    window.initializeFixtureTheme = (colorMode = 'dark') => { initializeThemeRuntime(); setThemeSelection({themeId:'foxwarm.default',colorMode}) }
+    window.setFixtureLocale = setLocalePreference
 
     if (new URLSearchParams(location.search).has('restoreOldAnchor')) {
       storeChatViewportState('fixture/main', { kind: 'anchor', messageKey: 'seq-local-1', offsetPx: 24 })
@@ -28,7 +30,8 @@ async function buildFixtureBundle() {
 
     window.fixtureTimelineView = new URLSearchParams(location.search).has('continuous') ? 'conversation' : undefined
     window.fixtureHistoryMode = new URLSearchParams(location.search).has('continuous') ? undefined : 'active'
-    window.fixtureArchive = Array.from({ length: 600 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Original narrative ' + (index + 1) + ' ' + 'Readable history. '.repeat(5) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
+    // A page may supply its own Archive before load, such as a long Session for the turn scrollbar.
+    window.fixtureArchive = window.fixtureArchiveOverride || Array.from({ length: 600 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Original narrative ' + (index + 1) + ' ' + 'Readable history. '.repeat(5) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
     if (new URLSearchParams(location.search).has('variedHistory')) window.fixtureArchive = window.fixtureArchive.map(message => ({ ...message, parts: [{ text: message.parts[0].text + '\\n\\n' + 'Different historical row height. '.repeat(message.__meta.seq % 11 * 7) }] }))
     if (new URLSearchParams(location.search).has('denseProcess')) window.fixtureArchive = Array.from({ length: 600 }, (_, index) => {
       const seq = index + 1
@@ -150,6 +153,22 @@ async function buildFixtureBundle() {
         if (window.fixtureDelayBlockIds?.includes(id)) return new Promise(resolve => { window.fixtureDelayedBlocks[id] = () => resolve(reply()) })
         return reply()
       }
+      if (url.includes('/history/turns')) {
+        // The Archive turn index: plain user rows of the fixture Archive are turns.
+        window.fixtureTurnRequests = [...(window.fixtureTurnRequests || []), url]
+        if (window.fixtureFailTurns) return new Response('{}', { status: 503 })
+        // The newest limit turns after afterSeq and before beforeSeq (default page 500, as on
+        // the server; fixtureTurnPageSize shrinks it).
+        const query = new URL(url, location.href).searchParams
+        const after = Number(query.get('afterSeq')) || 0
+        const before = Number(query.get('beforeSeq')) || Infinity
+        const limit = Number(query.get('limit')) || window.fixtureTurnPageSize || 500
+        const all = window.fixtureArchive.filter(message => message.role === 'user' && message.__meta.seq > after && message.__meta.seq < before && !message.parts.some(part => part.system))
+          .map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: window.fixtureIncomingTurns?.includes(message.__meta.seq) ? 'incoming' : 'user', preview: (message.parts[0]?.text || '').slice(0, 160) }))
+        const reply = () => new Response(JSON.stringify({ turns: all.slice(-limit), latestSeq: window.fixtureArchive.at(-1)?.__meta.seq || 0, hasEarlier: all.length > limit }), { status: 200 })
+        if (window.fixtureDelayEarlierTurns && query.has('beforeSeq')) return new Promise(resolve => (window.fixtureEarlierTurnResolvers ||= []).push(() => resolve(reply())))
+        return reply()
+      }
       if (url.includes('/history/continuous')) {
         window.fixtureArchiveRequests.push(url)
         const archiveAtRequest = window.fixtureArchive.slice()
@@ -268,6 +287,7 @@ async function buildFixtureBundle() {
         timelineView: window.fixtureTimelineView || (new URLSearchParams(location.search).has('timelineView') ? 'grouped' : 'detailed'),
         historyMode: window.fixtureHistoryMode,
         showUserMessageMetadata: !!window.fixtureShowUserMetadata,
+        ...(window.fixtureFullWidth === false ? { fullWidth: false } : {}),
       })),
     ))
     window.renderFixtureChats()

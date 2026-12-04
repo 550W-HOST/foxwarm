@@ -491,7 +491,7 @@ test('Conversation preserves literal channel bodies and Search indices for compl
 })
 
 const compactEpoch = 1700000000000
-const compactMarker = '<foxwarm-system kind="session-boundary" event="compact-completed" parentSessionId="none" currentSessionId="fixture/main" />'
+const compactMarker = '<foxwarm-system kind="session-boundary" event="compact-completed" parentSessionId="none" currentSessionId="fixture/main" currentNode="build-node" cwd="/workspace/design &amp; tests" />'
 const compactPart = {system:compactMarker}
 const compactGoal = {system:'<foxwarm-system kind="goal-reminder">\nKeep the requested outcome in mind.\n</foxwarm-system>'}
 const compactMessage = paired => ({role:'user',parts:paired?[compactPart,compactGoal]:[compactPart],__meta:{seq:303,timestamp:compactEpoch+11000,...paired?{goalReminder:true,goalReminderKind:'compact-completion'}:{}}})
@@ -525,6 +525,63 @@ test('Actual Chat leaves compact-only maintenance unclocked both at the complete
     assert.equal(await continueVisible(),true,'the new user request remains continuable')
     assert.doesNotMatch((await compactHeaders()).join(' '),/Worked|Waited|Elapsed/,'closing the historical maintenance range cannot borrow the prior request\'s final 36ms or its idle gap')
   }
+})
+
+test('completion details survive a merged Conversation activity and the Detailed view', async () => {
+  const message = { ...compactMessage(false), compaction: {
+    trigger:'threshold', blocks:[{id:21, level:2}, {id:22, level:1}],
+    planner:{steps:3, toolCalls:['submit_compact_plan', 'edit', 'submit_compact_plan'], messages:[
+      {role:'model',parts:[{functionCall:{id:'a',name:'submit_compact_plan',args:{}}}]},
+      {role:'tool',parts:[{functionResponse:{tool_use_id:'a',name:'submit_compact_plan',response:{error:'Invalid plan'}}}]},
+      {role:'model',parts:[{functionCall:{id:'b',name:'edit',args:{}}}]},
+      {role:'tool',parts:[{functionResponse:{tool_use_id:'b',name:'edit',response:{output:'Compact arguments file updated.'}}}]},
+      {role:'model',parts:[{functionCall:{id:'c',name:'submit_compact_plan',args:{}}}]},
+    ],usage:{inputTokens:26198,cachedTokens:14871,outputTokens:3521,reasoningTokens:1186}},
+  }}
+  const request = {startedAt:compactEpoch+12000, completedAt:compactEpoch+14000, durationMs:2000}
+  const reasoning = {role:'model',parts:[{thinking:'Checking the result'}],__meta:{seq:303,timestamp:compactEpoch+13000,llmRequestId:'review',llmSegment:{complete:false},llmRequestTiming:request}}
+  const completed = {role:'model',parts:[],__meta:{seq:304,timestamp:compactEpoch+14000,llmRequestId:'review',llmSegment:{complete:true},llmRequestTiming:request}}
+  message.__meta = {seq:305,timestamp:compactEpoch+15000}
+  await showCompact([compactStart,compactReply,reasoning,completed,message], 20)
+  await page.click('[aria-label="Expand activity"]')
+  for (const view of ['conversation','detailed']) {
+    if (view === 'detailed') await page.evaluate(() => window.fixture.setTimelineView('detailed'))
+    const card = `${view === 'conversation' ? '[data-activity-details] ' : ''}[data-system-message-kind="session-boundary"]`
+    await page.waitForSelector(card)
+    const summary = await page.$eval(`${card} .foxwarm-system-message-preview`, el => el.textContent)
+    assert.match(summary, /2 .*15k .*26k .*3\.5k .*3 /)
+    await page.focus(`${card} button`)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`${card} [data-compaction-details]`)
+    const detail = await page.$eval(`${card} [data-compaction-details]`, el => el.textContent)
+    assert.match(detail, /B#21.*L2.*B#22.*L1/)
+    assert.match(detail, /14,871 .*36%.*26,198.*3,521 .*1,186/)
+    assert.match(detail, /build-node.*\/workspace\/design & tests/)
+    assert.doesNotMatch(await page.$eval(card, el => el.textContent), /foxwarm-system|fixture\/main/)
+    assert.deepEqual(await page.$$eval(`${card} dd:has([data-planner-outcome]) code`, nodes => nodes.map(el => el.textContent)), message.compaction.planner.toolCalls)
+    assert.equal(await page.$$eval(`${card} [data-planner-outcome]`, nodes => nodes.length), 2)
+  }
+})
+
+test('older completion summaries use planner usage and preserve search for an accompanying reminder', async () => {
+  const message = { ...compactMessage(true), compaction: { planner: { steps:1, toolCalls:['submit_compact_plan'],
+    usage:{inputTokens:218939, cachedTokens:32218, outputTokens:5579, reasoningTokens:2493},
+  } } }
+  await showCompact([compactStart, compactReply, message], 20)
+  await page.evaluate(() => window.fixture.setTimelineView('detailed'))
+  const card = '[data-system-message-kind="session-boundary"]'
+  await page.waitForSelector(`${card} .foxwarm-system-message-preview`)
+  const summary = await page.$eval(`${card} .foxwarm-system-message-preview`, el => el.textContent)
+  assert.match(summary, /^32k .*219k .*5\.6k [^·]+$/)
+  await page.click('[aria-label="Find in chat"]')
+  await query('requested outcome')
+  await page.waitForFunction(() => [...CSS.highlights].some(([name, highlight]) => name.startsWith('foxwarm-chat-search-') && [...highlight].some(range => range.toString() === 'requested outcome')))
+  const detail = await page.$eval(`${card} [data-compaction-details]`, el => el.textContent)
+  assert.match(detail, /32,218 .*13%.*218,939.*5,579 .*2,493/)
+  assert.doesNotMatch(detail, /B#|submit_compact_plan/)
+  await query('currentSessionId')
+  await page.waitForFunction(() => document.querySelector('[role="search"] [aria-live]')?.textContent === '0/0')
+  await page.click('[aria-label="Close search"]')
 })
 
 test('Actual Chat retains real idle coordination timing through maintenance and does not ignore mixed or authored content',async()=>{

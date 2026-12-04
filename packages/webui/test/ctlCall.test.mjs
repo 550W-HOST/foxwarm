@@ -7,6 +7,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const dir = await mkdtemp(join(tmpdir(), 'ctl-call-'))
+// Every bundle loads before the first test is registered: the root test starts running registered
+// tests at once, and once they finish this hook runs, even while a later top-level load still writes.
 after(() => rm(dir, { recursive: true, force: true }))
 const load = async (entry, name, plugins = []) => {
   const file = join(dir, name)
@@ -20,6 +22,10 @@ const corpus = JSON.parse(await readFile(new URL('../../../dotnet/Foxwarm.Tests/
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
 const { ctlDescriptor, ctlAsUnified, ctlConcrete, ctlCommandName, ctlCommandText, ctlSummary, partialJson } = await load('../src/ctlCall.ts', 'ctl.mjs')
 const slimCtl = await load('../src/ctlCall.ts', 'ctl-slim.mjs', [slim])
+const questions = await load('../src/sessionQuestions.ts', 'questions.mjs')
+const communications = await load('../src/components/sessionCommunications.ts', 'communications.mjs')
+const shared = await load('../src/components/chatShared.tsx', 'shared.mjs')
+const rows = await load('../src/components/timelineRows.ts', 'rows.mjs')
 
 // The same corpus is checked by the C# parser (CtlCommandTests.Conformance_corpus_matches_the_parser).
 test('display parser matches the shared conformance corpus with the full and bundled registry', () => {
@@ -80,9 +86,6 @@ test('partial JSON keeps what has arrived', () => {
   for (const [text, expected] of cases) assert.deepEqual(partialJson(text), expected, text)
 })
 
-const questions = await load('../src/sessionQuestions.ts', 'questions.mjs')
-const communications = await load('../src/components/sessionCommunications.ts', 'communications.mjs')
-
 test('ctl commands display as the capability they name', () => {
   assert.deepEqual(ctlDescriptor({ command: 'skill load node-setup' }), { toolId: 'builtin:skill', args: { action: 'load', skillName: 'node-setup' } })
   assert.deepEqual(ctlDescriptor({ command: "ctl memory write 'a b.md' @body", values: { body: 'x\ny' } }), { toolId: 'builtin:write_memory', args: { filePath: 'a b.md', content: 'x\ny' } })
@@ -111,8 +114,6 @@ test('communication and question cards recognize their tools through ctl', () =>
 })
 
 // Tags name a ctl call by its command path; the icon (name) stays the tool it runs.
-const shared = await load('../src/components/chatShared.tsx', 'shared.mjs')
-const rows = await load('../src/components/timelineRows.ts', 'rows.mjs')
 const ctl = (command, values) => ({ command, ...(values ? { values } : {}) })
 
 test('ctl calls are tagged with their command path', () => {

@@ -116,7 +116,7 @@ async function mountFixture(width = 1100) {
   await page.setViewport({ width, height: 900, isMobile: width < 768, hasTouch: width < 768, deviceScaleFactor: 1 })
   await page.goto(fixtureUrl, { waitUntil: 'load' })
   await page.waitForFunction(expected => document.querySelectorAll('.foxwarm-chat-timeline').length === expected, {}, fixtureIds.length)
-  assert.equal(await page.$$eval('[data-usage-badge]', badges => badges.length), width < 768 ? 0 : fixtureIds.length - 1)
+  assert.equal(await page.$$eval('[data-usage-badge]', badges => badges.length), fixtureIds.length - 1)
 }
 
 async function badgeState(id) {
@@ -328,7 +328,7 @@ test('constrained desktop clamps expanded long keys to the timeline edge without
   assert.ok(constrained.documentOverflow <= 1, `constrained document overflowed by ${constrained.documentOverflow}px`)
 })
 
-test('root-mobile hides usage while desktop restoration retains exact grouped sequence details', async () => {
+test('phone width keeps usage badges in flow without reasoning handoffs, and desktop restoration retains exact grouped sequence details', async () => {
   await mountFixture(1100)
   await page.click('#longMobile [data-usage-badge]')
   let layout = await badgeState('longMobile')
@@ -337,7 +337,15 @@ test('root-mobile hides usage while desktop restoration retains exact grouped se
   assert.equal(await page.$$eval('#hidden [data-usage-badge]', badges => badges.length), 0)
 
   await mountFixture(390)
-  assert.equal(await page.$$eval('[data-usage-badge], [data-reasoning-handoff]', badges => badges.length), 0)
+  // The usage preference applies at phone width too; reasoning-token handoffs stay hidden there.
+  assert.equal(await page.$$eval('[data-reasoning-handoff]', badges => badges.length), 0)
+  assert.deepEqual(await page.$$eval('[data-usage-badge-anchor]', anchors => [...new Set(anchors.map(anchor => getComputedStyle(anchor).position))]), ['static'])
+  await page.click('#longMobile [data-usage-badge]')
+  layout = await badgeState('longMobile')
+  assert.equal(layout.expanded, 'true')
+  assert.ok(layout.fixtureOverflow <= 1, `phone fixture overflowed by ${layout.fixtureOverflow}px`)
+  assert.ok(layout.documentOverflow <= 1, `phone document overflowed by ${layout.documentOverflow}px`)
+  assert.equal(await page.$$eval('#hidden [data-usage-badge]', badges => badges.length), 0)
   await page.setViewport({ width: 1100, height: 900, isMobile: false, hasTouch: false, deviceScaleFactor: 1 })
   await page.waitForFunction(expected => document.querySelectorAll('[data-usage-badge]').length === expected, {}, fixtureIds.length - 1)
   await page.locator('#groupSeq [data-usage-badge-toggle]').click()

@@ -21,6 +21,18 @@ public enum QueueItemType
     Channel,
 }
 
+/// <summary>
+/// How queued input reaches the Session. <see cref="NoWake"/> input never starts a turn or ends
+/// a wait; <see cref="WhenIdle"/> input is held while the Session runs or waits and released when
+/// a turn is about to end idle.
+/// </summary>
+public enum QueueDelivery
+{
+    Now,
+    NoWake,
+    WhenIdle,
+}
+
 public sealed record QueueSource(
     string Platform,
     string ChannelUserId,
@@ -45,6 +57,23 @@ public sealed record QueueItem(
 )
 {
     internal bool QueuedInput { get; set; }
+
+    public QueueDelivery Delivery { get; init; }
+
+    // Held when-idle input: skipped by every drain until it is released at an idle turn end.
+    internal bool Held => Delivery == QueueDelivery.WhenIdle && !Trigger;
+
+    // Runtime-only: the model request in flight when no-wake input arrived at a busy Session.
+    internal object? AdmittedDuringRequest { get; init; }
+
+    // An in-flight submission already owns this item; changing delivery cannot recall it.
+    internal bool SentToModel { get; set; }
+
+    // Runtime-only: set when a user replaced or removed this queued item; a pending drain skips it.
+    internal bool Withdrawn { get; set; }
+
+    // Runtime-only: this item replaced a user's queued item in place.
+    internal bool UserReplacement { get; init; }
 
     // An owner wake is opaque on disk; this exact identity survives only runtime clones.
     internal object? CompactOwner { get; init; }
@@ -90,6 +119,10 @@ public sealed class SessionState
     public bool Busy { get; internal set; }
     public long? BusyStartedAt { get; internal set; }
     public bool Stopping { get; internal set; }
+
+    // Runtime-only identity of the current model request, renewed at busy claim and before each
+    // request and cleared at release; it tells whether queued input reached the next request.
+    internal object? RequestToken { get; set; }
     public JsonObject Meta { get; } = new();
     public long NextMessageSeq { get; internal set; } = 1;
     public long HistoryVersion { get; internal set; }

@@ -1,5 +1,5 @@
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import test, { after, before } from 'node:test'
+import test, { after, before, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readFile, stat } from 'node:fs/promises'
@@ -17,9 +17,19 @@ const chat = (id, preview = true) => ({ id: `chat:${id}`, type: 'chat', sessionI
 // A saved tab of the former standalone Nodes page; it now opens System on its Nodes section.
 const nodesTab = { id: 'system:nodes', type: 'nodes', title: 'Nodes' }
 const system = { id: 'system:agents', type: 'agents', title: 'System' }
+// Every test in this file shares one browser profile and so one localStorage. Each test starts from the
+// default theme (see beforeEach), and a test that depends on a theme selects it. These keep the 550A console
+// coverage that tests running after an earlier 550A test used to get by accident.
+const CONSOLE_550A_LIGHT = { themeId: 'foxwarm.550a', colorMode: 'light' }
+const CONSOLE_550A_DARK = { themeId: 'foxwarm.550a', colorMode: 'dark' }
 
 async function serve(request, response) {
   const pathname = new URL(request.url, 'http://fixture').pathname
+  if (pathname === '/prefix/ui/__fixture-blank') {
+    response.writeHead(200, { 'Content-Type': 'text/html' })
+    response.end('<!doctype html><title>blank</title>')
+    return
+  }
   if (pathname === '/prefix/ui/vscode-web/') {
     response.writeHead(200, { 'Content-Type': 'text/html' })
     response.end('<!doctype html><html><body>Code fixture<script>parent.__codeFrameLoads = (parent.__codeFrameLoads || 0) + 1; addEventListener("message", event => { if (event.data.type !== "request") return; (parent.__codeRequests ||= []).push(event.data.request); parent.postMessage({ channel: "foxwarm-code-bridge", version: 1, type: "response", requestId: event.data.requestId, ok: true, result: {} }, location.origin) }); addEventListener("load", () => parent.postMessage({ channel: "foxwarm-code-bridge", version: 1, type: "ready" }, location.origin))</script></body></html>')
@@ -45,19 +55,27 @@ before(async () => {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   baseUrl = `http://127.0.0.1:${server.address().port}/prefix/ui/`
 })
+// A theme chosen by one test, through openFixture or the Appearance UI, must not carry into the next.
+beforeEach(async () => {
+  const page = await browser.newPage()
+  try {
+    await page.goto(`${baseUrl}__fixture-blank`)
+    await page.evaluate(() => { for (const key of ['foxwarm_theme_selection_v3', 'foxwarm_custom_themes_v3']) localStorage.removeItem(key) })
+  } finally { await page.close() }
+})
 after(async () => {
   await browser?.close()
   await new Promise(resolve => server?.close(resolve))
 })
 
-async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')], activeTabId = 'chat:e2e-a', hash = '', split = false, splitSecondChat = false, splitDirection = 'row', layout = null, themeId, colorMode = 'light', nodeDirectory = [], taskRows = null, codeNewWindow, responsiveChat = false, chatMessages = null, timelineView, mobileTimelineView, showScrollbar, terminal = null, width = 1400, height = 900, reducedMotion = false, waitForSplash = true } = {}) {
+async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')], activeTabId = 'chat:e2e-a', hash = '', split = false, splitSecondChat = false, splitDirection = 'row', layout = null, themeId, colorMode = 'light', nodeDirectory = [], taskRows = null, codeNewWindow, responsiveChat = false, chatMessages = null, timelineView, mobileTimelineView, showScrollbar, terminal = null, sessionNode = null, holdNodes = false, failNodes = false, width = 1400, height = 900, reducedMotion = false, waitForSplash = true } = {}) {
   const page = await browser.newPage()
   if (reducedMotion) await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
   const pageErrors = []
   page.on('pageerror', error => pageErrors.push(error.message))
   // Firefox ESR retains its native viewport; Puppeteer orientation emulation is unsupported.
   if (!firefox) await page.setViewport({ width, height })
-  await page.evaluateOnNewDocument(({ freshBrowser, initialTabs, activeId, splitPanes, splitSecondChat, splitDirection, initialLayout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal }) => {
+  await page.evaluateOnNewDocument(({ freshBrowser, initialTabs, activeId, splitPanes, splitSecondChat, splitDirection, initialLayout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal, sessionNode, holdNodes, failNodes }) => {
     if (window !== window.top) return
     const tabsById = Object.fromEntries(initialTabs.map(tab => [tab.id, tab]))
     const root = initialLayout || (splitPanes
@@ -88,6 +106,8 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
     window.__terminalConnections = []
     window.__terminalDeletes = []
     window.__terminalCreates = []
+    // The Node directory can be held until the test releases it, to observe the state before the first load.
+    if (holdNodes) window.__nodesGate = new Promise(resolve => { window.__releaseNodes = resolve })
     const terminalTemplate = terminal
     window.fetch = (input, options = {}) => {
       const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url, location.href)
@@ -124,7 +144,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
       }
       if (pathname.endsWith('/api/terminals')) return json({ terminals: terminal ? [terminal] : [] })
       if (pathname.endsWith('/api/tasks')) return json({ tasks: [], omitted: 0 })
-      if (pathname.endsWith('/api/nodes')) return json({ nodes: nodeDirectory })
+      if (pathname.endsWith('/api/nodes')) return (window.__nodesGate || Promise.resolve()).then(() => failNodes ? new Response(JSON.stringify({ error: 'Node directory unavailable' }), { status: 503, headers: { 'Content-Type': 'application/json' } }) : json({ nodes: nodeDirectory }))
       if (pathname.endsWith('/api/agents')) return json({ agents: [] })
       if (pathname.endsWith('/api/webui/settings')) return json({ settings: {} })
       if (pathname.endsWith('/api/models')) return json({ models: responsiveChat ? [{ key: 'fixture/model', label: 'Fixture model', contextLimit: 128000 }] : [] })
@@ -137,7 +157,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
         return json({ results: ['history-outside/main', 'e2e-a'].map(sessionId => ({ key: sessionId, sessionId, kind: 'messages', firstSeq: 7, lastSeq: 7, hasEarlier: false, hasLater: false, messages: [{ role: 'user', parts: [{ text: ('Archived navigation fixture\n').repeat(40) }], __meta: { seq: 7, timestamp: 1700000000000 } }] })) })
       }
       if (pathname.endsWith('/api/session-list/descendant-activity')) return json({ results: [] })
-      if (pathname.endsWith('/api/session-list/architecture')) return json({ version: 1, revision: 'r1', sessions: [], nextCursor: null, children: [], focus: [], pathContext: [], forcedChildren: {}, summary: { total: 3, busy: 0, queued: 0, managed: 0, cachedTokens: 3000000000, inputTokens: 200000000, outputTokens: 30000000 } })
+      if (pathname.endsWith('/api/session-list/architecture')) return json({ version: 1, revision: 'r1', sessions: [], nextCursor: null, children: [], focus: [], pathContext: [], forcedChildren: {}, ...(sessionNode ? { nodeCounts: [{ node: sessionNode, count: 3 }] } : {}), summary: { total: 3, busy: 0, queued: 0, managed: 0, cachedTokens: 3000000000, inputTokens: 200000000, outputTokens: 30000000 } })
       if (pathname.endsWith('/api/usage')) {
         const boundaries = url.searchParams.get('boundaries').split(',').map(Number)
         const empty = { requests: 0, cachedTokens: 0, inputTokens: 0, outputTokens: 0, unpricedRequests: 0 }
@@ -163,7 +183,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
       }
       return json({})
     }
-    function sessionFixture(id) { return { tokenUsage: id === 'e2e-a' ? { cachedTokens: 12000, inputTokens: 1000, outputTokens: 200 } : { cachedTokens: 2000, inputTokens: 400, outputTokens: 100 }, id, aliases: [], archived: false, parentSessionId: null, childTotal: 0, messageCount: 0, lastMessageTime: 1, busy: false } }
+    function sessionFixture(id) { return { tokenUsage: id === 'e2e-a' ? { cachedTokens: 12000, inputTokens: 1000, outputTokens: 200 } : { cachedTokens: 2000, inputTokens: 400, outputTokens: 100 }, id, aliases: [], archived: false, parentSessionId: null, childTotal: 0, messageCount: 0, lastMessageTime: 1, busy: false, ...(sessionNode ? { currentNode: sessionNode, cwd: '/work' } : {}) } }
     class FixtureWebSocket {
       static instances = []
       static OPEN = 1
@@ -192,7 +212,7 @@ async function openFixture({ freshBrowser = false, tabs = [system, chat('e2e-a')
     }
     window.__emitRealtime = data => { for (const socket of FixtureWebSocket.instances) socket.onmessage?.({ data: JSON.stringify(data) }) }
     window.WebSocket = FixtureWebSocket
-  }, { freshBrowser, initialTabs: tabs, activeId: activeTabId, splitPanes: split, splitSecondChat, splitDirection, initialLayout: layout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal })
+  }, { freshBrowser, initialTabs: tabs, activeId: activeTabId, splitPanes: split, splitSecondChat, splitDirection, initialLayout: layout, themeId, colorMode, nodeDirectory, taskRows, codeNewWindow, responsiveChat, chatMessages, timelineView, mobileTimelineView, showScrollbar, terminal, sessionNode, holdNodes, failNodes })
   await page.goto(`${baseUrl}${hash}`, { waitUntil: 'domcontentloaded' })
   await page.bringToFront()
   await page.waitForFunction(() => !!window.foxwarmTest || !!document.querySelector('[data-foxwarm-popup-root="chat"]'), { timeout: 8_000 }).catch(async error => {
@@ -221,7 +241,7 @@ async function clickReadyControl(page, selector) {
 async function state(page) {
   return page.evaluate(() => {
     const { state } = JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4'))
-    return { tabsById: state.tabsById, root: state.root, hash: decodeURIComponent(location.hash), active: state.root.kind === 'pane' ? state.root.activeTabId : state.root.children.map(pane => pane.activeTabId) }
+    return { tabsById: state.tabsById, root: state.root, focusedPaneId: state.focusedPaneId, hash: decodeURIComponent(location.hash), active: state.root.kind === 'pane' ? state.root.activeTabId : state.root.children.map(pane => pane.activeTabId) }
   })
 }
 
@@ -505,11 +525,17 @@ test('Terminal disconnect puts a compact red reconnect action after PID and rest
     assert.equal(await page.$eval(action, button => button.disabled), false, 'a failed reconnect can be retried')
     assert.doesNotMatch(await page.$eval('[data-terminal-header]', header => header.textContent), /status error/)
     assert.deepEqual(await page.evaluate(() => window.__terminalCreates), [])
+    await page.focus('.xterm-helper-textarea')
+    await page.keyboard.type('discarded') // no reconnect attempt is active
     await page.evaluate(() => { window.__holdTerminalReady = true })
     await page.click(action)
     await page.waitForFunction(() => window.__terminalConnections.length === 2)
     assert.equal(await page.$eval(action, button => button.disabled), true)
     assert.doesNotMatch(await page.$eval('[data-terminal-header]', header => header.textContent), /status connecting/)
+    const reconnectInput = () => page.evaluate(() => window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).flatMap(socket => socket.sent.filter(message => message.type === 'input').map(message => message.data)))
+    await page.focus('.xterm-helper-textarea')
+    await page.keyboard.type('abc')
+    assert.deepEqual(await reconnectInput(), [], 'no input reaches an open socket before ready')
     await page.evaluate(terminal => {
       const previous = window.__disconnectedSocket
       previous.onclose?.({})
@@ -524,10 +550,10 @@ test('Terminal disconnect puts a compact red reconnect action after PID and rest
     assert.equal(await page.evaluate(() => window.__reconnectTextarea === document.querySelector('.xterm-helper-textarea')), true, 'reconnect reuses xterm')
     assert.deepEqual(await page.evaluate(() => window.__terminalConnections.map(url => new URL(url).searchParams.get('terminalId'))), [terminal.id, terminal.id])
     assert.deepEqual(await page.evaluate(() => window.__terminalCreates), [], 'reconnect never creates a second surviving PTY')
-    assert.deepEqual(await page.evaluate(() => window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).at(-1).sent.filter(message => message.type === 'input')), [], 'backlog query replies stay suppressed')
+    assert.equal((await reconnectInput()).join(''), 'abc', 'the new attempt flushes its keys without the backlog query reply')
     await page.focus('.xterm-helper-textarea')
     await page.keyboard.type('x')
-    assert.deepEqual(await page.evaluate(() => window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).flatMap(socket => socket.sent.filter(message => message.type === 'input'))), [{ type: 'input', data: 'x' }], 'one key sends once after reconnect')
+    assert.equal((await reconnectInput()).join(''), 'abcx', 'live input follows queued input exactly once')
     await page.waitForFunction(wideCols => {
       const current = window.WebSocket.instances.filter(socket => socket.url.includes('/terminals/stream')).at(-1)
       return current.sent.some(message => message.type === 'resize' && message.cols > 0 && message.cols < wideCols)
@@ -642,7 +668,7 @@ test('whole-pane dragging preserves its tabs and selection across splits, includ
     assert.ok(await page.evaluate(() => window.__paneMoveChats.every(root => root.isConnected)), 'whole-pane movement keeps both existing Chat roots')
     assert.equal(await page.evaluate(() => window.__historyReads.length), await page.evaluate(() => window.__paneMoveHistory), 'whole-pane movement does not initialize history again')
     const moved = await state(page)
-    assert.deepEqual(findFixturePane(moved.root, 'pane-main'), { ...layout.children[0], collapsed: false })
+    assert.deepEqual(findFixturePane(moved.root, 'pane-main'), findFixturePane(initial.root, 'pane-main'))
     assert.deepEqual(moved.tabsById, initial.tabsById, 'moving a pane does not replace, promote, close, or duplicate its tabs')
     assert.equal(moved.root.children[1].direction, 'row')
     assert.deepEqual(moved.root.children[1].children.map(pane => pane.id), ['pane-inner-bottom', 'pane-main'])
@@ -1078,10 +1104,10 @@ test('Workbench tab restore, keyboard Close and active-close fallback retain nor
     await assertTabVisible(page, 'chat:scroll-b-9')
     const close = await (await page.$('[data-tab-id="chat:scroll-b-9"] button[title="Close tab"]')).boundingBox()
     await mousePressAt(page, { x: close.x + close.width / 2, y: close.y + close.height / 2 })
-    await assertTabVisible(page, 'chat:scroll-b-10')
+    await assertTabVisible(page, 'chat:scroll-b-11')
     const snapshot = await state(page)
-    assert.equal(snapshot.root.children[1].activeTabId, 'chat:scroll-b-10')
-    assert.equal(snapshot.hash, '#tab/chat:scroll-b-10')
+    assert.equal(snapshot.root.children[1].activeTabId, 'chat:scroll-b-11')
+    assert.equal(snapshot.hash, '#tab/chat:scroll-b-11')
     assert.equal(snapshot.tabsById['chat:scroll-b-9'], undefined)
   } finally { await page.close() }
 })
@@ -1196,13 +1222,14 @@ test('old preview records disappear without removing kept or system tabs; canoni
 test('global history entry opens a persistent workbench tab without a chat composer', async () => {
   const page = await openFixture()
   try {
-    // Top navigation rows: System, Tasks, Search, Code, Terminal; the sidebar has no footer.
+    // One navigation row: System, Tasks, Search, Nodes; the sidebar has no footer.
     assert.equal(await page.$('.foxwarm-sidebar-panel [data-sidebar-footer]'), null)
-    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => row.getAttribute('data-sidebar-nav'))), ['system', 'tasks', 'search', 'code', 'terminal'])
-    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => Math.round(row.getBoundingClientRect().height))), [32, 32, 32, 32, 32])
-    const search = '[data-sidebar-nav="search"] > button'
+    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => row.getAttribute('data-sidebar-nav'))), ['system', 'tasks', 'search', 'nodes'])
+    assert.deepEqual(await page.$$eval('[data-sidebar-nav-list] [data-sidebar-nav]', rows => rows.map(row => Math.round(row.getBoundingClientRect().height))), [32, 32, 32, 32])
+    const search = '[data-sidebar-nav="search"]'
     assert.equal(await page.$$eval('button[title="Search history"]', buttons => buttons.length), 1)
-    assert.equal(await page.$eval(search, button => button.textContent.trim()), 'Search')
+    // The default 256px Sidebar is too narrow for every label, so the buttons show icons only.
+    assert.equal(await page.$eval(search, button => [button.textContent.trim(), button.getAttribute('aria-label')].join('|')), '|Search')
     assert.ok(await page.$(`${search} svg.lucide-search`))
     if (process.env.FOXWARM_HISTORY_SCREENSHOT_DIR) await (await page.$('[data-sidebar-nav-list]'))?.screenshot({ path: `${process.env.FOXWARM_HISTORY_SCREENSHOT_DIR}/sidebar-nav-search.png` })
     if (process.env.FOXWARM_HISTORY_SCREENSHOT_DIR) await (await page.$('.foxwarm-chat-root .sticky'))?.screenshot({ path: `${process.env.FOXWARM_HISTORY_SCREENSHOT_DIR}/chat-find-header.png` })
@@ -1226,7 +1253,7 @@ test('global history entry opens a persistent workbench tab without a chat compo
 test('History tabs keep independent drafts/results across entries, pane collapse, and mobile list hiding', async () => {
   const page = await openFixture({ split: true })
   try {
-    const footer = '[data-sidebar-nav="search"] > button'
+    const footer = '[data-sidebar-nav="search"]'
     await page.click(footer)
     await page.waitForSelector('[data-history-search-view]')
     const firstTabId = await page.$eval('[data-tab-id^="history:"]', tab => tab.getAttribute('data-tab-id'))
@@ -1324,7 +1351,7 @@ test('collapsed rail keeps the navigation entries at the top and mobile uses its
     await page.click('button[title="Collapse sidebar"]')
     const rail = '.w-12 [data-sidebar-nav-list]'
     await page.waitForSelector(`${rail} button[aria-label="Search history"]`)
-    assert.deepEqual(await page.$$eval(`${rail} button[aria-label]`, buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history'])
+    assert.deepEqual(await page.$$eval(`${rail} button[aria-label]`, buttons => buttons.map(button => button.getAttribute('aria-label'))), ['Open setup', 'Open UI settings', 'System', 'Tasks', 'Search history', 'Nodes'])
     assert.ok(await page.$(`${rail} button[aria-label="Search history"] svg.lucide-search`))
     assert.equal(await page.$('.w-12 [data-sidebar-footer]'), null)
     assert.ok(await page.$('.w-12 button[aria-label="New session"]'))
@@ -1373,7 +1400,7 @@ test('opening an existing History tab from the footer expands its collapsed pane
   })
   try {
     await page.waitForSelector('[data-workbench-collapsed-tab="history:existing"]')
-    await page.click('[data-sidebar-nav="search"] > button')
+    await page.click('[data-sidebar-nav="search"]')
     await page.waitForSelector('[data-history-tab-id="history:existing"]')
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.root.children.find(pane => pane.id === 'pane-history').collapsed === false)
     assert.equal((await state(page)).tabsById['history:existing'].id, 'history:existing', 'the existing tab instance is activated rather than replaced')
@@ -1482,7 +1509,7 @@ test('550A Chat has one Code action, honors the new-tab preference, and dispatch
 })
 
 test('Chat Code still opens the embedded workbench when the new-tab preference is off', async () => {
-  const page = await openFixture({ codeNewWindow: false })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, codeNewWindow: false })
   try {
     await page.waitForSelector('.foxwarm-chat-root button[title="Code"]')
     await page.evaluate(() => {
@@ -1646,7 +1673,7 @@ test('sidebar settings split button opens Setup from the gear and the menu from 
 
 
 test('Chat follows each pane through real divider dragging without changing desktop navigation or drafts', async () => {
-  const page = await openFixture({ tabs: [chat('e2e-a', false), chat('e2e-b', false)], split: true, splitSecondChat: true, responsiveChat: true, timelineView: 'detailed', width: 1800 })
+  const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [chat('e2e-a', false), chat('e2e-b', false)], split: true, splitSecondChat: true, responsiveChat: true, timelineView: 'detailed', width: 1800 })
   const main = ':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"])'
   const other = ':is([data-pane-id="pane-other"], [data-workbench-content-pane="pane-other"])'
   const editor = ' [role="textbox"][aria-label="Message"]'
@@ -1691,7 +1718,7 @@ test('Chat follows each pane through real divider dragging without changing desk
     await page.click(other + editor); await page.keyboard.type('other draft remains')
     await resizeMain(1030)
     const wide = await paneLayout(main), narrow = await paneLayout(other)
-    assert.equal(wide.md, false, 'desktop Terminal entry is owned by the status bar'); assert.equal(wide.minimap, true); assert.equal(wide.gutter, '32px'); assert.equal(wide.nativeScrollbar, 'none')
+    assert.equal(wide.md, false, 'desktop Terminal entry is owned by the status bar'); assert.equal(wide.minimap, true); assert.equal(wide.gutter, '20px'); assert.equal(wide.nativeScrollbar, 'none')
     assert.equal(narrow.md, false); assert.equal(narrow.minimap, false); assert.equal(narrow.gutter, '0px'); assert.notEqual(narrow.nativeScrollbar, 'none')
     assert.equal(wide.back, false); assert.equal(narrow.back, false)
     assert.equal(wide.overflow, false); assert.equal(narrow.overflow, false)
@@ -1750,7 +1777,7 @@ test('Chat follows each pane through real divider dragging without changing desk
     await page.waitForFunction(() => document.querySelector(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-chat-root').getBoundingClientRect().width === 0)
     await page.$eval(main + ' .foxwarm-chat-root', root => { root.style.display = ''; root.style.width = '768px' })
     await page.waitForFunction(() => !!document.querySelector(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-context-scrollbar-shell'))
-    assert.equal((await paneLayout(main)).gutter, '32px')
+    assert.equal((await paneLayout(main)).gutter, '20px')
     await page.$eval(main + ' .foxwarm-chat-root', root => { root.style.width = '' })
     // The production embedded and popup routes use the same container boundary.
     for (const query of ['foxwarmEmbed=chat&foxwarmEmbedNonce=container-fixture-nonce&sessionId=e2e-a', 'foxwarmPopup=chat&foxwarmPopupVersion=1&sessionId=e2e-a']) {
@@ -1771,7 +1798,7 @@ test('Chat follows each pane through real divider dragging without changing desk
 
 test('every ordinary single tab closes from its header; Code retains the strip', async () => {
   for (const tab of [chat('e2e-a'), system, { id: 'system:search', type: 'search', title: 'History' }, { id: 'system:logs', type: 'logs', title: 'Logs' }, { id: 'system:tasks', type: 'tasks', title: 'Tasks' }, { id: 'system:setup', type: 'setup', title: 'Setup' }, { id: 'vscode-web:master', type: 'vscode', title: 'Code · master', nodeId: 'master', path: '/' }]) {
-    const page = await openFixture({ tabs: [tab], activeTabId: tab.id })
+    const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [tab], activeTabId: tab.id })
     try {
       const close = tab.type === 'vscode' ? '[data-tab-id="vscode-web:master"] button[title="Close tab"]' : `[data-workbench-tab-close=${JSON.stringify(tab.id)}]`
       await page.waitForSelector(close)
@@ -1793,7 +1820,7 @@ test('every ordinary single tab closes from its header; Code retains the strip',
 })
 
 test('single Chat icon owns drag and its existing menu; cancel and Close pointer motion do not Keep', async () => {
-  const page = await openFixture({ tabs: [chat('e2e-a')] })
+  const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [chat('e2e-a')] })
   try {
     const handle = '[data-workbench-tab-handle="chat:e2e-a"]'
     await page.waitForSelector(handle)
@@ -1840,7 +1867,7 @@ test('Terminal single-tab chrome preserves status-row height and Close detaches 
   const terminal = { id: 'term-header', nodeId: 'master', cwd: '/workspace', pid: 42, cols: 80, rows: 24 }
   const tab = { id: 'terminal:term-header', type: 'terminal', terminalId: terminal.id, nodeId: terminal.nodeId, cwd: terminal.cwd, title: 'Terminal' }
   for (const viewportWidth of [1400, 390]) {
-    const options = { activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-header', viewportWidth }
+    const options = { ...CONSOLE_550A_DARK, activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-header', viewportWidth }
     const single = await openFixture({ ...options, tabs: [tab] })
     const multi = await openFixture({ ...options, tabs: [system, tab] })
     try {
@@ -1870,8 +1897,11 @@ test('Terminal single-tab chrome preserves status-row height and Close detaches 
       assert.deepEqual(await single.evaluate(() => window.__terminalDeletes), [], 'Close detaches; only kill ends the PTY')
       assert.equal((await state(single)).hash, '')
       if (viewportWidth === 1400) {
-        await single.click('button[title="Create terminal tab"]')
-        await single.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.tabsById).some(tab => tab.type === 'terminal' && tab.terminalId === 'term-reopened'))
+        await single.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+        await single.click('[data-nodes-row][data-current] [data-node-launch="terminal"]')
+        await single.waitForFunction(() => Object.values(JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.tabsById).some(tab => tab.type === 'terminal' && tab.terminalId === 'term-reopened')).catch(async error => {
+          throw new Error(`${error.message}: ${JSON.stringify(await single.evaluate(() => ({ tabs: JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.tabsById, hash: location.hash, popover: !!document.querySelector('[data-nodes-popover]'), creates: window.__terminalCreates, active: document.activeElement?.outerHTML.slice(0, 120) })))}`)
+        })
         await single.waitForFunction(() => document.querySelector('[data-terminal-header]')?.textContent.includes('status ready'))
         const reopened = await state(single)
         const fresh = Object.values(reopened.tabsById).find(tab => tab.type === 'terminal' && tab.terminalId === 'term-reopened')
@@ -1888,7 +1918,7 @@ test('Terminal single-tab chrome preserves status-row height and Close detaches 
 test('ordinary Terminal close selects another still-open tab rather than restoring the closed route', async () => {
   const terminal = { id: 'term-fallback', nodeId: 'master', cwd: '/workspace', pid: 42, cols: 80, rows: 24 }
   const tab = { id: 'terminal:term-fallback', type: 'terminal', terminalId: terminal.id, nodeId: terminal.nodeId, cwd: terminal.cwd, title: 'Terminal' }
-  const page = await openFixture({ tabs: [system, tab], activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-fallback' })
+  const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [system, tab], activeTabId: tab.id, terminal, hash: '#tab/terminal%3Aterm-fallback' })
   try {
     await page.bringToFront()
     // The ready callback reconciles restored tab metadata before startup routing settles.
@@ -1991,7 +2021,7 @@ test('Chat composer uses a smaller empty editor below 600px content height in De
 
 test('Tasks uses desktop singleton footers and an independent retained mobile primary page', async () => {
   for (const surface of ['expanded', 'collapsed', 'mobile']) {
-    const page = await openFixture({ width: surface === 'mobile' ? 320 : 1400 })
+    const page = await openFixture({ ...CONSOLE_550A_LIGHT, width: surface === 'mobile' ? 320 : 1400 })
     try {
       if (surface === 'collapsed') await page.click('button[title="Collapse sidebar"]')
       if (surface === 'mobile') {
@@ -2005,14 +2035,14 @@ test('Tasks uses desktop singleton footers and an independent retained mobile pr
         assert.equal(await page.$$eval('#mobile-panel-tasks [data-tasks-view]', nodes => nodes.length), 1)
         continue
       }
-      // Tasks is a top navigation entry, before Search, in the expanded sidebar and the rail.
-      const entry = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Tasks"]' : '[data-sidebar-nav="tasks"] > button'
-      const search = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Search history"]' : '[data-sidebar-nav="search"] > button'
+      const entry = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Tasks"]' : '[data-sidebar-nav="tasks"]'
+      const search = surface === 'collapsed' ? '.w-12 [data-sidebar-nav-list] button[aria-label="Search history"]' : '[data-sidebar-nav="search"]'
       await page.waitForSelector(entry)
       assert.ok(await page.$(`${entry} svg.lucide-clipboard-list`))
-      assert.equal(await page.$eval(entry, button => button.textContent.trim()), surface === 'collapsed' ? '' : 'Tasks')
-      const [tasksBottom, searchTop] = await Promise.all([page.$eval(entry, e => e.getBoundingClientRect().bottom), page.$eval(search, e => e.getBoundingClientRect().top)])
-      assert.ok(tasksBottom <= searchTop)
+      // Both are icon buttons at the default Sidebar width: before Search in the row, above it in the rail.
+      assert.deepEqual(await page.$eval(entry, button => [button.textContent.trim(), button.getAttribute('aria-label')]), ['', 'Tasks'])
+      const [tasks, searchBox] = await Promise.all([page.$eval(entry, e => e.getBoundingClientRect().toJSON()), page.$eval(search, e => e.getBoundingClientRect().toJSON())])
+      assert.ok(surface === 'collapsed' ? tasks.bottom <= searchBox.top : tasks.right <= searchBox.left)
       await page.click(entry)
       await page.waitForSelector('[data-tasks-view]')
       assert.equal((await state(page)).root.activeTabId, 'system:tasks')
@@ -2026,7 +2056,7 @@ test('Tasks uses desktop singleton footers and an independent retained mobile pr
 })
 
 test('Code-embedded sidebar keeps a direct Tasks popup entry next to settings', async () => {
-  const page = await openFixture()
+  const page = await openFixture(CONSOLE_550A_LIGHT)
   try {
     await page.goto(`${baseUrl}?foxwarmEmbed=sidebar&foxwarmEmbedNonce=fixture-nonce-123456`, { waitUntil: 'domcontentloaded' })
     await waitForWebUiReady(page)
@@ -2074,14 +2104,14 @@ test('Code-embedded sidebar keeps a direct Tasks popup entry next to settings', 
 })
 
 test('Tasks restores from its deployment-relative route, stays singleton, and moves to a popup leaf', async () => {
-  const page = await openFixture({ tabs: [system], activeTabId: system.id, hash: '#tab/system%3Atasks' })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system], activeTabId: system.id, hash: '#tab/system%3Atasks' })
   try {
     await page.waitForSelector('[data-tasks-view]')
     assert.equal((await state(page)).tabsById['system:tasks'].type, 'tasks')
     await page.reload({ waitUntil: 'domcontentloaded' })
     await waitForWebUiReady(page)
     await page.waitForSelector('[data-tasks-view]')
-    await page.click('[data-sidebar-nav="tasks"] > button')
+    await page.click('[data-sidebar-nav="tasks"]')
     assert.equal(Object.values((await state(page)).tabsById).filter(tab => tab.type === 'tasks').length, 1)
     await page.click('[data-tab-id="system:tasks"]', { button: 'right' })
     await page.waitForSelector('[role="menu"]')
@@ -2101,7 +2131,7 @@ test('Tasks restores from its deployment-relative route, stays singleton, and mo
 
 
 test('Full width defaults on, remembers its toggle, and bounds only the message column', async () => {
-  const page = await openFixture({ tabs: [chat('e2e-a', false)], responsiveChat: true, width: 1800 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [chat('e2e-a', false)], responsiveChat: true, width: 1800 })
   const column = '.foxwarm-chat-messages-content'
   const readWidth = () => page.$eval(column, element => element.getBoundingClientRect().width)
   try {
@@ -2136,7 +2166,7 @@ test('Full width defaults on, remembers its toggle, and bounds only the message 
 test('Timeline, Composer, History and Tasks share the reading column and pane-local minimap clearance', async () => {
   const history = { id: 'system:search', type: 'search', title: 'History' }
   const tasks = { id: 'system:tasks', type: 'tasks', title: 'Tasks' }
-  const page = await openFixture({ tabs: [chat('e2e-a', false), history, tasks], responsiveChat: true, timelineView: 'detailed', width: 1800 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [chat('e2e-a', false), history, tasks], responsiveChat: true, timelineView: 'detailed', width: 1800 })
   const alignedGeometry = () => {
     const rect = selector => {
       const box = document.querySelector(selector).getBoundingClientRect()
@@ -2234,7 +2264,7 @@ test('Timeline, Composer, History and Tasks share the reading column and pane-lo
 })
 
 test('Sidebar and tab scrollbars reveal without changing usable width or tab-content continuity', async () => {
-  const page = await openFixture({ tabs: [system, ...Array.from({ length: 12 }, (_, index) => chat(`e2e-long-session-${index}`, false))], activeTabId: 'chat:e2e-long-session-0', width: 1400 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, ...Array.from({ length: 12 }, (_, index) => chat(`e2e-long-session-${index}`, false))], activeTabId: 'chat:e2e-long-session-0', width: 1400 })
   try {
     const sidebar = '.foxwarm-sidebar-panel [data-session-list-scroll-container]'
     await page.waitForSelector(sidebar)
@@ -2283,7 +2313,7 @@ async function clickStatusPageEntry(page, section) {
 }
 
 test('Tasks and Nodes popup entries close the preview and activate singleton pages, including collapsed panes', async () => {
-  const page = await openFixture({ tabs: [system, chat('e2e-a', false)] })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, chat('e2e-a', false)] })
   try {
     await page.waitForSelector('[data-workbench-status-bar] button[aria-label^="Tasks:"]')
     await page.click('[data-workbench-status-bar] button[aria-label^="Tasks:"]')
@@ -2345,7 +2375,7 @@ test('Tasks and Nodes popup entries close the preview and activate singleton pag
       { id: 'pane-main', kind: 'pane', tabIds: ['chat:e2e-a'], activeTabId: 'chat:e2e-a' },
       { id: 'pane-other', kind: 'pane', tabIds: [tab.id], activeTabId: tab.id, collapsed: true },
     ] }
-    const collapsed = await openFixture({ tabs: [chat('e2e-a', false), tab], layout })
+    const collapsed = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [chat('e2e-a', false), tab], layout })
     try {
       await clickStatusPageEntry(collapsed, label)
       await collapsed.waitForFunction(id => JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4')).state.focusedPaneId === 'pane-other' && location.hash === `#tab/${encodeURIComponent(id)}`, {}, id)
@@ -2359,7 +2389,7 @@ test('Tasks and Nodes popup entries close the preview and activate singleton pag
 })
 
 test('the former Nodes route opens System on Nodes without setup credentials', async () => {
-  const page = await openFixture({ tabs: [], activeTabId: 'system:nodes', hash: '#tab/system%3Anodes' })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [], activeTabId: 'system:nodes', hash: '#tab/system%3Anodes' })
   try {
     await page.waitForSelector('[data-node-surface]')
     await page.waitForSelector('[data-workbench-tab-handle="system:agents"]')
@@ -2375,7 +2405,7 @@ test('the former Nodes route opens System on Nodes without setup credentials', a
 })
 
 test('Desktop status bar opens upward details without navigation and stays outside Sidebar height', async () => {
-  const page = await openFixture()
+  const page = await openFixture(CONSOLE_550A_LIGHT)
   try {
     const bar = '[data-workbench-status-bar]'
     const tasks = `${bar} button[aria-label="Tasks: 2 active, 3 open"]`
@@ -2409,7 +2439,7 @@ test('Desktop status bar opens upward details without navigation and stays outsi
 })
 
 test('Desktop text inputs use compact control typography and preserve keyboard entry', async () => {
-  const page = await openFixture()
+  const page = await openFixture(CONSOLE_550A_LIGHT)
   try {
     const selector = 'input[aria-label="Search sessions"]'
     await page.waitForSelector(selector)
@@ -2428,7 +2458,7 @@ test('Desktop text inputs use compact control typography and preserve keyboard e
 
 
 test('Status usage separates global totals from the focused Chat and follows focus changes', async () => {
-  const page = await openFixture({ tabs: [system, chat('e2e-a', false), chat('e2e-b', false)], responsiveChat: true, width: 1400 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, chat('e2e-a', false), chat('e2e-b', false)], responsiveChat: true, width: 1400 })
   try {
     const total = '[data-workbench-status-bar] button[aria-label="Total token usage"]'
     const current = '[data-workbench-status-bar] button[aria-label="Current Session token usage"]'
@@ -2461,7 +2491,7 @@ test('Status usage separates global totals from the focused Chat and follows foc
 
 test('Footer Terminal is a reusable bottom pane that collapses without PTY deletion and remains draggable', async () => {
   const terminal = { id: 'term-panel', nodeId: 'master', cwd: '/', title: 'Panel shell', attached: true }
-  const page = await openFixture({ tabs: [system, chat('e2e-a', false)], terminal, responsiveChat: true, width: 1400 })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, tabs: [system, chat('e2e-a', false)], terminal, responsiveChat: true, width: 1400 })
   const control = '[data-workbench-status-bar] button[aria-label="Toggle terminal panel"]'
   try {
     assert.equal(await page.$eval('[data-workbench-status-bar] button', button => button.getAttribute('aria-label')), 'Toggle terminal panel')
@@ -2550,7 +2580,7 @@ test('visible Chat keeps its DOM and initialization across split and normalizati
   const chatMessages = Array.from({ length: 35 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Lifecycle message ' + index + '\n\n' + 'Retained timeline content. '.repeat(10) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
   chatMessages[24] = { role: 'model', parts: [{ functionCall: { id: 'retained-call', name: 'read', args: { filePath: 'fixture.txt' } } }], __meta: { seq: 25, timestamp: 1700000000024 } }
   chatMessages[25] = { role: 'tool', parts: [{ functionResponse: { tool_use_id: 'retained-call', name: 'read', response: { output: 'Retained tool response' } } }], __meta: { seq: 26, timestamp: 1700000000025 } }
-  const page = await openFixture({ responsiveChat: true, chatMessages, hash: '#tab/chat:e2e-a' })
+  const page = await openFixture({ ...CONSOLE_550A_LIGHT, responsiveChat: true, chatMessages, hash: '#tab/chat:e2e-a' })
   const assertUniformClip = async () => {
     const radii = await page.$$eval('[data-workbench-content-tab]', hosts => hosts.filter(host => !host.inert).map(host => {
       const slot = document.querySelector(`[data-workbench-content-slot="${host.dataset.workbenchContentPane}"]`)
@@ -2631,7 +2661,7 @@ test('visible Chat keeps its DOM and initialization across split and normalizati
 
 test('Code retains its iframe/window across split, docking, collapse and desktop/mobile shells', async () => {
   const code = { id: 'vscode-web:master', type: 'vscode', title: 'Code · master', nodeId: 'master', path: '/' }
-  const page = await openFixture({ tabs: [code, system, chat('e2e-a', false)], activeTabId: code.id, hash: '#tab/vscode-web:master', themeId: '550a', responsiveChat: true })
+  const page = await openFixture({ tabs: [code, system, chat('e2e-a', false)], activeTabId: code.id, hash: '#tab/vscode-web:master', themeId: 'foxwarm.550a', responsiveChat: true })
   const assertFrame = async () => {
     assert.ok(await page.evaluate(() => document.querySelector('[data-foxwarm-vscode-web-frame]') === window.__originalCode && window.__originalCode.contentWindow === window.__originalCodeWindow), 'the frame element and browsing context stay identical')
     assert.equal(await page.evaluate(() => window.__codeFrameLoads), 1, 'layout operations never reload Code')
@@ -3079,7 +3109,7 @@ test('Appearance Auto keeps independent choices and previews require explicit ap
   } finally { await page.close() }
 })
 
-test('Focused panes keep neutral outlines and Sidebar launchers are compact navigation rows', async () => {
+test('Focused panes keep neutral outlines and Sidebar navigation buttons are compact', async () => {
   const page = await openFixture({ tabs: [chat('e2e-a', false), chat('e2e-b', false)], split: true, splitSecondChat: true, responsiveChat: true, themeId: 'foxwarm.vector' })
   try {
     await page.waitForSelector(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-chat-root')
@@ -3087,13 +3117,114 @@ test('Focused panes keep neutral outlines and Sidebar launchers are compact navi
     await page.click(':is([data-pane-id="pane-main"], [data-workbench-content-pane="pane-main"]) .foxwarm-chat-root')
     assert.deepEqual(await page.$eval('[data-pane-id="pane-main"]', element => ({ border: getComputedStyle(element).borderColor, shadow: getComputedStyle(element).boxShadow })), before)
     assert.equal(before.shadow, 'none')
-    // Sidebar launchers are compact navigation rows, not bordered buttons.
-    for (const title of ['Open System', 'Open code', 'Create terminal tab']) {
-      const selector = `.foxwarm-sidebar-panel [data-sidebar-nav] > button[title="${title}"]`
-      const geometry = await page.$eval(selector, element => ({ border: getComputedStyle(element).borderTopWidth, height: Math.round(element.parentElement.getBoundingClientRect().height) }))
-      assert.deepEqual(geometry, { border: '0px', height: 32 }, title)
+    // Sidebar navigation is one row of compact buttons, not bordered buttons.
+    for (const key of ['system', 'tasks', 'search', 'nodes']) {
+      const selector = `.foxwarm-sidebar-panel [data-sidebar-nav="${key}"]`
+      const geometry = await page.$eval(selector, element => ({ border: getComputedStyle(element).borderTopWidth, height: Math.round(element.getBoundingClientRect().height) }))
+      assert.deepEqual(geometry, { border: '0px', height: 32 }, key)
     }
   } finally { await page.close() }
+})
+
+test('until the first Node directory load settles, a Node it does not list yet is loading, not unavailable', async () => {
+  const gpu = { id: 'gpu-1', type: 'cli-node', displayName: 'gpu-1', online: true, services: { 'vscode-fs': 1, 'vscode-pty': 1 } }
+  const row = '[data-nodes-row="gpu-1"]'
+  const rowState = (page, selector) => page.$eval(selector, element => ({
+    status: element.querySelector('.status-badge')?.dataset.status || null,
+    text: element.querySelector('.status-badge')?.textContent,
+    actions: [...element.querySelectorAll('[data-node-launch]')].map(button => [button.dataset.nodeLaunch, button.getAttribute('aria-disabled') === 'true', button.title]),
+  }))
+  const page = await openFixture({ themeId: 'foxwarm.default', sessionNode: 'gpu-1', holdNodes: true, nodeDirectory: [gpu] })
+  try {
+    await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await page.waitForSelector(`${row}[data-current]`)
+    assert.deepEqual(await rowState(page, row), { status: 'loading', text: 'Loading…', actions: [['code', true, 'Open Code in /work — Loading…'], ['terminal', true, 'New terminal in /work — Loading…']] })
+    // System › Nodes, opened while the directory is still loading, lists the Session's Node the same way.
+    await page.click('[data-nodes-footer-action="all"]')
+    const systemRow = '[data-system-node-table] [data-system-node-id="gpu-1"]'
+    await page.waitForSelector(systemRow)
+    assert.deepEqual(await rowState(page, systemRow), { status: 'loading', text: 'Loading…', actions: [['code', true, 'Open Code in /work — Loading…'], ['terminal', true, 'New terminal in /work — Loading…']] })
+    await page.evaluate(() => window.__releaseNodes())
+    await page.waitForFunction(selector => document.querySelector(`${selector} .status-badge`)?.dataset.status === 'online', {}, systemRow)
+    assert.deepEqual((await rowState(page, systemRow)).actions.map(([, disabled]) => disabled), [false, false])
+    await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await page.waitForFunction(selector => document.querySelector(`${selector} .status-badge`)?.dataset.status === 'online', {}, row)
+    assert.deepEqual(await rowState(page, row), { status: 'online', text: 'Online', actions: [['code', false, 'Open Code in /work'], ['terminal', false, 'New terminal in /work']] })
+  } finally { await page.close() }
+
+  // A failed first load keeps the earlier rule: a Node the directory doesn't list is unavailable.
+  const failed = await openFixture({ themeId: 'foxwarm.default', sessionNode: 'gpu-1', failNodes: true })
+  try {
+    await failed.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await failed.waitForFunction(selector => document.querySelector(`${selector} .status-badge`)?.textContent === 'Unavailable', {}, `${row}[data-current]`)
+    assert.deepEqual((await rowState(failed, row)).actions.map(([, disabled, title]) => [disabled, title.endsWith('— unavailable')]), [[true, true], [true, true]])
+  } finally { await failed.close() }
+})
+
+test('popovers close when a click moves focus into the embedded Code frame, but not when only the window blurs', async () => {
+  const code = { id: 'vscode-web:master', type: 'vscode', title: 'Code · master', nodeId: 'master', path: '/' }
+  const page = await openFixture({ themeId: 'foxwarm.default', tabs: [chat('e2e-a', false), code], activeTabId: code.id, hash: '#tab/vscode-web:master' })
+  const clickIntoCode = async () => {
+    const box = await (await page.$('[data-foxwarm-vscode-web-frame]')).boundingBox()
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+    await page.waitForFunction(() => document.activeElement?.matches('[data-foxwarm-vscode-web-frame]'))
+  }
+  try {
+    await page.waitForFunction(() => window.__codeFrameLoads === 1)
+    // Presses and keys inside the frame never reach this document; the frame taking focus closes each kind of popover.
+    const popovers = [
+      ['Nodes popover', '.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]', '[data-nodes-popover]'],
+      ['settings menu (own listeners)', '[data-sidebar-brand] button[aria-label="Open UI settings"]', '[data-global-ui-settings-menu]'],
+    ]
+    for (const [name, trigger, popover] of popovers) {
+      await page.click(trigger)
+      await page.waitForSelector(popover, { visible: true })
+      await clickIntoCode()
+      await page.waitForSelector(popover, { hidden: true, timeout: 2000 }).catch(() => { throw new Error(`${name} stays open after focus moved into Code`) })
+    }
+    // A ContextMenu, through the shared useMenuDismissal.
+    await page.click('[data-tab-id="chat:e2e-a"]', { button: 'right' })
+    await page.waitForSelector('[role="menu"]', { visible: true })
+    await clickIntoCode()
+    await page.waitForSelector('[role="menu"]', { hidden: true, timeout: 2000 }).catch(() => { throw new Error('tab context menu stays open after focus moved into Code') })
+
+    // A window blur that doesn't move focus into a frame, such as switching applications, keeps the popover.
+    await page.click('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]')
+    await page.waitForSelector('[data-nodes-popover]', { visible: true })
+    await page.evaluate(() => window.dispatchEvent(new Event('blur')))
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.ok(await page.$('[data-nodes-popover]'), 'a window blur without frame focus keeps the popover')
+  } finally { await page.close() }
+})
+
+test('Nodes popover controls take a click as soon as the popover appears, in standard and console themes', async () => {
+  // The popover is measured hidden and placed before it paints. Its controls must not inherit that hidden
+  // state through a theme transition, or a click in the first frames lands beside them and is lost.
+  for (const themeId of ['foxwarm.default', 'foxwarm.550a']) {
+    const page = await openFixture({ themeId, colorMode: 'dark' })
+    try {
+      const probe = await page.evaluate(async () => {
+        let frames = 0
+        requestAnimationFrame(() => { frames++ })
+        document.querySelector('.foxwarm-sidebar-panel [data-sidebar-nav="nodes"]').click()
+        // React commits the click's update in a microtask, before any animation frame can advance a transition.
+        for (let i = 0; i < 20 && !document.querySelector('[data-nodes-popover]'); i++) await Promise.resolve()
+        const controls = [...document.querySelectorAll('[data-nodes-popover] button')]
+        return {
+          frames,
+          controls: controls.length,
+          missed: controls.filter(control => {
+            const box = control.getBoundingClientRect()
+            const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
+            return getComputedStyle(control).visibility !== 'visible' || !control.contains(hit)
+          }).map(control => control.dataset.nodeLaunch || control.textContent.trim()),
+        }
+      })
+      assert.equal(probe.frames, 0, 'probed before the first animation frame')
+      assert.ok(probe.controls >= 4, `${themeId}: popover controls rendered`)
+      assert.deepEqual(probe.missed, [], `${themeId}: every popover control is visible and hit-testable when the popover appears`)
+    } finally { await page.close() }
+  }
 })
 
 test('Imported V3 theme independently binds workbench chrome and accent foreground', async () => {
@@ -3413,7 +3544,7 @@ test('status popups keep full Node connectivity counts and compact theme-visible
 
 for (const reducedMotion of [false, true]) {
   test(`startup splash unmounts and releases pointer input with reduced motion ${reducedMotion}`, async () => {
-    const page = await openFixture({ tabs: [chat('e2e-a', false)], activeTabId: 'chat:e2e-a', reducedMotion, waitForSplash: false })
+    const page = await openFixture({ ...CONSOLE_550A_DARK, tabs: [chat('e2e-a', false)], activeTabId: 'chat:e2e-a', reducedMotion, waitForSplash: false })
     try {
       if (reducedMotion) {
         const animations = await page.$$eval('[data-fox-splash] svg path', paths => paths.map(path => getComputedStyle(path).animationName))
@@ -3563,7 +3694,10 @@ test('mobile home is a flat session-first layout and mobile Chats omit desktop t
     assert.equal(await page.$eval('.foxwarm-chat-root [data-session-header-subtitle]', node => !!node).catch(() => false), false)
     await page.click('.foxwarm-chat-root button[aria-label="Open session options"]')
     await page.waitForSelector('[data-session-ui-settings-menu]')
-    assert.equal(await page.$$eval('[data-session-ui-settings-menu] button', buttons => buttons.some(button => button.textContent.includes('Show usage badges'))), false)
+    // On mobile the usage switch sits only inside the Advanced group, not in the Chat list.
+    assert.deepEqual(await page.$$eval('[data-session-ui-settings-menu] button', buttons => buttons
+      .filter(button => button.textContent.includes('Show usage badges'))
+      .map(button => ({advanced: !!button.closest('[data-session-ui-advanced]'), switch: button.hasAttribute('data-session-ui-show-usage')}))), [{advanced: true, switch: true}])
     await page.click('[data-session-ui-settings-menu] button::-p-text(Find in chat)')
     await page.waitForSelector('[data-chat-search] input')
     await page.click('button[aria-label="Close search"]')
@@ -3583,24 +3717,28 @@ test('mobile home is a flat session-first layout and mobile Chats omit desktop t
 })
 
 
-test('mobile suppresses per-round and reasoning token statistics without changing desktop usage preference', async () => {
+test('mobile keeps per-round usage in flow but suppresses reasoning token statistics and action rows', async () => {
   const messages = [
     {role:'user',parts:[{text:'A small fixture request'}],__meta:{seq:1,timestamp:1700000000000}},
     {role:'model',parts:[{thinking:'A short fixture analysis.'},{text:'A complete fixture answer.'}],__meta:{seq:2,timestamp:1700000001000,usage:{cachedTokens:120,inputTokens:40,outputTokens:20,reasoningTokens:10}}},
   ]
-  const page = await openFixture({responsiveChat:true,chatMessages:messages,hash:'#tab/chat:e2e-a',tabs:[chat('e2e-a',false)]})
+  const page = await openFixture({responsiveChat:true,chatMessages:messages,mobileTimelineView:'grouped',hash:'#tab/chat:e2e-a',tabs:[chat('e2e-a',false)]})
   try {
     await page.waitForSelector('[data-usage-badge-anchor]')
     const preference = await page.evaluate(() => localStorage.getItem('foxwarm_show_usage_badge_v1'))
     await page.setViewport({width:390,height:844})
-    await page.waitForSelector('[data-usage-badge-anchor]', {hidden:true})
+    await page.waitForFunction(() => { const anchor = document.querySelector('[data-usage-badge-anchor]'); return anchor && getComputedStyle(anchor).position === 'static' })
     assert.equal(await page.$('[data-reasoning-token-badge]'), null)
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_show_usage_badge_v1')), preference)
     await page.waitForFunction(()=>document.querySelector('.foxwarm-assistant-message-card')&&!document.querySelector('.foxwarm-assistant-action-buttons'))
     await page.setViewport({width:1400,height:900})
     await page.waitForSelector('.foxwarm-assistant-action-buttons')
     await page.waitForSelector('[data-usage-badge-anchor]')
-  } finally {await page.close()}
+  } finally {
+    // The shared profile must not carry this fixture's mobile Timeline choice into later tests.
+    await page.evaluate(() => localStorage.removeItem('foxwarm_mobile_timeline_view_v1')).catch(() => {})
+    await page.close()
+  }
 })
 
 test('mobile navigation is capped on tablet widths and mobile Conversation preferences stay independent', async () => {
@@ -3674,6 +3812,7 @@ test('Sidebar navigation stages one bounded history read and swaps directly to p
       window.fetch=(input,options={})=>{
         const url=String(input)
         if(url.includes('/sessions/e2e-b/history/continuous'))return Promise.resolve(new Response(JSON.stringify({messages:[{role:'model',parts:[{text:'Target B content'}],__meta:{seq:1}}],firstSeq:1,lastSeq:1,hasMore:false}),{status:200,headers:{'Content-Type':'application/json'}}))
+        if(url.includes('/sessions/e2e-b/history/turns'))return Promise.resolve(new Response(JSON.stringify({turns:[],latestSeq:1}),{status:200,headers:{'Content-Type':'application/json'}}))
         if(url.includes('/sessions/e2e-b/history')){window.preparedReads++;return new Promise(resolve=>{window.releasePrepared=()=>resolve(new Response(JSON.stringify({session:{id:'e2e-b',messageCount:1,historyVersion:1,busy:false,runtimeState:{state:'idle',busy:false,queueLength:0}},messages:[{role:'model',parts:[{text:'Target B content'}],__meta:{seq:1}}],historyVersion:1,historyComplete:true,latestSeq:1,queueLength:0,queuedMessages:[]}),{status:200,headers:{'Content-Type':'application/json'}}))})}
         return original(input,options)
       }
@@ -4010,4 +4149,82 @@ test('Code tabs admit and retain one independent frame per Node and migrate a le
     await page.waitForFunction(() => !document.querySelector('[data-code-node="development/review"]'))
     assert(await page.evaluate(() => window.masterCode === document.querySelector('[data-code-node="master"]')))
   } finally { await page.close() }
+})
+
+test('closing active tabs returns to the previously active tab across strip Close, middle-click, keyboard, reload, and sole-tab header Close', async () => {
+  const tabs = [
+    { id: 'chat:e2e-a', type: 'chat', sessionId: 'e2e-a', title: 'e2e-a' },
+    { id: 'chat:e2e-b', type: 'chat', sessionId: 'e2e-b', title: 'e2e-b' },
+    { id: 'chat:e2e-c', type: 'chat', sessionId: 'e2e-c', title: 'e2e-c' },
+    { id: 'system:agents', type: 'agents', title: 'System' },
+    { id: 'system:logs', type: 'logs', title: 'Logs' },
+  ]
+  const page = await openFixture({ tabs, activeTabId: 'chat:e2e-a', hash: '#tab/chat:e2e-a' })
+  try {
+    // Visit order: e2e-a -> system:logs -> chat:e2e-c -> system:agents -> chat:e2e-b.
+    for (const tabId of ['system:logs', 'chat:e2e-c', 'system:agents', 'chat:e2e-b']) {
+      await page.click(`[data-tab-id="${tabId}"]`)
+      await page.waitForFunction(id => document.querySelector(`[data-tab-id="${id}"]`)?.dataset.tabActive === 'true', {}, tabId)
+    }
+
+    // Close inactive chat:e2e-c so MRU skips it later.
+    await page.click('[data-tab-id="chat:e2e-c"] button[title="Close tab"]')
+    await page.waitForFunction(() => !document.querySelector('[data-tab-id="chat:e2e-c"]'))
+    assert.equal((await state(page)).root.activeTabId, 'chat:e2e-b')
+
+    // 1. Reload preserves MRU history; strip Close on chat:e2e-b returns to system:agents (not neighbor chat:e2e-a).
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
+    await page.waitForSelector('[data-tab-id="chat:e2e-b"][data-tab-active="true"]')
+    await page.click('[data-tab-id="chat:e2e-b"] button[title="Close tab"]')
+    await page.waitForFunction(() => document.querySelector('[data-tab-id="system:agents"]')?.dataset.tabActive === 'true')
+    assert.equal((await state(page)).hash, '#tab/system:agents')
+
+    // 2. Middle-click Close on active system:agents skips closed chat:e2e-c and returns to system:logs.
+    const agentsBox = await (await page.$('[data-tab-id="system:agents"]')).boundingBox()
+    await page.mouse.click(agentsBox.x + agentsBox.width / 2, agentsBox.y + agentsBox.height / 2, { button: 'middle' })
+    await page.waitForFunction(() => document.querySelector('[data-tab-id="system:logs"]')?.dataset.tabActive === 'true')
+    assert.equal((await state(page)).hash, '#tab/system:logs')
+
+    // 3. Keyboard Close (Enter on focused Close button) on active system:logs returns to chat:e2e-a.
+    await page.focus('[data-tab-id="system:logs"] button[title="Close tab"]')
+    await page.keyboard.press('Enter')
+    await page.waitForFunction(() => !document.querySelector('[data-tab-id="system:logs"]'))
+    assert.equal((await state(page)).root.activeTabId, 'chat:e2e-a')
+    assert.equal((await state(page)).hash, '#tab/chat:e2e-a')
+  } finally { await page.close() }
+
+  // 4. Multi-pane sole-tab content-header Close returns focus to the previously focused pane (pane-2, not pane-main).
+  const multiLayout = {
+    id: 'split-mru',
+    kind: 'split',
+    direction: 'row',
+    sizes: [33, 33, 34],
+    children: [
+      { id: 'pane-main', kind: 'pane', tabIds: ['chat:e2e-a'], activeTabId: 'chat:e2e-a', collapsed: false },
+      { id: 'pane-2', kind: 'pane', tabIds: ['chat:e2e-b'], activeTabId: 'chat:e2e-b', collapsed: false },
+      { id: 'pane-3', kind: 'pane', tabIds: ['system:logs'], activeTabId: 'system:logs', collapsed: false },
+    ],
+  }
+  const multiPage = await openFixture({
+    layout: multiLayout,
+    tabs: [
+      { id: 'chat:e2e-a', type: 'chat', sessionId: 'e2e-a', title: 'e2e-a' },
+      { id: 'chat:e2e-b', type: 'chat', sessionId: 'e2e-b', title: 'e2e-b' },
+      { id: 'system:logs', type: 'logs', title: 'Logs' },
+    ],
+    hash: '#tab/chat:e2e-a',
+  })
+  try {
+    // Focus pane-2, then focus pane-3, then close pane-3 via its sole-tab content-header Close button.
+    await multiPage.click('[data-workbench-content-pane="pane-2"]')
+    await multiPage.waitForFunction(() => decodeURIComponent(location.hash) === '#tab/chat:e2e-b')
+    await multiPage.click('[data-workbench-content-pane="pane-3"]')
+    await multiPage.waitForFunction(() => decodeURIComponent(location.hash) === '#tab/system:logs')
+    await multiPage.click('[data-workbench-content-pane="pane-3"] [data-workbench-tab-close]')
+    await multiPage.waitForFunction(() => !document.querySelector('[data-workbench-content-pane="pane-3"]'))
+    const afterClose = await state(multiPage)
+    assert.equal(afterClose.focusedPaneId, 'pane-2', 'closing the sole tab in pane-3 returns focus to previously focused pane-2')
+    assert.equal(afterClose.hash, '#tab/chat:e2e-b')
+  } finally { await multiPage.close() }
 })

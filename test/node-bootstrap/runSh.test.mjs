@@ -26,9 +26,12 @@ function buildNodeBootstrapCommands({ baseUrl, pairingToken, authToken, nodeId, 
   const args = ` --host=${shellQuote(baseUrl)}`
     + (authToken ? ` --auth-token=${shellQuote(authToken)}` : ` --pairing=${shellQuote(pairingToken)}`)
     + ` --node-id=${shellQuote(nodeId)}`;
+  const linuxDir = installDir ?? '/opt/foxwarm-node';
   return {
-    bareMetal: `${download('run.sh')} --dir=${shellQuote(installDir)}${args}`,
-    bareMetalInstall: `${download('run.sh')} --dir=${shellQuote(installDir)}${args} --install`,
+    bareMetal: `${download('run.sh')} --dir=${shellQuote(linuxDir)}${args}`,
+    bareMetalInstall: `${download('run.sh')} --dir=${shellQuote(linuxDir)}${args} --install`,
+    // Without an edited directory, macOS keeps Main's quoted home default for run.sh to expand.
+    macos: `${download('run.sh')} --dir=${shellQuote(installDir ?? '~/foxwarm-node')}${args}`,
     docker: `${download('run-docker.sh')}${args}`,
     interactive: `${download('run-interactive.sh')}${args}`,
   };
@@ -550,3 +553,58 @@ fi
     }
   });
 }
+
+test('the generated macOS command installs under the home directory of the Node machine', async () => {
+  const fixture = await makeFixture();
+  const templateDir = path.resolve(__dirname, '../../templates/node');
+  const home = fixture.env.HOME;
+  const cwd = path.join(fixture.root, 'terminal cwd');
+  try {
+    await fs.ensureDir(home);
+    await fs.ensureDir(cwd);
+    await writeExecutable(path.join(fixture.bin, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Darwin;; -m) echo arm64;; esac\n');
+    // Only downloads are stubbed: the template comes from the repository, the native package is a stub client.
+    await writeExecutable(path.join(fixture.bin, 'curl'), `#!/bin/sh
+case "$*" in
+  *NATIVE_CLI_OSX_URL*)
+    while [ "$#" -gt 0 ]; do
+      if [ "$1" = "-o" ]; then shift; : > "$1"; fi
+      shift
+    done
+    printf 200
+    exit 0 ;;
+esac
+for arg in "$@"; do case "$arg" in http*) url=$arg ;; esac; done
+cat "$TEMPLATE_DIR/\${url##*/}"
+`);
+    await writeExecutable(path.join(fixture.bin, 'tar'), `#!/bin/sh
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "-C" ]; then shift; target="$1"; fi
+  shift
+done
+mkdir -p "$target/native-cli-node-osx-arm64"
+printf '#!/bin/sh\\nprintf "%%s\\\\0" "$@" > "$MOCK_CALLS/node"\\nprintf "%%s" "$FOXWARM_NODE_LAUNCH_DIR" > "$MOCK_CALLS/launch"\\n' > "$target/native-cli-node-osx-arm64/Foxwarm.CliNode"
+chmod +x "$target/native-cli-node-osx-arm64/Foxwarm.CliNode"
+`);
+    const { macos } = buildNodeBootstrapCommands({ baseUrl: 'https://example.invalid/base', authToken: 'direct-token', nodeId: 'mac-node' });
+    assert.ok(macos.includes(" --dir='~/foxwarm-node' "), macos);
+    await execFileAsync('/bin/sh', ['-c', macos], { cwd, env: { ...fixture.env, TEMPLATE_DIR: templateDir }, timeout: 5000 });
+
+    const installDir = path.join(home, 'foxwarm-node');
+    assert.equal(await fs.pathExists(path.join(installDir, 'data/state')), true);
+    assert.equal(await fs.pathExists(path.join(cwd, '~')), false, 'no literal ~ directory in the working directory');
+    const launcher = await fs.readFile(path.join(installDir, 'run-node-client.sh'), 'utf8');
+    assert.ok(launcher.includes('native-cli-node-osx-arm64/Foxwarm.CliNode'));
+    assert.equal(await fs.readFile(path.join(fixture.calls, 'launch'), 'utf8'), installDir, 'reports the expanded root for restart commands');
+    const args = (await fs.readFile(path.join(fixture.calls, 'node'), 'utf8')).split('\0');
+    assert.deepEqual(args.slice(args.indexOf('--credentials-file'), args.indexOf('--credentials-file') + 2), ['--credentials-file', path.join(installDir, 'data/state/node_credentials.json')]);
+    assert.ok(args.includes('direct-token') && args.includes('mac-node'));
+
+    // An unset HOME cannot expand ~ and stops before creating anything.
+    const { HOME: _home, ...withoutHome } = fixture.env;
+    await assert.rejects(runScript(['--dir=~/other', '--host=http://master', '--pairing=TOKEN'], withoutHome), error => /HOME is required/.test(error.stderr));
+    assert.equal(await fs.pathExists(path.join(process.cwd(), '~')), false);
+  } finally {
+    await fs.remove(fixture.root);
+  }
+});

@@ -29,45 +29,52 @@ internal static class ModelRoutingFingerprint
         {
             var leaf = leaves[index];
             var config = leaf.Configuration;
-            entries.Add(
-                new JsonObject
+            var entry = new JsonObject
+            {
+                ["target"] = targets[index],
+                ["providerType"] = leaf.ProviderType,
+                ["model"] = leaf.ModelId,
+                ["upstreamModelId"] = leaf.UpstreamModelId,
+                ["baseUrl"] = leaf.BaseUrl,
+                ["requestCompression"] = config["requestCompression"]?.DeepClone(),
+                ["contextLimit"] = leaf.ContextLimit,
+                ["maxOutput"] = leaf.MaxOutput,
+                ["providerImageOutputFormat"] = leaf.ProviderImageOutputFormat,
+                ["imageInput"] = leaf.ImageInput,
+                ["streamContentInactivityTimeoutMs"] =
+                    config["streamContentInactivityTimeoutMs"]?.DeepClone()
+                    ?? JsonValue.Create(60000),
+                ["asyncCompact"] = !False(config["asyncCompact"]),
+                ["disallowEmptyResponse"] = True(config["disallowEmptyResponse"]),
+                ["keepReasoningOnError"] = True(config["keepReasoningOnError"]),
+                ["messageThreads"] = True(config["messageThreads"]),
+                [MessageEffort.Option] = True(config[MessageEffort.Option]),
+                ["effort"] = new JsonObject
                 {
-                    ["target"] = targets[index],
-                    ["providerType"] = leaf.ProviderType,
-                    ["model"] = leaf.ModelId,
-                    ["upstreamModelId"] = leaf.UpstreamModelId,
-                    ["baseUrl"] = leaf.BaseUrl,
-                    ["requestCompression"] = config["requestCompression"]?.DeepClone(),
-                    ["contextLimit"] = leaf.ContextLimit,
-                    ["maxOutput"] = leaf.MaxOutput,
-                    ["providerImageOutputFormat"] = leaf.ProviderImageOutputFormat,
-                    ["imageInput"] = leaf.ImageInput,
-                    ["streamContentInactivityTimeoutMs"] =
-                        config["streamContentInactivityTimeoutMs"]?.DeepClone()
-                        ?? JsonValue.Create(60000),
-                    ["asyncCompact"] = !False(config["asyncCompact"]),
-                    ["disallowEmptyResponse"] = True(config["disallowEmptyResponse"]),
-                    ["keepReasoningOnError"] = True(config["keepReasoningOnError"]),
-                    [AnthropicMessageEffort.Option] = True(config[AnthropicMessageEffort.Option]),
-                    ["effort"] = new JsonObject
-                    {
-                        ["allowed"] = new JsonArray(
-                            leaf.AllowedEfforts.Select(effort =>
-                                    (JsonNode?)JsonValue.Create(effort)
-                                )
-                                .ToArray()
-                        ),
-                        ["default"] = leaf.DefaultEffort,
-                    },
-                    ["historyReasoningField"] = SessionWait.Text(config["historyReasoningField"]),
-                    ["apiKeyHash"] = Hash(JsonValue.Create(leaf.Token)),
-                    ["extraFieldsHash"] = Hash(config["extraFields"] ?? new JsonObject()),
-                    ["extraHeadersHash"] = Hash(config["extraHeaders"] ?? new JsonObject()),
-                    ["webSearchHash"] = Hash(config["webSearch"] ?? new JsonObject()),
-                    ["textRedactionHash"] = Hash(config["textRedaction"] ?? new JsonObject()),
-                    ["imageGenerationHash"] = Hash(ImageGenerationRouting(config["imageGeneration"])),
-                }
-            );
+                    ["allowed"] = new JsonArray(
+                        leaf.AllowedEfforts.Select(effort => (JsonNode?)JsonValue.Create(effort))
+                            .ToArray()
+                    ),
+                    ["default"] = leaf.DefaultEffort,
+                },
+                ["historyReasoningField"] = SessionWait.Text(config["historyReasoningField"]),
+                ["apiKeyHash"] = Hash(JsonValue.Create(leaf.Token)),
+                ["extraFieldsHash"] = Hash(config["extraFields"] ?? new JsonObject()),
+                ["extraHeadersHash"] = Hash(config["extraHeaders"] ?? new JsonObject()),
+                ["webSearchHash"] = Hash(config["webSearch"] ?? new JsonObject()),
+                ["textRedactionHash"] = Hash(config["textRedaction"] ?? new JsonObject()),
+                ["imageGenerationHash"] = Hash(ImageGenerationRouting(config["imageGeneration"])),
+            };
+            if (leaf.ProviderType == "openai-ws")
+            {
+                if (leaf.WsSettings.Steering)
+                    entry["wsSteering"] = true;
+                entry["wsKeepAliveMs"] = leaf.WsSettings.KeepAliveMs;
+                entry["wsIdleTimeoutMs"] = leaf.WsSettings.IdleTimeoutMs;
+                entry["wsMaxAgeMs"] = leaf.WsSettings.MaxAgeMs;
+                entry["wsMaxIdleConnections"] = leaf.WsSettings.MaxIdleConnections;
+            }
+            entries.Add(entry);
         }
         data["leaves"] = entries;
         return Hash(data);

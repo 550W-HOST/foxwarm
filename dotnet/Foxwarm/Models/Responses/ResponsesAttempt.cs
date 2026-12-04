@@ -228,17 +228,25 @@ internal sealed class ResponsesAttempt : IDisposable
     internal async Task<ChatResult> CompleteAsync(
         JsonObject response,
         long completedAt,
-        double durationMs
+        double durationMs,
+        bool confirmedSteeringParent = false
     )
     {
         await SettleAsync().ConfigureAwait(false);
-        caller.ThrowIfCancellationRequested();
+        if (!confirmedSteeringParent)
+            caller.ThrowIfCancellationRequested();
         var output = response["output"] as JsonArray ?? [];
         var suffix = (JsonObject)response.DeepClone();
         suffix["output"] = new JsonArray(
             output.Skip(committedEnd).Select(item => item?.DeepClone()).ToArray()
         );
-        var assistant = await ConvertAsync(suffix, committedEnd, durationMs, completedAt)
+        var assistant = await ConvertAsync(
+                suffix,
+                committedEnd,
+                durationMs,
+                completedAt,
+                confirmedSteeringParent ? CancellationToken.None : caller
+            )
             .ConfigureAwait(false);
         if (committedEnd > 0)
         {
@@ -251,7 +259,8 @@ internal sealed class ResponsesAttempt : IDisposable
             assistant["__meta"]!["llmSegment"] = Segment(committedEnd, output.Count, true);
         }
         if (
-            options.DisallowEmptyResponse
+            SessionWait.Text(response["incomplete_details"]?["reason"]) != "steered"
+            && options.DisallowEmptyResponse
             && !OpenAIHttp.HasMeaningfulAssistant(assistant)
             && !committed.Any(OpenAIHttp.HasMeaningfulAssistant)
         )
@@ -262,6 +271,7 @@ internal sealed class ResponsesAttempt : IDisposable
         )
         {
             CommittedSegments = committed.ToArray(),
+            ConfirmedSteeringParent = confirmedSteeringParent,
         };
     }
 
@@ -269,7 +279,8 @@ internal sealed class ResponsesAttempt : IDisposable
         JsonObject response,
         int start,
         double durationMs,
-        long? completedAt = null
+        long? completedAt = null,
+        CancellationToken? normalizationToken = null
     )
     {
         GeneratedImageNormalization? generated = null;
@@ -280,7 +291,7 @@ internal sealed class ResponsesAttempt : IDisposable
                     output,
                     options.Images,
                     options.ConcreteModelId,
-                    caller,
+                    normalizationToken ?? caller,
                     imageBudget,
                     start,
                     SessionWait.Text(response["id"]),
@@ -333,6 +344,8 @@ internal sealed class ResponsesAttempt : IDisposable
             ["outputEndExclusive"] = end,
             ["complete"] = complete,
         };
+
+    internal void Cancel() => attempt.Cancel();
 
     public void Dispose() => attempt.Dispose();
 }

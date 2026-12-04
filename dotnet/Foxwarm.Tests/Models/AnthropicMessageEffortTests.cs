@@ -256,10 +256,10 @@ public sealed class AnthropicMessageEffortTests
                 """{"providerType":"anthropic","perMessageEffort":true,"models":["wire",{"id":"off","perMessageEffort":false},{"id":"tools","extraFields":{"thinking":{"type":"between_tools"}}}]}"""
             )
         );
-        Assert.True(AnthropicMessageEffort.Records(catalog.Resolve("a/wire")));
-        Assert.False(AnthropicMessageEffort.Configured(catalog.Resolve("a/off")));
-        Assert.True(AnthropicMessageEffort.Configured(catalog.Resolve("a/tools")));
-        Assert.False(AnthropicMessageEffort.Records(catalog.Resolve("a/tools")));
+        Assert.True(MessageEffort.Records(catalog.Resolve("a/wire")));
+        Assert.False(MessageEffort.Configured(catalog.Resolve("a/off")));
+        Assert.True(MessageEffort.Configured(catalog.Resolve("a/tools")));
+        Assert.False(MessageEffort.Records(catalog.Resolve("a/tools")));
         // Compact planning keeps the normal prefix: the same records and top level.
         var history = new[] { User("plan"), Model("steps"), Change("high", "low"), User("again") };
         string Planned(string purpose) =>
@@ -280,7 +280,7 @@ public sealed class AnthropicMessageEffortTests
         Assert.Equal(Planned("normal-turn"), Planned("compact-plan"));
         Assert.Contains("\"output_config\":{\"effort\":\"low\"}", Planned("compact-plan"));
         Assert.False(
-            AnthropicMessageEffort.Configured(
+            MessageEffort.Configured(
                 Parse(Obj("""{"providerType":"anthropic","models":["wire","off"]}""")).Resolve(Leaf)
             )
         );
@@ -288,7 +288,7 @@ public sealed class AnthropicMessageEffortTests
             var invalid in new[]
             {
                 """{"providerType":"anthropic","perMessageEffort":"yes","models":["wire","off"]}""",
-                """{"providerType":"openai-responses","perMessageEffort":true,"models":["wire","off"]}""",
+                """{"providerType":"openai-completions","perMessageEffort":true,"models":["wire","off"]}""",
                 """{"providerType":"anthropic","models":["wire",{"id":"off","perMessageEffort":1}]}""",
             }
         )
@@ -322,7 +322,7 @@ public sealed class AnthropicMessageEffortTests
             ConcreteRequestHistory.PrepareRequest(history, "b/third"),
             EffortChangeRecord.Is
         );
-        // Every other adapter ignores the record as a non-context row.
+        // Chat Completions ignores the record as a non-context row.
         var completions = CompletionsRequestSerializer.ConvertHistory(prepared, Leaf, "reasoning_content");
         Assert.DoesNotContain("effort", completions.ToJsonString());
     }
@@ -332,24 +332,24 @@ public sealed class AnthropicMessageEffortTests
     {
         var history = SessionHistory.FromJson([User("a"), Change("high", "low"), User("b")]);
         var low = new EffectiveRequestSelection(Leaf, "master", "low");
-        Assert.Null(AnthropicMessageEffort.Change(history, low, null));
+        Assert.Null(MessageEffort.Change(history, low, null));
         Assert.Equal(
             new EffortChangeRecord(Leaf, "low", "max"),
-            AnthropicMessageEffort.Change(history, low with { Effort = "max" }, null)
+            MessageEffort.Change(history, low with { Effort = "max" }, null)
         );
         var plain = SessionHistory.FromJson([User("a")]);
         Assert.Equal(
             new EffortChangeRecord(Leaf, "high", "low"),
-            AnthropicMessageEffort.Change(plain, low, low with { Effort = "high" })
+            MessageEffort.Change(plain, low, low with { Effort = "high" })
         );
         // Unknown baselines and `none` on either side keep the top-level behaviour.
-        Assert.Null(AnthropicMessageEffort.Change(plain, low, null));
+        Assert.Null(MessageEffort.Change(plain, low, null));
         Assert.Null(
-            AnthropicMessageEffort.Change(plain, low, low with { ModelId = "b/other", Effort = "high" })
+            MessageEffort.Change(plain, low, low with { ModelId = "b/other", Effort = "high" })
         );
-        Assert.Null(AnthropicMessageEffort.Change(plain, low, low with { Effort = "none" }));
+        Assert.Null(MessageEffort.Change(plain, low, low with { Effort = "none" }));
         Assert.Null(
-            AnthropicMessageEffort.Change(plain, low with { Effort = "none" }, low)
+            MessageEffort.Change(plain, low with { Effort = "none" }, low)
         );
     }
 

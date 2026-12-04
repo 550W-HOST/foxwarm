@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The UI-neutral layer of the Foxwarm Node desktop apps: pairing links, settings, the
+       connection-state model and its menu presentation, the en/zh-CN strings and the app
+       controller over the Node core. The Windows and macOS hosts render it natively. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Foxwarm.NodeApp</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <!-- Preserve the consuming target RID through the native-resource graph. -->
+    <IsRidAgnostic>false</IsRidAgnostic>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../Foxwarm.NodeCore/Foxwarm.NodeCore.csproj" />
+    <ProjectReference Include="../Foxwarm.NodePrimitives/Foxwarm.NodePrimitives.csproj" />
+  </ItemGroup>
+  <!-- Release builds pass FoxwarmBuild, the monotonic build number (commit time in seconds).
+       Update checks compare it with the channel manifest; development builds carry 0. -->
+  <ItemGroup Condition="'$(FoxwarmBuild)' != ''">
+    <AssemblyMetadata Include="FoxwarmBuild" Value="$(FoxwarmBuild)" />
+  </ItemGroup>
+</Project>

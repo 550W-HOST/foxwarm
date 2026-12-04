@@ -108,11 +108,24 @@ try {
   assert.equal(assigned.title, 'Card review'); assert.equal(completed.title, 'Card review')
   assert(assigned.body.startsWith('Review the cards.') && !assigned.body.includes('Status:'), assigned.body)
   assert(completed.body.startsWith(RESULT) && !completed.body.includes('Task completed:'), completed.body)
-  // Expanding shows the full body as delivered.
   const completedCard = `${timeline} [data-session-communication="received"][data-task-event="completed"]`
+  // A control is ready for a press once it lies inside its card, which clips its body while the
+  // height animates, and inside the chat viewport, so the press needs no scroll. Chat restores the
+  // reading position over the frames after a resize and reverts a scroll that isn't reader input.
+  const onScreen = selector => page.waitForFunction(selector => {
+    const control = document.querySelector(selector), card = control?.closest('[data-session-communication]')
+    const scroller = document.querySelector('[data-workbench-content-tab="chat:main"] .foxwarm-chat-messages')
+    if (!control || !card || !scroller) return false
+    const box = control.getBoundingClientRect(), bounds = [card.getBoundingClientRect(), scroller.getBoundingClientRect()]
+    return box.height > 0 && bounds.every(outer => box.top >= outer.top && box.bottom <= outer.bottom)
+  }, {}, selector)
+  const preview = selector => !!document.querySelector(selector + ' [data-task-preview]')
+  // Expanding shows the full body as delivered; collapsing returns to the preview.
   await page.click(`${completedCard} [aria-label="Expand message"]`)
   await page.waitForFunction(selector => document.querySelector(selector + ' [data-search-surface="communication"]').textContent.startsWith('Task completed: '), {}, completedCard)
+  await onScreen(`${completedCard} [aria-label="Collapse message"]`)
   await page.click(`${completedCard} [aria-label="Collapse message"]`)
+  await page.waitForFunction(preview, {}, completedCard)
   // Cards follow source order: the assignment and send after the script, the completion after them.
   assert(shown.indexOf(assigned) < shown.indexOf(completed))
 
@@ -126,9 +139,14 @@ try {
   await page.waitForFunction(() => /1\/1/.test(document.querySelector('[data-chat-search]')?.textContent || ''))
   await page.waitForFunction(selector => document.querySelector(selector + ' [data-search-surface="communication"]').textContent.startsWith('Task completed: '), {}, completedCard)
   await page.keyboard.press('Escape')
+  // Closing Search ends the reveal.
+  await page.waitForSelector('[data-chat-search]', { hidden: true })
+  await page.waitForFunction(preview, {}, completedCard)
 
   // The Task link opens Tasks with that Task selected.
-  await page.click(`${timeline} [data-task-link="${taskId}"]`)
+  const completedLink = `${completedCard} [data-task-link="${taskId}"]`
+  await onScreen(completedLink)
+  await page.click(completedLink)
   await page.waitForSelector(`[data-task-row="${taskId}"][data-selected], [data-task-card="${taskId}"][data-selected]`, { visible: true })
 
   // The inter-agent switch folds Task cards with To/From cards.

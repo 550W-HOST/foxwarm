@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
-import { formatActivityTime } from '../activityTime'
+import { formatRelativeTime } from '../i18n'
 import ContextMenu, { type ContextMenuAnchorRect } from './ContextMenu'
 import Select from './Select'
 
@@ -138,7 +138,7 @@ function statusText(entry: ServerEntry, checking: boolean): { text: string; tone
   if (checking) return { text: 'Checking…', tone: 'muted' }
   const observed = entry.observed
   if (!observed) return { text: 'Not checked yet', tone: 'muted' }
-  const at = formatActivityTime(observed.at)
+  const at = formatRelativeTime(observed.at)
   const title = new Date(observed.at).toLocaleString()
   if (observed.ok) {
     const tools = observed.toolCount === 1 ? '1 tool' : `${observed.toolCount ?? 0} tools`

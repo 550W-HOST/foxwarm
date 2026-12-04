@@ -26,6 +26,8 @@ import { ApprovalDecisionForm } from './ApprovalCard'
 import { approvalToolLabel, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
 
 const isTextEntry = (target: EventTarget | null) => target instanceof HTMLElement && (target.tagName === 'TEXTAREA' || target.tagName === 'INPUT' && ['text', 'password'].includes((target as HTMLInputElement).type))
 
@@ -44,6 +46,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
   compact?: boolean
   sendKeyMode?: SendKeyMode
 }) {
+  const { t } = useI18n()
   const [{ entries: draft, step, note, noteOpen }, updateDraft] = useQuestionAnswerDraft(sessionId, record)
   const setStep = (change: (value: number) => number) => updateDraft(current => ({ ...current, step: change(current.step) }))
   const [pending, setPending] = useState(false)
@@ -71,7 +74,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
       await onSubmit(body)
       setSecretValues({})
     } catch (cause) {
-      setError(cause instanceof QuestionAnswerError && cause.notOpen ? 'This question was already resolved.' : cause instanceof Error ? cause.message : 'The answer could not be sent.')
+      setError(cause instanceof QuestionAnswerError && cause.notOpen ? t('questions.alreadyResolved') : cause instanceof Error ? cause.message : t('questions.sendFailed'))
     } finally { setPending(false) }
   }
   const canSubmit = canSubmitQuestionDraft(draft, record.questions, secretValues)
@@ -105,7 +108,7 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
     <div ref={rootRef} tabIndex={-1} onKeyDown={handleKeyDown} data-question-form={record.id} className="min-w-0 outline-none">
       {total > 1 && (
         <div className="mb-2 flex items-center gap-2 text-xs text-fw-text-muted">
-          <span>Question {step + 1} of {total}</span>
+          <span>{t('questions.step', { step: step + 1, total })}</span>
           <span className="flex gap-1" aria-hidden="true">
             {record.questions.map((_, index) => <span key={index} className={`h-1.5 w-4 rounded-full ${index === step ? 'bg-fw-accent' : isQuestionAnswered(record.questions[index], draft[index], secretValues[index]) ? 'bg-fw-accent/40' : 'bg-fw-border'}`} />)}
           </span>
@@ -116,28 +119,28 @@ export function QuestionAnswerForm({ sessionId, record, onSubmit, focusToken = 0
         : <QuestionBody question={question} entry={entry} onChange={update} otherId={otherId} compact={compact} disabled={pending} />}
       {noteOpen ? (
         <label className="mt-2 block text-xs text-fw-text-muted">
-          Note
-          <textarea value={note} onChange={event => { const value = event.target.value; updateDraft(current => ({ ...current, note: value })) }} rows={2} disabled={pending} placeholder="Add context for your answer"
+          {t('questions.note')}
+          <textarea value={note} onChange={event => { const value = event.target.value; updateDraft(current => ({ ...current, note: value })) }} rows={2} disabled={pending} placeholder={t('questions.notePlaceholder')}
             className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
         </label>
       ) : (
-        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">Add a note</button>
+        <button type="button" onClick={() => updateDraft(current => ({ ...current, noteOpen: true }))} className="mt-2 text-xs text-fw-text-muted hover:text-fw-text hover:underline">{t('questions.addNote')}</button>
       )}
       {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         {step > 0 && (
           <button type="button" disabled={pending} onClick={() => setStep(value => value - 1)} className="inline-flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
-            <ChevronLeft size={14} aria-hidden="true" />Back
+            <ChevronLeft size={14} aria-hidden="true" />{t('questions.back')}
           </button>
         )}
-        <button type="button" disabled={pending} onClick={() => void send(buildQuestionSkipBody(note))} className="rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">Skip</button>
+        <button type="button" disabled={pending} onClick={() => void send(buildQuestionSkipBody(note))} className="rounded-md px-2.5 py-1.5 text-sm text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">{t('questions.skip')}</button>
         <span className="flex-1" />
         {last ? (
           <button type="button" disabled={pending || !canSubmit} onClick={submit} title={shortcut} aria-keyshortcuts={ariaShortcut} className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50">
-            {pending ? 'Sending…' : 'Submit'}
+            {pending ? t('approvals.sending') : t('questions.submit')}
           </button>
         ) : (
-          <button type="button" disabled={pending} onClick={advance} title={shortcut} aria-keyshortcuts={ariaShortcut} className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">Next</button>
+          <button type="button" disabled={pending} onClick={advance} title={shortcut} aria-keyshortcuts={ariaShortcut} className="rounded-md bg-fw-accent px-3 py-1.5 text-sm font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50">{t('questions.next')}</button>
         )}
       </div>
     </div>
@@ -152,11 +155,12 @@ function QuestionBody({ question, entry, onChange, otherId, compact, disabled }:
   compact: boolean
   disabled: boolean
 }) {
+  const { t } = useI18n()
   const options = question.options || []
   return (
     <fieldset className="min-w-0" disabled={disabled}>
       <legend className={`mb-2 whitespace-pre-wrap break-words font-medium text-fw-text-strong ${compact ? 'text-sm' : 'text-[15px]'}`}>{question.question}</legend>
-      {question.multiSelect && options.length > 0 && <div className="-mt-1 mb-2 text-xs text-fw-text-muted">Choose one or more</div>}
+      {question.multiSelect && options.length > 0 && <div className="-mt-1 mb-2 text-xs text-fw-text-muted">{t('questions.chooseMany')}</div>}
       {options.length > 0 && (
         <div role={question.multiSelect ? 'group' : 'radiogroup'} className="flex flex-col gap-1">
           {options.map((option, index) => {
@@ -177,7 +181,7 @@ function QuestionBody({ question, entry, onChange, otherId, compact, disabled }:
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5 text-sm text-fw-text-strong">
                     <span className="break-words">{option.label}</span>
-                    {option.recommended && <span className="rounded bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">Recommended</span>}
+                    {option.recommended && <span className="rounded bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('questions.recommended')}</span>}
                   </span>
                   {option.description && <span className="mt-0.5 block break-words text-xs text-fw-text-muted">{option.description}</span>}
                 </span>
@@ -187,13 +191,13 @@ function QuestionBody({ question, entry, onChange, otherId, compact, disabled }:
           })}
         </div>
       )}
-      <label htmlFor={otherId} className={`block text-xs text-fw-text-muted ${options.length ? 'mt-2' : ''}`}>{options.length ? 'Other' : 'Your answer'}</label>
+      <label htmlFor={otherId} className={`block text-xs text-fw-text-muted ${options.length ? 'mt-2' : ''}`}>{options.length ? t('questions.other') : t('questions.yourAnswer')}</label>
       <textarea
         id={otherId}
         value={entry.text}
         rows={options.length ? 1 : 2}
         onChange={event => onChange({ ...entry, text: event.target.value })}
-        placeholder={options.length ? 'Write a different answer' : 'Write your answer'}
+        placeholder={options.length ? t('questions.otherPlaceholder') : t('questions.answerPlaceholder')}
         className={`mt-1 block max-h-40 w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none [field-sizing:content] placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring ${options.length ? '' : 'min-h-[3.375rem]'}`}
       />
     </fieldset>
@@ -209,6 +213,7 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
   compact: boolean
   disabled: boolean
 }) {
+  const { t, rich } = useI18n()
   const secret = question.secret!
   return (
     <fieldset className="min-w-0" disabled={disabled} data-question-secret={secret.name}>
@@ -216,10 +221,12 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
       <div className="mb-2 flex min-w-0 items-start gap-1.5 text-xs text-fw-text-muted">
         <KeyRound size={13} aria-hidden="true" className="mt-0.5 shrink-0" />
         <span className="min-w-0 break-words">
-          Saved as secret <span className="font-mono text-fw-text">{secret.name}</span>{secret.description ? ` · ${secret.description}` : ''}. The agent can use it without seeing it.
+          {secret.description
+            ? rich('questions.secretSavedDescription', { name: <span className="font-mono text-fw-text">{secret.name}</span>, description: secret.description })
+            : rich('questions.secretSaved', { name: <span className="font-mono text-fw-text">{secret.name}</span> })}
         </span>
       </div>
-      <label htmlFor={inputId} className="block text-xs text-fw-text-muted">Value</label>
+      <label htmlFor={inputId} className="block text-xs text-fw-text-muted">{t('questions.value')}</label>
       <input
         id={inputId}
         type="password"
@@ -235,9 +242,10 @@ function SecretQuestionBody({ question, value, onChange, inputId, compact, disab
 
 /** Collapsed outcome of a resolved question set. */
 export function QuestionOutcome({ record }: { record: QuestionRecord }) {
+  const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
   const summary = record.status === 'answered'
-    ? record.questions.length === 1 ? questionContentSummary(describeQuestionAnswer(record, 0), record.answer?.viaMessage) : `${record.questions.length} questions answered`
+    ? record.questions.length === 1 ? questionContentSummary(describeQuestionAnswer(record, 0), record.answer?.viaMessage) : t('questions.answeredCount', { count: record.questions.length })
     : record.status === 'closed' ? questionContentSummary(record.closeNote || '') : ''
   return (
     <div className="min-w-0">
@@ -251,10 +259,10 @@ export function QuestionOutcome({ record }: { record: QuestionRecord }) {
           {record.questions.map((question, index) => (
             <div key={index} className="min-w-0">
               <dt className="mb-1 text-fw-text-muted"><QuestionContent text={question.question} /></dt>
-              {record.status === 'answered' && <dd className="min-w-0 rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={describeQuestionAnswer(record, index) || 'No answer'} viaMessage={record.answer?.viaMessage} /></dd>}
+              {record.status === 'answered' && <dd className="min-w-0 rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={describeQuestionAnswer(record, index) || t('questions.noAnswer')} viaMessage={record.answer?.viaMessage} /></dd>}
             </div>
           ))}
-          {record.answer?.note && <div className="text-fw-text-muted"><span className="text-xs">Note</span><QuestionContent text={record.answer.note} /></div>}
+          {record.answer?.note && <div className="text-fw-text-muted"><span className="text-xs">{t('questions.note')}</span><QuestionContent text={record.answer.note} /></div>}
           {record.status === 'closed' && record.closeNote && <div className="text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
         </dl>
       )}
@@ -263,6 +271,7 @@ export function QuestionOutcome({ record }: { record: QuestionRecord }) {
 }
 
 function QuestionPreview({ questions }: { questions: QuestionItem[] }) {
+  const { t, rich } = useI18n()
   const [details, setDetails] = useState(false)
   const hasDetails = questions.some(question => question.options?.some(option => option.description))
   return (
@@ -273,7 +282,7 @@ function QuestionPreview({ questions }: { questions: QuestionItem[] }) {
           {question.secret && (
             <div className="mt-1 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
               <KeyRound size={13} aria-hidden="true" className="shrink-0" />
-              <span className="min-w-0 truncate">Secret <span className="font-mono">{question.secret.name}</span></span>
+              <span className="min-w-0 truncate">{rich('questions.secret', { name: <span className="font-mono">{question.secret.name}</span> })}</span>
             </div>
           )}
           {!!question.options?.length && (
@@ -281,7 +290,7 @@ function QuestionPreview({ questions }: { questions: QuestionItem[] }) {
               {question.options.map(option => (
                 <li key={option.label} className="min-w-0 break-words">
                   <span className="text-fw-text">{option.label}</span>
-                  {option.recommended && <span className="ml-1.5 rounded bg-fw-accent-surface px-1 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">Recommended</span>}
+                  {option.recommended && <span className="ml-1.5 rounded bg-fw-accent-surface px-1 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('questions.recommended')}</span>}
                   {details && option.description && <span className="block text-xs">{option.description}</span>}
                 </li>
               ))}
@@ -291,7 +300,7 @@ function QuestionPreview({ questions }: { questions: QuestionItem[] }) {
       ))}
       {hasDetails && (
         <button type="button" aria-expanded={details} onClick={event => { event.stopPropagation(); setDetails(value => !value) }} className="self-start text-xs text-fw-text-muted hover:text-fw-text hover:underline">
-          {details ? 'Hide option details' : 'Show option details'}
+          {details ? t('questions.hideDetails') : t('questions.showDetails')}
         </button>
       )}
     </div>
@@ -304,6 +313,7 @@ const cardClass = (tone: 'open' | 'waiting' | 'resolved') => `my-1 min-w-0 round
 
 /** Timeline presentation of an `ask_user` call: an answer card while open, its outcome after. */
 export function AskUserToolCard({ call, response }: { call: FunctionCall; response?: FunctionResponse }) {
+  const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const args = askUserArgs(call)
   const questionId = askUserQuestionId(args, response?.response)
@@ -318,7 +328,7 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
     return (
       <div data-ask-user-close={args.close} className="my-1 flex min-w-0 items-center gap-1.5 px-1 text-xs text-fw-text-muted">
         <X size={13} aria-hidden="true" className="shrink-0" />
-        <span className="shrink-0">{error ? 'Could not close a question' : 'Closed a question'}</span>
+        <span className="shrink-0">{error ? t('questions.closeFailed') : t('questions.closed')}</span>
         {typeof args.closeNote === 'string' && args.closeNote && <span className="min-w-0 truncate">· {args.closeNote}</span>}
       </div>
     )
@@ -331,18 +341,18 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
       onClick={tone !== 'resolved' && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
       <header className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
         <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : tone === 'open' ? 'text-fw-accent' : ''}`} />
-        <span>{asked.length > 1 ? 'Questions for you' : 'Question for you'}</span>
-        {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">Waiting for your answer</span>}
-        {tone === 'open' && <span className="ml-auto shrink-0">Pending</span>}
+        <span>{t('questions.forYou', { count: asked.length })}</span>
+        {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
+        {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
       </header>
       {error ? (
-        <><QuestionPreview questions={asked} /><div className="mt-2 text-xs text-fw-danger">The question could not be asked.</div></>
+        <><QuestionPreview questions={asked} /><div className="mt-2 text-xs text-fw-danger">{t('questions.askFailed')}</div></>
       ) : record?.status === 'open' && questions ? (
         <>
           <QuestionPreview questions={record.questions} />
           <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)}
             className="mt-2 inline-flex items-center gap-1 rounded-md border border-fw-border bg-fw-surface px-2.5 py-1 text-sm text-fw-text-strong hover:bg-fw-hover">
-            Answer below
+            {t('questions.answerBelow')}
           </button>
         </>
       ) : record ? (
@@ -361,9 +371,9 @@ const dockItemTitle = (item: DockItem): string => item.kind === 'approval'
   : item.record.questions[0]?.question || ''
 
 function dockHeading(approvals: number, questions: number): string {
-  if (!questions) return approvals === 1 ? 'Tool call needs approval' : `${approvals} tool calls need approval`
-  if (!approvals) return questions === 1 ? 'Open question' : `${questions} open questions`
-  return `${approvals + questions} open requests`
+  if (!questions) return t('questions.dock.approvals', { count: approvals })
+  if (!approvals) return t('questions.dock.questions', { count: questions })
+  return t('questions.dock.requests', { count: approvals + questions })
 }
 
 /**
@@ -371,6 +381,7 @@ function dockHeading(approvals: number, questions: number): string {
  * agent always waits on, then open questions answerable in place.
  */
 export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { isMobile?: boolean; sendKeyMode?: SendKeyMode }) {
+  const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const open = questions?.open || []
   const approvals = questions?.approvals || []
@@ -398,20 +409,20 @@ export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { i
   const isExpanded = expanded ?? waitingAny
   const isWaiting = (item: DockItem) => item.kind === 'approval' || questions.waitingIds.has(item.id)
   const Icon = approvals.length ? ShieldAlert : MessageCircleQuestion
-  const waitingLabel = approvals.length ? 'Waiting for approval' : 'Waiting for your answer'
+  const waitingLabel = approvals.length ? t('approvals.status.pending') : t('questions.waitingForAnswer')
   return (
     <div data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
       <button type="button" aria-expanded={isExpanded} onClick={() => setExpanded(!isExpanded)} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
         <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals.length, open.length)}</span>
         {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {dockItemTitle(current)}</span>}
-        {waitingAny && <span className="ml-auto shrink-0 text-xs font-medium text-fw-warning">{isMobile ? 'Waiting' : waitingLabel}</span>}
+        {waitingAny && <span className="ml-auto shrink-0 text-xs font-medium text-fw-warning">{isMobile ? t('questions.waiting') : waitingLabel}</span>}
         <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
         <div className="max-h-[min(55vh,28rem)] overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
           {ordered.length > 1 && (
-            <div role="tablist" aria-label="Open requests" className="mb-2 flex flex-wrap gap-1">
+            <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
               {ordered.map((item, index) => (
                 <button key={item.id} type="button" role="tab" aria-selected={item.id === current.id} data-dock-item={item.kind} onClick={() => setSelectedId(item.id)}
                   className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${item.id === current.id ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
@@ -425,7 +436,7 @@ export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { i
             <ApprovalDecisionForm key={current.id} record={current.record} sessionId={questions.sessionId} focusToken={current.id === request?.questionId ? focusToken : 0} onDecide={body => questions.decide(current.id, body)} />
           ) : (
             <>
-              {!isWaiting(current) && <div className="mb-1 text-xs text-fw-text-muted">The agent keeps working while this is open.</div>}
+              {!isWaiting(current) && <div className="mb-1 text-xs text-fw-text-muted">{t('questions.agentKeepsWorking')}</div>}
               <QuestionAnswerForm key={current.id} sessionId={questions.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={current.id === request?.questionId ? focusToken : 0} onSubmit={body => questions.submit(current.id, body)} />
             </>
           )}
@@ -455,23 +466,24 @@ export function isStructuredQuestionAnswer(meta: unknown): meta is QuestionAnswe
 
 /** User-bubble content for a card or dock answer: question and answer pairs, without protocol text. */
 export function QuestionAnswerBubble({ answer }: { answer: QuestionAnswerMeta }) {
+  const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const texts = answer.questions?.length ? answer.questions : questions?.byId.get(answer.questionId || '')?.questions.map(item => item.question) || []
   const skipped = answer.status === 'skipped'
   return (
     <div data-question-answer-bubble={skipped ? 'skipped' : 'answered'} className="flex min-w-0 flex-col gap-1.5 text-sm">
-      {skipped && <div className="font-medium">Skipped {texts.length > 1 ? 'the questions' : 'the question'}</div>}
+      {skipped && <div className="font-medium">{t('questions.skipped', { count: texts.length })}</div>}
       {texts.map((question, index) => {
         const entry = answer.answers?.[index]
         const value = entry?.secret ? storedSecretLabel(entry.secret) : [...(entry?.selected || []), ...(entry?.text ? [entry.text] : [])].join('; ')
         return (
           <div key={index} className="min-w-0">
             <div className="text-xs opacity-75"><QuestionContent text={question} userBubble /></div>
-            {!skipped && <QuestionContent text={value || 'No answer'} userBubble />}
+            {!skipped && <QuestionContent text={value || t('questions.noAnswer')} userBubble />}
           </div>
         )
       })}
-      {answer.note && <div className="text-xs"><span className="opacity-75">Note: </span><QuestionContent text={answer.note} userBubble /></div>}
+      {answer.note && <div className="text-xs"><span className="opacity-75">{t('questions.noteLabel')}</span><QuestionContent text={answer.note} userBubble /></div>}
     </div>
   )
 }

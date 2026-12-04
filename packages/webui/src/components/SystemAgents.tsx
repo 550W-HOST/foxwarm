@@ -8,7 +8,9 @@ import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
 import { API_BASE_PATH } from '../config'
 import { getStatusTone } from './SystemShared'
-import { formatActivityTime } from '../activityTime'
+import { formatRelativeTime, t } from '../i18n'
+import { useI18n } from '../i18n/react'
+import type { MessageKey } from '../i18n/core'
 import { SystemEmptyDetail, SystemSplit, useSystemSplit } from './SystemSplit'
 import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHeading, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionStateText, sessionShortName } from './SystemSessions'
@@ -21,8 +23,12 @@ export type AgentRegistryEntry = {
   createdBy: string | null
   /** Root-first creator ancestry ending with this Agent; null when it can't be resolved. */
   creatorChain: string[] | null
-  /** This Agent's own rule layer. */
-  rules: unknown[]
+  /** This Agent's own rule layer: a rule list or a `{ script, data? }` generator. */
+  rules: unknown[] | { script: string; data?: unknown }
+  /** Expanded rule list produced from `rules` (for read-only preview). */
+  expandedRules?: unknown[]
+  /** Parse error if the stored local rule layer cannot be expanded. */
+  rulesError?: string
   ruleCount: number
   inheritable: boolean
   restricted: boolean
@@ -39,12 +45,12 @@ export type AgentRegistryEntry = {
   memoryLastModified: number | null
 }
 
-export type AgentRegistryChanges = AgentSettingsChanges | { rules: unknown[] }
+export type AgentRegistryChanges = AgentSettingsChanges | { rules: unknown[] | { script: string; data?: unknown } }
 
 export type AgentMemoryFile = { path: string; absolutePath: string; size: number; modifiedAt: number }
 
 export type AgentTab = 'overview' | 'prompt' | 'rules' | 'settings'
-const AGENT_TABS: Array<[AgentTab, string]> = [['overview', 'Overview'], ['prompt', 'Prompt'], ['rules', 'Rules'], ['settings', 'Settings']]
+const AGENT_TABS = [['overview', 'systemAgents.tab.overview'], ['prompt', 'systemAgents.tab.prompt'], ['rules', 'systemAgents.tab.rules'], ['settings', 'systemAgents.tab.settings']] as const satisfies ReadonlyArray<readonly [AgentTab, MessageKey]>
 
 /** Creator-tree order: each Agent after its creator; `main` first, then by name. */
 export function creatorTreeOrder(agents: AgentRegistryEntry[]) {
@@ -69,14 +75,20 @@ export function creatorTreeOrder(agents: AgentRegistryEntry[]) {
   return rows
 }
 
+/** The access sentence, followed by the one naming the ancestors whose rules also apply. */
+const withAncestors = (access: string, ancestors: string[]) =>
+  ancestors.length ? t('common.sentences', { first: access, second: t('systemAgents.access.ancestors', { names: joinNames(ancestors) }) }) : access
+
 function AgentRulesPill({ agent }: { agent: AgentRegistryEntry }) {
-  if (agent.isolationMigration?.failClosed || agent.creatorChain === null) return pill('Blocked', 'danger')
-  if (agent.restricted) return pill(<><Lock className="h-2.5 w-2.5" />Allowlist</>, 'warning')
-  if (agent.ruleCount) return pill(`${agent.ruleCount} rule${agent.ruleCount === 1 ? '' : 's'}`, 'neutral')
+  const { t } = useI18n()
+  if (agent.isolationMigration?.failClosed || agent.creatorChain === null) return pill(t('systemAgents.pill.blocked'), 'danger')
+  if (agent.restricted) return pill(<><Lock className="h-2.5 w-2.5" />{t('systemAgents.pill.allowlist')}</>, 'warning')
+  if (agent.ruleCount) return pill(t('systemAgents.pill.rules', { count: agent.ruleCount }), 'neutral')
   return null
 }
 
 function AgentList({ agents, selectedId, onSelect, onCreateSession }: { agents: AgentRegistryEntry[]; selectedId: string | null; onSelect: (id: string) => void; onCreateSession?: (id: string) => void }) {
+  const { t } = useI18n()
   const rows = useMemo(() => creatorTreeOrder(agents), [agents])
   return (
     <ul className="space-y-0.5" data-system-agent-list>
@@ -94,13 +106,13 @@ function AgentList({ agents, selectedId, onSelect, onCreateSession }: { agents: 
               <span className={`h-2 w-2 shrink-0 rounded-full ${active ? 'bg-fw-accent' : 'bg-fw-border-strong'}`} aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-[13px] font-semibold text-fw-text-strong">{agent.id}</span><AgentRulesPill agent={agent} /></div>
-                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.inherit ? `memory from ${agent.inherit}` : 'own memory', agent.defaultNode ? `starts on ${agent.defaultNode}` : ''].filter(Boolean).join(' · ')}</div>
+                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
               </div>
               <div className="shrink-0 text-right text-[11px] tabular-nums text-fw-text-muted">
-                {active ? <div className="font-medium text-fw-accent">{active} active</div> : <div>{agent.sessionCount} session{agent.sessionCount === 1 ? '' : 's'}</div>}
-                <div>{agent.lastActivity ? formatActivityTime(agent.lastActivity) : '—'}</div>
+                {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}
+                <div>{agent.lastActivity ? formatRelativeTime(agent.lastActivity) : '—'}</div>
               </div>
-              {onCreateSession ? <button type="button" aria-label={`New session for ${agent.id}`} title="New session" onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><Plus className="h-3.5 w-3.5" /></button> : null}
+              {onCreateSession ? <button type="button" aria-label={t('systemAgents.newSessionFor', { agent: agent.id })} title={t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><Plus className="h-3.5 w-3.5" /></button> : null}
             </div>
           </li>
         )
@@ -134,9 +146,10 @@ function useAgentSessions(agent: AgentRegistryEntry, live: Session[]) {
 }
 
 function AgentSessionList({ sessions, total, now, onInspect, onOpen, onShowAll }: { sessions: Session[] | null; total: number; now: number; onInspect: (id: string) => void; onOpen: (id: string) => void; onShowAll: () => void }) {
+  const { t } = useI18n()
   const [all, setAll] = useState(false)
-  if (!sessions) return <div className="text-xs text-fw-text-muted">Loading…</div>
-  if (!sessions.length) return <div className="text-xs text-fw-text-muted">No sessions yet.</div>
+  if (!sessions) return <div className="text-xs text-fw-text-muted">{t('common.loading')}</div>
+  if (!sessions.length) return <div className="text-xs text-fw-text-muted">{t('systemAgents.sessions.empty')}</div>
   const limit = 8
   return (
     <div>
@@ -146,15 +159,15 @@ function AgentSessionList({ sessions, total, now, onInspect, onOpen, onShowAll }
             <span className={`h-2 w-2 shrink-0 rounded-full ${getStatusTone(session)}`} aria-hidden />
             <button type="button" onClick={() => onInspect(session.id)} className="min-w-0 flex-1 truncate text-left font-medium text-fw-text-strong hover:text-fw-accent" title={session.id}>{sessionShortName(session)}</button>
             <SessionStateText session={session} now={now} />
-            <span className="shrink-0 text-fw-text-muted">{session.lastMessageTime ? formatActivityTime(session.lastMessageTime) : '—'}</span>
-            <button type="button" onClick={() => onOpen(session.id)} aria-label={`Open ${session.id}`} title="Open session" className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
+            <span className="shrink-0 text-fw-text-muted">{session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : '—'}</span>
+            <button type="button" onClick={() => onOpen(session.id)} aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
           </li>
         ))}
       </ul>
       {/* The inspector loads the newest Sessions; the Sessions section lists all of them. */}
       {total > sessions.length && (all || sessions.length <= limit)
-        ? <button type="button" data-agent-sessions-all onClick={onShowAll} className="mt-1 text-xs font-medium text-fw-accent hover:underline">Show all {total} in Sessions</button>
-        : sessions.length > limit ? <button type="button" onClick={() => setAll(value => !value)} className="mt-1 text-xs font-medium text-fw-accent hover:underline">{all ? 'Show fewer' : `Show all ${sessions.length}`}</button> : null}
+        ? <button type="button" data-agent-sessions-all onClick={onShowAll} className="mt-1 text-xs font-medium text-fw-accent hover:underline">{t('systemAgents.sessions.showAllInSessions', { count: total })}</button>
+        : sessions.length > limit ? <button type="button" onClick={() => setAll(value => !value)} className="mt-1 text-xs font-medium text-fw-accent hover:underline">{all ? t('systemAgents.sessions.showFewer') : t('systemAgents.sessions.showAll', { count: sessions.length })}</button> : null}
     </div>
   )
 }
@@ -163,6 +176,7 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
   agent: AgentRegistryEntry; agents: AgentRegistryEntry[]; nodes: WebUiNodeTarget[]; installDefaultNode: string | null
   onSave: (agentId: string, changes: AgentRegistryChanges) => Promise<void>; onDelete: (agentId: string) => Promise<void>
 }) {
+  const { t, rich } = useI18n()
   const [draft, setDraft] = useState<AgentSettingsDraft>(EMPTY_AGENT_SETTINGS)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -176,17 +190,17 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
       <AgentSettingsFields value={draft} onChange={setDraft} agentId={agent.id} agents={agents} nodes={nodes} installDefaultNode={installDefaultNode} disabled={saving}
         inheritanceChain={<div className="mt-2 flex flex-wrap items-center gap-1 text-xs text-fw-text-muted">{agent.inheritanceChain.map((item, index) => <span key={item} className="inline-flex items-center gap-1"><span className={`rounded px-1.5 py-0.5 ${item === agent.id ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40' : 'bg-fw-neutral-surface dark:bg-fw-surface-raised'}`}>{item}</span>{index < agent.inheritanceChain.length - 1 ? <ChevronRight className="h-3 w-3" /> : null}</span>)}</div>} />
       <div className="mt-4 flex justify-end gap-2">
-        <button type="button" data-agent-settings-reset disabled={!dirty || saving} onClick={() => setDraft(agentSettingsDraft(agent))} className="rounded-lg px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover disabled:opacity-40">Reset</button>
-        <button type="button" data-agent-settings-save disabled={!dirty || saving} onClick={() => { void run(() => onSave(agent.id, agentSettingsChanges(draft))) }} className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-40"><Save className="h-3.5 w-3.5" />{saving ? 'Saving…' : 'Save agent settings'}</button>
+        <button type="button" data-agent-settings-reset disabled={!dirty || saving} onClick={() => setDraft(agentSettingsDraft(agent))} className="rounded-lg px-3 py-1.5 text-xs text-fw-text hover:bg-fw-hover disabled:opacity-40">{t('systemAgents.settings.reset')}</button>
+        <button type="button" data-agent-settings-save disabled={!dirty || saving} onClick={() => { void run(() => onSave(agent.id, agentSettingsChanges(draft))) }} className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-40"><Save className="h-3.5 w-3.5" />{saving ? t('systemAgents.saving') : t('systemAgents.settings.save')}</button>
       </div>
       <section className="mt-5 border-t border-fw-border-muted pt-4">
-        {agent.id === 'main' ? <p className="text-xs text-fw-text-muted">The main agent cannot be deleted.</p> : !deleteOpen ? (
-          <button type="button" data-agent-delete onClick={() => setDeleteOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-fw-danger hover:bg-fw-danger-surface"><Trash2 className="h-3.5 w-3.5" />Delete agent</button>
+        {agent.id === 'main' ? <p className="text-xs text-fw-text-muted">{t('systemAgents.settings.mainCannotDelete')}</p> : !deleteOpen ? (
+          <button type="button" data-agent-delete onClick={() => setDeleteOpen(true)} className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1.5 text-xs font-medium text-fw-danger hover:bg-fw-danger-surface"><Trash2 className="h-3.5 w-3.5" />{t('systemAgents.settings.delete')}</button>
         ) : (
           <div className="rounded-lg border border-fw-danger-border bg-fw-danger-surface/50 p-3 dark:bg-fw-danger-surface-strong/20">
-            <p className="text-xs leading-5 text-fw-danger">Deletes {agent.sessionCount} session(s), this workspace, and self-owned memory. Durable session archives remain reserved. Type <strong>{agent.id}</strong> to confirm.</p>
-            <input value={confirm} onChange={event => setConfirm(event.target.value)} aria-label="Agent name" className="mt-2 w-full rounded-md border border-fw-danger-border bg-fw-surface px-2.5 py-1.5 font-mono text-xs outline-none dark:bg-fw-canvas" />
-            <div className="mt-2 flex gap-2"><button type="button" onClick={() => { setDeleteOpen(false); setConfirm('') }} className="flex-1 rounded-md border border-fw-border px-2 py-1.5 text-xs">Cancel</button><button type="button" disabled={confirm !== agent.id || saving} onClick={() => { void run(() => onDelete(agent.id)) }} className="flex-1 rounded-md bg-fw-danger px-2 py-1.5 text-xs font-medium text-fw-text-inverse disabled:opacity-40">Delete</button></div>
+            <p className="text-xs leading-5 text-fw-danger">{rich('systemAgents.settings.deleteConfirm', { count: agent.sessionCount, agent: <strong>{agent.id}</strong> })}</p>
+            <input value={confirm} onChange={event => setConfirm(event.target.value)} aria-label={t('systemAgents.settings.agentName')} className="mt-2 w-full rounded-md border border-fw-danger-border bg-fw-surface px-2.5 py-1.5 font-mono text-xs outline-none dark:bg-fw-canvas" />
+            <div className="mt-2 flex gap-2"><button type="button" onClick={() => { setDeleteOpen(false); setConfirm('') }} className="flex-1 rounded-md border border-fw-border px-2 py-1.5 text-xs">{t('common.cancel')}</button><button type="button" disabled={confirm !== agent.id || saving} onClick={() => { void run(() => onDelete(agent.id)) }} className="flex-1 rounded-md bg-fw-danger px-2 py-1.5 text-xs font-medium text-fw-text-inverse disabled:opacity-40">{t('systemAgents.settings.deleteConfirmButton')}</button></div>
           </div>
         )}
       </section>
@@ -225,6 +239,7 @@ export type SystemAgentsProps = {
 }
 
 function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: SystemAgentsProps }) {
+  const { t, rich } = useI18n()
   const sessions = useAgentSessions(agent, props.sessions)
   const { tab, onTabChange: setTab } = props
   const showAgent = (id: string) => props.onSelect(id)
@@ -236,19 +251,19 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
           <div className="min-w-0">
             <h2 className="truncate text-base font-semibold text-fw-text-strong">{agent.id}</h2>
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fw-text-muted">
-              <span>{agent.inherit ? <>Memory from <span className="text-fw-text-strong">{agent.inherit}</span></> : 'Own memory'}</span>
-              {agent.createdBy ? <span>Created by <span className="text-fw-text-strong">{agent.createdBy}</span></span> : null}
-              <span>Starts on <span className="text-fw-text-strong">{agent.defaultNode || props.installDefaultNode || 'master'}</span></span>
+              <span>{agent.inherit ? rich('systemAgents.inspector.memoryFrom', { agent: <span className="text-fw-text-strong">{agent.inherit}</span> }) : t('systemAgents.inspector.ownMemory')}</span>
+              {agent.createdBy ? <span>{rich('systemAgents.inspector.createdBy', { agent: <span className="text-fw-text-strong">{agent.createdBy}</span> })}</span> : null}
+              <span>{rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
             </div>
           </div>
-          <button type="button" data-agent-new-session onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text"><Plus className="h-3.5 w-3.5" />New session</button>
+          <button type="button" data-agent-new-session onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
         </div>
-        {agent.isolationMigration?.failClosed ? <p data-agent-migration-blocked className="mt-3 rounded-lg bg-fw-warning-surface px-3 py-2 text-xs leading-5 text-fw-warning dark:bg-fw-warning-surface-strong/40">Every tool call of this agent is blocked: {agent.isolationMigration.failClosed} Replace its rules to restore access.</p>
-          : agent.isolationMigration ? <p data-agent-migration className="mt-2 text-xs leading-5 text-fw-text-muted">Rules generated from legacy isolation{agent.isolationMigration.automatic ? ' at startup' : ''}.</p> : null}
-        <div className="-mb-px mt-3 flex gap-4 overflow-x-auto text-xs" role="tablist" aria-label="Agent details">
+        {agent.isolationMigration?.failClosed ? <p data-agent-migration-blocked className="mt-3 rounded-lg bg-fw-warning-surface px-3 py-2 text-xs leading-5 text-fw-warning dark:bg-fw-warning-surface-strong/40">{t('systemAgents.inspector.blocked', { reason: agent.isolationMigration.failClosed })}</p>
+          : agent.isolationMigration ? <p data-agent-migration className="mt-2 text-xs leading-5 text-fw-text-muted">{agent.isolationMigration.automatic ? t('systemAgents.inspector.migratedAtStartup') : t('systemAgents.inspector.migrated')}</p> : null}
+        <div className="-mb-px mt-3 flex gap-4 overflow-x-auto text-xs" role="tablist" aria-label={t('systemAgents.inspector.details')}>
           {AGENT_TABS.map(([id, label]) => (
             <button key={id} type="button" role="tab" aria-selected={tab === id} data-agent-tab={id} onClick={() => setTab(id)} className={`whitespace-nowrap border-b-2 pb-2 font-medium ${tab === id ? 'border-fw-accent text-fw-text-strong' : 'border-transparent text-fw-text-muted hover:text-fw-text'}`}>
-              {label}{id === 'rules' && agent.ruleCount > 0 ? <span className="ml-1 text-fw-text-muted">{agent.ruleCount}</span> : null}
+              {t(label)}{id === 'rules' && agent.ruleCount > 0 ? <span className="ml-1 text-fw-text-muted">{agent.ruleCount}</span> : null}
             </button>
           ))}
         </div>
@@ -256,20 +271,23 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
       <div className="p-4" role="tabpanel" data-agent-tab-panel={tab}>
         {tab === 'overview' ? (
           <div className="space-y-5">
-            <section><h3 className={systemHeading}>Sessions</h3><div className="mt-1.5"><AgentSessionList sessions={sessions} total={agent.sessionCount} now={props.now} onInspect={props.onInspectSession} onOpen={props.onOpenSession} onShowAll={() => props.onShowAgentSessions(agent.id)} /></div></section>
+            <section><h3 className={systemHeading}>{t('systemAgents.inspector.sessions')}</h3><div className="mt-1.5"><AgentSessionList sessions={sessions} total={agent.sessionCount} now={props.now} onInspect={props.onInspectSession} onOpen={props.onOpenSession} onShowAll={() => props.onShowAgentSessions(agent.id)} /></div></section>
             <section data-agent-access>
-              <h3 className={systemHeading}>Access</h3>
+              <h3 className={systemHeading}>{t('systemAgents.inspector.access')}</h3>
               <p className="mt-1.5 text-xs leading-5 text-fw-text">
-                {agent.restricted || isAllowlistLayer(agent.rules || []) ? 'Only what its own rules allow.' : agent.ruleCount > 0 ? `Whatever the layers above allow, narrowed by its ${agent.ruleCount === 1 ? 'rule' : `${agent.ruleCount} rules`}.` : 'Whatever the layers above allow.'}
-                {ancestors.length ? ` Rules from ${joinNames(ancestors)} apply too.` : ''}{' '}
-                <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('rules')}>View rules</button>
+                {rich('common.sentences', {
+                  first: withAncestors(agent.restricted || isAllowlistLayer(agent.expandedRules ?? (Array.isArray(agent.rules) ? agent.rules : [])) ? t('systemAgents.access.allowlist') : agent.ruleCount > 0 ? t('systemAgents.access.narrowed', { count: agent.ruleCount }) : t('systemAgents.access.inherited'), ancestors),
+                  second: <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('rules')}>{t('systemAgents.access.viewRules')}</button>,
+                })}
               </p>
             </section>
             <section>
-              <h3 className={systemHeading}>Prompt</h3>
+              <h3 className={systemHeading}>{t('systemAgents.inspector.prompt')}</h3>
               <p className="mt-1.5 text-xs leading-5 text-fw-text">
-                {agent.inheritanceChain.length > 1 ? `Framework prompt, installation additions, memory of ${joinNames(agent.inheritanceChain.slice(0, -1))}, then its own memory.` : 'Framework prompt, installation additions, then its own memory.'}{' '}
-                <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('prompt')}>View prompt</button>
+                {rich('common.sentences', {
+                  first: agent.inheritanceChain.length > 1 ? t('systemAgents.prompt.summaryInherited', { names: joinNames(agent.inheritanceChain.slice(0, -1)) }) : t('systemAgents.prompt.summary'),
+                  second: <button type="button" className="font-medium text-fw-accent hover:underline" onClick={() => setTab('prompt')}>{t('systemAgents.prompt.view')}</button>,
+                })}
               </p>
             </section>
           </div>
@@ -282,19 +300,20 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
 }
 
 export default function SystemAgents(props: SystemAgentsProps) {
+  const { t } = useI18n()
   const split = useSystemSplit(props.phone)
   const agent = props.agents.find(item => item.id === props.selectedId) || null
   useEffect(() => { if (props.detailRequest) split.open() }, [props.detailRequest])
   const select = (id: string) => { props.onSelect(id); split.open() }
   return (
-    <SystemSplit split={split} name="agents" backLabel="Agents" detailWidth="minmax(380px,460px)"
+    <SystemSplit split={split} name="agents" backLabel={t('system.section.agents')} detailWidth="minmax(380px,460px)"
       toolbar={<>
         <div className="flex items-center gap-2 px-1">{props.toolbar}</div>
         {props.error ? <div role="alert" className="mt-2 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger">{props.error}</div> : null}
       </>}
       list={props.agents.length ? <AgentList agents={props.agents} selectedId={split.narrow ? null : props.selectedId} onSelect={select} onCreateSession={split.narrow ? undefined : props.onCreateSession} />
-        : props.error ? null : <div className="rounded-xl border border-dashed border-fw-border-strong py-10 text-center text-sm text-fw-text-muted">No agents found.</div>}
-      detail={agent ? <AgentInspector key={agent.id} agent={agent} props={props} /> : <SystemEmptyDetail icon={<Bot className="h-6 w-6" />} title="Select an agent" />}
+        : props.error ? null : <div className="rounded-xl border border-dashed border-fw-border-strong py-10 text-center text-sm text-fw-text-muted">{t('systemAgents.empty')}</div>}
+      detail={agent ? <AgentInspector key={agent.id} agent={agent} props={props} /> : <SystemEmptyDetail icon={<Bot className="h-6 w-6" />} title={t('systemAgents.select')} />}
     />
   )
 }

@@ -1,23 +1,28 @@
 import { formatUsdCost } from '../usageCost'
 import { ArrowDownLeft, ArrowUpRight, Database, Layers3 } from 'lucide-react'
+import { useI18n } from '../i18n/react'
+import { formatCount } from '../i18n/format'
 
 export type TokenUsage = { cachedTokens: number; inputTokens: number; outputTokens: number; cost?: number }
 
-export const formatUsageNumber = (value: number) => new Intl.NumberFormat('en', { notation: 'compact', maximumFractionDigits: 1 }).format(value)
+export const formatUsageNumber = (value: number) => formatCount(value, { notation: 'compact', maximumFractionDigits: 1 })
 
 export default function TokenUsageDetails({ usage, loaded = false, detailed = false }: {
   usage?: TokenUsage
   loaded?: boolean
   detailed?: boolean
 }) {
+  const { t } = useI18n()
   const total = usage ? usage.cachedTokens + usage.inputTokens + usage.outputTokens : 0
   const parts = [
-    { label: 'Cached', value: usage?.cachedTokens || 0, color: 'bg-fw-text-subtle', ink: 'text-fw-text-muted', icon: Database },
-    { label: 'Input', value: usage?.inputTokens || 0, color: 'bg-fw-accent', ink: 'text-fw-accent', icon: ArrowDownLeft },
-    { label: 'Output', value: usage?.outputTokens || 0, color: 'bg-fw-special', ink: 'text-fw-special', icon: ArrowUpRight },
+    { label: t('timeline.usage.cached'), value: usage?.cachedTokens || 0, color: 'bg-fw-text-subtle', ink: 'text-fw-text-muted', icon: Database },
+    { label: t('timeline.usage.input'), value: usage?.inputTokens || 0, color: 'bg-fw-accent', ink: 'text-fw-accent', icon: ArrowDownLeft },
+    { label: t('timeline.usage.output'), value: usage?.outputTokens || 0, color: 'bg-fw-special', ink: 'text-fw-special', icon: ArrowUpRight },
   ]
-  const label = loaded ? 'Loaded tokens' : 'Tokens'
-  const description = usage ? `${label}: ${total.toLocaleString('en')}. ${parts.map(part => `${part.label}: ${part.value.toLocaleString('en')}`).join(', ')}` : `${label}: unavailable`
+  const label = loaded ? t('chat.usage.loadedTokens') : t('chat.usage.tokens')
+  const description = usage
+    ? t('chat.usage.description', { label, total: formatCount(total), parts: parts.map(part => t('tools.fieldValue', { label: part.label, value: formatCount(part.value) })).join(t('tools.listSeparator')) })
+    : t('chat.usage.unavailable', { label })
   return (
     <div className="min-w-0" title={description}>
       <div className="flex items-center justify-between gap-3">
@@ -28,7 +33,7 @@ export default function TokenUsageDetails({ usage, loaded = false, detailed = fa
         {total > 0 ? parts.filter(part => part.value > 0).map(part => <span key={part.label} className={part.color} style={{ width: `${part.value / total * 100}%` }} />) : null}
       </div>
       {usage?.cost !== undefined ? <div className="mt-2 flex items-baseline justify-between gap-3 text-xs">
-        <span className="text-fw-text-muted">{loaded ? 'Loaded estimated cost' : 'Estimated cost'}</span>
+        <span className="text-fw-text-muted">{loaded ? t('chat.usage.loadedCost') : t('timeline.usage.estimatedCost')}</span>
         <span className="font-medium tabular-nums text-fw-text-strong">{formatUsdCost(usage.cost)}</span>
       </div> : null}
       {detailed && usage ? <div className="mt-3 space-y-2">

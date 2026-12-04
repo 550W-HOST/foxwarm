@@ -15,6 +15,7 @@ import { useBoundedSessionList } from './boundedSessionList'
 import { useTheme } from './theme/useTheme'
 import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { useDragAccessibility } from './components/dragAccessibility'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const SetupView = lazy(() => import('./components/SetupView'))
@@ -126,10 +127,11 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }
 
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
+  const dragAccessibility = useDragAccessibility()
   const currentRecord = sessions.find(item => item.id === currentSession || item.aliases?.includes(currentSession))
   const agentsActive = activeTarget?.kind === 'agents'
   return (
-    <DndContext>
+    <DndContext accessibility={dragAccessibility}>
       <div className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col bg-fw-surface">
         <div className="border-b border-fw-border p-3 dark:border-fw-border">
           <div className="flex items-center justify-between gap-2">

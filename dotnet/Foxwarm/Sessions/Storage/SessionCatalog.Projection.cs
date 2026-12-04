@@ -134,6 +134,7 @@ internal sealed partial class SessionCatalog
                 "effort",
                 "childModelDefault",
                 "childEffortDefault",
+                "lastReplyExcerpt",
             }
         )
             if (raw[key] is not null && Text(raw[key]) is null)
@@ -256,6 +257,8 @@ internal sealed partial class SessionCatalog
             }
         )
             Copy(raw, result, key);
+        if (Text(raw["lastReplyExcerpt"]) is { Length: > 0 } lastReplyExcerpt)
+            result["lastReplyExcerpt"] = lastReplyExcerpt;
         if (raw["stats"] is JsonObject stats)
         {
             var output = new JsonObject();
@@ -328,6 +331,7 @@ internal sealed partial class SessionCatalog
         }
         if (authority["parentSessionId"] is null)
             authority.Remove("parentSessionId");
+        authority.Remove("lastReplyExcerpt");
         if (authority["meta"] is JsonObject meta)
             meta.Remove("lastChannel");
     }
@@ -339,6 +343,8 @@ internal sealed partial class SessionCatalog
             authority.Remove(key);
             Copy(main, authority, key);
         }
+        if (!authority.ContainsKey("lastReplyExcerpt"))
+            Copy(main, authority, "lastReplyExcerpt");
         if (authority["meta"] is not JsonObject meta)
             authority["meta"] = meta = new JsonObject();
         meta.Remove("lastChannel");

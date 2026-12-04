@@ -68,6 +68,24 @@ providers:
 
 WebSocket 传输会在后续请求中复用已打开的连接。完整对话仍由 Foxwarm 自己保存，重启后连接缓存会重新建立。
 
+### WebSocket 连接
+
+以下选项按优先级从高到低依次读取 `openai-ws` 模型、所属服务商和根级 `defaults` 的设置。这些默认值只对 `openai-ws` 模型生效。四项连接参数接受不超过 2147483647 的整数；空闲超时和最长复用时间必须大于零。
+
+| 选项 | 默认值 | 作用 |
+| --- | ---: | --- |
+| `wsSteering` | `false` | 让运行中会话的排队输入（delivery 为 `now` 或 `no_wake`）通过 `response.steer` 送达模型，而不必等到下一步。服务端在当前响应之后启动的响应会读取它；发送后不能再移出队列。需要端点支持 `response.steer`，默认关闭。 |
+| `wsKeepAliveMs` | 30000 | 连接没有流量时发送心跳的间隔，单位为毫秒。设为 `0` 可关闭心跳。 |
+| `wsIdleTimeoutMs` | 600000 | 连接归还后允许闲置的毫秒数。超时仍未复用就关闭。 |
+| `wsMaxAgeMs` | 3600000 | 连接可以被复用的最长时间，单位为毫秒。[OpenAI 会在 60 分钟后关闭连接](https://developers.openai.com/api/docs/guides/websocket-mode)。 |
+| `wsMaxIdleConnections` | 5 | 每个具体模型最多保留的空闲连接数。超出时先关闭最久未使用的连接；设为 `0` 可关闭复用。 |
+
+保存模型配置后无需重启：新建连接使用新的心跳间隔；下次归还连接时使用新的空闲超时和数量上限，已经开始的空闲计时保持原定期限。下次请求复用连接前会按新的最长复用时间检查。
+
+## Anthropic 消息线程
+
+在 Anthropic 服务商或模型上设置 `messageThreads: true` 后，Anthropic 会在请求之间把对话暂存在服务端，Foxwarm 在工具调用循环和同一 Session 的后续轮次中只发送新增消息，长对话中等待首个 token 的时间会更短。线程过期（最后一次请求后 5 分钟），或先前的消息发生变化（例如被压缩）时，Foxwarm 会重新发送完整对话。默认值为 `false`，模型设置优先于服务商设置。消息线程是测试版功能，需要服务商或中转服务透传该功能，不适用于零数据保留（ZDR）。
+
 ## 推理强度
 
 Foxwarm 支持 `none`、`low`、`medium`、`high`、`xhigh` 和 `max`。声明端点接受哪些档位，以及默认用哪一档：
@@ -82,7 +100,7 @@ effort:
 
 输入框旁的推理强度菜单会显示当前模型允许的档位。如果路由选中的模型不接受所选档位，Foxwarm 会改用该模型的默认档位。
 
-推理强度是每个请求的一部分，所以修改它通常会让服务商重新处理整个对话，而不是从提示缓存读取。支持[按消息设置推理强度](https://platform.claude.com/docs/en/build-with-claude/effort-per-message)的 Anthropic 模型可以保留缓存：在服务商或模型上设置 `perMessageEffort: true`。Foxwarm 会把每次修改记录在对话中，新档位从下一条消息开始生效；如果修改时模型正在连续调用工具，则等到有新的输入时才生效。切换模型，或切换到 `none`、从 `none` 切回，仍会重新开始缓存。当 `extraFields` 把 `thinking.type` 设为 `between_tools` 或 `disabled` 时，这项设置不起作用。
+推理强度是每个请求的一部分，所以修改它通常会让服务商重新处理整个对话，而不是从提示缓存读取。如果模型支持在对话中调整推理强度，可以在服务商或模型上设置 `perMessageEffort: true` 来保留提示缓存。Foxwarm 会把每次调整记录在对话中，请求顶层的推理强度保持不变。[OpenAI Responses](https://developers.openai.com/api/docs/guides/reasoning#change-reasoning-mid-conversation) 从下一次回复起使用新档位，即使模型还在连续调用工具。[Anthropic Messages](https://platform.claude.com/docs/en/build-with-claude/effort-per-message) 则要等到有新的用户输入，因此当前的工具调用循环可能会按原档位完成。切换模型、切换到 `none` 或从 `none` 切回时，可能需要重新开始缓存。对于 Anthropic，如果在 `extraFields` 中把 `thinking.type` 设为 `between_tools` 或 `disabled`，按消息调整强度不会生效。
 
 ## 单模型设置
 
@@ -98,7 +116,7 @@ effort:
 | `providerImageOutputFormat` | Foxwarm 发送前优化图片时使用的格式：`webp`（默认）或 `jpeg`。 |
 | `imageInput` | 纯文本模型设为 `false`。图片仍保存在会话中，但发给该模型的请求只带一句“未发送图片”的简短说明；切回支持图片的模型后会重新发送。默认 `true`。 |
 
-要统一修改所有模型，使用根级的 `defaults`。它只接受 `contextLimit`、`maxOutput`、`providerImageOutputFormat` 和 `imageInput`：
+要统一修改所有模型，使用根级的 `defaults`。例如，下面设置了上下文窗口和输出上限：
 
 ```yaml
 defaults:

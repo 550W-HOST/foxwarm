@@ -14,9 +14,15 @@ internal sealed class ModelRequestOwner(
     LlmRequestJournalStore? journal = null,
     ModelInteractionDiagnostics? diagnostics = null,
     Func<string, IReadOnlyList<int>>? retryIntervals = null,
-    Foxwarm.Secrets.InstanceSecrets? secrets = null
+    Foxwarm.Secrets.InstanceSecrets? secrets = null,
+    AnthropicThreadAvailability? threadAvailability = null
 )
 {
+    private readonly AnthropicMessageThreads threads = new(
+        threadAvailability ?? new(),
+        defaults.Clock
+    );
+
     internal const int DefaultMaxAttempts = 6;
 
     internal const string RedactionFailoverRefused =
@@ -86,7 +92,7 @@ internal sealed class ModelRequestOwner(
         Action<Exception>? warning,
         CancellationToken cancellationToken,
         ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         Func<CancellationToken, Task<IReadOnlyList<JsonObject>?>>? prepareRetry = null,
         string journalPurpose = "low-level",
         int journalIteration = 0,
@@ -125,7 +131,7 @@ internal sealed class ModelRequestOwner(
         Action<Exception>? warning,
         CancellationToken cancellationToken,
         ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         Func<CancellationToken, Task<IReadOnlyList<JsonObject>?>>? prepareRetry = null,
         string journalPurpose = "low-level",
         int journalIteration = 0,
@@ -171,7 +177,7 @@ internal sealed class ModelRequestOwner(
         Action<Exception>? warning,
         CancellationToken cancellationToken,
         ModelRequestScope scope = ModelRequestScope.LowLevel,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         Func<CancellationToken, Task<RequestHistory?>>? prepareRetry = null,
         string journalPurpose = "low-level",
         int journalIteration = 0,
@@ -185,7 +191,12 @@ internal sealed class ModelRequestOwner(
             Task<RequestHistory?>
         >? adoptSelection = null,
         Func<JsonObject, bool, Task<JsonObject>>? commitAssistantSegment = null,
-        int maxAttempts = DefaultMaxAttempts
+        int maxAttempts = DefaultMaxAttempts,
+        SessionHistory? fullActiveHistory = null,
+        CompactPlannerHistory? plannerHistory = null,
+        SessionSteering? steering = null,
+        Func<bool>? steeringSettingsUnchanged = null,
+        Func<ChatResult, bool>? steeringNeedsSafePoint = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -256,6 +267,10 @@ internal sealed class ModelRequestOwner(
                     throw new ModelPreparationException(
                         string.Format(RedactionFailoverRefused, leaf.Key)
                     );
+                var thread =
+                    scope == ModelRequestScope.Canonical && journalPurpose == "normal-turn"
+                        ? threads.Begin(leaf, sessionId, cacheKey)
+                        : null;
                 catalog.RequireSecrets(leaf);
                 var effort =
                     rawEffort is not null && leaf.AllowedEfforts.Contains(rawEffort)
@@ -293,8 +308,18 @@ internal sealed class ModelRequestOwner(
                     ? defaults
                     : defaults with
                     {
-                        Tools = definitions(),
+                        Tools = definitions(leaf),
                     };
+                if (
+                    plannerHistory?.NeedsShorterInput(leaf, instructions, requestDefaults.Tools)
+                    == true
+                )
+                {
+                    history = plannerHistory.OmitTail();
+                    // This attempt may have selected a smaller failover leaf.
+                    journalRequestId = null;
+                    journalAttempt = 0;
+                }
                 if (secrets is not null)
                 {
                     // Stage S runs before the journal manifest, text redaction and serialization.
@@ -319,11 +344,22 @@ internal sealed class ModelRequestOwner(
                     turnId,
                     journalPurpose
                 );
+                if (MessageEffort.Applies(options))
+                {
+                    var records = fullActiveHistory is null
+                        ? history.Messages.Select(EffortChangeRecord.Read)
+                        : fullActiveHistory.Select(EffortChangeRecord.Read);
+                    options = options with
+                    {
+                        HistoryBaseEffort = MessageEffort.BaseEffort(records, leaf.Key) ?? effort,
+                    };
+                }
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
                 options = options with
                 {
+                    MessageThread = thread,
                     Images = images,
                     TextRedactorSource = secrets is null ? null : secrets.TextRedactor,
                     TextRedactionStats = redactionStats,
@@ -441,10 +477,188 @@ internal sealed class ModelRequestOwner(
                         cancellationToken.ThrowIfCancellationRequested();
                     },
                 };
+                async Task<ChatResult> SettleAsync(ChatResult result)
+                {
+                    result = result with { Usage = ModelUsageCost.Complete(leaf, result) };
+                    var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+                    var duration = Stopwatch
+                        .GetElapsedTime(requestStarted ?? Stopwatch.GetTimestamp())
+                        .TotalMilliseconds;
+                    if (result.AssistantMessage is JsonObject message)
+                    {
+                        var meta = message["__meta"] as JsonObject ?? new JsonObject();
+                        meta["timestamp"] = completedAt;
+                        meta["llmRequestTiming"] = new JsonObject
+                        {
+                            ["startedAt"] = completedAt - duration,
+                            ["completedAt"] = completedAt,
+                            ["durationMs"] = duration,
+                        };
+                        meta["modelId"] = attributedModel;
+                        if (currentJournalRequestId is not null)
+                        {
+                            meta["llmRequestId"] = currentJournalRequestId;
+                            meta["llmAttempt"] = currentJournalAttempt;
+                        }
+                        if (result.Usage is not null)
+                            meta["usage"] = result.Usage.DeepClone();
+                        if (redactionStats is { Completed: true })
+                            meta["textRedaction"] = redactionStats.ToMeta();
+                        else
+                            meta.Remove("textRedaction");
+                        if (request is null)
+                            meta.Remove("virtualModelKey");
+                        else
+                            meta["virtualModelKey"] = route.Key;
+                        if (meta.Parent is null)
+                            message["__meta"] = meta;
+                    }
+                    if (journal is not null && currentJournalRequestId is not null)
+                    {
+                        result = result with
+                        {
+                            JournalRequestId = currentJournalRequestId,
+                            JournalAttempt = currentJournalAttempt,
+                        };
+                        try
+                        {
+                            await journal
+                                .AppendChatResultAsync(
+                                    currentJournalRequestId,
+                                    currentJournalAttempt,
+                                    JournalResult(result),
+                                    result.ConfirmedSteeringParent
+                                        ? CancellationToken.None
+                                        : cancellationToken,
+                                    new LlmUsageAttribution(leaf.ProviderKey),
+                                    redactionStats is { Completed: true } ? Redaction(null) : null
+                                )
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception journalError)
+                        {
+                            warning?.Invoke(journalError);
+                        }
+                    }
+                    return result;
+                }
+                if (
+                    steering is { CanSteer: true }
+                    && steeringSettingsUnchanged is not null
+                    && steeringNeedsSafePoint is not null
+                    && scope == ModelRequestScope.Canonical
+                    && journalPurpose == "normal-turn"
+                    && leaf.ProviderType == "openai-ws"
+                    && leaf.WsSettings.Steering
+                    && journal is not null
+                    && currentJournalRequestId is not null
+                    && (
+                        options.ExtraFields is null
+                        || !options.ExtraFields.Any(pair =>
+                            pair.Key
+                                is "input"
+                                    or "conversation"
+                                    or "context_management"
+                                    or "agents"
+                                    or "agent"
+                                    or "background"
+                                    or "stream_id"
+                                    or "generate"
+                        )
+                    )
+                )
+                {
+                    RequestHistory Mask(RequestHistory rows) =>
+                        secrets is null
+                            ? rows
+                            : Foxwarm
+                                .Secrets.SecretRequestStage.Apply(
+                                    secrets,
+                                    "",
+                                    null,
+                                    rows,
+                                    sessionId
+                                )
+                                .History;
+                    options = options with
+                    {
+                        Steering = new(
+                            steering,
+                            steeringSettingsUnchanged,
+                            steeringNeedsSafePoint,
+                            messages =>
+                                ConcreteRequestHistory.Prepare(
+                                    Mask(RequestHistory.FromMutable(messages)).Messages,
+                                    leaf.Key,
+                                    options.HistoryCompatibility
+                                ),
+                            () => currentJournalRequestId!,
+                            async (parent, batch, semanticContext, childRedaction) =>
+                            {
+                                var parentId = currentJournalRequestId!;
+                                var parentAttempt = currentJournalAttempt;
+                                parent = await SettleAsync(parent);
+                                redactionStats = childRedaction;
+                                // Never append a second result to the finished parent if the local transition fails.
+                                attemptPrepared = false;
+                                try
+                                {
+                                    await steering.CommitAsync(parent, batch, leaf.Key);
+                                    var added = parent.CommittedSegments.ToList();
+                                    if (parent.AssistantMessage is not null)
+                                        added.Add(parent.AssistantMessage);
+                                    added.AddRange(batch.Messages);
+                                    history = history.WithContext(
+                                        Mask(RequestHistory.FromMutable(added)).Messages
+                                    );
+                                    var child = await journal.EnqueueRequestAsync(
+                                        sessionId,
+                                        journalPurpose,
+                                        ++journalIteration,
+                                        instructions,
+                                        requestDefaults.Tools ?? new JsonArray(),
+                                        RequestHistoryRepair.SelectAndRepair(history),
+                                        captured.RouteKey,
+                                        cacheKey
+                                    );
+                                    currentJournalRequestId = journalRequestId = child.RequestId;
+                                    currentJournalAttempt = journalAttempt = 1;
+                                    await child.Completion;
+                                    var observed = await journal.EnqueueAttemptStartAsync(
+                                        child.RequestId,
+                                        1,
+                                        attributedModel,
+                                        request is null ? null : route.Key,
+                                        attributedType,
+                                        semanticContext,
+                                        instructions,
+                                        parentRequestId: parentId,
+                                        parentAttempt: parentAttempt
+                                    );
+                                    await observed.Completion;
+                                    attemptPrepared = true;
+                                    requestStarted = Stopwatch.GetTimestamp();
+                                    journalRequestStarted?.Invoke(child.RequestId);
+                                }
+                                catch (Exception error)
+                                    when (error is not OperationCanceledException
+                                        && error is not AuthorityCommittedException
+                                    )
+                                {
+                                    throw new ModelPreparationException(
+                                        "Could not commit the observed steering transition.",
+                                        error
+                                    );
+                                }
+                            }
+                        ),
+                    };
+                }
                 var prepared = ConcreteRequestHistory.PrepareRequest(
                     history.Messages,
                     leaf.Key,
-                    options.HistoryCompatibility
+                    options.HistoryCompatibility,
+                    websocket: leaf.ProviderType == "openai-ws"
                 );
                 if (images is not null)
                 {
@@ -486,59 +700,9 @@ internal sealed class ModelRequestOwner(
                 {
                     requestStarted ??= Stopwatch.GetTimestamp();
                     result = await service.ChatAsync(sessionId, prepared, cancellationToken);
-                    cancellationToken.ThrowIfCancellationRequested();
-                    result = result with { Usage = ModelUsageCost.Complete(leaf, result) };
-                    var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-                    var duration = Stopwatch.GetElapsedTime(requestStarted.Value).TotalMilliseconds;
-                    if (result.AssistantMessage is JsonObject message)
-                    {
-                        var meta = message["__meta"] as JsonObject ?? new JsonObject();
-                        meta["timestamp"] = completedAt;
-                        meta["llmRequestTiming"] = new JsonObject
-                        {
-                            ["startedAt"] = completedAt - duration,
-                            ["completedAt"] = completedAt,
-                            ["durationMs"] = duration,
-                        };
-                        meta["modelId"] = attributedModel;
-                        if (result.Usage is not null)
-                            meta["usage"] = result.Usage.DeepClone();
-                        if (redactionStats is { Completed: true })
-                            meta["textRedaction"] = redactionStats.ToMeta();
-                        else
-                            meta.Remove("textRedaction");
-                        if (request is null)
-                            meta.Remove("virtualModelKey");
-                        else
-                            meta["virtualModelKey"] = route.Key;
-                        if (meta.Parent is null)
-                            message["__meta"] = meta;
-                    }
-                    if (journal is not null && currentJournalRequestId is not null)
-                    {
-                        result = result with
-                        {
-                            JournalRequestId = currentJournalRequestId,
-                            JournalAttempt = currentJournalAttempt,
-                        };
-                        try
-                        {
-                            await journal
-                                .AppendChatResultAsync(
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
-                                    JournalResult(result),
-                                    cancellationToken,
-                                    new LlmUsageAttribution(leaf.ProviderKey),
-                                    redactionStats is { Completed: true } ? Redaction(null) : null
-                                )
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception journalError)
-                        {
-                            warning?.Invoke(journalError);
-                        }
-                    }
+                    if (!result.ConfirmedSteeringParent)
+                        cancellationToken.ThrowIfCancellationRequested();
+                    result = await SettleAsync(result);
                     if (request is not null)
                         routing.Success(request, leaf.Key);
                     succeeded = true;
@@ -668,6 +832,22 @@ internal sealed class ModelRequestOwner(
                         result?.FinalizeHistory(null, warning);
                 }
                 cancellationToken.ThrowIfCancellationRequested();
+                if (
+                    plannerHistory?.IncludesTail == true
+                    && failure.Cause is null
+                    && failure.Kind != "text-redaction"
+                    && RequestSizeDiagnostics.IsSizeFailure(failure)
+                )
+                {
+                    // Preserve the route and redaction requirement. The rejected input is already
+                    // journaled; the next physical attempt needs a manifest for the shorter form.
+                    history = plannerHistory.OmitTail();
+                    journalRequestId = null;
+                    journalAttempt = 0;
+                    if (attempt == maxAttempts)
+                        maxAttempts++;
+                    continue;
+                }
                 // Key, access and model-ID rejections do not improve by repeating the same
                 // target. A failover route moves to its next target; otherwise the turn ends.
                 var cause =

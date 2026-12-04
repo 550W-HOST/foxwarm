@@ -12,7 +12,8 @@ internal sealed partial class HostModels
         JsonObject provider,
         JsonObject? model,
         JsonObject defaults,
-        JsonObject llm
+        JsonObject llm,
+        ResponsesWsSettings wsSettings
     )
     {
         var key = id.Length == 0 ? providerKey : providerKey + "/" + id;
@@ -121,23 +122,34 @@ internal sealed partial class HostModels
             ?? provider["keepReasoningOnError"]?.DeepClone()
             ?? JsonValue.Create(false);
         foreach (var scope in new[] { provider, model })
-            if (scope?.ContainsKey(AnthropicMessageEffort.Option) == true)
+            if (scope?.ContainsKey("messageThreads") == true)
+            {
+                if (type != "anthropic")
+                    throw new InvalidDataException("messageThreads is only supported on anthropic.");
+                if (scope["messageThreads"] is not JsonValue flag || !flag.TryGetValue<bool>(out _))
+                    throw new InvalidDataException("messageThreads must be boolean.");
+            }
+        config["messageThreads"] =
+            model?["messageThreads"]?.DeepClone()
+            ?? provider["messageThreads"]?.DeepClone()
+            ?? JsonValue.Create(false);
+        foreach (var scope in new[] { provider, model })
+            if (scope?.ContainsKey(MessageEffort.Option) == true)
             {
                 if (
-                    scope[AnthropicMessageEffort.Option] is not JsonValue flag
+                    scope[MessageEffort.Option] is not JsonValue flag
                     || !flag.TryGetValue<bool>(out _)
                 )
+                    throw new InvalidDataException(MessageEffort.Option + " must be boolean.");
+                if (!MessageEffort.Supports(type))
                     throw new InvalidDataException(
-                        AnthropicMessageEffort.Option + " must be boolean."
-                    );
-                if (type != "anthropic")
-                    throw new InvalidDataException(
-                        AnthropicMessageEffort.Option + " is only supported on anthropic."
+                        MessageEffort.Option
+                            + " is only supported on anthropic, openai, openai-responses and openai-ws."
                     );
             }
-        config[AnthropicMessageEffort.Option] =
-            model?[AnthropicMessageEffort.Option]?.DeepClone()
-            ?? provider[AnthropicMessageEffort.Option]?.DeepClone()
+        config[MessageEffort.Option] =
+            model?[MessageEffort.Option]?.DeepClone()
+            ?? provider[MessageEffort.Option]?.DeepClone()
             ?? JsonValue.Create(false);
         foreach (var scope in new[] { provider, model })
             if (scope?.ContainsKey("streamContentInactivityTimeoutMs") == true)
@@ -213,6 +225,7 @@ internal sealed partial class HostModels
             []
         )
         {
+            WsSettings = wsSettings.Overlay(model, type),
             RetryIntervalsMs = ReadRetryIntervals(
                 model,
                 ReadRetryIntervals(provider, ReadRetryIntervals(defaults))
@@ -252,16 +265,17 @@ internal sealed partial class HostModels
             foreach (var field in scope.Select(pair => pair.Key))
                 if (
                     field
-                    is not (
-                        "contextLimit"
-                        or "maxOutput"
-                        or "providerImageOutputFormat"
-                        or "imageInput"
-                        or "retryIntervalsMs"
-                        or "textRedaction"
-                        or "idleCompactMinutes"
-                        or "idleCompactMinContextPercent"
-                    )
+                        is not (
+                            "contextLimit"
+                            or "maxOutput"
+                            or "providerImageOutputFormat"
+                            or "imageInput"
+                            or "retryIntervalsMs"
+                            or "textRedaction"
+                            or "idleCompactMinutes"
+                            or "idleCompactMinContextPercent"
+                        )
+                    && !ResponsesWsSettings.Fields.Contains(field)
                 )
                     throw new InvalidDataException(label + " has unsupported field " + field + ".");
         if (modelsScope && scope.ContainsKey("retryIntervalsMs"))

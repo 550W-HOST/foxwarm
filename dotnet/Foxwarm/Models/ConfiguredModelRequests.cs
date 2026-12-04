@@ -92,7 +92,8 @@ internal static class ConfiguredModelRequests
             TextRedactionOmitsOversized = purpose == "compact-plan",
             KeepReasoningOnError =
                 model.Configuration["keepReasoningOnError"]?.GetValue<bool>() == true,
-            PerMessageEffort = AnthropicMessageEffort.Configured(model),
+            PerMessageEffort = MessageEffort.Configured(model),
+            WsSettings = model.WsSettings,
             BaseUri = model.BaseUri,
             RequestModel = model.UpstreamModelId,
             MaxOutputTokens = model.MaxOutput,
@@ -134,7 +135,8 @@ internal static class ConfiguredModelRequests
         return new ConcreteRequestHistory.ChatService(
             CreatePreparedService(http, model, options, cacheKey, progress),
             model.Key,
-            options.HistoryCompatibility
+            options.HistoryCompatibility,
+            model.ProviderType == "openai-ws"
         );
     }
 

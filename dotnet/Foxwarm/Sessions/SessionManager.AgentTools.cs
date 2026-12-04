@@ -93,11 +93,13 @@ internal sealed partial class SessionManager
                 case "set_agent_rules":
                 {
                     Keys(args, ["agentName", "rules"], ["agentName", "rules"]);
-                    if (args["rules"] is not JsonArray replacement)
-                        throw new InvalidDataException("rules must be an array.");
+                    if (args["rules"] is not (JsonArray or JsonObject))
+                        throw new InvalidDataException(
+                            "rules must be an array or a { script, data? } object."
+                        );
                     await SetAgentRulesAsync(
                         RequiredString(args, "agentName"),
-                        replacement,
+                        args["rules"]!,
                         source
                     );
                     return (Output("Agent rules replaced."), false);
@@ -120,10 +122,12 @@ internal sealed partial class SessionManager
                         ["agentName"]
                     );
                     var nameValue = RequiredString(args, "agentName");
-                    if (args.ContainsKey("rules") && args["rules"] is not JsonArray)
-                        throw new InvalidDataException("rules must be an array.");
-                    var localRules = args["rules"] as JsonArray;
-                    _ = AgentRulePolicy.Parse(localRules ?? new JsonArray());
+                    if (args.ContainsKey("rules") && args["rules"] is not (JsonArray or JsonObject))
+                        throw new InvalidDataException(
+                            "rules must be an array or a { script, data? } object."
+                        );
+                    var localRules = args["rules"];
+                    _ = await AgentRulePolicy.ParseAsync(localRules ?? new JsonArray());
                     var defaultNode = OptionalString(args, "defaultNode");
                     if (defaultNode is not null)
                         Foxwarm.Nodes.NodeProviderRegistry.ValidateId(defaultNode);
@@ -429,28 +433,50 @@ internal sealed partial class SessionManager
                             "sessionId",
                             "message",
                             "currentSessionTurnAction",
+                            "delivery",
                             .. RemovedHandoffFields,
                         ],
                         ["sessionId", "message"]
                     );
                     var after = CurrentSessionTurnAction(args);
+                    var delivery = OptionalString(args, "delivery") switch
+                    {
+                        null or "now" => QueueDelivery.Now,
+                        "no_wake" => QueueDelivery.NoWake,
+                        "when_idle" => QueueDelivery.WhenIdle,
+                        _ => throw new InvalidDataException(
+                            "delivery must be now, no_wake or when_idle."
+                        ),
+                    };
+                    if (delivery == QueueDelivery.NoWake && after == "wait")
+                        throw new InvalidDataException(
+                            "currentSessionTurnAction=wait can't be combined with delivery=no_wake: the message doesn't wake the target, so it may never reply."
+                        );
                     var requested = RequiredString(args, "sessionId");
+                    var deliveredNow = new System.Runtime.CompilerServices.StrongBox<bool>();
                     var target = await SendAsync(
                         source,
                         requested,
                         RequiredString(args, "message"),
                         toolScriptRunId: toolScriptRunId,
-                        delivered: sessionMessageDelivered
+                        delivered: sessionMessageDelivered,
+                        delivery: delivery,
+                        deliveredNow: deliveredNow
                     );
-                    return (
-                        Output(
-                            target == requested
-                                ? $"Message sent to session `{target}`"
-                                : $"Message sent to session `{target}` (requested `{requested}`)",
-                            after == "wait" ? target : null
-                        ),
-                        after == "end_turn"
-                    );
+                    var sent =
+                        target == requested
+                            ? $"Message sent to session `{target}`"
+                            : $"Message sent to session `{target}` (requested `{requested}`)";
+                    sent = delivery switch
+                    {
+                        QueueDelivery.NoWake => $"{sent} without waking it.",
+                        QueueDelivery.WhenIdle when deliveredNow.Value =>
+                            $"{sent}; `{target}` was idle, so it was delivered now.",
+                        QueueDelivery.WhenIdle =>
+                            $"{sent}; it will be delivered when `{target}` is idle.",
+                        _ => sent,
+                    };
+                    return (Output(sent, after == "wait" ? target : null), after == "end_turn");
                 }
                 case "refresh_session_snapshot":
                 {

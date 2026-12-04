@@ -13,7 +13,7 @@ A model object's optional `upstreamModelId` changes the outgoing model name with
 The concrete `openai-ws` type uses OpenAI Responses request/event semantics over
 a provider WebSocket. It remains a concrete leaf for virtual routing; completed
 connection state is scoped to that exact selected leaf and cannot cross a
-failover or configuration boundary.
+failover to another leaf. Connection matching and the timing of live pool settings are owned by [WebSocket connection reuse](../units/model-responses.md#websocket-connection-reuse).
 
 A non-empty string value in the preferred `providers` map is alias shorthand. At provider expansion it becomes exactly one virtual `session-hash` entry targeting the trimmed string; it does not create a separate alias or routing mechanism. The legacy root `models` naturally uses the same entry reader, while generated examples use `providers`.
 
@@ -144,9 +144,9 @@ Session hashing uses stable SHA-256 rendezvous hashing namespaced by the virtual
 
 ### D-model-routing-openai-ws-prompt-cache-key
 
-**Mixed provenance: directly selected request-scope separation, with engineering-selected encoding.** Session-based hashing, shared awaited-compaction scope, the plain separator and BTW suffix were explicitly chosen. SHA-256 encoding and the background compact suffix implement that choice. It serves collision-free independent request scopes without changing [persisted prefix lineage](./session-lifecycle.md#d-lifecycle-prefix-lineage) or claiming a universal provider concurrency restriction.
+**User decision (2026-12-01).** Normal turns and both modes of compact planning on a selected `openai-ws` leaf use lowercase-hex `SHA256(session.id)` for `prompt_cache_key`. BTW keeps `SHA256(session.id + '--btw')`. Retries use the same value; requests without a Session ID keep their request-stable fallback.
 
-[2026-09-13] Only a selected concrete `openai-ws` request derives its provider-facing `prompt_cache_key` from Session identity. Normal turns and synchronous/awaited compact planning use lowercase-hex `SHA256(session.id)`. Actual background compact planning uses `SHA256(session.id + '--compact-plan')`, and BTW uses `SHA256(session.id + '--btw')`; the separator is the literal two-character string `--`. Retries recompute the same value. A request without a Session ID keeps the existing request-stable low-level fallback rather than hashing a shared default.
+A concurrent-request probe on the direct API and two relays completed three rounds per endpoint on separate connections sharing one key. A strict prefix followed by a new message received no cached tokens under a different key and about 97% reuse under the same key. Background planners therefore share the provider-facing key but have a separate [local connection matching scope](../units/model-responses.md#websocket-connection-reuse), so they cannot lease a foreground socket or continue its `previous_response_id` chain.
 
 Derivation occurs after virtual/concrete selection inside the complete request-plan boundary. The same effective value supplies the normal body field and `${SESSION_CACHE_KEY}` expansion in provider `extraFields`/`extraHeaders`, while established explicit override ordering remains unchanged. Persisted `Session.promptCacheKey`, fork/clear/compaction lineage, virtual session-hash selection, request-journal logical lineage metadata, and every non-WebSocket provider path keep their existing semantics; the attempt semantic payload naturally records the concrete wire plan.
 
@@ -154,7 +154,7 @@ Derivation occurs after virtual/concrete selection inside the complete request-p
 
 **Derived design; selected to keep one bounded request budget under [routing/retry behavior](../behaviors/models-and-requests.md#routing-and-retry-change-the-attempted-request-not-the-saved-selection).** Each physical attempt consumes that shared budget. The current default and legacy field name are configuration/compatibility details, not reasons to add retry loops inside virtual providers.
 
-[Retry behavior](../behaviors/models-and-requests.md#routing-and-retry-change-the-attempted-request-not-the-saved-selection) has one bounded physical-attempt budget. The LLM outer loop selects/rebuilds each concrete plan; virtual providers contain no retry loop. Compatibility surfaces retain `maxRetries` for the total-attempt count, currently six by default.
+[Retry behavior](../behaviors/models-and-requests.md#routing-and-retry-change-the-attempted-request-not-the-saved-selection) has one bounded physical-attempt budget. The LLM outer loop selects/rebuilds each concrete plan; virtual providers contain no retry loop. Compatibility surfaces retain `maxRetries` for the total-attempt count, currently six by default. A [compact planner size rejection](./context-compaction.md#d-context-compact-planner-prefix) can use one shorter attempt even when the full form used the last attempt.
 
 ### D-model-routing-effort
 

@@ -220,9 +220,7 @@ public sealed class SessionEntry
         get
         {
             lock (stateGate)
-                return State.Stopping
-                    && !State.Busy
-                    && Volatile.Read(ref processorClaim) == 0;
+                return State.Stopping && !State.Busy && Volatile.Read(ref processorClaim) == 0;
         }
     }
 
@@ -262,9 +260,10 @@ public sealed class SessionEntry
             llmFailed = State.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (State.Busy || State.Stopping)
                 return 0;
-            if (continuing || State.Queue.Any(SessionCompactor.Ordinary))
+            if (continuing || State.Queue.Any(SessionTurnRunner.Deliverable))
                 State.Meta.Remove("llmFailed");
             State.Busy = true;
+            State.RequestToken = new object();
             State.BusyStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             return ++busyClaimVersion;
         }
@@ -292,6 +291,7 @@ public sealed class SessionEntry
                 return false;
             State.Busy = false;
             State.BusyStartedAt = null;
+            State.RequestToken = null;
             return true;
         }
     }
@@ -436,6 +436,8 @@ public sealed class SessionEntry
         }
     }
 
+    internal volatile SessionSteering? Steering;
+
     internal void InvokeQueuedCommitted(
         SessionSnapshot snapshot,
         IReadOnlyList<JsonObject>? appendedMessages = null
@@ -443,6 +445,7 @@ public sealed class SessionEntry
     {
         try
         {
+            Steering?.Notify();
             if (appendedMessages is not null && QueueHistoryAppended is { } batch)
                 batch(snapshot, appendedMessages);
             else

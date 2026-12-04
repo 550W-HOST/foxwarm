@@ -10,11 +10,13 @@ import {
 } from '../systemWebhooks'
 import JsonInspectorDialog from './JsonInspectorDialog'
 import { copyTextToClipboard } from './chatShared'
+import { t } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 async function webhookRequest<T>(path: string): Promise<T> {
   const response = await fetch(`${API_BASE_PATH}${path}`)
   const payload = await response.json().catch(() => ({}))
-  if (!response.ok) throw new Error(payload.error || `Webhook request failed (${response.status})`)
+  if (!response.ok) throw new Error(payload.error || t('systemWebhooks.error.request', { status: response.status }))
   return payload as T
 }
 
@@ -69,12 +71,12 @@ const Badge = ({ tone, children, title }: { tone: WebhookTone; children: ReactNo
   <span title={title} className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${toneClasses[tone]}`}>{children}</span>
 
 const OutcomeBadge = ({ delivery }: { delivery?: WebhookDelivery }) => delivery
-  ? <Badge tone={webhookOutcomeTone(delivery.outcome)} title={delivery.error}>{WEBHOOK_OUTCOME_LABELS[delivery.outcome] || delivery.outcome}</Badge>
-  : <Badge tone="muted">No deliveries yet</Badge>
+  ? <Badge tone={webhookOutcomeTone(delivery.outcome)} title={delivery.error}>{WEBHOOK_OUTCOME_LABELS[delivery.outcome] ? t(WEBHOOK_OUTCOME_LABELS[delivery.outcome]) : delivery.outcome}</Badge>
+  : <Badge tone="muted">{t('systemWebhooks.noDeliveries')}</Badge>
 
 const ActionIcon = ({ webhook }: { webhook: WebhookRow }) => webhook.action === 'toolscript'
   ? <Code2 aria-label="ToolScript" className="h-4 w-4 shrink-0 text-fw-special" />
-  : <MessageSquare aria-label="Message" className="h-4 w-4 shrink-0 text-fw-accent" />
+  : <MessageSquare aria-label={t('systemTimers.action.message')} className="h-4 w-4 shrink-0 text-fw-accent" />
 
 const Field = ({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) => (
   <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-2 py-1 text-xs">
@@ -87,6 +89,7 @@ const sectionClass = 'mt-4 border-t border-fw-border-muted pt-4'
 const headingClass = 'text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'
 
 function WebhookRowCard({ webhook, selected, now, onSelect }: { webhook: WebhookRow; selected: boolean; now: number; onSelect: () => void }) {
+  useI18n()
   const last = webhook.deliveries[0]
   return (
     <button type="button" onClick={onSelect} data-system-webhook-id={webhook.id} data-system-webhook-selected={selected || undefined}
@@ -94,7 +97,7 @@ function WebhookRowCard({ webhook, selected, now, onSelect }: { webhook: Webhook
       <div className="flex min-w-0 items-center gap-2">
         <ActionIcon webhook={webhook} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong">{webhook.id}</span>
-        {webhook.targetSessionId ? <OutcomeBadge delivery={last} /> : <Badge tone="danger">Session unavailable</Badge>}
+        {webhook.targetSessionId ? <OutcomeBadge delivery={last} /> : <Badge tone="danger">{t('systemWebhooks.sessionUnavailable')}</Badge>}
       </div>
       <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs text-fw-text-muted">
         <span className="min-w-0 truncate">{webhookVerifyLabel(webhook)}</span>
@@ -106,12 +109,13 @@ function WebhookRowCard({ webhook, selected, now, onSelect }: { webhook: Webhook
 }
 
 function CopyAddress({ url }: { url: string }) {
+  useI18n()
   const [copied, setCopied] = useState(false)
   useEffect(() => setCopied(false), [url])
   return (
     <span className="flex min-w-0 items-start gap-1">
       <span className="min-w-0 break-all font-mono" data-system-webhook-url>{url}</span>
-      <button type="button" aria-label="Copy address" title="Copy address" onClick={() => { void copyTextToClipboard(url).then(() => setCopied(true)) }}
+      <button type="button" aria-label={t('systemWebhooks.copyAddress')} title={t('systemWebhooks.copyAddress')} onClick={() => { void copyTextToClipboard(url).then(() => setCopied(true)) }}
         className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text">
         {copied ? <Check className="h-3 w-3 text-fw-success" /> : <Copy className="h-3 w-3" />}
       </button>
@@ -125,13 +129,14 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
   onInspectSession: (sessionId: string) => void
   onOpenSession: (sessionId: string) => void
 }) {
+  const { rich } = useI18n()
   const [run, setRun] = useState<{ runId: string; text: string; loading: boolean } | null>(null)
   if (!webhook) {
     return (
       <aside className="rounded-xl border border-dashed border-fw-border-strong bg-fw-surface/60 p-6 text-center">
         <Webhook className="mx-auto h-6 w-6 text-fw-text" />
-        <h3 className="mt-3 text-sm font-semibold text-fw-text-strong">Select a webhook</h3>
-        <p className="mt-1 text-xs leading-5 text-fw-text-muted">See its address, where deliveries go and what arrived recently.</p>
+        <h3 className="mt-3 text-sm font-semibold text-fw-text-strong">{t('systemWebhooks.inspector.emptyTitle')}</h3>
+        <p className="mt-1 text-xs leading-5 text-fw-text-muted">{t('systemWebhooks.inspector.emptyText')}</p>
       </aside>
     )
   }
@@ -153,54 +158,54 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
       </div>
 
       <section className={sectionClass}>
-        <h3 className={headingClass}>Address</h3>
+        <h3 className={headingClass}>{t('systemWebhooks.inspector.address')}</h3>
         <dl className="mt-1">
-          <Field label="URL"><CopyAddress url={webhook.url} /></Field>
-          <Field label="Verification">{webhookVerifyLabel(webhook)}</Field>
-          {webhook.verify === 'github' ? <Field label="Events">{webhook.events.length ? webhook.events.join(', ') : 'All events'}</Field> : null}
+          <Field label={t('systemWebhooks.field.url')}><CopyAddress url={webhook.url} /></Field>
+          <Field label={t('systemWebhooks.field.verification')}>{webhookVerifyLabel(webhook)}</Field>
+          {webhook.verify === 'github' ? <Field label={t('systemWebhooks.field.events')}>{webhook.events.length ? webhook.events.join(', ') : t('systemWebhooks.field.allEvents')}</Field> : null}
         </dl>
         {isLocalWebhookUrl(webhook.url) ? (
-          <p className="mt-2 text-xs leading-5 text-fw-text-muted" data-system-webhook-local>Set <code className="font-mono">url</code> in Setup › Config to the address outside services use to reach Foxwarm.</p>
+          <p className="mt-2 text-xs leading-5 text-fw-text-muted" data-system-webhook-local>{rich('systemWebhooks.inspector.localUrl', { key: <code className="font-mono">url</code> })}</p>
         ) : null}
       </section>
 
       <section className={sectionClass}>
-        <h3 className={headingClass}>Delivery</h3>
+        <h3 className={headingClass}>{t('systemWebhooks.inspector.delivery')}</h3>
         <dl className="mt-1">
-          <Field label="Session">
+          <Field label={t('systemWebhooks.field.session')}>
             {target ? (
               <span className="flex min-w-0 items-center gap-1">
                 <button type="button" onClick={() => onInspectSession(target)} className="min-w-0 truncate text-left text-fw-accent hover:underline" data-system-webhook-target={target}>{target}</button>
-                <button type="button" aria-label="Open target session" title="Open session" onClick={() => onOpenSession(target)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
+                <button type="button" aria-label={t('systemWebhooks.inspector.openTarget')} title={t('system.sessions.open')} onClick={() => onOpenSession(target)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><ExternalLink className="h-3 w-3" /></button>
               </span>
             ) : (
               <span className="flex items-start gap-1 text-fw-danger" data-system-webhook-target-missing>
                 <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" />
-                <span><span className="font-mono">{webhook.session}</span> is unavailable. Deliveries are refused until it exists.</span>
+                <span>{rich('systemWebhooks.inspector.targetMissing', { session: <span className="font-mono">{webhook.session}</span> })}</span>
               </span>
             )}
           </Field>
-          <Field label="Action">{webhookActionLabel(webhook)}</Field>
+          <Field label={t('systemTimers.field.action')}>{webhookActionLabel(webhook)}</Field>
           {webhook.script ? <>
-            {webhook.script.filePath ? <Field label="Script file" mono>{webhook.script.filePath}</Field> : null}
-            <Field label="Source node">{webhook.script.code !== undefined ? 'Inline' : webhook.script.node || 'Session’s current node'}</Field>
-            <Field label="Timeout">{`${webhook.script.timeoutSecs ?? 30}s`}</Field>
-            {webhook.script.code !== undefined ? <Field label="Code"><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-fw-surface-sunken p-2 font-mono text-[11px]">{webhook.script.code}</pre></Field> : null}
-            {webhook.pending ? <Field label="Waiting">{`${webhook.pending} ${webhook.pending === 1 ? 'delivery' : 'deliveries'}`}</Field> : null}
+            {webhook.script.filePath ? <Field label={t('systemTimers.field.scriptFile')} mono>{webhook.script.filePath}</Field> : null}
+            <Field label={t('systemTimers.field.sourceNode')}>{webhook.script.code !== undefined ? t('systemTimers.field.inline') : webhook.script.node || t('systemWebhooks.field.sessionNode')}</Field>
+            <Field label={t('systemTimers.field.timeout')}>{t('format.duration.seconds', { seconds: webhook.script.timeoutSecs ?? 30 })}</Field>
+            {webhook.script.code !== undefined ? <Field label={t('systemTimers.field.code')}><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-fw-surface-sunken p-2 font-mono text-[11px]">{webhook.script.code}</pre></Field> : null}
+            {webhook.pending ? <Field label={t('systemWebhooks.field.waiting')}>{t('systemWebhooks.field.deliveries', { count: webhook.pending })}</Field> : null}
           </> : null}
           {webhook.refused ? (
-            <Field label="Refused">
-              <span className="text-fw-warning" data-system-webhook-refused>{`${webhook.refused} because too many unread deliveries were waiting${webhook.lastRefusedAt ? `, last ${formatPast(webhook.lastRefusedAt, now)}` : ''}`}</span>
+            <Field label={t('systemWebhooks.field.refused')}>
+              <span className="text-fw-warning" data-system-webhook-refused>{webhook.lastRefusedAt ? t('systemWebhooks.field.refusedCountLast', { count: webhook.refused, last: formatPast(webhook.lastRefusedAt, now) }) : t('systemWebhooks.field.refusedCount', { count: webhook.refused })}</span>
             </Field>
           ) : null}
           {webhook.unauthorized ? (
-            <Field label="Not verified">{`${webhook.unauthorized} with a wrong secret or signature${webhook.lastUnauthorizedAt ? `, last ${formatPast(webhook.lastUnauthorizedAt, now)}` : ''}`}</Field>
+            <Field label={t('systemWebhooks.field.notVerified')}>{webhook.lastUnauthorizedAt ? t('systemWebhooks.field.unauthorizedLast', { count: webhook.unauthorized, last: formatPast(webhook.lastUnauthorizedAt, now) }) : t('systemWebhooks.field.unauthorized', { count: webhook.unauthorized })}</Field>
           ) : null}
         </dl>
       </section>
 
       <section className={sectionClass}>
-        <h3 className={headingClass}>Recent deliveries</h3>
+        <h3 className={headingClass}>{t('systemWebhooks.inspector.recent')}</h3>
         {webhook.deliveries.length ? (
           <ol className="mt-2 space-y-1.5" data-system-webhook-deliveries>
             {webhook.deliveries.map((delivery, index) => (
@@ -212,18 +217,18 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
                 </div>
                 {delivery.deliveryId || delivery.runId ? (
                   <div className="mt-0.5 flex min-w-0 items-center gap-2 font-mono text-[11px] text-fw-text-muted">
-                    {delivery.deliveryId ? <span className="min-w-0 truncate" title="Delivery ID">{delivery.deliveryId}</span> : null}
+                    {delivery.deliveryId ? <span className="min-w-0 truncate" title={t('systemWebhooks.inspector.deliveryId')}>{delivery.deliveryId}</span> : null}
                     {delivery.runId ? <button type="button" onClick={() => { void openRun(delivery.runId!) }} className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-fw-accent hover:underline" data-system-webhook-run={delivery.runId}>{delivery.runId}<ChevronRight className="h-3 w-3" /></button> : null}
                   </div>
                 ) : null}
-                {delivery.payloadOmitted ? <p className="mt-1 text-fw-text-muted" data-system-webhook-omitted>Payload omitted: earlier deliveries were still unread.</p> : null}
+                {delivery.payloadOmitted ? <p className="mt-1 text-fw-text-muted" data-system-webhook-omitted>{t('systemWebhooks.inspector.payloadOmitted')}</p> : null}
                 {delivery.error ? <p className="mt-1 break-words text-fw-danger">{delivery.error}</p> : null}
               </li>
             ))}
           </ol>
-        ) : <p className="mt-2 text-xs text-fw-text-muted">Nothing has arrived since Foxwarm started.</p>}
+        ) : <p className="mt-2 text-xs text-fw-text-muted">{t('systemWebhooks.inspector.nothing')}</p>}
       </section>
-      {run ? <JsonInspectorDialog title={`Script run ${run.runId}`} text={run.text} loading={run.loading} onClose={() => setRun(null)} /> : null}
+      {run ? <JsonInspectorDialog title={t('systemTimers.inspector.scriptRun', { run: run.runId })} text={run.text} loading={run.loading} onClose={() => setRun(null)} /> : null}
     </aside>
   )
 }
@@ -233,6 +238,7 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
   onInspectSession: (sessionId: string) => void
   onOpenSession: (sessionId: string) => void
 }) {
+  const { rich } = useI18n()
   const { webhooks, loaded, error, reload } = useWebhookList()
   const split = useSystemSplit(phone)
   const now = useMinuteClock()
@@ -246,21 +252,21 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
   const attention = webhooks.filter(webhookNeedsAttention).length
   return (
     <div className={split.narrow ? '' : 'h-full'} data-system-webhooks>
-      <SystemSplit split={split} name="webhooks" backLabel="Webhooks" detailWidth="minmax(340px,400px)"
+      <SystemSplit split={split} name="webhooks" backLabel={t('system.section.webhooks')} detailWidth="minmax(340px,400px)"
         toolbar={<div className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-            <p className="text-xs text-fw-text-muted">Each webhook is an access identity in Setup › Config.</p>
+            <p className="text-xs text-fw-text-muted">{t('systemWebhooks.intro')}</p>
             <div className="text-xs text-fw-text-muted" data-system-summary="webhooks">
-              <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong> webhooks · <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> need attention
+              {rich('systemWebhooks.summary', { webhooks: <strong className="font-semibold tabular-nums text-fw-text-strong">{webhooks.length}</strong>, attention: <strong className="font-semibold tabular-nums text-fw-text-strong">{attention}</strong> })}
             </div>
           </div>
-          {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">Retry</button></div> : null}
+          {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
         </div>}
         list={<div className="space-y-2" data-system-webhook-list>
           {ordered.map(webhook => <WebhookRowCard key={webhook.id} webhook={webhook} selected={!split.narrow && webhook.id === selectedId} now={now} onSelect={() => { setSelectedId(webhook.id); split.open() }} />)}
           {loaded && !error && ordered.length === 0 ? (
             <div className="rounded-xl border border-dashed border-fw-border-strong px-6 py-10 text-center text-sm text-fw-text-muted">
-              No webhooks yet. Add an identity with a <code className="font-mono">webhook</code> surface in Setup › Config to receive events from GitHub, Cloudflare or your own tools.
+              {rich('systemWebhooks.empty', { surface: <code className="font-mono">webhook</code> })}
             </div>
           ) : null}
         </div>}

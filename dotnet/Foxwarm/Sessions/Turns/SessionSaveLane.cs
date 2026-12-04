@@ -193,7 +193,10 @@ public sealed partial class SessionSaveLane
         });
 
     /// <summary>Strictly admit one source-bearing inter-Session item.</summary>
-    public Task CommitInterSessionAsync(QueueItem item) => AdmitAsync(item, SaveKind.Strict);
+    public Task CommitInterSessionAsync(
+        QueueItem item,
+        System.Runtime.CompilerServices.StrongBox<bool>? deliveredNow = null
+    ) => AdmitAsync(item, SaveKind.Strict, deliveredNow: deliveredNow);
 
     internal Task ResolveChildHandoffAsync() =>
         UpdateChildHandoffAsync(SessionBoundary.ResolveChildHandoff);

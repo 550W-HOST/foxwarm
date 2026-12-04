@@ -14,7 +14,7 @@ This is a render-only boundary. Provider data and persisted request timing remai
 - [Usage and timing](../units/webui-timeline-usage-timing.md) — request attribution, Activity intervals and time markers.
 - [Thread cards](../units/webui-timeline-thread-cards.md) and [tool timeline](../units/webui-tool-timeline.md) — native disclosure, headers and tool output.
 - [Shared rendering](../units/webui-chat-shared.md) and [pasted text](../units/webui-pasted-text.md) — sanitized readable content and Search projections.
-- [Chat](../units/webui-chat.md) — committed-history and runtime inputs, pane Search controller and viewport ownership.
+- [Chat](../units/webui-chat.md) — committed-history and runtime inputs, pane Search controller and [viewport ownership](../units/webui-chat-viewport.md).
 - [Small components](../units/webui-small-components.md) — Reasoning cards and the live status component; [fox loaders](../units/webui-fox-loaders.md) owns caption presentation.
 
 ## Design decisions

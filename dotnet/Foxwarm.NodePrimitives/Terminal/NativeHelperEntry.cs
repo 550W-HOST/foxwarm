@@ -10,6 +10,24 @@ public static class NativeHelperEntry
     {
         if (args.Length == 0 || args[0] != "--code-helper")
             return false;
+        AttachParentConsole();
+        try
+        {
+            return await CodeHelperClient.TryRunAsync(args);
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.Message);
+            Environment.ExitCode = 1;
+            return true;
+        }
+    }
+
+    // A GUI-subsystem host (Desktop, a Node app) has no console of its own. A helper started
+    // from a shell attaches the parent's console so its output and errors reach that shell.
+    // A console executable already has one, so this does nothing there.
+    internal static void AttachParentConsole()
+    {
         if (OperatingSystem.IsWindows() && AttachConsole(uint.MaxValue))
         {
             Console.SetOut(
@@ -24,16 +42,6 @@ public static class NativeHelperEntry
                     AutoFlush = true,
                 }
             );
-        }
-        try
-        {
-            return await CodeHelperClient.TryRunAsync(args);
-        }
-        catch (Exception error)
-        {
-            Console.Error.WriteLine(error.Message);
-            Environment.ExitCode = 1;
-            return true;
         }
     }
 

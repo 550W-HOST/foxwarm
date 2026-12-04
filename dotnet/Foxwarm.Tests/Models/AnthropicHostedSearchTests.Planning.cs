@@ -77,9 +77,10 @@ public sealed partial class AnthropicHostedSearchTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
     public async Task Compact_planner_preserves_normal_prefix_and_continues_pause_without_user_feedback(
+        bool background,
         bool clientTool
     )
     {
@@ -92,7 +93,7 @@ public sealed partial class AnthropicHostedSearchTests
             ? Reply("tool_use", Search("plan-search"), LocalTask())
             : Reply("pause_turn", Search("plan-search"));
         await using var peer = new ScriptedResponsesSequenceServer(
-            3,
+            4,
             async (index, stream, request) =>
             {
                 try
@@ -101,8 +102,10 @@ public sealed partial class AnthropicHostedSearchTests
                     captures.Add(body);
                     JsonObject reply;
                     if (index == 0)
-                        reply = Reply("end_turn", Text("Normal response."));
+                        reply = Reply("tool_use", LocalTask());
                     else if (index == 1)
+                        reply = Reply("end_turn");
+                    else if (index == 2)
                         reply = paused;
                     else
                     {
@@ -111,7 +114,7 @@ public sealed partial class AnthropicHostedSearchTests
                         Assert.Equal("assistant", assistant["role"]!.ToString());
                         Assert.True(JsonNode.DeepEquals(paused["content"], assistant["content"]));
                         Assert.Equal(
-                            captures[1]["messages"]!.AsArray().Count + (clientTool ? 2 : 1),
+                            captures[2]["messages"]!.AsArray().Count + (clientTool ? 2 : 1),
                             messages.Count
                         );
                         if (clientTool)
@@ -180,7 +183,8 @@ public sealed partial class AnthropicHostedSearchTests
                         ["baseUrl"] = new Uri(peer.BaseUri, "/").ToString(),
                         ["models"] = new JsonArray("wire"),
                         ["webSearch"] = true,
-                        ["asyncCompact"] = false,
+                        ["asyncCompact"] = background,
+                        ["perMessageEffort"] = true,
                     },
                 },
             },
@@ -195,6 +199,15 @@ public sealed partial class AnthropicHostedSearchTests
         await manager.LoadMainHostAsync();
         var owner = await manager.CreateNamedAsync("main", "search-prefix", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        var priorBlock = new ArchiveBlockRecord(owner.Id, owner.Agent, 1, 1, "message", 1, 1,
+            null, 1, 1, 1, 1, "Earlier summary.", null, 1);
+        owner.Archive.WriteBlocks([priorBlock]);
+        owner.Entry.WithState(state =>
+        {
+            state.History.Add(priorBlock.ToMessage());
+            state.NextMessageSeq = 2;
+            state.AuthorityEnvelope["nextBlockId"] = 2;
+        });
         for (var index = 0; index < 6; index++)
         {
             await owner.Registry.Ingress.EnqueueAsync(
@@ -213,22 +226,39 @@ public sealed partial class AnthropicHostedSearchTests
                 .Registry.HostFor(owner.Id)
                 .AppendQueuedInputsAsync(owner.Entry.State.Queue.ToArray());
         }
+        // This effort change falls inside the read-only recent tail.
+        await owner.UpdateSettingsAsync(new JsonObject { ["effort"] = "low" }, false);
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id,
+            QueueItem.Prebuilt(new EffortChangeRecord("a/wire", "high", "low").ToRow()));
         await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Normal request"));
         await await Task.WhenAny(owner.StartProcessing(), peerFailure.Task)
             .WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
+        Assert.Equal("tool", owner.History()[^1]["role"]!.ToString());
+        owner.Registry.TriggerOverride = _ => owner.StartProcessing();
         var admission = owner.Compactor.StartManualAsync(keepPercent: .3);
         await await Task.WhenAny(admission, peerFailure.Task).WaitAsync(TimeSpan.FromSeconds(20));
         Assert.True((await admission).Started);
         await await Task.WhenAny(owner.Compactor.DrainAsync(), peerFailure.Task)
             .WaitAsync(TimeSpan.FromSeconds(20));
-        Assert.Equal(3, captures.Count);
-        Assert.Equal(captures[0]["system"]!.ToJsonString(), captures[1]["system"]!.ToJsonString());
-        Assert.Equal(captures[0]["tools"]!.ToJsonString(), captures[1]["tools"]!.ToJsonString());
-        var normal = captures[0]["messages"]!.AsArray();
-        var compact = captures[1]["messages"]!.AsArray();
-        for (var index = 0; index < compact.Count - 1; index++)
-            Assert.Equal(normal[index]!.ToJsonString(), compact[index]!.ToJsonString());
+        Assert.Equal(background, (await admission).Background);
+        Assert.Equal(4, captures.Count);
+        var previous = captures[1]; // Normal continuation after the real tool result.
+        var planner = captures[2];
+        Assert.Equal(previous["system"]!.ToJsonString(), planner["system"]!.ToJsonString());
+        Assert.Equal(previous["tools"]!.ToJsonString(), planner["tools"]!.ToJsonString());
+        Assert.All(captures, body => Assert.Equal("high", body["output_config"]!["effort"]!.ToString()));
+        var normal = previous["messages"]!.AsArray();
+        Assert.Contains("Earlier summary.", normal.ToJsonString());
+        Assert.Contains(normal, message => message?["output_config"]?["effort"]?.ToString() == "low");
+        Assert.Equal("tool_result", normal[^1]!["content"]![0]!["type"]!.ToString());
+        // Anthropic merges adjacent user rows: the planner adds a text block after the tool
+        // result in the last user message. Remove just that block and compare every wire byte.
+        var compact = planner["messages"]!.DeepClone().AsArray();
+        var lastContent = compact[^1]!["content"]!.AsArray();
+        Assert.Contains("COMPACTION STARTED:", lastContent[^1]!["text"]!.ToString());
+        lastContent.RemoveAt(lastContent.Count - 1);
+        Assert.Equal(normal.ToJsonString(), compact.ToJsonString());
         Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
         Assert.Contains(
             owner.History(),

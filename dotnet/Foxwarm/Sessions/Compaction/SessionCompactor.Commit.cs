@@ -13,7 +13,8 @@ internal sealed partial class SessionCompactor
         SessionSnapshot original,
         CompactCandidates candidates,
         CompactPlan plan,
-        long archiveMaximum
+        long archiveMaximum,
+        string trigger
     )
     {
         if (
@@ -130,6 +131,12 @@ internal sealed partial class SessionCompactor
         history.RemoveAll(record =>
             record.Sequence is not null && CompactCandidateBuilder.Completion(record.ToJson())
         );
+        var memorySnapshot =
+            SessionWait.Text(live.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
+        var liveRows = live.History.Select(row => row.ToJson()).ToArray();
+        var estimatedBefore =
+            PendingEstimateBefore(liveRows) ?? EstimateContext(liveRows, memorySnapshot);
+        var estimatedAfter = EstimateContext(history.Select(row => row.ToJson()), memorySnapshot);
         var consumed = original.History.Take(candidates.Split);
         if (candidates.InContext)
             consumed = consumed.Where(
@@ -158,8 +165,23 @@ internal sealed partial class SessionCompactor
             ["__meta"] = new JsonObject { ["seq"] = live.NextMessageSeq, ["timestamp"] = now },
         };
         InputWrapperMetadata.StampSequence(completion);
+        var compaction = new JsonObject
+        {
+            ["trigger"] = trigger,
+            ["blocks"] = new JsonArray(operations.Select(item => new JsonObject
+            {
+                ["id"] = item.Record.Id,
+                ["level"] = item.Record.Level,
+            }).ToArray()),
+        };
+        compaction["estimatedTokens"] = new JsonObject
+        {
+            ["before"] = estimatedBefore,
+            ["after"] = estimatedAfter,
+        };
         if (plan.Planner is not null)
-            completion["compaction"] = new JsonObject { ["planner"] = plan.Planner.ToJson() };
+            compaction["planner"] = plan.Planner.ToJson();
+        completion["compaction"] = compaction;
         history.Add(HistoryMessage.FromJson(completion));
         var frozenHistory = SessionHistory.FromMessages(history);
         var envelope = (JsonObject)live.AuthorityEnvelope.DeepClone();
@@ -298,6 +320,40 @@ internal sealed partial class SessionCompactor
                 names.Add(trimmed);
         }
         return names;
+    }
+
+    /// <summary>
+    /// Estimated model-visible history plus the persistent memory snapshot. The WebUI context
+    /// overview scales the last provider-reported usage by after/before, treating the estimated
+    /// share a compaction removed as its share of real context.
+    /// </summary>
+    private static long EstimateContext(IEnumerable<JsonObject> rows, string memorySnapshot) =>
+        CompactCandidateBuilder.Tokens(memorySnapshot)
+        + rows.Sum(CompactPlannerHistory.EstimatedTokens);
+
+    /// <summary>
+    /// When no model reply with usage follows the previous completion, its pre-compaction estimate
+    /// still describes the context that the last reported usage measured, so the ratio spans both
+    /// compactions.
+    /// </summary>
+    internal static long? PendingEstimateBefore(IEnumerable<JsonObject> rows)
+    {
+        long? before = null;
+        foreach (var row in rows)
+        {
+            if (
+                CompactCandidateBuilder.Completion(row)
+                && CompactCandidateBuilder.Finite(row["compaction"]?["estimatedTokens"]?["before"])
+                    is double value
+            )
+                before = (long)value;
+            else if (
+                SessionWait.Text(row["role"]) == "model"
+                && row["__meta"]?["usage"] is JsonObject
+            )
+                before = null;
+        }
+        return before;
     }
 
     private static string CompletionMarker(

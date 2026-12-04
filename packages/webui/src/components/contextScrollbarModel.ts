@@ -1,4 +1,5 @@
 import { estimateTokenCount } from '../../../shared/src/tokenCount'
+import { isCompactCompletionMaintenanceMessage } from '../../../shared/src/sessionContinuation'
 import {
   getContextScrollbarAnchorKey,
   getMessageStableKey,
@@ -291,14 +292,33 @@ export const getContextScrollbarContextUsage = (messages: Message[], capacityTok
     }
   }
   if (usageIndex < 0 || promptTokens === null) return null
-  const estimatedTail = committed.slice(usageIndex + 1).reduce((total, message) => total + estimateTokenCount(formatMessageForContextEstimate(message)), 0)
-  const usedTokens = Math.min(capacityTokens, Math.max(0, promptTokens + estimatedTail))
+  const estimateRows = (rows: Message[]) => rows.reduce((total, message) => total + estimateTokenCount(formatMessageForContextEstimate(message)), 0)
+  // Provider usage measured the context before any later compaction. Only the newest completion
+  // stays in active history; its estimate already spans consecutive compactions. Treat the
+  // estimated share it removed as the share of real context it removed.
+  let completionIndex = -1
+  for (let index = committed.length - 1; index > usageIndex; index -= 1) {
+    if (committed[index].compaction || isCompactCompletionMaintenanceMessage(committed[index])) {
+      completionIndex = index
+      break
+    }
+  }
+  let anchoredTokens = promptTokens
+  let tailStart = usageIndex + 1
+  if (completionIndex >= 0) {
+    const { before, after } = committed[completionIndex].compaction?.estimatedTokens || {}
+    // Older completions carry no estimate; the stale measurement would overstate usage.
+    if (typeof before !== 'number' || typeof after !== 'number' || !Number.isFinite(before) || !Number.isFinite(after) || before <= 0 || after < 0) return null
+    anchoredTokens = (promptTokens + estimateRows(committed.slice(usageIndex + 1, completionIndex))) * Math.min(1, after / before)
+    tailStart = completionIndex
+  }
+  const usedTokens = Math.min(capacityTokens, Math.max(0, anchoredTokens + estimateRows(committed.slice(tailStart))))
   return {
     usedTokens,
     freeTokens: Math.max(0, capacityTokens - usedTokens),
     capacityTokens,
     usageAnchorKey: usageIndex >= 0 ? getMessageStableKey(committed[usageIndex], usageIndex) : null,
-    ...(['estimated', 'reported-input-plus-estimate'].includes(committed[usageIndex].__meta?.usage?.contextTokensSource) ? { estimated: true } : {}),
+    ...(completionIndex >= 0 || ['estimated', 'reported-input-plus-estimate'].includes(committed[usageIndex].__meta?.usage?.contextTokensSource) ? { estimated: true } : {}),
   }
 }
 

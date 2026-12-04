@@ -1,5 +1,7 @@
+import { formatCount } from './i18n/format'
 import { API_BASE_PATH } from './config'
 import { formatCompactDuration } from './usageTiming'
+import { t, type MessageKey } from './i18n'
 
 /** One turn's text redaction summary, as saved with its reply (`__meta.textRedaction`). */
 export type TextRedactionTurn = {
@@ -80,10 +82,10 @@ export const formatDetectionTime = (milliseconds: number) =>
 /** Rows for the usage details: what was replaced, then how long detection took. */
 export function textRedactionRows(summary: TextRedactionSummary): Array<[string, string]> {
   const labels = summary.labels.map(item => `${formatRedactionLabel(item.label)} ${item.detected + item.literal}`).join(', ')
-  const cached = summary.slots ? ` · ${Math.round(summary.cachedSlots / summary.slots * 100)}% cached` : ''
+  const cached = summary.slots ? t('timeline.redaction.cached', { percent: Math.round(summary.cachedSlots / summary.slots * 100) }) : ''
   return [
-    ['Redacted', summary.replaced ? `${summary.replaced.toLocaleString('en')}${labels ? ` · ${labels}` : ''}` : 'None'],
-    ['Detection', `${formatDetectionTime(summary.detectionMs)}${cached}`],
+    [t('timeline.redaction.redacted'), summary.replaced ? `${formatCount(summary.replaced)}${labels ? ` · ${labels}` : ''}` : t('timeline.redaction.none')],
+    [t('timeline.redaction.detection'), [formatDetectionTime(summary.detectionMs), cached].filter(Boolean).join(' · ')],
   ]
 }
 
@@ -111,18 +113,18 @@ export function isUsageRedaction(value: unknown): value is UsageRedaction {
     && counts(value.labels) && counts(value.failures)
 }
 
-export const REDACTION_FAILURE_LABELS: Record<string, string> = {
-  busy: 'Service busy',
-  timeout: 'Timed out',
-  connection: 'Connection failed',
-  'too-large': 'Text too long',
-  'invalid-response': 'Invalid response',
-  config: 'Configuration',
-  'service-error': 'Service error',
-  other: 'Other',
+const REDACTION_FAILURE_LABELS: Readonly<Record<string, Extract<MessageKey, `systemUsage.redaction.failure.${string}`>>> = {
+  busy: 'systemUsage.redaction.failure.busy',
+  timeout: 'systemUsage.redaction.failure.timeout',
+  connection: 'systemUsage.redaction.failure.connection',
+  'too-large': 'systemUsage.redaction.failure.tooLarge',
+  'invalid-response': 'systemUsage.redaction.failure.invalidResponse',
+  config: 'systemUsage.redaction.failure.config',
+  'service-error': 'systemUsage.redaction.failure.serviceError',
+  other: 'systemUsage.redaction.failure.other',
 }
 
-export const formatRedactionFailure = (kind: string) => REDACTION_FAILURE_LABELS[kind] || kind
+export const formatRedactionFailure = (kind: string) => REDACTION_FAILURE_LABELS[kind] ? t(REDACTION_FAILURE_LABELS[kind]) : kind
 
 export const redactionFailureCount = (redaction: UsageRedaction) => Object.values(redaction.failures).reduce((sum, value) => sum + value, 0)
 
@@ -186,9 +188,9 @@ export function sentVersionSegments(text: string, ranges: readonly SentVersionRa
 /** Heading for one slot of a message: its text, a tool argument or a tool result. */
 export function sentVersionSlotLabel(slot: SentVersionSlot): string {
   switch (slot.kind) {
-    case 'argument': return slot.path ? `${slot.name || 'Tool'} · ${slot.path}` : slot.name || 'Tool input'
-    case 'arguments': return `${slot.name || 'Tool'} · input`
-    case 'output': return `${slot.name || 'Tool'} · result`
-    default: return 'Text'
+    case 'argument': return slot.path ? `${slot.name || t('chat.sentVersion.tool')} · ${slot.path}` : slot.name || t('chat.sentVersion.toolInput')
+    case 'arguments': return t('chat.sentVersion.input', { tool: slot.name || t('chat.sentVersion.tool') })
+    case 'output': return t('chat.sentVersion.result', { tool: slot.name || t('chat.sentVersion.tool') })
+    default: return t('chat.sentVersion.text')
   }
 }

@@ -43,6 +43,16 @@ async function client(id, auth, native) {
   await until(async () => { if (child.exitCode !== null) throw new Error(output); return (await nodes()).find(node => node.id === id && node.online && node.launchInfo?.installDir === root) }, id + ' reports launch facts')
   return root
 }
+const sockets = []
+// The Foxwarm Node desktop app is an ordinary WebSocket Node that reports launch method `app`.
+async function appNode(id, auth) {
+  const socket = new WebSocket(host.replace(/^http/, 'ws') + '/node_ws?id=' + encodeURIComponent(id) + '&auth=' + auth); sockets.push(socket)
+  const closed = new Promise(resolve => socket.addEventListener('close', resolve))
+  await new Promise((resolve, reject) => { socket.addEventListener('open', resolve); socket.addEventListener('error', reject) })
+  socket.send(JSON.stringify({ type: 'node_register', nodeType: 'cli-node', capabilities: { tools: [] }, launchInfo: { method: 'app', platform: 'win32', version: '0.9.8' } }))
+  await until(async () => (await nodes()).find(node => node.id === id && node.online && node.launch?.method === 'app'), id + ' reports the app launch method')
+  return { socket, closed }
+}
 try {
   await fixture.start()
   await api('POST', '/api/sessions', { agentId: 'main', sessionId: 'node-actions' })
@@ -111,6 +121,32 @@ try {
     assert.equal(registration.status, status)
   }
   await close()
+  // A desktop app Node: no start command; reissue shows a pairing link and code.
+  const appToken = await create('app-pc')
+  const app = await appNode('app-pc', appToken)
+  await page.waitForFunction(() => document.querySelector('[data-system-node-id="app-pc"]')?.textContent.includes('Foxwarm Node app · Windows'))
+  await open('app-pc', 'Reconnect')
+  assert.equal(await page.$('[data-node-actions] [aria-label="Launch method"]'), null)
+  assert.equal(await page.$('[data-node-actions] [aria-label="Installation directory"]'), null)
+  assert.equal(await page.$('[data-node-start-command]'), null)
+  assert((await page.$eval('[data-node-actions]', element => element.textContent)).includes('open Foxwarm Node on that computer'))
+  assert.equal(await page.$eval('[data-node-actions] [aria-label="Main server address"]', input => input.value), host)
+  await click('Reissue pairing code'); await click('Reissue and show pairing code')
+  await page.waitForSelector('[data-node-app-open]')
+  const link = await page.$eval('[data-node-app-open]', anchor => anchor.getAttribute('href'))
+  assert.match(link, /^foxwarm-node:\/\/pair\?p=[A-Za-z0-9_-]+$/)
+  const pairing = JSON.parse(Buffer.from(new URL(link).searchParams.get('p'), 'base64url').toString('utf8'))
+  assert.deepEqual(Object.keys(pairing), ['type', 'version', 'baseUrl', 'nodeId', 'authToken'])
+  assert.deepEqual(pairing, { type: 'foxwarm-node', version: 1, baseUrl: host, nodeId: 'app-pc', authToken: pairing.authToken })
+  assert.match(pairing.authToken, /^[a-f0-9]{64}$/); assert.notEqual(pairing.authToken, appToken)
+  assert.equal(await page.$eval('[aria-label="Foxwarm Node pairing code"]', input => input.value), link)
+  await click('Copy pairing code'); assert.equal(await page.evaluate(() => window.copiedText), link)
+  await app.closed
+  await appNode('app-pc', pairing.authToken)
+  await close(); await open('app-pc', 'Reconnect')
+  assert.equal(await page.$('[data-node-app-pairing]'), null, 'the pairing code is discarded on close')
+  await close()
+  assert(!requests.some(request => request.url.includes(pairing.authToken)))
   await open('offline')
   await page.$eval('[aria-label="Installation directory"]', element => { element.focus(); element.select() })
   await page.keyboard.type('/srv/edited-node')
@@ -140,6 +176,7 @@ try {
   assert.deepEqual(errors, [])
   console.log('System Nodes: real client launch facts, credential-free copy, reissue/disconnect lifecycle, modal secret disposal, delete/cascade, Provider exclusion passed.')
 } finally {
+  for (const socket of sockets) socket.close()
   for (const child of clients) if (child.exitCode === null && child.signalCode === null) { const stopped = once(child, 'exit'); child.kill('SIGTERM'); await stopped }
   await fixture.cleanup()
 }

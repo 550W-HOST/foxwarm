@@ -219,9 +219,9 @@ test('live status names the actual tool; pending internal inputs do not become a
 test('stream text stays visible and retains its DOM on canonical commit while the untouched tool tail stays collapsed', async () => {
   await page.evaluate(() => window.fixture.setMessages([...window.fixture.original, { role: 'model', parts: [{ thinking: 'STREAM_REASONING' }, { text: 'STREAM_BODY' }], __meta: { temporary: true, synthetic: 'draft', llmRequestId: 'stream-one' } }]))
   await page.waitForFunction(() => document.querySelector('#timeline').textContent.includes('STREAM_BODY'))
-  await page.evaluate(() => { window.streamNode = [...document.querySelectorAll('#timeline .foxwarm-assistant-message-markdown')].find(el => el.textContent.includes('STREAM_BODY')); window.fixture.setMessages([...window.fixture.original, { role: 'model', parts: [{ thinking: 'STREAM_REASONING' }, { text: 'STREAM_BODY' }], __meta: { seq: 10, llmRequestId: 'stream-one' } }]) })
+  await page.evaluate(() => { window.streamNode = [...document.querySelectorAll('#timeline [data-search-surface="model"]')].find(el => el.textContent.includes('STREAM_BODY')); window.fixture.setMessages([...window.fixture.original, { role: 'model', parts: [{ thinking: 'STREAM_REASONING' }, { text: 'STREAM_BODY' }], __meta: { seq: 10, llmRequestId: 'stream-one' } }]) })
   await page.waitForSelector('[data-chat-message-anchor-key="seq-local-10"]')
-  assert.equal(await page.evaluate(() => window.streamNode.isConnected && window.streamNode === [...document.querySelectorAll('#timeline .foxwarm-assistant-message-markdown')].find(el => el.textContent.includes('STREAM_BODY'))), true)
+  assert.equal(await page.evaluate(() => window.streamNode.isConnected && window.streamNode === [...document.querySelectorAll('#timeline [data-search-surface="model"]')].find(el => el.textContent.includes('STREAM_BODY'))), true)
   assert.equal(await page.$eval('#timeline', root => root.querySelectorAll('[data-activity-details]').length), 0)
   const anchors = await page.$eval('#timeline', root => [...root.querySelectorAll('[data-chat-message-anchor-key]')].map(el => el.dataset.chatMessageAnchorKey))
   assert.equal(new Set(anchors).size, anchors.length)
@@ -478,11 +478,11 @@ test('Activity elapsed uses adjacent visible boundaries, retaining leading idle 
   // The displayed divider at the first 70s input excludes the earlier idle minute.
   await page.waitForFunction(() => document.querySelector('#timeline').textContent.includes('Waited 28s'))
   assert.deepEqual(await headers(), ['Worked 10s', 'Worked 2s · Waited 28s', 'Worked 20s'])
-  assert.deepEqual(await page.$$eval('#timeline .foxwarm-assistant-message-markdown', bodies => bodies.map(body => body.textContent.trim())), ['ARRANGED_BODY','DONE_BODY'])
+  assert.deepEqual(await page.$$eval('#timeline [data-search-surface="model"]', bodies => bodies.map(body => body.textContent.trim())), ['ARRANGED_BODY','DONE_BODY'])
   assert.equal(await page.$eval('#timeline', root => root.querySelectorAll('[data-timeline-activity]').length), 3)
   await page.$$eval('#timeline [data-timeline-activity]', activities => { const button=activities[1].querySelector('[data-activity-toggle="top"]'); if(button.getAttribute('aria-expanded')!=='true')button.click() })
   await page.waitForFunction(() => [...document.querySelectorAll('[data-activity-details]')].some(element=>element.textContent.includes('AFTER_RECEIVE_REASONING')))
-  assert.equal(await page.$eval('#timeline', root => root.querySelectorAll('.foxwarm-assistant-message-markdown').length), 2)
+  assert.equal(await page.$eval('#timeline', root => root.querySelectorAll('[data-search-surface="model"]').length), 2)
   assert.equal(await countMatches('LATE_REASONING'), 0)
   // A successful empty request without committed segments produces no model history record.
   // A later request beginning at the next input cannot account for that earlier processing.
@@ -533,7 +533,7 @@ test('Open Activity clocks update from actual runtime and canonical endpoints, n
   await page.waitForFunction(() => document.querySelector('#timeline').textContent.includes('Worked 20s'))
   await setRecords(records)
   await page.waitForFunction(() => !document.querySelector('[data-conversation-preview]')?.textContent.includes('DONE_BODY'))
-  assert.equal(await page.$$eval('#timeline .foxwarm-assistant-message-markdown', bodies => bodies.filter(body => body.textContent.includes('DONE_BODY')).length), 1, 'canonical reply replaces the provisional process preview without duplicating its text')
+  assert.equal(await page.$$eval('#timeline [data-search-surface="model"]', bodies => bodies.filter(body => body.textContent.includes('DONE_BODY')).length), 1, 'canonical reply replaces the provisional process preview without duplicating its text')
   await page.evaluate(() => window.fixture.setNow(1700000600000))
   await new Promise(resolve => setTimeout(resolve,1100))
   assert.deepEqual(await headers(), ['Worked 10s','Worked 2s · Waited 28s','Worked 20s'], 'closed boundaries do not grow with wall time')
@@ -610,7 +610,7 @@ test('Conversation keeps the 08:11 processing disclosure and 08:15 body under on
   await page.waitForFunction(() => document.querySelector('#timeline').textContent.includes('UNIT_DONE'))
   const expected = [new Date(base).toISOString(),new Date(base+660000).toISOString()]
   assert.deepEqual(await dividerTimes(), expected, 'the later request start is not a divider inside the processing/body unit')
-  assert.deepEqual(await headers(), ['Worked 10s · Waited 50s · 1 call','Worked 1m5s · Waited 2m'], 'visible communication separates work periods without duplicating measured work or wait')
+  assert.deepEqual(await headers(), ['Worked 10s · Waited 50s · 1 call','Worked 1m 5s · Waited 2m'], 'visible communication separates work periods without duplicating measured work or wait')
   assert.deepEqual(await page.$eval('#timeline', root => [...root.querySelectorAll('[data-timeline-time-separator], [data-timeline-activity], .foxwarm-assistant-message-card')].map(node => node.matches('[data-timeline-time-separator]') ? node.querySelector('time').dateTime : node.matches('[data-timeline-activity]') ? 'activity' : node.querySelector('.foxwarm-assistant-message-markdown').textContent.trim())), [...expected,'activity','activity','UNIT_DONE'])
   assert.equal(await countMatches('UNIT_DONE'),1)
   await page.evaluate(() => { window.unitBody=document.querySelector('#timeline .foxwarm-assistant-message-card') })
@@ -677,7 +677,7 @@ test('Activity omits each short overhead gap before summing waiting without chan
     return records
   }
   for (const [records,expected] of [
-    [work(.405,30,31),'Worked 1m2s · 1 call'],
+    [work(.405,30,31),'Worked 1m 2s · 1 call'],
     [work(.388,20,19),'Worked 40s · 1 call'],
     [work(.4,1,1,0,10),'Worked 21s · 10 calls'],
     [work(1.999,20,19),'Worked 40s · 1 call'],
@@ -725,7 +725,7 @@ test('Conversation clocks share logical request timing across a commentary prefi
   const expected = [base,base+1597055].map(value=>new Date(value).toISOString())
   assert.deepEqual(await dividerTimes(),expected,'neither a 75-second generation gap nor the suffix whole-request rewind is an idle separator')
   const unchanged = await headers()
-  assert.deepEqual(unchanged, ['Worked 1m14s', 'Worked 2m2s · Waited 14m36s · 3 calls · 1 received', 'Worked 59s'])
+  assert.deepEqual(unchanged, ['Worked 1m 14s', 'Worked 2m 2s · Waited 14m 36s · 3 calls · 1 received', 'Worked 59s'])
   await page.evaluate(() => { window.segmentBody=[...document.querySelectorAll('#timeline .foxwarm-assistant-message-card')].find(card => card.textContent.includes('SEGMENT_FINAL')); document.querySelectorAll('#timeline [aria-label="Expand activity"]').forEach(button=>button.click()) })
   await page.waitForFunction(() => document.querySelectorAll('#timeline [data-activity-details]').length===3)
   assert.deepEqual(await dividerTimes(),expected)
@@ -783,9 +783,9 @@ test('Every progress update separates adjacent technical spans, including early 
     timed(1202,5,'model',[{text:first,phase:'commentary'}],{id:'visible-prefix'}),
   ]
   await setRecords(prefix)
-  assert.deepEqual(await page.$$eval('#timeline .foxwarm-assistant-message-markdown', nodes => nodes.map(node => node.textContent.trim())),[first])
+  assert.deepEqual(await page.$$eval('#timeline [data-search-surface="model"]', nodes => nodes.map(node => node.textContent.trim())),[first])
   assert.equal(await page.$$eval('#timeline [data-timeline-activity]', nodes => nodes.length),0)
-  await page.evaluate(() => { window.visibleProgressNode = document.querySelector('#timeline .foxwarm-assistant-message-markdown') })
+  await page.evaluate(() => { window.visibleProgressNode = document.querySelector('#timeline [data-search-surface="model"]') })
   const records = [
     ...prefix,
     timed(1203,7,'model',[{thinking:'PRIVATE_FIRST_REASONING'},call('first-span')],{id:'visible-prefix',start:0,end:7,offset:1}),
@@ -796,7 +796,7 @@ test('Every progress update separates adjacent technical spans, including early 
     timed(1208,20,'model',[{text:final,phase:'final_answer'}],{id:'visible-final',start:16,end:20}),
   ]
   await setRecords(records)
-  assert.equal(await page.evaluate(() => window.visibleProgressNode.isConnected && window.visibleProgressNode === document.querySelector('#timeline .foxwarm-assistant-message-markdown')),true,'later tool participation never moves or remounts the earlier update')
+  assert.equal(await page.evaluate(() => window.visibleProgressNode.isConnected && window.visibleProgressNode === document.querySelector('#timeline [data-search-surface="model"]')),true,'later tool participation never moves or remounts the earlier update')
   const readingOrder = () => page.$$eval('#timeline .foxwarm-assistant-message-markdown, #timeline [data-timeline-activity]', nodes => nodes.map(node => node.hasAttribute('data-timeline-activity') ? 'process' : node.textContent.trim()))
   assert.deepEqual(await readingOrder(),[first,'process',second,'process',final])
   assert.equal(await page.$eval('#timeline', node => node.textContent.includes('PRIVATE_')),false)

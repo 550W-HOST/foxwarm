@@ -12,11 +12,12 @@ Provides a Tasks singleton workbench tab with Table and Board views, manual Refr
 | Symbol | Responsibility |
 |---|---|
 | `StatusBadge` / `TaskStatusBadge` / `NodeStatusBadge` | Share the existing Tasks badge geometry and semantic tones without sharing Task/Node state models |
+| `taskStatusLabel(status)` | A Task status in the active language (`tasks.status.*`); an unknown status shows as stored. Used by the badges, the Board's columns and status counts, and child rows |
 | `TasksView` | Own the selected view, bounded task windows, selected task details, loading/error states and manual refresh. A `focus` request (from a Task card's Task ID control through App's `openTask`) switches to All and selects that Task |
 | `SessionSelector` | Controlled bounded Session search/exact hydration control shared by task creation and owner changes |
 | `readTasks` | Read one deployment-relative JSON endpoint with cancellation and an actionable API error |
 | `writeTask` | Send deployment-relative JSON user mutations and surface server task errors |
-| `formatTime` / `formatRelativeTime` | Display full local timestamps and compact relative list dates |
+| `formatTime` / `relativeTime` | Display full local timestamps and compact relative list dates through the [i18n](./webui-i18n.md) formatters |
 | `SessionNames` / `SessionReference` | Hydrate bounded Session display names while retaining exact identity, copy, and navigation |
 | `STATUSES` / `LIST_LIMIT` | Select all four status windows with at most 50 tasks each |
 
@@ -55,7 +56,7 @@ Node status labels reuse that visual component with Online/Offline wording and a
 
 ### D-webui-tasks-navigation
 
-[2026-10-11] Tasks has a persistent direct entry rather than a settings-menu row. [Updated 2026-11-03] The expanded desktop sidebar shows `Tasks` as an icon + text navigation row after `System` ([D-sidebar-navigation](./webui-session-list.md#d-sidebar-navigation)); there is no sidebar footer. Mobile primary navigation is separately owned by the [mobile shell contract](../threads/webui-mobile-shell.md#d-mobile-shell-presentation) and does not activate desktop singleton tabs. The collapsed rail shows the Tasks icon between System and Search at the top. These entries reuse the ordinary singleton activation callback and are omitted when that callback is unavailable. The Code-embedded Sidebar shows a direct Tasks icon beside its header settings button, retaining its same-origin popup behavior and blocked-popup feedback.
+[2026-10-11] Tasks has a persistent direct entry rather than a settings-menu row. [Updated 2026-11-03] The expanded desktop sidebar shows `Tasks` as an icon + text navigation row after `System` ([D-sidebar-navigation](./webui-sidebar-navigation.md#d-sidebar-navigation)); there is no sidebar footer. Mobile primary navigation is separately owned by the [mobile shell contract](../threads/webui-mobile-shell.md#d-mobile-shell-presentation) and does not activate desktop singleton tabs. The collapsed rail shows the Tasks icon between System and Search at the top. These entries reuse the ordinary singleton activation callback and are omitted when that callback is unavailable. The Code-embedded Sidebar shows a direct Tasks icon beside its header settings button, retaining its same-origin popup behavior and blocked-popup feedback.
 
 ## Tests
 

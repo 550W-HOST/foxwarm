@@ -20,11 +20,8 @@ internal sealed partial class SessionListQueries
     /// <summary>A Sidebar child window counts children active within this many milliseconds.</summary>
     internal const long RecentChildWindowMilliseconds = 24L * 60 * 60 * 1000;
 
-    /// <summary>The largest initial child window.</summary>
+    /// <summary>The largest initial child window. It has no minimum: a branch without recent children opens empty.</summary>
     internal const int RecentChildWindowMax = 5;
-
-    /// <summary>The smallest initial child window, when that many children exist.</summary>
-    internal const int RecentChildWindowMin = 3;
 
     public SessionListQueries(SessionRuntime runtime, Func<long>? clock = null)
     {
@@ -353,8 +350,8 @@ internal sealed partial class SessionListQueries
             .Select(request => request.Id)
             .ToHashSet(StringComparer.Ordinal);
         // A flagged parent's first page holds as many children as were active within the last
-        // 24 hours, between three and the smaller of `limit` and five; continuations are sized
-        // by `limit` as usual.
+        // 24 hours, at most the smaller of `limit` and five and possibly none; continuations are
+        // sized by `limit` as usual.
         var limits = RecentWindows(
             recentWindow is null || agent is not null
                 ? []
@@ -427,17 +424,17 @@ internal sealed partial class SessionListQueries
     }
 
     // Window sizes for parents showing their initial child page: the number of unpinned,
-    // unarchived children whose subtree activity is within the last 24 hours, clamped to
-    // 3..max. The count stops at max, so it stays one bounded index seek per parent.
+    // unarchived children whose subtree activity is within the last 24 hours, at most max.
+    // The count stops at max, so it stays one bounded index seek per parent.
     private Dictionary<string, int> RecentWindows(string[] parents, int max)
     {
         var result = new Dictionary<string, int>(StringComparer.Ordinal);
         var since = clock() - RecentChildWindowMilliseconds;
         foreach (var chunk in parents.Chunk(100))
         foreach (var pair in Catalog.RecentChildCounts(chunk, since, max))
-            result[pair.Key] = Math.Clamp(pair.Value, Math.Min(RecentChildWindowMin, max), max);
+            result[pair.Key] = Math.Min(pair.Value, max);
         foreach (var parent in parents)
-            result.TryAdd(parent, Math.Min(RecentChildWindowMin, max));
+            result.TryAdd(parent, 0);
         return result;
     }
 

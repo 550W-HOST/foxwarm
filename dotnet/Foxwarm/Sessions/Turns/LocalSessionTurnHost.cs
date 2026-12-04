@@ -92,10 +92,11 @@ public sealed partial class LocalSessionTurnHost
         return true;
     }
 
-    public async Task AppendQueuedInputsAsync(IReadOnlyList<QueueItem> items)
+    /// <summary>Appends selected queued input; false when a user withdrew all of it first.</summary>
+    public async Task<bool> AppendQueuedInputsAsync(IReadOnlyList<QueueItem> items)
     {
         if (items.Count == 0)
-            return;
+            return false;
         foreach (var item in items)
             SessionIngress.EnsureSupportedForRunner(item);
         var appended = await entry
@@ -106,6 +107,7 @@ public sealed partial class LocalSessionTurnHost
             .ConfigureAwait(false);
         NoteInitiator(appended);
         entry.InvokeQueuedCommitted(entry.Snapshot(), appended);
+        return appended.Count > 0;
     }
 
     public async Task<ChatResult> ChatAsync(string turnId)
@@ -135,8 +137,12 @@ public sealed partial class LocalSessionTurnHost
                     .ConfigureAwait(false);
                 AssertCanContinue();
                 registered.Token.ThrowIfCancellationRequested();
+                // No-wake input arriving from here on is read by this request's successor.
+                entry.WithState(state => state.RequestToken = new object());
                 entry.StructuredProgress?.Invoke(new("llm-start"));
                 var history = entry.WithState(state => state.History.Snapshot());
+                var steering = new SessionSteering(this, entry, maxToolIterations - iteration - 1);
+                entry.Steering = steering;
                 var result = chat is ISessionChatService ordinary
                     ? await ordinary
                         .ChatAsync(
@@ -152,6 +158,8 @@ public sealed partial class LocalSessionTurnHost
                         .ConfigureAwait(false);
                 try
                 {
+                    iteration += steering.Successors;
+                    entry.Steering = null;
                     entry.ProviderContinuationPending = result.ProviderContinuationPending;
                     entry.WithState(state => DeferredQueueInput.Mark(state.Queue));
                     if (result.AssistantMessage is null)
@@ -159,6 +167,17 @@ public sealed partial class LocalSessionTurnHost
                         if (result.Usage is not null)
                             await AppendHistoryMessageStrictAsync(null, result.Usage)
                                 .ConfigureAwait(false);
+                        if (
+                            result.ConfirmedSteeringParent
+                            && !registered.Token.IsCancellationRequested
+                            && entry.WithState(state =>
+                                !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
+                            )
+                        )
+                        {
+                            await ContinueAfterResultAsync(result, registered.Token);
+                            continue;
+                        }
                         return result;
                     }
                     var assistant = (JsonObject)result.AssistantMessage.DeepClone();
@@ -220,12 +239,13 @@ public sealed partial class LocalSessionTurnHost
                             continue;
                         }
                         await FinalizeAssistantControlsAsync(assistant).ConfigureAwait(false);
+                        // Held when-idle input is released by the runner once nothing else is queued.
                         if (
                             Closing
                             || !entry.WithState(state =>
                                 !state.Stopping
                                 && !state.Meta.ContainsKey("runQueuedAfterStop")
-                                && state.Queue.Any(SessionCompactor.Ordinary)
+                                && state.Queue.Any(SessionTurnRunner.Deliverable)
                             )
                         )
                             return result;
@@ -307,10 +327,12 @@ public sealed partial class LocalSessionTurnHost
                                     SessionWait.Text(result["tool_use_id"]) ?? "",
                                     Foxwarm.Tools.ToolActivity.ProgressName(
                                         SessionWait.Text(result["name"]),
-                                        calls.FirstOrDefault(call =>
-                                            SessionWait.Text(call["id"]) is { } id
-                                            && id == SessionWait.Text(result["tool_use_id"])
-                                        )?["args"]
+                                        calls
+                                            .FirstOrDefault(call =>
+                                                SessionWait.Text(call["id"]) is { } id
+                                                && id == SessionWait.Text(result["tool_use_id"])
+                                            )
+                                            ?["args"]
                                     ),
                                     result["response"] is JsonObject response
                                     && response["error"] is not null
@@ -359,6 +381,7 @@ public sealed partial class LocalSessionTurnHost
         }
         finally
         {
+            entry.Steering = null;
             entry.ProviderContinuationPending = false;
             if (handle is not null)
                 entry.ClearCancellation(handle);
@@ -461,8 +484,7 @@ public sealed partial class LocalSessionTurnHost
         var parts = assistant?["parts"]?.AsArray() ?? [];
         // Reasoning text is not the response, so a marker there does not count.
         var noAction = parts.Any(part =>
-            part?["thinking"] is null
-            && SessionBoundary.IsNoAction(SessionWait.Text(part?["text"]))
+            part?["thinking"] is null && SessionBoundary.IsNoAction(SessionWait.Text(part?["text"]))
         );
         var finalText = string.Join(
             "",
@@ -546,7 +568,11 @@ public sealed partial class LocalSessionTurnHost
             return;
         await (continuationSafePoint?.Invoke() ?? SafePointAsync()).ConfigureAwait(false);
         AssertCanContinue();
-        if (entry.WithState(state => state.Stopping || !state.Queue.Any(SessionCompactor.Ordinary)))
+        if (
+            entry.WithState(state =>
+                state.Stopping || !state.Queue.Any(SessionTurnRunner.Deliverable)
+            )
+        )
             return;
         await entry.SaveLane.SaveBestEffortAsync().ConfigureAwait(false);
         await (continuationSafePoint?.Invoke() ?? SafePointAsync()).ConfigureAwait(false);
@@ -561,12 +587,18 @@ public sealed partial class LocalSessionTurnHost
         }
     }
 
-    public async Task ReleaseBusyAsync(bool llmFailed = false)
+    /// <param name="releaseHeld">
+    /// The turn ended idle (a final answer or an ended turn without a wait), so held when-idle
+    /// input is released in the same save and the post-release trigger runs it.
+    /// </param>
+    public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var beforeBusy = false;
         var beforeLlmFailed = false;
         long? beforeBusyStartedAt = null;
+        object? beforeToken = null;
+        List<QueueItem>? beforeQueue = null;
         var changed = entry.WithState(state =>
         {
             if (!state.Busy && state.BusyStartedAt is null)
@@ -576,8 +608,16 @@ public sealed partial class LocalSessionTurnHost
             if (llmFailed && !state.Stopping && !entry.ShutdownCancellationRequested)
                 state.Meta["llmFailed"] = true;
             beforeBusyStartedAt = state.BusyStartedAt;
+            beforeToken = state.RequestToken;
+            if (releaseHeld && !state.Stopping && state.Queue.Any(item => item.Held))
+            {
+                beforeQueue = state.Queue.ToList();
+                if (SessionSaveLane.ReleaseHeld(state.Queue, state.Meta) == 0)
+                    beforeQueue = null;
+            }
             state.Busy = false;
             state.BusyStartedAt = null;
+            state.RequestToken = null;
             return true;
         });
         if (!changed)
@@ -601,12 +641,32 @@ public sealed partial class LocalSessionTurnHost
                             state.Meta.Remove("llmFailed");
                         state.Busy = beforeBusy;
                         state.BusyStartedAt = beforeBusyStartedAt;
+                        state.RequestToken = beforeToken;
+                        if (beforeQueue is not null)
+                            RestoreHeld(state.Queue, beforeQueue);
                     }
                 });
             throw;
         }
         releaseForeground?.Invoke();
         entry.InvokeCommitted(entry.Snapshot());
+    }
+
+    // Undoes an uncommitted release: each released item that is still queued becomes held again.
+    private static void RestoreHeld(List<QueueItem> queue, List<QueueItem> before)
+    {
+        foreach (var held in before.Where(item => item.Held))
+        {
+            var index = queue.FindIndex(item =>
+                !item.Held
+                && item.Delivery == QueueDelivery.WhenIdle
+                && item.ClientMessageId == held.ClientMessageId
+                && ReferenceEquals(item.Parts, held.Parts)
+                && ReferenceEquals(item.Message, held.Message)
+            );
+            if (index >= 0)
+                queue[index] = held;
+        }
     }
 
     public async Task FinalizeStoppedAsync()
@@ -616,6 +676,8 @@ public sealed partial class LocalSessionTurnHost
         var items = entry.WithState(state =>
         {
             DeferredQueueInput.Mark(state.Queue);
+            // Stopped input is not read by the request that was running.
+            state.RequestToken = null;
             return state.Queue.ToArray();
         });
         foreach (var item in items.Where(item => item.Type != QueueItemType.CompactCommit))
@@ -643,19 +705,51 @@ public sealed partial class LocalSessionTurnHost
     {
         var available = finalizing
             ? state.Queue.ToArray()
-            : state.Queue.Where(SessionCompactor.Ordinary).ToArray();
-        if (available.Length < selectedItems.Count)
-            throw new InvalidOperationException("Selected queue items are no longer available.");
-        for (var index = 0; index < selectedItems.Count; index++)
-            if (!ReferenceEquals(available[index], selectedItems[index]))
+            : state.Queue.Where(SessionTurnRunner.Deliverable).ToArray();
+        // Input a user withdrew or replaced after selection is skipped; the replacement stays queued.
+        selectedItems = selectedItems.Where(item => !item.Withdrawn).ToArray();
+        var matched = 0;
+        foreach (var candidate in available)
+        {
+            if (matched == selectedItems.Count)
+                break;
+            if (ReferenceEquals(candidate, selectedItems[matched]))
+                matched++;
+            else if (!candidate.UserReplacement)
                 throw new InvalidOperationException(
                     "Selected queue identity changed before canonical append."
                 );
+        }
+        if (matched < selectedItems.Count)
+            throw new InvalidOperationException("Selected queue items are no longer available.");
 
+        var rawMessages = QueuedMessages(
+            state,
+            selectedItems,
+            out var updateLastMessageTime,
+            finalizing
+        );
+        return PrepareCanonicalAppend(
+            state,
+            rawMessages,
+            selectedItems,
+            updateLastMessageTime,
+            finalizing,
+            clock
+        );
+    }
+
+    internal static List<JsonObject> QueuedMessages(
+        SessionState state,
+        IReadOnlyList<QueueItem> selectedItems,
+        out bool updateLastMessageTime,
+        bool finalizing = false
+    )
+    {
         var rawMessages = new List<JsonObject>();
         var historyEmpty = state.History.Count == 0;
         var committedAnyInput = false;
-        var updateLastMessageTime = false;
+        updateLastMessageTime = false;
         foreach (var item in selectedItems)
         {
             if (item.Type == QueueItemType.CompactCommit)
@@ -667,7 +761,11 @@ public sealed partial class LocalSessionTurnHost
             if (item.Message is not null)
             {
                 rawMessages.Add(
-                    DeferredQueueInput.Message(item, (JsonObject)item.Message.DeepClone())
+                    DeferredQueueInput.Message(
+                        item,
+                        (JsonObject)item.Message.DeepClone(),
+                        state.RequestToken
+                    )
                 );
                 committedAnyInput = true;
                 continue;
@@ -709,17 +807,10 @@ public sealed partial class LocalSessionTurnHost
                     message["__meta"] = meta = new JsonObject();
                 meta["sender"] = sender.DeepClone();
             }
-            rawMessages.Add(DeferredQueueInput.Message(item, message));
+            rawMessages.Add(DeferredQueueInput.Message(item, message, state.RequestToken));
             committedAnyInput = true;
         }
-        return PrepareCanonicalAppend(
-            state,
-            rawMessages,
-            selectedItems,
-            updateLastMessageTime,
-            finalizing,
-            clock
-        );
+        return rawMessages;
     }
 
     internal static CanonicalAppendPreparation PrepareCanonicalAppend(

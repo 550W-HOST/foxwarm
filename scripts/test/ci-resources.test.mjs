@@ -203,13 +203,16 @@ test('Tests and Release reuse one cache-backed Code producer and consume its per
 })
 
 test('Release downloads the original package files, without platform bundles or unrelated artifacts', () => {
-  const cliPackages = [
+  // Produced by the reused Native CLI Node and Foxwarm Node app workflows.
+  const nodePackages = [
     'native-cli-node-latest-v3.tar.gz',
     'native-cli-node-win-x64-latest-v3.zip',
     'native-cli-node-osx-arm64-latest-v3.tar.gz',
+    'foxwarm-node-win-x64-setup.exe',
+    'foxwarm-node-osx-arm64.zip',
   ]
   const mainPackages = [...Object.keys(TARGETS).map(assetName), 'foxwarm-android-node.apk', codeAssetName]
-  const packages = [...mainPackages, ...cliPackages]
+  const packages = [...mainPackages, ...nodePackages]
   const derived = ['SHA256SUMS']
   const uploads = Object.values(release.jobs).flatMap(job => job.steps ?? [])
     .filter(step => step.uses?.startsWith('actions/upload-artifact@'))
@@ -219,7 +222,8 @@ test('Release downloads the original package files, without platform bundles or 
   }
   assert.ok(!uploads.some(step => step.with.name?.startsWith('release-packages')))
   const candidates = [...packages, ...derived, 'code-resources', 'desktop-acceptance', 'desktop-mac-acceptance',
-    'native-cli-linux-x64-source-sha', 'native-linux-x64']
+    'native-cli-linux-x64-source-sha', 'native-linux-x64', 'node-app-win-x64-source-sha',
+    'foxwarm-node-win-x64-setup-latest-v3.exe', 'foxwarm-node-osx-arm64-latest-v3.zip']
   for (const [jobId, expected] of [
     ['linux', ['foxwarm-linux-x64.tar.gz', 'foxwarm-linux-x64-native.tar.gz']],
     ['windows', [codeAssetName]],
@@ -240,6 +244,41 @@ test('Release downloads the original package files, without platform bundles or 
     })
     assert.deepEqual(selected.sort(), expected.toSorted(), jobId)
   }
+})
+
+test('Foxwarm Node app packages are release assets and deploy only with the CLI channels from main', async () => {
+  const load = async name => yaml.load(await fs.readFile(path.join(root, '.github/workflows', name), 'utf8'))
+  const app = await load('node-app.yml')
+  const native = await load('native-cli-node.yml')
+  const uploads = job => job.steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
+  // The release reuses the app workflow for its version-free assets, gated by checksums.
+  assert.equal(release.jobs['node-app'].uses, './.github/workflows/node-app.yml')
+  assert.equal(release.jobs['node-app'].with['standalone-artifacts'], true)
+  assert.ok(release.jobs.checksums.needs.includes('node-app'))
+  for (const [job, asset] of [['windows', 'foxwarm-node-win-x64-setup.exe'], ['macos', 'foxwarm-node-osx-arm64.zip']]) {
+    const standalone = uploads(app.jobs[job]).filter(step => step.with.archive === false)
+    assert.equal(standalone.length, 1, job)
+    assert.equal(path.basename(standalone[0].with.path), asset)
+    assert.equal(standalone[0].if, 'inputs.standalone-artifacts')
+    assert.ok(path.matchesGlob(asset, release.env.PACKAGE_ARTIFACTS), asset)
+  }
+  // The app workflow never publishes; only the native workflow's own deploy job does.
+  assert.ok(!JSON.stringify(app).includes('wrangler'))
+  assert.equal(native.jobs['node-app'].uses, './.github/workflows/node-app.yml')
+  assert.equal(native.jobs['node-app'].if, "github.workflow == 'Native CLI Node'")
+  const deploy = native.jobs.deploy
+  assert.equal(deploy.if, "github.workflow == 'Native CLI Node' && github.ref == 'refs/heads/main'")
+  assert.deepEqual(deploy.needs.toSorted(), ['build', 'node-app', 'platforms'])
+  const downloaded = deploy.steps.filter(step => step.uses?.startsWith('actions/download-artifact@')).map(step => step.with.name)
+  for (const target of ['win-x64', 'osx-arm64']) assert.ok(downloaded.includes(`node-app-${target}-\${{ github.sha }}`), target)
+  const stage = deploy.steps.findIndex(step => step.run?.includes('channel-manifest.mjs'))
+  const publish = deploy.steps.findIndex(step => step.run?.includes('wrangler deploy'))
+  assert.ok(stage >= 0 && stage < publish)
+  assert.match(deploy.steps[stage].run, /--commit "\$GITHUB_SHA"/)
+  for (const input of ['scripts/release/node-app/**', 'scripts/release/foxwarm-node.iss', '.github/workflows/node-app.yml']) {
+    assert.ok(native.on.push.paths.includes(input), input)
+  }
+  assert.deepEqual(native.on.push.branches, ['main'])
 })
 
 test('native Main publishes once, checks its warnings and runs the smoke against that executable', () => {

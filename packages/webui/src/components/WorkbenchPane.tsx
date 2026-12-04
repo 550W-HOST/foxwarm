@@ -4,6 +4,7 @@ import { Columns2, Minus, PanelLeftOpen, PanelTopOpen, Rows2, X } from 'lucide-r
 import WorkbenchTabs, { type WorkbenchTabRevealRequest } from './WorkbenchTabs'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
 import type { WorkbenchTab } from '../workbench/types'
+import { useI18n } from '../i18n/react'
 
 export interface WorkbenchPaneProps {
   paneId: string
@@ -68,11 +69,12 @@ export function WorkbenchPaneToolbar({
   onSetCollapsed: (paneId: string, collapsed: boolean) => void
   onClosePane: () => void
 }) {
+  const { t } = useI18n()
   return (
     <>
       {(canClosePane || collapsed) && (
         <ToolbarButton
-          title={collapsed ? 'Expand pane' : 'Collapse pane'}
+          title={collapsed ? t('workbench.pane.expand') : t('workbench.pane.collapse')}
           collapseMarker={paneId}
           onClick={() => onSetCollapsed(paneId, !collapsed)}
         >
@@ -82,7 +84,7 @@ export function WorkbenchPaneToolbar({
         </ToolbarButton>
       )}
       {canClosePane && (
-        <ToolbarButton title="Close pane" onClick={onClosePane}>
+        <ToolbarButton title={t('workbench.pane.close')} onClick={onClosePane}>
           <X className="h-4 w-4" />
         </ToolbarButton>
       )}
@@ -147,6 +149,7 @@ export default function WorkbenchPane({
   onSplitDown,
   onClosePane,
 }: WorkbenchPaneProps) {
+  const { t } = useI18n()
   const verticalRail = collapseDirection === 'row'
   const containerChromeClass = emphasizeFocus
     ? 'border-fw-border'
@@ -176,7 +179,7 @@ export default function WorkbenchPane({
         <>
           <div
             role="tablist"
-            aria-label="Pane tabs"
+            aria-label={t('workbench.pane.tabs')}
             aria-orientation={verticalRail ? 'vertical' : 'horizontal'}
             data-workbench-pane-drag-blank
             className={`flex min-h-0 min-w-0 flex-1 gap-1 bg-fw-neutral-surface dark:bg-fw-canvas ${verticalRail ? 'flex-col items-center overflow-y-auto px-1 py-2' : 'items-center overflow-x-auto px-2'}`}
@@ -187,7 +190,7 @@ export default function WorkbenchPane({
                 type="button"
                 role="tab"
                 aria-selected={tab.id === activeTabId}
-                title={`${tab.title} — expand pane`}
+                title={t('workbench.pane.expandTab', { title: tab.title })}
                 data-workbench-collapsed-tab={tab.id}
                 onMouseDown={(event) => event.stopPropagation()}
                 onClick={() => {
@@ -219,10 +222,10 @@ export default function WorkbenchPane({
                 <>
                   {showPaneControls && tabs.length !== 1 && (
                     <>
-                      <ToolbarButton title="Split right with active tab" disabled={!activeTabId} onClick={onSplitRight}>
+                      <ToolbarButton title={t('workbench.pane.splitRight')} disabled={!activeTabId} onClick={onSplitRight}>
                         <Columns2 className="h-4 w-4" />
                       </ToolbarButton>
-                      <ToolbarButton title="Split down with active tab" disabled={!activeTabId} onClick={onSplitDown}>
+                      <ToolbarButton title={t('workbench.pane.splitDown')} disabled={!activeTabId} onClick={onSplitDown}>
                         <Rows2 className="h-4 w-4" />
                       </ToolbarButton>
                     </>

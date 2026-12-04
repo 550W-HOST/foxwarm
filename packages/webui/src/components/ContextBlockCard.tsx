@@ -12,6 +12,7 @@ import {
 import ThreadLineButton from './ThreadLineButton'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
 import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
+import { useI18n } from '../i18n/react'
 
 export type ContextBlockExpansionKind = 'child-blocks' | 'messages'
 
@@ -111,9 +112,6 @@ const getExpansionMessages = (response?: ContextBlockExpansionResponse): Message
   return []
 }
 
-const expansionKindLabel = (kind?: ContextBlockExpansionKind): string => (
-  kind === 'messages' ? 'raw messages' : 'child blocks'
-)
 
 const formatSeqRange = (start: number, end: number): string => (
   start === end ? `raw#${start}` : `raw#${start}-#${end}`
@@ -165,6 +163,7 @@ const ContextBlockCard = memo(function ContextBlockCard({
   searchReveal = false,
   searchPartIndex,
 }: ContextBlockCardProps) {
+  const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
   const { ref: heightRef, prepare } = useThreadCardHeightTransition(expanded)
   const [expansion, setExpansion] = useState<ExpansionState>({})
@@ -185,14 +184,14 @@ const ContextBlockCard = memo(function ContextBlockCard({
       const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/context-blocks/${block.id}/expand?${params.toString()}`)
       const payload = await response.json().catch(() => ({}))
       if (!response.ok) {
-        throw new Error(payload?.error || `Failed to expand CTX-BLOCK (${response.status})`)
+        throw new Error(payload?.error || t('timeline.ctxBlock.expandFailedStatus', { status: response.status }))
       }
       if (!payload || (!Array.isArray(payload.messages) && !Array.isArray(payload.items))) {
-        throw new Error('Invalid CTX-BLOCK expansion response.')
+        throw new Error(t('timeline.ctxBlock.invalidResponse'))
       }
       setExpansion({ loading: false, error: null, response: payload as ContextBlockExpansionResponse })
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Failed to expand CTX-BLOCK.'
+      const message = error instanceof Error ? error.message : t('timeline.ctxBlock.expandFailed')
       setExpansion(prev => ({ ...prev, loading: false, error: message }))
     }
   }, [block.id, sessionId])
@@ -221,7 +220,7 @@ const ContextBlockCard = memo(function ContextBlockCard({
   const nestedKey = `${messageKey}-ctx-block-${block.sourceSessionId || 'local'}-${block.id}`
   const blockRange = formatSeqRange(block.rawStartSeq, block.rawEndSeq)
   const blockTimeRange = formatBlockTimeRange(block.rawStartTimestamp, block.rawEndTimestamp)
-  const blockMetaLabel = [`B#${block.id}`, `L${block.level}`, blockRange, blockTimeRange ? `time ${blockTimeRange}` : null].filter(Boolean).join(' · ')
+  const blockMetaLabel = [`B#${block.id}`, `L${block.level}`, blockRange, blockTimeRange ? t('timeline.ctxBlock.time', { range: blockTimeRange }) : null].filter(Boolean).join(' · ')
 
   return (
     <div
@@ -232,7 +231,7 @@ const ContextBlockCard = memo(function ContextBlockCard({
       <ThreadLineButton
         expanded={expanded}
         onToggle={toggleExpanded}
-        label={expanded ? `Collapse CTX-BLOCK B#${block.id}` : `Expand CTX-BLOCK B#${block.id}`}
+        label={expanded ? t('timeline.ctxBlock.collapse', { id: block.id }) : t('timeline.ctxBlock.expand', { id: block.id })}
         className={contextBlockLineToneClasses}
       />
       <div
@@ -256,18 +255,18 @@ const ContextBlockCard = memo(function ContextBlockCard({
         />
 
         {expanded && expansion.loading && (
-          <div className="py-1 text-xs text-fw-text-muted">Loading {block.sourceKind === 'block' ? 'child blocks' : 'raw messages'}…</div>
+          <div className="py-1 text-xs text-fw-text-muted">{block.sourceKind === 'block' ? t('timeline.ctxBlock.loadingBlocks') : t('timeline.ctxBlock.loadingMessages')}</div>
         )}
         {expanded && expansion.error && !expansion.loading && (
           <div className="py-1 text-xs text-fw-danger dark:text-fw-danger">
             <div>{expansion.error}</div>
             <button type="button" className="mt-1 rounded border border-fw-danger-border px-2 py-0.5 text-[11px] hover:bg-fw-danger-surface dark:border-fw-danger-border dark:hover:bg-fw-danger-surface-strong/40" onClick={handleRetry}>
-              Retry
+              {t('common.retry')}
             </button>
           </div>
         )}
         {expanded && !expansion.loading && !expansion.error && expansion.response && nestedMessages.length === 0 && (
-          <div className="py-1 text-xs text-fw-text-muted">No {expansionKindLabel(expansion.response.expansionKind)} found for this block.</div>
+          <div className="py-1 text-xs text-fw-text-muted">{expansion.response.expansionKind === 'messages' ? t('timeline.ctxBlock.noMessages') : t('timeline.ctxBlock.noBlocks')}</div>
         )}
         {expanded && !expansion.loading && nestedMessages.length > 0 && (
           <div className="foxwarm-context-block-nested min-w-0 pl-2">

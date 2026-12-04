@@ -12,6 +12,7 @@ import { initializeWindowFrame } from './windowFrame'
 import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
+import { initializeLocale } from './i18n'
 
 const App = lazy(() => import('./App'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
@@ -81,7 +82,8 @@ class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: 
   render() { return this.state.failed ? null : this.props.children }
 }
 
-createRoot(document.getElementById('root')!).render(
+// The language and its catalog are ready before the first render, so nothing flashes in English.
+void initializeLocale().finally(() => createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <StartupErrorBoundary>
       <Suspense fallback={<div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />}>
@@ -89,7 +91,7 @@ createRoot(document.getElementById('root')!).render(
       </Suspense>
     </StartupErrorBoundary>
   </StrictMode>,
-)
+))
 
 // Unregister any existing service workers
 if ('serviceWorker' in navigator) {

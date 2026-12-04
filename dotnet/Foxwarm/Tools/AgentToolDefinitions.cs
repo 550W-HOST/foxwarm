@@ -7,10 +7,27 @@ internal static class AgentToolDefinitions
     private static JsonObject LocalRules(string description) =>
         new()
         {
-            ["type"] = "array",
             ["description"] = description,
-            ["maxItems"] = 256,
-            ["items"] = new JsonObject { ["type"] = "object" },
+            ["oneOf"] = new JsonArray
+            {
+                new JsonObject
+                {
+                    ["type"] = "array",
+                    ["maxItems"] = 256,
+                    ["items"] = new JsonObject { ["type"] = "object" },
+                },
+                new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["script"] = new JsonObject { ["type"] = "string" },
+                        ["data"] = new JsonObject(),
+                    },
+                    ["required"] = new JsonArray("script"),
+                    ["additionalProperties"] = false,
+                },
+            },
         };
 
     private const string ForceModelDescription =
@@ -237,7 +254,7 @@ internal static class AgentToolDefinitions
                             "Convert an existing session into this agent's main session. Requires createMainSession=true."
                         ),
                         ["rules"] = LocalRules(
-                            "Initial local authorization rules for the new Agent, evaluated in order. Calls that match no rule pass this layer, so end with {\"action\":\"deny\"} to allow only the listed capabilities. Omit for an empty layer; ancestor rules still apply."
+                            "Initial local authorization rules for the new Agent, evaluated in order: a rule list, or {script, data?} whose ToolScript returns the list. Calls that match no rule pass this layer, so end with {\"action\":\"deny\"} to allow only the listed capabilities. Omit for an empty layer; ancestor rules still apply."
                         ),
                         ["defaultNode"] = String(
                             "Default execution Node for new Sessions in this Agent; omitted uses the installation default when configured. This chooses initial placement and does not grant access."
@@ -257,7 +274,7 @@ internal static class AgentToolDefinitions
                     {
                         ["agentName"] = String("Agent whose local rules to replace."),
                         ["rules"] = LocalRules(
-                            "Complete replacement rule list, evaluated in order. Calls that match no rule pass this layer, so end with {\"action\":\"deny\"} to allow only the listed capabilities. An empty list removes this layer's rules. Caller selectors are not accepted."
+                            "Complete replacement rules, evaluated in order: a rule list, or {script, data?} whose ToolScript returns the list. Calls that match no rule pass this layer, so end with {\"action\":\"deny\"} to allow only the listed capabilities. An empty list removes this layer's rules. Caller selectors are not accepted."
                         ),
                     },
                     "agentName",
@@ -365,6 +382,12 @@ internal static class AgentToolDefinitions
                             "continue",
                             "end_turn",
                             "wait"
+                        ),
+                        ["delivery"] = Choice(
+                            "When the target reads the message. now (default): wakes an idle or waiting target; a running target reads it at its next step. no_wake: doesn't start a turn or end a wait; a running target reads it at its next step, otherwise the target reads it the next time something wakes it. when_idle: held while the target is running or waiting, and delivered when it would otherwise go idle; delivered at once to an idle target.",
+                            "now",
+                            "no_wake",
+                            "when_idle"
                         ),
                     },
                     "sessionId",

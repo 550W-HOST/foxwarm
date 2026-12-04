@@ -251,8 +251,9 @@ test('exact A miss preserves newer canonical S and its replacement alias B', () 
 })
 
 // A stand-in for the server's initial child window: the count of children active in the
-// last 24 hours, clamped to three through five, for a request flagged `window: 'recent'`
-// without a cursor. Other requests page by the requested limit.
+// last 24 hours, at most five and possibly none, for a request flagged `window: 'recent'`
+// without a cursor. Other requests page by the requested limit. Like the server, an empty
+// page carries no cursor.
 function windowServer(children) {
   const calls = []
   const fetchBatch = async (parents, limit) => {
@@ -261,9 +262,9 @@ function windowServer(children) {
       const rows = children.get(parent.parentSessionId) || []
       const offset = parent.cursor ? Number(parent.cursor) : 0
       const size = parent.window === 'recent' && !parent.cursor
-        ? Math.min(Math.max(rows.filter(row => row.recent).length, 3), Math.min(limit, 5)) : limit
+        ? Math.min(rows.filter(row => row.recent).length, Math.min(limit, 5)) : limit
       const items = rows.slice(offset, offset + size).map(row => row.id)
-      return { parentSessionId: parent.parentSessionId, items, total: rows.length, nextCursor: offset + items.length < rows.length ? String(offset + items.length) : null }
+      return { parentSessionId: parent.parentSessionId, items, total: rows.length, nextCursor: items.length && offset + items.length < rows.length ? String(offset + items.length) : null }
     }) }
   }
   return { calls, fetchBatch }
@@ -273,18 +274,49 @@ const childRows = (parent, recent, old = 4) => [
   ...Array.from({ length: old }, (_, index) => ({ id: `${parent}-old-${index}`, recent: false })),
 ]
 
-test('an initial branch window holds the recent children clamped to three through five', async () => {
-  for (const [recent, expected] of [[0, 3], [1, 3], [3, 3], [7, 5]]) {
+test('an initial branch window holds the recent children up to five, possibly none', async () => {
+  for (const [recent, expected] of [[0, 0], [1, 1], [3, 3], [7, 5]]) {
     const server = windowServer(new Map([['p', childRows('p', recent)]]))
     const result = await replay.replayCursorBranches({ targets: new Map([['p', replay.INITIAL_BRANCH_WINDOW]]), pageCap: 20, parentBatchCap: 20, fetchBatch: server.fetchBatch })
     const branch = result.get('p')
     assert.equal(branch.items.length, expected, `${recent} recent children`)
     assert.equal(branch.total, recent + 4)
-    assert.ok(branch.nextCursor, 'older children remain behind Show more')
+    if (expected) assert.ok(branch.nextCursor, 'older children remain behind Show more')
+    else assert.equal(branch.nextCursor, null, 'an empty window has no cursor')
     assert.equal(server.calls.length, 1, 'the server sizes the window in one request')
     assert.deepEqual(server.calls[0].parents, [{ parentSessionId: 'p', window: 'recent' }])
     assert.ok(server.calls[0].limit >= 5)
   }
+})
+
+test('a branch opened by hand shows at least three of its most recent children', async () => {
+  for (const [recent, old, expected, requests] of [[0, 4, 3, 2], [1, 4, 3, 2], [3, 4, 3, 1], [7, 4, 5, 1], [0, 2, 2, 2], [0, 0, 0, 1]]) {
+    const server = windowServer(new Map([['p', childRows('p', recent, old)]]))
+    const result = await replay.replayCursorBranches({ targets: new Map([['p', replay.OPENED_BRANCH_WINDOW]]), pageCap: 20, parentBatchCap: 20, fetchBatch: server.fetchBatch })
+    const branch = result.get('p')
+    const label = `${recent} recent and ${old} old children`
+    assert.deepEqual(branch.items, childRows('p', recent, old).slice(0, expected).map(row => row.id), label)
+    assert.equal(branch.total, recent + old)
+    assert.equal(server.calls.length, requests, label)
+    assert.deepEqual(server.calls[0].parents, [{ parentSessionId: 'p', window: 'recent' }])
+    // An empty window has no cursor, so the top-up is an unflagged first page.
+    if (requests === 2) assert.deepEqual(server.calls[1].parents, recent ? [{ parentSessionId: 'p', cursor: String(recent) }] : [{ parentSessionId: 'p' }])
+    assert.equal(!!branch.nextCursor, recent + old > expected, label)
+  }
+})
+
+test('expansion targets: automatic expansion keeps an owned window and opening by hand upgrades only an initial one', () => {
+  assert.equal(replay.branchExpansionTarget(undefined, replay.INITIAL_BRANCH_WINDOW), replay.INITIAL_BRANCH_WINDOW)
+  assert.equal(replay.branchExpansionTarget(undefined, replay.OPENED_BRANCH_WINDOW), replay.OPENED_BRANCH_WINDOW)
+  assert.equal(replay.branchExpansionTarget(replay.INITIAL_BRANCH_WINDOW, replay.INITIAL_BRANCH_WINDOW), null)
+  assert.equal(replay.branchExpansionTarget(replay.INITIAL_BRANCH_WINDOW, replay.OPENED_BRANCH_WINDOW), replay.OPENED_BRANCH_WINDOW)
+  assert.equal(replay.branchExpansionTarget(replay.OPENED_BRANCH_WINDOW, replay.INITIAL_BRANCH_WINDOW), null)
+  assert.equal(replay.branchExpansionTarget(13, replay.OPENED_BRANCH_WINDOW), null, 'an explicitly grown count is kept')
+  // Show N more grows from the rows an initial window loaded, or from an explicit count.
+  assert.equal(replay.branchCountBase(replay.OPENED_BRANCH_WINDOW, 3), 3)
+  assert.equal(replay.branchCountBase(replay.INITIAL_BRANCH_WINDOW, 0), 0)
+  assert.equal(replay.branchCountBase(13, 13), 13)
+  assert.equal(replay.branchCountBase(undefined, 4), 4)
 })
 
 test('initial and explicit branch targets share a batch without changing each other', async () => {

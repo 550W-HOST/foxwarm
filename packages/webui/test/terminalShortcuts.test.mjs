@@ -71,7 +71,7 @@ test('the page-close guard applies off Apple platforms outside the Desktop hosts
 })
 
 test('registry rows parse defensively and format for the list', () => {
-  const { parseTerminalRegistry, terminalShellName, formatTerminalAge, terminalKillConfirmation } = registry
+  const { parseTerminalRegistry, terminalShellName, terminalKillConfirmation } = registry
   assert.deepEqual(parseTerminalRegistry({ terminals: [{ id: 'a', cwd: '/w', nodeId: 'n1', shell: '/bin/bash', pid: 7, createdAt: 5, cols: 80 }, { cwd: '/missing-id' }, null] }), [
     { id: 'a', cwd: '/w', nodeId: 'n1', shell: '/bin/bash', pid: 7, createdAt: 5 },
   ])
@@ -80,11 +80,5 @@ test('registry rows parse defensively and format for the list', () => {
   assert.equal(terminalShellName('/usr/bin/zsh'), 'zsh')
   assert.equal(terminalShellName('C:\\Program Files\\PowerShell\\7\\pwsh.exe'), 'pwsh')
   assert.equal(terminalShellName(''), '')
-  const now = 10 * 24 * 3600_000
-  assert.equal(formatTerminalAge(now - 20_000, now), 'now')
-  assert.equal(formatTerminalAge(now - 5 * 60_000, now), '5m')
-  assert.equal(formatTerminalAge(now - 3 * 3600_000, now), '3h')
-  assert.equal(formatTerminalAge(now - 2 * 24 * 3600_000, now), '2d')
-  assert.equal(formatTerminalAge(0, now), '')
   assert.equal(terminalKillConfirmation({ cwd: '/srv', nodeId: 'gpu' }), 'Kill the terminal in /srv on gpu? Programs running in it will stop.')
 })

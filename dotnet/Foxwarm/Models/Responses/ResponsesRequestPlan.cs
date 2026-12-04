@@ -12,6 +12,11 @@ internal static class ResponsesRequestPlan
     {
         if (options.ImageGenerationOnly)
             return ImageGenerationRequests.Build(history, options);
+        var messageEffort =
+            MessageEffort.Applies(options) && options.ExtraFields?.ContainsKey("input") != true;
+        var effort = messageEffort
+            ? MessageEffort.TopLevel(options, history)
+            : options.Effort;
         var body = ResponsesRequestSerializer.BuildRequestWithImages(
             history,
             options.RequestModel,
@@ -19,9 +24,10 @@ internal static class ResponsesRequestPlan
             options.Instructions,
             options.MaxOutputTokens,
             options.Tools,
-            options.Effort,
+            effort,
             options.Images,
-            options.HistoryCompatibility
+            options.HistoryCompatibility,
+            messageEffort
         );
         var hostedTools = body["tools"] as JsonArray ?? new JsonArray();
         if (HostedResponsesTools.BuildWebSearchTool(options.WebSearch) is JsonObject search)
@@ -37,7 +43,7 @@ internal static class ResponsesRequestPlan
         if (options.ExtraFields is not null)
             foreach (var (key, value) in options.ExtraFields)
                 body[key] = value?.DeepClone();
-        if (options.Effort is string effort)
+        if (effort is not null)
         {
             var reasoning = body["reasoning"] as JsonObject ?? new JsonObject();
             reasoning["effort"] = effort;

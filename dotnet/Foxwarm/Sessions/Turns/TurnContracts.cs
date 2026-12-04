@@ -142,6 +142,10 @@ public sealed record ChatResult(
 {
     internal HistoryAppendFinalizer? HistoryAppend { get; init; }
     internal IReadOnlyList<JsonObject> CommittedSegments { get; init; } = [];
+
+    // Its terminal frame preceded cancellation of the outstanding steering exchange. Keep
+    // the observed work/usage; this does not authorize dispatching another response or tool.
+    internal bool ConfirmedSteeringParent { get; init; }
     internal bool Terminal { get; init; }
     internal bool ContinueTurn { get; init; }
     internal bool ProviderContinuationPending { get; init; }

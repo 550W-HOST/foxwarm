@@ -84,7 +84,7 @@ const connectors = (page, ids) => page.$$eval('[data-session-id]', (rows, wanted
 }), ids)
 
 async function expand(page, id) {
-  const toggle = await page.waitForSelector(`${rowSelector(id)} button[aria-label="Expand child sessions"]`, { timeout: 10_000 })
+  const toggle = await page.waitForSelector(`${rowSelector(id)} button[aria-expanded="false"]`, { timeout: 10_000 })
   await toggle.click()
 }
 

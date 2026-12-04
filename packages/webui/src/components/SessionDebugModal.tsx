@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import type { Message } from './chatShared'
 import JsonInspectorDialog from './JsonInspectorDialog'
+import { useI18n } from '../i18n/react'
 
 type SessionFilePayload = {
   history?: Message[]
@@ -86,6 +87,7 @@ function buildSessionDebugSnapshotText(
 }
 
 export default function SessionDebugModal({ source, onClose }: SessionDebugModalProps) {
+  const { t } = useI18n()
   const [snapshotText, setSnapshotText] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -124,12 +126,12 @@ export default function SessionDebugModal({ source, onClose }: SessionDebugModal
       setSnapshotText(text)
       setSnapshotVersion(version => version + 1)
       if (!fileData.payload) {
-        setError('Some debug information is unavailable.')
+        setError(t('chat.debug.partial'))
       }
     } catch (captureError) {
       if (controller.signal.aborted || requestRef.current.generation !== generation) return
       console.error('Failed to refresh session debug data:', captureError)
-      setError(captureError instanceof Error ? captureError.message : 'Failed to refresh debug info')
+      setError(captureError instanceof Error ? captureError.message : t('chat.debug.refreshFailed'))
     } finally {
       if (requestRef.current.generation === generation) {
         requestRef.current.controller = null
@@ -160,7 +162,7 @@ export default function SessionDebugModal({ source, onClose }: SessionDebugModal
 
   return (
     <JsonInspectorDialog
-      title="Debug info"
+      title={t('sessionMenu.debugInfo')}
       text={snapshotText}
       snapshotVersion={snapshotVersion}
       loading={loading}

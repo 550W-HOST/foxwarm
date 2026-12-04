@@ -9,15 +9,17 @@ namespace Foxwarm.Tests;
 public sealed partial class RequestPrefixTests
 {
     [Theory]
-    [InlineData(false, false, false, false)]
-    [InlineData(false, false, true, false)]
-    [InlineData(true, false, true, true)]
-    [InlineData(true, true, true, false)]
-    public async Task Ordinary_and_committed_compaction_share_instructions_tools_and_older_wire_prefix(
+    [InlineData(false, false, false, false, true)]
+    [InlineData(true, true, false, false, true)]
+    [InlineData(false, false, true, false, false)]
+    [InlineData(true, false, true, true, true)]
+    [InlineData(true, true, true, false, false)]
+    public async Task Ordinary_and_committed_compaction_share_instructions_tools_and_full_history_prefix(
         bool websocket,
         bool background,
         bool hostedTools,
-        bool overrideChoice
+        bool overrideChoice,
+        bool changeAfterSplit
     )
     {
         using var temp = new TempDirectory();
@@ -77,11 +79,17 @@ public sealed partial class RequestPrefixTests
             websocket: websocket,
             background: background,
             hostedTools: hostedTools,
-            overrideChoice: overrideChoice
+            overrideChoice: overrideChoice,
+            messageEffort: true,
+            routedSeparateImages: !hostedTools
         );
         var owner = await manager.CreateNamedAsync("main", "prefix", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         await Append(owner, Text("older-a " + new string('a', 2500)));
+        var change = new EffortChangeRecord("synthetic/wire", "high", "low").ToRow();
+        if (!changeAfterSplit)
+            await Append(owner, change);
+        await owner.UpdateSettingsAsync(new JsonObject { ["effort"] = "low" }, false);
         await Append(owner, Text("older-b " + new string('b', 2500), "model"));
         await Append(
             owner,
@@ -127,7 +135,10 @@ public sealed partial class RequestPrefixTests
         await Append(owner, Text("older-e " + new string('e', 2500), "model"));
         await Append(owner, Text("recent-f"));
         await Append(owner, Text("recent-g", "model"));
+        if (changeAfterSplit)
+            await Append(owner, change);
         await Turn(owner);
+        Assert.False(owner.Processing);
         var before = owner.Entry.Snapshot();
         var memoryPath = Path.Combine(temp.Path, "work", "memory", "prefix.md");
         await File.WriteAllTextAsync(memoryPath, "Refreshed memory after compact commit.");
@@ -138,8 +149,16 @@ public sealed partial class RequestPrefixTests
         await owner.Compactor.DrainAsync().WaitAsync(TimeSpan.FromSeconds(25));
 
         Assert.Equal(2, captures.Count);
-        Assert.Equal(Instructions(captures[0]), Instructions(captures[1]));
-        Assert.True(JsonNode.DeepEquals(captures[0]["tools"], captures[1]["tools"]));
+        // Awaited planning can extend the ordinary connection; the background planner cannot.
+        var chained = captures[1]["previous_response_id"] is not null;
+        if (chained)
+        {
+            Assert.True(websocket && !background);
+            Assert.Equal("synthetic-reply", captures[1]["previous_response_id"]!.ToString());
+        }
+        else
+            Assert.Equal(Instructions(captures[0]), Instructions(captures[1]));
+        Assert.Equal(captures[0]["tools"]!.ToJsonString(), captures[1]["tools"]!.ToJsonString());
         Assert.True(JsonNode.DeepEquals(captures[0]["tool_choice"], captures[1]["tool_choice"]));
         var tools = captures[1]["tools"]!.AsArray();
         Assert.Equal(
@@ -175,28 +194,36 @@ public sealed partial class RequestPrefixTests
                 );
         }
         else
+        {
             Assert.All(tools, tool => Assert.Equal("function", tool!["type"]!.GetValue<string>()));
+            Assert.Contains(tools, tool => tool?["name"]?.ToString() == "generate_image");
+        }
+        Assert.Equal(
+            captures[0]["prompt_cache_key"]!.ToJsonString(),
+            captures[1]["prompt_cache_key"]!.ToJsonString()
+        );
         if (websocket && background)
-            Assert.NotEqual(
-                captures[0]["prompt_cache_key"]!.ToJsonString(),
-                captures[1]["prompt_cache_key"]!.ToJsonString()
-            );
-        else
-            Assert.Equal(
-                captures[0]["prompt_cache_key"]!.ToJsonString(),
-                captures[1]["prompt_cache_key"]!.ToJsonString()
-            );
+            Assert.Equal(2, wsPeer!.Connections);
 
         var normal = captures[0]["input"]!.AsArray();
         var compact = captures[1]["input"]!.AsArray();
-        Assert.True(compact.Count > 2 && compact.Count < normal.Count);
-        for (var i = 0; i < compact.Count - 1; i++)
-            Assert.True(JsonNode.DeepEquals(normal[i], compact[i]), $"Wire prefix differs at {i}.");
-        Assert.Contains("sourceStart", compact[^1]!.ToJsonString());
-        Assert.Contains(
-            "historical-read",
-            string.Join("", compact.Select(row => row!.ToJsonString()))
+        Assert.Equal("high", captures[0]["reasoning"]!["effort"]!.ToString());
+        Assert.Equal(
+            captures[0]["reasoning"]!.ToJsonString(),
+            captures[1]["reasoning"]!.ToJsonString()
         );
+        static bool Update(JsonNode? item) => item?["type"]?.ToString() == "configuration_update";
+        Assert.Equal("low", Assert.Single(normal, Update)!["reasoning"]!["effort"]!.ToString());
+        if (chained)
+            Assert.Single(compact);
+        else
+        {
+            Assert.Equal(normal.Count + 2, compact.Count);
+            for (var i = 0; i < normal.Count; i++)
+                Assert.Equal(normal[i]!.ToJsonString(), compact[i]!.ToJsonString());
+            Assert.Contains("Synthetic completed reply.", compact[^2]!.ToJsonString());
+        }
+        Assert.Contains("sourceStart", compact[^1]!.ToJsonString());
         Assert.Contains(owner.History(), row => row["__meta"]?["contextBlock"] is not null);
         Assert.Contains(
             "Refreshed memory after compact commit.",
@@ -228,7 +255,12 @@ public sealed partial class RequestPrefixTests
                 );
             }
         );
-        await using var manager = await CreateManager(temp.Path, peer.BaseUri, providerNode: true);
+        await using var manager = await CreateManager(
+            temp.Path,
+            peer.BaseUri,
+            providerNode: true,
+            routedSeparateImages: true
+        );
         var owner = await manager.CreateNamedAsync("main", "placement-prefix", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         await Turn(owner);
@@ -270,6 +302,10 @@ public sealed partial class RequestPrefixTests
         await manager.RunBtwAsync(owner, "Synthetic offline side question.");
 
         Assert.Equal(9, captures.Count);
+        Assert.Contains(
+            captures[0]["tools"]!.AsArray(),
+            tool => tool?["name"]?.ToString() == "generate_image"
+        );
         Assert.All(
             captures,
             request => Assert.Equal(Instructions(captures[0]), Instructions(request))
@@ -315,7 +351,12 @@ public sealed partial class RequestPrefixTests
         bool websocket = false,
         bool background = false,
         bool hostedTools = false,
-        bool overrideChoice = false
+        bool overrideChoice = false,
+        bool messageEffort = false,
+        bool routedSeparateImages = false,
+        bool steering = false,
+        TimeProvider? clock = null,
+        JsonObject? redaction = null
     )
     {
         var data = Path.Combine(root, "data");
@@ -343,16 +384,29 @@ public sealed partial class RequestPrefixTests
             Path.Combine(data, "state", "models.yaml"),
             new JsonObject
             {
-                ["default"] = "synthetic/wire",
+                ["default"] = routedSeparateImages ? "route" : "synthetic/wire",
+                ["defaults"] = redaction is null
+                    ? new JsonObject()
+                    : new JsonObject { ["textRedaction"] = redaction },
                 ["providers"] = new JsonObject
                 {
+                    ["route"] = new JsonObject
+                    {
+                        ["providerType"] = "session-hash",
+                        ["targets"] = new JsonArray("synthetic/wire"),
+                    },
                     ["synthetic"] = new JsonObject
                     {
                         ["providerType"] = websocket ? "openai-ws" : "openai-responses",
                         ["baseUrl"] = uri.ToString(),
-                        ["models"] = new JsonArray("wire"),
+                        ["models"] = steering
+                            ? new JsonArray(
+                                new JsonObject { ["id"] = "wire", ["wsSteering"] = true }
+                            )
+                            : new JsonArray("wire"),
                         ["contextLimit"] = 200000,
                         ["asyncCompact"] = background,
+                        ["perMessageEffort"] = messageEffort,
                         ["webSearch"] = new JsonObject
                         {
                             ["enabled"] = hostedTools,
@@ -363,7 +417,8 @@ public sealed partial class RequestPrefixTests
                         },
                         ["imageGeneration"] = new JsonObject
                         {
-                            ["enabled"] = hostedTools,
+                            ["enabled"] = hostedTools || routedSeparateImages,
+                            ["mode"] = routedSeparateImages ? "separate" : "hosted",
                             ["model"] = "image-model",
                             ["action"] = "edit",
                             ["size"] = "1024x1024",
@@ -392,7 +447,10 @@ public sealed partial class RequestPrefixTests
             "",
             "Stable base instructions.",
             1000
-        );
+        )
+        {
+            Clock = clock,
+        };
         var manager = new SessionManager(data, work, options, models, Path.Combine(root, "skills"));
         await manager.LoadMainHostAsync();
         return manager;

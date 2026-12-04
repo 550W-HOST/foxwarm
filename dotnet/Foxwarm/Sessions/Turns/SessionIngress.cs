@@ -12,19 +12,30 @@ public sealed class SessionIngress
 
     public SessionIngress(SessionRegistry registry) => this.registry = registry;
 
-    public Task EnqueueAsync(string sessionId, QueueItem item) =>
+    public Task EnqueueAsync(
+        string sessionId,
+        QueueItem item,
+        QueueDelivery delivery = QueueDelivery.Now
+    ) =>
         EnqueueCoreAsync(
             sessionId,
             item,
-            (entry, admitted) => entry.SaveLane.AdmitAsync(admitted, SaveKind.BestEffort)
+            (entry, admitted) => entry.SaveLane.AdmitAsync(admitted, SaveKind.BestEffort),
+            delivery: delivery
         );
 
-    internal Task EnqueueCheckedAsync(string sessionId, QueueItem item, Action beforeAdmission) =>
+    internal Task EnqueueCheckedAsync(
+        string sessionId,
+        QueueItem item,
+        Action beforeAdmission,
+        QueueDelivery delivery = QueueDelivery.Now
+    ) =>
         EnqueueCoreAsync(
             sessionId,
             item,
             (entry, admitted) =>
-                entry.SaveLane.AdmitAsync(admitted, SaveKind.BestEffort, beforeAdmission)
+                entry.SaveLane.AdmitAsync(admitted, SaveKind.BestEffort, beforeAdmission),
+            delivery: delivery
         );
 
     internal Task EnqueueExternalAsync(string sessionId, QueueItem item, Action beforeAdmission) =>
@@ -67,15 +78,14 @@ public sealed class SessionIngress
         string sessionId,
         QueueItem item,
         Func<SessionEntry, QueueItem, Task<bool>> admit,
-        bool trigger = true
+        bool trigger = true,
+        QueueDelivery delivery = QueueDelivery.Now
     )
     {
         EnsureSupported(item);
-        // Model/channel callers cannot smuggle the trusted passive marker through ingress.
-        item = item with
-        {
-            Trigger = trigger,
-        };
+        // Model/channel callers cannot smuggle the trusted passive marker through ingress; only
+        // the typed delivery argument selects no-wake or held input.
+        item = WithDelivery(item, delivery, trigger);
         var entry = registry.GetRequired(sessionId);
         var admitted = await admit(entry, item).ConfigureAwait(false);
         if (
@@ -86,6 +96,18 @@ public sealed class SessionIngress
             registry.Trigger(sessionId);
         return admitted;
     }
+
+    /// <summary>
+    /// The queue shape of a delivery mode. A when-idle item starts held; admission delivers it at
+    /// once when the Session is idle (<see cref="SessionSaveLane"/>).
+    /// </summary>
+    internal static QueueItem WithDelivery(QueueItem item, QueueDelivery delivery, bool trigger = true) =>
+        item with
+        {
+            Trigger = trigger && delivery == QueueDelivery.Now,
+            Delivery = delivery,
+            AdmittedDuringRequest = null,
+        };
 
     internal static void EnsureSupportedForRunner(QueueItem item) => EnsureSupported(item);
 

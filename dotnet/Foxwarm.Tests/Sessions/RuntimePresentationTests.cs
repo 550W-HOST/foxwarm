@@ -45,7 +45,7 @@ public sealed partial class RuntimePresentationTests
         var store = new PersistentSessionAuthorityStore(temp.Path, "s");
         using var fixture = new ProviderFixture(temp.Path, store);
         var owner = fixture.Owner;
-        owner.SetCompactRuntime("independent", "planning", true, null);
+        owner.SetCompactRuntime("independent", "planning", true, null, "manual", 1, "waiting-for-model");
         await owner.Entry.SaveLane.SaveStrictAsync();
         await owner.Registry.Ingress.EnqueueAsync("s", QueueItem.UserText("first request"));
         await owner.DrainForegroundAsync();
@@ -182,7 +182,7 @@ public sealed partial class RuntimePresentationTests
                 ["total"] = 2,
             }
         );
-        owner.SetCompactRuntime("old", "planning", true, null);
+        owner.SetCompactRuntime("old", "planning", true, null, "manual", 1, "waiting-for-model");
         var compactWait = owner.BeginCompactPhase();
         Assert.Equal("compaction", owner.RuntimeSnapshot()["active"]!["phase"]!.GetValue<string>());
         owner.BeginModelAttempt();
@@ -203,7 +203,7 @@ public sealed partial class RuntimePresentationTests
         );
         owner.BeginModelAttempt();
         Assert.Null(owner.RuntimeSnapshot()["retry"]);
-        owner.SetCompactRuntime("new", "ready", true, null);
+        owner.SetCompactRuntime("new", "ready", true, null, "manual", 1, "waiting-to-apply");
         owner.ClearCompactRuntime("old");
         Assert.Equal(
             "new",

@@ -28,9 +28,23 @@ internal sealed class StreamActivityWatchdog : IDisposable
                 }
             },
             null,
-            inactivityMs is null ? Timeout.InfiniteTimeSpan : TimeSpan.FromMilliseconds(180000),
+            InitialWait(inactivityMs),
             Timeout.InfiniteTimeSpan
         );
+    }
+
+    private static TimeSpan InitialWait(int? inactivityMs) =>
+        inactivityMs is null ? Timeout.InfiniteTimeSpan : TimeSpan.FromMinutes(3);
+
+    internal void Restart(int? configuredInactivityMs)
+    {
+        lock (gate)
+        {
+            if (finished)
+                return;
+            inactivityMs = configuredInactivityMs;
+            timer.Change(InitialWait(inactivityMs), Timeout.InfiniteTimeSpan);
+        }
     }
 
     internal void Progress()

@@ -84,7 +84,7 @@ public sealed class CliNodeExternalLaunchUncertaintyTests
                 (Task<JsonObject>)
                     typeof(NodeClient)
                         .GetMethod("ExecuteExternal", PrivateInstance)!
-                        .Invoke(client, [connection, frame, (Action)(() => { })])!;
+                        .Invoke(client, [connection, frame, (Action)(() => { }), CancellationToken.None])!;
             await Assert.ThrowsAnyAsync<IOException>(() => execution);
             Assert.Equal(1, launches);
             Assert.True(Directory.Exists(root));

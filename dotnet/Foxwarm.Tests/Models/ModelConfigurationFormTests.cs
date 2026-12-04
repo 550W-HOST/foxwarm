@@ -114,7 +114,7 @@ public sealed class ModelConfigurationFormTests
     [Theory]
     [InlineData("session-hash")]
     [InlineData("failover")]
-    public async Task Structured_conversion_removes_native_history_provider_mapping_from_virtual_entries(
+    public async Task Structured_conversion_removes_concrete_settings_from_virtual_entries(
         string strategy
     )
     {
@@ -126,7 +126,9 @@ public sealed class ModelConfigurationFormTests
                 ["yaml"] = """
                 {"default":"b/m","providers":{
                   "a":{"models":["m","n"]},
-                  "b":{"sameProviderAs":"a","models":["m"]}
+                  "b":{"providerType":"openai-ws","sameProviderAs":"a","models":["m"],
+                       "wsKeepAliveMs":0,"wsIdleTimeoutMs":5000,"wsMaxAgeMs":6000,"wsMaxIdleConnections":2},
+                  "c":{"providerType":"anthropic","baseUrl":"http://localhost","messageThreads":true,"models":["m"]}
                 }}
                 """,
             }
@@ -139,12 +141,14 @@ public sealed class ModelConfigurationFormTests
                 """
                 {"providers":[
                   {"id":"a","models":"m,n"},
-                  {"id":"b","targets":["a/m","a/n"]}
+                  {"id":"b","targets":["a/m","a/n"]},
+                  {"id":"c","targets":["a/m","a/n"]}
                 ],"defaultModel":"b"}
                 """
             )!
             .AsObject();
         form["providers"]![1]!["providerType"] = strategy;
+        form["providers"]![2]!["providerType"] = strategy;
         var receipt = await configuration.SaveAsync(form);
         Assert.True(receipt["saved"]!.GetValue<bool>());
         var saved = ConfigurationYaml.Parse(
@@ -152,6 +156,8 @@ public sealed class ModelConfigurationFormTests
             "models config"
         );
         Assert.Null(saved["providers"]!["b"]!["sameProviderAs"]);
+        Assert.False(saved["providers"]!["c"]!.AsObject().ContainsKey("messageThreads"));
+        Assert.True(configuration.Capture().Resolve("c").IsVirtual);
         Assert.Null(saved["providers"]!["b"]!["models"]);
         var catalog = configuration.Capture();
         Assert.Equal("b", catalog.DefaultKey);

@@ -153,8 +153,9 @@ async function until(predicate, timeout = 5000) {
   }
 }
 
+// Running terminals are listed in the Sidebar's Nodes menu.
 async function openTerminalMenu(page) {
-  await page.click('[data-sidebar-nav="terminal"] button[aria-label="Terminals"]')
+  await page.click('[data-sidebar-nav="nodes"]')
   await page.waitForSelector('[data-terminal-list] [data-terminal-row]', { visible: true })
 }
 
@@ -325,7 +326,7 @@ test('a focused attached terminal asks before the page unloads, only off macOS a
     const dialog = new Promise(resolve => page.once('dialog', async item => { resolve(item.type()); await item.dismiss() }))
     void page.reload().catch(() => {})
     assert.equal(await dialog, 'beforeunload', 'Ctrl+W, close and reload ask first')
-    await page.click('[data-sidebar-nav="system"] button')
+    await page.click('[data-sidebar-nav="system"]')
     assert.equal(await beforeUnloadPrevented(page), false, 'no guard once focus leaves the terminal')
   } finally { await page.close() }
 
@@ -362,40 +363,41 @@ test('the mobile terminal tool lists running terminals with touch-sized controls
 })
 
 const sidebarCount = page => page.evaluate(() => {
-  const count = document.querySelector('[data-sidebar-nav="terminal"] [data-running-terminal-count]')
+  const count = document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]')
   return count ? { value: count.dataset.runningTerminalCount, visible: count.querySelector('[aria-hidden="true"]').textContent, label: count.title } : null
 })
 const visibilityChange = page => page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
 
-test('the sidebar Terminal entry shows the running count without opening the list, hidden at zero', async () => {
+test('the sidebar Nodes entry shows the running count without opening the list, hidden at zero', async () => {
   const page = await openFixture()
   const dialogs = []
   page.on('dialog', dialog => { dialogs.push(dialog.message()); void dialog.accept() })
   try {
-    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="terminal"] [data-running-terminal-count]'))
+    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]'))
     assert.deepEqual(await sidebarCount(page), { value: '2', visible: '2', label: '2 running terminals' })
     assert.equal(await page.$('[data-terminal-list]'), null, 'the count needs no open dropdown')
     if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/terminal-count-desktop.png`, clip: { x: 0, y: 0, width: 320, height: 260 }, captureBeyondViewport: false })
 
     // Starting a terminal from this window refreshes through its lifecycle.
-    await page.click('[data-sidebar-nav="terminal"] button[title="Create terminal tab"]')
+    await page.click('[data-sidebar-nav="nodes"]')
+    await page.click('[data-nodes-row][data-current] [data-node-launch="terminal"]')
     await waitReady(page)
-    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="terminal"] [data-running-terminal-count]')?.dataset.runningTerminalCount === '3')
+    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]')?.dataset.runningTerminalCount === '3')
 
     // Terminals that start or end elsewhere appear on the next background refresh.
     await page.evaluate(() => { window.__terminals = window.__terminals.filter(row => row.id !== 'term-beta') })
     await visibilityChange(page)
-    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="terminal"] [data-running-terminal-count]')?.dataset.runningTerminalCount === '2')
+    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]')?.dataset.runningTerminalCount === '2')
     assert.equal((await sidebarCount(page)).label, '2 running terminals')
     await page.evaluate(() => { window.__terminals = window.__terminals.filter(row => row.id === 'term-alpha') })
     await visibilityChange(page)
-    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="terminal"] [data-running-terminal-count]')?.dataset.runningTerminalCount === '1')
+    await page.waitForFunction(() => document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]')?.dataset.runningTerminalCount === '1')
     assert.equal((await sidebarCount(page)).label, '1 running terminal')
 
     // Killing the last one from the list hides the count.
     await openTerminalMenu(page)
     await page.click('[data-terminal-row="term-alpha"] button[aria-label="Kill terminal"]')
-    await page.waitForFunction(() => !document.querySelector('[data-sidebar-nav="terminal"] [data-running-terminal-count]'))
+    await page.waitForFunction(() => !document.querySelector('[data-sidebar-nav="nodes"] [data-running-terminal-count]'))
     assert.equal(dialogs.length, 1)
   } finally { await page.close() }
 })

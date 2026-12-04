@@ -508,3 +508,26 @@ test('Android download redirects to the release APK and both install locales inc
     assert.ok(html.includes(fingerprint));
   }
 });
+
+// The Foxwarm Node app's guide sections and download redirects. The app's "How to connect…" item
+// opens these anchors in either language (NodeAppLinks.Guide), and the redirects name the channel
+// files the native CLI workflow deploys (channel-manifest.mjs, NodeBootstrap.AppDownloads).
+test('Foxwarm Node app downloads redirect to their channel files and both install locales have their sections', async () => {
+  for (const [route, file] of [['/node/windows/', 'foxwarm-node-win-x64-setup-latest-v3.exe'], ['/node/macos/', 'foxwarm-node-osx-arm64-latest-v3.zip']]) {
+    const redirect = await readFile(routeToFile(route), 'utf8');
+    assert.match(redirect, new RegExp(`http-equiv="refresh"[^>]*content="0;url=https://foxwarm\\.net/downloads/${escapeRegExp(file)}"`, 'i'), route);
+  }
+  const releaseWorkflow = await readFile(path.join(repositoryRoot, '.github', 'workflows', 'release.yml'), 'utf8');
+  const published = releasePackagePatterns(releaseWorkflow);
+  for (const locale of ['', '/zh']) {
+    const html = await readFile(routeToFile(`${locale}/docs/installing/`), 'utf8');
+    for (const platform of ['windows', 'macos']) {
+      assert.match(html, new RegExp(`id="node-app-${platform}"`), `${locale} #node-app-${platform}`);
+      assert.match(html, new RegExp(`href="https://foxwarm\\.net/node/${platform}"`), `${locale} links /node/${platform}`);
+    }
+    for (const file of ['foxwarm-node-win-x64-setup.exe', 'foxwarm-node-osx-arm64.zip']) {
+      assert.ok(html.includes(`/releases/latest/download/${file}`), `${locale} lists ${file}`);
+      assert.ok(published.some((pattern) => pattern.test(file)), `the release publishes ${file}`);
+    }
+  }
+});

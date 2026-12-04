@@ -221,7 +221,7 @@ public sealed partial class NodeOnboardingHttpTests
         Assert.Equal("owned-node", androidPairing["nodeId"]!.GetValue<string>());
         Assert.Equal(token, androidPairing["authToken"]!.GetValue<string>());
         var commands = created["commands"]!.AsObject();
-        Assert.Equal(9, commands.Count);
+        Assert.Equal(11, commands.Count);
         foreach (var command in commands)
         {
             var text = command.Value!.GetValue<string>();
@@ -236,6 +236,8 @@ public sealed partial class NodeOnboardingHttpTests
                 "bareMetal",
                 "bareMetalBackground",
                 "bareMetalInstall",
+                "macos",
+                "macosBackground",
                 "docker",
                 "interactive",
             }
@@ -258,10 +260,11 @@ public sealed partial class NodeOnboardingHttpTests
                 installDir = "/opt/changed directory",
             }
         );
-        Assert.Contains(
-            "--dir='/opt/changed directory'",
-            regenerated["commands"]!["bareMetal"]!.GetValue<string>()
-        );
+        foreach (var method in new[] { "bareMetal", "macos", "macosBackground" })
+            Assert.Contains(
+                "--dir='/opt/changed directory'",
+                regenerated["commands"]![method]!.GetValue<string>()
+            );
         Assert.True(fixture.Hub.Registry.Authenticate("owned-node", token));
         Assert.Single(fixture.Hub.Registry.ListApproved());
         Assert.Empty(fixture.Hub.Registry.ListPending());
@@ -287,6 +290,48 @@ public sealed partial class NodeOnboardingHttpTests
             shell.Select(pair => pair.Key).Order().ToArray()
         );
         Assert.Contains("NODE_AUTH_TOKEN=", shell["command"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Each_platform_keeps_its_default_directory_until_one_is_given()
+    {
+        await using var fixture = await Fixture.Start();
+        const string url = "https://example.invalid/base";
+        string Dir(JsonObject result, string key) =>
+            result["commands"]![key]!.GetValue<string>();
+
+        var defaults = await fixture.Post("commands", new { baseUrl = url, nodeId = "platform-node" });
+        Assert.Equal("/opt/foxwarm-node", defaults["defaultInstallDirs"]!["bareMetal"]!.GetValue<string>());
+        Assert.Equal("~/foxwarm-node", defaults["defaultInstallDirs"]!["macos"]!.GetValue<string>());
+        foreach (var key in new[] { "bareMetal", "bareMetalBackground", "bareMetalInstall" })
+            Assert.Contains("--dir='/opt/foxwarm-node'", Dir(defaults, key));
+        // The home directory stays quoted for run.sh to expand on the Node's machine.
+        Assert.Equal(
+            "curl -fsSL '" + url + "/node/run.sh' | bash -s -- --dir='~/foxwarm-node' --host='" + url
+                + "' --pairing='" + fixture.Hub.Registry.PairingToken + "' --node-id='platform-node'",
+            Dir(defaults, "macos")
+        );
+        Assert.Equal(Dir(defaults, "macos") + " -d", Dir(defaults, "macosBackground"));
+
+        var edited = await fixture.Post(
+            "commands",
+            new { baseUrl = url, nodeId = "platform-node", installDir = "/srv/edited dir" }
+        );
+        foreach (var key in new[] { "bareMetal", "bareMetalBackground", "bareMetalInstall", "macos", "macosBackground" })
+            Assert.Contains("--dir='/srv/edited dir'", Dir(edited, key));
+
+        var created = await fixture.Post("create", new { baseUrl = url, nodeId = "platform-created" });
+        var token = created["authToken"]!.GetValue<string>();
+        Assert.Contains("--dir='/opt/foxwarm-node'", Dir(created, "bareMetal"));
+        Assert.Contains("--dir='~/foxwarm-node'", Dir(created, "macos"));
+        Assert.Contains("--auth-token='" + token + "'", Dir(created, "macos"));
+        Assert.Single(fixture.Hub.Registry.ListApproved());
+
+        await fixture.Post(
+            "commands",
+            new { baseUrl = url, installDir = "   " },
+            HttpStatusCode.BadRequest
+        );
     }
 
     [Fact]

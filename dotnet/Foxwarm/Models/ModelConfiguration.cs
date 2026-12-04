@@ -200,6 +200,19 @@ internal sealed partial class ModelConfiguration
         Models = new HostModels(this);
     }
 
+    // The transport consults the published catalog even when an in-flight request retains
+    // its original leaf. A removed or retyped leaf keeps its captured connection settings.
+    internal ResponsesWsSettings? PublishedWsSettings(string key)
+    {
+        lock (gate)
+            return
+                catalog?.Contains(key) == true
+                && catalog.Resolve(key) is { ProviderType: "openai-ws" } leaf
+                && leaf.Key == key
+                ? leaf.WsSettings
+                : null;
+    }
+
     internal HostModels Capture()
     {
         lock (gate)

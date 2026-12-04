@@ -63,7 +63,7 @@ internal static partial class CompactPrompt
         {
             "COMPACTION STARTED: stop any previous task and focus only on CTX-BLOCK compaction.",
             "Goal: Replace older context with compact, source-bound summaries that preserve what the main model needs to continue and identify when to recall details.",
-            $"Recent messages {(recent.Length > 0 ? $"({recent.Length} rendered item(s), {Range(recentSeqs.FirstOrDefault(), recentSeqs.LastOrDefault())})" : "(none)")} are already force-kept verbatim by the system. No need to summarize/replace them.",
+            $"Recent messages {(recent.Length > 0 ? $"({recent.Length} rendered item(s), {Range(recentSeqs.FirstOrDefault(), recentSeqs.LastOrDefault())})" : "(none)")} are read-only context. They stay verbatim; do not summarize or replace them.",
         };
         if (policy.RequiredRawTokens > 0)
             lines.AddRange([

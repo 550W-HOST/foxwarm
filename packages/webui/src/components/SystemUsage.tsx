@@ -12,6 +12,8 @@ import {
   usageGroupLabel, usageMetricValue, usageQuery, usageRange, usageRecordsBegin, usageSeries, usageTokens,
   type UsageGroup, type UsageGrouping, type UsageMetric, type UsagePeriod, type UsageReport,
 } from '../usageOverview'
+import { formatCount, formatDateTime } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 const PERIOD_KEY = 'foxwarm.systemUsage.period'
 const SERIES_COLORS = ['accent', 'special', 'success', 'warning', 'info', 'tool', 'syntax-keyword', 'danger'].map(name => `var(--foxwarm-color-${name})`)
@@ -27,19 +29,20 @@ const storedPeriod = (): UsagePeriod => {
   } catch { return 'month' }
 }
 
-const formatDay = (time: number) => new Date(time).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+const formatDay = (time: number) => formatDateTime(time, { year: 'numeric', month: 'short', day: 'numeric' })
 const seriesColor = (id: string, index: number) => id === 'other' ? OTHER_COLOR : SERIES_COLORS[index % SERIES_COLORS.length]
 
 function UsageChart({ report, unit, metric }: { report: UsageReport; unit: 'hour' | 'day'; metric: UsageMetric }) {
+  const { t } = useI18n()
   const phone = useMobileChatViewport()
   const series = useMemo(() => usageSeries(report, metric), [report, metric])
   const totals = report.buckets.map((_, index) => series.reduce((sum, item) => sum + item.values[index], 0))
   const max = Math.max(0, ...totals)
-  const format = (value: number) => metric === 'cost' ? formatUsdCost(value) : `${formatUsageNumber(value)} tokens`
+  const format = (value: number) => metric === 'cost' ? formatUsdCost(value) : t('systemUsage.tokensValue', { tokens: formatUsageNumber(value) })
   const labelEvery = Math.max(1, Math.ceil(report.buckets.length / (phone ? 6 : 12)))
   return (
     <div data-usage-chart>
-      <div className="flex h-40 items-end gap-px border-b border-fw-border-muted" role="img" aria-label={`${metric === 'cost' ? 'Estimated cost' : 'Tokens'} per ${unit}`}>
+      <div className="flex h-40 items-end gap-px border-b border-fw-border-muted" role="img" aria-label={t(metric === 'cost' ? (unit === 'hour' ? 'systemUsage.chart.costPerHour' : 'systemUsage.chart.costPerDay') : (unit === 'hour' ? 'systemUsage.chart.tokensPerHour' : 'systemUsage.chart.tokensPerDay'))}>
         {report.buckets.map((_, index) => (
           <div key={index} title={`${usageBucketLabel(report.boundaries[index], unit)} · ${format(totals[index])}`} className="flex h-full min-w-0 flex-1 flex-col-reverse hover:bg-fw-hover" data-usage-bucket={index}>
             {max > 0 ? series.map((item, seriesIndex) => item.values[index] > 0 ? (
@@ -68,8 +71,9 @@ function UsageChart({ report, unit, metric }: { report: UsageReport; unit: 'hour
 }
 
 function CostValue({ usage }: { usage: UsageGroup['usage'] }) {
-  if (usage.cost === undefined) return <span className="text-fw-text-muted">Tokens only</span>
-  return <span title={usage.unpricedRequests ? `${usage.unpricedRequests} of ${usage.requests} requests had no price` : undefined}>
+  const { t } = useI18n()
+  if (usage.cost === undefined) return <span className="text-fw-text-muted">{t('systemUsage.tokensOnly')}</span>
+  return <span title={usage.unpricedRequests ? t('systemUsage.unpricedOf', { unpriced: usage.unpricedRequests, count: usage.requests }) : undefined}>
     {formatUsdCost(usage.cost)}{usage.unpricedRequests ? <span className="text-fw-warning"> *</span> : null}
   </span>
 }
@@ -81,6 +85,7 @@ export interface SystemUsageProps {
 }
 
 export default function SystemUsage({ request, onOpenSession }: SystemUsageProps) {
+  const { t } = useI18n()
   const [period, setPeriodState] = useState<UsagePeriod>(storedPeriod)
   const [grouping, setGrouping] = useState<UsageGrouping>('agent')
   const [agent, setAgent] = useState<string | null>(null)
@@ -113,76 +118,77 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
   const metric: UsageMetric = priced ? metricChoice : 'tokens'
   const shares = shown?.report.groups?.map(group => usageMetricValue(group.usage, metric)) || []
   const shareMax = Math.max(0, ...shares)
-  const groupingLabel = USAGE_GROUPINGS.find(item => item.id === (shown?.report.groupBy || grouping))!.label
+  const groupingEntry = USAGE_GROUPINGS.find(item => item.id === (shown?.report.groupBy || grouping))!
+  const groupingLabel = t(groupingEntry.label)
 
   const segment = (active: boolean) => `rounded-md px-3 py-1 text-xs font-medium ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
   const dateInput = 'h-9 rounded-lg border border-fw-border bg-fw-surface px-2 text-xs text-fw-text-strong outline-none focus:border-fw-accent-border'
   const card = 'rounded-xl border border-fw-border bg-fw-surface p-4'
   const coverage = current?.coverage
   const begins = coverage && range ? usageRecordsBegin(range, coverage.earliest) : null
-  const coverageNote = !coverage ? '' : !coverage.complete ? 'Adding earlier usage…' : begins !== null ? `Usage records begin ${formatDay(begins)}` : ''
+  const coverageNote = !coverage ? '' : !coverage.complete ? t('systemUsage.coverage.adding') : begins !== null ? t('systemUsage.coverage.begins', { date: formatDay(begins) }) : ''
   const unpriced = shown?.report.total.unpricedRequests || 0
 
   return (
     <div className="space-y-4" data-system-usage data-usage-period={period} data-usage-grouping={grouping}>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <div className="inline-flex h-9 items-stretch rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label="Usage period">
+          <div className="inline-flex h-9 items-stretch rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label={t('systemUsage.period')}>
             {USAGE_PERIODS.map(item => (
-              <button key={item.id} type="button" aria-pressed={period === item.id} data-usage-period-option={item.id} onClick={() => setPeriod(item.id)} className={segment(period === item.id)}>{item.label}</button>
+              <button key={item.id} type="button" aria-pressed={period === item.id} data-usage-period-option={item.id} onClick={() => setPeriod(item.id)} className={segment(period === item.id)}>{t(item.label)}</button>
             ))}
           </div>
           {period === 'custom' ? (
             <div className="flex items-center gap-1 text-xs text-fw-text-muted">
-              <input type="date" aria-label="Usage from" value={custom.from} max={custom.to} onChange={event => setCustom(value => ({ ...value, from: event.target.value }))} className={dateInput} />
+              <input type="date" aria-label={t('systemUsage.from')} value={custom.from} max={custom.to} onChange={event => setCustom(value => ({ ...value, from: event.target.value }))} className={dateInput} />
               <span>–</span>
-              <input type="date" aria-label="Usage to" value={custom.to} min={custom.from} onChange={event => setCustom(value => ({ ...value, to: event.target.value }))} className={dateInput} />
+              <input type="date" aria-label={t('systemUsage.to')} value={custom.to} min={custom.from} onChange={event => setCustom(value => ({ ...value, to: event.target.value }))} className={dateInput} />
             </div>
           ) : null}
           <label className="flex items-center gap-1 text-xs text-fw-text-muted">
-            <span>Group by</span>
-            <Select variant="toolbar" aria-label="Group usage by" value={grouping} onChange={value => setGrouping(value as UsageGrouping)} options={USAGE_GROUPINGS.map(item => ({ value: item.id, label: item.label }))} />
+            <span>{t('systemUsage.groupBy')}</span>
+            <Select variant="toolbar" aria-label={t('systemUsage.groupByLabel')} value={grouping} onChange={value => setGrouping(value as UsageGrouping)} options={USAGE_GROUPINGS.map(item => ({ value: item.id, label: t(item.label) }))} />
           </label>
           {agent ? (
             <span className="inline-flex max-w-full items-center gap-1 rounded-full bg-fw-accent-surface px-2.5 py-1 text-xs text-fw-accent" data-usage-agent-filter={agent}>
-              <ListFilter className="h-3 w-3" /><span className="truncate">Agent {agent}</span>
-              <button type="button" aria-label="Show usage for all agents" onClick={() => setAgent(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
+              <ListFilter className="h-3 w-3" /><span className="truncate">{t('systemUsage.agentFilter', { agent })}</span>
+              <button type="button" aria-label={t('systemUsage.clearAgent')} onClick={() => setAgent(null)} className="rounded-full p-0.5 hover:bg-fw-hover"><X className="h-3 w-3" /></button>
             </span>
           ) : null}
         </div>
         {coverageNote ? <span className="text-xs text-fw-text-muted" data-usage-coverage>{coverageNote}</span> : null}
       </div>
-      {!range ? <div className="rounded-xl border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">Choose a range of up to {MAX_USAGE_DAYS} days.</div> : null}
-      {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">Retry</button></div> : null}
+      {!range ? <div className="rounded-xl border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">{t('systemUsage.rangeLimit', { count: MAX_USAGE_DAYS })}</div> : null}
+      {error ? <div className="flex items-center justify-between gap-3 rounded-xl border border-fw-danger-border bg-fw-danger-section px-3 py-2 text-xs text-fw-danger"><span>{error}</span><button type="button" onClick={() => { void reload() }} className="font-medium underline">{t('systemTimers.retry')}</button></div> : null}
 
       {shown ? <div className={`space-y-4 transition-opacity ${stale ? 'opacity-60' : ''}`} aria-busy={stale} data-usage-stale={stale || undefined}>
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
           <section className={card} data-usage-summary="cost">
-            <div className="text-[10px] text-fw-text-muted">Estimated cost</div>
+            <div className="text-[10px] text-fw-text-muted">{t('systemUsage.cost')}</div>
             <strong className="mt-1 block text-2xl font-semibold tabular-nums text-fw-text-strong" data-usage-total-cost>{shown.report.total.cost !== undefined ? formatUsdCost(shown.report.total.cost) : '—'}</strong>
             <p className="mt-1 text-xs text-fw-text-muted" data-usage-unpriced={unpriced}>
               {unpriced > 0
-                ? `${unpriced.toLocaleString('en')} ${unpriced === 1 ? 'request has' : 'requests have'} no price and ${unpriced === 1 ? 'counts' : 'count'} tokens only.`
-                : shown.report.total.requests > 0 ? 'Every request has a recorded price.' : 'No model requests in this period.'}
+                ? t('systemUsage.unpriced', { count: unpriced, formatted: formatCount(unpriced) })
+                : shown.report.total.requests > 0 ? t('systemUsage.allPriced') : t('systemUsage.noRequests')}
             </p>
           </section>
           <section className={card} data-usage-summary="tokens">
             <TokenUsageDetails usage={{ cachedTokens: shown.report.total.cachedTokens, inputTokens: shown.report.total.inputTokens, outputTokens: shown.report.total.outputTokens }} detailed />
           </section>
           <section className={card} data-usage-summary="requests">
-            <div className="text-[10px] text-fw-text-muted">Model requests</div>
-            <strong className="mt-1 block text-2xl font-semibold tabular-nums text-fw-text-strong" data-usage-total-requests>{shown.report.total.requests.toLocaleString('en')}</strong>
-            <p className="mt-1 text-xs text-fw-text-muted">Every model request, including compaction, titles and other background work.</p>
+            <div className="text-[10px] text-fw-text-muted">{t('systemUsage.requests')}</div>
+            <strong className="mt-1 block text-2xl font-semibold tabular-nums text-fw-text-strong" data-usage-total-requests>{formatCount(shown.report.total.requests)}</strong>
+            <p className="mt-1 text-xs text-fw-text-muted">{t('systemUsage.requestsHint')}</p>
           </section>
         </div>
 
         <section className={card}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-fw-text-strong">{metric === 'cost' ? 'Estimated cost' : 'Tokens'} by {groupingLabel.toLowerCase()}</h2>
+            <h2 className="text-sm font-semibold text-fw-text-strong">{t(metric === 'cost' ? 'systemUsage.costBy' : 'systemUsage.tokensBy', { grouping: t(groupingEntry.lower) })}</h2>
             {priced ? (
-              <div className="inline-flex rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label="Chart measure">
-                <button type="button" aria-pressed={metric === 'cost'} onClick={() => setMetricChoice('cost')} className={segment(metric === 'cost')}>Cost</button>
-                <button type="button" aria-pressed={metric === 'tokens'} onClick={() => setMetricChoice('tokens')} className={segment(metric === 'tokens')}>Tokens</button>
+              <div className="inline-flex rounded-lg border border-fw-border bg-fw-section p-0.5" role="group" aria-label={t('systemUsage.chartMeasure')}>
+                <button type="button" aria-pressed={metric === 'cost'} onClick={() => setMetricChoice('cost')} className={segment(metric === 'cost')}>{t('systemUsage.column.costShort')}</button>
+                <button type="button" aria-pressed={metric === 'tokens'} onClick={() => setMetricChoice('tokens')} className={segment(metric === 'tokens')}>{t('systemUsage.column.tokens')}</button>
               </div>
             ) : null}
           </div>
@@ -195,10 +201,10 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
             <thead className="border-b border-fw-border-muted text-left text-[10px] text-fw-text-muted">
               <tr>
                 <th className={`${STICKY_FIRST} px-4 py-2 font-medium`}>{groupingLabel}</th>
-                <th className="whitespace-nowrap px-2 py-2 text-right font-medium md:w-24">Requests</th>
-                <th className="whitespace-nowrap px-2 py-2 text-right font-medium md:w-24">Tokens</th>
-                <th className="whitespace-nowrap px-2 py-2 text-right font-medium md:w-32"><span className="md:hidden">Cost</span><span className="hidden md:inline">Estimated cost</span></th>
-                <th className="hidden w-40 px-4 py-2 font-medium md:table-cell"><span className="sr-only">Share</span></th>
+                <th className="whitespace-nowrap px-2 py-2 text-right font-medium md:w-24">{t('systemUsage.column.requests')}</th>
+                <th className="whitespace-nowrap px-2 py-2 text-right font-medium md:w-24">{t('systemUsage.column.tokens')}</th>
+                <th className="whitespace-nowrap px-2 py-2 text-right font-medium md:w-32"><span className="md:hidden">{t('systemUsage.column.costShort')}</span><span className="hidden md:inline">{t('systemUsage.cost')}</span></th>
+                <th className="hidden w-40 px-4 py-2 font-medium md:table-cell"><span className="sr-only">{t('systemUsage.column.share')}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -212,14 +218,14 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                     <td className={`${STICKY_FIRST} px-4 py-2`}>
                       <div className="flex min-w-0 items-center gap-1.5">
                         {drill ? (
-                          <button type="button" onClick={() => { setAgent(group.key); setGrouping('tree') }} title={`Show session trees in ${group.key}`} className="min-w-0 truncate text-left font-medium text-fw-accent hover:underline">{label}</button>
+                          <button type="button" onClick={() => { setAgent(group.key); setGrouping('tree') }} title={t('systemUsage.showTrees', { agent: group.key! })} className="min-w-0 truncate text-left font-medium text-fw-accent hover:underline">{label}</button>
                         ) : <span className="min-w-0 truncate font-medium text-fw-text-strong" title={group.key ?? undefined}>{label}</span>}
-                        {openable ? <button type="button" aria-label={`Open ${label}`} title="Open session" onClick={() => onOpenSession(group.key!)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent"><ExternalLink className="h-3 w-3" /></button> : null}
+                        {openable ? <button type="button" aria-label={t('system.sessions.openNamed', { session: label })} title={t('system.sessions.open')} onClick={() => onOpenSession(group.key!)} className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-accent"><ExternalLink className="h-3 w-3" /></button> : null}
                       </div>
                       {detail ? <div className="truncate text-[11px] text-fw-text-muted" title={detail}>{detail}</div> : null}
                     </td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text">{group.usage.requests.toLocaleString('en')}</td>
-                    <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={`${usageTokens(group.usage).toLocaleString('en')} tokens`}>{formatUsageNumber(usageTokens(group.usage))}</td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text">{formatCount(group.usage.requests)}</td>
+                    <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text" title={t('systemUsage.tokensValue', { tokens: formatCount(usageTokens(group.usage)) })}>{formatUsageNumber(usageTokens(group.usage))}</td>
                     <td className="whitespace-nowrap px-2 py-2 text-right tabular-nums text-fw-text-strong"><CostValue usage={group.usage} /></td>
                     <td className="hidden px-4 py-2 md:table-cell">
                       <div className="h-1.5 overflow-hidden rounded-full bg-fw-border-muted">
@@ -229,19 +235,19 @@ export default function SystemUsage({ request, onOpenSession }: SystemUsageProps
                   </tr>
                 )
               })}
-              {!shown.report.groups?.length ? <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-fw-text-muted">No model requests in this period.</td></tr> : null}
+              {!shown.report.groups?.length ? <tr><td colSpan={5} className="px-4 py-8 text-center text-sm text-fw-text-muted">{t('systemUsage.noRequests')}</td></tr> : null}
             </tbody>
           </table>
           </div>
           {shown.report.groupCount !== undefined && shown.report.groups && shown.report.groupCount > shown.report.groups.length ? (
-            <div className="border-t border-fw-border-muted px-4 py-2 text-xs text-fw-text-muted">Showing the top {shown.report.groups.length} of {shown.report.groupCount}.</div>
+            <div className="border-t border-fw-border-muted px-4 py-2 text-xs text-fw-text-muted">{t('systemUsage.topOf', { shown: shown.report.groups.length, total: shown.report.groupCount })}</div>
           ) : null}
           {unpriced > 0 && shown.report.groups?.some(group => group.usage.cost !== undefined && group.usage.unpricedRequests) ? (
-            <div className="border-t border-fw-border-muted px-4 py-2 text-xs text-fw-text-muted"><span className="text-fw-warning">*</span> Includes requests without a price.</div>
+            <div className="border-t border-fw-border-muted px-4 py-2 text-xs text-fw-text-muted"><span className="text-fw-warning">*</span> {t('systemUsage.includesUnpriced')}</div>
           ) : null}
         </section>
         <SystemUsageRedaction report={shown.report} groupingLabel={groupingLabel} />
-      </div> : !error && range ? <div className="p-6 text-sm text-fw-text-muted">{loading ? 'Loading usage…' : ''}</div> : null}
+      </div> : !error && range ? <div className="p-6 text-sm text-fw-text-muted">{loading ? t('systemUsage.loading') : ''}</div> : null}
     </div>
   )
 }

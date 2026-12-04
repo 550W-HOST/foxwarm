@@ -1,5 +1,7 @@
 import * as Diff from 'diff'
+import { t } from '../i18n/core'
 import { isAppWindow, linkOpenConfirmation } from '../appWindow'
+import type { CompactionTrigger } from '../sessionRuntimeState'
 import type { ToolApprovalMeta } from '../sessionApprovals'
 import {
   Brain,
@@ -336,7 +338,21 @@ export type PatchPreviewOperation =
   | { action: 'add'; filePath: string; lines: string[] }
   | { action: 'delete'; filePath: string }
 
+export interface MessageCompaction {
+  trigger?: CompactionTrigger
+  blocks?: { id: number; level: number }[]
+  /** Estimated model-visible history plus memory snapshot immediately before and after the commit. */
+  estimatedTokens?: { before?: number; after?: number }
+  planner?: {
+    steps?: number
+    toolCalls?: string[]
+    messages?: Message[]
+    usage?: { inputTokens?: number; cachedTokens?: number; outputTokens?: number; reasoningTokens?: number }
+  }
+}
+
 export interface Message {
+  compaction?: MessageCompaction
   role: 'user' | 'model' | 'tool'
   modelVisible?: boolean
   parts: MessagePart[]
@@ -367,6 +383,7 @@ export interface SystemMessagePreviewDescriptor extends SystemMessageKind {
   previewSessionId?: string
   /** Presentation-only body for message kinds whose source text contains a transport prefix. */
   bodyText?: string
+  completionMarker?: { line: string; currentNode?: string; cwd?: string }
   /** Count of logical body lines for a counted thread-card tag. */
   lineCount?: number
 }
@@ -430,7 +447,7 @@ export const copyTextToClipboard = async (text: string) => {
   document.body.removeChild(textarea)
 
   if (!copied) {
-    throw new Error('Copy command was rejected by the browser')
+    throw new Error(t('timeline.copyRejected'))
   }
 }
 
@@ -644,7 +661,11 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
               : kind === 'external-input' && getSystemMessagePreviewAttribute(tag.attrs.webhook)
                 ? [tag.attrs.webhook, tag.attrs.event].map(getSystemMessagePreviewAttribute).filter(Boolean).join(' · ')
                 : ''
-          return { kind, source: 'foxwarm-system', previewPrefix: previewValue ? `${previewValue}: ` : '' }
+          return {
+            kind, source: 'foxwarm-system', previewPrefix: previewValue ? `${previewValue}: ` : '',
+            ...(kind === 'session-boundary' && previewValue === 'compact-completed'
+              ? { completionMarker: { line: line.trim(), currentNode: tag.attrs.currentNode, cwd: tag.attrs.cwd } } : {}),
+          }
         }
       }
 
@@ -662,7 +683,7 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
     return {
       kind: messageType.kind,
       source: 'foxwarm-message',
-      previewPrefix: previewValue ? `From ${previewValue}: ` : '',
+      previewPrefix: previewValue ? `${t('timeline.system.from', { session: previewValue })} ` : '',
       ...(previewValue ? { previewSessionId: previewValue } : {}),
     }
   }
@@ -788,7 +809,7 @@ export const getSlashCommandCompletion = (value: string, commands: SlashCommandO
   const fallbackHints = placeholderHints.length === 0 && suggestions.length === 0 && (matchedNode?.usage || command.usage)
     ? [{
         key: `${tokens[0]}:usage`,
-        label: 'usage',
+        label: t('composer.commands.usage'),
         description: matchedNode?.description || command.description,
         usage: matchedNode?.usage || command.usage || null,
       }]
@@ -1010,7 +1031,7 @@ export const SessionHashLink = ({ sessionId, displayName, className = '' }: { se
   <a
     href={`#session/${encodeURIComponent(sessionId)}`}
     className={`foxwarm-session-hash-link ${displayName ? '' : 'font-mono'} underline decoration-dotted underline-offset-2 hover:text-fw-accent dark:hover:text-fw-accent ${className}`.trim()}
-    title={`Open session ${sessionId}`}
+    title={t('timeline.openSession', { sessionId })}
   >
     {displayName || sessionId}
   </a>

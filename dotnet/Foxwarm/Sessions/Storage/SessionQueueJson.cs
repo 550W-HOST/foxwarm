@@ -21,6 +21,9 @@ internal static class SessionQueueJson
         result.Remove("trigger");
         if (!item.Trigger)
             result["trigger"] = false;
+        result.Remove("delivery");
+        if (item.Delivery != QueueDelivery.Now)
+            result["delivery"] = DeliveryName(item.Delivery);
         result["type"] = item.Type switch
         {
             QueueItemType.User => "user",
@@ -110,8 +113,26 @@ internal static class SessionQueueJson
                 value["queuedInput"] is JsonValue queued
                 && queued.TryGetValue<bool>(out var observed)
                 && observed,
+            Delivery = ParseDelivery(OptionalString(value, "delivery")),
         };
     }
+
+    internal static string? DeliveryName(QueueDelivery delivery) =>
+        delivery switch
+        {
+            QueueDelivery.NoWake => "no-wake",
+            QueueDelivery.WhenIdle => "when-idle",
+            _ => null,
+        };
+
+    // Unknown values read as ordinary input, like a queue written before delivery modes.
+    internal static QueueDelivery ParseDelivery(string? value) =>
+        value switch
+        {
+            "no-wake" => QueueDelivery.NoWake,
+            "when-idle" => QueueDelivery.WhenIdle,
+            _ => QueueDelivery.Now,
+        };
 
     private static void SetOptional(JsonObject value, string property, string? content)
     {

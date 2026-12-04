@@ -91,7 +91,7 @@ const http = createServer(async (request, response) => {
 http.listen(0, '127.0.0.1'); await once(http, 'listening')
 function configuration(generation = 'one', path = '') {
   return { default: 'a', providers: {
-    a: { providerType: 'openai-ws', asyncCompact: false, baseUrl: `http://127.0.0.1:${peer.address().port}${path}`, apiKey: 'synthetic-' + generation, models: ['wire'], contextLimit: 19000, extraHeaders: { 'X-Generation': generation, 'X-Cache': '${SESSION_CACHE_KEY}' }, extraFields: { cache: '${SESSION_CACHE_KEY}' } },
+    a: { providerType: 'openai-ws', asyncCompact: false, baseUrl: `http://127.0.0.1:${peer.address().port}${path}`, apiKey: 'synthetic-' + generation, models: ['wire'], contextLimit: 200000, extraHeaders: { 'X-Generation': generation, 'X-Cache': '${SESSION_CACHE_KEY}' }, extraFields: { cache: '${SESSION_CACHE_KEY}' } },
     b: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${http.address().port}`, models: ['wire'], extraFields: { cache: '${SESSION_CACHE_KEY}' } },
     fail: { providerType: 'failover', targets: ['a', 'b'], failureThreshold: 1 }
   } }
@@ -137,8 +137,8 @@ try {
     const snapshot = await history(main), original = snapshot.messages; const split = original.findIndex(row => row.role === 'user' && row.parts?.some(part => (part.system ?? part.text)?.includes(`CASE:seed-${mode}-10 `))); assert(split > 0, 'seed exchange found')
     const tail = original.slice(split), tailTexts = tail.flatMap(row => row.parts?.map(part => part.text).filter(Boolean) || []); const firstPrefixText = original[0].parts.find(part => typeof part.text === 'string')?.text || original[0].parts.find(part => typeof part.system === 'string')?.system
     const persisted = (await authority(main)).persistentMemorySnapshot; assert.equal((await fixture.api('POST', route(main) + '/message', { text: '/compact' })).status, 200)
-    await until(() => held.has('compact'), 'planner prefix held'); const first = held.get('compact'); assert(!first.body.previous_response_id); assert.equal(first.body.max_output_tokens, 713)
-    const serialized = first.full.map(textOf).join('\n'); assert(serialized.includes(firstPrefixText)); for (const text of tailTexts) assert(!serialized.includes(text), 'forced tail excluded')
+    await until(() => held.has('compact'), 'planner prefix held'); const first = held.get('compact'); assert(first.body.previous_response_id, 'awaited planning extends the last seed exchange')
+    const serialized = first.full.map(textOf).join('\n'); assert(serialized.includes(firstPrefixText)); for (const text of tailTexts) assert(serialized.includes(text), 'forced tail is read-only planner context')
     assert.equal((await fixture.api('POST', route(main) + '/message', { text: 'CASE:after-compact-' + mode })).status, 202)
     if (mode === 'changed') await fixture.save(configuration('compact-new'))
     first.invalid(); await until(async () => !(await history(main)).session.busy && (await history(main)).messages.some(row => row.__meta?.contextBlock), 'actual compact feedback reused/committed')
