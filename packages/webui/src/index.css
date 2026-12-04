@@ -347,11 +347,35 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
   --tw-prose-pre-bg: var(--foxwarm-color-assistant-code-surface);
 }
 
-.foxwarm-assistant-message-markdown :where(code):not(:where(pre *)) {
+/* Inline code is marked by its own fill, not by quote characters (Typography's backticks are
+ * disabled in tailwind.config.js). Padding and radius are the same on every Markdown surface.
+ * Assistant replies, including communication cards, use the theme's inline-code fill, which the
+ * theme runtime derives from the inline-code surface (`--foxwarm-inline-code-fill`). Other surfaces
+ * (reasoning, context blocks, questions) and the console treatment, whose input-colored fill is close
+ * to the message surface, tint the code with its own text color instead. */
+.foxwarm-markdown :where(code):not(:where(pre *, [class~="not-prose"] *)) {
   border-radius: var(--foxwarm-radius-small-px);
-  background: var(--foxwarm-color-inline-code-surface);
-  color: var(--foxwarm-color-inline-code-text);
   padding: 0.1em 0.25em;
+  background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent), color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.foxwarm-assistant-message-markdown :where(code):not(:where(pre *)) {
+  background-color: var(--foxwarm-inline-code-fill, var(--foxwarm-color-inline-code-surface));
+  background-image: none;
+  color: var(--foxwarm-color-inline-code-text);
+}
+
+html[data-foxwarm-component-treatment="console"] .foxwarm-assistant-message-markdown :where(code):not(:where(pre *)) {
+  background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent), color-mix(in srgb, currentColor 10%, transparent));
+}
+
+/* Answers shown in a user bubble keep the bubble's foreground on a darker shade of the bubble, which
+ * keeps light bubble text readable. This must win over the console treatment's inline-code fill,
+ * a light input color that made such code unreadable. */
+html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:where(pre *)) {
+  background-color: transparent !important;
+  background-image: linear-gradient(rgb(0 0 0 / 0.18), rgb(0 0 0 / 0.18));
+  color: var(--foxwarm-color-user-text) !important;
 }
 
 @container foxwarm-chat (min-width: 768px) {

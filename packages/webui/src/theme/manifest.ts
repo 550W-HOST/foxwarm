@@ -419,6 +419,16 @@ export function validateThemeManifest(value: unknown): ThemeValidationResult {
   }
 }
 
+/** Inline code in assistant replies is marked only by its fill. A theme's inline-code surface that is
+ * nearly the assistant surface would leave no marker, so such themes get the assistant surface mixed
+ * with 12% of the inline-code text color instead. */
+function inlineCodeFill(colors: ThemeVariant['colors']): string {
+  if (colorContrastRatio(colors.inlineCodeSurface, colors.assistantSurface) >= 1.15) return colors.inlineCodeSurface
+  const channels = (color: string) => [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16))
+  const text = channels(colors.inlineCodeText)
+  return `#${channels(colors.assistantSurface).map((channel, index) => Math.round(channel * 0.88 + text[index] * 0.12).toString(16).padStart(2, '0')).join('')}`
+}
+
 function colorContrastRatio(foreground: string, background: string): number {
   const luminance = (color: string) => {
     const channels = [1, 3, 5].map(offset => parseInt(color.slice(offset, offset + 2), 16) / 255)
@@ -469,6 +479,7 @@ export function themeVariantCssVariables(variant: ThemeVariant): Record<string, 
     variables[`--foxwarm-${toKebab(key)}`] = `${variant.typography[key]}${suffix}`
   }
   for (const key of THEME_SHAPE_KEYS) variables[`--foxwarm-${toKebab(key)}`] = `${variant.shape[key]}px`
+  variables['--foxwarm-inline-code-fill'] = inlineCodeFill(variant.colors)
   variables['--foxwarm-shadow-color'] = variant.effects.shadowColor
   variables['--foxwarm-panel-shadow'] = `0 4px ${variant.effects.shadowBlurPx}px color-mix(in srgb, ${variant.effects.shadowColor} ${variant.effects.shadowOpacity * 100}%, transparent)`
   variables['--foxwarm-accent-glow'] = `0 0 ${variant.effects.shadowBlurPx}px color-mix(in srgb, ${variant.colors.accent} ${variant.effects.glowOpacity * 100}%, transparent)`

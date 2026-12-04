@@ -44,6 +44,16 @@ export default {
         'fw-message': ['var(--foxwarm-message-font-family)'],
         'fw-code': ['var(--foxwarm-code-font-family)'],
       },
+      // Typography marks inline code with literal backticks by default. Markdown surfaces style
+      // inline code themselves (index.css), so the generated quote characters are dropped everywhere.
+      typography: {
+        DEFAULT: {
+          css: {
+            'code::before': { content: 'none' },
+            'code::after': { content: 'none' },
+          },
+        },
+      },
     },
   },
   plugins: [
