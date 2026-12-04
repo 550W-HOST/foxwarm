@@ -1306,9 +1306,12 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
       const response = await fetch(path, delivery
         ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ delivery }) }
         : { method: 'DELETE' })
-      // 409: it was delivered meanwhile; the refresh shows where it went.
-      if (!response.ok && response.status !== 409) {
+      if (!response.ok) {
         const data = await response.json().catch(() => ({}))
+        if (response.status === 409) {
+          if (data.code === 'QUEUED_MESSAGE_DISPATCHED') throw new Error(t('chat.queue.alreadyDispatched'))
+          return // Gone: the refresh below shows the canonical row.
+        }
         throw new Error(data?.error || t('chat.queue.changeFailedStatus', { status: response.status }))
       }
     } catch (error) {

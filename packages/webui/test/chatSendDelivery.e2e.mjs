@@ -50,7 +50,7 @@ before(async () => {
       const url = String(input)
       if (init?.method === 'POST' || init?.method === 'DELETE') {
         window.requests.push({ url, method: init.method, body: init.body ? JSON.parse(init.body) : null })
-        if (url.includes('/queue/')) return Response.json(window.fixture.queueStatus === 200 ? { changed: true } : { error: 'Synthetic failure' }, { status: window.fixture.queueStatus })
+        if (url.includes('/queue/')) return Response.json(window.fixture.queueStatus === 200 ? { changed: true } : { error: 'Synthetic failure', code: window.fixture.queueCode }, { status: window.fixture.queueStatus })
         return Response.json({ accepted: true }, { status: 202 })
       }
       return Response.json(url.includes('/history') ? { session: session(), messages, queuedMessages, queueLength: queuedMessages.length, historyVersion: 1, latestSeq: messages.length, nextMessageSeq: messages.length + 1 }
@@ -195,12 +195,16 @@ test('queued messages show their delivery and can be changed or removed', async 
   await chooseMenuItem('Remove from queue')
   await wait(200)
   assert.equal(await page.evaluate(() => document.getElementById('root').textContent.includes("Couldn't change the queued message")), false)
+  // A present item already sent to the model is a different race from a gone item.
+  await page.evaluate(() => { window.fixture.queueCode = 'QUEUED_MESSAGE_DISPATCHED' })
+  await (await page.$$('[data-message-delivery] button'))[0].click()
+  await chooseMenuItem('Remove from queue')
+  await page.waitForFunction(() => document.getElementById('root').textContent.includes("already sent to the model"))
   // Any other failure is reported.
   await page.evaluate(() => { window.fixture.queueStatus = 500 })
   await (await page.$$('[data-message-delivery] button'))[0].click()
   await chooseMenuItem('Remove from queue')
-  await page.waitForFunction(() => document.getElementById('root').textContent.includes("Couldn't change the queued message"))
-  assert.equal(await page.$eval('[data-system-event] h3', heading => heading.textContent), "Couldn't change the queued message: Synthetic failure")
+  await page.waitForFunction(() => document.getElementById('root').textContent.includes("Couldn't change the queued message: Synthetic failure"))
 })
 
 test('steered queue previews remain visible without a recall action', async () => {

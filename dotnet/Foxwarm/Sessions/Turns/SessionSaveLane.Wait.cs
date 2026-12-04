@@ -482,7 +482,7 @@ public sealed partial class SessionSaveLane
                         return nameof(QueuedInputChange.Missing);
                     original = queue[index];
                     if (original.SentToModel)
-                        return nameof(QueuedInputChange.Missing);
+                        return nameof(QueuedInputChange.Dispatched);
                     if (delivery is not { } requested)
                     {
                         queue.RemoveAt(index);

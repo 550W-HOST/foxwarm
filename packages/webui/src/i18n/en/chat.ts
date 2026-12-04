@@ -61,6 +61,7 @@ export default {
   'chat.send.notConfirmed': 'Message not confirmed',
   'chat.send.draftKept': 'Draft kept.',
   'chat.send.failed': 'Failed to send message',
+  'chat.queue.alreadyDispatched': "This message was already sent to the model and can't be changed or removed.",
   'chat.queue.changeFailed': "Couldn't change the queued message",
   'chat.queue.changeFailedStatus': 'Request failed ({status})',
   'chat.usage.tokens': 'Tokens',

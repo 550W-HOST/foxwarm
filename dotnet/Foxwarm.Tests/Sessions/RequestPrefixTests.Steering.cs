@@ -1,4 +1,6 @@
+using System.Net.Http.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.Channels.WebUi;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
@@ -27,6 +29,13 @@ public sealed partial class RequestPrefixTests
             websocket: true,
             steering: true
         );
+        await using var terminals =
+            outcome == "completed"
+                ? new Foxwarm.Terminal.TerminalRegistry(Path.Combine(tmp.Path, "data"), default)
+                : null;
+        await using var app = terminals is null ? null : QueueEditServer(manager, terminals).App;
+        if (app is not null)
+            await app.StartAsync();
         var owner = await manager.CreateNamedAsync("main", "native-steering", null, null);
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         var resets = new System.Collections.Concurrent.ConcurrentQueue<(
@@ -87,12 +96,14 @@ public sealed partial class RequestPrefixTests
                     var msg = parent["output"]![0]!;
                     msg["phase"] = "commentary";
                     msg["status"] = "completed";
-                    await send(new JsonObject
-                    {
-                        ["type"] = "response.output_item.done",
-                        ["output_index"] = 0,
-                        ["item"] = msg.DeepClone(),
-                    });
+                    await send(
+                        new JsonObject
+                        {
+                            ["type"] = "response.output_item.done",
+                            ["output_index"] = 0,
+                            ["item"] = msg.DeepClone(),
+                        }
+                    );
                 }
                 if (outcome == "empty-parent")
                     parent["output"] = new JsonArray();
@@ -185,8 +196,10 @@ public sealed partial class RequestPrefixTests
         try
         {
             await steered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            if (app is not null)
+                await VerifyDispatchedEditsAsync(app.Urls.Single(), owner.Id);
             Assert.Equal(
-                QueuedInputChange.Missing,
+                QueuedInputChange.Dispatched,
                 await owner.Registry.Control.ChangeQueuedInputAsync(owner.Id, "correct", null)
             );
         }
@@ -275,6 +288,50 @@ public sealed partial class RequestPrefixTests
             var next = peer.Requests[2];
             Assert.Null(next["previous_response_id"]);
             Assert.Contains(next["input"]!.AsArray(), item => JsonNode.DeepEquals(item, sent));
+        }
+    }
+
+    private static HttpServer QueueEditServer(
+        SessionManager manager,
+        Foxwarm.Terminal.TerminalRegistry terminals
+    )
+    {
+        var server = new HttpServer(
+            [],
+            0,
+            "synthetic-admin",
+            null,
+            manager,
+            terminals,
+            webUiEnabled: true
+        );
+        var runtime = new SessionRuntime(manager);
+        new WebUIChannel(
+            manager,
+            runtime,
+            new MessageRouter(runtime),
+            terminals,
+            server.Downloads
+        ).Register(server.App);
+        return server;
+    }
+
+    private static async Task VerifyDispatchedEditsAsync(string url, string session)
+    {
+        using var admin = new HttpClient { BaseAddress = new Uri(url) };
+        admin.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-admin");
+        var path = $"/api/sessions/{Uri.EscapeDataString(session)}/queue/correct";
+        foreach (var method in new[] { HttpMethod.Delete, HttpMethod.Post })
+        {
+            using var edit = new HttpRequestMessage(method, path);
+            if (method == HttpMethod.Post)
+                edit.Content = JsonContent.Create(new { delivery = "when-idle" });
+            using var response = await admin.SendAsync(edit);
+            Assert.Equal(System.Net.HttpStatusCode.Conflict, response.StatusCode);
+            Assert.Equal(
+                "QUEUED_MESSAGE_DISPATCHED",
+                (string?)(await response.Content.ReadFromJsonAsync<JsonObject>())?["code"]
+            );
         }
     }
 
