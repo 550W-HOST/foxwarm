@@ -228,17 +228,25 @@ internal sealed class ResponsesAttempt : IDisposable
     internal async Task<ChatResult> CompleteAsync(
         JsonObject response,
         long completedAt,
-        double durationMs
+        double durationMs,
+        bool confirmedSteeringParent = false
     )
     {
         await SettleAsync().ConfigureAwait(false);
-        caller.ThrowIfCancellationRequested();
+        if (!confirmedSteeringParent)
+            caller.ThrowIfCancellationRequested();
         var output = response["output"] as JsonArray ?? [];
         var suffix = (JsonObject)response.DeepClone();
         suffix["output"] = new JsonArray(
             output.Skip(committedEnd).Select(item => item?.DeepClone()).ToArray()
         );
-        var assistant = await ConvertAsync(suffix, committedEnd, durationMs, completedAt)
+        var assistant = await ConvertAsync(
+                suffix,
+                committedEnd,
+                durationMs,
+                completedAt,
+                confirmedSteeringParent ? CancellationToken.None : caller
+            )
             .ConfigureAwait(false);
         if (committedEnd > 0)
         {
@@ -263,6 +271,7 @@ internal sealed class ResponsesAttempt : IDisposable
         )
         {
             CommittedSegments = committed.ToArray(),
+            ConfirmedSteeringParent = confirmedSteeringParent,
         };
     }
 
@@ -270,7 +279,8 @@ internal sealed class ResponsesAttempt : IDisposable
         JsonObject response,
         int start,
         double durationMs,
-        long? completedAt = null
+        long? completedAt = null,
+        CancellationToken? normalizationToken = null
     )
     {
         GeneratedImageNormalization? generated = null;
@@ -281,7 +291,7 @@ internal sealed class ResponsesAttempt : IDisposable
                     output,
                     options.Images,
                     options.ConcreteModelId,
-                    caller,
+                    normalizationToken ?? caller,
                     imageBudget,
                     start,
                     SessionWait.Text(response["id"]),

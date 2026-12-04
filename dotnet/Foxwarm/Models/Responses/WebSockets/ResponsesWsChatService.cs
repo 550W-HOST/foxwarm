@@ -70,7 +70,8 @@ internal sealed class ResponsesWsChatService(
                         var result = await attempt.CompleteAsync(
                             parent,
                             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                            Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                            Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                            confirmedSteeringParent: true
                         );
                         await request.StartSuccessor(result, inputs, context);
                         abort.Dispose();
@@ -121,7 +122,8 @@ internal sealed class ResponsesWsChatService(
                 .CompleteAsync(
                     pending.Response,
                     DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                    Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds,
+                    confirmedSteeringParent: steering?.ConfirmedParent == true
                 )
                 .ConfigureAwait(false);
             var assistant = result.AssistantMessage;

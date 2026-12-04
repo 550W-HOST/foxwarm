@@ -82,6 +82,18 @@ public sealed partial class RequestPrefixTests
                         }
                     );
                 var parent = Response(1);
+                if (outcome == "child-retry")
+                {
+                    var msg = parent["output"]![0]!;
+                    msg["phase"] = "commentary";
+                    msg["status"] = "completed";
+                    await send(new JsonObject
+                    {
+                        ["type"] = "response.output_item.done",
+                        ["output_index"] = 0,
+                        ["item"] = msg.DeepClone(),
+                    });
+                }
                 if (outcome == "empty-parent")
                     parent["output"] = new JsonArray();
                 if (outcome is "steered" or "empty-parent")

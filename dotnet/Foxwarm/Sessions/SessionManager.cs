@@ -78,7 +78,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     )
     {
         this.hostPaths = hostPaths;
-        websockets = new(configuration: models.ConfigurationOwner);
+        websockets = new(clock: options.Clock, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
         Storage =
             storage

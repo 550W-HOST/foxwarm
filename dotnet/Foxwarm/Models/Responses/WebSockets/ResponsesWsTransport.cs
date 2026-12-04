@@ -424,13 +424,15 @@ internal sealed class ResponsesWsTransport(
                         return Watch(child);
                     },
                     body,
+                    Clock,
                     (outcome, details) => Log(resource, "steer", outcome, details: details),
                     deadline.Token
                 );
                 resource.FinishSteeringRead(lease);
                 if (steering.Sent)
                 {
-                    caller.ThrowIfCancellationRequested();
+                    if (!steering.ConfirmedParent)
+                        caller.ThrowIfCancellationRequested();
                     resource.Abort("steering-finished");
                     return new WsPendingCompletion(response, _ => { });
                 }

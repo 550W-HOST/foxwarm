@@ -9,6 +9,7 @@ namespace Foxwarm.Models;
 internal sealed record SteeringRequest(
     SessionSteering Owner,
     Func<bool> SettingsUnchanged,
+    Func<ChatResult, bool> NeedsSafePoint,
     Func<IReadOnlyList<JsonObject>, JsonArray> Project,
     Func<string> ParentRequestId,
     Func<ChatResult, SteeredInputs, JsonObject, Task> StartSuccessor
@@ -22,6 +23,7 @@ internal sealed class ResponsesWsSteering(
 )
 {
     internal bool Sent { get; private set; }
+    internal bool ConfirmedParent { get; private set; }
 
     internal async Task<JsonObject> ReadAsync(
         ChannelReader<JsonObject> frames,
@@ -29,6 +31,7 @@ internal sealed class ResponsesWsSteering(
         ResponsesStreamCallbacks initial,
         Func<ResponsesStreamCallbacks, ResponsesStreamCallbacks> watch,
         JsonObject semantic,
+        TimeProvider clock,
         Action<string, JsonObject> log,
         CancellationToken token
     )
@@ -41,6 +44,7 @@ internal sealed class ResponsesWsSteering(
         SteeredInputs? batch = null;
         JsonArray? sentInput = null;
         JsonObject? terminal = null;
+        long terminalAt = 0;
         Task<bool>? arrival = null;
         Task<JsonObject>? frame = null;
         void Log(string outcome, string? code = null)
@@ -104,9 +108,14 @@ internal sealed class ResponsesWsSteering(
                         arrival = request.Owner.NextAsync(window.Token).AsTask();
                     continue;
                 }
-                var e = terminal is null
-                    ? await frame
-                    : await frame.WaitAsync(TimeSpan.FromSeconds(60), token);
+                if (terminal is not null)
+                {
+                    var remaining = TimeSpan.FromMinutes(1) - clock.GetElapsedTime(terminalAt);
+                    if (remaining <= TimeSpan.Zero || token.IsCancellationRequested)
+                        return terminal;
+                    await frame.WaitAsync(remaining, clock, token);
+                }
+                var e = await frame;
                 frame = null;
                 var type = SessionWait.Text(e["type"]);
                 if (type == "response.created" && e["response"] is JsonObject created)
@@ -125,8 +134,11 @@ internal sealed class ResponsesWsSteering(
                             )
                         )
                             throw new IOException("Unexpected Responses WebSocket successor.");
+                        if (token.IsCancellationRequested)
+                            return terminal;
                         var parent = terminal;
                         terminal = null;
+                        ConfirmedParent = false;
                         context ??= (JsonObject)semantic.DeepClone();
                         Log("successor-created");
                         var input = context["input"]!.AsArray();
@@ -215,6 +227,13 @@ internal sealed class ResponsesWsSteering(
                 // With outstanding custom calls the server needs an explicit create. Closing
                 // before sending their results keeps our canonical call/result/input order.
                 if (batch is null)
+                    return terminal;
+                terminalAt = clock.GetTimestamp();
+                ConfirmedParent = true;
+                var usage = ResponsesCanonicalConverter.BuildUsage(terminal["usage"] as JsonObject);
+                // The ordinary continuation consumes the correction and performs threshold
+                // maintenance, including the mandatory context-limit fence, before a new request.
+                if (request.NeedsSafePoint(new ChatResult(null, usage)))
                     return terminal;
                 if (
                     (terminal["output"] as JsonArray ?? []).Any(item =>

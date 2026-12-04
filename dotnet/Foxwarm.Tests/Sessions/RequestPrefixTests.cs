@@ -354,7 +354,8 @@ public sealed partial class RequestPrefixTests
         bool overrideChoice = false,
         bool messageEffort = false,
         bool routedSeparateImages = false,
-        bool steering = false
+        bool steering = false,
+        TimeProvider? clock = null
     )
     {
         var data = Path.Combine(root, "data");
@@ -442,7 +443,10 @@ public sealed partial class RequestPrefixTests
             "",
             "Stable base instructions.",
             1000
-        );
+        )
+        {
+            Clock = clock,
+        };
         var manager = new SessionManager(data, work, options, models, Path.Combine(root, "skills"));
         await manager.LoadMainHostAsync();
         return manager;

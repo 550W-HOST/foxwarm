@@ -75,6 +75,7 @@ internal sealed class SessionChatService(
         var notice = new ModelRetryNotice(hosted);
         var attempts = 0;
         var committedPrefix = false;
+        string? capturedSnapshot = null;
         async Task<string> Prompt(ConcreteHostModel leaf, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
@@ -93,6 +94,7 @@ internal sealed class SessionChatService(
                 );
                 await hosted.Entry.SaveLane.CommitMemorySnapshotAsync(value);
             }
+            capturedSnapshot = value;
             return baseOptions.Instructions.Length == 0
                 ? value
                 : baseOptions.Instructions + "\n\n" + value;
@@ -137,7 +139,13 @@ internal sealed class SessionChatService(
                     },
                 "normal-turn",
                 iteration,
-                id => hosted.BeginDraft(id),
+                id =>
+                {
+                    // A new manifest already incorporates all segments committed before this
+                    // response. Only a later commit or newly consumed input changes its retry.
+                    committedPrefix = false;
+                    hosted.BeginDraft(id);
+                },
                 () =>
                 {
                     var raw = hosted.Entry.WithState(state =>
@@ -201,8 +209,16 @@ internal sealed class SessionChatService(
                     && hosted.Entry.WithState(state =>
                     {
                         var now = catalog.Select(state.AuthorityEnvelope);
-                        return now.RawModel == selectedRawModel && now.RawEffort == rawEffort;
-                    })
+                        return now.RawModel == selectedRawModel
+                            && now.RawEffort == rawEffort
+                            && (
+                                SessionWait.Text(
+                                    state.AuthorityEnvelope["persistentMemorySnapshot"]
+                                ) ?? ""
+                            ) == capturedSnapshot;
+                    }),
+                steeringNeedsSafePoint: parent =>
+                    hosted.Compactor.Active || hosted.Compactor.NeedsThresholdMaintenance(parent)
             );
         }
         catch (SessionTurnShutdownException)

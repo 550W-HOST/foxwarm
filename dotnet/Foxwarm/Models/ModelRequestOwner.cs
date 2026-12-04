@@ -195,7 +195,8 @@ internal sealed class ModelRequestOwner(
         SessionHistory? fullActiveHistory = null,
         CompactPlannerHistory? plannerHistory = null,
         SessionSteering? steering = null,
-        Func<bool>? steeringSettingsUnchanged = null
+        Func<bool>? steeringSettingsUnchanged = null,
+        Func<ChatResult, bool>? steeringNeedsSafePoint = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -526,7 +527,9 @@ internal sealed class ModelRequestOwner(
                                     currentJournalRequestId,
                                     currentJournalAttempt,
                                     JournalResult(result),
-                                    cancellationToken,
+                                    result.ConfirmedSteeringParent
+                                        ? CancellationToken.None
+                                        : cancellationToken,
                                     new LlmUsageAttribution(leaf.ProviderKey),
                                     redactionStats is { Completed: true } ? Redaction(null) : null
                                 )
@@ -542,6 +545,7 @@ internal sealed class ModelRequestOwner(
                 if (
                     steering is { CanSteer: true }
                     && steeringSettingsUnchanged is not null
+                    && steeringNeedsSafePoint is not null
                     && scope == ModelRequestScope.Canonical
                     && journalPurpose == "normal-turn"
                     && leaf.ProviderType == "openai-ws"
@@ -582,6 +586,7 @@ internal sealed class ModelRequestOwner(
                         Steering = new(
                             steering,
                             steeringSettingsUnchanged,
+                            steeringNeedsSafePoint,
                             messages =>
                                 ResponsesRequestSerializer.ConvertHistoryWithImages(
                                     ConcreteRequestHistory.Prepare(
@@ -698,7 +703,8 @@ internal sealed class ModelRequestOwner(
                 {
                     requestStarted ??= Stopwatch.GetTimestamp();
                     result = await service.ChatAsync(sessionId, prepared, cancellationToken);
-                    cancellationToken.ThrowIfCancellationRequested();
+                    if (!result.ConfirmedSteeringParent)
+                        cancellationToken.ThrowIfCancellationRequested();
                     result = await SettleAsync(result);
                     if (request is not null)
                         routing.Success(request, leaf.Key);

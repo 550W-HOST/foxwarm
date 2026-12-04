@@ -167,6 +167,17 @@ public sealed partial class LocalSessionTurnHost
                         if (result.Usage is not null)
                             await AppendHistoryMessageStrictAsync(null, result.Usage)
                                 .ConfigureAwait(false);
+                        if (
+                            result.ConfirmedSteeringParent
+                            && !registered.Token.IsCancellationRequested
+                            && entry.WithState(state =>
+                                !state.Stopping && state.Queue.Any(SessionTurnRunner.Deliverable)
+                            )
+                        )
+                        {
+                            await ContinueAfterResultAsync(result, registered.Token);
+                            continue;
+                        }
                         return result;
                     }
                     var assistant = (JsonObject)result.AssistantMessage.DeepClone();
