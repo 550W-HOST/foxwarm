@@ -3714,24 +3714,28 @@ test('mobile home is a flat session-first layout and mobile Chats omit desktop t
 })
 
 
-test('mobile suppresses per-round and reasoning token statistics without changing desktop usage preference', async () => {
+test('mobile keeps per-round usage in flow but suppresses reasoning token statistics and action rows', async () => {
   const messages = [
     {role:'user',parts:[{text:'A small fixture request'}],__meta:{seq:1,timestamp:1700000000000}},
     {role:'model',parts:[{thinking:'A short fixture analysis.'},{text:'A complete fixture answer.'}],__meta:{seq:2,timestamp:1700000001000,usage:{cachedTokens:120,inputTokens:40,outputTokens:20,reasoningTokens:10}}},
   ]
-  const page = await openFixture({responsiveChat:true,chatMessages:messages,hash:'#tab/chat:e2e-a',tabs:[chat('e2e-a',false)]})
+  const page = await openFixture({responsiveChat:true,chatMessages:messages,mobileTimelineView:'grouped',hash:'#tab/chat:e2e-a',tabs:[chat('e2e-a',false)]})
   try {
     await page.waitForSelector('[data-usage-badge-anchor]')
     const preference = await page.evaluate(() => localStorage.getItem('foxwarm_show_usage_badge_v1'))
     await page.setViewport({width:390,height:844})
-    await page.waitForSelector('[data-usage-badge-anchor]', {hidden:true})
+    await page.waitForFunction(() => { const anchor = document.querySelector('[data-usage-badge-anchor]'); return anchor && getComputedStyle(anchor).position === 'static' })
     assert.equal(await page.$('[data-reasoning-token-badge]'), null)
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_show_usage_badge_v1')), preference)
     await page.waitForFunction(()=>document.querySelector('.foxwarm-assistant-message-card')&&!document.querySelector('.foxwarm-assistant-action-buttons'))
     await page.setViewport({width:1400,height:900})
     await page.waitForSelector('.foxwarm-assistant-action-buttons')
     await page.waitForSelector('[data-usage-badge-anchor]')
-  } finally {await page.close()}
+  } finally {
+    // The shared profile must not carry this fixture's mobile Timeline choice into later tests.
+    await page.evaluate(() => localStorage.removeItem('foxwarm_mobile_timeline_view_v1')).catch(() => {})
+    await page.close()
+  }
 })
 
 test('mobile navigation is capped on tablet widths and mobile Conversation preferences stay independent', async () => {

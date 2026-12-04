@@ -144,6 +144,12 @@ export default function SessionUiSettingsMenu({
       <span className={`h-3 w-3 rounded-full bg-fw-surface transition ${enabled ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
     </span>
   )
+  // One switch for both placements: the Chat list on desktop, Advanced on a phone.
+  const usageSwitch = (
+    <button type="button" role="switch" aria-checked={showUsageBadge} data-session-ui-show-usage onClick={() => onShowUsageBadgeChange(!showUsageBadge)} className={toggleRowClass}>
+      <span>{t('sessionMenu.showUsage')}</span>{toggle(showUsageBadge)}
+    </button>
+  )
 
   return (
     <div ref={rootRef} className="relative">
@@ -218,9 +224,7 @@ export default function SessionUiSettingsMenu({
               <button type="button" role="switch" aria-checked={fullWidth} onClick={() => onFullWidthChange(!fullWidth)} className={toggleRowClass}>
                 <span>{t('sessionMenu.fullWidth')}</span>{toggle(fullWidth)}
               </button>
-              {!mobile && <button type="button" onClick={() => onShowUsageBadgeChange(!showUsageBadge)} className={toggleRowClass}>
-                <span>{t('sessionMenu.showUsage')}</span>{toggle(showUsageBadge)}
-              </button>}
+              {!mobile && usageSwitch}
               {timelineView === 'conversation' ? (
                 <button type="button" role="switch" aria-checked={showTurnRail} onClick={() => writeShowTurnRail(!showTurnRail)} className={toggleRowClass}>
                   <span>{t('turnRail.show')}</span>{toggle(showTurnRail)}
@@ -243,10 +247,11 @@ export default function SessionUiSettingsMenu({
             </div>
           </div>
 
-          {/* Rarely needed: message metadata and the Session's debug snapshot. */}
+          {/* Rarely needed: message metadata and the Session's debug snapshot; on a phone also usage. */}
           <details data-session-ui-advanced className="px-4 py-3">
             <summary className="cursor-pointer select-none text-xs font-medium text-fw-text-muted hover:text-fw-text">{t('sessionMenu.advanced')}</summary>
             <div className="mt-2 space-y-1">
+              {mobile && usageSwitch}
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>
