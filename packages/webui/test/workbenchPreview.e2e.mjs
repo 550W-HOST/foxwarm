@@ -3694,7 +3694,10 @@ test('mobile home is a flat session-first layout and mobile Chats omit desktop t
     assert.equal(await page.$eval('.foxwarm-chat-root [data-session-header-subtitle]', node => !!node).catch(() => false), false)
     await page.click('.foxwarm-chat-root button[aria-label="Open session options"]')
     await page.waitForSelector('[data-session-ui-settings-menu]')
-    assert.equal(await page.$$eval('[data-session-ui-settings-menu] button', buttons => buttons.some(button => button.textContent.includes('Show usage badges'))), false)
+    // On mobile the usage switch sits only inside the Advanced group, not in the Chat list.
+    assert.deepEqual(await page.$$eval('[data-session-ui-settings-menu] button', buttons => buttons
+      .filter(button => button.textContent.includes('Show usage badges'))
+      .map(button => ({advanced: !!button.closest('[data-session-ui-advanced]'), switch: button.hasAttribute('data-session-ui-show-usage')}))), [{advanced: true, switch: true}])
     await page.click('[data-session-ui-settings-menu] button::-p-text(Find in chat)')
     await page.waitForSelector('[data-chat-search] input')
     await page.click('button[aria-label="Close search"]')
