@@ -13,7 +13,7 @@ import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageInde
 import ContextScrollbar from './ContextScrollbar'
 import ConversationTurnRail from './ConversationTurnRail'
 import { useConversationTurns } from '../useConversationTurns'
-import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail } from '../contextScrollbarSettings'
+import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
 import ContentHeader from './ContentHeader'
 import RunningCommands from './RunningCommands'
@@ -284,6 +284,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
   const committedTimelineRef = useRef<HTMLDivElement>(null)
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [turnRailSetting, setTurnRailSetting] = useState(readShowTurnRail)
+  const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const showMinimap = timelineView !== 'conversation' && contextScrollbarSettings.showMinimap
   // Conversation's turn scrollbar replaces the native scrollbar while its index is loading
   // or loaded; with no turns or no index the native scrollbar returns.
@@ -295,7 +296,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
   // Hidden inter-agent messages fold into activity, so their turns leave the rail too.
   const railTurnsShown = useMemo(() => railTurns && !showInterAgentMessages ? railTurns.filter(turn => turn.kind === 'user') : railTurns, [railTurns, showInterAgentMessages])
   useEffect(() => {
-    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setTurnRailSetting(readShowTurnRail()) }
+    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setTurnRailSetting(readShowTurnRail()); setTurnRailRange(readTurnRailRange()) }
     window.addEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
     window.addEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
     window.addEventListener('storage', sync)
@@ -2039,6 +2040,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
             <div className="foxwarm-context-scrollbar-overlay">
               <ConversationTurnRail
                 turns={railTurnsShown!}
+                range={turnRailRange}
                 containerRef={messagesContainerRef}
                 timelineRef={committedTimelineRef}
                 following={followingBottom && displayingLatest}
@@ -2145,6 +2147,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
         {showScrollTopButton && (
           <button
             onClick={scrollToTop}
+            data-chat-scroll-button="top"
             className="absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-fw-accent text-fw-accent-text shadow-lg transition-all hover:bg-fw-accent dark:bg-fw-accent dark:hover:bg-fw-accent"
             aria-label={t('chat.scrollTop')}
             style={mobileUi ? {top: 'calc(var(--chat-mobile-header-height, 60px) + 1rem)'} : undefined}
@@ -2158,6 +2161,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
         {(!followingBottom || historyMode === 'continuous' && archivePage.hasLater) && (
           <button
             onClick={handleBottomNavigation}
+            data-chat-scroll-button="bottom"
             className="absolute bottom-4 right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-fw-accent text-fw-accent-text shadow-lg transition-all hover:bg-fw-accent dark:bg-fw-accent dark:hover:bg-fw-accent"
             style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 1rem)' }}
             aria-label={t('chat.scrollBottom')}

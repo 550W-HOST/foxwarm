@@ -633,8 +633,7 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
   .foxwarm-context-scrollbar-segment-model-content { background: var(--foxwarm-color-assistant-surface); }
   .foxwarm-context-scrollbar-category-model { box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.52); }
 
-  .foxwarm-chat-message-region > button[aria-label="Scroll to top"],
-  .foxwarm-chat-message-region > button[aria-label="Scroll to bottom"] {
+  .foxwarm-chat-message-region > [data-chat-scroll-button] {
     right: calc(var(--foxwarm-context-minimap-width) + 1rem) !important;
   }
 }
@@ -3102,6 +3101,12 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   z-index: 30;
 }
 
+/* Below the band the rail takes the content gutter, so the floating scroll buttons step
+ * inside it, clear of the rail and its cap counts. */
+.foxwarm-chat-message-region:has(> .foxwarm-chat-messages[data-turn-rail]) > [data-chat-scroll-button] {
+  right: calc(var(--foxwarm-content-gutter) + 0.75rem);
+}
+
 .foxwarm-chat-messages[data-turn-rail] {
   position: relative;
   container-type: size;
@@ -3137,6 +3142,65 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   touch-action: none;
 }
 
+/* Ticks, thumb and markers share a layer spanning the drawn turns, so a moving window
+ * slides them together; the caps sit outside it. */
+.foxwarm-turn-rail-layer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+  clip-path: inset(-3px -24px -3px -24px);
+}
+
+.foxwarm-turn-rail-cap {
+  position: absolute;
+  right: 1px;
+  min-width: calc(100% - 2px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0 2px;
+  box-sizing: border-box;
+  border-radius: 4px;
+  color: var(--foxwarm-color-text-muted);
+  font-size: 9.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  pointer-events: none;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.foxwarm-turn-rail-cap[data-hovered] {
+  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.14);
+  color: var(--foxwarm-color-text);
+}
+
+.foxwarm-turn-rail-cap-chevron {
+  width: 5px;
+  height: 5px;
+  border-left: 1.5px solid currentColor;
+  border-top: 1.5px solid currentColor;
+  transform: translateY(1.5px) rotate(45deg);
+}
+
+.foxwarm-turn-rail-cap[data-cap="later"] .foxwarm-turn-rail-cap-chevron {
+  transform: translateY(-1.5px) rotate(225deg);
+}
+
+.foxwarm-turn-rail-window {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  min-height: 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--foxwarm-color-accent) 16%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--foxwarm-color-accent) 45%, transparent);
+}
+
 .foxwarm-turn-rail-tick,
 .foxwarm-turn-rail-current,
 .foxwarm-turn-rail-hover {
@@ -3160,15 +3224,14 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   box-shadow: inset 0 0 0 1px rgb(var(--foxwarm-color-text-muted-rgb) / 0.5);
 }
 
-.foxwarm-turn-rail[data-dense] .foxwarm-turn-rail-tick {
-  height: 1px;
-  margin-top: 0;
-  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.22);
-}
-
-.foxwarm-turn-rail[data-dense] .foxwarm-turn-rail-tick[data-turn-kind="incoming"] {
-  box-shadow: none;
-  background: rgb(var(--foxwarm-color-text-muted-rgb) / 0.12);
+.foxwarm-turn-rail-groove {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: 6px;
+  width: 8px;
+  border-radius: 2px;
+  background: repeating-linear-gradient(to bottom, rgb(var(--foxwarm-color-text-muted-rgb) / 0.45) 0 1px, transparent 1px 2px);
 }
 
 .foxwarm-turn-rail-current {

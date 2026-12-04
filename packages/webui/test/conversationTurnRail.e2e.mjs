@@ -2,8 +2,10 @@ import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
 import { startChatFixture } from './chatFixture.mjs'
 
-// The Conversation turn scrollbar in the actual Chat: 600 Archive rows alternate user and
-// model, so the Session has 300 turns while only the recent rows are loaded and mounted.
+// The Conversation turn scrollbar in the actual Chat. By default 600 Archive rows alternate
+// user and model, so the Session has 300 turns while only the recent rows are loaded and
+// mounted; at the fixture height the rail shows a window of nearby turns with caps counting
+// the rest. Other cases supply a smaller Archive.
 
 let browser
 let fixtureUrl
@@ -16,43 +18,70 @@ before(async () => {
 
 after(() => fixture?.close())
 
-async function openChat({ touch = false, query = '' } = {}) {
+async function openChat({ touch = false, turns = 300, width, height = 760, locale, fullWidth = true, range } = {}) {
   const page = await browser.newPage()
-  await page.setViewport({ width: touch ? 390 : 1000, height: 760, hasTouch: touch })
-  await page.evaluateOnNewDocument(() => { window.fixtureIncomingTurns = [299] })
-  await page.goto(`${fixtureUrl}?continuous=1${query}`, { waitUntil: 'load' })
+  await page.setViewport({ width: width ?? (touch ? 390 : 1000), height, hasTouch: touch })
+  await page.evaluateOnNewDocument((turns, fullWidth, range) => {
+    if (turns !== 300) window.fixtureArchiveOverride = Array.from({ length: turns * 2 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Original narrative ' + (index + 1) + ' ' + 'Readable history. '.repeat(5) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
+    // The latest turn (seq 599 of the default Archive) comes from another Session.
+    window.fixtureIncomingTurns = [turns * 2 - 1]
+    if (!fullWidth) window.fixtureFullWidth = false
+    // Pages share the fixture origin's storage; each starts from its own range.
+    if (range) localStorage.setItem('foxwarm.turnRail.range', range)
+    else localStorage.removeItem('foxwarm.turnRail.range')
+  }, turns, fullWidth, range)
+  await page.goto(`${fixtureUrl}?continuous=1`, { waitUntil: 'load' })
+  if (locale) await page.evaluate(locale => window.setFixtureLocale(locale), locale)
   await page.waitForFunction(() => window.fixtureHistoryRequestCount === 1)
-  await page.evaluate(() => {
-    window.resolveFixtureHistory(0, [{ role: 'model', parts: [{ text: 'Generated summary, not original history' }], __meta: { contextBlock: { id: 1, level: 1, sourceKind: 'message', rawStartSeq: 1, rawEndSeq: 594 } } }, ...window.fixtureArchive.slice(-6)], 1, { latestSeq: 600 })
-  })
-  await page.waitForSelector('[data-chat-message-anchor-key="seq-local-600"]')
-  await page.waitForFunction(() => document.querySelectorAll('.foxwarm-turn-rail-tick').length === 300)
+  await page.evaluate(rows => {
+    window.resolveFixtureHistory(0, [{ role: 'model', parts: [{ text: 'Generated summary, not original history' }], __meta: { contextBlock: { id: 1, level: 1, sourceKind: 'message', rawStartSeq: 1, rawEndSeq: rows - 6 } } }, ...window.fixtureArchive.slice(-6)], 1, { latestSeq: rows })
+  }, turns * 2)
+  await page.waitForSelector(`[data-chat-message-anchor-key="seq-local-${turns * 2}"]`)
+  await page.waitForSelector('.foxwarm-turn-rail-tick, .foxwarm-turn-rail-groove')
+  await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-current')?.getAttribute('data-turn-index') !== null)
   return page
 }
 
+/** Drawn turn indices, the current turn, the caps and the first tick's offset. */
 const railState = page => page.evaluate(() => {
   const rail = document.querySelector('.foxwarm-turn-rail').getBoundingClientRect()
-  const current = document.querySelector('.foxwarm-turn-rail-current').getBoundingClientRect()
+  const ticks = [...document.querySelectorAll('.foxwarm-turn-rail-tick')]
   const thumb = document.querySelector('.foxwarm-turn-rail-thumb').getBoundingClientRect()
-  const index = Math.round(((current.top + current.height / 2) - rail.top - 6) / (rail.height - 12) * 300 - 0.5)
-  return { index, thumbTop: thumb.top - rail.top, thumbBottom: thumb.bottom - rail.top, railHeight: rail.height }
+  const cap = name => document.querySelector(`.foxwarm-turn-rail-cap[data-cap="${name}"] .foxwarm-turn-rail-cap-count`)?.textContent ?? null
+  return {
+    indices: ticks.map(tick => Number(tick.getAttribute('data-turn-index'))),
+    tops: ticks.map(tick => tick.getBoundingClientRect().top - rail.top),
+    current: Number(document.querySelector('.foxwarm-turn-rail-current')?.getAttribute('data-turn-index') ?? -1),
+    earlier: cap('earlier'),
+    later: cap('later'),
+    groove: !!document.querySelector('.foxwarm-turn-rail-groove'),
+    overview: !!document.querySelector('.foxwarm-turn-rail[data-overview]'),
+    thumbBottom: thumb.bottom - rail.top,
+    railHeight: rail.height,
+  }
 })
 
-const waitForCurrent = (page, index) => page.waitForFunction(index => {
-  const rail = document.querySelector('.foxwarm-turn-rail').getBoundingClientRect()
-  const current = document.querySelector('.foxwarm-turn-rail-current').getBoundingClientRect()
-  return Math.round(((current.top + current.height / 2) - rail.top - 6) / (rail.height - 12) * 300 - 0.5) === index
-}, { timeout: 3000 }, index)
+const waitForCurrent = (page, index) => page.waitForFunction(index => document.querySelector('.foxwarm-turn-rail-current')?.getAttribute('data-turn-index') === String(index), { timeout: 5000 }, index)
 
+/** Centre of a drawn turn's tick. */
 const turnPoint = async (page, index) => {
+  const tick = await page.$(`.foxwarm-turn-rail-tick[data-turn-index="${index}"]`)
+  assert.ok(tick, `turn ${index} is drawn`)
+  const box = await tick.boundingBox()
   const rail = await (await page.$('.foxwarm-turn-rail')).boundingBox()
-  return { x: rail.x + rail.width / 2, y: rail.y + 6 + (rail.height - 12) * (index + 0.5) / 300 }
+  return { x: rail.x + rail.width / 2, y: box.y + box.height / 2 }
 }
 
-const anchorOffset = (page, seq) => page.evaluate(seq => {
-  const row = document.querySelector(`[data-chat-message-anchor-key="seq-local-${seq}"]`)
-  return row ? row.getBoundingClientRect().top - document.querySelector('.foxwarm-chat-messages').getBoundingClientRect().top : null
-}, seq)
+/** A turn's point while every turn is spread over the track (overview or All turns). */
+const fullPoint = async (page, index, count = 300) => {
+  const rail = await (await page.$('.foxwarm-turn-rail')).boundingBox()
+  return { x: rail.x + rail.width / 2, y: rail.y + 6 + (rail.height - 12) * (index + 0.5) / count }
+}
+
+const capPoint = async (page, name) => {
+  const box = await (await page.$(`.foxwarm-turn-rail-cap[data-cap="${name}"]`)).boundingBox()
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+}
 
 const waitForTurnAtTop = (page, seq) => page.waitForFunction(seq => {
   const row = document.querySelector(`[data-chat-message-anchor-key="seq-local-${seq}"]`)
@@ -60,7 +89,9 @@ const waitForTurnAtTop = (page, seq) => page.waitForFunction(seq => {
   return offset !== null && Math.abs(offset - 8) < 2
 }, { timeout: 5000 }, seq)
 
-test('turn scrollbar replaces the native scrollbar, spans every Archive turn and marks the latest while following', async () => {
+const contiguous = indices => indices.every((index, position) => position === 0 || index === indices[position - 1] + 1)
+
+test('the rail shows the nearby turns at a readable pitch, counts the rest and replaces the native scrollbar', async () => {
   const page = await openChat()
   const state = await page.evaluate(() => {
     const container = document.querySelector('.foxwarm-chat-messages')
@@ -83,9 +114,14 @@ test('turn scrollbar replaces the native scrollbar, spans every Archive turn and
   assert.equal(state.incoming, 1, 'input from another Session is a hollow tick')
   assert.equal(state.requests, 1)
   assert.equal(state.label, 'Turns')
-  assert.match(state.focusLabel, /^Turn 300 of 300: Original narrative 599/)
+  assert.match(state.focusLabel, /^Turn 300 of 300, from another session: Original narrative 599/)
   const rail = await railState(page)
-  assert.equal(rail.index, 299, 'the latest turn is current while following')
+  assert.equal(rail.current, 299, 'the latest turn is current while following')
+  assert.ok(rail.indices.length >= 60 && rail.indices.length < 300, `a window of nearby turns: ${rail.indices.length}`)
+  assert.ok(contiguous(rail.indices) && rail.indices.at(-1) === 299, 'the window ends at the latest turn')
+  assert.ok(rail.tops[1] - rail.tops[0] >= 7.9, `ticks keep an 8px pitch: ${rail.tops[1] - rail.tops[0]}`)
+  assert.equal(rail.earlier, String(300 - rail.indices.length), 'the top cap counts the earlier turns')
+  assert.equal(rail.later, null, 'nothing follows the latest turn')
   assert.ok(rail.thumbBottom > rail.railHeight - 8, 'the thumb reaches the end of the track')
 
   // Turning the rail off restores the native scrollbar.
@@ -103,60 +139,112 @@ test('hover previews a turn and click jumps to a mounted turn, detaching follow'
   await page.mouse.move(point.x, point.y)
   await page.waitForSelector('.foxwarm-turn-rail-preview')
   const preview = await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent)
-  assert.match(preview, /^292 \/ 300/)
+  assert.match(preview, /^292 \/ 300/, 'the preview numbers the turn within the whole Session')
   assert.match(preview, /Original narrative 583/)
   await page.mouse.down()
   await page.mouse.up()
   await waitForTurnAtTop(page, 583)
   assert.ok(await page.$('button[aria-label="Scroll to bottom"]'), 'a jump detaches follow')
-  await page.waitForFunction(() => {
-    const rail = document.querySelector('.foxwarm-turn-rail').getBoundingClientRect()
-    const current = document.querySelector('.foxwarm-turn-rail-current').getBoundingClientRect()
-    return Math.round(((current.top + current.height / 2) - rail.top - 6) / (rail.height - 12) * 300 - 0.5) === 291
-  })
+  await waitForCurrent(page, 291)
   // The bottom control rejoins follow and the latest turn becomes current again.
   await page.click('button[aria-label="Scroll to bottom"]')
   await page.waitForFunction(() => !document.querySelector('button[aria-label="Scroll to bottom"]'))
-  await page.waitForFunction(() => {
-    const rail = document.querySelector('.foxwarm-turn-rail').getBoundingClientRect()
-    const current = document.querySelector('.foxwarm-turn-rail-current').getBoundingClientRect()
-    return Math.round(((current.top + current.height / 2) - rail.top - 6) / (rail.height - 12) * 300 - 0.5) === 299
-  })
+  await waitForCurrent(page, 299)
   await page.close()
 })
 
-test('a jump outside the loaded window loads Archive pages around the turn and positions it', async () => {
+test('a cap opens every turn; a far jump loads Archive pages and returns to a window around the turn', async () => {
   const page = await openChat()
-  const before = await page.evaluate(() => window.fixtureArchiveRequests.length)
-  const point = await turnPoint(page, 10)
-  await page.mouse.click(point.x, point.y)
-  await waitForTurnAtTop(page, 21)
-  const requests = await page.evaluate(count => window.fixtureArchiveRequests.slice(count), before)
-  assert.ok(requests.some(url => url.includes('beforeSeq=22')) && requests.some(url => url.includes('afterSeq=21')), `two bounded pages around the turn: ${requests.join(', ')}`)
-  await waitForCurrent(page, 10)
+  const before = await railState(page)
+  const cap = await capPoint(page, 'earlier')
+  await page.mouse.move(cap.x, cap.y)
+  await page.waitForSelector('[data-cap-preview="earlier"]')
+  assert.equal(await page.$eval('[data-cap-preview]', element => element.textContent), `${300 - before.indices.length} earlier turnsShow all turns`)
+
+  // Escape closes the overview without moving.
+  await page.mouse.down()
+  await page.mouse.up()
+  await page.waitForSelector('.foxwarm-turn-rail[data-overview]')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('.foxwarm-turn-rail[data-overview]'))
+  assert.deepEqual((await railState(page)).indices, before.indices)
+
+  const archiveBefore = await page.evaluate(() => window.fixtureArchiveRequests.length)
+  await page.mouse.click(cap.x, cap.y)
+  await page.waitForSelector('.foxwarm-turn-rail[data-overview]')
+  const overview = await railState(page)
+  assert.ok(overview.groove, 'every turn is shown; 300 turns on this rail are a groove')
+  assert.ok(await page.$('.foxwarm-turn-rail-window'), 'the former window is marked')
+  const point = await fullPoint(page, 150)
+  await page.mouse.move(point.x, point.y)
+  assert.match(await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent), /^151 \/ 300/)
+  await page.mouse.down()
+  await page.mouse.up()
+  await waitForTurnAtTop(page, 301)
+  const requests = await page.evaluate(count => window.fixtureArchiveRequests.slice(count), archiveBefore)
+  assert.ok(requests.some(url => url.includes('beforeSeq=302')) && requests.some(url => url.includes('afterSeq=301')), `two bounded pages around the turn: ${requests.join(', ')}`)
+  await waitForCurrent(page, 150)
+  const after = await railState(page)
+  assert.equal(after.overview, false, 'the jump returns to the window')
+  assert.ok(after.indices.includes(150) && after.indices[0] > 100 && after.indices.at(-1) < 200, `centred on the turn: ${after.indices[0]}–${after.indices.at(-1)}`)
+  assert.equal(after.earlier, String(after.indices[0]))
+  assert.equal(after.later, String(299 - after.indices.at(-1)))
   assert.ok(await page.$('button[aria-label="Scroll to bottom"]'))
   // Returning to the bottom loads the latest page again and follows.
   await page.click('button[aria-label="Scroll to bottom"]')
   await page.waitForSelector('[data-chat-message-anchor-key="seq-local-600"]')
   await page.waitForFunction(() => !document.querySelector('button[aria-label="Scroll to bottom"]'))
+  await waitForCurrent(page, 299)
+  assert.equal((await railState(page)).indices.at(-1), 299, 'following anchors the window to the end again')
   await page.close()
 })
 
-test('dragging scrubs turn by turn and the turn under the pointer ends at the top', async () => {
+test('pressing a cap and dragging scrubs through every turn in one gesture', async () => {
   const page = await openChat()
+  const cap = await capPoint(page, 'earlier')
+  await page.mouse.move(cap.x, cap.y)
+  await page.mouse.down()
+  await page.waitForSelector('.foxwarm-turn-rail[data-overview]')
+  const target = await fullPoint(page, 40)
+  for (let step = 1; step <= 6; step++) await page.mouse.move(target.x, cap.y + (target.y - cap.y) * step / 6)
+  await page.mouse.up()
+  await waitForTurnAtTop(page, 81)
+  await waitForCurrent(page, 40)
+  assert.equal((await railState(page)).overview, false)
+  await page.close()
+})
+
+test('dragging scrubs turn by turn on a window that holds still until the pointer leaves', async () => {
+  const page = await openChat()
+  const before = await railState(page)
   const start = await turnPoint(page, 290)
   const end = await turnPoint(page, 280)
   await page.mouse.move(start.x, start.y)
   await page.mouse.down()
   await waitForTurnAtTop(page, 581)
   for (let step = 1; step <= 5; step++) await page.mouse.move(end.x, start.y + (end.y - start.y) * step / 5)
-  await page.mouse.up()
   await waitForTurnAtTop(page, 561)
-  await waitForCurrent(page, 280)
+  // Onto the top edge of the window: the mapping does not shift under the held pointer.
+  const edge = await turnPoint(page, before.indices[0])
+  for (let step = 1; step <= 5; step++) await page.mouse.move(end.x, end.y + (edge.y - 20 - end.y) * step / 5)
+  const held = await railState(page)
+  assert.deepEqual(held.indices, before.indices, 'the window holds during the drag')
+  assert.deepEqual(held.tops, before.tops)
+  await page.mouse.up()
+  await waitForCurrent(page, before.indices[0])
+  await waitForTurnAtTop(page, before.indices[0] * 2 + 1)
+  await new Promise(resolve => setTimeout(resolve, 300))
+  assert.deepEqual((await railState(page)).indices, before.indices, 'the window holds while the pointer rests on the rail')
+  // Leaving the rail lets it follow reading: the current turn was at its edge, so it recentres.
+  await page.mouse.move(400, 300)
+  await page.waitForFunction(first => Number(document.querySelector('.foxwarm-turn-rail-tick')?.getAttribute('data-turn-index')) < first, {}, before.indices[0])
+  const moved = await railState(page)
+  const position = moved.indices.indexOf(moved.current)
+  assert.ok(position > moved.indices.length * 0.3 && position < moved.indices.length * 0.7, `the current turn is near the middle: ${position} of ${moved.indices.length}`)
   await page.close()
 })
 
-test('keyboard moves between turns with one tab stop and Enter jumps', async () => {
+test('keyboard moves between turns with one tab stop, the window follows the focus and Enter jumps', async () => {
   const page = await openChat()
   await page.focus('.foxwarm-turn-rail-focus')
   await page.keyboard.press('PageUp')
@@ -168,14 +256,17 @@ test('keyboard moves between turns with one tab stop and Enter jumps', async () 
   await waitForCurrent(page, 288)
   await page.keyboard.press('Home')
   assert.match(await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent), /^1 \/ 300/)
+  await page.waitForSelector('.foxwarm-turn-rail-tick[data-turn-index="0"]')
+  assert.equal((await railState(page)).earlier, null, 'the window moved to the focused first turn')
   await page.keyboard.press('Enter')
   await waitForTurnAtTop(page, 1)
   await page.keyboard.press('End')
   assert.match(await page.$eval('.foxwarm-turn-rail-focus', element => element.getAttribute('aria-label')), /^Turn 300 of 300/)
+  await page.waitForSelector('.foxwarm-turn-rail-tick[data-turn-index="299"]')
   await page.close()
 })
 
-test('touch shows the rail only while scrolling and a tap jumps', async () => {
+test('touch shows the rail only while scrolling; a tap jumps and a tapped cap keeps every turn open for a tap', async () => {
   const page = await openChat({ touch: true })
   assert.equal(await page.evaluate(() => matchMedia('(pointer: coarse)').matches), true)
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-turn-rail-shell')).opacity === '0', { timeout: 4000 })
@@ -184,9 +275,108 @@ test('touch shows the rail only while scrolling and a tap jumps', async () => {
   const shell = await (await page.$('.foxwarm-turn-rail-shell')).boundingBox()
   const container = await (await page.$('.foxwarm-chat-messages')).boundingBox()
   assert.ok(shell.y + shell.height < container.y + container.height - 40, 'the narrow rail stops above the Composer')
-  const point = await turnPoint(page, 280)
+  const rail = await railState(page)
+  assert.ok(rail.tops[1] - rail.tops[0] >= 11.9, `coarse pointers get a 12px pitch: ${rail.tops[1] - rail.tops[0]}`)
+  const point = await turnPoint(page, 290)
   await page.touchscreen.tap(point.x, point.y)
-  await waitForTurnAtTop(page, 561)
+  await waitForTurnAtTop(page, 581)
   await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-turn-rail-shell')).opacity === '0', { timeout: 4000 })
+
+  await page.$eval('.foxwarm-chat-messages', element => { element.scrollTop -= 100 })
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-turn-rail-shell')).opacity === '1')
+  const cap = await capPoint(page, 'earlier')
+  await page.touchscreen.tap(cap.x, cap.y)
+  await page.waitForSelector('.foxwarm-turn-rail[data-overview]')
+  await new Promise(resolve => setTimeout(resolve, 2000))
+  assert.equal(await page.$eval('.foxwarm-turn-rail-shell', element => getComputedStyle(element).opacity), '1', 'the overview stays visible')
+  const far = await fullPoint(page, 30)
+  await page.touchscreen.tap(far.x, far.y)
+  await waitForTurnAtTop(page, 61)
+  await page.waitForFunction(() => !document.querySelector('.foxwarm-turn-rail[data-overview]'))
   await page.close()
+})
+
+test('All turns spreads every turn over the rail, chosen from the rail menu or the session menu', async () => {
+  const page = await openChat()
+  const shell = await (await page.$('.foxwarm-turn-rail')).boundingBox()
+  await page.mouse.click(shell.x + shell.width / 2, shell.y + shell.height / 2, { button: 'right' })
+  await page.waitForSelector('[role="menuitemradio"]')
+  const items = await page.$$eval('[role="menu"] [role^="menuitem"]', elements => elements.map(element => [element.textContent.trim(), element.getAttribute('aria-checked')]))
+  assert.deepEqual(items, [['Nearby turns', 'true'], ['All turns', 'false'], ['Show turn scrollbar', 'true']])
+  await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')].find(element => element.textContent.includes('All turns')).click())
+  await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-shell')?.getAttribute('data-turn-rail-range') === 'all')
+  assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm.turnRail.range')), 'all')
+  const all = await railState(page)
+  assert.equal(all.earlier, null)
+  assert.ok(all.groove, 'closer than 3px, the turns draw one groove')
+  const point = await fullPoint(page, 100)
+  await page.mouse.move(point.x, point.y)
+  assert.match(await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent), /^101 \/ 300/)
+  await page.mouse.click(point.x, point.y)
+  await waitForTurnAtTop(page, 201)
+
+  // The session menu switch returns to nearby turns.
+  await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === 'Open session options').click())
+  await page.waitForSelector('[data-session-ui-settings-menu]')
+  const toggle = () => page.evaluate(() => [...document.querySelectorAll('[data-session-ui-settings-menu] button[role="switch"]')].find(button => button.textContent === 'Show all turns')?.getAttribute('aria-checked'))
+  assert.equal(await toggle(), 'true')
+  await page.evaluate(() => [...document.querySelectorAll('[data-session-ui-settings-menu] button[role="switch"]')].find(button => button.textContent === 'Show all turns').click())
+  await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-shell')?.getAttribute('data-turn-rail-range') === 'nearby')
+  assert.equal(await toggle(), 'false')
+  assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm.turnRail.range')), 'nearby')
+  await page.evaluate(() => localStorage.removeItem('foxwarm.turnRail.range'))
+  await page.close()
+})
+
+test('a Session smaller than the window spreads its turns over the whole rail, without caps, in either range', async () => {
+  for (const range of ['nearby', 'all']) {
+    const page = await openChat({ turns: 30, range })
+    const rail = await railState(page)
+    assert.deepEqual(rail.indices, Array.from({ length: 30 }, (_, index) => index))
+    assert.equal(rail.earlier, null)
+    assert.equal(rail.later, null)
+    assert.equal(rail.groove, false)
+    const pitch = (rail.railHeight - 12) / 30
+    rail.tops.forEach((top, index) => assert.ok(Math.abs(top + 1 - (6 + pitch * (index + 0.5))) < 1.5, `turn ${index} at ${top}`))
+    assert.equal(rail.current, 29)
+    const point = await turnPoint(page, 20)
+    await page.mouse.move(point.x, point.y)
+    assert.match(await page.$eval('.foxwarm-turn-rail-preview', element => element.textContent), /^21 \/ 30/)
+    await page.mouse.click(point.x, point.y)
+    await waitForTurnAtTop(page, 41)
+    assert.equal((await railState(page)).overview, false)
+    await page.close()
+  }
+})
+
+test('the floating scroll buttons stay clear of the rail and its caps in every layout', async () => {
+  const layouts = [
+    { name: 'desktop band', options: {} },
+    { name: 'desktop band, zh-CN', options: { locale: 'zh-CN' } },
+    { name: 'desktop band, reading width', options: { fullWidth: false } },
+    { name: 'narrow fine pointer', options: { width: 600 } },
+    { name: 'phone', options: { touch: true } },
+  ]
+  for (const { name, options } of layouts) {
+    const page = await openChat(options)
+    // Jump to the middle of the window so both buttons show and both caps exist.
+    await page.focus('.foxwarm-turn-rail-focus')
+    for (let step = 0; step < 3; step++) await page.keyboard.press('PageUp')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-chat-scroll-button="bottom"]')
+    await page.$eval('.foxwarm-chat-messages', element => { element.scrollTop -= 400 })
+    await page.waitForSelector('[data-chat-scroll-button="top"]')
+    await page.waitForSelector('.foxwarm-turn-rail-cap[data-cap="earlier"]')
+    const geometry = await page.evaluate(() => {
+      const rect = element => element.getBoundingClientRect()
+      const rail = [document.querySelector('.foxwarm-turn-rail-shell'), ...document.querySelectorAll('.foxwarm-turn-rail-cap, .foxwarm-turn-rail-cap-count')].map(rect)
+      return {
+        railLeft: Math.min(...rail.map(box => box.left)),
+        buttons: [...document.querySelectorAll('[data-chat-scroll-button]')].map(button => ({ name: button.getAttribute('data-chat-scroll-button'), right: rect(button).right })),
+      }
+    })
+    assert.equal(geometry.buttons.length, 2, name)
+    for (const button of geometry.buttons) assert.ok(button.right <= geometry.railLeft - 4, `${name}: ${button.name} button ends at ${button.right}, the rail starts at ${geometry.railLeft}`)
+    await page.close()
+  }
 })

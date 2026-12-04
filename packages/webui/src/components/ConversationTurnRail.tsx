@@ -1,25 +1,40 @@
-import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
 import { CHAT_MESSAGE_ANCHOR_ATTRIBUTE, CHAT_MESSAGE_ANCHOR_SELECTOR } from '../chatViewportState'
-import type { ConversationTurn } from '../conversationTurns'
+import { nextTurnWindowStart, type ConversationTurn, type TurnWindowMode } from '../conversationTurns'
+import { writeShowTurnRail, writeTurnRailRange, type TurnRailRange } from '../contextScrollbarSettings'
 import { useI18n } from '../i18n/react'
-import { formatDateTime } from '../i18n/format'
+import { formatCount, formatDateTime } from '../i18n/format'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 
 /**
- * Conversation's turn scrollbar: a track whose unit is turns. Ticks divide the full height
- * evenly among every turn of the Session, so the rail spans the whole Archive while only a
- * window of rows is mounted. The thumb covers the turns in view, including the fractional
- * parts of partly visible ones. The accented current turn is the one at the top of the
- * viewport; a turn just jumped to stays current while its first row is in view (the last
- * turns cannot reach the top), and the latest turn is current while following or at the end. Pointer, touch and keyboard navigation report a turn's seq to the
- * Chat, which mounts or loads it and scrolls its first row to the top.
+ * Conversation's turn scrollbar: a track whose unit is turns. By default it covers a window
+ * of nearby turns sized so ticks keep a readable pitch; caps at its ends count the turns
+ * beyond and open a temporary view of every turn. The `all` range spreads every turn of the
+ * Session over the track. The thumb covers the turns in view, including the fractional parts
+ * of partly visible ones. The accented current turn is the one at the top of the viewport; a
+ * turn just jumped to stays current while its first row is in view (the last turns cannot
+ * reach the top), and the latest turn is current while following or at the end. Pointer,
+ * touch and keyboard navigation report a turn's seq to the Chat, which mounts or loads it and
+ * scrolls its first row to the top.
  */
 
-type Geometry = { current: number; start: number; end: number }
+/** Positions in turn units over the whole Session; `anchor` is the turn the window keeps in view. */
+type Geometry = { current: number; anchor: number; start: number; end: number }
+/** The turns drawn on the track (`start`, `size`) and the px reserved above and below them. */
+type View = { start: number; size: number; top: number; bottom: number; earlier: number; later: number }
+type Cap = 'earlier' | 'later'
 
 const TRACK_PADDING_PX = 6
+const CAP_PX = 30
+const TICK_PITCH_PX = 8
+const TOUCH_TICK_PITCH_PX = 12
+const MIN_WINDOW = 20
 const LONG_PRESS_MS = 450
 const TOUCH_VISIBLE_MS = 1500
+const OVERVIEW_LEAVE_MS = 300
+const OVERVIEW_TOUCH_IDLE_MS = 4000
 const SEQ_KEY = /^seq-.+-(\d+)$/
+const CAP_COUNT_FORMAT = new Intl.NumberFormat('en-US', { notation: 'compact', maximumSignificantDigits: 2 })
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value))
 
@@ -37,16 +52,23 @@ function turnAt(turns: readonly ConversationTurn[], seq: number) {
 
 const isCoarsePointer = () => typeof window !== 'undefined' && window.matchMedia?.('(pointer: coarse)').matches
 
-const tickTop = (position: number, count: number) => `calc(${TRACK_PADDING_PX}px + (100% - ${TRACK_PADDING_PX * 2}px) * ${position / Math.max(1, count)})`
+/** Shell-relative top of a turn position on the track. */
+const viewTop = (view: View, position: number) => `calc(${view.top}px + (100% - ${view.top + view.bottom}px) * ${(position - view.start) / view.size})`
+/** Top of a turn position inside the tick layer, which spans only the drawn turns. */
+const layerTop = (view: View, position: number) => `${(position - view.start) / view.size * 100}%`
 
-const TurnTicks = memo(function TurnTicks({ turns }: { turns: readonly ConversationTurn[] }) {
-  return <>{turns.map((turn, index) => (
-    <div key={turn.seq} aria-hidden="true" className="foxwarm-turn-rail-tick" data-turn-kind={turn.kind} style={{ top: tickTop(index + 0.5, turns.length) }} />
+// Ticks closer than about 3px read as uniform shading, so a dense track draws one groove.
+const TurnTicks = memo(function TurnTicks({ turns, view, dense }: { turns: readonly ConversationTurn[]; view: View; dense: boolean }) {
+  if (dense) return <div aria-hidden="true" className="foxwarm-turn-rail-groove" />
+  const shown = turns.slice(view.start, view.start + view.size)
+  return <>{shown.map((turn, offset) => (
+    <div key={turn.seq} aria-hidden="true" className="foxwarm-turn-rail-tick" data-turn-kind={turn.kind} data-turn-index={view.start + offset} style={{ top: layerTop(view, view.start + offset + 0.5) }} />
   ))}</>
 })
 
-const ConversationTurnRail = memo(function ConversationTurnRail({ turns, containerRef, timelineRef, following, atLatest, onNavigate }: {
+const ConversationTurnRail = memo(function ConversationTurnRail({ turns, range, containerRef, timelineRef, following, atLatest, onNavigate }: {
   turns: readonly ConversationTurn[]
+  range: TurnRailRange
   containerRef: RefObject<HTMLDivElement>
   timelineRef: RefObject<HTMLDivElement>
   following: boolean
@@ -56,25 +78,45 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
 }) {
   const { t } = useI18n()
   const count = turns.length
-  const [geometry, setGeometry] = useState<Geometry>({ current: count - 1, start: Math.max(0, count - 1), end: count })
+  const [geometry, setGeometry] = useState<Geometry>({ current: count - 1, anchor: count - 1, start: Math.max(0, count - 1), end: count })
   const [hovered, setHovered] = useState<number | null>(null)
+  const [hoveredCap, setHoveredCap] = useState<Cap | null>(null)
   const [focused, setFocused] = useState<number | null>(null)
   const [pressed, setPressed] = useState(false)
+  const [pointerInside, setPointerInside] = useState(false)
   const [touchActive, setTouchActive] = useState(false)
-  const [dense, setDense] = useState(false)
+  const [trackHeight, setTrackHeight] = useState(0)
+  // Every turn, shown temporarily from the nearby window until a jump, Escape or leaving.
+  const [overview, setOverview] = useState(false)
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const trackRef = useRef<HTMLDivElement>(null)
+  const layerRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<number | null>(null)
-  const pressRef = useRef<{ index: number; touch: boolean; moved: boolean; preview: boolean; timer: number | null } | null>(null)
+  const pressRef = useRef<{ index: number; touch: boolean; moved: boolean; preview: boolean; timer: number | null; fromCap: boolean } | null>(null)
   const touchTimerRef = useRef<number | null>(null)
+  const overviewTimerRef = useRef<number | null>(null)
   const lastNavigatedRef = useRef<number | null>(null)
   // The turn last jumped to; `reached` once its first row has been in view.
   const targetRef = useRef<{ index: number; reached: boolean; since: number } | null>(null)
+
+  const coarse = isCoarsePointer()
+  const capacity = Math.max(MIN_WINDOW, Math.floor((trackHeight - TRACK_PADDING_PX * 2 - CAP_PX * 2) / (coarse ? TOUCH_TICK_PITCH_PX : TICK_PITCH_PX)))
+  const windowed = range === 'nearby' && count > capacity
+  const [windowStart, setWindowStart] = useState(() => Math.max(0, count - capacity))
+  const nearby = windowed && !overview
+  const view = useMemo<View>(() => {
+    if (!nearby) return { start: 0, size: Math.max(1, count), top: TRACK_PADDING_PX, bottom: TRACK_PADDING_PX, earlier: 0, later: 0 }
+    const start = clamp(windowStart, 0, count - capacity)
+    const earlier = start
+    const later = count - start - capacity
+    return { start, size: capacity, top: TRACK_PADDING_PX + (earlier > 0 ? CAP_PX : 0), bottom: TRACK_PADDING_PX + (later > 0 ? CAP_PX : 0), earlier, later }
+  }, [capacity, count, nearby, windowStart])
 
   const measure = useCallback(() => {
     const container = containerRef.current
     const timeline = timelineRef.current
     if (!container || !timeline || count === 0) return
-    const view = container.getBoundingClientRect()
+    const box = container.getBoundingClientRect()
     const anchors = Array.from(timeline.querySelectorAll<HTMLElement>(CHAT_MESSAGE_ANCHOR_SELECTOR)).flatMap(element => {
       const seq = Number(SEQ_KEY.exec(element.getAttribute(CHAT_MESSAGE_ANCHOR_ATTRIBUTE) || '')?.[1])
       if (!Number.isFinite(seq)) return []
@@ -103,13 +145,13 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
       const end = turns[turn + 1]?.seq ?? lastSeq
       return turn + clamp((seq - start) / Math.max(1, end - start), 0, 1)
     }
-    const start = positionAt(view.top)
-    const end = Math.max(start + 0.05, positionAt(view.bottom))
+    const start = positionAt(box.top)
+    const end = Math.max(start + 0.05, positionAt(box.bottom))
     const startVisible = (index: number) => {
       const seq = turns[index]?.seq
       if (seq === undefined) return false
       const anchor = anchors.filter(candidate => candidate.seq <= seq).at(-1)
-      return !!anchor && anchors.some(candidate => candidate.seq >= seq) && anchor.top >= view.top - 2 && anchor.top < view.bottom
+      return !!anchor && anchors.some(candidate => candidate.seq >= seq) && anchor.top >= box.top - 2 && anchor.top < box.bottom
     }
     // A jump may still be loading or mounting its turn: keep it until it has been reached
     // and then left, or until it is evidently abandoned.
@@ -122,10 +164,12 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
     const atEnd = atLatest && container.scrollHeight - container.scrollTop - container.clientHeight < 2
     const current = following || atEnd && reachedTarget === null
       ? count - 1
-      : reachedTarget ?? clamp(Math.floor(positionAt(view.top + 16)), 0, count - 1)
+      : reachedTarget ?? clamp(Math.floor(positionAt(box.top + 16)), 0, count - 1)
+    // The window keeps a pending jump in view while its turn loads.
+    const anchor = targetRef.current?.index ?? current
     setGeometry(previous => {
-      const next = following ? { current, start: Math.min(start, count - 0.05), end: count } : { current, start, end: Math.min(end, count) }
-      return Math.abs(previous.start - next.start) < 0.005 && Math.abs(previous.end - next.end) < 0.005 && previous.current === next.current ? previous : next
+      const next = following ? { current, anchor, start: Math.min(start, count - 0.05), end: count } : { current, anchor, start, end: Math.min(end, count) }
+      return Math.abs(previous.start - next.start) < 0.005 && Math.abs(previous.end - next.end) < 0.005 && previous.current === next.current && previous.anchor === next.anchor ? previous : next
     })
   }, [atLatest, containerRef, count, following, timelineRef, turns])
 
@@ -158,30 +202,89 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
 
   useEffect(() => () => {
     if (touchTimerRef.current !== null) window.clearTimeout(touchTimerRef.current)
+    if (overviewTimerRef.current !== null) window.clearTimeout(overviewTimerRef.current)
     if (pressRef.current?.timer) window.clearTimeout(pressRef.current.timer)
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const track = trackRef.current
     if (!track) return
-    const update = () => setDense(track.clientHeight / Math.max(1, count) < 3)
+    const update = () => setTrackHeight(track.clientHeight)
     update()
     const observer = new ResizeObserver(update)
     observer.observe(track)
     return () => observer.disconnect()
-  }, [count])
+  }, [])
 
-  const indexAt = useCallback((clientY: number) => {
+  // The window follows reading, holds still under a press or drag, and keeps the keyboard
+  // focus inside it.
+  useLayoutEffect(() => {
+    if (!windowed || overview) return
+    let mode: TurnWindowMode
+    let anchor = geometry.anchor
+    if (pressed) mode = 'hold'
+    else if (focused !== null) { mode = 'follow'; anchor = focused }
+    else if (following) mode = 'end'
+    else mode = pointerInside ? 'contain' : 'follow'
+    setWindowStart(previous => nextTurnWindowStart(previous, count, capacity, anchor, mode))
+  }, [capacity, count, focused, following, geometry.anchor, overview, pointerInside, pressed, windowed])
+
+  // When the window moves, its ticks slide from where they were.
+  const shownStartRef = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const previous = shownStartRef.current
+    shownStartRef.current = nearby ? view.start : null
+    const layer = layerRef.current
+    if (!nearby || previous === null || previous === view.start || !layer || !layer.animate || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
+    const shift = (view.start - previous) / view.size * layer.clientHeight
+    layer.animate([{ transform: `translateY(${shift}px)` }, { transform: 'none' }], { duration: 180, easing: 'ease-out' })
+  }, [nearby, view.size, view.start])
+
+  const closeOverview = useCallback((centre?: number) => {
+    if (overviewTimerRef.current !== null) { window.clearTimeout(overviewTimerRef.current); overviewTimerRef.current = null }
+    if (centre !== undefined) setWindowStart(nextTurnWindowStart(0, count, capacity, centre, 'follow'))
+    setOverview(false)
+  }, [capacity, count])
+
+  useEffect(() => {
+    if (!overview) return
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') closeOverview() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [closeOverview, overview])
+
+  // Leaving the overview untouched returns to the window.
+  const scheduleOverviewClose = useCallback((delay: number) => {
+    if (overviewTimerRef.current !== null) window.clearTimeout(overviewTimerRef.current)
+    overviewTimerRef.current = window.setTimeout(() => { overviewTimerRef.current = null; if (!pressRef.current) closeOverview() }, delay)
+  }, [closeOverview])
+
+  const layerHeight = Math.max(1, trackHeight - view.top - view.bottom)
+  const dense = layerHeight / view.size < 3
+
+  /** The turn under a client y, or the cap there. */
+  const hitAt = useCallback((clientY: number): number | Cap | null => {
     const rect = trackRef.current?.getBoundingClientRect()
     if (!rect || count === 0) return null
-    return clamp(Math.floor((clientY - rect.top - TRACK_PADDING_PX) / Math.max(1, rect.height - TRACK_PADDING_PX * 2) * count), 0, count - 1)
-  }, [count])
+    const y = clientY - rect.top
+    if (view.earlier > 0 && y < view.top) return 'earlier'
+    if (view.later > 0 && y > rect.height - view.bottom) return 'later'
+    return clamp(view.start + Math.floor((y - view.top) / Math.max(1, rect.height - view.top - view.bottom) * view.size), view.start, view.start + view.size - 1)
+  }, [count, view])
+
+  const indexAt = useCallback((clientY: number) => {
+    const hit = hitAt(clientY)
+    if (hit === 'earlier') return view.start
+    if (hit === 'later') return view.start + view.size - 1
+    return hit
+  }, [hitAt, view])
 
   const navigate = useCallback((index: number) => {
     const turn = turns[index]
     if (!turn) return
     lastNavigatedRef.current = index
     targetRef.current = { index, reached: false, since: performance.now() }
+    setGeometry(previous => previous.anchor === index ? previous : { ...previous, anchor: index })
     onNavigate(turn.seq)
   }, [onNavigate, turns])
 
@@ -196,12 +299,22 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
-    const index = indexAt(event.clientY)
-    if (index === null) return
+    const hit = hitAt(event.clientY)
+    if (hit === null) return
     event.preventDefault()
     event.currentTarget.setPointerCapture?.(event.pointerId)
     const touch = event.pointerType === 'touch'
-    pressRef.current = { index, touch, moved: false, preview: false, timer: null }
+    if (hit === 'earlier' || hit === 'later') {
+      // A cap opens every turn; dragging on from it scrubs them, releasing in place keeps
+      // them open for a click.
+      if (overviewTimerRef.current !== null) { window.clearTimeout(overviewTimerRef.current); overviewTimerRef.current = null }
+      setOverview(true)
+      setHoveredCap(null)
+      pressRef.current = { index: -1, touch, moved: false, preview: false, timer: null, fromCap: true }
+      setPressed(true)
+      return
+    }
+    pressRef.current = { index: hit, touch, moved: false, preview: false, timer: null, fromCap: false }
     setPressed(true)
     if (touch) {
       // A tap jumps on release; holding previews the turn instead.
@@ -211,17 +324,19 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
         pressRef.current.timer = null
         setHovered(pressRef.current.index)
       }, LONG_PRESS_MS)
-    } else navigate(index)
+    } else navigate(hit)
   }
 
   const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
-    const index = indexAt(event.clientY)
-    if (index === null) return
     const press = pressRef.current
     if (!press) {
-      if (event.pointerType !== 'touch') setHovered(index)
+      if (event.pointerType === 'touch') return
+      const hit = hitAt(event.clientY)
+      if (hit === 'earlier' || hit === 'later') { setHoveredCap(hit); setHovered(null) } else { setHoveredCap(null); setHovered(hit) }
       return
     }
+    const index = indexAt(event.clientY)
+    if (index === null) return
     if (index === press.index && !press.moved) return
     press.moved = true
     press.index = index
@@ -233,12 +348,20 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
   }
 
   const handlePointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const lastNavigated = lastNavigatedRef.current
     const press = endPress()
     if (!press) return
+    let jumped = press.moved && !press.preview ? lastNavigated : null
     if (press.touch) {
-      if (!press.moved && !press.preview) navigate(press.index)
+      if (!press.moved && !press.preview && !press.fromCap) { navigate(press.index); jumped = press.index }
       setHovered(null)
-    } else setHovered(indexAt(event.clientY))
+    } else if (!press.fromCap) jumped = lastNavigated
+    if (overview) {
+      // A jump from the overview returns to the window around it.
+      if (jumped !== null) closeOverview(jumped)
+      else if (press.touch) scheduleOverviewClose(OVERVIEW_TOUCH_IDLE_MS)
+    }
+    if (!press.touch && jumped === null) setHovered(indexAt(event.clientY))
   }
 
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>) => {
@@ -257,6 +380,13 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
     setFocused(next)
   }
 
+  const menuEntries = useMemo<ContextMenuEntry[]>(() => [
+    { key: 'nearby', label: t('turnRail.range.nearby'), checked: range === 'nearby', selection: 'radio' as const, onSelect: () => writeTurnRailRange('nearby') },
+    { key: 'all', label: t('turnRail.range.all'), checked: range === 'all', selection: 'radio' as const, onSelect: () => writeTurnRailRange('all') },
+    { key: 'separator', type: 'separator' as const },
+    { key: 'show', label: t('turnRail.show'), checked: true, onSelect: () => writeShowTurnRail(false) },
+  ], [range, t])
+
   const shownIndex = hovered ?? focused
   const shown = shownIndex === null ? null : turns[shownIndex]
   const label = (index: number) => {
@@ -265,6 +395,12 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
     return turn.kind === 'incoming' ? t('turnRail.markIncoming', values) : t('turnRail.mark', values)
   }
   const keyboardIndex = clamp(focused ?? geometry.current, 0, Math.max(0, count - 1))
+  const inView = (index: number) => index >= view.start && index < view.start + view.size
+  const thumbStart = clamp(geometry.start, view.start, view.start + view.size)
+  const thumbEnd = clamp(geometry.end, view.start, view.start + view.size)
+  // The cap fits at most four narrow glyphs: exact below 1,000, then 4.9K, 12K, 1.2M in every
+  // language (Chinese compact notation leaves thousands unabbreviated); the preview is exact.
+  const capCount = (value: number) => value < 1000 ? formatCount(value) : CAP_COUNT_FORMAT.format(value)
 
   if (count === 0) return null
 
@@ -273,40 +409,71 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
       className="foxwarm-turn-rail-shell"
       aria-label={t('turnRail.label')}
       data-turn-rail-pressed={pressed || undefined}
-      data-turn-rail-touch-active={touchActive || pressed || undefined}
+      data-turn-rail-touch-active={touchActive || pressed || overview || undefined}
+      data-turn-rail-range={nearby ? 'nearby' : 'all'}
+      onContextMenu={event => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }) }}
     >
       <div
         ref={trackRef}
         className="foxwarm-turn-rail"
         data-dense={dense || undefined}
+        data-overview={overview || undefined}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={() => { endPress(); setHovered(null) }}
-        onPointerLeave={() => { if (!pressRef.current) setHovered(null) }}
+        onPointerEnter={event => {
+          if (event.pointerType === 'touch') return
+          setPointerInside(true)
+          if (overviewTimerRef.current !== null) { window.clearTimeout(overviewTimerRef.current); overviewTimerRef.current = null }
+        }}
+        onPointerLeave={event => {
+          if (event.pointerType === 'touch' || pressRef.current) return
+          setPointerInside(false)
+          setHovered(null)
+          setHoveredCap(null)
+          if (overview) scheduleOverviewClose(OVERVIEW_LEAVE_MS)
+        }}
         onDragStart={event => event.preventDefault()}
       >
-        <div
-          className="foxwarm-turn-rail-thumb"
-          aria-hidden="true"
-          style={{ top: tickTop(geometry.start, count), height: `max(8px, calc((100% - ${TRACK_PADDING_PX * 2}px) * ${(geometry.end - geometry.start) / count}))` }}
-        />
-        <TurnTicks turns={turns} />
-        <div aria-hidden="true" className="foxwarm-turn-rail-current" data-turn-kind={turns[geometry.current]?.kind} style={{ top: tickTop(geometry.current + 0.5, count) }} />
-        {shownIndex !== null && <div aria-hidden="true" className="foxwarm-turn-rail-hover" style={{ top: tickTop(shownIndex + 0.5, count) }} />}
+        {view.earlier > 0 && (
+          <div className="foxwarm-turn-rail-cap" data-cap="earlier" data-hovered={hoveredCap === 'earlier' || undefined} aria-hidden="true" style={{ top: TRACK_PADDING_PX, height: CAP_PX }}>
+            <span className="foxwarm-turn-rail-cap-chevron" />
+            <span className="foxwarm-turn-rail-cap-count">{capCount(view.earlier)}</span>
+          </div>
+        )}
+        {view.later > 0 && (
+          <div className="foxwarm-turn-rail-cap" data-cap="later" data-hovered={hoveredCap === 'later' || undefined} aria-hidden="true" style={{ bottom: TRACK_PADDING_PX, height: CAP_PX }}>
+            <span className="foxwarm-turn-rail-cap-count">{capCount(view.later)}</span>
+            <span className="foxwarm-turn-rail-cap-chevron" />
+          </div>
+        )}
+        <div ref={layerRef} className="foxwarm-turn-rail-layer" style={{ top: view.top, bottom: view.bottom }}>
+          {overview && windowed && (
+            <div aria-hidden="true" className="foxwarm-turn-rail-window" style={{ top: layerTop(view, clamp(windowStart, 0, count - capacity)), height: `${capacity / view.size * 100}%` }} />
+          )}
+          <div
+            className="foxwarm-turn-rail-thumb"
+            aria-hidden="true"
+            style={{ top: layerTop(view, Math.min(thumbStart, view.start + view.size - 8 / layerHeight * view.size)), height: `max(8px, ${(thumbEnd - thumbStart) / view.size * 100}%)` }}
+          />
+          {trackHeight > 0 && <TurnTicks turns={turns} view={view} dense={dense} />}
+          {inView(geometry.current) && <div aria-hidden="true" className="foxwarm-turn-rail-current" data-turn-kind={turns[geometry.current]?.kind} data-turn-index={geometry.current} style={{ top: layerTop(view, geometry.current + 0.5) }} />}
+          {shownIndex !== null && inView(shownIndex) && <div aria-hidden="true" className="foxwarm-turn-rail-hover" style={{ top: layerTop(view, shownIndex + 0.5) }} />}
+        </div>
       </div>
       <button
         type="button"
         className="foxwarm-turn-rail-focus"
         aria-current={keyboardIndex === geometry.current ? 'location' : undefined}
         aria-label={label(keyboardIndex)}
-        style={{ top: tickTop(keyboardIndex + 0.5, count) }}
+        style={{ top: viewTop(view, clamp(keyboardIndex, view.start, view.start + view.size - 1) + 0.5) }}
         onFocus={() => setFocused(geometry.current)}
         onBlur={() => setFocused(null)}
         onKeyDown={handleKeyDown}
       />
       {shown && shownIndex !== null && (
-        <div className="foxwarm-turn-rail-preview" aria-hidden="true" style={{ top: tickTop(shownIndex + 0.5, count) }}>
+        <div className="foxwarm-turn-rail-preview" aria-hidden="true" style={{ top: viewTop(view, clamp(shownIndex, view.start, view.start + view.size - 1) + 0.5) }}>
           <div className="foxwarm-turn-rail-preview-meta">
             <span>{t('turnRail.position', { n: shownIndex + 1, total: count })}</span>
             {shown.timestamp > 0 && <span>{formatDateTime(shown.timestamp, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>}
@@ -315,6 +482,15 @@ const ConversationTurnRail = memo(function ConversationTurnRail({ turns, contain
           {shown.preview && <div className="foxwarm-turn-rail-preview-text">{shown.preview}</div>}
         </div>
       )}
+      {hoveredCap && !shown && (
+        <div className="foxwarm-turn-rail-preview" data-cap-preview={hoveredCap} aria-hidden="true" style={hoveredCap === 'earlier' ? { top: TRACK_PADDING_PX + CAP_PX / 2 } : { top: `calc(100% - ${TRACK_PADDING_PX + CAP_PX / 2}px)` }}>
+          <div className="foxwarm-turn-rail-preview-meta">
+            <span>{hoveredCap === 'earlier' ? t('turnRail.earlier', { count: view.earlier, formatted: formatCount(view.earlier) }) : t('turnRail.later', { count: view.later, formatted: formatCount(view.later) })}</span>
+          </div>
+          <div className="foxwarm-turn-rail-preview-text">{t('turnRail.showAll')}</div>
+        </div>
+      )}
+      <ContextMenu open={menu !== null} point={menu} entries={menuEntries} onClose={() => setMenu(null)} />
     </nav>
   )
 })

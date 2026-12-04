@@ -1,7 +1,7 @@
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
-import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, writeContextScrollbarSettings, writeShowTurnRail } from '../contextScrollbarSettings'
+import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
@@ -59,6 +59,7 @@ export default function SessionUiSettingsMenu({
   const [open, setOpen] = useState(false)
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
+  const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -67,7 +68,7 @@ export default function SessionUiSettingsMenu({
   const toggleRowClass = 'flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover'
 
   useEffect(() => {
-    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setShowTurnRail(readShowTurnRail()) }
+    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setShowTurnRail(readShowTurnRail()); setTurnRailRange(readTurnRailRange()) }
     window.addEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
     window.addEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
     window.addEventListener('storage', sync)
@@ -225,11 +226,16 @@ export default function SessionUiSettingsMenu({
                 <span>{t('sessionMenu.fullWidth')}</span>{toggle(fullWidth)}
               </button>
               {!mobile && usageSwitch}
-              {timelineView === 'conversation' ? (
+              {timelineView === 'conversation' ? <>
                 <button type="button" role="switch" aria-checked={showTurnRail} onClick={() => writeShowTurnRail(!showTurnRail)} className={toggleRowClass}>
                   <span>{t('turnRail.show')}</span>{toggle(showTurnRail)}
                 </button>
-              ) : (
+                {showTurnRail && (
+                  <button type="button" role="switch" aria-checked={turnRailRange === 'all'} onClick={() => writeTurnRailRange(turnRailRange === 'all' ? 'nearby' : 'all')} className={toggleRowClass}>
+                    <span>{t('turnRail.showAll')}</span>{toggle(turnRailRange === 'all')}
+                  </button>
+                )}
+              </> : (
                 <button
                   type="button"
                   role="switch"
