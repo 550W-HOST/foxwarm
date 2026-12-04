@@ -141,6 +141,8 @@ public sealed partial class LocalSessionTurnHost
                 entry.WithState(state => state.RequestToken = new object());
                 entry.StructuredProgress?.Invoke(new("llm-start"));
                 var history = entry.WithState(state => state.History.Snapshot());
+                var steering = new SessionSteering(this, entry, maxToolIterations - iteration - 1);
+                entry.Steering = steering;
                 var result = chat is ISessionChatService ordinary
                     ? await ordinary
                         .ChatAsync(
@@ -156,6 +158,8 @@ public sealed partial class LocalSessionTurnHost
                         .ConfigureAwait(false);
                 try
                 {
+                    iteration += steering.Successors;
+                    entry.Steering = null;
                     entry.ProviderContinuationPending = result.ProviderContinuationPending;
                     entry.WithState(state => DeferredQueueInput.Mark(state.Queue));
                     if (result.AssistantMessage is null)
@@ -312,10 +316,12 @@ public sealed partial class LocalSessionTurnHost
                                     SessionWait.Text(result["tool_use_id"]) ?? "",
                                     Foxwarm.Tools.ToolActivity.ProgressName(
                                         SessionWait.Text(result["name"]),
-                                        calls.FirstOrDefault(call =>
-                                            SessionWait.Text(call["id"]) is { } id
-                                            && id == SessionWait.Text(result["tool_use_id"])
-                                        )?["args"]
+                                        calls
+                                            .FirstOrDefault(call =>
+                                                SessionWait.Text(call["id"]) is { } id
+                                                && id == SessionWait.Text(result["tool_use_id"])
+                                            )
+                                            ?["args"]
                                     ),
                                     result["response"] is JsonObject response
                                     && response["error"] is not null
@@ -364,6 +370,7 @@ public sealed partial class LocalSessionTurnHost
         }
         finally
         {
+            entry.Steering = null;
             entry.ProviderContinuationPending = false;
             if (handle is not null)
                 entry.ClearCancellation(handle);
@@ -466,8 +473,7 @@ public sealed partial class LocalSessionTurnHost
         var parts = assistant?["parts"]?.AsArray() ?? [];
         // Reasoning text is not the response, so a marker there does not count.
         var noAction = parts.Any(part =>
-            part?["thinking"] is null
-            && SessionBoundary.IsNoAction(SessionWait.Text(part?["text"]))
+            part?["thinking"] is null && SessionBoundary.IsNoAction(SessionWait.Text(part?["text"]))
         );
         var finalText = string.Join(
             "",
@@ -706,10 +712,33 @@ public sealed partial class LocalSessionTurnHost
         if (matched < selectedItems.Count)
             throw new InvalidOperationException("Selected queue items are no longer available.");
 
+        var rawMessages = QueuedMessages(
+            state,
+            selectedItems,
+            out var updateLastMessageTime,
+            finalizing
+        );
+        return PrepareCanonicalAppend(
+            state,
+            rawMessages,
+            selectedItems,
+            updateLastMessageTime,
+            finalizing,
+            clock
+        );
+    }
+
+    internal static List<JsonObject> QueuedMessages(
+        SessionState state,
+        IReadOnlyList<QueueItem> selectedItems,
+        out bool updateLastMessageTime,
+        bool finalizing = false
+    )
+    {
         var rawMessages = new List<JsonObject>();
         var historyEmpty = state.History.Count == 0;
         var committedAnyInput = false;
-        var updateLastMessageTime = false;
+        updateLastMessageTime = false;
         foreach (var item in selectedItems)
         {
             if (item.Type == QueueItemType.CompactCommit)
@@ -770,14 +799,7 @@ public sealed partial class LocalSessionTurnHost
             rawMessages.Add(DeferredQueueInput.Message(item, message, state.RequestToken));
             committedAnyInput = true;
         }
-        return PrepareCanonicalAppend(
-            state,
-            rawMessages,
-            selectedItems,
-            updateLastMessageTime,
-            finalizing,
-            clock
-        );
+        return rawMessages;
     }
 
     internal static CanonicalAppendPreparation PrepareCanonicalAppend(

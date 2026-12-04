@@ -48,7 +48,7 @@ Existing Notify on idle watches include failed settlement, labeled **Request fai
 
 ## What happens when input arrives while the Session is busy?
 
-Ordinary input queues without an automatic busy acknowledgement. The current request is not rewritten in flight, and a running tool is not interrupted merely because input arrived. The runner admits the selected queued batch at its next supported safe point:
+Ordinary input queues without an automatic busy acknowledgement. Ordinary queued steering leaves the in-flight response unchanged. A configured [provider-native steering](#provider-native-steering) window can deliver input earlier; neither path interrupts a running tool. The runner admits the selected queued batch at its next supported safe point:
 
 - Before a provider request, after any ready compaction work that must precede the append.
 - After a provider result, before deciding whether another request is needed.
@@ -60,6 +60,10 @@ Every currently selected ordinary input remains a separate canonical message in 
 The queue is **source-blind**. A different Channel type, configured instance, conversation, passive message ID, or card does not create a new consumption batch or choose an output destination. Source metadata describes provenance only. Real tool-call/result, compaction, Stop, wait, managed-control, authority/mailbox, and lifecycle boundaries still apply. The implementation contract is [source-blind routing](../threads/message-processing-pipeline.md#d-pipeline-source-blind-turn-routing), with [canonical input boundaries](../threads/message-processing-pipeline.md#d-pipeline-canonical-queue-item-boundaries).
 
 While ordinary input waits, Chat shows a bounded body preview, including supported source-wrapped Channel input. The preview is a separate observable result, not another queue item or a committed row. On canonical append, Chat replaces it with the corresponding committed input rather than leaving both visible. [Queue-preview extraction](../units/dotnet-webui-history-list.md#d-webui-channel-queue-preview) owns wrapping/sanitization; [history reconciliation](../threads/streaming-pipeline.md#d-streaming-optimistic-message-identity) owns replacing previews with canonical rows.
+
+### Provider-native steering
+
+On an opted-in `openai-ws` leaf, a running ordinary turn can send the eligible text prefix of its queue to an active response. `now` and `no_wake` participate; held `when_idle` input and `/btw` never do. An earlier ineligible ordinary item prevents later items from jumping the queue. After dispatch the queued preview can no longer be withdrawn or have its delivery changed. Server acceptance means queued, not read. A server-created successor uses the correction after the current output boundary; an already streaming text item may finish first. If client tools are needed or the endpoint rejects steering, the normal safe point delivers the correction. Stop and Run queued retain their existing meanings. See [WS exchange and limits](../units/model-responses.md#native-steering-on-an-active-response).
 
 ### Example: a correction arrives during work
 

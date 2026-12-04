@@ -208,7 +208,10 @@ public sealed partial class RequestPrefixTests
         var normal = captures[0]["input"]!.AsArray();
         var compact = captures[1]["input"]!.AsArray();
         Assert.Equal("high", captures[0]["reasoning"]!["effort"]!.ToString());
-        Assert.Equal(captures[0]["reasoning"]!.ToJsonString(), captures[1]["reasoning"]!.ToJsonString());
+        Assert.Equal(
+            captures[0]["reasoning"]!.ToJsonString(),
+            captures[1]["reasoning"]!.ToJsonString()
+        );
         static bool Update(JsonNode? item) => item?["type"]?.ToString() == "configuration_update";
         Assert.Equal("low", Assert.Single(normal, Update)!["reasoning"]!["effort"]!.ToString());
         if (chained)
@@ -350,7 +353,8 @@ public sealed partial class RequestPrefixTests
         bool hostedTools = false,
         bool overrideChoice = false,
         bool messageEffort = false,
-        bool routedSeparateImages = false
+        bool routedSeparateImages = false,
+        bool steering = false
     )
     {
         var data = Path.Combine(root, "data");
@@ -390,7 +394,11 @@ public sealed partial class RequestPrefixTests
                     {
                         ["providerType"] = websocket ? "openai-ws" : "openai-responses",
                         ["baseUrl"] = uri.ToString(),
-                        ["models"] = new JsonArray("wire"),
+                        ["models"] = steering
+                            ? new JsonArray(
+                                new JsonObject { ["id"] = "wire", ["wsSteering"] = true }
+                            )
+                            : new JsonArray("wire"),
                         ["contextLimit"] = 200000,
                         ["asyncCompact"] = background,
                         ["perMessageEffort"] = messageEffort,

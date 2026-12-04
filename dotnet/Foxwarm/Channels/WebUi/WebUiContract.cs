@@ -231,6 +231,8 @@ internal static class WebUiContract
             meta["queuedPreview"] = true;
             meta["queueIndex"] = i;
             meta["queueType"] = type;
+            if (item.SentToModel)
+                meta["sentToModel"] = true;
             if (SessionQueueJson.DeliveryName(item.Delivery) is { } delivery)
                 meta["delivery"] = delivery;
             // The browser hands its pending send row to this preview, and then to history, by this identity.

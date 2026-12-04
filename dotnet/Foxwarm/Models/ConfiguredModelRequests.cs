@@ -135,7 +135,8 @@ internal static class ConfiguredModelRequests
         return new ConcreteRequestHistory.ChatService(
             CreatePreparedService(http, model, options, cacheKey, progress),
             model.Key,
-            options.HistoryCompatibility
+            options.HistoryCompatibility,
+            model.ProviderType == "openai-ws"
         );
     }
 

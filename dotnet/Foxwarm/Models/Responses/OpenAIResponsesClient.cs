@@ -40,6 +40,7 @@ public sealed record ResponsesClientOptions(
     internal double? HardTimeoutMs { get; init; }
     internal TimeProvider? Clock { get; init; }
     internal bool KeepReasoningOnError { get; init; }
+    internal SteeringRequest? Steering { get; init; }
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal AnthropicMessageThreads.Attempt? MessageThread { get; init; }
     internal bool PerMessageEffort { get; init; }
@@ -812,9 +813,7 @@ public sealed class WriteFixtureToolExecutor : ITurnToolExecutor
         }
         catch (IOException)
         {
-            return TargetExists(path)
-                ? ToolFailure.Result("File already exists.")
-                : ToolIoError();
+            return TargetExists(path) ? ToolFailure.Result("File already exists.") : ToolIoError();
         }
         catch (UnauthorizedAccessException)
         {

@@ -194,7 +194,15 @@ internal sealed class SessionChatService(
                             .ConfigureAwait(false);
                         committedPrefix = true;
                         return committed;
-                    }
+                    },
+                steering: hosted.Entry.Steering,
+                steeringSettingsUnchanged: () =>
+                    hosted.Compactor?.Active != true
+                    && hosted.Entry.WithState(state =>
+                    {
+                        var now = catalog.Select(state.AuthorityEnvelope);
+                        return now.RawModel == selectedRawModel && now.RawEffort == rawEffort;
+                    })
             );
         }
         catch (SessionTurnShutdownException)

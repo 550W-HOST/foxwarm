@@ -21,7 +21,7 @@ internal static class InputWrapperMetadata
 
     // Only inspect successive opening metadata parts and the existing outer source wrapper.
     // Never look for a wrapper inside a body, attachment, or historical request projection.
-    internal static void SetAttribute(JsonArray parts, string name, string value)
+    internal static void SetAttribute(JsonArray parts, string name, string? value)
     {
         foreach (var part in parts.OfType<JsonObject>())
         {
@@ -61,11 +61,15 @@ internal static class InputWrapperMetadata
             var selfClosing = Regex.IsMatch(end.Value, @"/\s*>$");
             part["system"] =
                 head[..end.Index]
-                + " "
-                + name
-                + "=\""
-                + LocalSessionTurnHost.EscapeFoxwarmAttribute(value)
-                + "\""
+                + (
+                    value is null
+                        ? ""
+                        : " "
+                            + name
+                            + "=\""
+                            + LocalSessionTurnHost.EscapeFoxwarmAttribute(value)
+                            + "\""
+                )
                 + (selfClosing ? " />" : ">")
                 + system[opening.Length..];
             return;

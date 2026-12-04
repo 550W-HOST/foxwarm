@@ -414,9 +414,7 @@ public sealed partial class SessionSaveLane
                 if (flushDeferred && wait["waitAll"]?["deferredQueue"] is JsonArray deferred)
                     queue.InsertRange(
                         0,
-                        deferred.Select(row =>
-                            SessionQueueJson.FromJson(row!.AsObject())
-                        )
+                        deferred.Select(row => SessionQueueJson.FromJson(row!.AsObject()))
                     );
                 meta.Remove("wait");
                 return SessionWait.Text(wait["id"]);
@@ -483,6 +481,8 @@ public sealed partial class SessionSaveLane
                     if (index < 0)
                         return nameof(QueuedInputChange.Missing);
                     original = queue[index];
+                    if (original.SentToModel)
+                        return nameof(QueuedInputChange.Missing);
                     if (delivery is not { } requested)
                     {
                         queue.RemoveAt(index);

@@ -220,9 +220,7 @@ public sealed class SessionEntry
         get
         {
             lock (stateGate)
-                return State.Stopping
-                    && !State.Busy
-                    && Volatile.Read(ref processorClaim) == 0;
+                return State.Stopping && !State.Busy && Volatile.Read(ref processorClaim) == 0;
         }
     }
 
@@ -438,6 +436,8 @@ public sealed class SessionEntry
         }
     }
 
+    internal volatile SessionSteering? Steering;
+
     internal void InvokeQueuedCommitted(
         SessionSnapshot snapshot,
         IReadOnlyList<JsonObject>? appendedMessages = null
@@ -445,6 +445,7 @@ public sealed class SessionEntry
     {
         try
         {
+            Steering?.Notify();
             if (appendedMessages is not null && QueueHistoryAppended is { } batch)
                 batch(snapshot, appendedMessages);
             else

@@ -1,6 +1,6 @@
 # Unit: OpenAI Responses HTTP and WebSocket adapters
 
-Files: `dotnet/Foxwarm/Models/Responses/ResponsesAttempt.cs`, `dotnet/Foxwarm/Models/Responses/HostedResponsesTools.cs`, `dotnet/Foxwarm/Models/Responses/HostedImageEvidence.cs`, `dotnet/Foxwarm/Models/Responses/HostedSearchSources.cs`, `dotnet/Foxwarm/Models/Responses/OpenAIResponsesClient.cs`, `dotnet/Foxwarm/Models/Responses/ResponsesRequestPlan.cs`, `dotnet/Foxwarm/Models/Responses/ResponsesStreaming.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsChatService.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsResource.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsState.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsTransport.cs`
+Files: `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsSteering.cs`, `dotnet/Foxwarm/Models/Responses/ResponsesAttempt.cs`, `dotnet/Foxwarm/Models/Responses/HostedResponsesTools.cs`, `dotnet/Foxwarm/Models/Responses/HostedImageEvidence.cs`, `dotnet/Foxwarm/Models/Responses/HostedSearchSources.cs`, `dotnet/Foxwarm/Models/Responses/OpenAIResponsesClient.cs`, `dotnet/Foxwarm/Models/Responses/ResponsesRequestPlan.cs`, `dotnet/Foxwarm/Models/Responses/ResponsesStreaming.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsChatService.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsResource.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsState.cs`, `dotnet/Foxwarm/Models/Responses/WebSockets/ResponsesWsTransport.cs`
 
 ## Purpose
 
@@ -37,6 +37,16 @@ Enabled [text redaction](./model-text-redaction.md) restores ordinary progress, 
 Tool results become `function_call_output` text through `ProviderImageParts.GroupBlocks` and the shared [tool-result text](./shared-node-tools.md#d-tool-result-text), like every other provider serializer. [2026-11-19] The Responses-only `FormatToolResponsePayload` (raw JSON for recall pages and exec poll results, `error: {type, message}` for typed errors) was removed: it had no caller since the 2026-10-04 image-input rework and no decision recorded it.
 
 ## WebSocket connection reuse
+
+### Native steering on an active response
+
+`ResponsesWsSteering` reads one default lane on behalf of the ordinary Session owner. After `response.created`, an eligible batch may send one `response.steer` targeting that response. Acceptance is provisional. An automatic successor's `response.created` commits the batch at the provider; the prior response may have completed normally or ended incomplete with reason `steered`. Each successor gets a fresh accumulator. Partial function arguments never authorize execution.
+
+A parent ending in client function calls returns to the ordinary tool loop. The socket is closed before sending any tool results, so a queued steer cannot precede those results in the next request. A matched steering rejection, including a gateway's late unsupported-event error, leaves the parent result intact. If the connection disappears after a terminal parent, the owner can settle that parent; it does not recover or resend an accepted control on the lost connection. No socket that carried a steer returns to the idle pool. Unchanged non-steering chains use the ordinary fingerprint and finalizer below.
+
+Native delivery needs a compatible ordinary request: no reversible text redaction, input override, conversation binding, automatic compaction or hosted tool declarations. Known-secret masking also applies to the steer. A steered user's canonical row retains its final sequence; `wsSteeredModel` identifies input whose compatible WebSocket replay omits the outer wrapper's sequence exactly as sent. Other destinations retain the original wrapper. [Queue behavior](../behaviors/messages-and-turns.md#provider-native-steering) and [observed starts](../threads/llm-request-journal.md#server-started-responses) own the other boundaries.
+
+### Idle connections
 
 Each concrete leaf has its own idle connection limit (`wsMaxIdleConnections`), across its Sessions and connection keys. Release evicts that leaf’s least recently used idle connections; zero retains none. Each release starts a `wsIdleTimeoutMs` timer. Take checks `wsMaxAgeMs` against the chain age since its first committed completion, before prefix matching. OpenAI itself closes WebSocket connections after 60 minutes. `wsKeepAliveMs` controls the heartbeat on newly opened sockets (zero disables it); the transport does not impose a heartbeat response deadline.
 

@@ -51,11 +51,38 @@ internal sealed class ResponsesWsChatService(
             headers[key] = SessionWait.Text(value) ?? (value?.ToJsonText() ?? "");
         var started = Stopwatch.GetTimestamp();
         WsPendingCompletion? pending = null;
-        using var attempt = new ResponsesAttempt(
-            options,
-            token,
-            update => progress?.Invoke(sessionId, update)
-        );
+        ResponsesAttempt NewAttempt() =>
+            new(options, token, update => progress?.Invoke(sessionId, update));
+        using var first = NewAttempt();
+        var attempt = first;
+        CancellationTokenRegistration abort = default;
+        var steering =
+            options.Steering is { } request
+            && body["conversation"] is null
+            && body["context_management"] is null
+            && (body["tools"] as JsonArray ?? []).All(tool =>
+                SessionWait.Text(tool?["type"]) == "function"
+            )
+                ? new ResponsesWsSteering(
+                    request,
+                    async (parent, inputs, context) =>
+                    {
+                        var result = await attempt.CompleteAsync(
+                            parent,
+                            DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                            Stopwatch.GetElapsedTime(started).TotalMilliseconds
+                        );
+                        await request.StartSuccessor(result, inputs, context);
+                        abort.Dispose();
+                        if (!ReferenceEquals(attempt, first))
+                            attempt.Dispose();
+                        attempt = NewAttempt();
+                        abort = attempt.Token.Register(first.Cancel);
+                        started = Stopwatch.GetTimestamp();
+                        return attempt.Callbacks;
+                    }
+                )
+                : null;
         try
         {
             try
@@ -68,7 +95,7 @@ internal sealed class ResponsesWsChatService(
                         body,
                         attempt.Callbacks,
                         options.StreamInactivityTimeoutMs,
-                        attempt.Token,
+                        first.Token,
                         sessionId,
                         scope
                                 is ModelRequestScope.CompactPlan
@@ -79,7 +106,8 @@ internal sealed class ResponsesWsChatService(
                             : "low-level",
                         token,
                         options.WsSettings,
-                        backgroundPlanner: scope == ModelRequestScope.BackgroundCompactPlan
+                        backgroundPlanner: scope == ModelRequestScope.BackgroundCompactPlan,
+                        steering: steering
                     )
                     .ConfigureAwait(false);
             }
@@ -172,6 +200,9 @@ internal sealed class ResponsesWsChatService(
         }
         finally
         {
+            abort.Dispose();
+            if (!ReferenceEquals(first, attempt))
+                attempt.Dispose();
             if (ownsTransport)
                 await transport.DisposeAsync().ConfigureAwait(false);
         }

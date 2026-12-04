@@ -251,7 +251,8 @@ internal sealed class ResponsesAttempt : IDisposable
             assistant["__meta"]!["llmSegment"] = Segment(committedEnd, output.Count, true);
         }
         if (
-            options.DisallowEmptyResponse
+            SessionWait.Text(response["incomplete_details"]?["reason"]) != "steered"
+            && options.DisallowEmptyResponse
             && !OpenAIHttp.HasMeaningfulAssistant(assistant)
             && !committed.Any(OpenAIHttp.HasMeaningfulAssistant)
         )
@@ -333,6 +334,8 @@ internal sealed class ResponsesAttempt : IDisposable
             ["outputEndExclusive"] = end,
             ["complete"] = complete,
         };
+
+    internal void Cancel() => attempt.Cancel();
 
     public void Dispose() => attempt.Dispose();
 }
