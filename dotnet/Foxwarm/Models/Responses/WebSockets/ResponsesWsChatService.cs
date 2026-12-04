@@ -65,6 +65,7 @@ internal sealed class ResponsesWsChatService(
             )
                 ? new ResponsesWsSteering(
                     request,
+                    options.ConcreteModelId,
                     async (parent, inputs, context) =>
                     {
                         var result = await attempt.CompleteAsync(
@@ -73,7 +74,7 @@ internal sealed class ResponsesWsChatService(
                             Stopwatch.GetElapsedTime(started).TotalMilliseconds,
                             confirmedSteeringParent: true
                         );
-                        await request.StartSuccessor(result, inputs, context);
+                        await request.StartSuccessor(result, inputs, context, null);
                         abort.Dispose();
                         if (!ReferenceEquals(attempt, first))
                             attempt.Dispose();

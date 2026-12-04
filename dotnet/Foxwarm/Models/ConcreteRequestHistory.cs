@@ -8,8 +8,9 @@ internal static class ConcreteRequestHistory
     internal static IReadOnlyList<JsonObject> Prepare(
         IReadOnlyList<JsonObject> history,
         string destinationModelId,
-        ModelHistoryCompatibility? compatibility = null
-    ) => PrepareCore(history, destinationModelId, compatibility, copyMessages: true);
+        ModelHistoryCompatibility? compatibility = null,
+        bool websocket = false
+    ) => PrepareCore(history, destinationModelId, compatibility, copyMessages: true, websocket);
 
     private static IReadOnlyList<JsonObject> PrepareCore(
         IReadOnlyList<JsonObject> history,

@@ -30,11 +30,14 @@ internal sealed class SessionSteering(LocalSessionTurnHost host, SessionEntry en
         return signals.Reader.ReadAsync(token);
     }
 
+    internal SteeredInputs? Candidate() => entry.SaveLane.SteeringCandidate();
+
     internal Task<SteeredInputs?> SendAsync(
-        Func<IReadOnlyList<JsonObject>, Task> send,
+        SteeredInputs candidate,
+        Func<Task> send,
         Func<bool> settingsUnchanged,
         CancellationToken token
-    ) => entry.SaveLane.SendSteeringAsync(send, settingsUnchanged, token);
+    ) => entry.SaveLane.SendSteeringAsync(candidate, send, settingsUnchanged, token);
 
     internal async Task CommitAsync(ChatResult parent, SteeredInputs input, string model)
     {
@@ -76,8 +79,31 @@ public sealed partial class LocalSessionTurnHost
 
 public sealed partial class SessionSaveLane
 {
+    private IReadOnlyList<QueueItem> EligiblePrefix(SessionState state) =>
+        !state.Busy || state.Stopping || state.Queue.Any(x => x.Type == QueueItemType.CompactCommit)
+            ? []
+            : SessionTurnRunner.DrainLeading(entry).TakeWhile(Eligible).ToArray();
+
+    internal SteeredInputs? SteeringCandidate() =>
+        entry.WithState(state =>
+        {
+            var items = EligiblePrefix(state);
+            if (items.Count == 0)
+                return null;
+            // A new request token drives the no-wake hint for this successor, even though
+            // its canonical rows cannot receive their final sequence numbers yet.
+            var copies = items
+                .Select(x => x with { QueuedInput = true, AdmittedDuringRequest = null })
+                .ToArray();
+            return new SteeredInputs(
+                items,
+                LocalSessionTurnHost.QueuedMessages(state, copies, out _)
+            );
+        });
+
     internal async Task<SteeredInputs?> SendSteeringAsync(
-        Func<IReadOnlyList<JsonObject>, Task> send,
+        SteeredInputs batch,
+        Func<Task> send,
         Func<bool> settingsUnchanged,
         CancellationToken token
     )
@@ -86,30 +112,16 @@ public sealed partial class SessionSaveLane
         await EnqueueOperationAsync(async () =>
         {
             token.ThrowIfCancellationRequested();
-            if (!settingsUnchanged())
-                return;
-            var batch = entry.WithState(state =>
-            {
-                if (
-                    !state.Busy
-                    || state.Stopping
-                    || state.Queue.Any(x => x.Type == QueueItemType.CompactCommit)
+            // Classification can yield to remove, change-delivery, or Stop. Check the
+            // exact head items again in the lane that serializes actual sends and edits.
+            if (
+                !settingsUnchanged()
+                || !entry.WithState(state =>
+                    EligiblePrefix(state)
+                        .Take(batch.Items.Count)
+                        .SequenceEqual(batch.Items, ReferenceEqualityComparer.Instance)
                 )
-                    return null;
-                var items = SessionTurnRunner.DrainLeading(entry).TakeWhile(Eligible).ToArray();
-                if (items.Length == 0)
-                    return null;
-                // A new request token drives the no-wake hint for this successor, even though
-                // its canonical rows cannot receive their final sequence numbers yet.
-                var copies = items
-                    .Select(x => x with { QueuedInput = true, AdmittedDuringRequest = null })
-                    .ToArray();
-                return new SteeredInputs(
-                    items,
-                    LocalSessionTurnHost.QueuedMessages(state, copies, out _)
-                );
-            });
-            if (batch is null)
+            )
                 return;
             try
             {
@@ -125,7 +137,7 @@ public sealed partial class SessionSaveLane
             token.ThrowIfCancellationRequested();
             if (entry.WithState(state => state.Stopping) || !settingsUnchanged())
                 return;
-            await send(batch.Messages);
+            await send();
             entry.WithState(state =>
             {
                 foreach (var item in batch.Items)

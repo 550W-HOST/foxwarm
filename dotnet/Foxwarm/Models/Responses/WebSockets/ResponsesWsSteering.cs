@@ -10,15 +10,24 @@ internal sealed record SteeringRequest(
     SessionSteering Owner,
     Func<bool> SettingsUnchanged,
     Func<ChatResult, bool> NeedsSafePoint,
-    Func<IReadOnlyList<JsonObject>, JsonArray> Project,
+    Func<IReadOnlyList<JsonObject>, IReadOnlyList<JsonObject>> PrepareInput,
     Func<string> ParentRequestId,
-    Func<ChatResult, SteeredInputs, JsonObject, Task> StartSuccessor
-);
+    Func<ChatResult, SteeredInputs, JsonObject, TextRedactionStats?, Task> StartSuccessor
+)
+{
+    // The installed semantic wrapper transforms request-owned slots before WS serialization.
+    internal Func<
+        IReadOnlyList<JsonObject>,
+        CancellationToken,
+        Task<bool>
+    >? RedactInput { get; init; }
+}
 
 // One reader and one writer on the default lane. A control event never terminates another
 // response or starts a competing create. The caller consumes terminal parents individually.
 internal sealed class ResponsesWsSteering(
     SteeringRequest request,
+    string modelId,
     Func<JsonObject, SteeredInputs, JsonObject, Task<ResponsesStreamCallbacks>> next
 )
 {
@@ -45,7 +54,7 @@ internal sealed class ResponsesWsSteering(
         JsonArray? sentInput = null;
         JsonObject? terminal = null;
         long terminalAt = 0;
-        Task<bool>? arrival = null;
+        Task<(SteeredInputs Batch, JsonArray Input)?>? candidate = null;
         Task<JsonObject>? frame = null;
         bool NeedsOrdinaryContinuation(JsonObject parent) =>
             !request.SettingsUnchanged()
@@ -55,6 +64,39 @@ internal sealed class ResponsesWsSteering(
                     ResponsesCanonicalConverter.BuildUsage(parent["usage"] as JsonObject)
                 )
             );
+
+        async Task<(SteeredInputs, JsonArray)?> PrepareNextAsync(bool checkExisting)
+        {
+            // Reading the active response and editing its queue must remain possible while
+            // an optional remote detector runs. Only the concrete send uses the save lane.
+            while (await request.Owner.NextAsync(window.Token, checkExisting))
+            {
+                checkExisting = false;
+                if (!request.SettingsUnchanged() || request.Owner.Candidate() is not { } queued)
+                    continue;
+                var rows = request.PrepareInput(queued.Messages);
+                if (
+                    request.RedactInput is not null
+                    && !await request.RedactInput(rows, window.Token)
+                )
+                    return null;
+                return (queued, ResponsesRequestSerializer.ConvertHistoryWithImages(rows, modelId));
+            }
+            return null;
+        }
+
+        async Task CloseWindowAsync()
+        {
+            if (candidate is null)
+                return;
+            window.Cancel();
+            try
+            {
+                await candidate;
+            }
+            catch (OperationCanceledException) when (window.IsCancellationRequested) { }
+            candidate = null;
+        }
 
         void Log(string outcome, string? code = null)
         {
@@ -84,21 +126,24 @@ internal sealed class ResponsesWsSteering(
             {
                 frame ??= frames.ReadAsync(token).AsTask();
                 if (
-                    arrival is not null
-                    && (arrival.IsCompleted || await Task.WhenAny(frame, arrival) == arrival)
+                    candidate is not null
+                    && !frame.IsCompleted
+                    && await Task.WhenAny(frame, candidate) == candidate
                 )
                 {
-                    await arrival;
-                    arrival = null;
+                    var ready = await candidate;
+                    candidate = null;
+                    if (ready is not { } prepared)
+                        continue; // A redaction failure leaves delivery to the safe point.
                     batch = await request.Owner.SendAsync(
-                        async messages =>
+                        prepared.Batch,
+                        async () =>
                         {
-                            sentInput = request.Project(messages);
                             var steer = new JsonObject
                             {
                                 ["type"] = "response.steer",
                                 ["previous_response_id"] = id,
-                                ["input"] = sentInput.DeepClone(),
+                                ["input"] = prepared.Input.DeepClone(),
                             };
                             await socket.SendAsync(
                                 Encoding.UTF8.GetBytes(EcmaJson.Stringify(steer)).AsMemory(),
@@ -107,6 +152,7 @@ internal sealed class ResponsesWsSteering(
                                     | WebSocketMessageFlags.DisableCompression,
                                 token
                             );
+                            sentInput = prepared.Input;
                             Sent = true;
                         },
                         request.SettingsUnchanged,
@@ -114,7 +160,7 @@ internal sealed class ResponsesWsSteering(
                     );
                     Log("sent");
                     if (batch is null)
-                        arrival = request.Owner.NextAsync(window.Token).AsTask();
+                        candidate = PrepareNextAsync(checkExisting: true);
                     continue;
                 }
                 if (terminal is not null)
@@ -168,9 +214,7 @@ internal sealed class ResponsesWsSteering(
                         SessionWait.Text(created["id"])
                         ?? throw new IOException("Response omitted its id.");
                     if (request.Owner.CanSteer)
-                        arrival = request
-                            .Owner.NextAsync(window.Token, checkExisting: true)
-                            .AsTask();
+                        candidate = PrepareNextAsync(checkExisting: true);
                     continue;
                 }
                 if (
@@ -223,7 +267,7 @@ internal sealed class ResponsesWsSteering(
                         && SessionWait.Text(e["item"]?["type"]) == "function_call"
                     )
                 )
-                    arrival = null;
+                    await CloseWindowAsync();
                 if (terminal is not null)
                 {
                     if (type is "error" or "response.failed" or "response.error")
@@ -234,7 +278,7 @@ internal sealed class ResponsesWsSteering(
                 if (!accumulator.HasCompletedResponse)
                     continue;
                 terminal = accumulator.CompleteAtEof();
-                arrival = null;
+                await CloseWindowAsync();
                 // With outstanding custom calls the server needs an explicit create. Closing
                 // before sending their results keeps our canonical call/result/input order.
                 if (batch is null)
@@ -272,7 +316,7 @@ internal sealed class ResponsesWsSteering(
         {
             if (batch is not null)
                 Log(accepted is null ? "unanswered" : "no-successor");
-            window.Cancel();
+            await CloseWindowAsync();
         }
     }
 }

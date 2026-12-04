@@ -550,7 +550,6 @@ internal sealed class ModelRequestOwner(
                     && journalPurpose == "normal-turn"
                     && leaf.ProviderType == "openai-ws"
                     && leaf.WsSettings.Steering
-                    && options.TextRedaction is null
                     && journal is not null
                     && currentJournalRequestId is not null
                     && (
@@ -588,20 +587,18 @@ internal sealed class ModelRequestOwner(
                             steeringSettingsUnchanged,
                             steeringNeedsSafePoint,
                             messages =>
-                                ResponsesRequestSerializer.ConvertHistoryWithImages(
-                                    ConcreteRequestHistory.Prepare(
-                                        Mask(RequestHistory.FromMutable(messages)).Messages,
-                                        leaf.Key,
-                                        options.HistoryCompatibility
-                                    ),
-                                    leaf.Key
+                                ConcreteRequestHistory.Prepare(
+                                    Mask(RequestHistory.FromMutable(messages)).Messages,
+                                    leaf.Key,
+                                    options.HistoryCompatibility
                                 ),
                             () => currentJournalRequestId!,
-                            async (parent, batch, semanticContext) =>
+                            async (parent, batch, semanticContext, childRedaction) =>
                             {
                                 var parentId = currentJournalRequestId!;
                                 var parentAttempt = currentJournalAttempt;
                                 parent = await SettleAsync(parent);
+                                redactionStats = childRedaction;
                                 // Never append a second result to the finished parent if the local transition fails.
                                 attemptPrepared = false;
                                 try

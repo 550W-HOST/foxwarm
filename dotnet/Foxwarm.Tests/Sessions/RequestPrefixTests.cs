@@ -355,7 +355,8 @@ public sealed partial class RequestPrefixTests
         bool messageEffort = false,
         bool routedSeparateImages = false,
         bool steering = false,
-        TimeProvider? clock = null
+        TimeProvider? clock = null,
+        JsonObject? redaction = null
     )
     {
         var data = Path.Combine(root, "data");
@@ -384,6 +385,9 @@ public sealed partial class RequestPrefixTests
             new JsonObject
             {
                 ["default"] = routedSeparateImages ? "route" : "synthetic/wire",
+                ["defaults"] = redaction is null
+                    ? new JsonObject()
+                    : new JsonObject { ["textRedaction"] = redaction },
                 ["providers"] = new JsonObject
                 {
                     ["route"] = new JsonObject

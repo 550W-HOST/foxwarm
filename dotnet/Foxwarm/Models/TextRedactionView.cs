@@ -133,7 +133,12 @@ internal static class TextRedactionView
                 copy,
                 new Foxwarm.Secrets.SecretMessageRedaction.Findings()
             );
-        var prepared = ConcreteRequestHistory.Prepare([copy], leaf.Key, leaf.HistoryCompatibility);
+        var prepared = ConcreteRequestHistory.Prepare(
+            [copy],
+            leaf.Key,
+            leaf.HistoryCompatibility,
+            websocket: leaf.ProviderType == "openai-ws"
+        );
         var slots = new List<(TextSlot, string)>();
         TextRedactionProjection
             .RedactSlotsAsync(
