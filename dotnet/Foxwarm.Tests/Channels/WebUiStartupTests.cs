@@ -651,9 +651,10 @@ public sealed partial class WebUiStartupTests
         {
             h.Client.DefaultRequestHeaders.Remove("Cookie");
             h.Client.DefaultRequestHeaders.Add("Cookie", "foxwarm_token=" + value);
-            var html = await h.Client.GetStringAsync("/public/main/");
-            Assert.Contains("name=\"foxwarm-host\" content=\"dotnet\"", html);
-            Assert.Contains("authenticated-app-fixture", html);
+            using var page = await h.Client.GetAsync("/public/main/");
+            Assert.True(page.IsSuccessStatusCode);
+            Assert.True(page.Headers.CacheControl?.NoStore);
+            Assert.Contains("authenticated-app-fixture", await page.Content.ReadAsStringAsync());
             Assert.True((await h.Client.GetAsync("/public/main/api/sessions")).IsSuccessStatusCode);
         }
         h.Client.DefaultRequestHeaders.Remove("Cookie");

@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { appDocument, createHostFixture, until } from './mainHostFixture.mjs'
 import sharp from 'sharp'
 import { WebSocket } from 'ws'
 import { writeModelFixture } from './mainModelFixture.mjs'
@@ -191,7 +191,7 @@ try {
   for (const stream of [remoteCli.stdout, remoteCli.stderr]) stream.on('data', bytes => { remoteOutput = (remoteOutput + bytes).slice(-4000) })
   await until(async () => (await owned.api('GET', '/api/nodes')).body.nodes.some(node => node.id === 'code-peer' && node.online), 'second Node connected', 40000)
   await page.evaluate(() => window.foxwarmTest.switchToSession('main')); await page.waitForSelector('.foxwarm-chat-root')
-  assert.equal(await page.evaluate(() => document.querySelector('meta[name="foxwarm-host"]')?.content), 'dotnet')
+  assert.deepEqual(await appDocument(page), { status: 200, cacheControl: 'no-store', app: true })
   assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_token')), owned.token)
   const loginCookie = (await page.cookies()).find(cookie => cookie.name === 'foxwarm_token'); assert.equal(loginCookie.httpOnly, false); assert.equal(loginCookie.value, owned.token); assert.equal(loginCookie.secure, declaredMode === 'https'); assert.equal(loginCookie.path, declaredMode ? '/published/main/' : '/')
   page.on('pageerror', error => browserErrors.push(error.message))
