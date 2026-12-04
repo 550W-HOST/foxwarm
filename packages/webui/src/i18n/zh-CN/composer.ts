@@ -75,7 +75,6 @@ const zh: Translation<typeof en> = {
   'composer.placeholder.answer': '回复以回答问题',
   'composer.placeholder.identity': '发送消息 · {key} 发送',
   'composer.placeholder.sessionMessage': '向此会话发送消息 · {key} 发送',
-  'composer.placeholder.default': '向 Foxwarm 提问，+ 添加文件，/ 使用命令 · {key} 发送',
   'composer.imageUnsupported': '当前模型不支持图片输入。图片会保留在对话中，但不会发送给此模型。',
   'composer.attachFiles': '添加文件',
   'composer.claudeCode.title': '模型由 Claude Code 管理',

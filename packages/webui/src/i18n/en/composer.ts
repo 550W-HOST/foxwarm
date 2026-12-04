@@ -73,7 +73,6 @@ export default {
   'composer.placeholder.answer': 'Reply to answer the question',
   'composer.placeholder.identity': 'Send a message · {key} to send',
   'composer.placeholder.sessionMessage': 'Message this session · {key} to send',
-  'composer.placeholder.default': 'Ask Foxwarm anything, + to add files, / for commands · {key} to send',
   'composer.imageUnsupported': 'The current model does not support image input. Images are kept in the conversation but are not sent to this model.',
   'composer.attachFiles': 'Attach files',
   'composer.claudeCode.title': 'Model managed by Claude Code',

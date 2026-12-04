@@ -173,8 +173,6 @@ function buildAsrContext(messages: Message[], draftText: string): string {
 interface ChatProps {
   sessionId: string
   searchShortcutActive?: boolean
-  sessionMessageMode?: boolean
-  sessionMessageAttachments?: boolean
   canonicalSessionId?: string
   sessionDisplayName?: string
   webUiIdentityMode?: boolean
@@ -208,7 +206,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessionMessageMode = false, sessionMessageAttachments = false, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
@@ -2176,8 +2174,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
       </div>
 
       <ChatComposer
-        sessionMessageMode={sessionMessageMode}
-        sessionMessageAttachments={sessionMessageAttachments}
         compactModelSelector={compactModelSelector}
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
@@ -2219,7 +2215,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
         sendKeyMode={sendKeyMode}
         onHeightChange={handleComposerHeightChange}
         onSend={handleSend}
-        sendDeliveryChoices={!webUiIdentityMode && !sessionMessageMode}
+        sendDeliveryChoices={!webUiIdentityMode}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={<QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
@@ -2256,8 +2252,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
 }, (prev, next) => (
   prev.sessionId === next.sessionId &&
   prev.searchShortcutActive === next.searchShortcutActive &&
-  prev.sessionMessageMode === next.sessionMessageMode &&
-  prev.sessionMessageAttachments === next.sessionMessageAttachments &&
   prev.sessionDisplayName === next.sessionDisplayName &&
   Boolean(prev.onBack) === Boolean(next.onBack) &&
   Boolean(prev.onNewSession) === Boolean(next.onNewSession) &&
