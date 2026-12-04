@@ -2,6 +2,7 @@ import type en from '../en/timeline'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'timeline.delivery.sentToModel': '已发送给模型',
   'timeline.delivery.queuedWhenIdle': '空闲时送达',
   'timeline.delivery.queuedNoWake': '不唤醒',
   'timeline.delivery.sentWhenIdle': '已在空闲时送达',

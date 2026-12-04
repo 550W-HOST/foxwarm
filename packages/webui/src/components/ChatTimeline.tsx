@@ -1146,8 +1146,8 @@ const MessageRow = memo(function MessageRow({
             : ''
         }`}
       >
-        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
-          <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
+        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
+          <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} pending={!!msg.__meta?.queuedPreview} />
@@ -1167,7 +1167,7 @@ const MessageRow = memo(function MessageRow({
               </div>
             ))}
           </div>}
-          {hasUserBody && <MessageDeliveryNote delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
+          {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
           {hasUserBody && sentVersionAvailable && !msg.__meta?.queuedPreview ? <div data-search-exclude className="foxwarm-user-action-buttons mt-0.5 flex justify-end opacity-0 transition-opacity">
             <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />
           </div> : null}

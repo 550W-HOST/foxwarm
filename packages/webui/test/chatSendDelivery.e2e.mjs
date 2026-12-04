@@ -40,6 +40,7 @@ before(async () => {
       { role: 'user', parts: [{ text: 'Afterwards, write the changelog.' }], __meta: { synthetic: 'queued-1-user', temporary: true, queuedPreview: true, queueIndex: 1, queueType: 'user', clientMessageId: 'c-idle', delivery: 'when-idle' } },
       { role: 'user', parts: [{ text: 'FYI: the runner is down.' }], __meta: { synthetic: 'queued-2-user', temporary: true, queuedPreview: true, queueIndex: 2, queueType: 'user', clientMessageId: 'c-quiet', delivery: 'no-wake' } },
     ] : []
+    if (params.has('steered') && queuedMessages.length) queuedMessages[0].__meta.sentToModel = true
     const busy = params.has('busy')
     const runtimeState = () => busy ? { state: 'running-tool', busy: true, queueLength: queuedMessages.length } : { state: 'idle', busy: false, queueLength: queuedMessages.length }
     const session = () => ({ id: 'fixture/delivery', busy, runtimeState: runtimeState(), queueLength: queuedMessages.length, messageCount: messages.length, historyVersion: 1 })
@@ -200,6 +201,12 @@ test('queued messages show their delivery and can be changed or removed', async 
   await chooseMenuItem('Remove from queue')
   await page.waitForFunction(() => document.getElementById('root').textContent.includes("Couldn't change the queued message"))
   assert.equal(await page.$eval('[data-system-event] h3', heading => heading.textContent), "Couldn't change the queued message: Synthetic failure")
+})
+
+test('steered queue previews remain visible without a recall action', async () => {
+  await mount('busy&queued&steered')
+  await page.waitForFunction(() => document.getElementById('root').textContent.includes('Sent to the model'))
+  assert.equal((await page.$$('[data-message-delivery] button')).length, 2)
 })
 
 test('delivered messages keep their note, in both languages', async () => {
