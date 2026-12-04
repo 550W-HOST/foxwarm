@@ -131,6 +131,8 @@ public sealed partial class CommandAdministrationTests
             source,
             Message("/timer create --after-seconds 1 --new-session --session-prefix command_timer -- fresh trigger")
         );
+        // The fresh timer Session is registered before its trigger is admitted, so wait for the
+        // admitted item itself, not just for the Session's catalog row.
         await TelegramChannelTests.Until(() =>
             f.Owner.Entry.Snapshot().Queue.Count == 2
             && f.Manager.Catalog.List()
@@ -138,6 +140,11 @@ public sealed partial class CommandAdministrationTests
                     SessionWait
                         .Text(row["id"])
                         ?.StartsWith("command_timer_", StringComparison.Ordinal) == true
+                )
+            && f.Manager.Owners()
+                .Any(owner =>
+                    owner.Id.StartsWith("command_timer_", StringComparison.Ordinal)
+                    && owner.Entry.Snapshot().Queue.Count > 0
                 )
         );
         Assert.All(
