@@ -109,9 +109,14 @@ async function refreshList(page, id) {
   assert.ok(requests.some(url => url.includes('/group-pages')), 'the list refreshed its groups')
 }
 
+// Opens a branch and waits until its replay settles. A branch with preview rows shows them at once,
+// with a loading row below until the replay lands; that row's removal moves every later row, so a
+// following click could land on the row or group header below its target.
 async function expand(page, id) {
   const toggle = await page.waitForSelector(`${rowSelector(id)} button[aria-expanded="false"]`, { timeout: 10_000 })
   await toggle.click()
+  await page.waitForFunction(id => document.querySelector(`[data-session-id="${CSS.escape(id)}"] button[aria-expanded="true"]`)
+    && !document.querySelector(`[data-session-branch-loading="${CSS.escape(id)}"]`), { timeout: 10_000 }, id)
 }
 
 before(async () => {
