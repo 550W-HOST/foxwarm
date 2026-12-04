@@ -48,7 +48,7 @@ before(async () => {
           onModeChange: noop, onFilterChange: noop, onLoadMoreRoots: noop, onLoadMoreChildren: noop,
           onExpandBranch: noop, onExpandBranches: noop, onRetryBranch: noop, onCollapseBranch: noop,
           groupView: { grouping: 'agent', groups: [{ key: 'agent:demo', label: 'demo', count: groupIds.length }], pages: new Map([['agent:demo', { key: 'agent:demo', ids: groupIds, total: groupIds.length, nextCursor: null }]]),
-            presentationGroups: {}, collapsed: new Set(), setGrouping: noop, toggleGroup: noop, loadMoreGroup: noop },
+            presentationGroups: {}, disclosure: new Map(), setGrouping: noop, expandGroup: noop, collapseGroup: noop, revealGroup: noop, loadMoreGroup: noop },
         } : undefined
         if (params.has('mobile')) {
           return <div style={{ height: '100vh' }} className="flex flex-col bg-fw-canvas">

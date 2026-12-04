@@ -312,4 +312,78 @@ public sealed class SessionListActivityTests
             )
         );
     }
+
+    private static JsonObject Member(string agent, string name, long time, string? parent = null)
+    {
+        var row = Row($"{agent}/{name}", time, parent);
+        row["agent"] = agent;
+        return row;
+    }
+
+    [Fact]
+    public async Task Groups_order_by_latest_activity_and_open_on_their_recent_member_window()
+    {
+        using var temp = new TempDirectory();
+        var rows = new List<JsonObject>
+        {
+            Member("a", "one", Now - 1 * Hour),
+            Member("a", "two", Now - 30 * Hour),
+            // b/old is quiet itself; a child of another Agent makes it recent in tree modes.
+            Member("b", "old", Now - 40 * Hour),
+            Member("b", "older", Now - 50 * Hour),
+            Member("e", "hot", Now - 2 * Hour, "b/old"),
+            Member("c", "x", Now - 100 * Hour),
+            Member("c", "y", Now - 90 * Hour),
+        };
+        for (var index = 0; index < 7; index++)
+            rows.Add(Member("d", "m" + index, Now - (3 + index) * Hour));
+        var (manager, view) = await OpenAsync(temp, rows);
+        await using var _ = manager;
+        string[] Keys(string mode) =>
+            view.Groups("agent", mode, new Dictionary<string, SessionGroupNode>())
+                .Select(group => group!["key"]!.GetValue<string>())
+                .ToArray();
+        // No main-first rule: tree modes by subtree activity, Flat by each member's own time.
+        Assert.Equal(["a", "b", "d", "c"], Keys("time"));
+        Assert.Equal(["a", "b", "d", "c"], Keys("default"));
+        Assert.Equal(["a", "e", "d", "b", "c"], Keys("flat-time"));
+
+        var window = new HashSet<string>(StringComparer.Ordinal) { "a", "b", "c", "d" };
+        var pages = view.GroupPages(
+                [("a", null), ("b", null), ("c", null), ("d", null)],
+                "agent",
+                "time",
+                10,
+                window
+            )["groups"]!
+            .AsArray()
+            .ToDictionary(group => group!["key"]!.GetValue<string>(), group => group!.AsObject());
+        Assert.Equal(["a/one"], Ids(pages["a"]));
+        Assert.NotNull(pages["a"]["nextCursor"]);
+        Assert.Equal(["b/old"], Ids(pages["b"]));
+        // A group without recent members has an empty window, its total and no cursor.
+        Assert.Empty(Ids(pages["c"]));
+        Assert.Equal(2, SessionCatalog.Number(pages["c"]["total"]));
+        Assert.Null(pages["c"]["nextCursor"]);
+        Assert.Equal(5, Ids(pages["d"]).Length);
+        // Continuation is sized by the limit; an unflagged first page is the hand-opened top-up.
+        var rest = view.GroupPages(
+            [("d", pages["d"]["nextCursor"]!.GetValue<string>())],
+            "agent",
+            "time",
+            10,
+            window
+        )["groups"]![0]!.AsObject();
+        Assert.Equal(["d/m5", "d/m6"], Ids(rest));
+        Assert.Equal(
+            ["c/y", "c/x"],
+            Ids(view.GroupPages([("c", null)], "agent", "time", 3)["groups"]![0]!.AsObject())
+        );
+        // Flat windows count each member's own time.
+        var flat = view.GroupPages([("b", null), ("e", null)], "agent", "flat-time", 10, window)[
+            "groups"
+        ]!.AsArray();
+        Assert.Empty(Ids(flat[0]!.AsObject()));
+        Assert.Equal(["e/hot"], Ids(flat[1]!.AsObject()));
+    }
 }

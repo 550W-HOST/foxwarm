@@ -53,39 +53,44 @@ function throwIfCancelled() {
   if (receivedSignal) throw new Error(`Full-application E2E cancelled by ${receivedSignal}`)
 }
 
-function sessionHistory(id, count, offset) {
+function sessionHistory(id, count, offset, base = 1_700_000_000_000) {
   const repeated = 'synthetic content '.repeat(id.startsWith('core-compact-') ? 42 : 18)
   return Array.from({ length: count }, (_, index) => ({
     role: index % 2 === 0 ? 'user' : 'model',
     parts: [{ text: `${id} message ${index + 1}\n${repeated}` }],
-    __meta: { seq: index + 1, timestamp: 1_700_000_000_000 + offset + index },
+    __meta: { seq: index + 1, timestamp: base + offset + index },
   }))
 }
 
 async function seedData() {
   const sessions = {}
   await fs.mkdir(path.join(stateRoot, 'sessions'), { recursive: true })
-  const ids = ['main', 'app-e2e-long-a', 'app-e2e-long-b', 'core-compact-sync', 'core-compact-background', 'core-btw', ...Array.from({ length: 36 }, (_, index) => `app-e2e-list-${String(index + 1).padStart(2, '0')}`)]
+  const ids = ['main', 'app-e2e-long-a', 'app-e2e-long-b', 'core-compact-sync', 'core-compact-background', 'core-btw', ...Array.from({ length: 36 }, (_, index) => `app-e2e-list-${String(index + 1).padStart(2, '0')}`), ...Array.from({ length: 14 }, (_, index) => `app-e2e-dormant-${String(index + 1).padStart(2, '0')}`)]
   for (const [offset, id] of ids.entries()) {
     const count = id.includes('long') ? 140 : id.startsWith('core-compact-') ? 20 : 2
-    const history = sessionHistory(id, count, offset * 1000)
+    // Dormant Sessions are older than every other seed and sit on a Node missing from the
+    // directory, so Node grouping has a group without recent members.
+    const dormant = id.startsWith('app-e2e-dormant-')
+    const base = dormant ? 1_600_000_000_000 : 1_700_000_000_000
+    const currentNode = dormant ? 'retired-node' : 'master'
+    const history = sessionHistory(id, count, offset * 1000, base)
     const cwd = id === 'app-e2e-list-01' ? path.join(runRoot, 'synthetic-cwd') : undefined
     const displayName = id === 'app-e2e-list-01' ? 'Synthetic named session' : undefined
     const model = id === 'core-compact-background' ? 'wsbg/mock-ws-bg' : id.startsWith('core-') ? 'ws/mock-ws' : undefined
     const promptCacheKey = id.startsWith('core-') ? `00000000-0000-4000-8000-${String(offset + 1).padStart(12, '0')}` : undefined
     const metadata = {
-      id, agent: 'main', busy: false, queue: [], currentNode: 'master',
+      id, agent: 'main', busy: false, queue: [], currentNode,
       ...(cwd ? { cwd } : {}),
       ...(displayName ? { displayName } : {}),
       ...(model ? { model, effort: 'none', promptCacheKey } : {}),
       stats: { totalCachedTokens: 0, totalInputTokens: 0, totalOutputTokens: 0, lastUsage: null },
-      meta: { lastMessageTime: 1_700_000_000_000 + offset * 1000 + count, messageCount: count },
+      meta: { lastMessageTime: base + offset * 1000 + count, messageCount: count },
     }
     sessions[id] = metadata
     await fs.writeFile(path.join(stateRoot, 'sessions', `${id}.json`), JSON.stringify({
       sessionStateVersion: 1, history, persistentMemorySnapshot: 'Synthetic app E2E prompt.', queue: [], systemPromptFiles: [],
       historyVersion: 0, stats: metadata.stats, meta: metadata.meta, agent: 'main', busy: false,
-      currentNode: 'master', ...(cwd ? { cwd } : {}), ...(displayName ? { displayName } : {}),
+      currentNode, ...(cwd ? { cwd } : {}), ...(displayName ? { displayName } : {}),
       ...(model ? { model, effort: 'none', promptCacheKey } : {}), nextMessageSeq: count + 1, lastAppliedMailboxId: 0,
     }, null, 2))
   }

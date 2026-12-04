@@ -25,13 +25,8 @@ public sealed class SessionSidebarGroupsTests
         return row;
     }
 
-    private static string[] Page(
-        SessionCatalog catalog,
-        string by,
-        string key,
-        string mode,
-        string? exclude = null
-    ) => Ids(catalog.GroupPage(by, key, mode, 100, null, exclude).Rows);
+    private static string[] Page(SessionCatalog catalog, string by, string key, string mode) =>
+        Ids(catalog.GroupPage(by, key, mode, 100, null).Rows);
 
     private static object? Scalar(string file, string sql)
     {
@@ -148,8 +143,6 @@ public sealed class SessionSidebarGroupsTests
             ["0905_child", "alpha/main", "alpha/nested"],
             Page(catalog, "node", "box", "flat-time")
         );
-        // The caller places an Agent main separately.
-        Assert.Equal(["alpha/loose"], Page(catalog, "agent", "alpha", "time", "alpha/main"));
 
         // The pinned section is paged alone.
         Assert.Equal(
@@ -187,22 +180,69 @@ public sealed class SessionSidebarGroupsTests
             ["gamma/d", "gamma/c", "gamma/b", "gamma/a"],
             Page(catalog, "agent", "gamma", "time")
         );
-        var first = catalog.GroupPage("agent", "gamma", "default", 2, null, null);
+        var first = catalog.GroupPage("agent", "gamma", "default", 2, null);
         Assert.True(first.HasMore);
         var after = new JsonArray(0, 0, 2, -10, "gamma/a");
-        var rest = catalog.GroupPage("agent", "gamma", "default", 2, after, null);
+        var rest = catalog.GroupPage("agent", "gamma", "default", 2, after);
         Assert.Equal(["gamma/d", "gamma/c"], Ids(rest.Rows));
         Assert.False(rest.HasMore);
-        // A start key below every member continues from the first row.
-        var start = catalog.GroupPage(
-            "agent",
-            "gamma",
-            "default",
-            10,
-            new JsonArray(-1, 0, 0, 0, ""),
-            "gamma/b"
+    }
+
+    [Fact]
+    public void Group_times_and_recent_counts_seek_each_group_by_activity_or_own_time()
+    {
+        using var temp = new TempDirectory();
+        using var catalog = Fixture(temp);
+        var archived = Row("beta/old", 60, agent: "beta", node: "gone");
+        archived["archived"] = true;
+        // A grandchild of another Agent makes alpha/loose (on master) the newest subtree.
+        catalog.Upsert([archived, Row("gamma/hot", 70, "alpha/nested", "gamma", "box")]);
+        // Tree modes: the newest subtree activity of top-level members. Pinned rows are not
+        // members (alpha/pinned on box), and an archived member counts.
+        Assert.Equal(
+            new Dictionary<string, double>
+            {
+                ["main"] = 50,
+                ["alpha"] = 70,
+                ["beta"] = 60,
+            },
+            catalog.GroupTimes("agent", true, ["main", "alpha", "beta", "none"])
         );
-        Assert.Equal(["gamma/a", "gamma/d", "gamma/c"], Ids(start.Rows));
+        Assert.Equal(
+            new Dictionary<string, double>
+            {
+                ["master"] = 70,
+                ["box"] = 30,
+                ["gone"] = 60,
+            },
+            catalog.GroupTimes("node", true, ["master", "box", "gone"])
+        );
+        // Flat: each member's own time, by its own group.
+        Assert.Equal(
+            new Dictionary<string, double> { ["box"] = 70, ["alpha"] = 31 },
+            catalog
+                .GroupTimes("node", false, ["box"])
+                .Concat(catalog.GroupTimes("agent", false, ["alpha"]))
+                .ToDictionary()
+        );
+        // Recent counts skip archived members and stop at the cap.
+        Assert.Equal(
+            new Dictionary<string, int>
+            {
+                ["main"] = 2,
+                ["alpha"] = 1,
+                ["beta"] = 0,
+            },
+            catalog.RecentGroupCounts("agent", true, ["main", "alpha", "beta"], 30.5, 5)
+        );
+        Assert.Equal(
+            1,
+            catalog.RecentGroupCounts("agent", true, ["main"], 0, 1)["main"]
+        );
+        Assert.Equal(
+            new Dictionary<string, int> { ["box"] = 2, ["master"] = 2 },
+            catalog.RecentGroupCounts("node", false, ["box", "master"], 35, 5)
+        );
     }
 
     [Fact]
