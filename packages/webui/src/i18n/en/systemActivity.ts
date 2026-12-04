@@ -152,4 +152,5 @@ export default {
   'systemActivity.rule.global': 'Global rules',
   'systemActivity.rule.agent': 'Agent {agent} rules',
   'systemActivity.rule.defaultAction': 'Default action',
+  'systemActivity.rule.ceiling': 'Operator restriction',
 } as const

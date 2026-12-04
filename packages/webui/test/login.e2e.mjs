@@ -284,3 +284,20 @@ test('persistent browser profile keeps Lax login across process shutdown and ext
     assert.equal(requests.length, 1)
   } finally { await instance?.close(); await rm(dir, { recursive: true, force: true }) }
 })
+
+
+test('Chinese sign-in follows the browser-local choice through the hosted token handoff', async () => {
+  const { context, page } = await pageFor()
+  try {
+    await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+    await page.goto(`${origin}/nested/login.html`)
+    assert.equal(await page.title(), '登录 · Foxwarm')
+    assert.equal(await page.$eval('#tokenHint code', el => el.textContent), 'foxwarmctl link')
+    await page.click('#reveal')
+    assert.equal(await page.$eval('#reveal', button => button.getAttribute('aria-label')), '隐藏令牌')
+    await page.type('#token', 'setup-test-token'); await page.click('#submit')
+    await page.waitForSelector('#saveToken:not([hidden])')
+    assert.equal(await page.$eval('#saveTitle', el => el.textContent), '保存你的访问令牌')
+    assert.equal(await page.$eval('#issuedToken', el => el.value), 'returned-tenant-token')
+  } finally { await context.close() }
+})

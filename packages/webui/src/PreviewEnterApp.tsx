@@ -3,11 +3,13 @@
 // the preview. It navigates only to the grant consumer of the requested preview's own origin.
 import { useCallback, useEffect, useState } from 'react'
 import { FoxSpinner } from './components/FoxLoaders'
-import { grantPreviewEnter, parsePreviewEnterQuery, previewErrorMessage, PreviewRequestError } from './nodePreviews'
+import { grantPreviewEnter, parsePreviewEnterQuery, previewErrorKey, PreviewRequestError } from './nodePreviews'
+import { useI18n } from './i18n/react'
+import type { PlainMessageKey } from './i18n'
 
-type State = { kind: 'opening' } | { kind: 'error'; message: string; retry: boolean }
+type State = { kind: 'opening' } | { kind: 'error'; message: PlainMessageKey; retry: boolean }
 
-const INVALID_LINK = 'This preview link isn’t valid.'
+const INVALID_LINK = 'previews.invalidLink'
 const replaceLocation = (url: string) => window.location.replace(url)
 
 export default function PreviewEnterApp({ role, navigate = replaceLocation }: {
@@ -15,9 +17,10 @@ export default function PreviewEnterApp({ role, navigate = replaceLocation }: {
   /** Replaced by tests. */
   navigate?: (url: string) => void
 }) {
+  const { t, locale } = useI18n()
   const [state, setState] = useState<State>({ kind: 'opening' })
   const enter = useCallback(async (signal: AbortSignal) => {
-    if (role !== 'admin') { setState({ kind: 'error', message: 'You don’t have access to previews.', retry: false }); return }
+    if (role !== 'admin') { setState({ kind: 'error', message: 'previews.forbidden', retry: false }); return }
     const target = parsePreviewEnterQuery(window.location.search)
     if (!target) { setState({ kind: 'error', message: INVALID_LINK, retry: false }); return }
     setState({ kind: 'opening' })
@@ -30,10 +33,10 @@ export default function PreviewEnterApp({ role, navigate = replaceLocation }: {
       if (signal.aborted) return
       const known = error instanceof PreviewRequestError
       setState(known && error.status === 404
-        ? { kind: 'error', message: 'This preview doesn’t exist or was deleted.', retry: false }
+        ? { kind: 'error', message: 'previews.deleted', retry: false }
         : known && error.status === 400
           ? { kind: 'error', message: INVALID_LINK, retry: false }
-          : { kind: 'error', message: previewErrorMessage(error, 'Couldn’t open the preview. Try again.'), retry: !known || error.status !== 403 })
+          : { kind: 'error', message: previewErrorKey(error, 'previews.openFailed'), retry: !known || error.status !== 403 })
     }
   }, [navigate, role])
 
@@ -44,19 +47,19 @@ export default function PreviewEnterApp({ role, navigate = replaceLocation }: {
     return () => controller.abort()
   }, [enter, attempt])
 
-  useEffect(() => { document.title = state.kind === 'opening' ? 'Opening preview…' : 'Preview' }, [state.kind])
+  useEffect(() => { document.title = state.kind === 'opening' ? t('previews.opening') : t('previews.title') }, [state.kind, locale, t])
 
   return (
     <main className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center bg-fw-canvas p-6 text-fw-text" data-preview-enter={state.kind}>
       {state.kind === 'opening' ? (
-        <p role="status" className="inline-flex items-center gap-2 text-sm text-fw-text-muted"><FoxSpinner size={20} />Opening preview…</p>
+        <p role="status" className="inline-flex items-center gap-2 text-sm text-fw-text-muted"><FoxSpinner size={20} />{t('previews.opening')}</p>
       ) : (
         <div className="max-w-sm text-center">
-          <p role="alert" className="text-sm text-fw-text-strong">{state.message}</p>
+          <p role="alert" className="text-sm text-fw-text-strong">{t(state.message)}</p>
           <div className="mt-4 flex justify-center gap-2">
             {state.retry ? <button type="button" onClick={() => setAttempt(value => value + 1)}
-              className="rounded-lg border border-fw-border px-3 py-1.5 text-sm hover:bg-fw-hover">Try again</button> : null}
-            <a href="./" className="rounded-lg px-3 py-1.5 text-sm text-fw-accent hover:underline">Go to Foxwarm</a>
+              className="rounded-lg border border-fw-border px-3 py-1.5 text-sm hover:bg-fw-hover">{t('previews.tryAgain')}</button> : null}
+            <a href="./" className="rounded-lg px-3 py-1.5 text-sm text-fw-accent hover:underline">{t('previews.goHome')}</a>
           </div>
         </div>
       )}

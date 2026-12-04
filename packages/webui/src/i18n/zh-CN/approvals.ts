@@ -51,6 +51,7 @@ const zh: Translation<typeof en> = {
   'approvals.approve': '批准',
   'approvals.sending': '正在发送…',
   'approvals.review': '审阅',
+  'approvals.rule.ceiling': '运营方限制',
 }
 
 export default zh

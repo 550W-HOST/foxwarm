@@ -94,6 +94,11 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Commit (Git) | 提交 | Proposed |
 | CTX-BLOCK, JSON, Markdown | unchanged | Identifiers and format names |
 | Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |
+| Sign in | 登录 | Coordinator decision |
+| Access token | 访问令牌 | Coordinator decision |
+| Setup token (hosted, issued by the operator) | 开通令牌 | Coordinator decision |
+| Operator (the hosted service's operator) | 运营方 | Coordinator decision |
+| Port / Preview (Node HTTP previews) | 端口 / 预览 | Coordinator decision |
 
 ## Style
 

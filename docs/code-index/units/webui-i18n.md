@@ -71,6 +71,8 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `sequence` | The Session sequence view |
 | `workbench` | Tabs, panes, the tab menu, the terminal create menu, the workbench status bar, drag announcements and the Node target labels |
 | `sessionSelector`, `editor` | The Session picker used in forms; the shared code editor |
+| `login` | Standalone sign-in, setup-token errors and the one-time access token. The generated page embeds only this area in both languages; with JavaScript disabled it shows both no-script messages. |
+| `previews` | System › Nodes › Ports, preview grants, and the preview-enter page |
 | `boot` | The startup and recovery screen and the reload confirmation |
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
 

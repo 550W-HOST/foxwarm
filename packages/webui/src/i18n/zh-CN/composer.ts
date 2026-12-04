@@ -114,6 +114,7 @@ const zh: Translation<typeof en> = {
   'composer.node.switching': '正在切换节点…',
   'composer.node.updateRequired': '需要更新',
   'composer.commands.usage': '用法',
+  'composer.node.none': '执行节点：无',
 }
 
 export default zh

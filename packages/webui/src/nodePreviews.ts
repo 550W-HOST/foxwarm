@@ -1,5 +1,6 @@
 // Node HTTP previews: API calls, the preview-enter route contract and grant URL acceptance.
 // A preview is served only from its own host; this client never proxies preview content.
+import { t, type PlainMessageKey } from './i18n'
 import { API_BASE_PATH } from './config'
 import type { WebUiNodeTarget } from './nodeTargets'
 
@@ -88,7 +89,7 @@ async function previewRequest<T>(path: string, init: RequestInit & { json?: obje
   const payload = await response.json().catch(() => ({})) as Record<string, unknown>
   if (!response.ok) {
     throw new PreviewRequestError(
-      typeof payload.error === 'string' && payload.error ? payload.error : 'The request could not be completed.',
+      typeof payload.error === 'string' && payload.error ? payload.error : t('previews.requestFailed'),
       response.status,
       typeof payload.code === 'string' ? payload.code : undefined,
     )
@@ -128,7 +129,7 @@ export async function fetchNodePorts(nodeId: string, signal?: AbortSignal): Prom
 
 export async function createNodePreview(nodeId: string, port: number, signal?: AbortSignal): Promise<NodePreview> {
   const preview = parsePreview(await previewRequest('/previews', { method: 'POST', json: { node: nodeId, port }, signal }))
-  if (!preview) throw new PreviewRequestError('The request could not be completed.', 500)
+  if (!preview) throw new PreviewRequestError(t('previews.requestFailed'), 500)
   return preview
 }
 
@@ -142,7 +143,7 @@ type GrantResponse = { url?: unknown; preview?: unknown }
 export async function grantNodePreview(preview: NodePreview, path = '/', signal?: AbortSignal): Promise<string> {
   const result = await previewRequest<GrantResponse>(`/previews/${encodeURIComponent(preview.id)}/grant`, { method: 'POST', json: { path }, signal })
   const url = acceptedGrantUrl(result.url, preview.url)
-  if (!url) throw new PreviewRequestError('The request could not be completed.', 502)
+  if (!url) throw new PreviewRequestError(t('previews.requestFailed'), 502)
   return url
 }
 
@@ -162,7 +163,7 @@ export function openPendingPreviewWindow(): Window | null {
   if (!opened) return null
   try {
     opened.opener = null
-    opened.document.title = 'Opening preview…'
+    opened.document.title = t('previews.opening')
   } catch { /* The window stays usable for navigation. */ }
   return opened
 }
@@ -182,12 +183,12 @@ export async function openNodePreview(target: Window, nodeId: string, port: numb
 }
 
 /** Visible message for a failed preview request. */
-export function previewErrorMessage(error: unknown, fallback: string): string {
+export function previewErrorKey(error: unknown, fallback: PlainMessageKey): PlainMessageKey {
   if (error instanceof PreviewRequestError) {
-    if (error.status === 429 || error.code === 'limit') return 'Preview limit reached. Delete a preview to open another.'
-    if (error.code === 'NodeUnavailable') return 'This Node is unavailable.'
-    if (error.status === 404) return 'Previews aren’t available on this Node.'
-    if (error.status === 403) return 'You don’t have access to previews.'
+    if (error.status === 429 || error.code === 'limit') return 'previews.limit'
+    if (error.code === 'NodeUnavailable') return 'previews.nodeUnavailable'
+    if (error.status === 404) return 'previews.unavailable'
+    if (error.status === 403) return 'previews.forbidden'
   }
   return fallback
 }

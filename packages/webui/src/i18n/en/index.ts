@@ -11,6 +11,8 @@ import editor from './editor'
 import format from './format'
 import historySearch from './historySearch'
 import language from './language'
+import login from './login'
+import previews from './previews'
 import nodeSetup from './nodeSetup'
 import nodes from './nodes'
 import questions from './questions'
@@ -36,7 +38,7 @@ import turnRail from './turnRail'
 import workbench from './workbench'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
+const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...format, ...historySearch, ...language, ...login, ...previews, ...nodeSetup, ...nodes, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

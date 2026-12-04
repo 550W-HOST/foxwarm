@@ -132,7 +132,7 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
           {record.rules.map(rule => (
             <li key={`${rule.layer}:${rule.id}`} className="min-w-0 break-words">
               <span className="text-fw-text">{rule.id === 'defaultAction' ? t('approvals.rule.default') : t('approvals.rule.id', { id: rule.id })}</span>
-              {rule.layer !== 'global' && <span> · {rule.layer === 'ceiling' ? 'operator restriction' : rule.layer.startsWith('agent:') ? t('approvals.rule.agentLayer', { agent: rule.layer.slice('agent:'.length) }) : rule.layer}</span>}
+              {rule.layer !== 'global' && <span> · {rule.layer === 'ceiling' ? t('approvals.rule.ceiling') : rule.layer.startsWith('agent:') ? t('approvals.rule.agentLayer', { agent: rule.layer.slice('agent:'.length) }) : rule.layer}</span>}
               {rule.reason && <span> — {rule.reason}</span>}
             </li>
           ))}

@@ -86,4 +86,6 @@ export default {
   'chat.sentVersion.known': 'Known value',
   'chat.debug.partial': 'Some debug information is unavailable.',
   'chat.debug.refreshFailed': 'Failed to refresh debug info',
+  'chat.codeLaunch.chooseNode': 'Choose a Node to open in Code.',
+  'chat.codeLaunch.noNodes': 'No nodes available.',
 } as const

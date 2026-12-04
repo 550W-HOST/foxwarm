@@ -49,4 +49,5 @@ export default {
   'approvals.approve': 'Approve',
   'approvals.sending': 'Sending…',
   'approvals.review': 'Review',
+  'approvals.rule.ceiling': 'operator restriction',
 } as const

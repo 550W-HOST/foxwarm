@@ -101,7 +101,7 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
     const ports = canPreviewNode(node, previewSupport)
     if (!ports && !node.credentialManaged) return null
     return <div className="flex items-center justify-end gap-0.5">
-      {ports ? <button type="button" aria-label={`Ports on ${node.displayName}`} title="Ports" data-node-ports-open={node.id}
+      {ports ? <button type="button" aria-label={t('previews.portsOn', { node: node.displayName })} title={t('previews.ports')} data-node-ports-open={node.id}
         onClick={() => setPortsNode(node)}
         className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><EthernetPort className="h-4 w-4" /></button> : null}
       {node.credentialManaged ? <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}

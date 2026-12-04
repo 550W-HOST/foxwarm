@@ -112,4 +112,5 @@ export default {
   'composer.node.switching': 'Switching node...',
   'composer.node.updateRequired': 'Update required',
   'composer.commands.usage': 'usage',
+  'composer.node.none': 'Execution node: none',
 } as const

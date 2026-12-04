@@ -195,3 +195,12 @@ test('a scoped identity gets a plain refusal and no grant request', async () => 
   assert.equal(apiCalls().some(call => call.path === '/api/previews/grant'), false)
   assert.equal(calls.filter(call => call.preview).length, 0)
 })
+
+
+test('the preview entry keeps the selected language through sign-in and a failed grant', async () => {
+  await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+  await page.goto(enterUrl('?host=missing.preview.test'))
+  await signIn('admin-token')
+  assert.equal(await errorText(), '此预览不存在或已被删除。')
+  assert.equal(await page.title(), '预览')
+})

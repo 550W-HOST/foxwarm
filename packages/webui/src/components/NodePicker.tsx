@@ -36,7 +36,7 @@ export default function NodePicker({ sessionId, currentNode = 'master', disabled
   const problem = remote && directory.loaded && !directory.error
     ? describeExecutionNodeProblem(directory.nodes, currentNode)
     : null
-  const triggerLabel = none ? 'Execution node: none' : problem ? t('composer.node.triggerProblem', { node: currentNode, problem }) : t('composer.node.trigger', { node: currentNode })
+  const triggerLabel = none ? t('composer.node.none') : problem ? t('composer.node.triggerProblem', { node: currentNode, problem }) : t('composer.node.trigger', { node: currentNode })
   const TriggerIcon = problem || none ? ServerOff : Server
 
   const positionPopup = useCallback(() => {

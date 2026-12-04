@@ -154,6 +154,7 @@ const zh: Translation<typeof en> = {
   'systemActivity.rule.global': '全局规则',
   'systemActivity.rule.agent': 'Agent {agent} 的规则',
   'systemActivity.rule.defaultAction': '默认动作',
+  'systemActivity.rule.ceiling': '运营方限制',
 }
 
 export default zh

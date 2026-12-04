@@ -199,7 +199,7 @@ const RULE_EFFECTS: Readonly<Record<string, ActivityKey>> = { allow: 'systemActi
 
 /** One deciding rule: its policy layer, rule and effect. */
 export function activityRuleLabel(rule: { layer: string; id: string; effect: string }): string {
-  const layer = rule.layer === 'global' ? t('systemActivity.rule.global') : rule.layer === 'ceiling' ? 'Operator restriction' : rule.layer.startsWith('agent:') ? t('systemActivity.rule.agent', { agent: rule.layer.slice(6) }) : rule.layer
+  const layer = rule.layer === 'global' ? t('systemActivity.rule.global') : rule.layer === 'ceiling' ? t('systemActivity.rule.ceiling') : rule.layer.startsWith('agent:') ? t('systemActivity.rule.agent', { agent: rule.layer.slice(6) }) : rule.layer
   const id = rule.id === 'defaultAction' ? t('systemActivity.rule.defaultAction') : rule.id
   return `${layer} · ${id} · ${RULE_EFFECTS[rule.effect] ? t(RULE_EFFECTS[rule.effect]) : humanize(rule.effect)}`
 }

@@ -28,7 +28,7 @@ export async function requestAgentFileDownloadUrl(url: string, signal?: AbortSig
   const endpoint = new URL(resourceUrl)
   endpoint.pathname += '/download'
   endpoint.search = ''
-  return requestSignedDownload(endpoint, resourceUrl, Object.fromEntries(resourceUrl.searchParams), signal, 'File unavailable')
+  return requestSignedDownload(endpoint, resourceUrl, Object.fromEntries(resourceUrl.searchParams), signal, t('timeline.files.fileUnavailable'))
 }
 
 export async function requestImageDownloadUrl(src: string, fileName: string, signal?: AbortSignal): Promise<string> {

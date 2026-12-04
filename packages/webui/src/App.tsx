@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
@@ -1043,7 +1044,7 @@ function App() {
   }
 
   const requestEmbeddedCode = (target: CodeTarget, request: CodeOpenRequest): Promise<unknown> => {
-    if (!codeMaster && target.nodeId === 'master') return Promise.reject(new Error('Choose a Node to open in Code.'))
+    if (!codeMaster && target.nodeId === 'master') return Promise.reject(new Error(t('chat.codeLaunch.chooseNode')))
     let frame = codeFrames.get(target.nodeId)
     if (!frame) {
       frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, request.kind === 'openCommit' ? undefined : target, { embedded: true, nodeId: target.nodeId }).toString())

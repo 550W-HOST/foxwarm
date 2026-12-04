@@ -1,6 +1,6 @@
 # Unit: WebUI token sign-in
 
-Files: packages/webui/src/login.html, packages/webui/src/login.css, packages/webui/src/login.ts, packages/webui/src/browserAuth.ts, packages/webui/build/loginHtml.ts, packages/webui/public/login.html, packages/webui/test/login.e2e.mjs
+Files: packages/webui/src/login.html, packages/webui/src/login.css, packages/webui/src/login.ts, packages/webui/src/loginText.ts, packages/webui/src/browserAuth.ts, packages/webui/build/loginHtml.ts, packages/webui/public/login.html, packages/webui/test/login.e2e.mjs
 Secondary files: packages/webui/vite.config.ts, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaders.css, packages/webui/src/theme/runtime.ts
 
 ## Purpose
@@ -21,7 +21,7 @@ For cookie-authenticated administrator and scoped requests, the server checks br
 
 - `renderLoginHtml` bundles `login.ts`, the real theme runtime/validator and built-in registry into the standalone document. It inlines canonical fox paths/loader CSS and view-specific CSS; no network-loaded script, stylesheet or font is required.
 - `loginHtmlPlugin` atomically refreshes `public/login.html` before Vite copies public assets. The backend can read that checked-in generated file without invoking frontend tools at request time. Vite development middleware renders fresh source at `/login.html`.
-- `mountLogin` owns form state, reveal/mask, bounded authentication, fragment handling and same-directory navigation. There is no application boot splash/minimum-delay gate on this page.
+- The independently served page bundles the two `login` catalogs and uses the browser-local locale before displaying the form. `mountLogin` owns form state, reveal/mask, bounded authentication, fragment handling and same-directory navigation. There is no application boot splash/minimum-delay gate on this page.
 - `public/login.html` is generated output, not an authoring source. Edit `packages/webui/src/login.*` or shared theme/fox inputs and run the WebUI build. Output is deterministic and does not contain installation configuration or live credentials.
 
 ## D-login-cookie-ownership

@@ -3,9 +3,11 @@
 import { createPortal } from 'react-dom'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { ExternalLink, RefreshCw, Trash2, X } from 'lucide-react'
+import { useI18n } from '../i18n/react'
+import type { PlainMessageKey } from '../i18n'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import {
-  deleteNodePreview, fetchNodePorts, isValidPort, openNodePreview, openPendingPreviewWindow, previewErrorMessage,
+  deleteNodePreview, fetchNodePorts, isValidPort, openNodePreview, openPendingPreviewWindow, previewErrorKey,
   type NodePorts, type NodePreview,
 } from '../nodePreviews'
 
@@ -13,14 +15,15 @@ const buttonClass = 'inline-flex items-center gap-1.5 rounded-lg border border-f
 const sectionTitleClass = 'text-xs font-medium text-fw-text-muted'
 
 export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarget; onClose: () => void }) {
+  const { t } = useI18n()
   const dialog = useRef<HTMLDialogElement>(null)
   const portInput = useRef<HTMLInputElement>(null)
   const mounted = useRef(false)
   const loadRequest = useRef<AbortController | null>(null)
   const [data, setData] = useState<NodePorts | null>(null)
   const [loading, setLoading] = useState(true)
-  const [loadError, setLoadError] = useState('')
-  const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState<PlainMessageKey | ''>('')
+  const [error, setError] = useState<PlainMessageKey | ''>('')
   const [manualPort, setManualPort] = useState('')
   const [pending, setPending] = useState<string | null>(null)
 
@@ -33,7 +36,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
       const result = await fetchNodePorts(node.id, request.signal)
       if (loadRequest.current === request) { setData(result); setLoadError('') }
     } catch (failure) {
-      if (loadRequest.current === request && !request.signal.aborted) setLoadError(previewErrorMessage(failure, 'Couldn’t load ports. Try again.'))
+      if (loadRequest.current === request && !request.signal.aborted) setLoadError(previewErrorKey(failure, 'previews.loadFailed'))
     } finally {
       if (loadRequest.current === request) { loadRequest.current = null; setLoading(false) }
     }
@@ -57,19 +60,19 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
   const open = (port: number) => {
     setError('')
     const target = openPendingPreviewWindow()
-    if (!target) { setError('Your browser blocked the new window. Allow pop-ups for this site and try again.'); return }
+    if (!target) { setError('previews.blocked'); return }
     const existing = data?.previews.find(preview => preview.port === port)
     setPending(`open:${port}`)
     void openNodePreview(target, node.id, port, existing)
       .then(() => { if (mounted.current && !existing) void load() })
-      .catch(failure => { if (mounted.current) setError(previewErrorMessage(failure, 'Couldn’t open the preview. Try again.')) })
+      .catch(failure => { if (mounted.current) setError(previewErrorKey(failure, 'previews.openFailed')) })
       .finally(() => { if (mounted.current) setPending(null) })
   }
 
   const submitManual = (event: FormEvent) => {
     event.preventDefault()
     const port = Number(manualPort.trim())
-    if (!manualPort.trim() || !isValidPort(port)) { setError('Enter a port from 1 to 65535.'); portInput.current?.focus(); return }
+    if (!manualPort.trim() || !isValidPort(port)) { setError('previews.invalidPort'); portInput.current?.focus(); return }
     open(port)
   }
 
@@ -83,7 +86,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
         void load()
       }
     } catch (failure) {
-      if (mounted.current) setError(previewErrorMessage(failure, 'Couldn’t delete the preview. Try again.'))
+      if (mounted.current) setError(previewErrorKey(failure, 'previews.deleteFailed'))
     } finally {
       if (mounted.current) setPending(null)
     }
@@ -91,8 +94,8 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
 
   const openButton = (port: number) => (
     <button type="button" className={buttonClass} disabled={pending === `open:${port}`} onClick={() => open(port)}
-      aria-label={`Open port ${port} in a new window`} title="Open in a new window" data-node-port-open={port}>
-      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />Open
+      aria-label={t('previews.openPort', { port })} title={t('previews.openNew')} data-node-port-open={port}>
+      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t('workbench.status.open')}
     </button>
   )
 
@@ -102,37 +105,37 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
     className="m-auto max-h-[92vh] w-[calc(100%-2rem)] max-w-lg overflow-y-auto rounded-2xl border border-fw-border bg-fw-surface p-5 text-fw-text shadow-xl backdrop:bg-black/50">
     <div className="mb-4 flex items-start justify-between gap-3">
       <div className="min-w-0">
-        <h2 id="node-ports-title" className="text-lg font-semibold text-fw-text-strong">Ports</h2>
+        <h2 id="node-ports-title" className="text-lg font-semibold text-fw-text-strong">{t('previews.ports')}</h2>
         <p className="truncate text-sm text-fw-text-muted">{node.displayName}{node.displayName !== node.id ? <span className="ml-1.5 font-mono text-xs">{node.id}</span> : null}</p>
       </div>
-      <button type="button" aria-label="Close ports" onClick={onClose} className="rounded p-1 hover:bg-fw-hover"><X size={20} /></button>
+      <button type="button" aria-label={t('previews.close')} onClick={onClose} className="rounded p-1 hover:bg-fw-hover"><X size={20} /></button>
     </div>
 
     <form onSubmit={submitManual} className="flex items-end gap-2" data-node-port-form>
-      <label className="min-w-0 flex-1 text-sm">Port
-        <input ref={portInput} aria-label="Port" inputMode="numeric" autoComplete="off" value={manualPort}
+      <label className="min-w-0 flex-1 text-sm">{t('previews.port')}
+        <input ref={portInput} aria-label={t('previews.port')} inputMode="numeric" autoComplete="off" value={manualPort}
           onChange={event => { setManualPort(event.target.value.replace(/[^0-9]/g, '').slice(0, 5)); setError('') }}
           className="mt-1 w-full rounded-lg border border-fw-border bg-fw-canvas px-3 py-2 font-mono text-sm text-fw-text-strong" />
       </label>
       <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"
-        disabled={!!pending?.startsWith('open:')} title="Open in a new window">
-        <ExternalLink className="h-4 w-4" aria-hidden="true" />Open
+        disabled={!!pending?.startsWith('open:')} title={t('previews.openNew')}>
+        <ExternalLink className="h-4 w-4" aria-hidden="true" />{t('workbench.status.open')}
       </button>
     </form>
-    {error ? <p role="alert" className="mt-2 text-sm text-fw-danger">{error}</p> : null}
+    {error ? <p role="alert" className="mt-2 text-sm text-fw-danger">{t(error)}</p> : null}
 
     <section className="mt-5" aria-labelledby="node-ports-listening">
       <div className="mb-1.5 flex items-center justify-between gap-2">
-        <h3 id="node-ports-listening" className={sectionTitleClass}>Listening</h3>
-        <button type="button" onClick={() => void load()} disabled={loading} aria-label="Refresh ports" title="Refresh"
+        <h3 id="node-ports-listening" className={sectionTitleClass}>{t('previews.listening')}</h3>
+        <button type="button" onClick={() => void load()} disabled={loading} aria-label={t('previews.refresh')} title={t('common.refresh')}
           className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text disabled:opacity-50">
           <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
         </button>
       </div>
-      {loadError ? <p role="alert" className="text-sm text-fw-danger">{loadError}</p>
-        : !data ? <p role="status" className="text-sm text-fw-text-muted">Loading…</p>
-        : !data.discoverySupported ? <p className="text-sm text-fw-text-muted" data-node-ports-unsupported>This Node doesn’t list its ports. Enter a port above.</p>
-        : data.ports.length === 0 ? <p className="text-sm text-fw-text-muted" data-node-ports-empty>No listening ports.</p>
+      {loadError ? <p role="alert" className="text-sm text-fw-danger">{t(loadError)}</p>
+        : !data ? <p role="status" className="text-sm text-fw-text-muted">{t('common.loading')}</p>
+        : !data.discoverySupported ? <p className="text-sm text-fw-text-muted" data-node-ports-unsupported>{t('previews.unsupported')}</p>
+        : data.ports.length === 0 ? <p className="text-sm text-fw-text-muted" data-node-ports-empty>{t('previews.emptyPorts')}</p>
         : <ul className="divide-y divide-fw-border-muted rounded-xl border border-fw-border" data-node-port-list>
           {data.ports.map(port => (
             <li key={port.port} className="flex items-center gap-3 px-3 py-2" data-node-port={port.port}>
@@ -145,8 +148,8 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
     </section>
 
     {data ? <section className="mt-5" aria-labelledby="node-ports-previews">
-      <h3 id="node-ports-previews" className={`${sectionTitleClass} mb-1.5`}>Previews</h3>
-      {data.previews.length === 0 ? <p className="text-sm text-fw-text-muted" data-node-previews-empty>No previews yet.</p>
+      <h3 id="node-ports-previews" className={`${sectionTitleClass} mb-1.5`}>{t('previews.previews')}</h3>
+      {data.previews.length === 0 ? <p className="text-sm text-fw-text-muted" data-node-previews-empty>{t('previews.emptyPreviews')}</p>
         : <ul className="divide-y divide-fw-border-muted rounded-xl border border-fw-border" data-node-preview-list>
           {data.previews.map(preview => (
             <li key={preview.id} className="flex items-center gap-3 px-3 py-2" data-node-preview={preview.id}>
@@ -155,7 +158,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
               {openButton(preview.port)}
               <button type="button" className="rounded p-1.5 text-fw-text-muted hover:bg-fw-hover hover:text-fw-danger disabled:opacity-50"
                 disabled={pending === `delete:${preview.id}`} onClick={() => void remove(preview)}
-                aria-label={`Delete preview of port ${preview.port}`} title="Delete preview" data-node-preview-delete={preview.id}>
+                aria-label={t('previews.deletePort', { port: preview.port })} title={t('previews.delete')} data-node-preview-delete={preview.id}>
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
               </button>
             </li>

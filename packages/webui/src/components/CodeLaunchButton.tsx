@@ -77,7 +77,7 @@ export default function CodeLaunchButton({
       <div className="mt-3 space-y-3">
         <div>
           <label className="mb-1 block text-xs font-medium uppercase tracking-wide text-fw-text-muted">{t('chat.codeLaunch.node')}</label>
-          {noNodes ? <div className="text-sm text-fw-text-muted">No nodes available.</div> : <NodeTargetSelect
+          {noNodes ? <div className="text-sm text-fw-text-muted">{t('chat.codeLaunch.noNodes')}</div> : <NodeTargetSelect
             value={draftNodeId}
             nodes={nodeTargets}
             requiredService="vscode-fs"

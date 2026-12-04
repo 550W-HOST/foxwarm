@@ -13,6 +13,7 @@ import { markIosStandaloneViewport, syncViewportHeight } from './viewportHeight'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
 import { isPreviewEnterPath } from './nodePreviews'
+import { useI18n } from './i18n/react'
 import { initializeLocale } from './i18n'
 
 const App = lazy(() => import('./App'))
@@ -53,6 +54,7 @@ const content = popupTarget
 type AuthSession = { role: 'webui'; identityId: string; sessionIds: string[] } | { role: 'admin' }
 
 function AuthenticatedWebUiRoot() {
+  const { t } = useI18n()
   const [auth, setAuth] = useState<AuthSession | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -74,7 +76,7 @@ function AuthenticatedWebUiRoot() {
   }, [])
   useEffect(() => { if (failed) markBootReady() }, [failed])
   // The preview entry page signs in at its own URL, which keeps the preview to continue to.
-  if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>Sign in again</a></div>
+  if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>{t('login.again')}</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
   return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}<BootReadySignal />{isStandaloneWebUi() && <BuildUpdateNotice />}</>
 }

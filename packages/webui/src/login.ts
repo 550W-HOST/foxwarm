@@ -1,3 +1,5 @@
+import { currentLocale, LOCALE_STORAGE_KEY } from './i18n/locale'
+import { loginText, type LoginKey } from './loginText'
 import { recoverBrowserCookie, signedInDestination, writeBrowserAuthCookie } from './browserAuth'
 import { initializeThemeRuntime } from './theme/runtime'
 
@@ -13,6 +15,32 @@ function mountLogin() {
   const submit = document.getElementById('submit') as HTMLButtonElement
   const label = document.getElementById('submitLabel')!
   const error = document.getElementById('error')!
+  const copy = document.getElementById('copyToken') as HTMLButtonElement
+  let copyKey: LoginKey = 'login.copyToken'
+  let submitKey: LoginKey = 'login.signIn'
+  let errorKey: LoginKey | null = null
+  const render = () => {
+    document.documentElement.lang = currentLocale()
+    document.title = loginText('login.title')
+    document.getElementById('login-title')!.textContent = loginText('login.signIn')
+    for (const field of document.querySelectorAll('label[for="token"], label[for="issuedToken"]')) field.textContent = loginText('login.accessToken')
+    input.placeholder = loginText('login.pasteToken')
+    reveal.title = loginText(input.type === 'password' ? 'login.showToken' : 'login.hideToken')
+    reveal.setAttribute('aria-label', reveal.title)
+    const [before, after] = loginText('login.hint').split('{command}')
+    const command = document.createElement('code')
+    command.textContent = 'foxwarmctl link'
+    document.getElementById('tokenHint')!.replaceChildren(before, command, after)
+    document.getElementById('saveTitle')!.textContent = loginText('login.saveTitle')
+    document.getElementById('saveHint')!.textContent = loginText('login.saveHint')
+    document.getElementById('continue')!.textContent = loginText('login.continue')
+    copy.textContent = loginText(copyKey)
+    label.textContent = loginText(submitKey)
+    error.textContent = errorKey ? loginText(errorKey) : ''
+  }
+  render()
+  window.addEventListener('storage', event => { if (!event.key || event.key === LOCALE_STORAGE_KEY) render() })
+  window.addEventListener('languagechange', render)
   let pending = false
   let request: AbortController | null = null
   const recovery = new AbortController()
@@ -21,12 +49,14 @@ function mountLogin() {
   void recoverBrowserCookie(recovery.signal, () => !pending && !edited).finally(() => window.clearTimeout(recoveryTimeout))
 
   const clearError = () => {
+    errorKey = null
     error.textContent = ''
     input.removeAttribute('aria-invalid')
   }
-  const fail = (message: string, invalid = false) => {
+  const fail = (message: LoginKey, invalid = false) => {
     document.body.dataset.state = 'idle'
-    error.textContent = message
+    errorKey = message
+    error.textContent = loginText(message)
     if (invalid) { input.setAttribute('aria-invalid', 'true'); input.focus({ preventScroll: true }) }
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) error.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 })
   }
@@ -35,14 +65,13 @@ function mountLogin() {
     const visible = input.type === 'password'
     input.type = visible ? 'text' : 'password'
     reveal.setAttribute('aria-pressed', String(visible))
-    reveal.setAttribute('aria-label', visible ? 'Hide token' : 'Show token')
-    reveal.title = visible ? 'Hide token' : 'Show token'
+    render()
   })
   form.addEventListener('submit', async event => {
     event.preventDefault()
     if (pending) return
     const token = input.value.trim()
-    if (!token) { fail('Enter your access token.', true); return }
+    if (!token) { fail('login.enterToken', true); return }
     recovery.abort()
     pending = true
     clearError()
@@ -50,7 +79,8 @@ function mountLogin() {
     reveal.disabled = true
     submit.disabled = true
     form.setAttribute('aria-busy', 'true')
-    label.textContent = 'Signing in…'
+    submitKey = 'login.signingIn'
+    label.textContent = loginText(submitKey)
     document.body.dataset.state = 'pending'
     const controller = new AbortController()
     request = controller
@@ -65,11 +95,11 @@ function mountLogin() {
       if (!response.ok) {
         if (result?.code === 'setup_used' || result?.code === 'setup_expired') {
           fail(result.code === 'setup_used'
-            ? 'This setup token has already been used. Sign in with your saved access token or ask your operator for a new setup token.'
-            : 'This setup token has expired. Ask your operator for a new one.', true)
+            ? 'login.setupUsed'
+            : 'login.setupExpired', true)
           return
         }
-        fail(response.status === 401 || response.status === 403 ? 'Invalid token. Try again.' : 'Couldn’t sign in. Try again.', response.status === 401 || response.status === 403)
+        fail(response.status === 401 || response.status === 403 ? 'login.invalidToken' : 'login.signInFailed', response.status === 401 || response.status === 403)
         return
       }
       const issued = typeof result?.instanceToken === 'string' ? result.instanceToken : null
@@ -79,7 +109,8 @@ function mountLogin() {
       input.value = ''
       succeeded = true
       document.body.dataset.state = issued ? 'save-token' : 'success'
-      label.textContent = 'Signed in'
+      submitKey = 'login.signedIn'
+      label.textContent = loginText(submitKey)
       if (issued) {
         form.hidden = true
         document.getElementById('login-title')!.hidden = true
@@ -87,21 +118,20 @@ function mountLogin() {
         const field = document.getElementById('issuedToken') as HTMLInputElement
         field.value = issued
         document.getElementById('saveTitle')!.focus()
-        const copy = document.getElementById('copyToken') as HTMLButtonElement
         copy.onclick = async () => {
           field.select()
-          try {
-            await navigator.clipboard.writeText(field.value)
-            copy.textContent = 'Copied'
-          } catch { if (document.execCommand('copy')) copy.textContent = 'Copied' }
+          try { await navigator.clipboard.writeText(field.value) }
+          catch { if (!document.execCommand('copy')) return }
+          copyKey = 'login.copied'
+          copy.textContent = loginText(copyKey)
         }
         document.getElementById('continue')!.onclick = () => location.replace(signedInDestination())
         return
       }
       window.setTimeout(() => location.replace(signedInDestination()), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 180)
     } catch {
-      if (timedOut) fail('Connection timed out. Try again.')
-      else if (!controller.signal.aborted) fail('Couldn’t connect. Try again.')
+      if (timedOut) fail('login.timedOut')
+      else if (!controller.signal.aborted) fail('login.connectFailed')
     } finally {
       window.clearTimeout(timeout)
       if (request === controller) request = null
@@ -112,7 +142,8 @@ function mountLogin() {
         reveal.disabled = false
         submit.disabled = false
         form.removeAttribute('aria-busy')
-        label.textContent = 'Sign in'
+        submitKey = 'login.signIn'
+        label.textContent = loginText(submitKey)
       }
     }
   })
@@ -129,7 +160,7 @@ function mountLogin() {
         if (typeof form.requestSubmit === 'function') form.requestSubmit()
         else form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
       }
-    } catch { fail('Invalid sign-in link.') }
+    } catch { fail('login.invalidLink') }
   } else if (matchMedia('(pointer: fine) and (min-width: 701px)').matches) {
     input.focus({ preventScroll: true })
   }
