@@ -47,6 +47,15 @@ internal sealed class ResponsesWsSteering(
         long terminalAt = 0;
         Task<bool>? arrival = null;
         Task<JsonObject>? frame = null;
+        bool NeedsOrdinaryContinuation(JsonObject parent) =>
+            !request.SettingsUnchanged()
+            || request.NeedsSafePoint(
+                new ChatResult(
+                    null,
+                    ResponsesCanonicalConverter.BuildUsage(parent["usage"] as JsonObject)
+                )
+            );
+
         void Log(string outcome, string? code = null)
         {
             if (batch is null)
@@ -134,7 +143,9 @@ internal sealed class ResponsesWsSteering(
                             )
                         )
                             throw new IOException("Unexpected Responses WebSocket successor.");
-                        if (token.IsCancellationRequested)
+                        // The owner can refresh its prompt or finish a compact plan while
+                        // the completed parent is waiting for this successor.
+                        if (token.IsCancellationRequested || NeedsOrdinaryContinuation(terminal))
                             return terminal;
                         var parent = terminal;
                         terminal = null;
@@ -230,10 +241,9 @@ internal sealed class ResponsesWsSteering(
                     return terminal;
                 terminalAt = clock.GetTimestamp();
                 ConfirmedParent = true;
-                var usage = ResponsesCanonicalConverter.BuildUsage(terminal["usage"] as JsonObject);
                 // The ordinary continuation consumes the correction and performs threshold
                 // maintenance, including the mandatory context-limit fence, before a new request.
-                if (request.NeedsSafePoint(new ChatResult(null, usage)))
+                if (NeedsOrdinaryContinuation(terminal))
                     return terminal;
                 if (
                     (terminal["output"] as JsonArray ?? []).Any(item =>

@@ -211,14 +211,14 @@ internal sealed class SessionChatService(
                         var now = catalog.Select(state.AuthorityEnvelope);
                         return now.RawModel == selectedRawModel
                             && now.RawEffort == rawEffort
+                            && !state.Queue.Any(item => item.Type == QueueItemType.CompactCommit)
                             && (
                                 SessionWait.Text(
                                     state.AuthorityEnvelope["persistentMemorySnapshot"]
                                 ) ?? ""
                             ) == capturedSnapshot;
                     }),
-                steeringNeedsSafePoint: parent =>
-                    hosted.Compactor.Active || hosted.Compactor.NeedsThresholdMaintenance(parent)
+                steeringNeedsSafePoint: parent => hosted.Compactor.NeedsThresholdMaintenance(parent)
             );
         }
         catch (SessionTurnShutdownException)
