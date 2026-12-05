@@ -54,4 +54,4 @@ The original Conversation projection is merged from the retained frontend rather
 
 `mainHostSessionCreation.e2e.mjs` drives the built original new-Session/new-Agent dialogs against a disposable normal host, verifies main and Agent-scoped automatic IDs, explicit leaf identity, fresh persisted defaults, root-first ordering and reload. It also verifies unavailable/available launcher presentation in the original App and embedded sidebar, persisted Claude runtime selection through both actual callbacks and no wrapper invocation during metadata reads or creation. It does not replace existing standalone frontend acceptance or qualify live external channels.
 
-`dotnet/Foxwarm.Tests/scripts/qualify-http-compatibility.mjs` drives the unchanged public Multica bin against disposable Main and a synthetic Responses peer, captures real success/error tool commits, queued runtime state and failure presentation, and checks the existing WebSocket handshake.
+`npm run test:published` exercises the unchanged public Multica bin against an owned HTTP/SSE peer and the original App against published Main.

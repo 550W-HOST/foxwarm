@@ -16,8 +16,8 @@ The full-Unicode lowercase oracle and `dotnet/scripts/generate-source-lowercase.
 ## Source assets and consumers
 
 - Feature directories contain xUnit tests and feature-local fixtures such as MCP peers, Python exec peers and ToolScript JSON. Their project copy rules remain local to those consumers.
-- `Fixtures/` contains frozen-source and platform JavaScript oracles, controlled SDK/channel/browser peers, schema-level seeds, recorded state snapshots (`snapshots/`, restored by `state-snapshot.mjs`) and parity corpora. Session, catalog, image, tool, timer and Vector tests invoke these files directly; original-App drivers also use the Archive, Worker-store and snapshot seeds. Some oracles execute frozen `git show` source. Their recorded revision/path pairs continue to identify historical source, not the current directory layout.
-- `scripts/` contains the standalone HTTP/restart driver and `qualify-*.mjs` controlled-host checks. These are focused entry points, separate from the normal suite's discovery.
+- `Fixtures/` contains frozen-source and platform JavaScript oracles, controlled SDK/channel/browser peers, schema-level seeds, recorded state snapshots (`snapshots/`, restored by `state-snapshot.mjs`) and parity corpora. Session, catalog, image, tool and Vector tests invoke these files directly; original-App drivers also use the Archive, Worker-store and snapshot seeds. Some oracles execute frozen `git show` source. Their recorded revision/path pairs continue to identify historical source, not the current directory layout.
+- `scripts/` contains standalone Shell and native Node onboarding qualification. These are focused entry points, separate from the normal suite's discovery.
 - `../Foxwarm.DevTools/` implements managed probe commands. Its build copies `Fixtures/parity-corpus.json` and `Fixtures/responses-stream-corpus.json` under their existing output names so the commands also work without an explicit corpus argument.
 - `../scripts/` contains build/publish/source-generation helpers. Optional HEIC preparation is documented in [native image prerequisites](../../docs/native-image-prerequisites.md).
 
@@ -30,10 +30,10 @@ TypeScript-era data comes from schema-level seeds and snapshots recorded at the 
 ## Controlled-host checks
 
 ```sh
-python3 dotnet/Foxwarm.Tests/scripts/host-e2e.py
-node dotnet/Foxwarm.Tests/scripts/qualify-onboarding-address.mjs
+node dotnet/Foxwarm.Tests/scripts/qualify-shell-reconnect.mjs
+node dotnet/Foxwarm.Tests/scripts/qualify-native-onboarding.mjs --archive /path/to/qualified-native-cli-node.tar.gz
 ```
 
-The HTTP driver uses the Debug host output, disposable data, a synthetic local provider and clean process restarts. Its missing/corrupt idle-authority checks keep the host and catalog list available, then require semantic admission to fail without provider work, authority recreation or Archive reconstruction. Mandatory recovery startup failures are covered separately by the managed admission and original-App recovery tests. Qualification scripts use their existing owned-host/peer setup; feature-specific requirements and evidence live in the corresponding Code Index unit. The optional `Fixtures/qqbot-browser.mjs` peer is launched by `QQBotHostTests` with `FOXWARM_QQBOT_BROWSER=1` after the original WebUI is built and Chromium is available.
+These checks use disposable data and owned host/peer processes. The native onboarding check requires a complete release archive. The optional `Fixtures/qqbot-browser.mjs` peer is launched by `QQBotHostTests` with `FOXWARM_QQBOT_BROWSER=1` after the original WebUI is built and Chromium is available.
 
 Fault/hold tests use internal construction callbacks or owned SQL triggers; the normal host has no marker-file control protocol. Fixed identity-copy/finishing crash checkpoints use the existing DevTools `session-restart` harness. Normal launcher/App tests remain separate from exact held-write owner tests; their split does not qualify the former combined launcher-loss/deadline fault timing.
