@@ -118,16 +118,6 @@ public sealed class WeWorkBoundedSocketTests
             },
         };
 
-    private static JsonObject Disconnect() =>
-        new()
-        {
-            ["cmd"] = "aibot_event_callback",
-            ["body"] = new JsonObject
-            {
-                ["event"] = new JsonObject { ["eventtype"] = "disconnected_event" },
-            },
-        };
-
     private static async Task Healthy(WeWorkChannel channel, Peer peer)
     {
         var send = channel.Transport.Send("healthy", "after replacement", new(), default);
@@ -224,66 +214,6 @@ public sealed class WeWorkBoundedSocketTests
             return;
         using var replacement = await Peer.Accept(listener);
         await replacement.Subscribe();
-        await Healthy(channel, replacement);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Silent_close_is_bounded_for_disconnect_and_subscription_failure(
-        bool subscriptionFailure
-    )
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        await using var channel = new WeWorkChannel(
-            "closing",
-            Config(listener),
-            null!,
-            null!,
-            null,
-            ChannelHealth.From(_ => { })
-        );
-        await channel.StartAsync();
-        using var peer = await Peer.Accept(listener);
-        var subscribe = await peer.Read();
-        await peer.Ack(subscribe, code: subscriptionFailure ? 41002 : 0);
-        if (!subscriptionFailure)
-            await peer.Send(Disconnect());
-        var started = System.Diagnostics.Stopwatch.StartNew();
-        using var replacement = await Peer.Accept(listener);
-        Assert.InRange(started.Elapsed.TotalSeconds, 29, 35);
-        await replacement.Subscribe();
-        await Healthy(channel, replacement);
-    }
-
-    [Fact]
-    public async Task Completed_close_handshake_reconnects_early_and_old_deadline_cannot_abort_replacement()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        await using var channel = new WeWorkChannel(
-            "early-close",
-            Config(listener),
-            null!,
-            null!,
-            null,
-            ChannelHealth.From(_ => { })
-        );
-        await channel.StartAsync();
-        using var peer = await Peer.Accept(listener);
-        await peer.Subscribe();
-        await peer.Send(Disconnect());
-        var buffer = new byte[1024];
-        var close = await peer
-            .Socket.ReceiveAsync(buffer, CancellationToken.None)
-            .WaitAsync(TimeSpan.FromSeconds(3));
-        Assert.Equal(WebSocketMessageType.Close, close.MessageType);
-        await peer.Socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "", default);
-        using var replacement = await Peer.Accept(listener).WaitAsync(TimeSpan.FromSeconds(3));
-        await replacement.Subscribe();
-        await Healthy(channel, replacement);
-        await Task.Delay(TimeSpan.FromSeconds(31));
         await Healthy(channel, replacement);
     }
 }

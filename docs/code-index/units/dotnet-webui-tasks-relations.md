@@ -22,4 +22,4 @@ Task UI/API work is implemented with task-id child attachment, typed handoff rec
 
 ## Tests
 
-`FirstRunWelcomeTests.cs` (send-key default record and its preservation); `WebUiRealtimeRevisionTests.cs`; `SessionCatalogTests.cs`; `TaskStoreTests.cs`; catalog relation/query tests.
+`WebUiStartupTests` exercises authenticated task creation, assignment, release and commenting through normal HTTP. The task routes share request decoding and error handling while retaining each operation's user or Session actor and result status.

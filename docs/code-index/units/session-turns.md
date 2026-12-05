@@ -92,7 +92,7 @@ Active provider/tool phases are transient. Wait state persists. Legacy busy fiel
 
 `CanonicalSequenceCueTests` covers final wrapper seq in active/Archive rows, nested/queued text retention and alternate child/fork builders.
 
-`StopWithoutRunningTurnTests` covers a processor that starts after an unobserved Stop; `SessionCommandEffectsTests` (`Stop_accepted_after_the_turn_last_checked_it_does_not_block_later_input`, `Stop_on_an_idle_Session_leaves_no_stopping_state`) covers `/stop`, the `stop_session` handler and the WebUI Stop runtime call landing after the turn's last check, followed by a user message, Task notification, timer or wait wake, and an idle Stop with passive input and a wait. `MainLocalToolsStopTests` checks self Stop through real batch and native ToolScript calls, truthful current-call receipts, ordered unstarted results, and an independent script timer that still executes while the foreground owner is stopping.
+`StopWithoutRunningTurnTests` covers a processor that starts after an unobserved Stop. `MainLocalToolsStopTests` checks self Stop through real batch and native ToolScript calls, truthful current-call receipts, ordered unstarted results, and an independent script timer that still executes while the foreground owner is stopping.
 
 `SessionShutdownTests.Normal_manager_shutdown_cancels_foreground_pure_VM_work_after_grace` uses an ordinary loopback provider and native `run_script` to qualify normal manager shutdown directly and after Stop/Run queued, without replacing production grace/cancellation deadlines. Prior foreground controls do not preempt pure VM work; shutdown cancels its worker and preserves the existing queued-input policy.
 

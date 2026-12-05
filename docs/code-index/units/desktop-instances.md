@@ -1,7 +1,7 @@
 # Unit: Desktop instances
 
-Files: `dotnet/Foxwarm/DesktopInstances.cs`, `dotnet/Foxwarm/DesktopAuthCookie.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Local.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Instances.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Local.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Instances.cs`, `packages/webui/src/components/InstanceBrand.tsx`, `dotnet/Foxwarm.Tests/Channels/DesktopInstancesTests.cs`, `dotnet/Foxwarm.Tests/Channels/DesktopAuthCookieTests.cs`, `packages/webui/test/instanceBrand.test.mjs`
-Secondary files: `dotnet/Foxwarm/DesktopNavigation.cs`, `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.cs`, `dotnet/Foxwarm.Desktop/DesktopWebViews.cs`, `dotnet/Foxwarm.Desktop/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop/DesktopNative.cs`, `dotnet/Foxwarm.Desktop/DesktopPopupWindow.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopPopupWindow.cs`, `dotnet/Foxwarm.Tests/Channels/DesktopNavigationTests.cs`, `packages/webui/src/components/Sidebar.tsx`, `packages/webui/src/windowFrame.ts`, `packages/webui/src/index.css`, `packages/webui/test/windowFrame.e2e.mjs`
+Files: `dotnet/Foxwarm/DesktopInstances.cs`, `dotnet/Foxwarm/DesktopAuthCookie.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Local.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Instances.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Local.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Instances.cs`, `packages/webui/src/components/InstanceBrand.tsx`, `packages/webui/test/instanceBrand.test.mjs`
+Secondary files: `dotnet/Foxwarm/DesktopNavigation.cs`, `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.cs`, `dotnet/Foxwarm.Desktop/DesktopWebViews.cs`, `dotnet/Foxwarm.Desktop/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop/DesktopNative.cs`, `dotnet/Foxwarm.Desktop/DesktopPopupWindow.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopPopupWindow.cs`, `packages/webui/src/components/Sidebar.tsx`, `packages/webui/src/windowFrame.ts`, `packages/webui/src/index.css`, `packages/webui/test/windowFrame.e2e.mjs`
 
 ## Purpose
 
@@ -49,9 +49,6 @@ When the main window's document fails to load (unreachable host, DNS, TLS, refus
 
 ## Tests
 
-- `DesktopInstancesTests.cs`: URL normalization and rejection, labels, settings round trip through the file (remove the selected remote selects local, no temporary file left), unusable settings, the stop confirmation counts, the menu message's exact schema against frame-region messages.
-- `DesktopAuthCookieTests.cs`: the local sign-in cookie's name, escaped value, host, path, lifetime, Secure only over HTTPS, and SameSite=Lax.
-- `DesktopNavigationTests.cs`: a remote scope with a base path (in, sibling paths, other scheme, port and case), its frame selection, and the document condition with escaping.
 - `instanceBrand.test.mjs`: emoji and name or the logo and name, each field on its own, the button only with a host, and the message sent only through an existing top-level host channel.
 - `windowFrame.e2e.mjs` brand-row cases: the browser shows the configured emoji and name as a plain heading, light and dark; under a Windows host the brand is a centred title-row button outside every drag rectangle, and one click sends exactly one `instance-menu` message with its rectangle; after the macOS lights the default shows the logo only and a configured instance its emoji and a name that fits, light and dark; a name that doesn't fit (with an emoji, and a long one with the logo) leaves the glyph alone in a button that still has the instance's accessible name, the freed width drags, and widening the sidebar brings the name back into the button until it is narrowed again; under Windows a long name stays truncated. Every case holds the region contract.
 

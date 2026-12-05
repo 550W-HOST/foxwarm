@@ -1,6 +1,6 @@
 # Unit: Packed and loose HTTP resources
 
-Files: `dotnet/Foxwarm/HttpAssets.cs`, `scripts/asset-pack.mjs`, `scripts/asset-pack.test.mjs`, `dotnet/Foxwarm.Tests/Channels/HttpAssetsTests.cs`
+Files: `dotnet/Foxwarm/HttpAssets.cs`, `scripts/asset-pack.mjs`, `scripts/asset-pack.test.mjs`
 
 Integration references: [host ingress](./host-runtime.md), [Code resources](./code-services.md), [delivery graph](./core-delivery-cli.md#build-and-resource-boundary), [release packages](./release-packages.md).
 
@@ -32,4 +32,4 @@ The abstraction retains loose serving for ordinary development and old installat
 
 ## Tests
 
-The writer tests cover deterministic single-representation output, original metadata, extraction, traversal, duplicate/symlink input refusal, extent validation and original-content verification. `HttpAssetsTests` runs actual HTTP requests through the compression middleware for loose/packed range parity, ETag/304, HEAD, negotiation, decoded length, non-recompression, malformed paths/extents and live replacement with an old response still open. `mainHostCodeResources.e2e.mjs` checks actual JavaScript token colors and the built-in Markdown webview, refusing required-resource HTTP failures. The original Code/WebUI browser fixtures and package qualification exercise cross-language writer/reader interoperability through the delivered resources.
+The writer tests cover deterministic single-representation output, original metadata, extraction, traversal, duplicate/symlink input refusal, extent validation and original-content verification. `mainHostCodeResources.e2e.mjs` checks actual JavaScript token colors and the built-in Markdown webview, refusing required-resource HTTP failures. The original Code/WebUI browser fixtures and package qualification exercise cross-language writer/reader interoperability through the delivered resources.
