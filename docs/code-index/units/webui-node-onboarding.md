@@ -1,7 +1,7 @@
 # Unit: webui-node-onboarding
 
-Files: packages/webui/src/components/NodeOnboardingModal.tsx, packages/webui/src/components/NodeReconnectPanel.tsx, packages/webui/src/nodeSetupPlatforms.ts, packages/webui/src/components/NodeSetupQr.tsx, packages/webui/src/components/AndroidPairingDetails.tsx, packages/webui/test/nodeSetupPlatforms.test.mjs
-Secondary files: packages/webui/src/nodeAppPairing.ts, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/components/SystemNodes.tsx, packages/webui/src/nodeTargets.ts, dotnet/Foxwarm.Tests/scripts/qualify-shell-onboarding.mjs
+Files: packages/webui/src/components/NodeOnboardingModal.tsx, packages/webui/src/components/NodeReconnectPanel.tsx, packages/webui/src/nodeSetupPlatforms.ts, packages/webui/src/components/NodeSetupQr.tsx, packages/webui/src/components/AndroidPairingDetails.tsx
+Secondary files: packages/webui/src/nodeAppPairing.ts, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/components/SystemNodes.tsx, packages/webui/src/nodeTargets.ts
 
 ## Purpose
 
@@ -53,4 +53,4 @@ Provides friendly, explicitly invoked Node setup and pending approval inside the
 
 ## Tests
 
-`nodeAppPairing.test.mjs` covers the link encoding and the unique name suggestion. `nodeSetupPlatforms.test.mjs` covers the launch-facts mapping for every reported launch method and its way back, Android and Browser refusal, platform detection for each platform, ChromeOS, iPhone, iPadOS and unknown agents, the platform and method order and the launcher options per platform. Its pairing and pre-created-token passes include macOS CLI and macOS Interactive CLI.
+Its pairing and pre-created-token passes include macOS CLI and macOS Interactive CLI.

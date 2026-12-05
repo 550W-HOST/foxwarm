@@ -79,4 +79,6 @@ or cross-route duplicate-delivery mechanism.
 
 `WeWorkCallbackTests` qualifies the configured callback listener, conditional signatures, XML/JSON, passive encryption, refresh and deduplication through real Router ingress. `WeWorkSocketTests` exercises subscription, fragmented callbacks, heartbeat, request-ID ACK sequencing, timeout and reconnect. `WeWorkBoundedSocketTests` stops reading a real connection while concurrent file chunks write; it checks deadlines, cancellation, stop and a healthy non-replaying successor.
 
-`packages/webui/test/mainHostWeWork.e2e.mjs` exercises the original prefixed WebUI, Setup reload/status and normal Main/provider/Router with local AIBot peers, busy no-tool followup, direct/unified/native text and multi-chunk file tools, generated images and canonical browser final output, including the passive process/answer fold. These fixtures do not qualify real WeWork accounts, vendor permissions/entitlements, external callback reachability or live delivery. QQ, Main TUI and the final default Main/service cutover remain outside this adapter.
+These fixtures do not qualify real WeWork accounts, vendor permissions/entitlements, external callback reachability or live delivery. QQ, Main TUI and the final default Main/service cutover remain outside this adapter.
+
+`WeWorkSocketTests`, `WeWorkBoundedSocketTests` and `WeWorkCallbackTests` exercise synthetic local transport peers. Live vendor entitlements and externally reachable callbacks require separate qualification.

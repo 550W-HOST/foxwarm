@@ -1,6 +1,6 @@
 # Unit: Session sequence projection and deliverySeq
 
-Files: `dotnet/Foxwarm/Sessions/SessionManager.DeliverySeq.cs`, `dotnet/Foxwarm/Sessions/SessionSequenceProjection.cs`, `dotnet/Foxwarm/Sessions/SessionSequenceProjection.Links.cs`, `dotnet/Foxwarm/Sessions/SessionSequenceProjection.Parse.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveSequence.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveSequence.Paging.cs`, `dotnet/Foxwarm/Sessions/Storage/SessionCatalog.Sequence.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Sequence.cs`, `dotnet/Foxwarm.DevTools/SequenceBenchCommand.cs`, `dotnet/Foxwarm.Tests/Sessions/SessionSequenceProjectionTests.cs`, `dotnet/Foxwarm.Tests/Channels/WebUiSequenceRouteTests.cs`
+Files: `dotnet/Foxwarm/Sessions/SessionManager.DeliverySeq.cs`, `dotnet/Foxwarm/Sessions/SessionSequenceProjection.cs`, `dotnet/Foxwarm/Sessions/SessionSequenceProjection.Links.cs`, `dotnet/Foxwarm/Sessions/SessionSequenceProjection.Parse.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveSequence.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveSequence.Paging.cs`, `dotnet/Foxwarm/Sessions/Storage/SessionCatalog.Sequence.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Sequence.cs`, `dotnet/Foxwarm.DevTools/SequenceBenchCommand.cs`, `dotnet/Foxwarm.Tests/Sessions/SessionSequenceProjectionTests.cs`
 Secondary files: `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.ToolScript.cs`, `dotnet/Foxwarm/ToolScript/MainToolScript.HostCalls.cs`, `dotnet/Foxwarm/ToolScript/ToolScriptContext.cs`, `dotnet/Foxwarm/Sessions/TaskStore.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiAccess.cs`, `dotnet/Foxwarm.Tests/Sessions/ClaudeRuntimeTests.Tools.cs`
 
 ## Purpose
@@ -49,4 +49,3 @@ Page cost stays flat with depth and with the number of idle Sessions: the cached
 ## Tests
 
 - `SessionSequenceProjectionTests` exercises legacy inferred pairing when stored rows do not carry a delivery ID.
-- `WebUiSequenceRouteTests` covers the authenticated route for administrator and scoped identities.

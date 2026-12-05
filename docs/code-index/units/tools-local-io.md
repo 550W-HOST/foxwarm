@@ -57,8 +57,6 @@ Master and node execution use one timeout resolver. Finite values above the effe
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Tools/MainLocalToolsTests.FileUpdates.cs` (ordinary registered callers, mode/hardlink preservation, symlink authorization, exclusive collisions and partial patch effects); `MainExecCwdTests.cs`; `WindowsLocalToolsTests.cs` (Windows-only native shell/PTY paths); `MainFileDeliveryTests.cs`; `FileRetryLifetimeTests.cs`; `ExecParallelTests.cs`; `MainNativePathTests.cs`; `ExecDurationTests.cs` (real foreground/background/recovered process clocks); `NodePrivateCredentialTests.cs`; `MainLocalToolsTests.cs`; `WorkspacePatchTests.cs`; `ExactEditRegressionTests.cs`; `CompactLifecycleTests.cs` (paired failed-hunk feedback during repair).
-
 `mainHostFiles.e2e.mjs` covers bounded physical-line and directory reads, protected writes, cached-write scopes and restart through the original App. `mainHostNativeExec.e2e.mjs` qualifies log retention, Stop and process restart against the extracted Main package.
 
 `FileToolWrite.CopyPathAtomic` shares the existing same-directory temporary-file/rename owner with delivery/memory byte/text writes, not ordinary workspace updates. It streams a prepared local spool without a whole-file buffer; QQ Main-hosted inbound media is its channel-file caller. This does not change write overwrite, path-validation or file-publication guarantees.

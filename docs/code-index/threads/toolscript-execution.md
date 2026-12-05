@@ -39,4 +39,5 @@ Active `CancelAsync` requests the run token; the worker/host-call boundary settl
 - [ToolScript runtime](../units/toolscript.md)
 - [Unified tools](../units/tools-registry.md)
 - [Tool authorization](../units/tool-authorization.md)
-- `MainToolScriptTests`, `ToolScriptBudgetTests`, `ToolScriptHostTests`, `ToolScriptLifecycleTests`, `ToolScriptOwnershipTests`.
+
+`MainToolScriptTests`, `ToolScriptBudgetTests`, `ToolScriptHostTests` and `ToolScriptLifecycleTests` cover owned dispatch, bounded results, nested calls and persisted continuations.

@@ -30,6 +30,6 @@ Removed browser workspace routes stay removed. File downloads support explicit t
 
 ## Tests
 
-`WebUiUploadedFilesTests` checks staged path confinement and authorized upload revocation before input admission; `WebUiDownloadTests` checks signed path GET/HEAD using real bytes; `ImagePipelineTests.cs`; `ImageCodecTests.cs`; `ImageIdentityGuidanceTests.cs`; file-delivery and upload limit tests; `packages/webui/test/mainHostNodeFiles.e2e.mjs` qualifies original remote picker ingress, canonical images and tool-row downloads through real hosts/CLI clients.
-
 `ProviderFileConsumerTests` also checks over-byte browser originals through the existing executable Provider file path: selection alone keeps Main storage, binding uses the actual target, exact bytes survive, and provider hydration makes no additional transfer.
+
+`WebUiUploadedFilesTests` checks upload staging and authorization; `WebUiDownloadTests` checks signed downloads. `ImagePipelineTests`, `ImageCodecTests` and the App image-generation scenarios cover the image path.

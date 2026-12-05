@@ -183,11 +183,8 @@ The host API stays small and composable. Tool discovery remains the agent's resp
 
 `MainToolScriptTests` exercises a real file effect and fresh-runtime continuation. `ToolScriptLifecycleTests` checks historical snapshot refusal and waiting-record failures. Budget tests cover expanding worker messages and preserving a stored record when it cannot fit. `ToolScriptNumberHistoryTests` covers persisted run record numbers in canonical history. `ToolScriptTerminalWaitTests` exercises actual checkpoint restoration and terminal wait finalization.
 
-
 `ToolScriptBackgroundTests` covers inline completion, detach and one completion event, Stop during a real model turn's wait, explicit cancellation of unbudgeted computation, a detached `ask_agent` pause and its continuation, the wait cap, shutdown cancellation, unattended and foreground budget pauses, and bounded event text.
 
-`ToolScriptTerminalWaitTests` qualifies real Monty call forms, invalidation/pause/failure, nested completion, Task receipts, existing batch cleanup, explicit/old checkpoints, complete Session/Monty reopening, reauthorization and deleted-source validation. Normal controlled-provider turns cover terminal stop without another request and extensionless image return plus real owned exec completion/wake. `ToolScriptImageReturnTests` covers actual native read, all three top-level image carriers, preserved business data, outer blob externalization and Responses serialization.
-
-`ToolScriptStopSettlementTests` uses real native exec, ordinary Stop and a fresh actual provider request to check completed subcall/run records, receipt-print visibility, the original unprinted limitation, continued process tracking and normal completion events.
+`ToolScriptTerminalWaitTests` qualifies real Monty call forms, invalidation/pause/failure, nested completion, Task receipts, existing batch cleanup, explicit/old checkpoints, complete Session/Monty reopening, reauthorization and deleted-source validation. Normal controlled-provider turns cover terminal stop without another request and extensionless image return plus real owned exec completion/wake.
 
 Scheduled initial slices use the same VM/dispatcher/store without a caller model turn; [timer scheduling and unattended control](./tasks-timers.md#owner-bound-toolscript-timers) own that boundary. `ToolScriptTimerTests` covers real run/continuation/scheduled provenance, handoff/policy denial, saved timeout wait intent, and explicit one-shot/exec effects.

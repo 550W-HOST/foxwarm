@@ -34,6 +34,6 @@ node dotnet/Foxwarm.Tests/scripts/qualify-shell-reconnect.mjs
 node dotnet/Foxwarm.Tests/scripts/qualify-native-onboarding.mjs --archive /path/to/qualified-native-cli-node.tar.gz
 ```
 
-These checks use disposable data and owned host/peer processes. The native onboarding check requires a complete release archive. The optional `Fixtures/qqbot-browser.mjs` peer is launched by `QQBotHostTests` with `FOXWARM_QQBOT_BROWSER=1` after the original WebUI is built and Chromium is available.
+These checks use disposable data and owned host/peer processes. The native onboarding check requires a complete release archive.
 
 Fault/hold tests use internal construction callbacks or owned SQL triggers; the normal host has no marker-file control protocol. Fixed identity-copy/finishing crash checkpoints use the existing DevTools `session-restart` harness. Normal launcher/App tests remain separate from exact held-write owner tests; their split does not qualify the former combined launcher-loss/deadline fault timing.

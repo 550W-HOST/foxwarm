@@ -1,6 +1,6 @@
 # Unit: webui-timeline-usage-timing
 
-Files: packages/webui/src/components/conversationTiming.ts, packages/webui/src/components/timelineTime.ts, packages/webui/src/usageTiming.ts, packages/webui/test/usageTiming.test.mjs, packages/webui/test/timelineTime.test.mjs
+Files: packages/webui/src/components/conversationTiming.ts, packages/webui/src/components/timelineTime.ts, packages/webui/src/usageTiming.ts
 Secondary files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/timelineRows.ts
 
 ## Purpose

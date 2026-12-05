@@ -64,13 +64,11 @@ Persist approved authentication tokens only as hashes on the master; return plai
 
 ## Tests
 
-`NodeSessionRequestTests` covers all three negotiated generations, cold metadata listing, canonical aliases, count bounds, history text shapes, malformed/missing requests, reassignment during real cold admission, exact-connection replacement, shutdown cancellation and incompatible quarantine. `packages/webui/test/mainHostCliSessions.e2e.mjs` uses the unchanged actual TS `NodeClient` methods against an owned Main/local model: list/history/send, normal wrapped ingress and model reply, denied/reassigned/bound-Agent scope and cold Main restart. It does not launch a browser or claim a new CLI implementation.
+`packages/webui/test/mainHostCliSessions.e2e.mjs` uses the unchanged actual TS `NodeClient` methods against an owned Main/local model: list/history/send, normal wrapped ingress and model reply, denied/reassigned/bound-Agent scope and cold Main restart. It does not launch a browser or claim a new CLI implementation.
 
-`NodeAuthorizationTreeTests` and its lifecycle/admission parts cover actual direct/unified/native ToolScript admission, layered/global subtree rules, private credential non-effects, top-level/delegated roots, pairing, provider pre-effect denial and existing-ID ensure, full native socket cascade, concurrent admission, offline/restart/reference lifecycle, administrator/configured parent changes, configured limits and unchanged incoming scope. The legacy registry fixture removes the new tree fields, then verifies retained credentials and independent roots through child creation and reopen. `NodePolicyCliTests` also exercises parent/exact rules through the official CLI and Agent-less inbound SDK; `ProviderNodeRoutesTests` exercises administrator parent HTTP and scoped refusal.
+`NodeAuthorizationTreeTests` and its lifecycle/admission parts cover actual direct/unified/native ToolScript admission, layered/global subtree rules, private credential non-effects, top-level/delegated roots, pairing, provider pre-effect denial and existing-ID ensure, full native socket cascade, concurrent admission, offline/restart/reference lifecycle, administrator/configured parent changes, configured limits and unchanged incoming scope. The legacy registry fixture removes the new tree fields, then verifies retained credentials and independent roots through child creation and reopen.
 
-`NodeRemovalTests` covers hidden/default discovery, ordinary denial with credentials retained, offline removal persistence and no environment/placement changes. The Node file-consumer host driver exercises native offline removal, active removal, policy denial and reconnect rejection through official clients.
-
-`SessionExecutionNodeProjectionTests.cs` covers retained absent/null selection and explicit remote precedence, while leaving authority/cwd unchanged and cold Sessions unadmitted.
+The Node file-consumer host driver exercises native offline removal, active removal, policy denial and reconnect rejection through official clients.
 
 `NodeAuthorizationTreeTests.Admission` covers legacy registry reads and broken persisted ancestry. `NodeOnboardingHttpTests` exercises explicit credential creation and regeneration; `RemoteExecProtocolTests` checks durable admission and receipt ownership.
 
@@ -82,7 +80,7 @@ Authenticated Nodes-modal command generation selects an explicit `baseUrl`, othe
 
 Public template GETs instead substitute the validated first forwarded-host/Host and HTTP(S) forwarded/actual request protocol, as in the original bootstrap renderer. Invalid hosts produce an empty script default; configured public URLs and mount paths are not silently substituted into a downloaded script. Path-prefixed instructions supply an explicit host argument. All templates use this renderer, including the interactive alias; templates without a placeholder remain unchanged. These request-derived defaults are confined to bootstrap text and do not affect listening, authentication, cookies or global public-address capture.
 
-`NodeOnboardingHttpTests.cs` exercises real administrator/scoped/anonymous HTTP, direct command regeneration, per-method auth inputs, hash-only credential persistence/authentication after registry reload, unchanged Shell response, validation-before-reservation, competing creation, and injected precommit/committed persistence failures. `mainHostNodeOnboarding.e2e.mjs` uses the original built App and a fresh normal Main: modal pairing/approval, explicit creation, directory regeneration with the same token, original CLI authentication and cold Main reconnect. Incoming frontend-only behavior remains covered by the Source browser fixture; this host driver qualifies the translated backend boundary.
+`NodeOnboardingHttpTests` exercises explicit credential creation and regeneration across the original launcher methods. The [native release-archive driver](./native-node-bootstrap.md) checks real pairing, approval and reconnect with a qualified archive.
 
 ## Browser setup and ordinary cancellation
 

@@ -48,6 +48,6 @@ The original Conversation projection is merged from the retained frontend rather
 
 ## Tests
 
-`WebUiPromptSnapshotTests.cs` covers authenticated full/ranged history, exact text, empty snapshots, changed disk memory and captured-versus-later authority. `WebUiStartupTests.cs` and `SessionExecutionNodeProjectionTests.cs` cover startup and retained absent/null selection.
-
 `npm run test:published` exercises the unchanged public Multica bin against an owned HTTP/SSE peer and the original App against published Main.
+
+`WebUiStartupTests` covers normal listener startup and management token handling. `WebUiAccessTests` and `mainHostScopedAccess.e2e.mjs` cover administrator and scoped access.

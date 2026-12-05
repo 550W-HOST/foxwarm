@@ -1,6 +1,6 @@
 # Unit: webui-nodes
 
-Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/nodeAppPairing.ts, packages/webui/test/nodeAppPairing.test.mjs, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/useNodeDirectory.ts
+Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/nodeAppPairing.ts, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/useNodeDirectory.ts
 Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/components/NodePicker.tsx, packages/webui/src/App.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/utils.ts
 
 ## Purpose
@@ -33,10 +33,6 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 Reissue requires a second explicit confirmation. Its one-time response and copyable token or pairing code live only in the mounted dialog, with the platform, method and inputs frozen to the issued method. Closing aborts pending requests and discards late responses without retry or implicit revocation. No token enters browser storage or a request URL.
 
 Deletion previews descendants and requires a checked cascade confirmation when children exist. A mixed Provider subtree disables deletion and directs the operator to its Provider. Successful reissue/deletion reuse the ordinary directory refresh; no new realtime subscription is added. [Administrator API ownership](./external-nodes.md#administrator-node-maintenance) keeps authorization and revocation outside the UI.
-
-## Tests
-
-- `nodeAppPairing.test.mjs` decodes the link back to the exact payload, including non-ASCII and base64url-sensitive characters.
 
 ## Design decisions
 

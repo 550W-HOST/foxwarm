@@ -1,6 +1,6 @@
 # Unit: WebUI Setup view
 
-Files: packages/webui/src/components/SetupView.tsx, packages/webui/src/components/ModelSetupFormPanel.tsx, packages/webui/src/components/ToolAuthorizationPanel.tsx, packages/webui/src/components/McpServersPanel.tsx, packages/webui/src/components/WebUiBrandingSettings.tsx, packages/webui/src/components/NotificationSettings.tsx, packages/webui/src/setupModels.ts, packages/webui/test/setupModels.test.mjs, packages/webui/test/mainHostSetupAuthorization.e2e.mjs
+Files: packages/webui/src/components/SetupView.tsx, packages/webui/src/components/ModelSetupFormPanel.tsx, packages/webui/src/components/ToolAuthorizationPanel.tsx, packages/webui/src/components/McpServersPanel.tsx, packages/webui/src/components/WebUiBrandingSettings.tsx, packages/webui/src/components/NotificationSettings.tsx, packages/webui/src/setupModels.ts, packages/webui/test/mainHostSetupAuthorization.e2e.mjs
 Secondary files: packages/webui/package.json, packages/webui/src/yamlConfigSchemas.ts, packages/webui/src/components/SimpleCodeEditor.tsx, packages/webui/src/components/ThemeManager.tsx
 
 ## Purpose
@@ -79,7 +79,6 @@ Config-save feedback preserves the .NET `reload.available: false` restart notice
 - Chat's model popup opens/activates this singleton and requests Models focus through App.
 - Code's Setup custom editor mounts the same non-forced leaf view, accepts only the nonce-bound fixed Models-focus signal, and lets the extension own close/restore identity.
 - `onSetupChanged` lets App refresh setup/OOBE status after successful model/config/login changes. Model-cache refresh belongs to the leaf’s Models save path, so embedded Setup uses it too without requiring an App callback.
-- `setupModels.test.mjs` covers form ↔ YAML round trips for every API type and incomplete drafts, hand-written representable files, the non-representable cases that must stay in YAML, validation, placeholder/hosted-endpoint rules, presets and connection requests.
 - `mainHostSetupAuthorization.e2e.mjs` runs a real Main server: absent policy, scoped-identity `403` on both routes, an invalid save that leaves the file absent, a save the next tool call obeys inside the ten-second cache lifetime, a save refused after an Agent's `set_config` installed another policy (and through the route after a direct file edit), Reload, and an unusable active file reported by `GET`.
 - `mainHostFirstRun.e2e.mjs` saves Models through the built first-run surface, observes the resulting Session and setup exit, and verifies the welcome handoff.
 

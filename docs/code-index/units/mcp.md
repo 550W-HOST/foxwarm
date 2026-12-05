@@ -1,7 +1,7 @@
 # Unit: Outbound MCP client
 
 Files: `dotnet/Foxwarm/McpClient.Connections.cs`, `dotnet/Foxwarm/McpClient.External.cs`, `dotnet/Foxwarm/McpClient.ExternalResults.cs`, `dotnet/Foxwarm/McpClient.cs`, `dotnet/Foxwarm/McpClient.Authorizations.cs`, `dotnet/Foxwarm/McpClient.Setup.cs`, `dotnet/Foxwarm/McpConfiguration.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.SetupMcp.cs`
-Secondary files: `dotnet/Foxwarm.Tests/Mcp/McpServerSummaryTests.cs`, `dotnet/Foxwarm.Tests/Mcp/McpSetupTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`
+Secondary files: `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`
 
 ## Purpose
 
@@ -66,4 +66,4 @@ For HTTP transports, the token is a default Bearer Authorization header and expl
 
 ## Tests
 
-`OutboundMcpLifecycleTests` uses the official SDK peer for paged Session discovery and the Setup probe, stdio process reuse, owner-scoped HTTP connections, and SSE/auto cleanup. `OutboundMcpEnvironmentTests` checks the child environment on the executing platform. `OutboundMcpResultsTests` exercises internal normalization and native results. `mainHostMcp.e2e.mjs` exercises the original App, authenticated Main, process and transport boundaries, and Archive rows.
+`OutboundMcpLifecycleTests` uses the official SDK peer for paged Session discovery and the Setup probe, stdio process reuse, owner-scoped HTTP connections, and SSE/auto cleanup. `OutboundMcpEnvironmentTests` checks the child environment on the executing platform. `OutboundMcpResultsTests` exercises internal normalization and native results.

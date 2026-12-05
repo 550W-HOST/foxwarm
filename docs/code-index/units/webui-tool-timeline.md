@@ -1,6 +1,6 @@
 # Unit: webui-tool-timeline
 
-Files: packages/webui/src/toolCallActivity.ts, packages/webui/src/codeFileLinks.ts, packages/webui/src/components/CodeFileLink.tsx, packages/webui/test/codeFileLinks.test.mjs, packages/webui/src/components/ToolCallActivityContext.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ToolExecText.tsx, packages/webui/src/components/ToolScriptProgressContext.tsx, packages/webui/src/components/legacyEditCounts.ts, packages/webui/test/legacyEditCounts.test.mjs
+Files: packages/webui/src/toolCallActivity.ts, packages/webui/src/codeFileLinks.ts, packages/webui/src/components/CodeFileLink.tsx, packages/webui/src/components/ToolCallActivityContext.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ToolExecText.tsx, packages/webui/src/components/ToolScriptProgressContext.tsx, packages/webui/src/components/legacyEditCounts.ts
 Secondary files: packages/webui/src/components/ChatTimeline.tsx
 
 ## Purpose

@@ -2,8 +2,6 @@
 
 Files: `dotnet/Foxwarm/Vector/VectorService.cs`, `dotnet/Foxwarm/Vector/VectorWire.cs`, `dotnet/Foxwarm/Vector/VectorChild.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Vector.cs`
 
-Secondary files: `dotnet/Foxwarm.Tests/Vector/VectorStartupTests.cs`
-
 ## Purpose
 
 Provides the single enabled Vector owner and the small Main-facing facade used by committed Archive hooks, recall, history search and lifecycle. It is not Session Worker placement, a generic RPC registry, a Node provider or a second Main server.
@@ -41,4 +39,4 @@ Console and optional Desktop dispatch the private child branch before ordinary M
 
 ## Tests and limits
 
-`VectorStorageTests` exercises native indexing in each placement, disabled side effects, and replacement after worker loss with a held request. `VectorRecallTurnTests` uses ordinary Session ingress plus Responses and embedding peers to verify success and paired failure continuation in both placements. `qualify-vector-startup.mjs` exercises real Main startup with a corrupt local or child derived manifest versus fatal authoritative store corruption, as well as restart, shutdown and disabled mode. These disposable runtimes do not qualify Windows Desktop placement.
+`VectorStorageTests` covers local and child indexing, disabled startup and worker replacement. `VectorStartupRecoveryTests` checks that derived manifest corruption keeps the child unavailable until repair and reopening. `VectorSourceTimeTests` exercises historical source-time repair and retains content and vectors across it. `VectorRecallTurnTests` checks success and paired failure continuation through an ordinary Session turn. These disposable runtimes do not qualify Windows Desktop placement.

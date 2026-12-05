@@ -1,6 +1,6 @@
 # Unit: webui-pasted-text
 
-Files: packages/webui/src/pastedText.ts, packages/webui/src/components/PastedTextBlock.tsx, packages/webui/test/pastedText.test.mjs
+Files: packages/webui/src/pastedText.ts, packages/webui/src/components/PastedTextBlock.tsx
 Secondary files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/InlineComposerEditor.tsx
 
 ## Purpose

@@ -1,6 +1,6 @@
 # Unit: webui-sidebar-navigation
 
-Files: packages/webui/src/components/SidebarNav.tsx, packages/webui/src/components/NodesMenu.tsx, packages/webui/src/nodeLaunch.ts, packages/webui/test/nodeLaunch.test.mjs
+Files: packages/webui/src/components/SidebarNav.tsx, packages/webui/src/components/NodesMenu.tsx, packages/webui/src/nodeLaunch.ts
 Secondary files: packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/components/NodeOnboardingModal.tsx, packages/webui/src/components/TerminalList.tsx, packages/webui/src/App.tsx
 
 ## Purpose

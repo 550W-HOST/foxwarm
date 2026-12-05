@@ -49,8 +49,8 @@ Workbench, static, extension, filesystem, and Git routes use WebUI authenticatio
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Channels/CodeRoutesTests.cs` (Windows virtual drive root over HTTP, missing-assets setup page/status/cache contract, real served files/Git, native metadata/link/error/partial-rename behavior, missing Git, renamed asset identifiers, unchanged source bytes and auth); `NodeCodeServicesPathTests.cs` (Windows Node service mapping, virtual root, mutation refusal, mapped Git results and unchanged native/POSIX paths); `NodeServiceTransportTests.cs`
-
 `Workspace_migration_and_defaults_publish_complete_replacement_files` holds readers across actual bootstrap requests and checks that old handles retain the prior complete document while reopening the path yields the replacement. The original-App per-Node fixture awaits the originating frame’s request acknowledgement before reading its workspace or starting another launcher interaction; the acknowledgement includes Explorer focus completion.
 
 The original-App Code fixture records bounded palette input, focus and result state only when its requested command-result wait fails. It rethrows the original error and avoids DOM evaluation after a native dialog has been reported, since that dialog can block CDP. This separates command-entry state from later editor-open failures without changing command selection or its timeout.
+
+`CodeRoutesTests` covers HTTP Code routes, and `mainHostCode.e2e.mjs` drives the built workbench with a real Node, terminal, file edits and Git details.

@@ -49,4 +49,4 @@ Phase 1 found these in the code; they are not decisions. Phase 2's resolution fo
 
 ## Tests
 
-`ToolApprovalGateTests` covers an approved effect, rejection without execution and a deny installed during the wait. Its staging tests cover matching the source read and primary call, and requiring a separate approval for a nested call. `ToolAuthorizationEffectsTests.ApprovalFacts` checks that the fingerprint covers the request facts. `AgentRulesTreeTests.ApprovalStaging` exercises the candidate-input boundary.
+`ToolApprovalGateTests` covers an approved effect, rejection without execution and a deny installed during the wait. Its staging tests cover matching the source read and primary call, and requiring a separate approval for a nested call. `ToolAuthorizationEffectsTests.ApprovalFacts` checks that the fingerprint covers the request facts.

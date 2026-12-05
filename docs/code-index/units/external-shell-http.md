@@ -1,7 +1,7 @@
 # Unit: External Shell HTTP exec transport
 
 Files: `dotnet/Foxwarm/Nodes/NodeConnectionHub.Shell.cs`, `dotnet/Foxwarm/Nodes/NodeConnectionHub.ShellReports.cs`
-Secondary files: `dotnet/Foxwarm/Nodes/NodeConnectionHub.cs`, `dotnet/Foxwarm/Nodes/NodeConnectionHub.Exec.cs`, `dotnet/Foxwarm/Nodes/NodeRoutes.cs`, `dotnet/Foxwarm/Nodes/NodeBootstrap.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Nodes.cs`, `dotnet/Foxwarm/Foxwarm.csproj`, `dotnet/Foxwarm.Tests/Tools/ShellHttpTests.cs`, `packages/webui/test/mainHostShellHttp.e2e.mjs`, `templates/node/run-shell.sh`, `templates/node/run-shell.ps1`, `dotnet/Foxwarm.Tests/scripts/qualify-shell-reconnect.mjs`
+Secondary files: `dotnet/Foxwarm/Nodes/NodeConnectionHub.cs`, `dotnet/Foxwarm/Nodes/NodeConnectionHub.Exec.cs`, `dotnet/Foxwarm/Nodes/NodeRoutes.cs`, `dotnet/Foxwarm/Nodes/NodeBootstrap.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Nodes.cs`, `dotnet/Foxwarm/Foxwarm.csproj`, `dotnet/Foxwarm.Tests/Tools/ShellHttpTests.cs`, `templates/node/run-shell.sh`, `templates/node/run-shell.ps1`, `dotnet/Foxwarm.Tests/scripts/qualify-shell-reconnect.mjs`
 
 ## Purpose and contract owner
 
@@ -59,7 +59,4 @@ The original source Session/Agent, exec identity and grant are captured before d
 
 `ShellHttpTests` checks durable background acknowledgements and bounded octet-stream results through the actual HTTP server.
 
-`ShellHttpTests.Duration.cs` covers legacy/invalid/zero/positive metadata and exact background owner/receipt behavior.
-
-
-`mainHostShellHttp.e2e.mjs` downloads the actual bootstrap script, uses real sh/curl with a restricted BusyBox utility PATH when available, and schema-checks both ordinary model requests and the actual effectful native Monty exec arguments. It checks prefixed routes, rejected error/HTML/unmarked responses, cwd/exit/empty/no-newline/overlapping/binary samples, fractional timeout rounding, 4 MiB continuous output with observed bounded intermediate files, exact background waits across selection/move, strict-save and lost-response retries with one effect/receipt, delivered tasks across HTTP replacement, restart uncertainty and credential revocation. Four 95-second jobs run alongside two concurrent 35-second foreground calls while polling stays alive across the real 90-second boundary; a separately idle HTTP registration expires. It does not qualify physical routers, every BusyBox/curl build or a 24-hour wall-clock run.
+It checks prefixed routes, rejected error/HTML/unmarked responses, cwd/exit/empty/no-newline/overlapping/binary samples, fractional timeout rounding, 4 MiB continuous output with observed bounded intermediate files, exact background waits across selection/move, strict-save and lost-response retries with one effect/receipt, delivered tasks across HTTP replacement, restart uncertainty and credential revocation. Four 95-second jobs run alongside two concurrent 35-second foreground calls while polling stays alive across the real 90-second boundary; a separately idle HTTP registration expires. It does not qualify physical routers, every BusyBox/curl build or a 24-hour wall-clock run.

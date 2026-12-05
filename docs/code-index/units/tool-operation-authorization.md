@@ -207,7 +207,7 @@ Acceptance tests by phase:
 
 ## Tests
 
-Phase 1 adds `OperationAttributionTests` (attribution and decision equality) and the [catalog coverage tests](./tool-operation-catalog.md#coverage-and-conformance). Phase 2 tests are listed under [approval staging](./tool-operation-approval-staging.md#tests), phase 3 tests under [operation rules](./tool-operation-rules.md#tests).
+Phase 2 tests are listed under [approval staging](./tool-operation-approval-staging.md#tests), phase 3 tests under [operation rules](./tool-operation-rules.md#tests).
 
 ## Open Questions
 

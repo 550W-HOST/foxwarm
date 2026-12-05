@@ -115,5 +115,3 @@ Connection startup checks disposal before creating a missing PTY, so hiding or c
 The normal sole-tab header controls and empty-header pane movement use [Single-tab headers](./webui-workbench.md#single-tab-headers). Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
 
 `terminalInput.test.mjs` exercises delayed backlog parsing with xterm, live query replies, abandoned attempts and overflow.
-
-`terminalShortcuts.test.mjs` covers the shortcut and guard decisions and registry formatting.

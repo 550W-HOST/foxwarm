@@ -12,6 +12,8 @@
     "test:mermaid-policy": "node --test test/mermaidPolicy.test.mjs",
     "test:config-editor": "node --test test/configEditor.test.mjs",
     "test:theme-system": "node --test test/themeSystem.test.mjs",
+    "test:bounded-session-list": "node --test test/boundedSessionReplay.test.mjs",
+    "test:realtime": "node --test test/realtimeTransport.test.mjs",
     "preview": "vite preview",
     "test:demo-e2e": "node --test test/webuiDemo.e2e.mjs"
   },

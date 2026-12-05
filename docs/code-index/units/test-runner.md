@@ -1,7 +1,7 @@
 # Unit: local-test-runner
 
 Files: scripts/test/run-tests.mjs, scripts/test/test-inventory.mjs, scripts/test/native-main-warnings.mjs, scripts/test/test-process-env.mjs, scripts/test/test-process-env.cjs, scripts/test/test-isolation.test.mjs, scripts/test/prepare-browser.mjs, .github/workflows/tests.yml, docs/testing.md, global.json
-Secondary files: packages/webui/test/mainHostFixture.mjs, package.json, README.md, packages/webui/test/webuiReadiness.mjs, packages/webui/test/backendIsolation.e2e.mjs, packages/shared/src/nodeTools.test.ts, packages/shared/src/nodeFileTransfer.test.ts, packages/cli-node/src/sessionEventAck.test.ts
+Secondary files: packages/webui/test/mainHostFixture.mjs, package.json, README.md, packages/webui/test/webuiReadiness.mjs, packages/webui/test/backendIsolation.e2e.mjs, packages/shared/src/nodeFileTransfer.test.ts, packages/cli-node/src/sessionEventAck.test.ts
 
 ## Purpose
 

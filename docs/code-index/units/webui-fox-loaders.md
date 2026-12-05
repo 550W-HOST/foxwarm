@@ -1,7 +1,7 @@
 # Unit: WebUI fox loaders
 
 Files: packages/webui/src/updateReload.ts, packages/webui/src/components/FoxLoaders.tsx, packages/webui/src/components/FoxLoaders.css, packages/webui/src/components/FoxThinkingText.tsx, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaderPreview.tsx, packages/webui/src/boot.ts, packages/webui/src/boot.css, packages/webui/src/bootTypes.d.ts, packages/webui/build/bootHtml.ts
-Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.node.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/test/processingStatus.test.mjs
+Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.node.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx
 
 ## Purpose
 
@@ -46,8 +46,6 @@ Fatal bootstrap recovery uses a compact 88px fox, centered heading/action row, a
 - Failure during the exit cancels both timers and shows recovery as before. A build update or post-mount resource failure that arrives during the exit still waits for removal and then appears as the live notice.
 
 ## Verification
-
-`processingStatus.test.mjs` checks thinking/loading wiring without altering runtime action semantics.
 
 The HTML boot fixture loads its actual Vite configuration with the supported runner loader, allowing the retained resource-failure and geometry scenarios to run with read-only installed dependencies.
 

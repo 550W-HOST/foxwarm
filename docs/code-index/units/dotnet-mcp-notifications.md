@@ -42,4 +42,4 @@ Successful builtin sends use the existing ordinary tool result and trusted ToolS
 
 ## Qualification
 
-`McpNotificationTests` exercises actual ordinary/reception connection sharing, canonical User ingress, explicit direct/unified/ToolScript replies and dropped sends during a physical GET disconnect. `mainHostMcpNotifications.e2e.mjs` exercises two normal Main processes, a controlled provider, ordinary-output isolation, temporary WebUI text, the real wait wake and context retirement.
+`McpNotificationTests` exercises actual ordinary/reception connection sharing, canonical User ingress, explicit direct/unified/ToolScript replies and dropped sends during a physical GET disconnect.

@@ -49,4 +49,4 @@ Measured with the opt-in benchmark on an 8-CPU Linux machine (300,000 tool rows,
 
 ## Tests
 
-`ActivityIndexTests` checks real live indexing of targets, rules, denials, ToolScript subcalls, and read-versus-change filtering. `ActivityAttributionTests` checks that model recall cannot expose audit records. `WebUiSenderTests` covers the administrator route; `mainHostSystemActivity.e2e.mjs` exercises the original App against a real Main.
+`ActivityIndexTests` checks real live indexing of targets, rules, denials, ToolScript subcalls, and read-versus-change filtering. `ActivityAttributionTests` checks that model recall cannot expose audit records.

@@ -125,11 +125,10 @@ Preserve captured output whitespace exactly in foreground and timeout previews. 
 
 Legacy undated persistent-exec artifacts are migrated conservatively: only exact historical wrapper/user/paths names older than a full local-day boundary are archived per agent before unlink, and the migration records completion only after none remain. The current writer's date-co-located artifact contract is owned by [D-persistent-exec-date-co-located-artifacts](#d-persistent-exec-date-co-located-artifacts).
 
-
 ## Integration and tests
 
 Main's `createExecRuntime` supplies persistence and exact-owner completion dispatch. TypeScript CLI tools continue using their existing native managers and external-owner namespace contracts. The [.NET CLI adapter](./dotnet-cli-node.md#persistent-session-exec) preserves Session and external native namespaces and their distinct acknowledged lifecycles without importing Main’s different manager or Provider registry. 
 
 `nativeExecBackend.test.ts` exercises inherited output capture and Unicode path/status artifacts with real Windows PowerShell. `persistentExec.test.ts` loads a legacy registry entry and verifies removal only after acknowledgement. The CLI wire tests in `sessionEventAck.test.ts` exercise actual native launch, foreground handoff and completion delivery. Foreground cancellation semantics are canonical in [Stop and Run queued](../threads/message-processing-pipeline.md#d-pipeline-control-commands).
 
-`ExecCompletionTests` covers the completion text (complete, partial, empty, unavailable, no trailing LF, long-line, conversion and binary cases, one bounded window read, and the CLI-composed message); `ExecCompletionEventTests` covers a native completion's masked output inside its neutralized event frame, and `RemoteExecProtocolTests` the neutralized CLI completion. `ProviderFileConsumerTests.Exec` checks a Provider completion's tail read through the Node's files.
+`ProviderFileConsumerTests.Exec` checks a Provider completion's tail read through the Node's files.

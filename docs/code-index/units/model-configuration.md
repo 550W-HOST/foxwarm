@@ -106,8 +106,6 @@ Structured Models saves accept a `providers` array or the retained single-provid
 - Upgrade: an existing Session stored on an alias keeps its stored key and its effective-selection record, and its next request extends the same byte-identical prefix with no adoption row or recapture. Visible changes: replies through an alias no longer record `virtualModelKey` (journal `virtual_model_key` is null), and the Session's effective effort reports the leaf default instead of none.
 - Structured Setup keeps an alias as a string (`providerType: "alias"` in its drafts).
 
-`ToolAuthorizationEffectsTests.CanonicalModelKeys.cs` covers authorization in both directions.
-
 ### D-config-canonical-model-keys
 
 [2026-12-05, user decision] Every catalog entry is listed and reported under its canonical key: `provider/model` for a concrete model, including the only model of a single-model provider; the provider key for a concrete provider without models; the entry key for a virtual route. The bare provider key of a single-model provider (the original one-model-per-provider shape) stays an accepted lookup alias for the same leaf wherever a key is read: Session and child selections, the root `default`, virtual `targets`, `sameModelAs`, commands and tools.

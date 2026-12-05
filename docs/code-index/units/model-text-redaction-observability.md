@@ -1,7 +1,7 @@
 # Unit: Text redaction observability
 
 Files: `dotnet/Foxwarm/Models/TextRedactionStats.cs`, `dotnet/Foxwarm/Models/LlmRequestJournal.Redaction.cs`, `dotnet/Foxwarm/Models/TextRedactionView.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Redaction.cs`, `packages/webui/src/textRedaction.ts`, `packages/webui/src/components/SentVersionDialog.tsx`, `packages/webui/src/components/SystemUsageRedaction.tsx`, `packages/webui/test/textRedaction.test.mjs`, `packages/webui/test/mainHostTextRedaction.e2e.mjs`
-Secondary files: `dotnet/Foxwarm/Models/TextRedactionScope.cs`, `dotnet/Foxwarm/Models/TextRedactionChatService.cs`, `dotnet/Foxwarm/Models/TextRedactionProjection.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Sessions/UsageOverview.cs`, `dotnet/Foxwarm/Sessions/SessionPresentation.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiAccess.cs`, `packages/webui/src/components/ChatTimeline.tsx`, `packages/webui/src/components/ToolTimelineItems.tsx`, `packages/webui/src/components/timelineRows.ts`, `packages/webui/src/components/SystemUsage.tsx`, `dotnet/Foxwarm.Tests/Channels/TextRedactionHttpTests.cs`
+Secondary files: `dotnet/Foxwarm/Models/TextRedactionScope.cs`, `dotnet/Foxwarm/Models/TextRedactionChatService.cs`, `dotnet/Foxwarm/Models/TextRedactionProjection.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Sessions/UsageOverview.cs`, `dotnet/Foxwarm/Sessions/SessionPresentation.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiAccess.cs`, `packages/webui/src/components/ChatTimeline.tsx`, `packages/webui/src/components/ToolTimelineItems.tsx`, `packages/webui/src/components/timelineRows.ts`, `packages/webui/src/components/SystemUsage.tsx`
 
 ## Purpose
 

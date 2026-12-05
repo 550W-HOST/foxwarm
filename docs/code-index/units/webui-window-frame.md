@@ -1,6 +1,6 @@
 # Unit: WebUI window frame
 
-Files: `packages/webui/src/windowFrame.ts`, `packages/webui/src/components/WindowFrameEdges.tsx`, `packages/webui/public/manifest.json`, `packages/webui/test/windowFrame.test.mjs`, `dotnet/Foxwarm/DesktopFrameRegions.cs`, `dotnet/Foxwarm.Desktop/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopFrame.cs`, `dotnet/Foxwarm.Tests/Channels/DesktopFrameRegionsTests.cs`
+Files: `packages/webui/src/windowFrame.ts`, `packages/webui/src/components/WindowFrameEdges.tsx`, `packages/webui/public/manifest.json`, `dotnet/Foxwarm/DesktopFrameRegions.cs`, `dotnet/Foxwarm.Desktop/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopFrame.cs`
 Secondary files: `packages/webui/src/main.tsx`, `packages/webui/src/PopupWebUiApp.tsx`, `packages/webui/src/theme/browserChrome.ts`, `packages/webui/src/index.css`, `packages/webui/src/components/Sidebar.tsx`, `packages/webui/src/components/CollapsedSidebar.tsx`, `packages/webui/src/components/WorkbenchPaneDragArea.tsx`, `packages/webui/src/components/WorkbenchTabHeader.tsx`, `packages/webui/src/components/WorkbenchTabs.tsx`, `packages/webui/src/components/SessionListCore.tsx`, `packages/webui/src/App.tsx`, `packages/webui/src/components/ImagePreviewDialog.tsx`, `packages/webui/src/artifacts/ArtifactView.tsx`, `packages/webui/src/artifacts/artifacts.css`, `packages/webui/src/components/TasksView.tsx`, `packages/webui/src/components/TasksView.css`
 
 ## Purpose
@@ -55,9 +55,3 @@ Puts the WebUI into the window's title area for three frame providers: the Windo
 - `FrameEdges` — drag spacers at both ends of an inline row.
 - `frameSurfaceColor(document, zones)` — overlay `theme-color` source.
 - `DesktopFrameRegions.Parse/Clip` — host-side schema validation and device-pixel clipping, shared by both hosts; `DesktopInstanceMenuRequest.Parse` for the menu message.
-
-## Tests
-
-- `windowFrame.test.mjs`: host-state validation, rectangle subtraction, row avoidance for Windows and macOS geometry, the narrow-row band threshold, edge-fill candidates.
-- `DesktopFrameRegionsTests.cs`: message schema and limits, clipping. `DesktopInstancesTests.cs`: the menu message's schema.
-- Brand-row cases in `instanceBrand.test.mjs` are listed with [Desktop instances](./desktop-instances.md#tests).

@@ -95,11 +95,10 @@ Session-local recovery failures follow the [bootstrap isolation boundary](./sess
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Tools/TaskNativeResultTests.cs` exercises title-only and combined title updates through direct/unified/Monty calls with unchanged short receipts. The authenticated task route case in `WebUiStartupTests.cs` checks title PATCH validation and cross-Session metadata versus status authority. These native-result and route tests also accept 2,000-code-unit notes (including a supplementary character), reject 2,001 and verify rejected writes leave task detail unchanged. `packages/webui/test/tasksView.e2e.mjs` exercises the browser input bound and submits the full accepted comment.
-
+The authenticated task route case in `WebUiStartupTests.cs` checks title PATCH validation and cross-Session metadata versus status authority. These native-result and route tests also accept 2,000-code-unit notes (including a supplementary character), reject 2,001 and verify rejected writes leave task detail unchanged.
 
 `dotnet/Foxwarm.Tests/Timers/` contains scheduler and timer integration coverage.
 
 [Public timer commands](./dotnet-command-administration.md) call the same timer CRUD/scheduler owner through its command entry, without converting human commands into generic model-policy calls. Model timer-tool authorization is unchanged.
 
-`ToolScriptTimerTests` covers real Monty firing during an in-flight provider request, foreground Stop isolation, current starter/read/host authorization, normalized replacement/ownership, self-notification provenance, quiet unattended versus correlated foreground progress, surviving-child parent deletion and shutdown settlement, pauses/timeout/manual continuation, explicit one-shot/exec completion, persisted restart, and accepted hot/cold shutdown admission. `ScriptTimerSchedulingTests` covers admission-time cron overlap, successful/failed message-to-script replacement, overdue once release, deletion and shutdown drain.
+`ToolScriptTimerTests` covers real Monty firing during an in-flight provider request, foreground Stop isolation, current starter/read/host authorization, normalized replacement/ownership, self-notification provenance, quiet unattended versus correlated foreground progress, surviving-child parent deletion and shutdown settlement, pauses/timeout/manual continuation, explicit one-shot/exec completion, persisted restart, and accepted hot/cold shutdown admission.

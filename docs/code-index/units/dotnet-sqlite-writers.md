@@ -31,4 +31,4 @@ The concrete caller map belongs to [the journal](./model-journal.md) and [the au
 
 ## Tests
 
-`SqliteBatchWriterTests` covers grouped writes, savepoint isolation and a failed outer commit. `JournalWriterOverlapTests` covers journal write/preparation overlap.
+`SqliteBatchWriterTests` covers grouped writes, savepoint isolation and a failed outer commit.

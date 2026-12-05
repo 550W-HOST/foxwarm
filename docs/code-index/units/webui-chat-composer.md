@@ -1,7 +1,7 @@
 # Unit: webui-chat-composer
 
-Files: packages/webui/src/components/ChatComposer.tsx, packages/webui/src/sendDelivery.ts, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/composerEditorModel.ts, packages/webui/src/components/ComposerAttachmentGrid.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/components/modelFilter.ts, packages/webui/src/messageAttachmentDrafts.ts, packages/webui/test/composerDraft.test.mjs, packages/webui/test/composerEditorModel.test.mjs, packages/webui/test/modelFilter.test.mjs, packages/webui/test/messageAttachmentDrafts.test.mjs
-Secondary files: packages/webui/src/imageInputSupport.ts, packages/webui/test/imageInputSupport.test.mjs, packages/webui/src/attachmentRefs.ts, packages/webui/src/attachmentSend.ts, packages/webui/src/components/NodePicker.tsx, packages/webui/test/attachmentRefs.test.mjs, packages/webui/test/attachmentSend.test.mjs
+Files: packages/webui/src/components/ChatComposer.tsx, packages/webui/src/sendDelivery.ts, packages/webui/src/components/InlineComposerEditor.tsx, packages/webui/src/composerEditorModel.ts, packages/webui/src/components/ComposerAttachmentGrid.tsx, packages/webui/src/composerDraft.ts, packages/webui/src/components/modelFilter.ts, packages/webui/src/messageAttachmentDrafts.ts, packages/webui/test/composerDraft.test.mjs
+Secondary files: packages/webui/src/imageInputSupport.ts, packages/webui/src/attachmentRefs.ts, packages/webui/src/attachmentSend.ts, packages/webui/src/components/NodePicker.tsx, packages/webui/test/attachmentSend.test.mjs
 Integration files: packages/webui/src/index.css
 
 ## Purpose

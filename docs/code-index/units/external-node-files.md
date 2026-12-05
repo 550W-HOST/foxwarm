@@ -44,6 +44,3 @@ Executable primitive file consumers are mapped in [.NET providers](./dotnet-node
 `dotnet/Foxwarm.Tests/Tools/NodeFileTransferTests.cs` uses real authenticated sockets for response type/connection correlation, SHA-256 rejection, cancellation/disconnect without replay, source-budget admission, 60 MiB Main and real resident CLI roundtrips, source capture across paused authorization and actual owner Node/cwd selection with live nested dispatch, endpoint authorization and Main Agent-relative/no-overwrite behavior.
 
 `NodeFileTransferTests` exercises exact connection correlation, cancelled/disconnected writes and early authorization of both endpoints.
-
-
-`ProviderFileConsumerTests.DeliveryDeclarations.cs` covers stable default declarations for both delivery builtins across Node selection and their call-time refusal.

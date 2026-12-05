@@ -50,6 +50,6 @@ Busy-session restart recovery queues a self-closing current `kind="event" type="
 
 ## Tests
 
-`SessionCreationParityTests` covers normal tool creation with the correct policy, parent and presentation. `SessionAdmissionTests` retains dormant missing/stopping/busy recovery. `SessionUpgradeCompatibilityTests` covers required/cold failures, Worker cursors and recovery saves. `mainHostAdmission.e2e.mjs` drives ordinary cold startup, reads, creation and recovery through owned Main processes; `mainHostArchiveIdentity.e2e.mjs` covers retained Archive reservations.
+`SessionCreationParityTests` covers normal tool creation with the correct policy, parent and presentation. `SessionAdmissionTests` retains dormant missing/stopping/busy recovery. `SessionUpgradeCompatibilityTests` covers required/cold failures, Worker cursors and recovery saves.
 
 External runtime recovery is owned by [Claude Code Sessions](./session-claude-runtime.md): a valid pre-first-launch Busy/`new` checkpoint stays `new`; initialized unfinished checkpoints become interrupted. Neither starts automatically during bootstrap. Explicit continuation handles known queued or already committed input without manufacturing external identity or replaying unknown submissions.

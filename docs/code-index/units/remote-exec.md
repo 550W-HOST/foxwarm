@@ -30,7 +30,7 @@ Remote cwd is forwarded only for the captured selected Node. Explicit cwd and th
 
 ## Exec control
 
-A CLI Node that registered `features.execControl` accepts `exec_control_request {requestId, action:"stop", sessionId, execId, completionCapability}` and answers `exec_control_response {requestId, ok, result:{outcome}}` with `stopped`, `killed`, `ended`, `finished`, `already-requested` or `not-found`. The capability lets the Node check the exact owner grant it persisted at start. `NodeConnectionHub.StopRemoteExecAsync` sends it only for an active claim of the requesting owner (`ExecClaims.Active`), marks `Claim.StopRequested` once, and waits at most 15 seconds; a lost or late reply is an unknown outcome and is never resent, and a Node without the feature is unsupported without any frame. The Node stops with the shared `ExecStop` and records `stopRequestedAt`, so its own completion text reports the stop. Claims also carry command, dispatch time and placement cwd/log for [listing](./tools-local-io.md#d-exec-list-stop); they remain transient across a Main restart. `RemoteExecProtocolTests.ExecControl` and `CliNodeExecTests.Stop` cover the frames and the CLI side.
+`CliNodeExecTests`, `ExecStopTests` and `RemoteExecProtocolTests` cover native cancellation, terminal result admission and receipt ownership.
 
 ## External owners
 

@@ -37,8 +37,3 @@ The ordinary WebUI projection runs first. Its approved opaque-length locations, 
 [2026-09-25] WebUI message responses omit `rawArgsText` from a real function-call part unless that call has `argsParseError`. Parse failures retain the raw text alongside structured args and the error. Apply this only when projecting WebUI transport messages, never to canonical Session history, archive/replay, provider requests, or arbitrary nested data fields.
 
 The managed implementation and its additional opaque-reasoning length contract are mapped in [WebUI message transport]().
-
-## Tests
-
-
-`packages/webui/test/mainHostPayloadStream.e2e.mjs` drives the built original App against an owned normal host and controlled Responses/Anthropic peers: successful and malformed tool cards, encrypted/redacted/signature projection, exact next-request replay, reconnect draft snapshots, fast text versus one-second arguments and final commit ordering. `emptyReasoningHandoff.e2e.mjs` also covers projected and legacy opaque-only inputs, zero-length presence and usage-free badges.

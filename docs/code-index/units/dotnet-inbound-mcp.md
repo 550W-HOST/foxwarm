@@ -74,7 +74,7 @@ The existing service transfers whole-file base64 within its 30-second deadline; 
 
 ## Qualification and remaining boundary
 
-`InboundMcpTests` uses official clients and a separate real SDK peer for authenticated transport, exact/raw results, invalid post-effect output and external default-deny. `InboundMcpLifetimeTests` tests committed and uncommitted strict Session admission failures. `InboundMcpCtlTests` and `InboundMcpSessionReadTests` cover equivalent wrapper dispatch and exact-target live-history navigation. `McpAttachmentTests` qualifies the pinned SDK's Unicode writes, reconnect isolation and retirement drain. The normal-host browser drivers `mainHostInboundMcp.e2e.mjs`, `mainHostMcpFiles.e2e.mjs` and `dotnetCliNodeExternalMain.e2e.mjs` also exercise the real Node wire paths.
+`InboundMcpTests` uses official clients and a separate real SDK peer for authenticated transport, exact/raw results, invalid post-effect output and external default-deny. `InboundMcpLifetimeTests` tests committed and uncommitted strict Session admission failures. `InboundMcpCtlTests` and `InboundMcpSessionReadTests` cover equivalent wrapper dispatch and exact-target live-history navigation. `McpAttachmentTests` qualifies the pinned SDK's Unicode writes, reconnect isolation and retirement drain.
 
 Unified edit and old/new resident compatibility follow [D-node-thread-unified-edit](../threads/node-communication.md#d-node-thread-unified-edit): native Nodes support all forms; legacy external Nodes retain single/patch forms and reject batch or `replaceAll:true` before effects without extra file-read authority.
 
@@ -83,3 +83,5 @@ Unified edit and old/new resident compatibility follow [D-node-thread-unified-ed
 ### D-mcp-inbound-http-transport
 
 [2026-09-19] Use the pinned MCP SDK's stateful Streamable HTTP transport on the existing listener (`ModelContextProtocol.Core` `StreamableHttpServerTransport` in managed Main). Authenticate each HTTP request, fence transport handles to verified external identity and retain an ephemeral external context; neither ClientInfo nor the session header conveys internal Agent or Session authority. Start HTTP/Node bootstrap/WS if WebUI, Trigger or inbound MCP is enabled; create WebUIChannel only for WebUI/Trigger. The transport is bounded and in-memory, not a durable operation platform. The approved callable outbound MCP surface is owned by [D-dispatch-mcp-inbound-bridge](../threads/tool-dispatch-mcp.md#d-dispatch-mcp-inbound-bridge).
+
+`mainHostInboundMcp.e2e.mjs` exercises authenticated Main, external MCP policy, canonical Session effects and the paired Node path.

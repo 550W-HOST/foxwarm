@@ -1,6 +1,6 @@
 # Unit: webui-timeline-rows
 
-Files: packages/webui/src/components/timelineRows.ts, packages/webui/src/components/reasoningParts.ts, packages/webui/src/components/conversationActivity.ts, packages/webui/test/conversationActivity.test.mjs
+Files: packages/webui/src/components/timelineRows.ts, packages/webui/src/components/reasoningParts.ts, packages/webui/src/components/conversationActivity.ts
 Secondary files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/chatViewportState.ts
 
 ## Purpose
@@ -29,8 +29,6 @@ Owns the pure timeline row model. `buildTimelineRows` derives groups, tool-run m
 | `buildTimelineRows(input, previousCache)` | `timelineRows.ts` | Derives groups (tags, usage, kept-expanded group), per-row layout/visibility fields, and reuses previous row/group objects whose derived values are equal |
 
 The Conversation row owner derives text-bounded process/body disclosures, ordered original fragments and per-logical-request process usage before attaching read-only timing. It filters only empty ordinary model text, preserves real accompanying technical parts, cuts older terminal retry records without moving their content, and uses loaded displayed history rather than a viewport/draft tail for clock evidence. Only the active-history tail retry is external, regardless of final status. Non-tail retry notices stay inside Activity without introducing visible text boundaries or empty reply rows; older final failures retain their existing terminal timing cut. Nested Details preserve the full retry log. An optional separate `currentHistoryMessages` active-context input owns the external retry; canonical seq identity matches its independently loaded Archive representation, without treating an old displayed tail as current. A root requesting-model runtime with a reliable origin may add a non-disclosable presentation-only Activity before its first provider part; it has no new history or viewport anchor. The mounted root timeline runs a one-second display tick only when an actual Activity has a usable open endpoint; nested/queue/Search projections do not acquire a live clock. Canonical behavior and source limitations: [D-webui-timeline-view](../modules/webui-timeline.md#d-webui-timeline-view).
-
-`conversationActivity.test.mjs` exercises the pure summary with direct/unified native and historical Task receipts, actual-call/source ownership, successful filtering, Activity/viewport deduplication, and nonnegative-integer facts without trusting script return data. Conversation projection helpers in `timelineRows.ts` are internal: `conversationRequests` links loaded CTX-local segments and records actual function/hosted-tool participation. Show commentary uses that evidence only for text without explicit phase; streaming/incomplete status alone never folds text. They are not runtime or persisted turn identities.
 
 ## Dependencies
 

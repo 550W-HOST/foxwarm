@@ -111,24 +111,10 @@ Historical compact completions and Goal reminders remain separately identifiable
 
 Compact operations publish planning/enqueueing/ready/committing metadata and request retries without acquiring foreground runtime ownership. Owner-safe failure application emits a typed display-only event; temporary planner transcripts are not foreground conversation content.
 
-## Tests
-
-`IdleCompactConfigurationTests.cs` covers application/provider/model precedence, zero disablement and invalid values. Setup's `configEditor.test.mjs` covers the shared schema scopes.
-
 `CompactPlannerHistory.NeedsShorterInput` checks the concrete leaf’s window before masking and serialization, counting visible message parts, instructions, declarations and planner exchanges with 5% headroom.
 
-`AnthropicHostedSearchTests.Planning.cs` covers the Messages planner prefix; `RequestPrefixTests.cs` checks the ordinary and planner wire prefix through a committed compaction.
+## Tests
 
-`InContextCompactTests` exercises ordinary foreground compaction through canonical tool pairing and continuation. `CompactRetentionTests` checks exchange boundaries and selection; `CompactContextTests` and `CompactPruningTests` check real compaction, retained context and Archive preservation. `CompactManualPruningTests` verifies pre- and post-rename outcomes.
+`InContextCompactTests` exercises ordinary foreground compaction through canonical tool pairing and continuation. `CompactRetentionTests` checks exchange boundaries and selection. `CompactContextTests` checks real compaction and retained continuation context. `CompactPruningTests` checks skill-load pairing and immutable Archive originals; `CompactManualPruningTests` distinguishes pre-rename failures from committed results. `LegacyHistoryAuthorityTests.Compaction.cs` checks ordinary pruning and planner commits against legacy history.
 
-`ViewSessionTests`, `LiteralRecallTests` and `ViewSessionPolicyTests` cover structural-before-count live selection, post-page filters, logical-call summaries, exact/truncated previews, append versus stale structural boundaries, direct/unified/native ToolScript dispatch, bounded literal hit/no-hit continuation, fork caps and legacy policy/MCP boundaries.
-
-`LegacyHistoryAuthorityTests.Compaction.cs` exercises missing-identity barriers, partial-identity raw/preserved tool exchanges, ordinary pruning and planner commits with legacy history and immutable Archive controls.
-
-`CompactLifecycleTests.Admission.cs` holds the existing finalization callback after normal busy release in an owned normal Main host. Eight real HTTP/provider turns leave eligible compact candidates. Correlated admission is denied while finalization is held, without another provider request; after foreground settlement it starts the held provider. Cancellation closes it and resumes queued input without publishing a block. The fixture observes the queued provider request before draining its foreground lifetime, because compact-operation completion precedes the queued processor handoff.
-
-`ContextPreviewRenderer.Commands` supplies the active-offset, per-message bounded `/session messages` presentation used by [public command administration](./dotnet-command-administration.md), separately from recall page budgets and Archive seqs.
-
-`ProviderFileConsumerTests.Compaction.cs` verifies selected-provider/captured-cwd staging, complete reads, ordinary edits and read-policy denial.
-
-`AnthropicHostedSearchTests.Compaction.cs` produces deferred server search through a real local-tool turn, attempts compaction from the still-executing result row, checks the adjusted recent-tail split, preserves one member through `submit_compact_plan`, rejects partial removal and removes the whole preserved exchange. Subsequent Messages requests retain exact matching native blocks until full removal; immutable Archive evidence remains.
+`configEditor.test.mjs` checks Setup schema scopes. `ContextPreviewRenderer.Commands` supplies the active-offset, per-message bounded `/session messages` presentation used by [public command administration](./dotnet-command-administration.md), independently of recall page budgets and Archive seqs.

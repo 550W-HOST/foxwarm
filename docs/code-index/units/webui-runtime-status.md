@@ -1,6 +1,6 @@
 # Unit: webui-runtime-status
 
-Files: packages/webui/src/runtimeStatus.ts, packages/webui/src/sessionNotices.ts, packages/webui/src/components/RuntimeFox.tsx, packages/webui/src/components/SystemEventCard.tsx, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/test/processingStatus.test.mjs
+Files: packages/webui/src/runtimeStatus.ts, packages/webui/src/sessionNotices.ts, packages/webui/src/components/RuntimeFox.tsx, packages/webui/src/components/SystemEventCard.tsx, packages/webui/src/components/ProcessingStatus.tsx
 Secondary files: packages/webui/src/components/FoxLoaders.css, packages/webui/src/sessionRuntimeState.ts, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts
 
 ## Purpose and stable symbols

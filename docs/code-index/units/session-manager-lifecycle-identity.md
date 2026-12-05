@@ -77,4 +77,4 @@ Ordinary POST/DELETE behavior and command deletion's metadata retention remain u
 
 The deletion browser scenario also removes a registered exec recipient's JSON after its shell completes. Healthy HTTP/deadline recovery continues, while the unavailable recipient rejects reads/message ingress, retains its pending completion and is not rebuilt from Archive. Ordinary repaired admission receives and acknowledges the completion without rerunning the shell or the healthy sibling's deadline.
 
-`AgentDeletionHttpTests.cs` and `SessionCommandEffectsTests.AgentDeletion.cs` cover the separate Agent deletion callers. `ForkDualReturnTests` drives both results through real parent and child requests. `ForkClearLifecycleTests` covers pre- and post-rename fork failure. `LifecycleTransitionTests` exercises committed clear followed by move/fork/delete and cold queue recovery.
+`ForkDualReturnTests` drives both results through real parent and child requests. `ForkClearLifecycleTests` covers pre- and post-rename fork failure. `LifecycleTransitionTests` exercises committed clear followed by move/fork/delete and cold queue recovery.

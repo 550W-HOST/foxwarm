@@ -199,11 +199,6 @@ Node-environment ownership and the removed deletion surface are canonical in [D-
 
 `MainLocalToolsTests`, `ToolAuthorizationEffectsTests` and `CtlCommandTests` exercise ordinary tool dispatch, authority and ctl parsing/discovery. `OutboundMcpLifecycleTests` exercises discovery under a trusted Session through real SDK transports.
 
-
-
-`TerminalBatchErrorTests` exercises physical next model requests with complete ordered results, both sibling positions, direct/unified sends, child/Task assignment, nested script completion, mixed terminal controls, failed handoffs, once-only delivery, successful coalescing/fast replies and Stop/Continue after suppression.
-
 `ToolOutputGuardTests` exercises complete result spooling and the outcome when the full result cannot be saved.
 
-
-`ToolActivityPreviewTests` covers required schema structure, real direct/unified execution with and without summaries, and native ToolScript calling legacy exec arguments. `mainHostAuthorization.e2e.mjs` checks canonical default Node declarations alongside denied direct/unified effects and filtered discovery.
+`mainHostAuthorization.e2e.mjs` checks canonical default Node declarations alongside denied direct/unified effects and filtered discovery.

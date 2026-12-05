@@ -1,7 +1,7 @@
 # Unit: Desktop instances
 
-Files: `dotnet/Foxwarm/DesktopInstances.cs`, `dotnet/Foxwarm/DesktopAuthCookie.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Local.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Instances.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Local.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Instances.cs`, `packages/webui/src/components/InstanceBrand.tsx`, `packages/webui/test/instanceBrand.test.mjs`
-Secondary files: `dotnet/Foxwarm/DesktopNavigation.cs`, `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.cs`, `dotnet/Foxwarm.Desktop/DesktopWebViews.cs`, `dotnet/Foxwarm.Desktop/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop/DesktopNative.cs`, `dotnet/Foxwarm.Desktop/DesktopPopupWindow.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopPopupWindow.cs`, `packages/webui/src/components/Sidebar.tsx`, `packages/webui/src/windowFrame.ts`, `packages/webui/src/index.css`, `packages/webui/test/windowFrame.e2e.mjs`
+Files: `dotnet/Foxwarm/DesktopInstances.cs`, `dotnet/Foxwarm/DesktopAuthCookie.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Local.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.Instances.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Local.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.Instances.cs`, `packages/webui/src/components/InstanceBrand.tsx`
+Secondary files: `dotnet/Foxwarm/DesktopNavigation.cs`, `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.cs`, `dotnet/Foxwarm.Desktop/DesktopWebViews.cs`, `dotnet/Foxwarm.Desktop/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop/DesktopNative.cs`, `dotnet/Foxwarm.Desktop/DesktopPopupWindow.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopApplication.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopFrame.cs`, `dotnet/Foxwarm.Desktop.Mac/DesktopPopupWindow.cs`, `packages/webui/src/components/Sidebar.tsx`, `packages/webui/src/windowFrame.ts`, `packages/webui/src/index.css`
 
 ## Purpose
 
@@ -46,10 +46,6 @@ When the main window's document fails to load (unreachable host, DNS, TLS, refus
 - `MainHost.RunningSessionCount()` — Main-local Sessions with a running turn.
 - Windows `DesktopWindow.SwitchAsync`, `EnsureLocalAsync`, `StopLocalAsync`, `OpenInstanceMenu`; macOS `DesktopApplication.SwitchAsync`, `EnsureLocalAsync`, `StopLocalAsync`, `FillInstancesMenu`, `InstanceMenuRow`.
 - WebUI `InstanceBrand`, `brandNameOverflows(heading)`, `hasHostChannel()`, `requestInstanceMenu(anchor)`.
-
-## Tests
-
-- `instanceBrand.test.mjs`: emoji and name or the logo and name, each field on its own, the button only with a host, and the message sent only through an existing top-level host channel.
 
 ## Open questions
 
