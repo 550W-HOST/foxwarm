@@ -690,11 +690,6 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
   return { kind: 'system', source: 'legacy', previewPrefix: '' }
 }
 
-export const getSystemMessageKind = (message: Message): SystemMessageKind => {
-  const { kind, source } = getSystemMessagePreviewDescriptor(message)
-  return { kind, source }
-}
-
 export const clampContentStyle = (lines: number, extraHeightRem = 0): CSSProperties => ({
   lineHeight: '1.3em',
   maxHeight: extraHeightRem > 0

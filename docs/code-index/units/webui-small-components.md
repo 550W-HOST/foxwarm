@@ -33,7 +33,6 @@ A collection of small, reusable React UI components and utility functions for th
 - `ThreadLineButton` — Vertical thread-line toggle button for expand/collapse interactions
 - `SpecialBlock` / `MermaidDiagram` — per-block rendered/raw/copy UI shared by display LaTeX and lazy strict Mermaid rendering
 - `inferSimpleLanguage` — Maps file paths to a simplified language enum
-- `getMonacoLanguage` — Maps file paths to Monaco editor language identifiers
 - `SimpleLanguage` (type) — Union type of supported language identifiers
 
 ## Function Index
@@ -68,7 +67,6 @@ A collection of small, reusable React UI components and utility functions for th
 | `SpecialBlock({ kind, label, raw, children })` | `SpecialBlock.tsx` | Reusable special-rendering surface with exact raw view/copy feedback |
 | `MermaidDiagram({ source })` | `SpecialBlock.tsx` | Lazy static Mermaid rendering with pre-render network/interaction rejection, dedicated SVG sanitization, theme refresh, and bounded error recovery |
 | `inferSimpleLanguage(filePath)` | ~30–95 | Maps file extension/name to a SimpleLanguage value |
-| `getMonacoLanguage(filePath)` | ~97–110 | Converts SimpleLanguage to Monaco editor language string |
 | `basename(filePath)` | ~25 | Extracts lowercase filename from a path |
 | `extension(filePath)` | ~26–29 | Extracts file extension including the dot |
 | `keywordPattern(words)` | ~30 | Builds a word-boundary alternation regex string from keyword list |
@@ -94,7 +92,7 @@ A collection of small, reusable React UI components and utility functions for th
 - `AgentCreationMenu` makes the shared Agents `+` open New session without an intermediate menu. The current Agent (or first available Agent) is selected by default in an accessible wrapping tag group; a final `+` tag switches the one modal to New agent. Optional **Session ID** and **Runtime** sit behind a collapsed **More options** disclosure that each opening resets ([2026-11-26, user decision 2 on the OOBE review]); the dialog then focuses Create. Cancel, Escape, or backdrop dismissal from New agent returns to New session without losing its Agent, optional Session ID draft or disclosure state. Successful Agent creation retains the existing callback contract, which may create and navigate to that Agent's main Session; it does not implicitly resume the pending Session draft. An empty Agent registry keeps New session disabled but leaves New agent reachable. New agent embeds the shared Agent settings form and New session names the selected Agent's start location ([D-webui-agent-settings-form](./webui-system-agents.md#d-webui-agent-settings-form)); the dialog reads `/nodes` once per opening for Node names. A `creationRequest` (`SessionCreationRequest`: `agent` and optional `parent`) opens the same dialog with presets: the Sidebar's `Create child session` opens it as `New child session`, showing the parent and preselecting its Agent, and an Agent group's `+` preselects only the Agent; the optional fourth creation-callback argument carries `parentSessionId` into `buildSessionCreationBody`.
 - `CollapsedSidebar` filters to unarchived root sessions, shows at most 20 avatars, highlights the active session, displays the canonical busy ring or static waiting dot at top-right, and independently displays unread idle completion at bottom-right with accessible title/name text. The unread contract is canonical in [webui-session-list](./webui-session-list.md#design-decisions).
 - `ReasoningCard` debounces content updates, detects OpenAI-style bold summary titles for collapsed preview, and renders full markdown when expanded. Its chrome comes from the shared `ModelThreadCard` owned by [webui-timeline-thread-cards](./webui-timeline-thread-cards.md). It accepts original-index reasoning run members, keeps separate Markdown/search bodies, retains any existing count beside its icon and in its tooltip/accessible name, and permits an empty card. Optional message-level reasoning tokens use the existing Tool-duration text style at the trailing header edge. [Canonical reasoning display contract](../modules/webui-timeline.md#d-webui-contiguous-reasoning-cards).
-- `ReasoningCard` exposes semantic CSS hooks (`foxwarm-reasoning-card`, `foxwarm-reasoning-card-*`, `foxwarm-reasoning-thread-line`, `foxwarm-reasoning-header`, `foxwarm-reasoning-tag`, `foxwarm-reasoning-preview`, `foxwarm-reasoning-body`) so optional UI style layers can retheme reasoning surfaces without duplicating reasoning rendering logic.
+- `ReasoningCard` exposes semantic CSS hooks (`foxwarm-reasoning-card`, `foxwarm-reasoning-card-*`, `foxwarm-reasoning-header`, `foxwarm-reasoning-tag`, `foxwarm-reasoning-preview`, `foxwarm-reasoning-body`) so optional UI style layers can retheme reasoning surfaces without duplicating reasoning rendering logic.
 - `ThreadLineButton` keeps its negative-left placement and 2px line aligned to the card edge while using a 14px hit width below `sm` and 18px at `sm` and above. The outer strip remains clickable; the 2px removed from the card/text side reduces accidental interception. Its shared overflow and interaction contract is canonical in [D-webui-timeline-overflow-boundary](./webui-chat-timeline.md#d-webui-timeline-overflow-boundary).
 - `ImageParts` renders PNG/JPEG/GIF/WebP through direct same-origin authenticated URLs with lazy loading, opens the shared [image viewer](./webui-image-preview.md) instead of a browser tab, exposes active/unsafe formats as download links, and shows an explicit unavailable state for transport-marked legacy failures or load errors. Canonical persistence and transport behavior: [image blob lifecycle](../threads/image-blob-lifecycle.md).
 - Runtime rows and message-aligned queue actions follow [Session runtime presentation](../threads/session-runtime-presentation.md).
@@ -116,7 +114,7 @@ Sidebar and collapsed-rail settings delegate Setup (gear) and Logs actions to Ap
 - `ReasoningCard` and `ThreadLineButton` are used within chat message rendering to display collapsible AI thinking blocks.
 - `ProcessingStatus` and `ImageParts` plug into the chat view to show session activity and inline images.
 - `ContentHeader` is a generic layout primitive used across detail/settings pages.
-- `inferSimpleLanguage` / `getMonacoLanguage` are shared by both `SyntaxHighlightedText` and the Monaco-based code editor elsewhere in the app.
+- `SyntaxHighlightedText` uses `inferSimpleLanguage` for file-path language detection.
 
 ## Design Decisions
 

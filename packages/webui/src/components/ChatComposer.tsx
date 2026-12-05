@@ -144,15 +144,6 @@ function formatEffortValue(value: string): string {
   return known(EFFORT_VALUES, value) ? t(EFFORT_VALUES[value]) : value
 }
 
-function getBrowserScrollbarWidth(): number {
-  const probe = document.createElement('div')
-  probe.style.cssText = 'position:absolute;visibility:hidden;overflow:scroll;width:100px;height:100px;'
-  document.body.appendChild(probe)
-  const width = probe.offsetWidth - probe.clientWidth
-  probe.remove()
-  return width
-}
-
 function EffortRangeControl({
   scopeLabel, values, value, effectiveValue, automaticValue, staleLabel, busy, descriptionId, onCommit,
 }: {
@@ -337,7 +328,6 @@ function ModelSelector({
   const [filterQuery, setFilterQuery] = useState('')
   const [childFilterQuery, setChildFilterQuery] = useState('')
   const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-  const [scrollbarWidth] = useState(() => getBrowserScrollbarWidth())
   const rootRef = useRef<HTMLDivElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const popupRef = useRef<HTMLDivElement | null>(null)
@@ -653,11 +643,7 @@ function ModelSelector({
         <div
           ref={popupRef}
           className="foxwarm-model-selector-popup z-[1000] flex flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:border-fw-border dark:bg-fw-canvas"
-          style={{
-            ...popupStyle,
-            height: popupStyle.maxHeight,
-            '--foxwarm-model-selector-scrollbar-width': `${scrollbarWidth}px`,
-          } as React.CSSProperties}
+          style={{ ...popupStyle, height: popupStyle.maxHeight }}
           role="dialog"
           aria-modal="false"
           aria-label={t('composer.model.selection')}

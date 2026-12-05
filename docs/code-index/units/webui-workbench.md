@@ -19,7 +19,6 @@ Manages a multi-pane workbench UI with tabbed panels, tab and whole-pane drag-an
 - `WorkbenchPaneDragArea`, `WorkbenchHeaderDragArea`, `isWorkbenchPaneDragBlankTarget` — shared existing-DND activation restricted to actual empty header/chrome containers
 - `useWorkbenchTabMenu` — existing Keep/copy/popout/close actions shared by strips and header icons
 - `useWorkbenchStore` — Zustand store with all workbench state and actions
-- `getWorkbenchTabById` — standalone accessor for a tab by ID
 - `WorkbenchTab`, `WorkbenchLayoutNode`, `WorkbenchPaneNode`, `WorkbenchSplitNode`, `WorkbenchPersistedState`, `WorkbenchDropTarget` — core types, including `chat`, `terminal`, `vscode`, `agents`, `search`, `logs`, `tasks`, `nodes`, and `setup` tab records
 - `createPaneNode`, `createSplitNode`, `createWorkbenchId`, `findPaneNode`, `findPaneContainingTab`, `getPaneIds`, `getPaneNodes`, `getFlattenedTabIds`, `mapLayoutTree`, `removePaneFromLayout`, `replacePaneWithSplit`, `normalizePersistedWorkbenchState`, `normalizeRecentIds`, `findPaneBelow` — layout tree utilities
 
@@ -187,7 +186,6 @@ Responsive fixtures use one coherent geometry sample after the native scrollbar 
 - `WorkbenchLayout` receives a `renderPane` callback for pane chrome and empty registered content slots. App separately projects the stable tab-owned content list into `WorkbenchContentLayer`; geometry and lifecycle ownership are canonical in [D-workbench-stable-content](./webui-workbench-content.md#d-workbench-stable-content).
 - `useWorkbenchStore` is consumed by parent orchestration components to open chat, terminal, Agents, Setup, Search, Logs, Tasks, Nodes, and Code tabs, manage focus/collapse, and handle drag-end events that call `moveTabToPane`, `dockTabToPaneEdge`, `splitPaneWithTab`, or `movePaneToEdge`.
 - The `reconcileTabs` action allows external systems (e.g., session managers) to bulk-update tabs and layout atomically.
-- `getWorkbenchTabById` provides non-reactive access for imperative code outside React components.
 - Drop target types (`WorkbenchDropTarget`) define the contract between drag-end handlers and store actions.
 
 ### D-workbench-text-controls
