@@ -88,6 +88,5 @@ Active provider/tool phases are transient. Wait state persists. Legacy busy fiel
 
 `PersistentSessionTurnTests` covers ordered ingress and canonical append. `SessionShutdownTests` checks complete launched-tool pairs and accepted busy deletion. `SendDeliveryTests` covers passive and held delivery, including restart. `LlmFailureStateTests` checks real terminal request failure and reopen.
 
-`CanonicalSequenceCueTests` covers final wrapper seq in active/Archive rows, nested/queued text retention and alternate child/fork builders.
 
 `StopWithoutRunningTurnTests` covers a processor that starts after an unobserved Stop; `SessionCommandEffectsTests` (`Stop_accepted_after_the_turn_last_checked_it_does_not_block_later_input`, `Stop_on_an_idle_Session_leaves_no_stopping_state`) covers `/stop`, the `stop_session` handler and the WebUI Stop runtime call landing after the turn's last check, followed by a user message, Task notification, timer or wait wake, and an idle Stop with passive input and a wait. `MainLocalToolsStopTests` checks self Stop through real batch and native ToolScript calls, truthful current-call receipts, ordered unstarted results, and an independent script timer that still executes while the foreground owner is stopping.

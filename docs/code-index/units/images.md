@@ -31,14 +31,6 @@ Model image input is limited to PNG, JPEG, WebP, GIF and HEIF, plus TIFF at ingr
 
 ## Tests
 
-`UnsupportedImageInputTests.cs` checks SVG upload as an ordinary file and retained SVG/TIFF/BMP references as provider-only file guidance across all three serializers, preserving original bytes and canonical history.
-
-`dotnet/Foxwarm.Tests/Models/GeneratedImageReplayAdmissionTests.cs` exercises normal generated output, canonical authority/Archive append, exact-concrete, alias and declared model/provider-compatible replay, foreign Responses/Completions placeholder requests after owned blob deletion, compatible-model no-send failures, and same-key protocol reconfiguration through the normal configuration owner against a loopback peer.
-
-`HostedResponsesWsImageTests.cs` additionally checks compatible-variant original-byte replay on a distinct internal-model connection and subsequent same-model chain reuse.
-
-`dotnet/Foxwarm.Tests/Models/ModelImageInputTests*.cs` covers `imageInput` inheritance/validation/model-list exposure, per-protocol serialization with the flag false and true (user, tool and legacy inline images), unread missing references, and one Session switching between text-only Completions/Anthropic/WebSocket targets, an image-capable Responses target, and a failover route whose failed text-only attempt is followed by an image-carrying capable attempt.
-
-`dotnet/Foxwarm.Tests/Images/ImageBlobStore*Tests.cs`; `ImageCodecTests.cs` (synthetic HEIF assets in `dotnet/Foxwarm.Tests/Images/Fixtures/`); `ImagePipelineTests.cs`; `ImageIdentityGuidanceTests.cs`; `ImageLegacyLifecycleTests.cs`; `VisionInputParityTests.cs` and `dotnet/Foxwarm.Tests/Fixtures/vision-input-fixture.mjs` (real rasters plus the TypeScript preflight and hydration results recorded at the final TypeScript revision) compare genuine over-byte/over-pixel images, descriptors, tool-result placement, serialization and canonical persistence.
+`ImagePipelineTests` covers original-byte identity, safe tool-carried references and state-confined legacy references. `ImageLegacyLifecycleTests` preserves an existing reference across move, fork, deletion and restart. `UnsupportedImageInputTests` verifies provider-only file fallback; `ImageCodecTests` uses synthetic HEIC assets for native decoding and variants. `GeneratedImageReplayAdmissionTests` exercises compatible native replay and foreign-model file guidance after loss of an original blob.
 
 The optional decode-chain build and licensing prerequisites are documented in `docs/native-image-prerequisites.md`; the helper is `dotnet/scripts/build-image-decoder.sh`.

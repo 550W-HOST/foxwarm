@@ -14,8 +14,6 @@ Use the directory matching the owning module, then follow the production unit an
 
 `mainHostRuntimeDelta.e2e.mjs` drives the built original App, an owned normal host and a controlled Responses provider through correlated controls, common runtime projections, real direct/unified/ToolScript delivery metadata, typed notices, real cookie/prefix login and prepared navigation. `mainHostObservation.e2e.mjs` checks that the original App opens the renamed target Chat with both its canonical route/Session identity and renamed header, alongside real observation, Archive and restart effects. These are focused producer/consumer checks, not complete feature-parity evidence.
 
-`FunctionArgumentErrorTests` exercises the shared [argument-error boundary](./session-domain.md#tool-argument-parsing) through normal Session owners and loopback Responses HTTP/WS and Messages peers, including one real sibling channel effect, ordered canonical/Archive pairs and safe error replay in the next physical request. Direct Chat Completions converter/serializer and legitimate object/null/empty-input controls retain the existing transport scope.
-
 `WebUiStartupTests` observes generated-token contents after its owned listener is ready, then checks the token format, private permissions, authenticated health/shutdown and opaque-token preservation across restart. File existence alone does not establish completed startup.
 
 ## Contract boundary

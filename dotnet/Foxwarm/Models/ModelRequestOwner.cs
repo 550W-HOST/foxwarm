@@ -437,6 +437,30 @@ internal sealed class ModelRequestOwner(
                 if (journal is not null && currentJournalRequestId is not null)
                     journalRequestStarted?.Invoke(currentJournalRequestId);
                 var attemptPrepared = false;
+                async Task RecordFailedAttemptAsync(string outcome, JsonObject error)
+                {
+                    if (!attemptPrepared)
+                        return;
+                    if (journal is not null && currentJournalRequestId is not null)
+                        try
+                        {
+                            await journal
+                                .AppendAttemptResultAsync(
+                                    currentJournalRequestId,
+                                    currentJournalAttempt,
+                                    outcome,
+                                    null,
+                                    error
+                                )
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception journalError)
+                        {
+                            warning?.Invoke(journalError);
+                        }
+                    if (redactionStats is { Completed: true })
+                        await RecordRedactionAsync(null).ConfigureAwait(false);
+                }
                 options = options with
                 {
                     CommitAssistantSegment =
@@ -710,33 +734,10 @@ internal sealed class ModelRequestOwner(
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
-                    if (
-                        attemptPrepared
-                        && journal is not null
-                        && currentJournalRequestId is not null
-                    )
-                        try
-                        {
-                            await journal
-                                .AppendAttemptResultAsync(
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
-                                    "abort",
-                                    null,
-                                    new JsonObject
-                                    {
-                                        ["message"] = "Request cancelled.",
-                                        ["kind"] = "abort",
-                                    }
-                                )
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception journalError)
-                        {
-                            warning?.Invoke(journalError);
-                        }
-                    if (attemptPrepared && redactionStats is { Completed: true })
-                        await RecordRedactionAsync(null).ConfigureAwait(false);
+                    await RecordFailedAttemptAsync(
+                        "abort",
+                        new JsonObject { ["message"] = "Request cancelled.", ["kind"] = "abort" }
+                    ).ConfigureAwait(false);
                     throw;
                 }
                 catch (TextRedactionException error) when (!attemptPrepared)
@@ -798,33 +799,17 @@ internal sealed class ModelRequestOwner(
                             requestDefaults.Tools,
                             history
                         );
-                    if (journal is not null && currentJournalRequestId is not null)
-                        try
+                    await RecordFailedAttemptAsync(
+                        "failure",
+                        new JsonObject
                         {
-                            await journal
-                                .AppendAttemptResultAsync(
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
-                                    "failure",
-                                    null,
-                                    new JsonObject
-                                    {
-                                        ["kind"] = failure.Kind,
-                                        ["message"] =
-                                            failure.Message
-                                            + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic),
-                                        ["retryable"] = failure.Retryable,
-                                        ["countable"] = failure.Countable,
-                                    }
-                                )
-                                .ConfigureAwait(false);
+                            ["kind"] = failure.Kind,
+                            ["message"] =
+                                failure.Message + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic),
+                            ["retryable"] = failure.Retryable,
+                            ["countable"] = failure.Countable,
                         }
-                        catch (Exception journalError)
-                        {
-                            warning?.Invoke(journalError);
-                        }
-                    if (attemptPrepared && redactionStats is { Completed: true })
-                        await RecordRedactionAsync(null).ConfigureAwait(false);
+                    ).ConfigureAwait(false);
                 }
                 finally
                 {

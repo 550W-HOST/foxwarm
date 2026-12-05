@@ -81,4 +81,4 @@ Evidence: `ModelUsageCostTests`, `ResponsesPrefixCommitTests`, `ResponsesWsTests
 - [Anthropic/Completions](../units/model-anthropic-completions.md)
 - [Responses](../units/model-responses.md)
 - [Journal](../units/model-journal.md)
-- `RoutingAttemptsTests`, provider request/streaming tests, `RequestHistoryRepairTests`, `LlmRequestJournalQualificationTests`, `PreparedCancellationTests` (normal owner serializer/notice/draft boundaries, queued durable start cancellation and real ToolScript one-shot), retry safe-point tests, `HostedResponsesWsImageTests`, and generated-image non-retryable/all-fail tests.
+- The model adapter and journal units map retained provider-wire, retry, and durability coverage.

@@ -33,24 +33,6 @@ internal sealed class ImagesApiChatService(HttpClient http, ResponsesClientOptio
         return builder.Uri;
     }
 
-    // Foxwarm image options that the Images API accepts. `action` has no Images API form:
-    // the endpoint follows from whether reference images are present.
-    internal static IEnumerable<(string Field, JsonNode Value)> Options(JsonObject configuration)
-    {
-        foreach (
-            var (key, field) in new[]
-            {
-                ("size", "size"),
-                ("quality", "quality"),
-                ("background", "background"),
-                ("outputFormat", "output_format"),
-                ("outputCompression", "output_compression"),
-            }
-        )
-            if (configuration[key] is JsonNode value)
-                yield return (field, value.DeepClone());
-    }
-
     private sealed record ReferenceImage(byte[] Bytes, string MimeType);
 
     public async Task<ChatResult> ChatAsync(
@@ -102,7 +84,7 @@ internal sealed class ImagesApiChatService(HttpClient http, ResponsesClientOptio
 
         var edit = references.Count > 0;
         var fields = new JsonObject { ["model"] = model, ["prompt"] = promptText };
-        foreach (var (field, value) in Options(configuration))
+        foreach (var (field, value) in ImageGenerationRequests.WireImageOptions(configuration))
             fields[field] = value;
         // The journal and diagnostics receive the semantic request: form fields plus a
         // digest of each uploaded image, never the image bytes.
@@ -306,42 +288,16 @@ internal sealed class ImagesApiChatService(HttpClient http, ResponsesClientOptio
                 throw new ModelPreparationException("Image storage is unavailable.");
             try
             {
-                var bytes = HostedResponsesTools.DecodeBase64(
+                var (bytes, mime) = HostedResponsesTools.DecodeGeneratedImage(
                     encoded,
-                    HostedResponsesTools.MaxImageBytes
+                    declared,
+                    usedBytes
                 );
-                if (usedBytes + bytes.Length > HostedResponsesTools.MaxResponseBytes)
-                    throw new InvalidDataException(
-                        "response exceeded the generated image byte budget."
-                    );
-                var mime = Foxwarm.Images.RasterImageMime.Detect(bytes);
-                if (mime is null or "image/bmp")
-                    throw new InvalidDataException(
-                        "image result bytes were not a supported raster image."
-                    );
-                if (declared is not null && declared != mime)
-                    throw new InvalidDataException(
-                        "image result MIME did not match output_format."
-                    );
-                var imageId = prefix + "_" + (index + 1);
-                var reference = await options
-                    .Images.PutAsync(bytes, mime, imageId, token)
-                    .ConfigureAwait(false);
                 parts.Add(
-                    new JsonObject
-                    {
-                        ["inlineDataRef"] = reference,
-                        ["imageMeta"] = new JsonObject
-                        {
-                            ["imageId"] = imageId,
-                            ["origin"] = "generated",
-                            ["mimeType"] = mime,
-                            ["sizeBytes"] = bytes.Length,
-                            ["sha256"] = reference["sha256"]?.DeepClone(),
-                            ["width"] = reference["width"]?.DeepClone(),
-                            ["height"] = reference["height"]?.DeepClone(),
-                        },
-                    }
+                    await HostedResponsesTools.PutGeneratedImageAsync(
+                            options.Images, bytes, mime, prefix + "_" + (index + 1), token
+                        )
+                        .ConfigureAwait(false)
                 );
                 usedBytes += bytes.Length;
             }

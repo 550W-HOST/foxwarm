@@ -14,18 +14,6 @@ namespace Foxwarm.Models;
 internal sealed class LlmJournalPreparationException(string message, Exception inner)
     : Exception(message, inner);
 
-internal sealed record LlmJournalRequest(
-    string RequestId,
-    string? SessionId,
-    string Purpose,
-    int Iteration,
-    string RequestedModelKey,
-    string Prompt,
-    JsonArray ToolDefinitions,
-    JsonArray Messages,
-    string PromptCacheKeyHash
-);
-
 internal readonly record struct JournalRequestAdmission(string RequestId, Task Completion);
 
 public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposable

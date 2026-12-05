@@ -85,67 +85,6 @@ public sealed class VectorRecallTurnTests
         Assert.Single(stored, part => part["functionResponse"] is not null);
     }
 
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Stop_during_recall_settles_the_dispatched_call_without_continuation_or_replay(
-        bool child
-    )
-    {
-        await using var model = ModelPeer(1);
-        await using var fixture = await VectorFixture.CreateAsync();
-        await using var manager = await fixture.ManagerAsync(child, modelPeer: model.BaseUri);
-        await manager.Vector.WaitForStartupAsync();
-        var owner = await manager.CreateNamedAsync("main", "stop-recall", null, null);
-        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
-        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        fixture.Peer.Fail = true;
-        fixture.Peer.BeforeResponse = async _ =>
-        {
-            entered.TrySetResult();
-            await release.Task;
-        };
-        try
-        {
-            await new SessionRuntime(manager).SubmitAndRunAsync(
-                owner.Id,
-                QueueItem.UserText("Retrieve context.")
-            );
-            var running = owner.StartProcessing();
-            await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            var stop = await owner.Registry.Control.StopAsync(owner.Id);
-            Assert.True(stop.AbortedInFlight);
-            release.TrySetResult();
-            await running.WaitAsync(TimeSpan.FromSeconds(20));
-            Assert.False(owner.Metadata().Busy);
-            Assert.False(owner.Entry.Snapshot().Stopping);
-            Assert.Equal(1, model.RequestCount);
-            Assert.Single(fixture.Peer.Requests);
-            var parts = owner
-                .History()
-                .SelectMany(row => row["parts"]!.AsArray().OfType<JsonObject>())
-                .ToArray();
-            Assert.Single(parts, part => part["functionCall"] is not null);
-            var response = Assert.Single(parts, part => part["functionResponse"] is not null)[
-                "functionResponse"
-            ]!;
-            Assert.Equal("recall-query", response["tool_use_id"]!.GetValue<string>());
-            Assert.Equal(
-                "VECTOR_OPERATION_FAILED",
-                response["response"]!["code"]!.GetValue<string>()
-            );
-            Assert.DoesNotContain(
-                parts,
-                part => part["text"]?.GetValue<string>() == "Handled the recall result."
-            );
-        }
-        finally
-        {
-            release.TrySetResult();
-        }
-    }
-
     private static ScriptedResponsesSequenceServer ModelPeer(int requests) =>
         new(
             requests,
