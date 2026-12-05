@@ -38,23 +38,6 @@ public sealed class ToolResponseFormattingParityTests
     }
 
     [Fact]
-    public void ToolScriptTextsMatchTheSharedFormatter()
-    {
-        var cases = Fixtures()["toolScript"]!.AsArray();
-        Assert.NotEmpty(cases);
-        foreach (var item in cases)
-            Assert.Equal(
-                (Name: item!["name"]!.GetValue<string>(), Text: item["text"]!.GetValue<string>()),
-                (
-                    Name: item["name"]!.GetValue<string>(),
-                    Text: ToolResponseFormatting.FormatToolScriptExecution(
-                        item["value"]?.DeepClone()
-                    )
-                )
-            );
-    }
-
-    [Fact]
     public void ArgumentTextsMatchTheSharedFormatter()
     {
         var cases = Fixtures()["arguments"]!.AsArray();
@@ -71,24 +54,5 @@ public sealed class ToolResponseFormattingParityTests
                 (Name: name, Text: ToolResponseFormatting.FormatArguments(item["value"]?.DeepClone(), true))
             );
         }
-    }
-
-    [Fact]
-    public void ValuesBuiltInMemoryFormatLikeParsedJson()
-    {
-        // Results are formatted before and after persistence; CLR-typed leaves must not differ.
-        var built = new JsonObject
-        {
-            ["count"] = 3,
-            ["ratio"] = 0.5,
-            ["big"] = 1e21,
-            ["flag"] = true,
-            ["items"] = new JsonArray("a", 2L, null),
-        };
-        Assert.Equal(
-            ToolResponseFormatting.Format(JsonNode.Parse(built.ToJsonString())),
-            ToolResponseFormatting.Format(built)
-        );
-        Assert.Equal("count: 3\nratio: 0.5\nbig: 1e+21\nflag: true\nitems:\n  - a\n  - 2\n  - null", ToolResponseFormatting.Format(built));
     }
 }

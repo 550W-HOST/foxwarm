@@ -1,6 +1,6 @@
 # Unit: Native CLI interactive entry
 
-Files: `dotnet/Foxwarm.CliNode/ConsoleNode.cs`, `dotnet/Foxwarm.CliNode/InteractiveNode.cs`, `dotnet/Foxwarm.NodeCore/NodeApproval.cs`, `dotnet/Foxwarm.Tests/Tools/CliNodeInteractiveTests.cs`, `packages/webui/test/cliNodeConsoleFixture.mjs`, `packages/webui/test/dotnetCliNodeInteractive.e2e.mjs`, `packages/webui/test/dotnetCliNodeInteractiveMain.e2e.mjs`
+Files: `dotnet/Foxwarm.CliNode/ConsoleNode.cs`, `dotnet/Foxwarm.CliNode/InteractiveNode.cs`, `dotnet/Foxwarm.NodeCore/NodeApproval.cs`, `packages/webui/test/cliNodeConsoleFixture.mjs`, `packages/webui/test/dotnetCliNodeInteractive.e2e.mjs`, `packages/webui/test/dotnetCliNodeInteractiveMain.e2e.mjs`
 
 ## Purpose and integration
 

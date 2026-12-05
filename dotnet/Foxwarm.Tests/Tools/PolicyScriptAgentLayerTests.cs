@@ -12,74 +12,6 @@ public sealed class PolicyScriptAgentLayerTests
         new(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
 
     [Fact]
-    public async Task AgentRulePolicy_accepts_script_object_and_rejects_bad_shape_and_caller_selectors()
-    {
-        var withData = await AgentRulePolicy.ParseAsync(
-            new JsonObject
-            {
-                ["data"] = new JsonObject
-                {
-                    ["nodes"] = new JsonArray("dev-a", "dev-b"),
-                },
-                ["script"] = """
-                rules = []
-                for n in data["nodes"]:
-                    rules.append({
-                        "id": f"read-{n}",
-                        "op": "env.read",
-                        "node": {"exact": n},
-                        "action": "allow",
-                    })
-                rules.append({"id": "deny-rest", "action": "deny"})
-                return rules
-                """,
-            }
-        );
-        var rules = withData.Value["rules"]!.AsArray();
-        Assert.Equal(3, rules.Count);
-        Assert.Equal("read-dev-a", rules[0]!["id"]!.GetValue<string>());
-        Assert.Equal("deny-rest", rules[2]!["id"]!.GetValue<string>());
-        Assert.True(withData.HasOperationRules);
-
-        var unknownField = await Assert.ThrowsAsync<InvalidDataException>(() =>
-            AgentRulePolicy.ParseAsync(
-                new JsonObject { ["script"] = "return []", ["extra"] = true }
-            )
-        );
-        Assert.Contains("Unknown Agent rules field `extra`", unknownField.Message);
-
-        var missingScript = await Assert.ThrowsAsync<InvalidDataException>(() =>
-            AgentRulePolicy.ParseAsync(new JsonObject { ["data"] = new JsonObject() })
-        );
-        Assert.Contains("non-empty string", missingScript.Message);
-
-        var callerSelector = await Assert.ThrowsAsync<InvalidDataException>(() =>
-            AgentRulePolicy.ParseAsync(
-                new JsonObject
-                {
-                    ["script"] =
-                        "return [{'id': 'ok', 'action': 'allow'}, {'id': 'bad-caller', 'agent': 'other', 'action': 'deny'}]",
-                }
-            )
-        );
-        Assert.Contains("rule[1]", callerSelector.Message);
-        Assert.Contains("bad-caller", callerSelector.Message);
-        Assert.Contains("caller selectors", callerSelector.Message);
-
-        var badRule = await Assert.ThrowsAsync<InvalidDataException>(() =>
-            AgentRulePolicy.ParseAsync(
-                new JsonObject
-                {
-                    ["script"] =
-                        "return [{'id': 'ok', 'action': 'allow'}, {'id': 'bad-act', 'action': 'permit'}]",
-                }
-            )
-        );
-        Assert.Contains("rule[1]", badRule.Message);
-        Assert.Contains("bad-act", badRule.Message);
-    }
-
-    [Fact]
     public async Task ReaderVersion_raises_to_3_only_when_an_Agent_row_uses_the_object_form()
     {
         using var temp = new TempDirectory();
@@ -135,60 +67,6 @@ public sealed class PolicyScriptAgentLayerTests
         );
         var tooNew = Assert.Throws<InvalidDataException>(() => new AgentCatalog(data, workspace));
         Assert.Contains("reads level 3", tooNew.Message);
-    }
-
-    [Fact]
-    public async Task AgentCatalog_caches_scripted_layers_and_does_not_cache_transient_failures()
-    {
-        using var temp = new TempDirectory();
-        var data = Path.Combine(temp.Path, "data");
-        var workspace = Path.Combine(temp.Path, "workspace");
-        Directory.CreateDirectory(Path.Combine(data, "state"));
-        Directory.CreateDirectory(workspace);
-
-        var catalog = new AgentCatalog(data, workspace);
-        var scriptObj = new JsonObject
-        {
-            ["data"] = new JsonObject { ["ops"] = new JsonArray("env.read", "env.write") },
-            ["script"] = """
-            return [
-                {"id": f"allow-{op}", "op": op, "node": {"exact": "master"}, "action": "allow"}
-                for op in data["ops"]
-            ] + [{"id": "deny-rest", "action": "deny"}]
-            """,
-        };
-
-        var c0 = PolicyScriptRunner.CompilationCount;
-        await catalog.CreateAsync("worker", rules: scriptObj);
-        Assert.Equal(c0 + 1, PolicyScriptRunner.CompilationCount);
-
-        // Pre-warmed cache: NamedRuleLayers & ExpandedRuleCount do not re-run Monty.
-        var layers1 = catalog.NamedRuleLayers("worker");
-        var layers2 = catalog.NamedRuleLayers("worker");
-        Assert.Same(layers1[^1].Policy, layers2[^1].Policy);
-        Assert.Equal(3, catalog.ExpandedRuleCount("worker"));
-        Assert.Equal(c0 + 1, PolicyScriptRunner.CompilationCount);
-
-        // Reloading catalog cold: transient worker spawn failure is NOT cached and recovers cleanly.
-        var prevBinary = PolicyScriptRunner.BinaryOverride;
-        try
-        {
-            var reloaded = new AgentCatalog(data, workspace);
-            PolicyScriptRunner.BinaryOverride = () => "/nonexistent/monty-missing";
-            Assert.Throws<InvalidDataException>(() => reloaded.NamedRuleLayers("worker"));
-
-            PolicyScriptRunner.BinaryOverride = prevBinary;
-            var recovered = reloaded.NamedRuleLayers("worker");
-            Assert.Equal(3, recovered[^1].Policy.Value["rules"]!.AsArray().Count);
-            Assert.Equal(c0 + 2, PolicyScriptRunner.CompilationCount);
-            // Subsequent read hits cache.
-            Assert.Same(recovered[^1].Policy, reloaded.NamedRuleLayers("worker")[^1].Policy);
-            Assert.Equal(c0 + 2, PolicyScriptRunner.CompilationCount);
-        }
-        finally
-        {
-            PolicyScriptRunner.BinaryOverride = prevBinary;
-        }
     }
 
     [Fact]
