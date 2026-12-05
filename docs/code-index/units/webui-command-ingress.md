@@ -1,6 +1,6 @@
 # Unit: WebUI command ingress
 
-Files: `packages/webui/src/commandIngress.ts`, `packages/webui/src/userCommandHeads.ts`, `packages/webui/test/commandIngress.test.mjs`, `packages/webui/test/slashIngress.e2e.mjs`
+Files: `packages/webui/src/commandIngress.ts`, `packages/webui/src/userCommandHeads.ts`, `packages/webui/test/commandIngress.test.mjs`
 
 Secondary files: `packages/webui/src/components/useChatConversationSync.ts`, `packages/webui/build/ctlRegistry.ts`
 

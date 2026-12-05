@@ -1,6 +1,6 @@
 # Unit: webui-session-question-hint
 
-Files: packages/webui/src/components/SessionListQuestionHint.tsx, packages/webui/src/sessionQuestionHint.ts, packages/webui/test/sessionListQuestionHint.e2e.mjs
+Files: packages/webui/src/components/SessionListQuestionHint.tsx, packages/webui/src/sessionQuestionHint.ts, packages/webui/test/sessionQuestionHint.test.mjs
 Secondary files: packages/webui/src/components/SessionListCore.tsx, packages/webui/src/index.css
 
 ## Purpose
@@ -30,4 +30,3 @@ Implementation choices (2026-11-12, within that decision):
 - The hint is absent while the section is in view, when no Session has an open question, and whenever the section is not rendered, including a search that matches none of those Sessions; with matching ones it counts them. It follows open questions live through the same rows as the section. The collapsed rail has no question section and no hint.
 - It overlays the scroll container from a wrapper (`SessionListQuestionHint`, `data-session-question-hint=<count>`), so it never changes row positions or the scroll area's size, and it stays below the list toolbar or the mobile header. It is a real button placed before the rows in focus order.
 - A persistent visually hidden `role="status"` region (`data-session-question-hint-status`) announces the count only when it changes while the section is out of view, including the hint appearing for a newly opened question. Scrolling alone and the hint disappearing announce nothing.
-- `sessionListQuestionHint.e2e.mjs` covers appearance after scrolling, the sliver threshold, geometry, live count and announcement, click and keyboard return with focus, reduced motion, the last question closing, a question opening while scrolled, Default/Time/Flat and Agent groups, a filtered list without the section and the mobile page; with `FOXWARM_E2E_SCREENSHOT_DIR` it captures light and dark desktop and mobile screenshots.

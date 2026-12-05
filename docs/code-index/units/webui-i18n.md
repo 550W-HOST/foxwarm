@@ -1,6 +1,6 @@
 # Unit: webui-i18n
 
-Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/test/sidebarLocale.e2e.mjs, packages/webui/test/systemLocale.e2e.mjs, packages/webui/src/i18n/locale.ts, packages/webui/src/i18n/bootText.ts, packages/webui/test/chatLocale.e2e.mjs
+Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/test/i18n.test.mjs, packages/webui/src/i18n/locale.ts, packages/webui/src/i18n/bootText.ts
 Secondary files: packages/webui/src/i18n/en, packages/webui/src/i18n/zh-CN, packages/webui/src/main.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/usageCost.ts, packages/webui/src/runtimeStatus.ts, packages/webui/src/activity.ts, packages/webui/src/usageOverview.ts, packages/webui/src/systemTimers.ts, packages/webui/src/systemWebhooks.ts, packages/webui/src/textRedaction.ts, packages/webui/src/agentCreation.ts, packages/webui/src/boot.ts, packages/webui/src/components/dragAccessibility.ts
 
 ## Purpose
@@ -39,7 +39,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 
 **Formatting:** words of formatted values come from the catalog (`format.*`). Numbers, dates and times use `Intl` with the formatting locale: while the UI is English, the browser's own English variant when it lists one (so `en-GB` keeps its date order), otherwise `en-US`; while the UI is Chinese, `zh-CN`. `usageCost.ts` keeps its `$` amounts and precision rules; only the ` USD` suffix is a catalog entry.
 
-**Glossary** (user decision): Agent stays `Agent`; Node, Session, Task, Tool and Skill use the Chinese terms the user chose, matching the Chinese website. `src/i18n/glossary.md` holds these terms, the further terms used so far with their source (website or proposed) and the copy style. **Tests:** headless Chromium reports `en-US` whatever the host locale and no fixture stores a language, so existing English selectors stay valid; `sidebarLocale.e2e.mjs` and `systemLocale.e2e.mjs` test Chinese in a separate browser launched with `--accept-lang=zh-CN` and fail on Latin words outside an allowlist of identifiers and product, protocol and tool names.
+**Glossary** (user decision): Agent stays `Agent`; Node, Session, Task, Tool and Skill use the Chinese terms the user chose, matching the Chinese website. `src/i18n/glossary.md` holds these terms, the further terms used so far with their source (website or proposed) and the copy style. **Tests:** headless Chromium reports `en-US` whatever the host locale and no fixture stores a language, so existing English selectors stay valid
 
 ## Extracted areas
 

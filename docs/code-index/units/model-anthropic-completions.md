@@ -92,7 +92,6 @@ Compatible native serialization expands those arrays in place, preserving citati
 
 [2026-10-12] Anthropic Messages requests stream by default. `extraFields.stream: false` is the only opt-out and selects the JSON path with a matching body and parser; no official-domain detection or separate streaming configuration exists. Streamed and JSON responses converge on one canonical response shape, so stop reasons, usage, and thinking handling are identical on both paths. Streaming never dispatches tools before `content_block_stop`, and a stream that ends without `message_stop` or a final `stop_reason` is a failed attempt. Pings do not extend the watchdog; only an open thinking block widens the inactivity window to 10 minutes. Tests use mock or loopback transports only, so real provider behavior remains unverified in this batch.
 
-
 ## Tests
 
 `AnthropicStreamingTests` checks indexed native block assembly, usage, EOF and incomplete streams. `AnthropicHostedSearchTests`, `AnthropicMessageThreadsTests` and `AnthropicMessageEffortTests` exercise ordinary tool turns and native continuation, cross-provider replay, same-attempt fallback and byte-identical prefixes before a persisted effort change. `CompletionsTests` covers SSE framing and EOF; `CompletionsOpaqueFieldsTests` exercises normal tool continuation, cold reopen and compatible/incompatible replay.

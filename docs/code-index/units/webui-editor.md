@@ -1,7 +1,7 @@
 # Unit: WebUI editor
 
-Files: packages/webui/src/components/JsonInspectorDialog.tsx, packages/webui/src/components/SimpleCodeEditor.tsx, packages/webui/src/components/DiffPreview.tsx, packages/webui/src/yamlMonacoSupport.ts, packages/webui/src/yamlConfigSchemas.ts, packages/webui/src/modelsYamlCompletions.ts, packages/webui/src/workers/yaml.worker.ts, packages/webui/test/configEditor.test.mjs, packages/webui/test/jsonInspector.e2e.mjs, packages/webui/test/editorFixtureServer.mjs, packages/webui/test/browserFixtureBundle.mjs
-Secondary files: packages/shared/src/configSchemas.ts, packages/webui/test/setupModels.e2e.mjs
+Files: packages/webui/src/components/JsonInspectorDialog.tsx, packages/webui/src/components/SimpleCodeEditor.tsx, packages/webui/src/components/DiffPreview.tsx, packages/webui/src/yamlMonacoSupport.ts, packages/webui/src/yamlConfigSchemas.ts, packages/webui/src/modelsYamlCompletions.ts, packages/webui/src/workers/yaml.worker.ts, packages/webui/test/configEditor.test.mjs, packages/webui/test/browserFixtureBundle.mjs
+Secondary files: packages/shared/src/configSchemas.ts
 
 ## Purpose
 
@@ -37,7 +37,6 @@ Provides reusable code editing, JSON inspection dialogs, and diff visualization 
 - Debug info and assistant/tool JSON controls share `JsonInspectorDialog`; snapshot data/lifecycle stays with the caller. [Chat diagnostic captures](./webui-chat.md) remain explicit and cancelable. Timeline entry points serialize only on user open and retain their rendered/raw choice, card disclosure, and scroll state. Ordinary structured tool output, code fences, and per-block Raw controls are unchanged.
 - `SimpleCodeEditor.initialFoldLevel` runs Monaco's public fold-level action once after model creation. Inspector snapshots use level 2; an explicit Debug refresh gives the editor a new snapshot key, while ordinary rerenders, streaming, and theme changes preserve manual folding. Anonymous Monaco model URIs keep concurrent inspectors distinct, and closing disposes each editor/model/listener.
 - The shared editor fixture uses Vite's runner config loader, keeping configuration evaluation independent of writable dependency directories while retaining the real worker/asset pipeline.
-- `jsonInspector.e2e.mjs` uses the real Vite worker/asset pipeline to exercise readonly behavior, initial folding/manual unfolding, full-copy snapshots, stream/theme stability, local Find, portal layering, Raw/tool disclosure/scroll retention, two-model disposal, and a Firefox entry/Escape path. The existing standalone rendering fixtures use `browserFixtureBundle.mjs` to select the supported plain-text fallback instead of attempting to bundle Vite-only Monaco assets through esbuild.
 
 - Setup owns the three stable YAML models (models, app config, tool authorization policy) and supplies a transient focus request when Chat opens model settings.
 - `configEditor.test.mjs` checks the browser tool-authorization and Agent rule-layer schemas against policy cases.

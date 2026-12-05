@@ -1,7 +1,7 @@
 # Unit: webui-nodes
 
-Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/nodeAppPairing.ts, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/useNodeDirectory.ts
-Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/components/NodePicker.tsx, packages/webui/src/App.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/utils.ts, packages/webui/test/nodeOnboarding.e2e.mjs, packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/test/popupMove.e2e.mjs, packages/webui/test/mainHostSystem.e2e.mjs, packages/webui/test/mainHostNodeActions.e2e.mjs
+Files: packages/webui/src/components/SystemNodes.tsx, packages/webui/src/components/NodeActionsModal.tsx, packages/webui/src/components/NodeAppPairing.tsx, packages/webui/src/nodeAppPairing.ts, packages/webui/test/nodeAppPairing.test.mjs, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/useNodeDirectory.ts
+Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/components/NodePicker.tsx, packages/webui/src/App.tsx, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/utils.ts
 
 ## Purpose
 
@@ -9,7 +9,7 @@ Owns the Nodes section of the [System page](./webui-system-view.md): connected N
 
 ## Exports and function index
 
-- `SystemNodes` — the Node table (a compact list below 640 px of pane width and on phones), Online/Total summary, pending approval count ("1 pending approval", "N pending approvals") and the New nodes action. Online/Total count only the `/nodes` directory; a pending pairing is not a Node until approved and appears only in the pending count (`nodeOnboarding.e2e.mjs`).
+- `SystemNodes` — the Node table (a compact list below 640 px of pane width and on phones), Online/Total summary, pending approval count ("1 pending approval", "N pending approvals") and the New nodes action. Online/Total count only the `/nodes` directory; a pending pairing is not a Node until approved and appears only in the pending count.
 - `NodeLaunchActions` — the Code and Terminal icon actions of a Node row, shared by System › Nodes (table and list) and the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation). Unavailable actions stay focusable with `aria-disabled` and give the reason in the tooltip.
 - `NodeTargetStatus` (StatusBadge.tsx) — a Node's Online/Offline badge with separate Unavailable and Upgrade required warnings, used by both lists; a neutral `Loading…` badge for a Node listed before the first directory load has settled.
 - `NodeActionsModal` — native modal dialog for descendant-aware deletion, with abortable requests. Reconnecting is [New nodes' reconnect mode](./webui-node-onboarding.md#reconnect-mode).
@@ -36,10 +36,7 @@ Deletion previews descendants and requires a checked cascade confirmation when c
 
 ## Tests
 
-- `workbenchPreview.e2e.mjs` holds the first directory response to check the `Loading…` rows and actions in System › Nodes and the Nodes popover, their switch to the loaded state, and Unavailable after a failed first load. It also covers 15 directory entries with nine online (including one incompatible online Node), full-list order and native scrolling, no additional directory requests, theme contrast, both status-preview entries, dismissal, empty/failed previews, System reuse, collapsed-pane activation of a saved Nodes tab, route hydration, persistence/reload of the section, mobile rendering and sole-tab headers.
-- `nodeOnboarding.e2e.mjs` runs `SystemView` against managed Main behind a recording proxy (`mainHostProxy.mjs`), with pending pairings from the official CLI Node client. It covers the section switch, per-section summaries, authenticated onboarding, pending pagination/approval, visibility pause, credential lifecycle and abort tests, and polling cleanup after unmount.
-- `mainHostNodeActions.e2e.mjs` drives Reconnect… against real Main, official JavaScript CLI clients and an app Node registered over a real WebSocket with `app`/`win32` launch facts: preselection from reported launch facts (Linux CLI in the background, Windows app, Windows Shell, a Node without facts), the saved-credential command and its copy and copy failure, cancel and close without a reissue, CLI → app and app → CLI on the same ID (the pairing link decoding to the exact replacement payload, the old socket disconnecting, the replacement authenticating, the row's type and launch facts following the new client, the previous setup's stop instructions), Shell reissue (old token 401, new 204), Android and Browser refused in reconnect mode, a delayed accepted response discarded on close, secret disposal after close, single/cascade deletion and Provider exclusion. With `FOXWARM_E2E_SCREENSHOT_DIR` it captures the reconnect dialogs at desktop width.
-- `popupMove.e2e.mjs` covers moving System on Nodes to the `nodes` leaf and in-place section switching in popup and embedded leaves. `mainHostSystem.e2e.mjs` covers the sections, the Nodes table and its Session-count link, and every former entry point against a real C# Main.
+- `nodeAppPairing.test.mjs` decodes the link back to the exact payload, including non-ASCII and base64url-sensitive characters.
 
 ## Design decisions
 

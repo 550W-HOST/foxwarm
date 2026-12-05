@@ -41,7 +41,6 @@ The optional official `X-Foxwarm-Elapsed-Seconds` metadata is measured by the cl
 
 The original source Session/Agent, exec identity and grant are captured before dispatch. Background activation and completion retain that owner across Node selection and Session moves. A delivered command stays uncertain after disconnect; no transport expiry or host shutdown kills it. Restart does not reconstruct dispatch context or replay commands. Both clients own independent jobs, bounded 4 KiB head/tail collection and continuous output draining. The PowerShell client uses inbox .NET Framework HTTP/process APIs compiled in memory, private bounded per-job scripts and independently drained stdout/stderr pipes; it adds no installed client dependency or service. Each child reads its bounded command file into a ScriptBlock through a short encoded file-reader expression, retaining in-memory execution under stock Windows file policy without changing that policy. The HTTP worker sets the origin ServicePoint limit directly, including the existing point created by bootstrap download, so long-poll and concurrent report requests do not inherit the desktop two-connection default. Polling and report workers remain separate, and process duration freezes before report retries.
 
-
 ## Protocol and client behavior
 
 - `POST /node/shell/register` accepts a real absolute startup cwd. Node ID is a fixed header; the existing per-node token is an Authorization bearer, not a query parameter. The returned random connection ID fences polling/replacement, not Node authentication.
@@ -60,7 +59,7 @@ The original source Session/Agent, exec identity and grant are captured before d
 
 `ShellHttpTests` checks durable background acknowledgements and bounded octet-stream results through the actual HTTP server.
 
-`mainHostNodeConsumers.e2e.mjs` downloads the unchanged official client and qualifies short, seconds-long and background timing against the real host.
+`ShellHttpTests.Duration.cs` covers legacy/invalid/zero/positive metadata and exact background owner/receipt behavior.
 
 
 `mainHostShellHttp.e2e.mjs` downloads the actual bootstrap script, uses real sh/curl with a restricted BusyBox utility PATH when available, and schema-checks both ordinary model requests and the actual effectful native Monty exec arguments. It checks prefixed routes, rejected error/HTML/unmarked responses, cwd/exit/empty/no-newline/overlapping/binary samples, fractional timeout rounding, 4 MiB continuous output with observed bounded intermediate files, exact background waits across selection/move, strict-save and lost-response retries with one effect/receipt, delivered tasks across HTTP replacement, restart uncertainty and credential revocation. Four 95-second jobs run alongside two concurrent 35-second foreground calls while polling stays alive across the real 90-second boundary; a separately idle HTTP registration expires. It does not qualify physical routers, every BusyBox/curl build or a 24-hour wall-clock run.

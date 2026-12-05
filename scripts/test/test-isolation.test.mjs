@@ -72,14 +72,11 @@ test('runtime browser files refuse raw invocation even when a URL and installati
   const server = http.createServer((_request, response) => { requests++; response.end('{}') })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
-  const { appRuntimeE2e } = await import('./test-inventory.mjs')
-  for (const file of appRuntimeE2e) {
-    await assert.rejects(execFileAsync(process.execPath, ['--test', file], {
-      cwd: repo, env: { ...process.env, NODE_TEST_CONTEXT: undefined, FOXWARM_APP_E2E_OWNED: '', FOXWARM_E2E_DATA_DIR: '',
-        FOXWARM_E2E_URL: `http://127.0.0.1:${server.address().port}`, FOXWARM_E2E_TOKEN_FILE: tokenFile },
-      timeout: 5000,
-    }), error => error.code === 1 && /requires an owned disposable application/.test(error.stdout + error.stderr))
-  }
+  await assert.rejects(execFileAsync(process.execPath, ['--test', 'test/app-e2e/core.e2e.mjs'], {
+    cwd: repo, env: { ...process.env, NODE_TEST_CONTEXT: undefined, FOXWARM_APP_E2E_OWNED: '', FOXWARM_E2E_DATA_DIR: '',
+      FOXWARM_E2E_URL: `http://127.0.0.1:${server.address().port}`, FOXWARM_E2E_TOKEN_FILE: tokenFile },
+    timeout: 5000,
+  }), error => error.code === 1 && /requires an owned disposable application/.test(error.stdout + error.stderr))
   assert.equal(requests, 0)
   assert.equal(await fs.readFile(tokenFile, 'utf8'), 'synthetic-do-not-read')
 })

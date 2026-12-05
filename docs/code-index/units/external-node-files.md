@@ -46,5 +46,4 @@ Executable primitive file consumers are mapped in [.NET providers](./dotnet-node
 `NodeFileTransferTests` exercises exact connection correlation, cancelled/disconnected writes and early authorization of both endpoints.
 
 
-
-`packages/webui/test/mainHostRemoteReceipt.e2e.mjs` narrowly qualifies direct and nested `send_file` through one official CLI client: YAML transfer MIME, original bytes/name/size, Main staging, exact target/source, persisted Session/Archive receipts and unchanged download-only preview behavior.
+`ProviderFileConsumerTests.DeliveryDeclarations.cs` covers stable default declarations for both delivery builtins across Node selection and their call-time refusal.

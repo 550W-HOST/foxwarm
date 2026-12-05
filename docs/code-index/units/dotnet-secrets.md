@@ -41,6 +41,4 @@ Secret questions use the same store calls: `AskUserAsync` refuses names that alr
 
 ## Tests
 
-`SecretHostTests` drives a real Session against a loopback provider and verifies that the Authorization header receives the credential while the prompt and history receive only masked values. `SecretBoundaryTests` covers authorization of changes that would send a stored secret to a new destination and the separate webhook credential boundary. `SecretStoreTests` covers encrypted storage, lock and reopen, and exact in-place YAML edits. `SecretRedactionTests` covers common encodings and byte-identical reasoning. `SecretSetupRouteTests` exercises the real write-only setup routes and private Node bootstrap credential output. Agent and Node execution coverage lives with the authorization and exec tests.
-
 `mainHostSecrets.e2e.mjs` drives the Setup secret routes on a real host: a missing reference, write-only set/list/delete responses, encryption at rest, the resolved provider credential before and after restart. It is part of the native smoke.

@@ -206,4 +206,4 @@ Node-environment ownership and the removed deletion surface are canonical in [D-
 `ToolOutputGuardTests` exercises complete result spooling and the outcome when the full result cannot be saved.
 
 
-`mainHostAuthorization.e2e.mjs` checks canonical default Node declarations alongside denied direct/unified effects and filtered discovery. `mainHostShellHttp.e2e.mjs` supplies purpose summaries in schema-validated model calls while retaining summary-free native automation and the complete Shell command/output/lifetime qualification.
+`ToolActivityPreviewTests` covers required schema structure, real direct/unified execution with and without summaries, and native ToolScript calling legacy exec arguments. `mainHostAuthorization.e2e.mjs` checks canonical default Node declarations alongside denied direct/unified effects and filtered discovery.

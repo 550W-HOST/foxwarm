@@ -50,7 +50,6 @@ When the main window's document fails to load (unreachable host, DNS, TLS, refus
 ## Tests
 
 - `instanceBrand.test.mjs`: emoji and name or the logo and name, each field on its own, the button only with a host, and the message sent only through an existing top-level host channel.
-- `windowFrame.e2e.mjs` brand-row cases: the browser shows the configured emoji and name as a plain heading, light and dark; under a Windows host the brand is a centred title-row button outside every drag rectangle, and one click sends exactly one `instance-menu` message with its rectangle; after the macOS lights the default shows the logo only and a configured instance its emoji and a name that fits, light and dark; a name that doesn't fit (with an emoji, and a long one with the logo) leaves the glyph alone in a button that still has the instance's accessible name, the freed width drags, and widening the sidebar brings the name back into the button until it is narrowed again; under Windows a long name stays truncated. Every case holds the region contract.
 
 ## Open questions
 

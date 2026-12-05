@@ -1,6 +1,6 @@
 # Unit: webui-history-search
 
-Files: packages/webui/src/components/HistorySearchView.tsx, packages/webui/test/historySearchViewer.e2e.mjs
+Files: packages/webui/src/components/HistorySearchView.tsx
 Secondary files: packages/webui/src/App.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts
 
 ## Purpose

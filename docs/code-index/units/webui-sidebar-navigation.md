@@ -1,7 +1,7 @@
 # Unit: webui-sidebar-navigation
 
-Files: packages/webui/src/components/SidebarNav.tsx, packages/webui/src/components/NodesMenu.tsx, packages/webui/src/nodeLaunch.ts, packages/webui/test/mainHostSidebarNodes.e2e.mjs
-Secondary files: packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/components/NodeOnboardingModal.tsx, packages/webui/src/components/TerminalList.tsx, packages/webui/src/App.tsx, packages/webui/test/mainHostSidebarNavigation.e2e.mjs, packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/test/terminalList.e2e.mjs
+Files: packages/webui/src/components/SidebarNav.tsx, packages/webui/src/components/NodesMenu.tsx, packages/webui/src/nodeLaunch.ts, packages/webui/test/nodeLaunch.test.mjs
+Secondary files: packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/NodeLaunchActions.tsx, packages/webui/src/components/NodeOnboardingModal.tsx, packages/webui/src/components/TerminalList.tsx, packages/webui/src/App.tsx
 
 ## Purpose
 
@@ -19,7 +19,6 @@ The desktop Sidebar's top: the brand row, the navigation row and the Nodes menu,
 
 ### D-sidebar-navigation
 
-
 [2026-11-03] User decision. The expanded desktop sidebar has, top to bottom: a brand row with the settings split button (`GlobalUiSettingsMenu`: gear opens Setup, attached dropdown opens the menu downward; [2026-11-12]) and the collapse button; compact 32px icon + text navigation rows `System`, `Tasks`, `Search`, `Code ▾`, `Terminal ▾` (`SidebarNavItem`, `data-sidebar-nav=<id>`; the focused tab's entry is highlighted; the Code and Terminal Node/path options stay at the row end); then the Session list. There is no sidebar footer. `Search` opens the History search tab (reusing a blank one); its icon is a magnifier, while the workbench tab keeps the History icon. `Terminal` here creates a new terminal tab, while the status bar's `Terminal panel` toggles the bottom panel. [2026-11-13] With a [window frame provider](./webui-window-frame.md#d-window-frame) the brand row's blank space and the band above the sidebar or rail move the window, extended to the window edges; the sidebar organisation is unchanged. Under the macOS traffic lights the sidebar and rail content start below them.
 
 [2026-12-03] User decision, superseding the five navigation rows. The navigation is one row of icon buttons with tooltips, `System`, `Tasks`, `Search`, `Nodes` (`SidebarNavRow`, `data-sidebar-nav=<id>`). When the measured row is wide enough for every label, all labels show beside their icons; otherwise none does, so a label is never cut. The Code and Terminal rows are gone, with their remembered-path launchers.
@@ -31,9 +30,3 @@ The desktop Sidebar's top: the brand row, the navigation row and the Nodes menu,
 - The Code-embedded sidebar is unchanged: its fixed `open-terminal` host message has no Node or path, so it keeps its own launcher. The mobile home keeps its Code and Terminal tool forms with the remembered Code Node and path.
 
 - The collapsed rail keeps the same entries at the top: expand, the stacked Setup gear/settings dropdown, then System, Tasks, Search and Nodes icons; `New session` leads the Session rail. Mobile keeps its own shell contract.
-
-## Tests
-
-`mainHostSidebarNodes.e2e.mjs` runs over a real C# Main: no approvals read within 7 s while only the dot needs the count, an immediate read when the popover opens and the next within the 5 s interval, a watched read while System › Nodes is visible; the navigation row's order, tooltips and all-or-nothing labels at 256, 300 and 420 px; the Nodes popover's refresh on open, filter focus, current-Node-first order and tag, cwd and `/` defaults, disabled offline actions with their reason, filtering, arrow/Escape keyboard, outside-click close, terminal and Code launches (row actions and the path editor, including the absolute-path check), the running count, pending approvals (dot, row, modal) and the New nodes/All nodes footer; System › Nodes row actions in table and list; and the rail popover beside the rail. With `FOXWARM_SIDEBAR_SCREENSHOT_DIR` it captures light and dark screenshots.
-
-`mainHostSidebarNavigation.e2e.mjs` checks the navigation order and the collapsed rail entries; `workbenchPreview.e2e.mjs` checks the compact button geometry, the icon-only row at the default width, and that the popover's controls take a click from the moment it appears under Default and 550A; `terminalList.e2e.mjs` checks the running count on the Nodes button.
