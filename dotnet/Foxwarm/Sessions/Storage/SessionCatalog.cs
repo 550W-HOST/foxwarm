@@ -584,20 +584,6 @@ internal sealed partial class SessionCatalog : IDisposable
         }
     }
 
-    internal string[] Explain(string sql, params object?[] args)
-    {
-        lock (gate)
-        {
-            EnsureInitialized();
-            using var command = Command(db!, "EXPLAIN QUERY PLAN " + sql, args);
-            using var reader = command.ExecuteReader();
-            var lines = new List<string>();
-            while (reader.Read())
-                lines.Add(reader.GetString(3));
-            return lines.ToArray();
-        }
-    }
-
     public void Dispose()
     {
         lock (gate)

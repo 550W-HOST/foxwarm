@@ -46,7 +46,7 @@ Callers: `PersistentSessionAuthorityStore` builds the authority envelope; `Sessi
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Storage/PersistencePrimitiveTests.cs`; `AuthorityStreamingTests.cs` (streamed/document value equivalence including raw and compacted history, open values, bounded chunks, invalid immutable history and partial-stream cleanup); `dotnet/Foxwarm.Tests/Memory/MessageJsonTests.cs`; `dotnet/Foxwarm.Tests/Storage/JavaScriptJsonParityTests.cs` (`EcmaJson`/`EcmaNumber` against platform `JSON.stringify` through `Fixtures/json-stringify-oracle.mjs`); `dotnet/Foxwarm.Tests/Sessions/PersistentSessionTurnTests.cs`; `LegacyBlockAuthorityTests.cs`.
+`PersistencePrimitiveTests` checks historical authority and the pre- and post-rename boundary. `AuthorityStreamingTests` checks cleanup after partial streaming failure; `LegacyHistoryAuthorityTests` exercises legacy metadata, catalog topology and the current Archive admission boundary.
 
 `SessionUpgradeCompatibilityTests` and `WebUiStartupTests.SessionRecovery.cs` exercise cursor preservation, local unavailable members, safe recoverable/fatal diagnostics through real Main/API callers, and strict recovery-save commit classification.
 

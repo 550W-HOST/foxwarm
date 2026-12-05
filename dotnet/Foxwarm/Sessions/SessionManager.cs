@@ -909,6 +909,4 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Catalog.Dispose();
         http.Dispose();
     }
-
-    internal static bool IsOwnedId(string id) => SessionIdentity.IsValid(id);
 }

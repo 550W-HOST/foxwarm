@@ -35,35 +35,7 @@ public static class SessionContinuation
         value.ValueKind == (expected ? JsonValueKind.True : JsonValueKind.False);
 
     private static bool Meaningful(JsonElement node) =>
-        Text(node) is string text && Trim(text).Length > 0;
-
-    private static string Trim(string value)
-    {
-        static bool Space(char c) =>
-            c
-                is '\u0009'
-                    or '\u000A'
-                    or '\u000B'
-                    or '\u000C'
-                    or '\u000D'
-                    or '\u0020'
-                    or '\u00A0'
-                    or '\u1680'
-                    or '\u2028'
-                    or '\u2029'
-                    or '\u202F'
-                    or '\u205F'
-                    or '\u3000'
-                    or '\uFEFF'
-            || c is >= '\u2000' and <= '\u200A';
-        var start = 0;
-        var end = value.Length;
-        while (start < end && Space(value[start]))
-            start++;
-        while (end > start && Space(value[end - 1]))
-            end--;
-        return value[start..end];
-    }
+        Text(node) is string text && SessionGoal.Trim(text).Length > 0;
 
     private static JsonElement[] Parts(JsonElement message)
     {
@@ -80,7 +52,7 @@ public static class SessionContinuation
     {
         if (Text(value) is not string text)
             return false;
-        text = Trim(text);
+        text = SessionGoal.Trim(text);
         return Regex.IsMatch(text, "^<foxwarm-system\\b[^>]*\\/>$", RegexOptions.ECMAScript)
             && Regex.IsMatch(
                 text,
@@ -102,7 +74,7 @@ public static class SessionContinuation
             text,
             "^<foxwarm-system kind=\"goal-reminder\">\\n([\\s\\S]+)\\n</foxwarm-system>$"
         );
-        return match.Success && Trim(match.Groups[1].Value).Length > 0;
+        return match.Success && SessionGoal.Trim(match.Groups[1].Value).Length > 0;
     }
 
     private static bool Compact(JsonElement message)

@@ -63,7 +63,6 @@ External system-event cards participate in pane-local Search through their displ
 
 ## Verification
 
-- Backend runtime/Worker-publication tests cover orthogonal fields, clone/bounds rules and exact-operation cleanup; `LiveActivityTests` cover activity boundaries, streaming completion, batch position, routing, publish-on-change, recovery, clearing and status text.
 - Notice/control tests cover metadata validation, Session-scoped deduplication and non-WebUI compatibility.
 - Turn runner, delivery and streaming-timeout integration tests cover error/fence/compaction boundaries and physical-attempt hooks.
 - Native browser fixtures cover status poses/colors, details focus/Escape, reduced motion, correlated Stop transitions, queue/composer geometry, and system-event rendering/search in all timeline modes.

@@ -103,53 +103,6 @@ public sealed partial class SessionSaveLane
     public Task SaveStrictAsync(CancellationToken cancellationToken = default) =>
         EnqueueAsync(SaveKind.Strict, cancellationToken);
 
-    public async Task<DisplayNameChange> CommitDisplayNameAsync(string? name)
-    {
-        DisplayNameChange result = new(false, null, null);
-        await EnqueueOperationAsync(async () =>
-        {
-            var staged = entry.WithState(state =>
-            {
-                var prior = SessionWait.Text(state.AuthorityEnvelope["displayName"]);
-                if (prior is "")
-                    prior = null;
-                result = new(prior != name, prior, name);
-                if (!result.Changed)
-                    return (SessionSnapshot?)null;
-                var snapshot = state.Snapshot();
-                var envelope = (JsonObject)snapshot.AuthorityEnvelope.DeepClone();
-                if (name is null)
-                    envelope.Remove("displayName");
-                else
-                    envelope["displayName"] = name;
-                return snapshot with { AuthorityEnvelope = envelope };
-            });
-            if (staged is null)
-                return;
-            void Publish(SessionState state)
-            {
-                if (name is null)
-                    state.AuthorityEnvelope.Remove("displayName");
-                else
-                    state.AuthorityEnvelope["displayName"] = name;
-            }
-            var prepared = await PrepareGoalAsync(staged, Publish).ConfigureAwait(false);
-            try
-            {
-                await store.CommitAsync(prepared.Snapshot, SaveKind.Strict);
-            }
-            catch (AuthorityCommittedException)
-            {
-                entry.WithState(prepared.Publish);
-                entry.InvokeCommitted(entry.Snapshot());
-                throw;
-            }
-            entry.WithState(prepared.Publish);
-            entry.InvokeCommitted(entry.Snapshot());
-        });
-        return result;
-    }
-
     public async Task SaveBestEffortAsync(CancellationToken cancellationToken = default)
     {
         try
@@ -269,16 +222,6 @@ public sealed partial class SessionSaveLane
             ),
             "exec-completion:" + execId
         );
-
-    private static void Set(JsonObject root, string key, bool supplied, string? value)
-    {
-        if (!supplied)
-            return;
-        if (value is null)
-            root.Remove(key);
-        else
-            root[key] = value;
-    }
 
     private Task CommitCanonicalAppendCoreAsync(
         Func<SessionState, CanonicalAppendPreparation> prepare,

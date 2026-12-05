@@ -16,7 +16,7 @@ Owns the mutation edges around the Main catalog: authority publication, identity
 
 `RenameIfUnnamed` sets a label only when the row has none, checking and writing under the catalog gate; [automatic Session titles](./session-auto-title.md) use it so a concurrently set name wins.
 
-Callers: `SessionManager` lifecycle/identity/deletion methods, `SessionObservation` parent updates, `SessionSaveLane.CommitDisplayNameAsync`, `WebUIChannel` presentation routes, and `MessageRouter` presentation commands.
+Callers: `SessionManager` lifecycle/identity/deletion methods, `SessionObservation` parent updates, `WebUIChannel` presentation routes, and `MessageRouter` presentation commands.
 
 ## Contract and side effects
 
@@ -31,6 +31,6 @@ This unit cannot reconstruct active history, authorize a Session mutation, or by
 
 `packages/webui/test/mainHostPresentation.e2e.mjs` drives zero-owner cold presentation commands, missing-authority versus offline-Node reads, immutable JSON/Archive controls, real SQLite rollback, original Sidebar/Architecture actions and catalog fields surviving a held semantic save and restart.
 
-`dotnet/Foxwarm.Tests/Sessions/SessionCatalogPublicationTests.cs`; `SessionIdentityMoveTests.cs`; `SessionDeletionTests.cs`; `SessionPresentationTests.cs`.
+`dotnet/Foxwarm.Tests/Sessions/SessionCatalogPublicationTests.cs`; `SessionIdentityMoveTests.cs`; `SessionDeletionTests.cs`.
 
 `SetLastChannel` records external channel instance/type and conversation metadata in the catalog presentation lane. It does not copy that metadata into per-Session JSON authority; [external channels](./dotnet-external-channels.md) owns ingress and the retained best-channel readers.

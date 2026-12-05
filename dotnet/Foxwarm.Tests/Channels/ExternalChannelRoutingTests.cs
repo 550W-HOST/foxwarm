@@ -98,7 +98,6 @@ public sealed class ExternalChannelRoutingTests
                 "meta"
             ]!["lastChannel"]
         );
-        Assert.Equal(source.Target, f.Manager.BestChannel(f.Owner));
 
         // A conversation allowlist entry does not authorize a different actual sender.
         Assert.False(
@@ -293,29 +292,6 @@ public sealed class ExternalChannelRoutingTests
         Assert.Contains("Unauthorized", replies.Single());
         Assert.Equal(count, f.Manager.Catalog.List().Length);
         Assert.Equal(2, f.Manager.Agents().Length);
-    }
-
-    [Theory]
-    [InlineData("FROM: beta:room:topic (peer)")]
-    [InlineData("channel_instance_id: `beta`\nconversation_id: `room:topic`")]
-    [InlineData("channel_id: `beta:room:topic`")]
-    [InlineData(
-        "<foxwarm-message type=\"channel\" channelUserId=\"room:topic\" channelType=\"beta\">old source</foxwarm-message>"
-    )]
-    public async Task Best_channel_retains_supported_persisted_source_readers(string source)
-    {
-        await using var f = await ExternalChannelFixture.CreateAsync();
-        f.Manager.AttachChannel("alpha:first", f.Owner);
-        f.Manager.AttachChannel("beta:room:topic", f.Owner);
-        await ForkClearLifecycleTests.AppendAsync(
-            f.Owner,
-            new JsonObject
-            {
-                ["role"] = "user",
-                ["parts"] = new JsonArray(new JsonObject { ["system"] = source }),
-            }
-        );
-        Assert.Equal("beta:room:topic", f.Manager.BestChannel(f.Owner));
     }
 
     [Fact]

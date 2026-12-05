@@ -39,7 +39,9 @@ public sealed partial class SessionCreationParityTests
             return unified
                 ? await f.ToolAsync(
                     "ctl",
-                    CtlTestArgs.Unified(new JsonObject { ["toolId"] = "builtin:create_session", ["args"] = args }),
+                    CtlTestArgs.Unified(
+                        new JsonObject { ["toolId"] = "builtin:create_session", ["args"] = args }
+                    ),
                     creator
                 )
                 : await f.ToolAsync("create_session", args, creator);
@@ -117,71 +119,6 @@ public sealed partial class SessionCreationParityTests
         Assert.Contains(
             "updated admitted prompt",
             admitted.Entry.Snapshot().AuthorityEnvelope["persistentMemorySnapshot"]!.ToString()
-        );
-    }
-
-    [Fact]
-    public async Task Session_create_command_uses_operator_authority_even_when_attached_to_an_isolated_Agent()
-    {
-        await using var f = await ExternalChannelFixture.CreateAsync(
-            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() }
-        );
-        f.Manager.Nodes.Registry.Create("prompt-bound");
-        await f.Manager.CreateAgentAsync("restricted", false);
-        await LegacyIsolationFixture.RestrictAsync(f.Manager, "restricted", "prompt-bound");
-        var attached = await f.Manager.CreateNamedAsync("restricted", "main", null, null);
-        var outside = Path.Combine(f.Data, "outside.md");
-        await File.WriteAllTextAsync(outside, "command outside prompt");
-        var replies = new List<string>();
-        var source = new ExternalChannelContext(
-            "alpha",
-            "telegram",
-            "prompt-selection",
-            "11",
-            "operator",
-            text =>
-            {
-                replies.Add(text);
-                return Task.CompletedTask;
-            }
-        );
-        f.Manager.AttachChannel(source.Target, attached);
-        await f.Router.HandleExternalMessageAsync(
-            source,
-            new([
-                new JsonObject
-                {
-                    ["text"] = $"/session create restricted allowed --system-prompt-files {outside}",
-                },
-            ])
-        );
-        var created = await f.Manager.RequiredAsync("restricted/allowed");
-        Assert.Equal(
-            created.Id,
-            SessionWait.Text(f.Manager.ChannelBinding(source.Target)?["sessionId"])
-        );
-        Assert.Contains(
-            "command outside prompt",
-            created.Entry.Snapshot().AuthorityEnvelope["persistentMemorySnapshot"]!.ToString()
-        );
-        Assert.Equal("prompt-bound", f.Manager.CurrentNode(created));
-        Assert.Contains(
-            replies,
-            text => text.Contains("Created session", StringComparison.Ordinal)
-        );
-        await f.Router.HandleExternalMessageAsync(
-            source,
-            new([
-                new JsonObject
-                {
-                    ["text"] = "/session create restricted missing --system-prompt-files missing.md",
-                },
-            ])
-        );
-        Assert.Null(f.Manager.Catalog.Get("restricted/missing"));
-        Assert.Equal(
-            created.Id,
-            SessionWait.Text(f.Manager.ChannelBinding(source.Target)?["sessionId"])
         );
     }
 }

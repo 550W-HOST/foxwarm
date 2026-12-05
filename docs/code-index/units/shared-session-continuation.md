@@ -1,7 +1,7 @@
 # Unit: shared-session-continuation
 
 Files: packages/shared/src/sessionContinuation.ts, packages/shared/src/sessionContinuation.test.ts
-Secondary files: dotnet/Foxwarm/Sessions/SessionContinuation.cs, dotnet/Foxwarm.Tests/Sessions/TerminalBatchErrorTests.cs, dotnet/Foxwarm.Tests/Sessions/TerminalBatchErrorTests.Success.cs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/conversationTiming.ts, packages/webui/src/components/timelineRows.ts, packages/webui/test/mainHostWait.e2e.mjs
+Secondary files: dotnet/Foxwarm/Sessions/SessionContinuation.cs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/conversationTiming.ts, packages/webui/src/components/timelineRows.ts, packages/webui/test/mainHostWait.e2e.mjs
 
 ## Purpose
 

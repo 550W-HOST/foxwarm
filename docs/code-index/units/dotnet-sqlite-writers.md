@@ -31,4 +31,4 @@ The concrete caller map belongs to [the journal](./model-journal.md) and [the au
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Storage/SqliteBatchWriterTests.cs`; `dotnet/Foxwarm.Tests/Models/JournalWriterOverlapTests.cs`; `dotnet/Foxwarm.Tests/Sessions/ArchiveWriterOverlapTests.cs`. Existing journal reconstruction/content-identity/pre-send/no-resend and Archive/save-lane/Stop/compaction/fork/move/deletion tests remain the behavioral regression surface.
+`SqliteBatchWriterTests` covers grouped writes, savepoint isolation and a failed outer commit. `JournalWriterOverlapTests` covers journal write/preparation overlap.
