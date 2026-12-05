@@ -1,12 +1,15 @@
 import { SystemSplit, useSystemSplit } from './SystemSplit'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  SYSTEM_INSPECTOR_HEADING_CLASS, SYSTEM_INSPECTOR_SECTION_CLASS, SystemInspectorField, SystemOutcomeBadge,
+  useLiveSystemRows, useSystemRelativeTime,
+} from './SystemShared'
+import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Code2, Copy, ExternalLink, MessageSquare, Webhook } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
-import { webUiRealtime } from '../realtime'
 import { formatTimerTime } from '../systemTimers'
 import {
   WEBHOOK_OUTCOME_LABELS, isLocalWebhookUrl, orderWebhooks, webhookActionLabel, webhookDeliveryTitle, webhookNeedsAttention,
-  webhookOutcomeTone, webhookVerifyLabel, type WebhookDelivery, type WebhookRow, type WebhookTone,
+  webhookOutcomeTone, webhookVerifyLabel, type WebhookDelivery, type WebhookRow,
 } from '../systemWebhooks'
 import JsonInspectorDialog from './JsonInspectorDialog'
 import { copyTextToClipboard } from './chatShared'
@@ -20,73 +23,23 @@ async function webhookRequest<T>(path: string): Promise<T> {
   return payload as T
 }
 
-/** Reloads on deliveries, handler progress and configuration saves while mounted. */
-export function useWebhookList() {
-  const [webhooks, setWebhooks] = useState<WebhookRow[]>([])
-  const [loaded, setLoaded] = useState(false)
-  const [error, setError] = useState('')
-  const generation = useRef(0)
-  const reload = useCallback(async () => {
-    const current = ++generation.current
-    try {
-      const payload = await webhookRequest<{ webhooks: WebhookRow[] }>('/webhooks')
-      if (current !== generation.current) return
-      setWebhooks(payload.webhooks || []); setError('')
-    } catch (cause) {
-      if (current === generation.current) setError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      if (current === generation.current) setLoaded(true)
-    }
-  }, [])
-  useEffect(() => {
-    void reload()
-    let pending: number | null = null
-    const schedule = () => { if (pending === null) pending = window.setTimeout(() => { pending = null; void reload() }, 250) }
-    const unsubscribe = webUiRealtime.subscribeSessionList([], {
-      onOpen: schedule,
-      onMessage: message => { if (message.type === 'webhooks-changed') schedule() },
-    })
-    return () => { if (pending !== null) window.clearTimeout(pending); unsubscribe(); generation.current++ }
-  }, [reload])
-  return { webhooks, loaded, error, reload }
-}
+const loadWebhooks = () => webhookRequest<{ webhooks: WebhookRow[] }>('/webhooks').then(payload => payload.webhooks || [])
 
-function useMinuteClock() {
-  const [now, setNow] = useState(Date.now())
-  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer) }, [])
-  return now
+export function useWebhookList() {
+  const { rows: webhooks, loaded, error, reload } = useLiveSystemRows(loadWebhooks, 'webhooks-changed')
+  return { webhooks, loaded, error, reload }
 }
 
 // Deliveries are always in the past; the minute clock can lag a fresh one.
 const formatPast = (at: number, now: number) => formatTimerTime(at, Math.max(now, at + 1))
 
-const toneClasses: Record<WebhookTone, string> = {
-  success: 'bg-fw-success-surface text-fw-success',
-  danger: 'bg-fw-danger-surface text-fw-danger',
-  warning: 'bg-fw-warning-surface text-fw-warning',
-  muted: 'bg-fw-surface-sunken text-fw-text-muted',
-  active: 'bg-fw-accent-surface text-fw-accent',
-}
-const Badge = ({ tone, children, title }: { tone: WebhookTone; children: ReactNode; title?: string }) =>
-  <span title={title} className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${toneClasses[tone]}`}>{children}</span>
-
 const OutcomeBadge = ({ delivery }: { delivery?: WebhookDelivery }) => delivery
-  ? <Badge tone={webhookOutcomeTone(delivery.outcome)} title={delivery.error}>{WEBHOOK_OUTCOME_LABELS[delivery.outcome] ? t(WEBHOOK_OUTCOME_LABELS[delivery.outcome]) : delivery.outcome}</Badge>
-  : <Badge tone="muted">{t('systemWebhooks.noDeliveries')}</Badge>
+  ? <SystemOutcomeBadge tone={webhookOutcomeTone(delivery.outcome)} title={delivery.error}>{WEBHOOK_OUTCOME_LABELS[delivery.outcome] ? t(WEBHOOK_OUTCOME_LABELS[delivery.outcome]) : delivery.outcome}</SystemOutcomeBadge>
+  : <SystemOutcomeBadge tone="muted">{t('systemWebhooks.noDeliveries')}</SystemOutcomeBadge>
 
 const ActionIcon = ({ webhook }: { webhook: WebhookRow }) => webhook.action === 'toolscript'
   ? <Code2 aria-label="ToolScript" className="h-4 w-4 shrink-0 text-fw-special" />
   : <MessageSquare aria-label={t('systemTimers.action.message')} className="h-4 w-4 shrink-0 text-fw-accent" />
-
-const Field = ({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) => (
-  <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-2 py-1 text-xs">
-    <dt className="text-fw-text-muted">{label}</dt>
-    <dd className={`min-w-0 break-words text-fw-text-strong ${mono ? 'font-mono' : ''}`}>{children}</dd>
-  </div>
-)
-
-const sectionClass = 'mt-4 border-t border-fw-border-muted pt-4'
-const headingClass = 'text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'
 
 function WebhookRowCard({ webhook, selected, now, onSelect }: { webhook: WebhookRow; selected: boolean; now: number; onSelect: () => void }) {
   useI18n()
@@ -97,7 +50,7 @@ function WebhookRowCard({ webhook, selected, now, onSelect }: { webhook: Webhook
       <div className="flex min-w-0 items-center gap-2">
         <ActionIcon webhook={webhook} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong">{webhook.id}</span>
-        {webhook.targetSessionId ? <OutcomeBadge delivery={last} /> : <Badge tone="danger">{t('systemWebhooks.sessionUnavailable')}</Badge>}
+        {webhook.targetSessionId ? <OutcomeBadge delivery={last} /> : <SystemOutcomeBadge tone="danger">{t('systemWebhooks.sessionUnavailable')}</SystemOutcomeBadge>}
       </div>
       <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 pl-6 text-xs text-fw-text-muted">
         <span className="min-w-0 truncate">{webhookVerifyLabel(webhook)}</span>
@@ -157,22 +110,22 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
         <h2 className="min-w-0 flex-1 break-words text-sm font-semibold text-fw-text-strong">{webhook.id}</h2>
       </div>
 
-      <section className={sectionClass}>
-        <h3 className={headingClass}>{t('systemWebhooks.inspector.address')}</h3>
+      <section className={SYSTEM_INSPECTOR_SECTION_CLASS}>
+        <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('systemWebhooks.inspector.address')}</h3>
         <dl className="mt-1">
-          <Field label={t('systemWebhooks.field.url')}><CopyAddress url={webhook.url} /></Field>
-          <Field label={t('systemWebhooks.field.verification')}>{webhookVerifyLabel(webhook)}</Field>
-          {webhook.verify === 'github' ? <Field label={t('systemWebhooks.field.events')}>{webhook.events.length ? webhook.events.join(', ') : t('systemWebhooks.field.allEvents')}</Field> : null}
+          <SystemInspectorField label={t('systemWebhooks.field.url')}><CopyAddress url={webhook.url} /></SystemInspectorField>
+          <SystemInspectorField label={t('systemWebhooks.field.verification')}>{webhookVerifyLabel(webhook)}</SystemInspectorField>
+          {webhook.verify === 'github' ? <SystemInspectorField label={t('systemWebhooks.field.events')}>{webhook.events.length ? webhook.events.join(', ') : t('systemWebhooks.field.allEvents')}</SystemInspectorField> : null}
         </dl>
         {isLocalWebhookUrl(webhook.url) ? (
           <p className="mt-2 text-xs leading-5 text-fw-text-muted" data-system-webhook-local>{rich('systemWebhooks.inspector.localUrl', { key: <code className="font-mono">url</code> })}</p>
         ) : null}
       </section>
 
-      <section className={sectionClass}>
-        <h3 className={headingClass}>{t('systemWebhooks.inspector.delivery')}</h3>
+      <section className={SYSTEM_INSPECTOR_SECTION_CLASS}>
+        <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('systemWebhooks.inspector.delivery')}</h3>
         <dl className="mt-1">
-          <Field label={t('systemWebhooks.field.session')}>
+          <SystemInspectorField label={t('systemWebhooks.field.session')}>
             {target ? (
               <span className="flex min-w-0 items-center gap-1">
                 <button type="button" onClick={() => onInspectSession(target)} className="min-w-0 truncate text-left text-fw-accent hover:underline" data-system-webhook-target={target}>{target}</button>
@@ -184,28 +137,28 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
                 <span>{rich('systemWebhooks.inspector.targetMissing', { session: <span className="font-mono">{webhook.session}</span> })}</span>
               </span>
             )}
-          </Field>
-          <Field label={t('systemTimers.field.action')}>{webhookActionLabel(webhook)}</Field>
+          </SystemInspectorField>
+          <SystemInspectorField label={t('systemTimers.field.action')}>{webhookActionLabel(webhook)}</SystemInspectorField>
           {webhook.script ? <>
-            {webhook.script.filePath ? <Field label={t('systemTimers.field.scriptFile')} mono>{webhook.script.filePath}</Field> : null}
-            <Field label={t('systemTimers.field.sourceNode')}>{webhook.script.code !== undefined ? t('systemTimers.field.inline') : webhook.script.node || t('systemWebhooks.field.sessionNode')}</Field>
-            <Field label={t('systemTimers.field.timeout')}>{t('format.duration.seconds', { seconds: webhook.script.timeoutSecs ?? 30 })}</Field>
-            {webhook.script.code !== undefined ? <Field label={t('systemTimers.field.code')}><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-fw-surface-sunken p-2 font-mono text-[11px]">{webhook.script.code}</pre></Field> : null}
-            {webhook.pending ? <Field label={t('systemWebhooks.field.waiting')}>{t('systemWebhooks.field.deliveries', { count: webhook.pending })}</Field> : null}
+            {webhook.script.filePath ? <SystemInspectorField label={t('systemTimers.field.scriptFile')} mono>{webhook.script.filePath}</SystemInspectorField> : null}
+            <SystemInspectorField label={t('systemTimers.field.sourceNode')}>{webhook.script.code !== undefined ? t('systemTimers.field.inline') : webhook.script.node || t('systemWebhooks.field.sessionNode')}</SystemInspectorField>
+            <SystemInspectorField label={t('systemTimers.field.timeout')}>{t('format.duration.seconds', { seconds: webhook.script.timeoutSecs ?? 30 })}</SystemInspectorField>
+            {webhook.script.code !== undefined ? <SystemInspectorField label={t('systemTimers.field.code')}><pre className="max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-fw-surface-sunken p-2 font-mono text-[11px]">{webhook.script.code}</pre></SystemInspectorField> : null}
+            {webhook.pending ? <SystemInspectorField label={t('systemWebhooks.field.waiting')}>{t('systemWebhooks.field.deliveries', { count: webhook.pending })}</SystemInspectorField> : null}
           </> : null}
           {webhook.refused ? (
-            <Field label={t('systemWebhooks.field.refused')}>
+            <SystemInspectorField label={t('systemWebhooks.field.refused')}>
               <span className="text-fw-warning" data-system-webhook-refused>{webhook.lastRefusedAt ? t('systemWebhooks.field.refusedCountLast', { count: webhook.refused, last: formatPast(webhook.lastRefusedAt, now) }) : t('systemWebhooks.field.refusedCount', { count: webhook.refused })}</span>
-            </Field>
+            </SystemInspectorField>
           ) : null}
           {webhook.unauthorized ? (
-            <Field label={t('systemWebhooks.field.notVerified')}>{webhook.lastUnauthorizedAt ? t('systemWebhooks.field.unauthorizedLast', { count: webhook.unauthorized, last: formatPast(webhook.lastUnauthorizedAt, now) }) : t('systemWebhooks.field.unauthorized', { count: webhook.unauthorized })}</Field>
+            <SystemInspectorField label={t('systemWebhooks.field.notVerified')}>{webhook.lastUnauthorizedAt ? t('systemWebhooks.field.unauthorizedLast', { count: webhook.unauthorized, last: formatPast(webhook.lastUnauthorizedAt, now) }) : t('systemWebhooks.field.unauthorized', { count: webhook.unauthorized })}</SystemInspectorField>
           ) : null}
         </dl>
       </section>
 
-      <section className={sectionClass}>
-        <h3 className={headingClass}>{t('systemWebhooks.inspector.recent')}</h3>
+      <section className={SYSTEM_INSPECTOR_SECTION_CLASS}>
+        <h3 className={SYSTEM_INSPECTOR_HEADING_CLASS}>{t('systemWebhooks.inspector.recent')}</h3>
         {webhook.deliveries.length ? (
           <ol className="mt-2 space-y-1.5" data-system-webhook-deliveries>
             {webhook.deliveries.map((delivery, index) => (
@@ -241,7 +194,7 @@ export default function SystemWebhooks({ phone, onInspectSession, onOpenSession 
   const { rich } = useI18n()
   const { webhooks, loaded, error, reload } = useWebhookList()
   const split = useSystemSplit(phone)
-  const now = useMinuteClock()
+  const now = useSystemRelativeTime()
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const ordered = useMemo(() => orderWebhooks(webhooks), [webhooks])
   useEffect(() => {
