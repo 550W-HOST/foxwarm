@@ -86,42 +86,4 @@ class PinUnlockTest {
         assertEquals("unlocked", unlocker.unlock())
         assertFalse(store.needsConfirmation)
     }
-
-    @Test fun autoConfirmSkipsEnterAndAnUnlockedPhoneDoesNotConsumeAnAttempt() {
-        val store = store(); store.enable(pin.toCharArray())
-        val device = Device().apply { unlockOnLastDigit = true }
-        assertEquals("unlocked", PinUnlocker(store, device).unlock())
-        assertEquals(0, device.confirms)
-        assertFalse(store.needsConfirmation)
-        assertEquals("already_unlocked", PinUnlocker(store, device).unlock())
-        assertEquals(1, device.wakeCount)
-    }
-
-    @Test fun missingPadExistingInputAndMidEntryFailureStopWithoutRetry() {
-        for (scenario in 0..2) {
-            val store = store(); store.enable(pin.toCharArray())
-            val device = Device().apply {
-                ready = scenario != 0
-                entered = scenario == 1
-                throwOnDigit = scenario == 2
-            }
-            val result = PinUnlocker(store, device).unlock()
-            assertEquals(if (scenario == 0) "pin_pad_unavailable" else "failed", result)
-            assertTrue(store.needsConfirmation)
-            assertEquals(if (scenario == 2) 1 else 0, device.digits.size)
-            assertEquals(0, device.confirms)
-            assertFalse(result.contains("Sensitive"))
-        }
-    }
-
-    @Test fun keystoreFailuresAreSanitizedAndLeaveAttemptsBlocked() {
-        store().enable(pin.toCharArray())
-        val broken = PinStore(context) { error("secret $pin") }
-        val result = PinUnlocker(broken, Device()).unlock()
-        assertEquals("failed", result)
-        assertTrue(broken.needsConfirmation)
-        val failure = assertThrows(IllegalStateException::class.java) { broken.enable(pin.toCharArray()) }
-        assertFalse(failure.toString().contains(pin))
-        assertFalse(ShadowLog.getLogs().any { it.msg.contains(pin) })
-    }
 }

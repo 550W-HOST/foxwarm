@@ -1,6 +1,6 @@
 # Unit: Public model/archive CLI frontends
 
-Files: `scripts/foxwarm.js`, `scripts/model.js`, `scripts/model.test.js`, `scripts/archive.js`, `scripts/archive.test.js`
+Files: `scripts/foxwarm.js`, `scripts/model.js`, `scripts/model.test.js`, `scripts/archive.js`
 Secondary/integration references: `package.json`, `package-lock.json`, `README.md`, [Core delivery and one-shot backend](./core-delivery-cli.md).
 
 ## Purpose and exports
@@ -26,6 +26,6 @@ Shell automation uses the production one-shot model request stack through `foxwa
 
 ## Tests and consumers
 
-`scripts/model.test.js` drives the real public child against controlled Responses and nonstream Anthropic providers, including canonical settings, stdin/system/default/virtual/list behavior, timeout/retry, output/exit distinctions, and tool-free `purpose:cli` journaling without a Session/Main or TypeScript fallback. `scripts/archive.test.js` covers parser/output-path/frontend forwarding; `CliArchiveMigrationTests.cs` exercises actual public export artifacts and real Source compatibility consumers. Multica's existing HTTP/JSONL callers retain their independent tests.
+`scripts/model.test.js` checks the public model entry against a loopback Responses peer, including timeout/retry, parent loss and tool-free journal export. `CliArchiveMigrationTests.cs` exercises public export artifacts and Source compatibility consumers. Multica retains separate HTTP/JSONL coverage.
 
 The standalone Code Index generator invokes the public model command rather than maintaining its own provider/configuration implementation.

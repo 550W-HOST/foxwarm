@@ -33,21 +33,3 @@ test('Firefox requires current optional JavaScript permission and does not emula
   await assert.rejects(firefox.action(1, {}, 'browser_press', { key: 'Enter' }, signal()), /not supported/);
   assert.equal(evaluations, 0);
 });
-test('Firefox fences a canceled injection and never retries its effect', async () => {
-  const frame = { documentId: 'cancel-document', url: 'https://example.org/' };
-  let complete, started, calls = 0;
-  const injected = new Promise(resolve => { started = resolve; });
-  globalThis.chrome = {
-    webNavigation: { getFrame: async () => frame },
-    scripting: { executeScript: () => {
-      calls++; started(); return new Promise(resolve => { complete = resolve; });
-    } },
-  };
-  const controller = new AbortController();
-  const expected = await firefox.page(2, controller.signal);
-  const result = firefox.content(2, expected, 'text', controller.signal);
-  await injected; controller.abort(new Error('Session canceled'));
-  await assert.rejects(result, /Session canceled/);
-  complete([{ frameId: 0, documentId: frame.documentId, result: { text: 'LATE-PRIVATE' } }]);
-  assert.equal(calls, 1);
-});

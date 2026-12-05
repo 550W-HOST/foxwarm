@@ -1,6 +1,6 @@
 # Unit: Foxwarm Node for macOS
 
-Files: `dotnet/Foxwarm.NodeApp.Mac/Foxwarm.NodeApp.Mac.csproj`, `dotnet/Foxwarm.NodeApp.Mac/Info.plist`, `dotnet/Foxwarm.NodeApp.Mac/Localization/en.lproj/InfoPlist.strings`, `dotnet/Foxwarm.NodeApp.Mac/Localization/zh-Hans.lproj/InfoPlist.strings`, `dotnet/Foxwarm.NodeApp.Mac/Program.cs`, `dotnet/Foxwarm.NodeApp.Mac/MacNodeApplication.cs`, `dotnet/Foxwarm.NodeApp.Mac/MacNodeApplication.Ui.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppLoginShell.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppLaunchAgent.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppMacDialogs.cs`, `scripts/release/node-app/package-macos.mjs`, `scripts/release/node-app/package-macos.test.mjs`, `scripts/release/node-app/driver-macos.mjs`
+Files: `dotnet/Foxwarm.NodeApp.Mac/Foxwarm.NodeApp.Mac.csproj`, `dotnet/Foxwarm.NodeApp.Mac/Info.plist`, `dotnet/Foxwarm.NodeApp.Mac/Localization/en.lproj/InfoPlist.strings`, `dotnet/Foxwarm.NodeApp.Mac/Localization/zh-Hans.lproj/InfoPlist.strings`, `dotnet/Foxwarm.NodeApp.Mac/Program.cs`, `dotnet/Foxwarm.NodeApp.Mac/MacNodeApplication.cs`, `dotnet/Foxwarm.NodeApp.Mac/MacNodeApplication.Ui.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppLoginShell.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppLaunchAgent.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppMacDialogs.cs`, `scripts/release/node-app/package-macos.mjs`, `scripts/release/node-app/driver-macos.mjs`
 Tests: `dotnet/Foxwarm.Tests/NodeApp/NodeAppMacOSTests.cs`, `dotnet/Foxwarm.Tests/NodeApp/NodeAppControllerTests.cs` (Uninstall)
 
 ## Purpose and boundaries

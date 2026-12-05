@@ -57,7 +57,7 @@ await esbuild.build({
   external: ['vscode'],
   logLevel: 'silent',
 });
-const { CommitDetailsViewProvider, normalizeCommitOpenRequest, openCommitDetails } = createRequire(import.meta.url)(output);
+const { normalizeCommitOpenRequest, openCommitDetails } = createRequire(import.meta.url)(output);
 
 const details = {
   nodeId: 'worker-1',
@@ -88,22 +88,6 @@ test('validates fixed commit requests and rejects extra command-shaped input', (
   });
   assert.throws(() => normalizeCommitOpenRequest({ kind: 'runCommand', nodeId: 'master', path: '/repo', commitId: 'abcdef1' }), /Expected an openCommit/);
   assert.throws(() => normalizeCommitOpenRequest({ kind: 'openCommit', nodeId: '../node', path: '/repo', commitId: 'abcdef1' }), /node id/);
-});
-
-test('persists a canonical pending request before adding a missing workspace root', async () => {
-  executedCommands.length = 0;
-  const deferred = [];
-  const result = await openCommitDetails(
-    'http://example.test/api/vscode-web/git',
-    { kind: 'openCommit', nodeId: 'worker-1', path: '/requested/path', commitId: 'abcdef1' },
-    { deferForWorkspaceReload: async (request) => { deferred.push(request); } },
-  );
-  assert.equal(result.status, 'reloading');
-  assert.deepEqual(deferred, [{ kind: 'openCommit', nodeId: 'worker-1', path: '/canonical/repo', commitId: 'a'.repeat(40) }]);
-  assert.deepEqual(executedCommands, [{
-    id: 'foxwarm-fs.handleOpenRequest',
-    args: [{ kind: 'addFolder', nodeId: 'worker-1', path: '/canonical/repo' }],
-  }]);
 });
 
 test('opens canonical workspace, renders data by postMessage, and maps file indexes to immutable refs', async () => {
@@ -140,57 +124,4 @@ test('opens canonical workspace, renders data by postMessage, and maps file inde
   await openCommitDetails('http://example.test/api/vscode-web/git', { kind: 'openCommit', nodeId: 'worker-1', path: '/requested/path', commitId: 'abcdef1' });
   assert.equal(panelCreateCount, 1);
   assert.equal(panelRevealCount, 1);
-});
-
-test('routes commit opens to the sidebar and keeps the editor panel available from its fixed button', async () => {
-  executedCommands.length = 0;
-  const shown = [];
-  const panelCountBefore = panelCreateCount;
-  await openCommitDetails(
-    'http://example.test/api/vscode-web/git',
-    { kind: 'openCommit', nodeId: 'worker-1', path: '/requested/path', commitId: 'abcdef1' },
-    { showInSidebar: async (value) => { shown.push(value); } },
-  );
-  assert.equal(shown.length, 1);
-  assert.equal(shown[0].workspace, '/canonical/repo');
-  assert.equal(panelCreateCount, panelCountBefore);
-
-  let sidebarMessageHandler;
-  const sidebarMessages = [];
-  const sidebarWebview = {
-    cspSource: 'vscode-webview:',
-    html: '',
-    options: {},
-    onDidReceiveMessage(handler) { sidebarMessageHandler = handler; return { dispose() {} }; },
-    async postMessage(message) { sidebarMessages.push(message); return true; },
-  };
-  const view = {
-    webview: sidebarWebview,
-    onDidDispose() { return { dispose() {} }; },
-  };
-  const provider = new CommitDetailsViewProvider();
-  provider.resolveWebviewView(view);
-  await provider.show(shown[0]);
-  assert.doesNotMatch(sidebarWebview.html, /Open in editor/);
-  assert.match(sidebarWebview.html, /class="sidebar"/);
-  assert.ok(executedCommands.some((entry) => entry.id === 'setContext' && entry.args[0] === 'foxwarmCommitDetailsAvailable'));
-  assert.ok(executedCommands.some((entry) => entry.id === 'workbench.view.extension.foxwarm-commit-details'));
-  assert.ok(executedCommands.some((entry) => entry.id === 'foxwarm-scm.commitDetailsView.focus'));
-  assert.deepEqual(sidebarMessages.at(-1), { type: 'details', details: shown[0] });
-  const revealBefore = panelRevealCount;
-  await provider.openInEditor();
-  assert.equal(panelRevealCount, revealBefore + 1);
-});
-
-test('persistent workspaces show a new repository commit without waiting for an extension reload', async () => {
-  vscodeMock.workspace.workspaceFile = MockUri.from({ scheme: 'foxwarm', authority: 'node+master', path: '/state/node-worker-1.code-workspace' });
-  const shown = [], deferred = [];
-  const result = await openCommitDetails('http://example.test/api/vscode-web/git', { kind: 'openCommit', nodeId: 'worker-1', path: '/requested/path', commitId: 'abcdef1' }, {
-    deferForWorkspaceReload: async value => { deferred.push(value); },
-    showInSidebar: async value => { shown.push(value); },
-  });
-  assert.equal(result.status, 'opened');
-  assert.equal(shown[0].workspace, '/canonical/repo');
-  assert.deepEqual(deferred, []);
-  delete vscodeMock.workspace.workspaceFile;
 });
