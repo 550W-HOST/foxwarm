@@ -47,14 +47,7 @@ public sealed class ExternalChannelRoutingTests
         Assert.Equal(before, f.Manager.Catalog.List().Length);
         Assert.Null(f.Manager.ChannelBinding(unauthorized.Target));
         // The verb is read like any other user command word, so quoting or escaping it is the same command.
-        foreach (
-            var text in new[]
-            {
-                "/channel \"whoami\"",
-                "/channel wh\\oami",
-                "/channel whoami extra",
-            }
-        )
+        foreach (var text in new[] { "/channel \"whoami\"", "/channel wh\\oami", "/channel whoami extra" })
         {
             replies.Clear();
             await f.Router.HandleExternalMessageAsync(unauthorized, Message(text));
@@ -159,9 +152,7 @@ public sealed class ExternalChannelRoutingTests
                 )
         );
         // Telegram's pre-Router hook is a distinct Source entry path, not a stronger command middleware.
-        Assert.True(
-            await f.Router.HandleExternalCommandAsync(source, "/channel", "attach " + f.Owner.Id)
-        );
+        Assert.True(await f.Router.HandleExternalCommandAsync(source, "/channel", "attach " + f.Owner.Id));
         Assert.Equal(
             f.Owner.Id,
             f.Manager.ChannelBinding(source.Target)!["sessionId"]!.GetValue<string>()
