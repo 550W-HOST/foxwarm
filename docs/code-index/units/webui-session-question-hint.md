@@ -1,6 +1,6 @@
 # Unit: webui-session-question-hint
 
-Files: packages/webui/src/components/SessionListQuestionHint.tsx, packages/webui/src/sessionQuestionHint.ts, packages/webui/test/sessionQuestionHint.test.mjs, packages/webui/test/sessionListQuestionHint.e2e.mjs
+Files: packages/webui/src/components/SessionListQuestionHint.tsx, packages/webui/src/sessionQuestionHint.ts, packages/webui/test/sessionListQuestionHint.e2e.mjs
 Secondary files: packages/webui/src/components/SessionListCore.tsx, packages/webui/src/index.css
 
 ## Purpose

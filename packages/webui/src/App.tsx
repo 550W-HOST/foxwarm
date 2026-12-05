@@ -19,6 +19,7 @@ import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
+import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
@@ -48,11 +49,6 @@ type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
 
 // systemSection carries a section route (#nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
 type RouteState = { view: 'tab'; tabId: string | null; systemSection?: SystemSection }
-
-type WebUiSettings = {
-  instanceName: string
-  tabIcon: string
-}
 
 type ApiErrorPayload = {
   error?: string
@@ -102,14 +98,6 @@ const LogsView = lazy(() => import('./components/LogsView'))
 const TasksView = lazy(() => import('./components/TasksView'))
 const SetupView = lazy(() => import('./components/SetupView'))
 const TerminalView = lazy(() => import('./components/TerminalView'))
-
-function normalizeWebUiSettingsPayload(settings: unknown): WebUiSettings {
-  const raw = settings && typeof settings === 'object' ? settings as Partial<WebUiSettings> : {}
-  return {
-    instanceName: typeof raw.instanceName === 'string' ? raw.instanceName : '',
-    tabIcon: typeof raw.tabIcon === 'string' ? raw.tabIcon : '',
-  }
-}
 
 function getStoredAuthToken() {
   try {
@@ -516,7 +504,7 @@ function App() {
   })
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true')
   const { sendKeyMode, setSendKeyMode, timelineView, setTimelineView, showUsageBadge, setShowUsageBadge, showUserMessageMetadata, setShowUserMessageMetadata, showInterAgentMessages, setShowInterAgentMessages, showCommentary, setShowCommentary, fullWidth, setFullWidth } = useChatPreferences()
-  const [webUiSettings, setWebUiSettings] = useState<WebUiSettings>({ instanceName: '', tabIcon: '' })
+  const [webUiSettings, setWebUiSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   const codeFrames = useCodeFrames(request => {
     void requestEmbeddedCode(request, request).catch(error => {
       if (error instanceof Error && error.name === 'AbortError') return
@@ -614,7 +602,7 @@ function App() {
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
   const boundedPresentation = {
-    serverOrdered: true as const, hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
+    hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
     descendantBusy: boundedSessions.descendantBusy, invalidationVersion: boundedSessions.invalidationVersion,
     onModeChange: boundedSessions.setMode, onFilterChange: boundedSessions.setQuery,
@@ -645,38 +633,10 @@ function App() {
         return
       }
       const data = await res.json()
-      setWebUiSettings(normalizeWebUiSettingsPayload(data?.settings))
+      setWebUiSettings(normalizeWebUiBranding(data?.settings))
     } catch (error) {
       console.warn('Failed to load WebUI settings', error)
     }
-  }
-
-  const saveWebUiInstanceName = async (name: string) => {
-    const res = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instanceName: name }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data?.error || 'Failed to save instance name')
-    }
-    const normalized = normalizeWebUiSettingsPayload(data?.settings)
-    setWebUiSettings(current => ({ ...current, instanceName: normalized.instanceName }))
-  }
-
-  const saveWebUiTabIcon = async (tabIcon: string) => {
-    const res = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tabIcon }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data?.error || 'Failed to save tab icon')
-    }
-    const normalized = normalizeWebUiSettingsPayload(data?.settings)
-    setWebUiSettings(current => ({ ...current, tabIcon: normalized.tabIcon }))
   }
 
   useEffect(() => {
@@ -1854,8 +1814,8 @@ function App() {
             tabRequest={setupTabRequest}
             onFocusModelsRequestHandled={handleFocusModelsRequestHandled}
             webUiSettings={webUiSettings}
-            onInstanceNameChange={saveWebUiInstanceName}
-            onTabIconChange={saveWebUiTabIcon}
+            onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setWebUiSettings)}
+            onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setWebUiSettings)}
           />
         </Suspense>
       )

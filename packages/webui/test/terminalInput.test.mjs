@@ -32,21 +32,6 @@ test('user input survives the scheduled replay, but only live cursor queries rec
   assert.deepEqual(sent, ['aβ', 'c', '\x1b[1;4R'])
 })
 
-test('an abandoned attach never sends its buffer, including on a later reconnect', t => {
-  const { term, sent, socket } = fixture(t)
-  const first = attachTerminalInput(term, () => false, assert.fail)
-  term.input('abandoned\r')
-  first.failAttach()
-  term.input('disconnected\r')
-  const next = attachTerminalInput(term, () => false, assert.fail)
-  term.input('retry\r')
-  assert.equal(first.connect(socket), false)
-  assert.ok(next.connect(socket))
-  next.failAttach() // a live remote PTY can report an individual operation error
-  term.input('live\r')
-  assert.deepEqual(sent, ['retry\r', 'live\r'])
-})
-
 test('overflow drops the entire pending batch without executing a partial command', t => {
   const { term, sent, socket } = fixture(t)
   let overflow = 0

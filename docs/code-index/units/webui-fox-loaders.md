@@ -1,7 +1,7 @@
 # Unit: WebUI fox loaders
 
 Files: packages/webui/src/updateReload.ts, packages/webui/src/components/FoxLoaders.tsx, packages/webui/src/components/FoxLoaders.css, packages/webui/src/components/FoxThinkingText.tsx, packages/webui/test/foxThinkingText.e2e.mjs, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaderPreview.tsx, packages/webui/src/boot.ts, packages/webui/src/boot.css, packages/webui/src/bootTypes.d.ts, packages/webui/build/bootHtml.ts, packages/webui/test/htmlBoot.e2e.mjs
-Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.node.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/test/processingStatus.test.mjs, packages/webui/test/foxLoaderPreview.e2e.mjs
+Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.node.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/test/foxLoaderPreview.e2e.mjs
 
 ## Purpose
 
@@ -53,7 +53,7 @@ Fatal bootstrap recovery uses a compact 88px fox, centered heading/action row, a
 
 `foxThinkingText.e2e.mjs` covers stepped spinner progression, caption rotation and fluid width, mode changes, reduced-motion behavior, stable labels, queue placement and timer cleanup.
 
-`foxLoaderPreview.e2e.mjs` covers keyboard opening, Escape dismissal and focus return, and pointer dismissal for the independent demo. `processingStatus.test.mjs` checks thinking/loading wiring without altering runtime action semantics.
+`foxLoaderPreview.e2e.mjs` covers keyboard opening, Escape dismissal and focus return, and pointer dismissal for the independent demo.
 
 The production cases in `setupModels.e2e.mjs` verify real YAML worker markers and a blocked lazy worker import that still permits OOBE Models/Config editing and saving beneath the dismissible resource notice. The editor fallback contract remains owned by [WebUI editor](./webui-editor.md).
 

@@ -1,6 +1,6 @@
 # Unit: WebUI Chat
 
-Files: packages/webui/src/continuousHistory.ts, packages/webui/src/components/MessageDeliveryNote.tsx, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/sessionHeader.ts, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/debugSnapshot.e2e.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/chatHistoryLoading.e2e.mjs, packages/webui/test/sessionHeader.test.mjs, packages/webui/test/modelOptionsLoader.test.mjs, packages/webui/test/sessionHeader.e2e.mjs, packages/webui/test/chatSessionSearch.e2e.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs, packages/webui/test/chatBottomStatus.e2e.mjs
+Files: packages/webui/src/continuousHistory.ts, packages/webui/src/components/MessageDeliveryNote.tsx, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/sessionHeader.ts, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/debugSnapshot.e2e.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/chatHistoryLoading.e2e.mjs, packages/webui/test/sessionHeader.e2e.mjs, packages/webui/test/chatSessionSearch.e2e.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs, packages/webui/test/chatBottomStatus.e2e.mjs
 Secondary files: packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/src/contextScrollbarSettings.ts, packages/webui/test/threadCardHeight.e2e.mjs
 
 ## Purpose
@@ -85,7 +85,6 @@ Queue-origin deltas update committed history and queue atomically only across co
 - `loadPageOnce` — shares a parsed-result Promise across current-context consumers.
 - `refreshModelOptions` / `MODEL_OPTIONS_CHANGED_EVENT` — clear only the models entry and signal mounted Chat consumers through a same-window event.
 - `createLatestRequestGate` / `runLatestModelOptionsRequest` — guard options, error, and loading publication against stale responses and unmount.
-- `modelOptionsLoader.test.mjs` covers concurrent load reuse, cached failures, refresh isolation, and delayed pre-refresh results.
 
 ## Dependencies
 

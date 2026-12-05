@@ -1,6 +1,6 @@
 # Unit: webui-session-row
 
-Files: packages/webui/src/components/SessionRowContent.tsx, packages/webui/src/sessionListDensity.ts, packages/webui/src/sessionListFields.ts, packages/webui/src/sessionNode.ts, packages/webui/test/sessionListDensity.test.mjs, packages/webui/test/sessionListFields.test.mjs, packages/webui/test/sessionListDensity.e2e.mjs
+Files: packages/webui/src/components/SessionRowContent.tsx, packages/webui/src/sessionListDensity.ts, packages/webui/src/sessionListFields.ts, packages/webui/src/sessionNode.ts, packages/webui/test/sessionListDensity.e2e.mjs
 
 ## Purpose
 

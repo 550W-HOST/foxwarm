@@ -19,7 +19,6 @@ Manages a multi-pane workbench UI with tabbed panels, tab and whole-pane drag-an
 - `WorkbenchPaneDragArea`, `WorkbenchHeaderDragArea`, `isWorkbenchPaneDragBlankTarget` — shared existing-DND activation restricted to actual empty header/chrome containers
 - `useWorkbenchTabMenu` — existing Keep/copy/popout/close actions shared by strips and header icons
 - `useWorkbenchStore` — Zustand store with all workbench state and actions
-- `getWorkbenchTabById` — standalone accessor for a tab by ID
 - `WorkbenchTab`, `WorkbenchLayoutNode`, `WorkbenchPaneNode`, `WorkbenchSplitNode`, `WorkbenchPersistedState`, `WorkbenchDropTarget` — core types, including `chat`, `terminal`, `vscode`, `agents`, `search`, `logs`, `tasks`, `nodes`, and `setup` tab records
 - `createPaneNode`, `createSplitNode`, `createWorkbenchId`, `findPaneNode`, `findPaneContainingTab`, `getPaneIds`, `getPaneNodes`, `getFlattenedTabIds`, `mapLayoutTree`, `removePaneFromLayout`, `replacePaneWithSplit`, `normalizePersistedWorkbenchState`, `normalizeRecentIds`, `findPaneBelow` — layout tree utilities
 
@@ -180,14 +179,13 @@ Responsive fixtures use one coherent geometry sample after the native scrollbar 
 - Overflowing multi-pane tab probes use real wheel, mouse press/release, divider dragging, and Tab/Enter/Space input. They cover metadata and pane-focus scroll preservation, explicit same-ID and changed-ID reveal, range interaction, matching/canceled middle gestures, initial restoration, keyboard Close, and MRU active-close selection across strip Close, middle-click, keyboard Close, sole-tab content-header Close, multi-pane removal, missing predecessors, and reload persistence. Keyboard probes enter the target strip before walking native Tab order, so unrelated mounted Chat controls do not consume the traversal budget.
 - Header-space probes exercise the actual blank strip/sole-tab/collapsed entry, preserved pane records and cancellation, all distinct sole-tab header layouts, title/input/button exclusion, minimize versus expansion icons, and absence of a Move control or reserved slot. Existing Terminal movement retains its resource lifecycle.
 - Stable content lifecycle, geometry, request/DOM identity, and moved-content error-boundary tests are documented in [Workbench content hosts](./webui-workbench-content.md#tests).
-- Pane browser probes cover row/column/nested collapse geometry, space release and size restoration, selected-tab expansion, reload, simultaneous collapsed panes, recovery of a persisted or remaining lone collapsed pane, single-pane control visibility independent of tab count, real Terminal detachment and kept Code unmounting without resource Close, the same kept Code iframe across collapse/expand including inactive Code, whole-pane movement across nested splits, collapsed direction after movement, and Escape cancellation. `sessionListAndWorkbenchState.test.mjs` covers collapse persistence and older v4 pane compatibility.
+- Pane browser probes cover row/column/nested collapse geometry, space release and size restoration, selected-tab expansion, reload, simultaneous collapsed panes, recovery of a persisted or remaining lone collapsed pane, single-pane control visibility independent of tab count, real Terminal detachment and kept Code unmounting without resource Close, the same kept Code iframe across collapse/expand including inactive Code, whole-pane movement across nested splits, collapsed direction after movement, and Escape cancellation. `sessionListAndWorkbenchState.test.mjs` covers persisted v4 tab normalization.
 
 ## Integration
 
 - `WorkbenchLayout` receives a `renderPane` callback for pane chrome and empty registered content slots. App separately projects the stable tab-owned content list into `WorkbenchContentLayer`; geometry and lifecycle ownership are canonical in [D-workbench-stable-content](./webui-workbench-content.md#d-workbench-stable-content).
 - `useWorkbenchStore` is consumed by parent orchestration components to open chat, terminal, Agents, Setup, Search, Logs, Tasks, Nodes, and Code tabs, manage focus/collapse, and handle drag-end events that call `moveTabToPane`, `dockTabToPaneEdge`, `splitPaneWithTab`, or `movePaneToEdge`.
 - The `reconcileTabs` action allows external systems (e.g., session managers) to bulk-update tabs and layout atomically.
-- `getWorkbenchTabById` provides non-reactive access for imperative code outside React components.
 - Drop target types (`WorkbenchDropTarget`) define the contract between drag-end handlers and store actions.
 
 ### D-workbench-text-controls

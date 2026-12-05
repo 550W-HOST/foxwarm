@@ -2,7 +2,7 @@
 
 Files: `scripts/source-runtime-rid.test.js`, `dotnet/Directory.Build.props`, `dotnet/Foxwarm/Delivery.targets`, `dotnet/Foxwarm/CliCommands.cs`, `dotnet/Foxwarm/CliFrontendLifetime.cs`, `dotnet/Foxwarm/LauncherPipe.cs`, `dotnet/Foxwarm/ProductVersion.cs`, `scripts/core-cli.js`
 
-Secondary/integration references: the [public CLI frontends](./model-cli.md), `package.json`, `dotnet/Foxwarm/Foxwarm.csproj`, `dotnet/Foxwarm.Desktop/Foxwarm.Desktop.csproj`, `dotnet/Foxwarm.Desktop.Mac/Foxwarm.Desktop.Mac.csproj`, `scripts/release/package.mjs`, `.github/workflows/release.yml`, `dotnet/scripts/validate-desktop-package.mjs`, `dotnet/scripts/qualify-desktop-package.mjs`, `packages/webui/test/publishedToolOutcomes.mjs`, `packages/webui/test/publishedToolOutcomes.test.mjs`.
+Secondary/integration references: the [public CLI frontends](./model-cli.md), `package.json`, `dotnet/Foxwarm/Foxwarm.csproj`, `dotnet/Foxwarm.Desktop/Foxwarm.Desktop.csproj`, `dotnet/Foxwarm.Desktop.Mac/Foxwarm.Desktop.Mac.csproj`, `scripts/release/package.mjs`, `.github/workflows/release.yml`, `dotnet/scripts/validate-desktop-package.mjs`, `dotnet/scripts/qualify-desktop-package.mjs`, `packages/webui/test/publishedToolOutcomes.mjs`
 
 ## Purpose and stable callers
 

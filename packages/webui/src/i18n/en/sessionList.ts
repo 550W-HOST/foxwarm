@@ -47,7 +47,6 @@ export default {
   'sessionList.group.newSession': 'New session in {agent}',
   'sessionList.group.agentSettings': 'Agent settings',
   'sessionList.showMore': 'Show {count} more',
-  'sessionList.showLess': 'Show less',
   'sessionList.questionHint': { one: '{count} session waiting for your answer', other: '{count} sessions waiting for your answer' },
 
   'sessionList.drop.root': 'Drop here to detach to root',
