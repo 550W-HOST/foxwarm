@@ -1,7 +1,7 @@
 # Unit: Node app shared layer
 
 Files: `dotnet/Foxwarm.NodeApp.Shared/Foxwarm.NodeApp.Shared.csproj`, `dotnet/Foxwarm.NodeApp.Shared/AssemblyInfo.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodePairingLink.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppStrings.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppText.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppPaths.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppSettings.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppState.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppMenu.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppDialogs.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppPlatform.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppLog.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppController.cs`
-Tests: `dotnet/Foxwarm.Tests/NodeApp/NodePairingLinkTests.cs`, `dotnet/Foxwarm.Tests/NodeApp/NodeAppStringsTests.cs`, `dotnet/Foxwarm.Tests/NodeApp/NodeAppStateTests.cs`, `dotnet/Foxwarm.Tests/NodeApp/NodeAppControllerTests.cs`
+Tests: `dotnet/Foxwarm.Tests/NodeApp/NodePairingLinkTests.cs`, `dotnet/Foxwarm.Tests/NodeApp/NodeAppControllerTests.cs`
 
 ## Purpose and boundaries
 
@@ -20,11 +20,11 @@ Foxwarm Node is a tray (Windows) and menu-bar (macOS) app that embeds the [Node 
 - `baseUrl` follows Main's onboarding address rule: absolute `http`/`https`, a host, no user info, query, fragment, backslash or control characters, at most 2,048 characters; it is normalized as Main normalizes it (no trailing slash). `nodeId` matches `^[A-Za-z0-9_-]+$` and is not `master`. `authToken` is 1 to 256 printable ASCII characters without spaces. Unknown properties are ignored.
 - Every other input is `Invalid`; the message never echoes it and the log records only the result class.
 
-`NodePairing.DisplayHost` is the server named in the confirmation and menus: the IDN host in its ASCII (punycode) form, with the port when it isn't the default. `Unencrypted` is plain `http` to a host that isn't loopback. `NodePairingLink.Compose` produces the WebUI's link for tests and qualification.
+`NodePairing.DisplayHost` is the server named in the confirmation and menus: the IDN host in its ASCII (punycode) form, with the port when it isn't the default. `Unencrypted` is plain `http` to a host that isn't loopback.
 
 ## Controller
 
-`NodeAppController` owns the one connection. The host supplies `NodeAppOptions`: paths, an `INodeCredentialStore` (DPAPI on Windows, the owner-only file on macOS), `INodeAppLoginStart`, the platform, the strings, the log, and optional base environment, change and notice callbacks and update feed. Callbacks run on any thread; hosts marshal them.
+`NodeAppController` owns the one connection. The host supplies `NodeAppOptions`: paths, an `INodeCredentialStore` (DPAPI on Windows, the owner-only file on macOS), `INodeAppLoginStart`, the platform, the strings, the log, and optional base environment, change and notice callbacks and `NodeAppUpdateFeed`. Callbacks run on any thread; hosts marshal them.
 
 - **Start** loads `settings.json` and the credential. A credential without `baseUrl` means not paired. A paired start creates a `NodeClient` with the credential store, `LaunchFacts` `{method:"app", stateDir, version}` (`version` is `<package version>+<build>`), `NodePaths(startup, agents, state)`, the base environment and the app's reconnect policy; when the stored connection is paused it calls `Pause()` before `Run`, so the loopback trigger answers 503 and no connection is attempted.
 - **Pairing**: `BeginPairing(text, pasted)` returns null while another pairing dialog is open or the app is quitting (the link is dropped); otherwise a `NodePairingRequest` whose dialog is the confirmation (with `Pairing` set) or a message: invalid, update required, empty clipboard, or "already connected" when the server, Node ID and stored token all match. `CompletePairing(request, answer)` ends the open dialog; on Connect it pauses and stops the current client (the replaced connection closes with `Paused on this computer`), clears the trigger token of a replaced connection, saves the credential `{baseUrl, nodeId, authToken, pairedAt}` and the connection settings (not paused) and starts a new client. Hosts clear the clipboard after an accepted paste if it still holds exactly that text.
@@ -61,7 +61,7 @@ Attention states and Paused don't fall back to Connecting on later `Connecting` 
 
 ## Strings
 
-`NodeAppText` holds the key constants and the English and Simplified Chinese tables; Chinese follows the WebUI glossary (`packages/webui/src/i18n/glossary.md`) and its spacing and punctuation rules. `NodeAppStrings.Format` substitutes `{name}` placeholders in one pass, so hosts, Node IDs and commands are inserted literally and never translated. The language follows the OS UI language: `zh-Hans`, `zh-Hans-*`, `zh-CN` and `zh-SG` select Chinese, everything else English, with no in-app switch; `FOXWARM_NODE_APP_LANGUAGE` (`en` or `zh-CN`) overrides it for qualification. `NodeAppStringsTests` requires every key in both tables with the same placeholders.
+`NodeAppText` holds the key constants and the English and Simplified Chinese tables; Chinese follows the WebUI glossary (`packages/webui/src/i18n/glossary.md`) and its spacing and punctuation rules. `NodeAppStrings.Format` substitutes `{name}` placeholders in one pass, so hosts, Node IDs and commands are inserted literally and never translated. The language follows the OS UI language: `zh-Hans`, `zh-Hans-*`, `zh-CN` and `zh-SG` select Chinese, everything else English, with no in-app switch; `FOXWARM_NODE_APP_LANGUAGE` (`en` or `zh-CN`) overrides it for qualification.
 
 ## Locations and log
 
@@ -73,4 +73,4 @@ Attention states and Paused don't fall back to Connecting on later `Connecting` 
 
 ## Validation
 
-The tests above run on every platform. They cover link parsing and composition, Main's address rule, display hosts and unencrypted detection; string-table parity, glossary spacing, language selection and formatting; every state transition, the menu for each state and the dialogs; and, against an owned WebSocket peer (`NodeCorePeer`), pairing with cancel and accept, the registered launch facts, already-connected, dropped links, persisted Pause across a restart, Forget, replacement, the replaced/rejected/incompatible paths with their retry rules and notices, the update check and manifest parsing, settings round trips and the log's retention and cap.
+The managed tests exercise the WebUI pairing format and validation, and drive pairing, persisted Pause, Resume and Forget over an owned WebSocket peer. Native package workflows qualify the platform menu, installer and OS integration.

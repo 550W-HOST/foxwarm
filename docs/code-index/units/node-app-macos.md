@@ -1,13 +1,11 @@
 # Unit: Foxwarm Node for macOS
 
 Files: `dotnet/Foxwarm.NodeApp.Mac/Foxwarm.NodeApp.Mac.csproj`, `dotnet/Foxwarm.NodeApp.Mac/Info.plist`, `dotnet/Foxwarm.NodeApp.Mac/Localization/en.lproj/InfoPlist.strings`, `dotnet/Foxwarm.NodeApp.Mac/Localization/zh-Hans.lproj/InfoPlist.strings`, `dotnet/Foxwarm.NodeApp.Mac/Program.cs`, `dotnet/Foxwarm.NodeApp.Mac/MacNodeApplication.cs`, `dotnet/Foxwarm.NodeApp.Mac/MacNodeApplication.Ui.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppLoginShell.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppLaunchAgent.cs`, `dotnet/Foxwarm.NodeApp.Shared/NodeAppMacDialogs.cs`, `scripts/release/node-app/package-macos.mjs`, `scripts/release/node-app/package-macos.test.mjs`, `scripts/release/node-app/driver-macos.mjs`
-Tests: `dotnet/Foxwarm.Tests/NodeApp/NodeAppMacOSTests.cs`, `dotnet/Foxwarm.Tests/NodeApp/NodeAppControllerTests.cs` (Uninstall)
-
 ## Purpose and boundaries
 
 `Foxwarm Node.app` is the macOS host of the Foxwarm Node app: a NativeAOT menu-bar app for Apple silicon (`osx-arm64`, macOS 15 or later) that renders the [shared layer](./node-app-shared.md) with AppKit through `Microsoft.macOS`, the stack and build of [Foxwarm Desktop for macOS](./desktop-macos.md), and embeds the [Node core](./dotnet-node-core.md). Intel Macs use the command-line Node; an `osx-x64` build of the same sources exists only for OS-integration checks on test machines.
 
-Everything both platforms do the same is in the shared controller. The macOS-specific pieces that need no AppKit (the login-shell environment, the LaunchAgent, the macOS dialogs) are in the shared layer too, so their tests run on every platform; this unit owns them. The project targets `net10.0-macos` and needs the `macos` workload, so it builds only on macOS and isn't part of `Foxwarm.sln`.
+Everything both platforms do the same is in the shared controller. The macOS-specific pieces that need no AppKit (the login-shell environment, the LaunchAgent, the macOS dialogs) are in the shared layer too; this unit owns them. The project targets `net10.0-macos` and needs the `macos` workload, so it builds only on macOS and isn't part of `Foxwarm.sln`.
 
 - Bundle `Foxwarm Node.app` (the Apple SDK names it after `ApplicationTitle`), executable and assembly `FoxwarmNode`, bundle ID `net.foxwarm.node`, `LSUIElement` (no Dock icon or app menu), `CFBundleURLTypes` for `foxwarm-node`, English and `zh-Hans` localizations of the display name (the same "Foxwarm Node"; they also let system-provided UI follow Chinese). `CFBundleShortVersionString` is the package version and `CFBundleVersion` the build number (`FoxwarmBuild`, the commit time; 1 in development builds). The icon is Foxwarm Desktop's.
 - The core's native PTY library, its Darwin helper and the browser host bundle sit in `Contents/MonoBundle`, which the entry point makes `AppContext.BaseDirectory`, as in Desktop. `UseNativeHttpHandler` is off, so the connection uses the CLI's managed handler.
