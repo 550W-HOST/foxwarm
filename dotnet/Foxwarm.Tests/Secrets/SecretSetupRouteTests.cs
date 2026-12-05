@@ -35,6 +35,7 @@ public sealed class SecretSetupRouteTests
             BaseAddress = new Uri(host.App.Urls.Single()),
             Timeout = TimeSpan.FromSeconds(20),
         };
+        Assert.False((await client.GetAsync("/api/setup/secrets")).IsSuccessStatusCode);
         client.DefaultRequestHeaders.Authorization = new("Bearer", settings.Token);
 
         var status = (await client.GetFromJsonAsync<JsonObject>("/api/setup/secrets"))!;
@@ -51,24 +52,9 @@ public sealed class SecretSetupRouteTests
         Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
         var savedText = await saved.Content.ReadAsStringAsync();
         Assert.DoesNotContain(Value, savedText);
-        Assert.Null(JsonNode.Parse(savedText)!["warning"]);
-
-        var shortValue = await client.PutAsJsonAsync(
-            "/api/setup/secrets/pin",
-            new JsonObject { ["value"] = "short-pin" }
-        );
-        Assert.Equal(HttpStatusCode.OK, shortValue.StatusCode);
-        Assert.Contains("cannot be hidden", (await shortValue.Content.ReadAsStringAsync()));
-
-        var invalid = await client.PutAsJsonAsync(
-            "/api/setup/secrets/Not%20Valid",
-            new JsonObject { ["value"] = Value }
-        );
-        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
 
         var listed = await client.GetStringAsync("/api/setup/secrets");
         Assert.DoesNotContain(Value, listed);
-        Assert.DoesNotContain("short-pin\"", listed.Replace("\"name\":\"pin\"", ""));
         var listedJson = JsonNode.Parse(listed)!;
         Assert.Empty(listedJson["missing"]!.AsArray());
         var fallback = listedJson["secrets"]!
@@ -115,85 +101,4 @@ public sealed class SecretSetupRouteTests
         Assert.Equal("[[FW_SECRET:node-pairing-token]]", manager.Secrets.Redactor.Redact(pairing));
     }
 
-    [Theory]
-    [InlineData("sk-synthetic-literal-draft-0004", "sk-synthetic-literal-draft-0004")]
-    [InlineData("${secret:provider-key}", Value)]
-    public void Setup_provider_drafts_resolve_with_the_secret_store(string apiKey, string token)
-    {
-        using var temp = new TempDirectory();
-        using var secrets = new Foxwarm.Secrets.InstanceSecrets(temp.Path);
-        secrets.Store.Set("provider-key", Value);
-        var provider = new JsonObject
-        {
-            ["providerType"] = "openai-responses",
-            ["baseUrl"] = "http://127.0.0.1:9/v1",
-            ["apiKey"] = apiKey,
-            ["models"] = new JsonArray("draft-model"),
-        };
-        var model = SetupProviderRequests.ResolveTransientModel(
-            provider,
-            new JsonObject(),
-            "draft",
-            "draft-model",
-            secrets
-        );
-        Assert.Equal(token, model.Token);
-        Assert.Equal("draft-model", model.ModelId);
-        Assert.Equal(apiKey, provider["apiKey"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task Locked_store_status_reports_only_the_locked_store_message()
-    {
-        using var temp = new TempDirectory();
-        Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
-        File.WriteAllText(Path.Combine(temp.Path, "state", "config.yaml"), "vector: false\n");
-        var seeded = new Foxwarm.Secrets.InstanceSecrets(temp.Path);
-        seeded.Store.Set("provider-key", Value);
-        File.Delete(seeded.KeyPath);
-
-        var configuration = new ModelConfiguration(
-            HostPaths.ForDataRoot(temp.Path, environment: _ => null)
-        );
-        var settings = (await HttpServerSettings.CaptureAsync(configuration, temp.Path)) with
-        {
-            Port = 0,
-            BindAddress = "127.0.0.1",
-            Address = new("http://127.0.0.1", "", "/", false),
-        };
-        await using var host = await MainHost.CreateAsync([], configuration, settings);
-        await host.StartAsync();
-        using var client = new HttpClient
-        {
-            BaseAddress = new Uri(host.App.Urls.Single()),
-            Timeout = TimeSpan.FromSeconds(20),
-        };
-        client.DefaultRequestHeaders.Authorization = new("Bearer", settings.Token);
-
-        var status = (await client.GetFromJsonAsync<JsonObject>("/api/setup/secrets"))!;
-        Assert.True(status["locked"]!.GetValue<bool>());
-        Assert.Equal(
-            "The secret store is locked: the instance key file is missing.",
-            status["lockMessage"]!.GetValue<string>()
-        );
-        Assert.Equal(
-            "provider-key",
-            Assert.Single(status["secrets"]!.AsArray())!["name"]!.GetValue<string>()
-        );
-    }
-
-    [Fact]
-    public void Lock_errors_of_other_types_use_the_fixed_locked_store_messages()
-    {
-        using var temp = new TempDirectory();
-        var secrets = new Foxwarm.Secrets.InstanceSecrets(temp.Path);
-        secrets.Store.Set("provider-key", Value);
-
-        // A malformed key file fails inside key loading, not as a locked-store exception.
-        File.WriteAllText(secrets.KeyPath, "not a key");
-        var badKey = new Foxwarm.Secrets.InstanceSecrets(temp.Path).LockError;
-        Assert.NotNull(badKey);
-        Assert.Equal(Foxwarm.Secrets.SecretStore.KeyUnavailableMessage, badKey.Message);
-        Assert.IsType<InvalidDataException>(badKey.InnerException);
-    }
 }

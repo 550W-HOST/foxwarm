@@ -27,4 +27,3 @@ The patch covers storage options, query parameters, merge keys, field metadata, 
 
 - [Vector owner](./vector-owner.md): local versus child placement and lifecycle.
 - [Main serialization](./dotnet-serialization.md): first-party row and wire metadata.
-- `dotnet/Foxwarm.Tests/scripts/qualify-vector-startup.mjs`: actual owned Main startup, corruption survival, model/tool exchange and restart in both placements.
