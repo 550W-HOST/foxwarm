@@ -107,6 +107,32 @@ internal sealed partial class HostModels
     public bool Contains(string key) =>
         owner is null ? entries.ContainsKey(key) : Capture().Contains(key);
 
+    // The other catalog keys of a key's entry, such as the bare provider key of a single-model
+    // provider for its provider-qualified key.
+    public IReadOnlyList<string> Aliases(string key)
+    {
+        if (owner is not null)
+            return Capture().Aliases(key);
+        if (!entries.TryGetValue(key, out var model))
+            return [];
+        return entries
+            .Where(entry => entry.Key != key && entry.Value.Key == model.Key)
+            .Select(entry => entry.Key)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+    }
+
+    // The key a configured selection is listed and reported under: a lookup alias, such as the
+    // bare provider key of a single-model provider, becomes its provider-qualified key. Unknown
+    // keys are returned unchanged.
+    [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(key))]
+    public string? Canonical(string? key)
+    {
+        if (owner is not null)
+            return Capture().Canonical(key);
+        return key is not null && entries.TryGetValue(key, out var model) ? model.Key : key;
+    }
+
     public IReadOnlyList<ConcreteHostModel> Options =>
         owner is null
             ? displayKeys.Select(key => entries[key] with { Key = key }).ToArray()
@@ -264,13 +290,11 @@ internal sealed partial class HostModels
                 var leaf = Build(providerKey, id, type, provider, item, defaults, llm, wsSettings);
                 var key = providerKey + "/" + id;
                 models[key] = leaf;
+                // The bare provider key of a single-model provider stays a lookup alias; the
+                // provider-qualified key is the one listed and reported.
                 if (members.Length == 1)
-                {
                     models[providerKey] = leaf;
-                    display.Add(providerKey);
-                }
-                else
-                    display.Add(key);
+                display.Add(key);
             }
         }
         foreach (var (key, config) in virtuals)
@@ -388,9 +412,8 @@ internal sealed partial class HostModels
             .ToArray();
         var requested = SessionWait.Text(root["default"]);
         var selected =
-            requested is not null && models.ContainsKey(requested)
-                ? requested
-                : ordered.FirstOrDefault() ?? requested ?? "";
+            requested is not null && models.TryGetValue(requested, out var named) ? named.Key
+            : ordered.FirstOrDefault() ?? requested ?? "";
         return new HostModels(selected, models, ordered)
         {
             KnownLabels = TextRedactionKnownLabels.FromDefaults(defaults),

@@ -185,7 +185,7 @@ internal sealed partial class SessionManager
                         ["resolved"] = false,
                     };
                 if (settings.Model is not null)
-                    envelope["model"] = settings.Model;
+                    envelope["model"] = models.Canonical(settings.Model);
                 if (settings.Effort is not null)
                     envelope["effort"] = settings.Effort;
                 var meta = new JsonObject

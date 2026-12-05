@@ -349,7 +349,7 @@ public sealed class ModelConfigurationFormTests
         Assert.False(rawModel.Configuration["disallowEmptyResponse"]!.GetValue<bool>());
         var rawCatalog = (await client.GetFromJsonAsync<JsonObject>("/api/models"))!;
         Assert.Equal("raw/wire", rawCatalog["defaultKey"]!.GetValue<string>());
-        Assert.Equal("raw", rawCatalog["models"]![0]!["key"]!.GetValue<string>());
+        Assert.Equal("raw/wire", rawCatalog["models"]![0]!["key"]!.GetValue<string>());
         Assert.Equal("wire", rawCatalog["models"]![0]!["modelId"]!.GetValue<string>());
         Assert.True(rawCatalog["models"]![0]!["asyncCompact"]!.GetValue<bool>());
     }

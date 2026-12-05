@@ -570,7 +570,7 @@ internal sealed partial class SessionManager
         if (meta.Cost is double totalCost)
             status["totalCost"] = totalCost;
         // A null child model follows the current model; a null child effort is unset.
-        status["childModel"] = meta.ChildModel;
+        status["childModel"] = catalog.Canonical(meta.ChildModel);
         status["effectiveChildModel"] = dto["effectiveChildModelKey"]?.DeepClone();
         status["childEffort"] = meta.ChildEffort;
         status["effectiveChildEffort"] = dto["effectiveChildEffort"]?.DeepClone();

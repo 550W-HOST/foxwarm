@@ -7,8 +7,10 @@ namespace Foxwarm.Tests;
 public sealed partial class CommandAdministrationTests
 {
     [Theory]
-    [InlineData("default", "local", null)]
-    [InlineData("local", "local", "local")]
+    // The single-model provider is listed under its qualified key; its bare key is an alias
+    // that is stored canonically.
+    [InlineData("default", "local/wire", null)]
+    [InlineData("local", "local/wire", "local/wire")]
     [InlineData("local/wire", "local/wire", "local/wire")]
     public async Task Model_inspection_preserves_catalog_selection_and_uses_leaf_effort_capabilities(
         string selection,
@@ -48,10 +50,8 @@ public sealed partial class CommandAdministrationTests
         Assert.Contains("allowed: none, low", reply);
         Assert.Contains("effective=low", reply);
         Assert.Contains("model default: low", reply);
-        if (displayed == "local")
-            Assert.Contains("`local` (default, current)", reply);
-        else
-            Assert.Contains("`local` (default)", reply);
+        Assert.Contains("- `local/wire` (default, current)", reply);
+        Assert.DoesNotContain("- `local`", reply.Replace("- `local/wire`", ""));
         Assert.Equal(authority, await File.ReadAllTextAsync(f.Owner.AuthorityStore.AuthorityPath()));
         replies.Clear();
         await f.Router.HandleExternalMessageAsync(source, Message("/model --effort high"));

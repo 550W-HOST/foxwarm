@@ -17,7 +17,7 @@ For developers and Agents changing model selection, provider requests, or reques
 
 For example, selecting `route` and receiving `provider-a/model-x` does not replace the Session's selection with that leaf. A later failover result may attribute `provider-b/model-y` while the picker still shows `route`. Usage details must use recorded attribution, not the picker's current value.
 
-A single-model concrete provider can have both a bare lookup key and a qualified key for the same leaf. A string alias is a one-target virtual route, not an additional provider implementation. Missing persisted Session keys resolve through the global default; failure to resolve any usable entry is a configuration error, not permission to choose an arbitrary provider. Expansion, validation, and exact identity rules remain in [model resolution](../units/model-configuration.md).
+A single-model concrete provider is listed and reported as `provider/model`; its bare provider key remains an accepted lookup alias for the same leaf, and stored aliases are reported canonically and written back canonically on their next write ([D-config-canonical-model-keys](../units/model-configuration.md#d-config-canonical-model-keys)). A string alias is a one-target virtual route, not an additional provider implementation. Missing persisted Session keys resolve through the global default; failure to resolve any usable entry is a configuration error, not permission to choose an arbitrary provider. Expansion, validation, and exact identity rules remain in [model resolution](../units/model-configuration.md).
 
 ## Routing and retry change the attempted request, not the saved selection
 

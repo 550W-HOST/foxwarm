@@ -137,12 +137,14 @@ internal sealed partial class SessionManager
         if (model is not null && !catalog.Contains(model))
             throw new InvalidDataException("Unknown model: " + model);
         var selection = catalog.Select(owner.Entry.Snapshot());
-        return model
-            ?? (
-                selection.RawModel is not null && catalog.Contains(selection.RawModel)
-                    ? selection.RawModel
-                    : catalog.DefaultKey
-            );
+        return catalog.Canonical(
+            model
+                ?? (
+                    selection.RawModel is not null && catalog.Contains(selection.RawModel)
+                        ? selection.RawModel
+                        : catalog.DefaultKey
+                )
+        );
     }
 
     // A ToolScript model request is the operation model.request of the resolved model, assessed
@@ -175,7 +177,10 @@ internal sealed partial class SessionManager
                     "model.request",
                     new JsonObject { ["model"] = model },
                     []
-                ),
+                )
+                {
+                    ModelAliases = models.Aliases(model),
+                },
             ]
         );
         var asking = assessment.Asking.SelectMany(layer => layer.Decision.AskingRules).ToArray();

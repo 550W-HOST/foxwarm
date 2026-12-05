@@ -151,15 +151,16 @@ public sealed class CreationModelParameterTests
         Assert.Equal(("strong/b", "high"), (effortOnly.Model, effortOnly.Effort));
         Assert.Contains("Model: strong/b (inherited); effort: high (model).", effortOnly.Output);
 
-        // A child model default supersedes the suggested model, so its effort is ignored too.
+        // A child model default supersedes the suggested model, so its effort is ignored too. The
+        // bare key of the single-model provider `fast` is stored and described canonically.
         await SetSourceAsync(f, "strong/b", "low", childModel: "fast");
         var pair = await CreateAsync(
             f,
             tool,
             new JsonObject { ["model"] = Model("strong/a", "high") }
         );
-        Assert.Equal(("fast", "low"), (pair.Model, pair.Effort));
-        Assert.Contains("Model: fast (child setting); effort: low (inherited).", pair.Output);
+        Assert.Equal(("fast/f1", "low"), (pair.Model, pair.Effort));
+        Assert.Contains("Model: fast/f1 (child setting); effort: low (inherited).", pair.Output);
 
         // A child effort default supersedes only the effort; the suggested model stays.
         await SetSourceAsync(f, "strong/b", "low", childEffort: "medium");
@@ -182,7 +183,7 @@ public sealed class CreationModelParameterTests
             new JsonObject
             {
                 ["forceModel"] = Model("strong/a", "max"),
-                ["model"] = Model("fast", "none"),
+                ["model"] = Model("fast/f1", "none"),
             }
         );
         Assert.Equal(("strong/a", "max"), (forced.Model, forced.Effort));
@@ -190,7 +191,7 @@ public sealed class CreationModelParameterTests
         var forcedModelOnly = await CreateAsync(
             f,
             tool,
-            new JsonObject { ["forceModel"] = Model("strong/a"), ["model"] = Model("fast", "none") }
+            new JsonObject { ["forceModel"] = Model("strong/a"), ["model"] = Model("fast/f1", "none") }
         );
         Assert.Equal(("strong/a", "medium"), (forcedModelOnly.Model, forcedModelOnly.Effort));
         var forcedEffortOnly = await CreateAsync(
@@ -202,9 +203,9 @@ public sealed class CreationModelParameterTests
                 ["model"] = Model("strong/a", "none"),
             }
         );
-        Assert.Equal(("fast", "xhigh"), (forcedEffortOnly.Model, forcedEffortOnly.Effort));
+        Assert.Equal(("fast/f1", "xhigh"), (forcedEffortOnly.Model, forcedEffortOnly.Effort));
         Assert.Contains(
-            "Model: fast (child setting); effort: xhigh (forceModel).",
+            "Model: fast/f1 (child setting); effort: xhigh (forceModel).",
             forcedEffortOnly.Output
         );
 
@@ -212,14 +213,14 @@ public sealed class CreationModelParameterTests
         await SetSourceAsync(f, null, null);
         var defaults = await CreateAsync(f, tool, new JsonObject());
         Assert.Equal((null, null), (defaults.Model, defaults.Effort));
-        Assert.Contains("Model: fast (global default); effort: default.", defaults.Output);
+        Assert.Contains("Model: fast/f1 (global default); effort: default.", defaults.Output);
         var onlyEffort = await CreateAsync(
             f,
             tool,
             new JsonObject { ["model"] = Model(null, "low") }
         );
         Assert.Equal((null, "low"), (onlyEffort.Model, onlyEffort.Effort));
-        Assert.Contains("Model: fast (global default); effort: low (model).", onlyEffort.Output);
+        Assert.Contains("Model: fast/f1 (global default); effort: low (model).", onlyEffort.Output);
     }
 
     [Theory]

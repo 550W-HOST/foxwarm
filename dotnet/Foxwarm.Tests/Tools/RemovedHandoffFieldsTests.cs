@@ -31,7 +31,7 @@ public sealed class RemovedHandoffFieldsTests
             "handoffConfirmation: " + value + "\n"
         );
         var configuration = new ModelConfiguration(root);
-        Assert.Equal("a", configuration.Models.DefaultKey);
+        Assert.Equal("a/wire", configuration.Models.DefaultKey);
     }
 
     [Fact]

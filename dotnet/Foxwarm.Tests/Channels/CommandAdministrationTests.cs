@@ -238,7 +238,8 @@ public sealed partial class CommandAdministrationTests
             new JsonObject
             {
                 ["operation"] = "parsers",
-                ["displayModels"] = new JsonArray("local", "second", "virtual"),
+                // The listing shows single-model providers under their qualified keys.
+                ["displayModels"] = new JsonArray("local/wire", "second/wire", "virtual"),
                 ["selections"] = System.Text.Json.JsonSerializer.SerializeToNode(selections),
                 ["create"] = new JsonArray(),
                 ["efforts"] = new JsonArray(),

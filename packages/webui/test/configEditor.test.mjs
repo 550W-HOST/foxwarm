@@ -467,8 +467,9 @@ providers:
     providerType: failover
     targets: [one, many/model-b]
 `)
-  assert.deepEqual(parsed.concreteKeys, ['one', 'many/model-b', 'many/model-c', 'custom'])
-  assert.deepEqual(parsed.modelKeys, ['one', 'many/model-b', 'many/model-c', 'custom', 'sticky', 'fast', 'route'])
+  // A single-model provider is offered by its qualified key; the bare provider key is only an alias.
+  assert.deepEqual(parsed.concreteKeys, ['one/model-a', 'many/model-b', 'many/model-c', 'custom'])
+  assert.deepEqual(parsed.modelKeys, ['one/model-a', 'many/model-b', 'many/model-c', 'custom', 'sticky', 'fast', 'route'])
   assert.deepEqual(parsed.historyModelKeys, ['one/model-a', 'many/model-b', 'many/model-c', 'custom'])
   assert.deepEqual(parsed.providerKeys, ['one', 'many', 'custom'])
 })

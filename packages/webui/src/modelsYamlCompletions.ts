@@ -65,7 +65,9 @@ function modelId(value: unknown): string {
   return ''
 }
 
-function getDisplayConcreteKeys(providerKey: string, entry: ParsedProvider): string[] {
+// A concrete provider's catalog keys: `provider/model` for each model, including a single-model
+// provider's (its bare provider key is only a lookup alias), or the provider key without models.
+function getConcreteKeys(providerKey: string, entry: ParsedProvider): string[] {
   const rawModels = entry.models ?? entry.model
   const models = rawModels === undefined || rawModels === null || rawModels === ''
     ? []
@@ -73,8 +75,7 @@ function getDisplayConcreteKeys(providerKey: string, entry: ParsedProvider): str
       ? rawModels
       : [rawModels]
   const ids = models.map(modelId).filter(Boolean)
-  if (ids.length <= 1) return [providerKey]
-  return ids.map((id) => `${providerKey}/${id}`)
+  return ids.length ? ids.map((id) => `${providerKey}/${id}`) : [providerKey]
 }
 
 export function parseModelsYamlSuggestions(rawYaml: string): ModelsYamlSuggestions | null {
@@ -108,11 +109,10 @@ export function parseModelsYamlSuggestions(rawYaml: string): ModelsYamlSuggestio
     if (providerType === 'session-hash' || providerType === 'failover') {
       virtualKeys.push(providerKey)
     } else {
-      concreteKeys.push(...getDisplayConcreteKeys(providerKey, entry))
+      const keys = getConcreteKeys(providerKey, entry)
+      concreteKeys.push(...keys)
+      historyModelKeys.push(...keys)
       providerKeys.push(providerKey)
-      const members = entry.models ?? entry.model
-      const ids = (Array.isArray(members) ? members : [members]).map(modelId).filter(Boolean)
-      historyModelKeys.push(...(ids.length ? ids.map((id) => `${providerKey}/${id}`) : [providerKey]))
     }
   }
 
