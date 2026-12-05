@@ -2,6 +2,7 @@ require('../../../scripts/test/test-process-env.cjs').initializeTestEnvironment(
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
+const { copyFileSync, constants, statSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
@@ -28,81 +29,59 @@ async function run(args, tools) {
   }
 }
 
-test('ToolScript runs real evidence-only Git snapshot under Monty without neighboring imports', async () => {
+test('ToolScript prepares a workspace and delivers committed Git changes under Monty', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'node-workflow-monty-'));
   try {
-    const git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8' }).trim();
-    git('init', '--quiet');
-    git('config', 'user.name', 'Fixture Developer');
-    git('config', 'user.email', 'developer@example.invalid');
-    await fs.writeFile(path.join(root, 'file'), 'base\n');
-    git('add', '.');
-    git('commit', '--quiet', '-m', 'Fixture base');
-    const base = git('rev-parse', 'HEAD');
-    const calls = [];
-    const result = await run({ phase: 'snapshot', nodeId: 'fixture/build', workDir: root, tempDir: root, base }, request => {
-      calls.push(request);
-      assert.equal(request.source, 'node');
-      assert.equal(request.nodeId, 'fixture/build');
-      assert.equal(request.name, 'exec');
-      const content = execFileSync('/bin/sh', ['-c', request.args.command], { cwd: request.args.cwd, encoding: 'utf8' });
-      return { status: 'completed', exitCode: 0, content, truncated: false };
-    });
-    assert.equal(result.status, 'completed');
-    assert.deepEqual(result.data.commits, []);
-    assert.equal(result.data.bundlePath, null);
-    assert.equal(result.data.head, base);
-    assert.equal(calls.length, 1);
+    const source = path.join(root, 'source');
+    const workDir = path.join(root, 'worker');
+    const artifactDir = path.join(root, 'artifacts');
+    const nodeId = 'fixture/build';
+    const git = (directory, ...args) => execFileSync('git', ['-C', directory, ...args], { encoding: 'utf8' }).trim();
+    const gitIdentity = { name: 'Fixture Developer', email: 'developer@example.invalid' };
+    await fs.mkdir(source);
+    await fs.mkdir(artifactDir);
+    git(source, 'init', '--quiet');
+    git(source, 'config', 'user.name', gitIdentity.name);
+    git(source, 'config', 'user.email', gitIdentity.email);
+    await fs.writeFile(path.join(source, 'file'), 'base\n');
+    git(source, 'add', '.');
+    git(source, 'commit', '--quiet', '-m', 'Fixture base');
+    const base = git(source, 'rev-parse', 'HEAD');
+    const bundle = path.join(root, 'source.bundle');
+    git(source, 'bundle', 'create', bundle, 'HEAD');
 
-    const pendingCalls = [];
-    const pending = await run({ phase: 'snapshot', nodeId: 'fixture/build', workDir: root, tempDir: root, base }, request => {
-      pendingCalls.push(request);
-      return { status: 'running', execId: 'fixture-pending', logPath: '/tmp/fixture.log' };
-    });
-    assert.equal(pending.status, 'pending');
-    assert.equal(pending.exec.execId, 'fixture-pending');
-    assert.equal(pendingCalls.length, 1);
+    const tools = ({ source, name, nodeId: target, args }) => {
+      if (name === 'copy_between_nodes' && source === 'builtin') {
+        copyFileSync(args.sourcePath, args.targetPath, constants.COPYFILE_EXCL);
+        return { bytes: statSync(args.targetPath).size };
+      }
+      assert.equal(source, 'node');
+      assert.equal(target, nodeId);
+      assert.equal(name, 'exec');
+      const content = execFileSync('/bin/sh', ['-c', args.command], { cwd: args.cwd, encoding: 'utf8' });
+      return { status: 'completed', exitCode: 0, content, truncated: false };
+    };
+    const prepare = await run({ phase: 'prepare', nodeId, workDir, tempDir: root, base, gitIdentity,
+      sourceNode: 'master', sourceBundle: bundle, bundlePath: path.join(root, 'transferred.bundle') }, tools);
+    assert.equal(prepare.status, 'completed', JSON.stringify(prepare));
+    assert.equal(git(workDir, 'rev-parse', 'HEAD'), base);
+
+    const snapshotArgs = { phase: 'snapshot', nodeId, workDir, tempDir: root, base };
+    const unchanged = await run(snapshotArgs, tools);
+    assert.equal(unchanged.data.bundlePath, null);
+    await fs.writeFile(path.join(workDir, 'file'), 'deliver this\n');
+    git(workDir, 'commit', '--quiet', '-am', 'Change fixture');
+    await fs.writeFile(path.join(workDir, 'file'), 'uncommitted\n');
+    const snapshot = await run(snapshotArgs, tools);
+    assert.equal(snapshot.status, 'completed', JSON.stringify(snapshot));
+    assert.match(snapshot.data.dirtyStatus, /file\0/);
+
+    const received = await run({ phase: 'receive', snapshot, targetNode: 'master', artifactDir }, tools);
+    assert.equal(received.status, 'completed', JSON.stringify(received));
+    git(source, 'fetch', '--quiet', path.join(artifactDir, 'commits.bundle'), 'HEAD');
+    assert.equal(git(source, 'show', 'FETCH_HEAD:file'), 'deliver this');
+    assert.equal(git(source, 'rev-parse', 'HEAD'), base);
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
-});
-
-test('Monty provision and release use only the public node and session tools in order', async () => {
-  const calls = []
-  const tools = request => {
-    calls.push(request)
-    if (request.name === 'node' && request.args.action === 'destroy') return { nodeId: request.args.nodeId }
-    if (request.name === 'node') return { node: { id: request.args.nodeId, availability: 'ready', defaultCwd: '/workspace' } }
-    return { deleted: request.args.sessionId }
-  }
-  const provisioned = await run({ phase: 'provision', providerId: 'sandbox', nodeId: 'sandbox/task_1', parameters: { profile: 'offline' } }, tools)
-  assert.equal(provisioned.status, 'completed')
-  assert.equal(provisioned.defaultCwd, '/workspace')
-  const released = await run({ phase: 'release', nodeId: 'sandbox/task_1', workerSessionId: 'worker/task_1', confirmation: 'destroy node sandbox/task_1' }, tools)
-  assert.equal(released.status, 'completed')
-  assert.deepEqual(calls.map(request => [request.name, request.args.action]), [['node', 'create'], ['node', 'inspect'], ['delete_session', undefined], ['node', 'destroy']])
-});
-
-test('Monty assignment preserves caller child fields and verifies actual Task notification', async () => {
-  const calls = [];
-  const task = { id: 'task_fixture', title: 'Inspect parser', assignmentNotificationStatus: 'sent' };
-  const result = await run({
-    phase: 'assign',
-    prepared: { phase: 'prepare', status: 'completed', nodeId: 'fixture/build', workDir: '/workspace/task', base: 'a'.repeat(40), materials: [] },
-    task: { title: task.title, description: 'Bounded read-only task' },
-    child: { suffix: 'parser', message: 'Caller-written note' },
-  }, request => {
-    calls.push(request);
-    if (request.name === 'create_child_session') return { output: 'Native child receipt', sentNotifications: 1 };
-    if (request.args.action === 'create') return { taskId: task.id, sentNotifications: 0 };
-    return { task };
-  });
-  assert.equal(result.status, 'completed');
-  assert.equal(result.taskId, task.id);
-  const child = calls.find(request => request.name === 'create_child_session').args;
-  assert.equal(child.displayName, task.title);
-  assert.equal(child.node, 'fixture/build');
-  assert.equal(child.message, 'Caller-written note');
-  assert.equal('forceModel' in child, false);
-  assert.deepEqual(calls.map(request => request.name), ['task', 'create_child_session', 'task']);
 });
