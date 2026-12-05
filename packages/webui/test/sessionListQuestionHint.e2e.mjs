@@ -41,19 +41,23 @@ before(async () => {
       function Fixture() {
         const [questions, setQuestions] = useState(initialQuestions)
         window.fixtureSetQuestion = (id, projection) => setQuestions(current => ({ ...current, [id]: projection }))
-        const rows = sessions.map(s => questions[s.id] ? { ...s, questions: questions[s.id] } : s)
+        const [filter, setFilter] = useState('')
+        const query = filter.trim().toLowerCase()
+        const rows = sessions
+          .filter(s => s.displayName.toLowerCase().includes(query))
+          .map(s => questions[s.id] ? { ...s, questions: questions[s.id] } : s)
         const groupIds = rows.filter(s => !questions[s.id]).map(s => s.id)
-        const bounded = params.has('grouped') ? {
-          serverOrdered: true, hasMoreRoots: false, childPages: new Map(), branchLoadStates: new Map(), descendantBusy: new Map(), invalidationVersion: 0,
-          onModeChange: noop, onFilterChange: noop, onLoadMoreRoots: noop, onLoadMoreChildren: noop,
+        const bounded = {
+          hasMoreRoots: false, childPages: new Map(), branchLoadStates: new Map(), descendantBusy: new Map(), invalidationVersion: 0,
+          onModeChange: noop, onFilterChange: setFilter, onLoadMoreRoots: noop, onLoadMoreChildren: noop,
           onExpandBranch: noop, onExpandBranches: noop, onRetryBranch: noop, onCollapseBranch: noop,
-          groupView: { grouping: 'agent', groups: [{ key: 'agent:demo', label: 'demo', count: groupIds.length }], pages: new Map([['agent:demo', { key: 'agent:demo', ids: groupIds, total: groupIds.length, nextCursor: null }]]),
-            presentationGroups: {}, disclosure: new Map(), setGrouping: noop, expandGroup: noop, collapseGroup: noop, revealGroup: noop, loadMoreGroup: noop },
-        } : undefined
+          groupView: params.has('grouped') ? { grouping: 'agent', groups: [{ key: 'agent:demo', label: 'demo', count: groupIds.length }], pages: new Map([['agent:demo', { key: 'agent:demo', ids: groupIds, total: groupIds.length, nextCursor: null }]]),
+            presentationGroups: {}, disclosure: new Map(), setGrouping: noop, expandGroup: noop, collapseGroup: noop, revealGroup: noop, loadMoreGroup: noop } : undefined,
+        }
         if (params.has('mobile')) {
           return <div style={{ height: '100vh' }} className="flex flex-col bg-fw-canvas">
             <div className="relative min-h-0 flex-1">
-              <Core sessions={rows} onSelectSession={noop} dragEnabled={false} toolbarContainerClassName="px-4 py-2" listContainerClassName="mobile-session-scroll px-4 pt-2"
+              <Core bounded={bounded} sessions={rows} onSelectSession={noop} dragEnabled={false} toolbarContainerClassName="px-4 py-2" listContainerClassName="mobile-session-scroll px-4 pt-2"
                 mobileHeaderActions={<button type="button" aria-label="Workspace tools" className="mobile-header-circle">…</button>} />
             </div>
           </div>

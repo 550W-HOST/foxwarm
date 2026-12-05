@@ -74,23 +74,28 @@ before(async () => {
         window.fixtureSetCurrent = setCurrent
         window.fixtureExpandCalls = window.fixtureExpandCalls || []
         const [fixtureSessions, setFixtureSessions] = useState(sessions)
+        const [filter, setFilter] = useState('')
+        const [mode, setMode] = useState('default')
+        const query = filter.trim().toLowerCase()
+        const rows = fixtureSessions.filter(s => s.displayName.toLowerCase().includes(query))
+        if (mode === 'flat-time') rows.sort((a, b) => b.lastMessageTime - a.lastMessageTime)
         const [descendantBusy, setDescendantBusy] = useState(new Map())
         window.fixtureSetDescendantBusy = entries => setDescendantBusy(new Map(entries))
         window.fixtureSetSessions = setFixtureSessions
         const noop = () => {}
-        const bounded = location.search === '?descendants' || location.search === '?phone' || location.search === '?window' ? {
-          serverOrdered: true, hasMoreRoots: false,
+        const bounded = {
+          hasMoreRoots: false,
           childPages: new Map(fixtureSessions.map(s => [s.id, windowPages.get(s.id) || { ids: fixtureSessions.filter(c => c.parentSessionId === s.id).map(c => c.id), total: fixtureSessions.filter(c => c.parentSessionId === s.id).length, nextCursor: null }])),
           branchLoadStates: new Map(), descendantBusy, invalidationVersion: 0,
-          onModeChange: noop, onFilterChange: noop, onLoadMoreRoots: noop, onLoadMoreChildren: noop,
+          onModeChange: setMode, onFilterChange: setFilter, onLoadMoreRoots: noop, onLoadMoreChildren: noop,
           onExpandBranch: id => window.fixtureExpandCalls.push(['hand', id]), onExpandBranches: ids => window.fixtureExpandCalls.push(['auto', ...ids]), onRetryBranch: noop, onCollapseBranch: id => window.fixtureExpandCalls.push(['collapse', id]),
-        } : undefined
+        }
         window.fixtureSetPinned = (id, pinned) => setFixtureSessions(previous => previous.map(s => s.id === id ? { ...s, pinned } : s))
         const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
         return <DndContext sensors={sensors} collisionDetection={pointerWithin} onDragEnd={event => window.fixtureDrops.push(event.over?.data.current)}>
           <div style={{ width: location.search === '?phone' ? '100vw' : 'min(340px, 100vw)', height: '100vh' }} className="bg-fw-surface border-r border-fw-border">
             <div className="p-4 text-fw-text-strong font-bold border-b border-fw-border">Foxwarm · Demo sessions</div>
-            <div style={{ height: 'calc(100% - 57px)' }}><Core bounded={bounded} sessions={fixtureSessions} currentSession={current} unreadSessionIds={new Set(['demo/idle', 'demo/wait', ...(location.search === '?activity' ? ['demo/main'] : [])])} onSelectSession={id => { window.fixtureSelected = id; setCurrent(id) }} /></div>
+            <div style={{ height: 'calc(100% - 57px)' }}><Core bounded={bounded} sessions={rows} currentSession={current} unreadSessionIds={new Set(['demo/idle', 'demo/wait', ...(location.search === '?activity' ? ['demo/main'] : [])])} onSelectSession={id => { window.fixtureSelected = id; setCurrent(id) }} /></div>
           </div>
           {location.search === '?activity' && <div data-activity-fixture style={{ position: 'absolute', left: 360, top: 0, display: 'flex', height: '100vh', gap: 24, padding: 16 }} className="bg-fw-canvas text-fw-text">
             <div data-activity-rail><CollapsedSidebar sessions={fixtureSessions.map(session => session.id === 'demo/child' ? { ...session, pinned: true } : session)} currentSession={current} unreadSessionIds={new Set(['demo/main', 'demo/wait'])} onSelectSession={noop} onCreateSession={noop} onSelectSearch={noop} onSelectSetup={noop} onSelectLogs={noop} onToggleCollapsed={noop} /></div>
