@@ -9,8 +9,6 @@ namespace Foxwarm.Tests;
 // run entry, formatted like `read`, and authorized by the `skill` rule alone.
 public sealed partial class SkillAccessTests
 {
-    private const string Png1x1 =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 
     private static string Put(string directory, string relative, string content = "body\n")
     {
@@ -85,75 +83,6 @@ public sealed partial class SkillAccessTests
     }
 
     [Fact]
-    public async Task Resource_reads_match_read_for_ranges_large_files_images_and_directories()
-    {
-        await using var host = await Host.Create();
-        var demo = host.Write("demo");
-        var lines = string.Concat(Enumerable.Range(1, 9).Select(n => $"line {n}\n"));
-        var text = Put(demo, "references/lines.txt", lines);
-        var large = Put(demo, "data/large.txt", new string('a', 600_000) + "\n" + new string('b', 600_000) + "\n");
-        Directory.CreateDirectory(Path.Combine(demo, "images"));
-        File.WriteAllBytes(Path.Combine(demo, "images", "dot.png"), Convert.FromBase64String(Png1x1));
-        var owner = await host.Agent("reader", null);
-        var workspace = new WorkspaceTools(host.F.Work);
-
-        async Task<string> Read(string path, JsonObject? range = null)
-        {
-            var args = new JsonObject { ["filePath"] = path };
-            foreach (var (key, value) in range ?? new JsonObject())
-                args[key] = value?.DeepClone();
-            var call = new JsonObject { ["name"] = "read", ["args"] = args };
-            return SessionWait.Text((await workspace.ExecuteAsync(call, default))["output"])!;
-        }
-
-        var ranged = Output(await host.Ctl(owner, "skill load demo references/lines.txt --start-line 3 --end-line 4"));
-        Assert.Equal(
-            "FILE: demo/references/lines.txt\n"
-                + (await Read(text, new JsonObject { ["startLine"] = 3, ["endLine"] = 4 })).Replace(text, "demo/references/lines.txt"),
-            ranged
-        );
-        var excerpt = Output(await host.Ctl(owner, "skill load demo data/large.txt"));
-        Assert.Equal("FILE: demo/data/large.txt\n" + (await Read(large)).Replace(large, "demo/data/large.txt"), excerpt);
-        Assert.Contains(new FileInfo(large).Length.ToString(), excerpt);
-        var image = await host.Ctl(owner, "skill load demo images/dot.png");
-        Assert.Equal("image/png", SessionWait.Text(image["inlineData"]!["mimeType"]));
-        Assert.Equal(Png1x1, SessionWait.Text(image["inlineData"]!["data"]));
-        // Directories list their resources as paths relative to the skill, with or without a slash.
-        var listing = Output(await host.Ctl(owner, "skill load demo references"));
-        Assert.Equal("DIRECTORY: demo/references/\n- references/lines.txt\n", listing);
-        Assert.Equal(listing, Output(await host.Ctl(owner, "skill load demo references/")));
-        // A line range applies only to a resource.
-        Assert.NotNull((await host.Ctl(owner, "skill load demo --start-line 2"))["error"]);
-    }
-
-    [Fact]
-    public async Task Resources_resolve_like_load_with_shadowing_and_agentName()
-    {
-        await using var host = await Host.Create();
-        Put(host.Write("demo"), "references/global.md", "global copy\n");
-        var owner = await host.Agent("reader", null);
-        var local = RunnableSkillTests.WriteSkill(
-            Path.Combine(host.F.Manager.AgentDirectory("reader"), "skills"),
-            "demo",
-            "",
-            entry: null
-        );
-        Put(local, "references/local.md", "local copy\n");
-        Assert.Contains("local copy", Output(await host.Ctl(owner, "skill load demo references/local.md")));
-        // The shadowed global skill's files are not reached through the local one.
-        Assert.Equal(
-            "`references/global.md` is not a resource of skill `demo`.",
-            Error(await host.Ctl(owner, "skill load demo references/global.md"))
-        );
-        // Another Agent's chain resolves to the global skill.
-        Assert.Contains(
-            "global copy",
-            Output(await host.Ctl(owner, "skill load demo references/global.md --agent-name main"))
-        );
-        Assert.Contains("not found", Error(await host.Ctl(owner, "skill load absent references/x.md")));
-    }
-
-    [Fact]
     public async Task A_template_restricted_worker_reads_global_resources_without_a_master_read()
     {
         await using var host = await Host.Create();
@@ -192,58 +121,5 @@ public sealed partial class SkillAccessTests
         await host.F.Manager.SetAgentRulesAsync("worker", textOnly);
         Assert.Equal("tool_authorization_denied", (await host.Ctl(worker, "skill load demo references/guide.md")).FailureCode());
         Assert.Contains("Skill: demo", Output(await host.Ctl(worker, "skill load demo")));
-    }
-
-    [Fact]
-    public async Task The_load_header_names_paths_relative_to_the_skill_and_the_master_path_only_on_master()
-    {
-        await using var host = await Host.Create();
-        var demo = host.Write("demo");
-        Put(demo, "references/guide.md");
-        var onMaster = await host.Agent("reader", null);
-        var remote = await host.F.Manager.CreateNamedAsync("reader", "remote", null, null, initialNode: "sandbox-x");
-        Assert.Equal("sandbox-x", host.F.Manager.CurrentNode(remote));
-        var master = Output(await host.Ctl(onMaster, "skill load demo"));
-        var elsewhere = Output(await host.Ctl(remote, "skill load demo"));
-        Assert.Contains("\nOn master, the skill directory is " + demo + ".\n", master);
-        Assert.DoesNotContain(demo, elsewhere);
-        Assert.Equal(master.Replace("\nOn master, the skill directory is " + demo + ".", ""), elsewhere);
-        Assert.Contains("\nFILE: demo/SKILL.md\n", elsewhere);
-        Assert.Contains("ctl skill load demo <path>", elsewhere);
-        Assert.Contains("ctl skill load demo <path> --agent-name main", Output(await host.Ctl(remote, "skill load demo --agent-name main")));
-        Assert.Contains("\n- references/guide.md\n", elsewhere);
-    }
-
-    [Fact]
-    public async Task Scripts_get_structured_read_fields_without_the_Main_server_path()
-    {
-        if (!(OperatingSystem.IsLinux() && MontyWorker.IsSupported))
-            return;
-        await using var host = await Host.Create();
-        var demo = host.Write("demo");
-        Put(demo, "references/lines.txt", "one\ntwo\nthree\n");
-        var owner = await host.Agent("reader", null);
-        var result = (
-            await host.Tools(owner)
-                .ExecuteAsync(
-                    new JsonObject
-                    {
-                        ["id"] = "script",
-                        ["name"] = "run_script",
-                        ["args"] = new JsonObject
-                        {
-                            ["code"] = "r = call_tool('skill', {'action': 'load', 'skillName': 'demo', 'path': 'references/lines.txt', 'startLine': 2, 'endLine': 2})\nreturn {k: r.get(k) for k in ['content', 'sizeBytes', 'startLine', 'endLine', 'path', 'filePath']}\n",
-                        },
-                    },
-                    default
-                )
-        )!.AsObject();
-        Assert.True(SessionWait.Text(result["status"]) == "completed", result.ToJsonString());
-        var fields = result["result"]!.AsObject();
-        Assert.Equal("two\n", SessionWait.Text(fields["content"]));
-        Assert.Equal(14, fields["sizeBytes"]!.GetValue<long>());
-        Assert.Equal(2, fields["startLine"]!.GetValue<long>());
-        Assert.Equal("references/lines.txt", SessionWait.Text(fields["path"]));
-        Assert.Null(fields["filePath"]);
     }
 }

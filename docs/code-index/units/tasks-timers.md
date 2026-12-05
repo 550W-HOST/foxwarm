@@ -97,7 +97,6 @@ Session-local recovery failures follow the [bootstrap isolation boundary](./sess
 
 `dotnet/Foxwarm.Tests/Tools/TaskNativeResultTests.cs` exercises title-only and combined title updates through direct/unified/Monty calls with unchanged short receipts. The authenticated task route case in `WebUiStartupTests.cs` checks title PATCH validation and cross-Session metadata versus status authority. These native-result and route tests also accept 2,000-code-unit notes (including a supplementary character), reject 2,001 and verify rejected writes leave task detail unchanged. `packages/webui/test/tasksView.e2e.mjs` exercises the browser input bound and submits the full accepted comment.
 
-`TaskCompletionDeliveryTests` checks the full result, delivery count/status and reopen without terminal replay. `TaskStoreTests` checks Source schema upgrade and concurrent claim; `GoalPersistenceBoundaryTests` checks idempotent migration through an ordinary save and identity move.
 
 `dotnet/Foxwarm.Tests/Timers/` contains scheduler and timer integration coverage.
 

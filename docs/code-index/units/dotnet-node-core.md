@@ -1,6 +1,6 @@
 # Unit: .NET Node core library
 
-Files: `dotnet/Foxwarm.NodeCore/Foxwarm.NodeCore.csproj`, `dotnet/Foxwarm.NodeCore/AssemblyInfo.cs`, `dotnet/Foxwarm.NodeCore/NodeHost.cs`, `dotnet/Foxwarm.NodeCore/NodeCoreOptions.cs`, `dotnet/Foxwarm.NodeCore/NodeCredentialStore.cs`, `dotnet/Foxwarm.NodeCore/NodeClient.Pause.cs`, `dotnet/Foxwarm.NodeCore/NodeClient.Activity.cs`, `dotnet/Foxwarm.Tests/NodeCoreTestHost.cs`, `dotnet/Foxwarm.Tests/Tools/NodeCoreHost.cs`, `dotnet/Foxwarm.Tests/Tools/NodeCoreOptionsTests.cs`, `dotnet/Foxwarm.Tests/Tools/NodeCoreActivityTests.cs`, `dotnet/Foxwarm.Tests/Tools/NodeCorePauseTests.cs`
+Files: `dotnet/Foxwarm.NodeCore/Foxwarm.NodeCore.csproj`, `dotnet/Foxwarm.NodeCore/AssemblyInfo.cs`, `dotnet/Foxwarm.NodeCore/NodeHost.cs`, `dotnet/Foxwarm.NodeCore/NodeCoreOptions.cs`, `dotnet/Foxwarm.NodeCore/NodeCredentialStore.cs`, `dotnet/Foxwarm.NodeCore/NodeClient.Pause.cs`, `dotnet/Foxwarm.NodeCore/NodeClient.Activity.cs`, `dotnet/Foxwarm.Tests/NodeCoreTestHost.cs`, `dotnet/Foxwarm.Tests/Tools/NodeCoreHost.cs`
 
 ## Purpose and boundaries
 

@@ -1,7 +1,7 @@
 # Unit: Outbound MCP client
 
 Files: `dotnet/Foxwarm/McpClient.Connections.cs`, `dotnet/Foxwarm/McpClient.External.cs`, `dotnet/Foxwarm/McpClient.ExternalResults.cs`, `dotnet/Foxwarm/McpClient.cs`, `dotnet/Foxwarm/McpClient.Authorizations.cs`, `dotnet/Foxwarm/McpClient.Setup.cs`, `dotnet/Foxwarm/McpConfiguration.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.SetupMcp.cs`
-Secondary files: `dotnet/Foxwarm.Tests/Mcp/McpServerSummaryTests.cs`, `dotnet/Foxwarm.Tests/Mcp/McpSetupTests.cs`, `packages/webui/test/mainHostSetupMcp.e2e.mjs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`, `packages/webui/test/mainHostMcp.e2e.mjs`, `packages/webui/test/mainHostMcp.peer.mjs`
+Secondary files: `packages/webui/test/mainHostSetupMcp.e2e.mjs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`, `packages/webui/test/mainHostMcp.e2e.mjs`, `packages/webui/test/mainHostMcp.peer.mjs`
 
 ## Purpose
 
@@ -66,18 +66,4 @@ For HTTP transports, the token is a default Bearer Authorization header and expl
 
 ## Tests
 
-`OutboundMcpEnvironmentTests` exercises the actual stdio peer for safe defaults, explicit overlay, shell-function exclusion and unrelated credential isolation on the executing platform; Linux execution does not qualify Windows process startup.
-
-`McpSetupTests` checks the Setup view's placeholders and references, exact restoration (including a renamed variable), refusal of moved or vanished placeholders and unknown fields, and that refused replacements and removals change nothing.
-
-`McpServerSummaryTests` checks that server summaries omit URL, header, token, env and argument credentials, and that error redaction covers URL credentials.
-
-`OutboundMcpDiscoveryTests` qualifies the real 60-second discovery boundary against a delayed official SDK peer, subsequent discovery, no hidden retries/effects, and independence from the tool-call override. It also checks that a hung server ends at the broad-search deadline as a warning while a healthy server's tools are still returned.
-
-`OutboundMcpLifecycleTests` uses official JavaScript SDK peers for stdio reuse, stateful initialize fallback, owner-scoped HTTP discovery/call/native Monty reuse and isolation, concurrent/single cancellation, real configuration/move/deletion/shutdown hooks, invalidated initialization, SSE, and auto initialization cleanup without effect replay.
-
-`OutboundSdkPeer` preserves official response routing before its raw-result serialization override; malformed metadata must reach the correlated response instead of changing the transport's response classification. The ordinary inbound malformed-result regression qualifies this path with the real official C# client.
-
-`OutboundMcpResultsTests` uses those peers plus an official C# SDK ASP.NET stateless/discover peer. Default SDK result metadata is preserved; an explicit official outgoing-message filter also qualifies metadata-free scalar/null/array structured results. Tests pass real values through the Session executor, native Monty, ordinary turn pairing, JSON/Archive persistence, image references/provider projection, and compaction previews. Audio and binary resource content remain result data, without playback or decoding.
-
-`mainHostMcp.e2e.mjs` exercises the original App and actual HTTP Main through disposable SDK peers and a synthetic provider, including paired result forms, stdio process-key changes with active calls, real Stop, four HTTP/SSE/auto placements, control receipts, clean restart, Archive rows, and owned process cleanup. Existing authorization, image, ToolScript, and owner lifecycle regressions remain relevant.
+`OutboundMcpLifecycleTests` uses the official SDK peer for paged Session discovery and the Setup probe, stdio process reuse, owner-scoped HTTP connections, and SSE/auto cleanup. `OutboundMcpEnvironmentTests` checks the child environment on the executing platform. `OutboundMcpResultsTests` exercises internal normalization and native results. `mainHostMcp.e2e.mjs` exercises the original App, authenticated Main, process and transport boundaries, and Archive rows.

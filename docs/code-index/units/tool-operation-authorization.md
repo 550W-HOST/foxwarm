@@ -1,6 +1,6 @@
 # Unit: Tool operation authorization
 
-Files: `dotnet/Foxwarm/Tools/Authorization/OperationPlan.cs`, `dotnet/Foxwarm/Tools/Authorization/OperationAttribution.cs`, `dotnet/Foxwarm.Tests/Tools/OperationAttributionTests.cs`, `dotnet/Foxwarm.Tests/Tools/Fixtures/operation-decisions.json`
+Files: `dotnet/Foxwarm/Tools/Authorization/OperationPlan.cs`, `dotnet/Foxwarm/Tools/Authorization/OperationAttribution.cs`
 
 Secondary files: `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationEvaluation.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationToolDefinition.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Authorization.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AuthorizationExplain.cs`
 
@@ -176,7 +176,7 @@ Phase 3 changes generated-layer decisions in two ways. Artifact `get` becomes se
 | **3. Operation rules** (implemented) | Parsing and writing `op` rules, reader marker 2, two-domain evaluator, handler-consumed normalizer, self exemption with the `model.request` gate, fail-closed derivation and mandatory declarations, operation-aware visibility | Operation rules, self exemption, unresolved rejection, per-command help |
 | **4. Authoring aids** | Placement diagnostics, the optional converter and explain compare inputs for candidate Agent-local layers and external identities | None to stored policies |
 
-Coordinator decisions (2026-11-16; implementation facts, not user decisions): handlers do not yet consume the normalizer's output, which stays deferred (the plan's normalizer mirrors each handler's parsing, checked by the conformance corpus); explain compare inputs for candidate Agent-local layers and external identities move to phase 4, which needs them for the converter. The version-1 changes phase 3 makes are listed per case in `version1-equality.json`.
+Coordinator decisions (2026-11-16; implementation facts, not user decisions): handlers do not yet consume the normalizer's output, which stays deferred (the plan's normalizer mirrors each handler's parsing); explain compare inputs for candidate Agent-local layers and external identities move to phase 4, which needs them for the converter. Mixed policies keep the version-1 whole-call predicates and evaluate the operation rules for the relevant resources.
 
 Acceptance tests by phase:
 
