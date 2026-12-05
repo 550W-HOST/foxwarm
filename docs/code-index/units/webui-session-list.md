@@ -20,8 +20,6 @@ Renders a hierarchical, interactive session list for the Foxwarm web UI. `Sessio
 
 | Function | Lines (approx) | Description |
 |----------|----------------|-------------|
-| `getSessionFilterFields(session)` | ~55 | Collects searchable session fields (display name, id, aliases, agent/node/cwd/model metadata) |
-| `sessionMatchesFilter(session, normalizedQuery)` | ~70 | Case-insensitive predicate for session-list search |
 | `getRuntimeStateSummary(runtimeState)` (sessionRuntimeState.ts) | helper | Formats runtime-state badges such as `thinking`, `compacting`, `tool: exec`, `waiting: sessions`, or `idle`. |
 | `isSessionRuntimeActive(session)` (sessionRuntimeState.ts) | helper | Treats `requesting-model` and `running-tool` as active, falling back to legacy `busy`. |
 | `useSessionIdleNotifications(sessions)` (sessionIdleNotifications.ts) | hook | Owns browser-local idle-notification modes and observes accepted global session-list snapshots once per list-data root. |
@@ -35,7 +33,6 @@ Renders a hierarchical, interactive session list for the Foxwarm web UI. `Sessio
 | `isFullyVisibleInContainer(element, container)` | ~92–98 | Checks if element is fully within container viewport |
 | `DraggableSessionRow(props)` | ~100–130 | Wrapper component enabling full-row drag-and-drop on a session row while suppressing accidental click selection after pointer movement; carries the row's `preview` node in its drag data |
 | `SessionListCore(props)` | ~132–end | Main component: state, tree logic, API calls, rendering (row content, density, and Detailed field toggles live in [webui-session-row](./webui-session-row.md)) |
-| `compareSessionListSessions(a, b, mode)` | sessionListPresentation.ts | Partitions pinned before unpinned, then applies the mode's archived/order/time comparator |
 | `getSessionListDisplayId(sessionId, parentSessionId, isDirectChild?)` | sessionListPresentation.ts | Produces row-only labels by removing the existing parent prefix or, for direct children, the agent prefix under an `<agent>/main` session |
 | `collapseSessionListExpandedBranch(expanded, childrenByParent, rootId)` | sessionListPresentation.ts | Removes one collapsed row and only its currently loaded descendants from local expansion state so bounded branch ownership and disclosure state stay aligned. |
 | `getSessionListAutoExpandedPath(activePathRootToCurrent, manuallyCollapsed, currentSessionChanged)` | sessionListPresentation.ts | Returns the active-path rows eligible for automatic expansion, stopping before the first same-active manual-collapse barrier while revealing the complete path after a current-session change. |
@@ -53,10 +50,10 @@ Renders a hierarchical, interactive session list for the Foxwarm web UI. `Sessio
 | `loadStoredSessionListViewMode()` | top-level helper | Restores the sidebar list mode: default, time, or flat time. |
 | `SessionListSectionHeader` | SessionListSectionHeader.tsx | Shared Pinned/Sessions/group section header aligned to the row grid (`sessionRowTitleX`). |
 | `resolveSessionId(sessionId)` | ~165 | Resolves aliases to canonical session IDs |
-| `visibleSessionIds` / `visibleParentMap` memos | component memos | Render only the server-selected rows and their canonical/forced focus relations |
+| `visibleParentMap` memo | component memos | Render only the server-selected rows and their canonical/forced focus relations |
 | `loadDescendantSummary(sessionId)` | component closure | Fetches complete recursive count/busy preview for lifecycle UI without traversing a partial client tree |
 | `toggleExpanded(sessionId)` | ~250 | Toggles expand/collapse state for a session node |
-| `showMoreChildren(sessionId)` | ~255 | Increases visible child count for a session |
+| `onLoadMoreChildren(sessionId)` | bounded presentation callback | Asks the catalog to extend the current child window |
 | `handleContextMenu(event, sessionId)` | ~260 | Opens context menu at click position |
 | `handleRowKeyDown(event, sessionId)` | SessionListCore closure | Shift+F10 or the ContextMenu key on a focused row opens the row menu below it, focuses its first item and returns focus to the row on close |
 | `handleMenuClick(event, sessionId)` | ~275 | Opens context menu anchored to the menu button |
@@ -95,7 +92,7 @@ Renders a hierarchical, interactive session list for the Foxwarm web UI. `Sessio
   - `Flat` ignores both `sidebarOrder` and parent relationships, showing all sessions at the top level by each Session's own last message time.
 - Within pinned and unpinned partitions, Default still uses `sidebarOrder`, while Time/Flat use recency. The browser does not re-sort server ties. The collapsed rail owns a separate 20-root Default window and preserves its server order.
 - Provides a compact fixed search/mode toolbar. Search uses the bounded backend's JavaScript-compatible matcher and renders server order; no local full-catalog filter remains. The fixed-size clear-search button uses inset-and-margin centering independently of `transform`, so theme press feedback preserves its vertical alignment.
-- Session cwd remains part of `getSessionFilterFields`, so users can search by path. Normal rows never render cwd; Detailed rows omit cwd by default and offer it as an opt-in field in the `Fields` submenu. The selected session's cwd remains in the Chat header.
+- Server-side Session search includes cwd, so users can search by path. Normal rows never render cwd; Detailed rows omit cwd by default and offer it as an opt-in field in the `Fields` submenu. The selected session's cwd remains in the Chat header.
 - Automatically expands ancestors for the current session as parent/tree metadata changes and atomically acquires the eligible active-path child windows through the same bounded ownership path as a manual disclosure. A same-active refresh stops before the first manually collapsed active-path row, preserving the collapsed subtree and its pruned nested disclosure state while keeping ancestors above it open. Explicitly re-expanding that row reveals only its requested branch and retains the same-active auto-expansion barrier, so a later metadata refresh cannot silently replay deeper pruned branches; a canonical current-session change clears collapse intent only on the new active path and reveals that complete path. Active-row scrolling is armed only by that canonical selection change, so unrelated `sessions-updated` refreshes must not pull a user-scrolled sidebar back to the active row.
 - Context menu provides archive/unarchive, rename, fork, and delete actions via REST API calls. Delete/archive confirmations use the backend descendant preview's complete recursive count and busy summary, not the partial loaded tree; archive remains one-click when the fetched count is zero, and unarchive remains one-click.
 - Context menu presents `Notify on idle` as one full-width hover/focus row. Its main action controls `once`, while a separate trailing `always` checkbox stops event propagation before selecting/toggling that mode; hovering either action highlights the complete row without merging their click semantics. A persistent Bell icon is outlined while disabled and active for either enabled mode; enablement stays browser-local and asks for browser notification permission without a backend request. A qualifying idle completion also requires an effective queue length of zero, preferring `runtimeState.queueLength` over the legacy top-level field; snapshots missing both fields retain the legacy zero-queue assumption.

@@ -39,7 +39,7 @@ interface SidebarProps {
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
   unreadSessionIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
-  bounded?: BoundedSessionListPresentationProps
+  bounded: BoundedSessionListPresentationProps
   /** The instance's emoji and name from the WebUI settings; empty fields show the Foxwarm logo and name. */
   branding?: InstanceBranding
 }

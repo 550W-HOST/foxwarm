@@ -43,7 +43,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   const fetchSessions = boundedSessions.refresh
   const loadError = ''
   const boundedPresentation = {
-    serverOrdered: true as const, hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
+    hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
     descendantBusy: boundedSessions.descendantBusy, invalidationVersion: boundedSessions.invalidationVersion,
     onModeChange: boundedSessions.setMode, onFilterChange: boundedSessions.setQuery,

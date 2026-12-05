@@ -614,7 +614,7 @@ function App() {
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
   const boundedPresentation = {
-    serverOrdered: true as const, hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
+    hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
     descendantBusy: boundedSessions.descendantBusy, invalidationVersion: boundedSessions.invalidationVersion,
     onModeChange: boundedSessions.setMode, onFilterChange: boundedSessions.setQuery,

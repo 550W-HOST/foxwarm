@@ -48,7 +48,6 @@ const zh: Translation<typeof en> = {
   'sessionList.group.newSession': '在 {agent} 中新建会话',
   'sessionList.group.agentSettings': 'Agent 设置',
   'sessionList.showMore': '再显示 {count} 个',
-  'sessionList.showLess': '收起',
   'sessionList.questionHint': '{count} 个会话在等你回答',
 
   'sessionList.drop.root': '拖到这里移到顶层',
