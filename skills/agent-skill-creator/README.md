@@ -8,12 +8,7 @@
 [![Version](https://img.shields.io/badge/version-6.0.0-brightgreen)]()
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)]()
 
-<p align="center">
-  <img src="assets/demo.gif" alt="A real run of a generated skill's quality gates: validate → security scan → eval rollout, all passing." width="820">
-</p>
-
-<!-- demo.gif is built from assets/demo.cast (see assets/DEMO.md). hero.svg is the static flow diagram, linked below as the conceptual overview / fallback. -->
-<p align="center"><em>Genuine output from a real run — <code>validate</code> → <code>security_scan</code> → eval <code>--rollout</code> on a generated skill (paced for readability). <a href="assets/hero.svg">See the flow diagram</a>.</em></p>
+For the upstream demo and project materials, see [Foxwarm's adaptation notes](FOXWARM-ADAPTATION.md).
 
 **What you get:** describe a workflow in plain English (or hand over a PDF, a link, a script) → a complete, **validated and security-scanned** agent skill, with functional code, its own **eval spec**, and a cross-platform installer → the same skill running on **Claude Code, Cursor, Copilot, Gemini, Windsurf, and 12 more** with one command.
 
@@ -176,7 +171,7 @@ Your team installs it the same way — one `git clone` to their tool's path — 
 
 ## What's new
 
-**v6 — Artifacts.** Skills can emit **interactive React artifacts** in Claude Code (and Claude.ai). When output is visualizable — time series, comparisons, KPIs, tables — Phase 2 inlines one of four bundled React templates plus the artifact protocol into the generated SKILL.md; you write no React. In hosts that don't render artifacts (Cursor, Cline, Codex CLI, Gemini CLI) the source appears as fenced code and the markdown analysis is unchanged — honest degradation. Suppress with `--no-artifact`; force a template with `--artifact <line-chart|bar-chart|kpi-cards|data-table>`. ([design notes](docs/superpowers/specs/2026-05-27-agent-skill-creator-v5-artifacts-first-design.md))
+**v6 — Artifacts.** Skills can emit **interactive React artifacts** in Claude Code (and Claude.ai). When output is visualizable — time series, comparisons, KPIs, tables — Phase 2 inlines one of four bundled React templates plus the artifact protocol into the generated SKILL.md; you write no React. In hosts that don't render artifacts (Cursor, Cline, Codex CLI, Gemini CLI) the source appears as fenced code and the markdown analysis is unchanged — honest degradation. Suppress with `--no-artifact`; force a template with `--artifact <line-chart|bar-chart|kpi-cards|data-table>`. ([upstream design notes](https://github.com/FrancyJGLisboa/agent-skill-creator/blob/f8ebbf6fe9262b716b02790fcd75f9922c3c048b/docs/superpowers/specs/2026-05-27-agent-skill-creator-v5-artifacts-first-design.md))
 
 **Every skill ships its own metric.** Each generated skill carries an **eval spec** (`evals/<name>.eval.md`) plus a `scripts/run_evals.py` runner. In Phase 2 the creator derives 3–6 **binary** checks and ≥3 golden cases (seeded from your own files); you give a one-word thumbs-up. It's an instant regression test — `python3 scripts/run_evals.py` exits non-zero on failure, so it drops into CI. With a declared `run` command, `run_evals.py --rollout` executes the skill on each golden input and scores the real output (`--rollout --promote` captures the first passing baseline). The spec is consumable by `autoresearch-universal` for optimization with no reformatting. *Honest limits:* `--rollout` is opt-in (it runs arbitrary skill code), and `llm-judge` checks print as a checklist rather than being auto-graded. On by default; skip with `--no-eval`.
 
@@ -635,8 +630,6 @@ All commands use exit code `0` for success, `1` for errors. All support `--json`
 agent-skill-creator/
   SKILL.md                      # The skill definition (what the agent reads)
   README.md                     # This file
-  CONTRIBUTING.md               # How to contribute (incl. adding a platform)
-  CODE_OF_CONDUCT.md            # Contributor Covenant
   CHANGELOG.md                  # Version history
   LICENSE                       # MIT
   install.sh / install.ps1      # Self-installer for cloned repos (macOS/Linux, Windows)
@@ -657,7 +650,6 @@ agent-skill-creator/
     schema_drift.py             # API schema drift detection
     review_staleness.py         # Review-date staleness logic
     artifact_detector.py        # Picks a React artifact shape for a skill
-    tests/                      # pytest suite (CI runs this)
   references/                   # Detailed docs (loaded by the agent on demand)
     pipeline-phases.md          # Full 5-phase creation pipeline
     architecture-guide.md       # Skill structure decisions
@@ -689,13 +681,7 @@ agent-skill-creator/
 
 ## Contributing
 
-Contributions are welcome — see **[CONTRIBUTING.md](CONTRIBUTING.md)** for the
-workflow, local checks, and a step-by-step guide to **adding a new platform**.
-By participating you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-The short version: fork, branch, make your change, run `uv run pytest
-scripts/tests/` plus `python3 scripts/validate.py ./` and
-`python3 scripts/security_scan.py ./`, then open a PR.
+For upstream contribution instructions and the upstream code of conduct, see the [upstream project](https://github.com/FrancyJGLisboa/agent-skill-creator).
 
 ---
 
