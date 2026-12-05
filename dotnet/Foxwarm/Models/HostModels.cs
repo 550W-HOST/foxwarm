@@ -43,6 +43,37 @@ internal sealed partial class HostModels
     private readonly string[] displayKeys = [];
     // Keys of string-shorthand aliases. Each maps to its target leaf in `entries` but stays the
     // key that is listed, stored and reported.
+    // Setup drops these concrete-only fields when a provider is converted to a virtual route.
+    internal static readonly IEnumerable<string> VirtualProviderConcreteFields = new[]
+    {
+        "models",
+        "model",
+        "baseUrl",
+        "apiKey",
+        "requestCompression",
+        "extraFields",
+        "extraHeaders",
+        "pricing",
+        "contextLimit",
+        "maxOutput",
+        "providerImageOutputFormat",
+        "imageInput",
+        "textRedaction",
+        "streamContentInactivityTimeoutMs",
+        "effort",
+        "historyReasoningField",
+        "asyncCompact",
+        "idleCompactMinutes",
+        "idleCompactMinContextPercent",
+        "disallowEmptyResponse",
+        "keepReasoningOnError",
+        MessageEffort.Option,
+        "messageThreads",
+        "webSearch",
+        "imageGeneration",
+        "sameProviderAs",
+    }.Concat(ResponsesWsSettings.Fields);
+
     private readonly HashSet<string> namedAliases = new(StringComparer.Ordinal);
     private readonly string defaultKey = "";
     private readonly ModelConfiguration? owner;
@@ -143,9 +174,6 @@ internal sealed partial class HostModels
             ? model.Key
             : key;
     }
-
-    internal bool IsAlias(string? key) =>
-        owner is null ? key is not null && namedAliases.Contains(key) : Capture().IsAlias(key);
 
     // Listed entries. A string alias is presented under its own key as providerType `alias`
     // with its target, and with the target's capabilities.
@@ -338,37 +366,7 @@ internal sealed partial class HostModels
         foreach (var (key, config) in virtuals)
         {
             var type = ProviderType(config);
-            foreach (
-                var forbidden in new[]
-                {
-                    "models",
-                    "model",
-                    "baseUrl",
-                    "apiKey",
-                    "requestCompression",
-                    "extraFields",
-                    "extraHeaders",
-                    "pricing",
-                    "contextLimit",
-                    "maxOutput",
-                    "providerImageOutputFormat",
-                    "imageInput",
-                    "textRedaction",
-                    "streamContentInactivityTimeoutMs",
-                    "effort",
-                    "historyReasoningField",
-                    "asyncCompact",
-                    "idleCompactMinutes",
-                    "idleCompactMinContextPercent",
-                    "disallowEmptyResponse",
-                    "keepReasoningOnError",
-                    MessageEffort.Option,
-                    "messageThreads",
-                    "webSearch",
-                    "imageGeneration",
-                    "sameProviderAs",
-                }.Concat(ResponsesWsSettings.Fields)
-            )
+            foreach (var forbidden in VirtualProviderConcreteFields)
                 if (config.ContainsKey(forbidden))
                     throw new InvalidDataException("Virtual provider forbids " + forbidden + ".");
             if (
