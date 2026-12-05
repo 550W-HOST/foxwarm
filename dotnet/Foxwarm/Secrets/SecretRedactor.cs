@@ -63,7 +63,6 @@ internal sealed class SecretRedactor
 
     internal bool IsEmpty => candidates.Count == 0;
 
-    internal int KnownValueCount => exactValues.Count;
 
     // Whether a marker label stands for a value this matcher masks.
     internal bool HasLabel(string label) => labels.Contains(label);

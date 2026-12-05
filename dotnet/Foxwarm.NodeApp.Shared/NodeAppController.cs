@@ -14,8 +14,6 @@ internal sealed record NodeAppOptions(
     NodeAppLog Log
 )
 {
-    internal NodeAppVersion Version { get; init; } = NodeAppVersion.Current;
-
     // The environment commands and terminals start from, read at each launch.
     internal Func<IReadOnlyDictionary<string, string>>? BaseEnvironment { get; init; }
 
@@ -25,15 +23,7 @@ internal sealed record NodeAppOptions(
     // A state that needs the user's action was entered (Removed, Elsewhere, Incompatible).
     internal Action<NodeAppNotice>? Notify { get; init; }
 
-    internal INodeAppUpdateFeed? Updates { get; init; }
-
-    // The reconnect policy for ordinary failures. Null: NodeReconnect.Backoff().
-    internal Func<NodeReconnectContext, TimeSpan>? Backoff { get; init; }
-
-    // How often a rejected credential is retried in the background.
-    internal TimeSpan RemovedRetry { get; init; } = TimeSpan.FromMinutes(10);
-
-    internal bool LocalTrigger { get; init; } = true;
+    internal NodeAppUpdateFeed? Updates { get; init; }
 }
 
 internal sealed record NodeAppNotice(string Title, string Text);
@@ -123,7 +113,7 @@ internal sealed class NodeAppController : IAsyncDisposable
         NodeAppMenu.Build(
             State,
             Activity(),
-            new NodeAppMenuOptions(options.Version.Version)
+            new NodeAppMenuOptions(NodeAppVersion.Current.Version)
             {
                 StartAtLogin = LoginStartEnabled(),
                 UpdateVersion = Update?.Version,
@@ -159,7 +149,7 @@ internal sealed class NodeAppController : IAsyncDisposable
         try
         {
             options.Paths.Create();
-            options.Log.Write("app_started", "version=" + options.Version.LaunchVersion);
+            options.Log.Write("app_started", "version=" + NodeAppVersion.Current.LaunchVersion);
             settings = NodeAppSettings.Load(options.Paths.Settings);
             NodeCredential? credential = null;
             try
@@ -191,7 +181,7 @@ internal sealed class NodeAppController : IAsyncDisposable
         {
             actions.Release();
         }
-        if (options.Updates is not null && options.Version.Build > 0)
+        if (options.Updates is not null && NodeAppVersion.Current.Build > 0)
             updates = CheckDaily(lifetime.Token);
     }
 
@@ -412,7 +402,7 @@ internal sealed class NodeAppController : IAsyncDisposable
         if (release is null)
             return NodeAppDialogs.UpdateFailed(Strings);
         RecordRelease(release);
-        return release.Build > options.Version.Build
+        return release.Build > NodeAppVersion.Current.Build
             ? NodeAppDialogs.UpdateAvailable(release.Version, Strings)
             : NodeAppDialogs.UpToDate(Strings);
     }
@@ -480,7 +470,7 @@ internal sealed class NodeAppController : IAsyncDisposable
         int current;
         lock (gate)
             current = ++generation;
-        var backoff = options.Backoff ?? NodeReconnect.Backoff();
+        var backoff = NodeReconnect.Backoff();
         var client = new NodeClient(
             new NodeClientOptions(
                 credential.BaseUrl!,
@@ -488,7 +478,7 @@ internal sealed class NodeAppController : IAsyncDisposable
                 null,
                 null,
                 null,
-                options.LocalTrigger,
+                LocalTrigger: true,
                 OnStatus: (status, detail) => options.Log.Write(status, Bounded(detail))
             )
             {
@@ -496,7 +486,7 @@ internal sealed class NodeAppController : IAsyncDisposable
                 LaunchFacts = new NodeLaunchFacts("app")
                 {
                     StateDir = options.Paths.State,
-                    Version = options.Version.LaunchVersion,
+                    Version = NodeAppVersion.Current.LaunchVersion,
                 },
                 OnConnectionState = change => Apply(current, change),
                 ReconnectDelay = context => ReconnectDelay(context, backoff),
@@ -554,7 +544,7 @@ internal sealed class NodeAppController : IAsyncDisposable
             NodeConnectionState.CredentialsRejected
             or NodeConnectionState.CredentialsRemoved
             or NodeConnectionState.CredentialsReplaced
-            or NodeConnectionState.Renamed => options.RemovedRetry,
+            or NodeConnectionState.Renamed => TimeSpan.FromMinutes(10),
             // Two computers with one credential would otherwise displace each other forever.
             NodeConnectionState.ConnectionReplaced => Timeout.InfiniteTimeSpan,
             _ => backoff(context),
@@ -623,7 +613,7 @@ internal sealed class NodeAppController : IAsyncDisposable
 
     private void RecordRelease(NodeAppRelease release)
     {
-        var newer = release.Build > options.Version.Build ? release : null;
+        var newer = release.Build > NodeAppVersion.Current.Build ? release : null;
         bool changed;
         lock (gate)
         {

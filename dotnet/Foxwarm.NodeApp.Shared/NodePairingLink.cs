@@ -132,20 +132,6 @@ internal static partial class NodePairingLink
         }
     }
 
-    // The link for a pairing, as the WebUI composes it. Used by tests and qualification.
-    internal static string Compose(NodePairing pairing)
-    {
-        var payload = new JsonObject
-        {
-            ["type"] = PayloadType,
-            ["version"] = PayloadVersion,
-            ["baseUrl"] = pairing.BaseUrl,
-            ["nodeId"] = pairing.NodeId,
-            ["authToken"] = pairing.AuthToken,
-        };
-        return Prefix + "?p=" + Base64Url.EncodeToString(Encoding.UTF8.GetBytes(payload.ToJsonString()));
-    }
-
     // Main's onboarding address rule: absolute http(s), a host, no user info, query or
     // fragment, no control characters or backslashes, at most MaxBaseUrlLength characters.
     internal static string? NormalizeBaseUrl(string? value)
