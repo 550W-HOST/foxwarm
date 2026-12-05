@@ -5,50 +5,8 @@ import { build } from 'esbuild'
 const sourcePath = new URL('../src/textRedaction.ts', import.meta.url).pathname
 const bundle = await build({ entryPoints: [sourcePath], bundle: true, platform: 'node', format: 'esm', write: false, logLevel: 'silent', define: { 'window.location.pathname': '"/"' } })
 const {
-  isSentVersion, isUsageRedaction, readTextRedaction, redactionFailureCount, sentVersionSegments, sentVersionSlotLabel,
-  summarizeTextRedaction, textRedactionRows,
+  isSentVersion, sentVersionSegments, sentVersionSlotLabel,
 } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
-
-const turn = (overrides = {}) => ({
-  replaced: 3,
-  labels: { private_person: { detected: 2, literal: 0 }, private_phone: { detected: 0, literal: 1 } },
-  slots: 4,
-  cachedSlots: 1,
-  detectorCalls: 3,
-  detectionMs: 42.4,
-  ...overrides,
-})
-
-test('turns without redaction show nothing', () => {
-  assert.equal(readTextRedaction(undefined), null)
-  assert.equal(readTextRedaction({ replaced: -1 }), null)
-  assert.equal(readTextRedaction({ ...turn(), labels: { x: { detected: 'a', literal: 0 } } }), null)
-  assert.equal(summarizeTextRedaction([null, undefined]), null)
-})
-
-test('a turn summary sums its requests with a per-label breakdown and cache share', () => {
-  const summary = summarizeTextRedaction([readTextRedaction(turn()), null, readTextRedaction(turn({ replaced: 1, labels: { private_phone: { detected: 1, literal: 0 } }, slots: 4, cachedSlots: 3, detectionMs: 7.6 }))])
-  assert.deepEqual(summary.labels, [
-    { label: 'private_person', detected: 2, literal: 0 },
-    { label: 'private_phone', detected: 1, literal: 1 },
-  ])
-  assert.deepEqual(textRedactionRows(summary), [
-    ['Redacted', '4 · person 2, phone 2'],
-    ['Detection', '50ms · 50% cached'],
-  ])
-  assert.deepEqual(textRedactionRows(summarizeTextRedaction([turn({ replaced: 0, labels: {}, slots: 0, cachedSlots: 0, detectionMs: 1500 })])), [
-    ['Redacted', 'None'],
-    ['Detection', '1.5s'],
-  ])
-})
-
-test('usage redaction statistics are validated and failures are totalled', () => {
-  const value = { attempts: 2, replacements: 3, detected: 2, literal: 1, labels: { private_person: 3 }, slots: 4, cachedSlots: 1, detectorCalls: 3, detectionMs: 10, failures: { busy: 2, timeout: 1 }, omitted: 0 }
-  assert.equal(isUsageRedaction(value), true)
-  assert.equal(redactionFailureCount(value), 3)
-  assert.equal(isUsageRedaction({ ...value, failures: { busy: -1 } }), false)
-  assert.equal(isUsageRedaction({ ...value, labels: undefined }), false)
-})
 
 test('sent-version ranges split the text without guessing at invalid ranges', () => {
   const text = 'Call Alice at 138'

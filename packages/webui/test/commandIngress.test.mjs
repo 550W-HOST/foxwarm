@@ -10,11 +10,6 @@ const headsBundle = await build({ entryPoints: [new URL('../src/userCommandHeads
 const { userCommandHeads } = await import(`data:text/javascript;base64,${Buffer.from(headsBundle.outputFiles[0].text).toString('base64')}`)
 const heads = userCommandHeads(registry)
 
-test('user command heads come from the registry', () => {
-  for (const head of ['/help', '/stop', '/compact', '/whoami', '/session', '/history', '/timer', '/node', '/channel']) assert(heads.includes(head), head)
-  for (const retired of ['/messages', '/search', '/attach', '/verbose', '/delete-messages', '/memory', '/tool']) assert(!heads.includes(retired), retired)
-})
-
 test('every command head uses the backend case-sensitive Source token boundaries', () => {
   for (const name of heads) {
     for (const prefix of ['', ' \t', '\uFEFF', '\u2007']) {

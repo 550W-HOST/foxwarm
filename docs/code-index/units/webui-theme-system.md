@@ -56,7 +56,7 @@ Defines the portable, browser-local WebUI theme contract, built-in registry, per
 
 ## Tests
 
-- `themeSystem.test.mjs` covers the built-in registry, built-in validation, canonical round trips, strict rejection, legacy/current selection retention, V3 chrome and accent-foreground projection, V2 manifest rejection and preserved migration inputs, bounded custom install/conflict/replace/export/delete, reserved IDs, both 550A palettes, and portable console clone equivalence.
+- `themeSystem.test.mjs` covers strict manifest validation, the built-in namespace boundary, portable console clones, and V2-to-V3 browser storage compatibility.
 - `themeMarkdownStyles.e2e.mjs` covers Default and both 550A console-treatment Markdown/code pairings, the absence of generated `::before`/`::after` content on inline code, and, from rendered pixels, a visible inline-code fill on assistant, reasoning, context-block and user-bubble surfaces plus readable user-bubble inline code.
 - `workbenchPreview.e2e.mjs` checks, under Default and 550A, that every Nodes popover control is visible and hit-testable before the first animation frame after the popover opens.
 - `nestedThreadHoverOwnership.e2e.mjs` compares actual standalone versus nested Tool header colors, respecting Grouped neutral-success presentation and Detailed success colors across console light/dark, standard light/dark, and header recipes; physical hover and keyboard-focus probes cover nested Tool, CTX assistant, line, ImageItem, and unaffected LaTeX controls.
