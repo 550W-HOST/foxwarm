@@ -29,4 +29,4 @@ For `compactThresholdTokens`, the settings lane accepts null to clear or a finit
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/SessionCwdCommitTests.cs`; `SessionPresentationTests.cs`; `EffectiveSelectionTests.cs`; `RetryNoticeTests.cs`; `RetryInputSafePointTests.cs`; `CompactLifecycleTests.cs`; `GoalPersistenceBoundaryTests.cs`.
+`dotnet/Foxwarm.Tests/Sessions/SessionCwdCommitTests.cs`; `SessionPresentationTests.cs`; `RetryNoticeTests.cs`; `RetryInputSafePointTests.cs`; `CompactLifecycleTests.cs`; `GoalPersistenceBoundaryTests.cs`.

@@ -21,7 +21,7 @@ The full-Unicode lowercase oracle and `dotnet/scripts/generate-source-lowercase.
 - `../Foxwarm.DevTools/` implements managed probe commands. Its build copies `Fixtures/parity-corpus.json` and `Fixtures/responses-stream-corpus.json` under their existing output names so the commands also work without an explicit corpus argument.
 - `../scripts/` contains build/publish/source-generation helpers. Optional HEIC preparation is documented in [native image prerequisites](../../docs/native-image-prerequisites.md).
 
-TypeScript-era data comes from schema-level seeds and snapshots recorded at the final TypeScript revision; no test runs the TypeScript backend to write it. Results recorded from TypeScript owners (`Vector/Fixtures/`, `Channels/Fixtures/webui-logs-source.json`, `Fixtures/vision-input-fixture.mjs`) carry the inputs they apply to. Returning current installation data to retired TypeScript Main is outside the [compatibility boundary](../../docs/code-index/units/dotnet-tests.md#contract-boundary).
+TypeScript-era data comes from schema-level seeds and snapshots recorded at the final TypeScript revision; no test runs the TypeScript backend to write it. Results recorded from TypeScript owners (`Vector/Fixtures/vector-source-quality.json`, `Channels/Fixtures/webui-logs-source.json`) carry the inputs they apply to. Returning current installation data to retired TypeScript Main is outside the [compatibility boundary](../../docs/code-index/units/dotnet-tests.md#contract-boundary).
 
 ## Probe corpora
 

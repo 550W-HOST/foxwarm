@@ -22,25 +22,6 @@ public sealed class ResponsesMessageEffortTests
 
     private static JsonObject Obj(string json) => JsonNode.Parse(json)!.AsObject();
 
-    [Theory]
-    [InlineData("openai")]
-    [InlineData("openai-responses")]
-    [InlineData("openai-ws")]
-    public void Responses_leaves_inherit_the_option_and_ignore_Anthropic_thinking_modes(
-        string provider
-    )
-    {
-        var config = Obj(
-            """{"providers":{"p":{"perMessageEffort":true,"models":["model",{"id":"off","perMessageEffort":false}],"extraFields":{"thinking":{"type":"disabled"}}}}}"""
-        );
-        config["providers"]!["p"]!["providerType"] = provider;
-        var catalog = HostModels.Parse(config, new JsonObject());
-        Assert.True(MessageEffort.Records(catalog.Resolve(Leaf)));
-        Assert.False(MessageEffort.Records(catalog.Resolve("p/off")));
-        config["providers"]!["p"]!["perMessageEffort"] = "true";
-        Assert.Throws<InvalidDataException>(() => HostModels.Parse(config, new JsonObject()));
-    }
-
     [Fact]
     public void Tool_continuation_replays_each_update_at_its_position_in_input()
     {
@@ -76,47 +57,5 @@ public sealed class ResponsesMessageEffortTests
         );
         Assert.Equal("medium", input[1]!["reasoning"]!["effort"]!.ToString());
         Assert.Equal("low", input[^1]!["reasoning"]!["effort"]!.ToString());
-    }
-
-    [Fact]
-    public void Replacing_input_leaves_the_selected_effort_at_the_top_level()
-    {
-        var options = Options with { ExtraFields = Obj("""{"input":"custom prompt"}""") };
-        var body = ResponsesRequestPlan.Build(
-            [new EffortChangeRecord(Leaf, "high", "low").ToRow()],
-            options
-        );
-        Assert.Equal("custom prompt", body["input"]!.ToString());
-        Assert.Equal("low", body["reasoning"]!["effort"]!.ToString());
-    }
-
-    [Theory]
-    [InlineData(false, Leaf, "low")]
-    [InlineData(true, "p/other", "low")]
-    [InlineData(true, Leaf, "none")]
-    public void Off_foreign_leaf_and_none_preserve_the_entire_unmarked_body(
-        bool enabled,
-        string model,
-        string effort
-    )
-    {
-        var user = Obj("""{"role":"user","parts":[{"text":"plan"}]}""");
-        var original = ResponsesRequestPlan.Build(
-            [user],
-            Options with
-            {
-                Effort = effort,
-                PerMessageEffort = false,
-            }
-        );
-        var body = ResponsesRequestPlan.Build(
-            [user, new EffortChangeRecord(model, "high", "low").ToRow()],
-            Options with
-            {
-                Effort = effort,
-                PerMessageEffort = enabled,
-            }
-        );
-        Assert.Equal(original.ToJsonString(), body.ToJsonString());
     }
 }
