@@ -34,14 +34,7 @@ internal sealed partial class WebUIChannel
                         );
                     WebUiAccess.Request(request)?.Require();
                     var grant = downloads.Issue("blob", blobId, input, RouteIdentity(request));
-                    request.HttpContext.Response.Headers.CacheControl = "no-store";
-                    return Results.Ok(
-                        new JsonObject
-                        {
-                            ["url"] = Uri.EscapeDataString(blobId) + grant.Query,
-                            ["expiresAt"] = grant.ExpiresAt,
-                        }
-                    );
+                    return SignedDownload(request, Uri.EscapeDataString(blobId), grant);
                 }
                 catch (ImageInputException)
                 {

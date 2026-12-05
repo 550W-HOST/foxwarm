@@ -1,7 +1,7 @@
 # Unit: Managed Main Logs and file diagnostics
 
 Files: `dotnet/Foxwarm/MainLog.cs`, `dotnet/Foxwarm.NodePrimitives/AppendLogFile.cs`, `dotnet/Foxwarm.NodePrimitives/OpenFileMetadata.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiLogFile.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Logs.cs`
-Secondary files: `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`, `dotnet/Foxwarm.Tests/Channels/LogFilePrimitivesTests.cs`, `dotnet/Foxwarm.Tests/Channels/WebUiLogsTests.cs`, `dotnet/Foxwarm.Tests/Channels/StartupDiagnosticsTests.cs`, `dotnet/Foxwarm.Tests/Channels/WebUiStartupTests.cs`, `dotnet/Foxwarm.Tests/Channels/WebUiRealtimeRevisionTests.cs`, `dotnet/Foxwarm.Tests/Channels/Fixtures/webui-logs-source.json`
+Secondary files: `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`
 
 ## Contract and original ownership
 
@@ -30,11 +30,5 @@ One-shot model/archive commands, native helpers and the private Vector child dis
 The existing single output channel and serialized WebSocket sender remain. Queued JSON byte counts and direct in-flight send bytes expose managed outbound backlog; there is no claim to inspect kernel socket buffers. At 512 KiB the logs subscriber stops accumulating data and emits one gap after the backlog drains. Existing Session/list queue policies are unchanged. `WebUiLogFile.Subscribe` owns one non-reentrant 250 ms timer only while subscribers exist; more than 200 KiB of file catch-up, replacement/shrink, disappearance and read errors stop only the topic. Channel shutdown disposes the service; in-flight reads close their handles and cannot publish after disposal.
 
 ## Evidence
-
-`LogFilePrimitivesTests` exercises shared append, seek-independent writes, synchronous/asynchronous overloads, cancellation/disposal, opened-handle identity across rename and same-size replacement, truncation, and non-regular-file rejection. macOS logging support does not imply support for unrelated native tools.
-
-`WebUiLogsTests` compares actual Source reader windows/time results against managed results for multilingual/CRLF/partial lines, incomplete EOF, dated/JSON/ANSI/HH-only samples and 384 MiB sparse bounds. It also proves continuous paging, EOF completion, missing/empty, observed lifetimes, subscriber isolation, catch-up gaps and disposal. `WebUiStartupTests` exercises actual Main production/final exit, configured filename/TUI policy, synchronous JSON and console flags, real authenticated HTTP and the existing WS, scoped denial, logical lifetime/reconnect, shared-file append and replacement, plus a real failing diagnostic device without failing an accepted HTTP effect. `WebUiRealtimeRevisionTests` holds the actual sender to qualify byte-backlog gaps and retained unrelated subscription behavior.
-
-`StartupDiagnosticsTests` uses the existing DevTools subprocess harness for concurrent ordinary stdout/stderr writes and flushes, including stderr redirection and a failing file device. It checks console content, synchronous complete file records, partial-line disposal and harmless writes through retained capture references after disposal. Its fatal-startup cases (occupied HTTP port, unusable catalog, invalid configuration at entry) also require the launcher-named startup failure file to hold exactly the fatal lines written to stderr.
 
 The unchanged maintained `test/app-e2e/logs.e2e.mjs` exercises the production App's menu/sole-tab controls, bounded history/live/time/text safety, restore, popout, embedded and mobile dark-mode paths, partial UTF-8 and observed replacement. [Artifact publication](./dotnet-artifacts.md) has its own producer and application scenario. Native Windows qualification separately exercises the actual Main writer's append-only access, opened-object identity, HTTP/realtime delivery, shared external append, rename/reset and final flush; Linux test results alone do not establish those Windows behaviors.

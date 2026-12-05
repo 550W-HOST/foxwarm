@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
@@ -129,4 +130,25 @@ internal sealed class ExternalChannelFixture : IAsyncDisposable
         await Manager.DisposeAsync();
         Temp.Dispose();
     }
+
+    internal static byte[] Complete(JsonArray output) =>
+        Encoding.UTF8.GetBytes(
+            "data: "
+                + new JsonObject
+                {
+                    ["type"] = "response.completed",
+                    ["response"] = new JsonObject { ["status"] = "completed", ["output"] = output },
+                }.ToJsonString()
+                + "\n\n"
+        );
+
+    internal static JsonObject Output(string text) =>
+        new()
+        {
+            ["type"] = "message",
+            ["role"] = "assistant",
+            ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "output_text", ["text"] = text }
+            ),
+        };
 }

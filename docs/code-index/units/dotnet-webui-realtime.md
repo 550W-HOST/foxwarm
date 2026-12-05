@@ -29,4 +29,4 @@ The administrator-only file-backed Logs topic shares the same physical socket an
 
 ## Tests
 
-`WebUiRealtimeRevisionTests.cs` (registered cold-target channel delivery over HTTP/WebSocket, retained/removed/deleted command replies, replaced-owner admission, snapshot ordering, attributed unavailable-error frames, and unavailable-error/close ordering on controlled and real sockets); `WebUiQueuePreviewTests.cs` (bounded system parts and unchanged queue); `WebUiAccessTests.cs`; stream/list/task/terminal event tests.
+`WebUiRealtimeRevisionTests` drives real WebSockets and verifies that a missing authority reports the affected Session in the error frame before the close handshake.
