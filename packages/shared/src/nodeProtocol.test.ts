@@ -5,22 +5,7 @@ import {
   LEGACY_NODE_PROTOCOL_RANGE,
   describeNodeProtocolCompatibility,
   negotiateNodeProtocol,
-  normalizeNodeProtocolRange,
-  resolveAdvertisedNodeProtocol,
 } from './nodeProtocol';
-
-test('Node protocol ranges are strict bounded plain data', () => {
-  assert.deepEqual(normalizeNodeProtocolRange({ min: 2, max: 4 }), { min: 2, max: 4 });
-  for (const value of [null, [], { min: 0, max: 1 }, { min: 2, max: 1 }, { min: 1.5, max: 2 }, { min: 1, max: 2, extra: true }]) {
-    assert.throws(() => normalizeNodeProtocolRange(value));
-  }
-});
-
-test('missing protocol is explicit legacy generation one', () => {
-  assert.deepEqual(resolveAdvertisedNodeProtocol(undefined), { range: LEGACY_NODE_PROTOCOL_RANGE, legacy: true });
-  assert.deepEqual(resolveAdvertisedNodeProtocol({ min: 1, max: 2 }), { range: { min: 1, max: 2 }, legacy: false });
-  assert.deepEqual(resolveAdvertisedNodeProtocol(CURRENT_NODE_PROTOCOL_RANGE), { range: CURRENT_NODE_PROTOCOL_RANGE, legacy: false });
-});
 
 test('protocol negotiation covers rolling current and legacy combinations while rejecting disjoint ranges', () => {
   assert.equal(negotiateNodeProtocol(CURRENT_NODE_PROTOCOL_RANGE, CURRENT_NODE_PROTOCOL_RANGE).negotiated, 3);

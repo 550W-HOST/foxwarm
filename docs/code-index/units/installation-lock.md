@@ -21,4 +21,4 @@ Ensures that at most one Main process uses a data directory. Without it, two Mai
 
 ## Tests
 
-`InstallationLockTests` covers refusal while held in the same process (flock is per open file description), release on dispose, independent data directories, and a child process that doesn't keep the lock. `scripts/main.test.js` ("a second Main on the same data directory …") starts real managed Main: a second launch exits 1 with the message while the first keeps running and keeps its PID record, and a SIGKILLed Main's lock is free for the next start.
+`InstallationLockTests` covers refusal while held in the same process (flock is per open file description), release on dispose, independent data directories, and a child process that does not keep the lock. The public source-launch test in `scripts/main.test.js` checks that refusal of a second launch preserves the active PID record and a replacement starts after parent loss.

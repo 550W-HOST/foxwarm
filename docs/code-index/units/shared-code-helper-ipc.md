@@ -1,6 +1,6 @@
 # Unit: shared-code-helper-ipc
 
-Files: packages/shared/src/codeHelperIpc.ts, packages/shared/src/codeHelperIpc.test.ts
+Files: packages/shared/src/codeHelperIpc.ts
 
 ## Purpose
 

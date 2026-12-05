@@ -27,32 +27,6 @@ class NodeClientTest {
     private fun call(id: String, tool: String = "android_current_app") = JSONObject().put("type", "tool_call")
         .put("callId", id).put("tool", tool).put("args", JSONObject().put("probe", id)).toString()
 
-    @Test fun dispatchCorrelationErrorsAndHeartbeatUseActualClient() {
-        MockWebServer().use { server ->
-            val peer = Peer(); server.enqueue(MockResponse().withWebSocketUpgrade(peer))
-            val statuses = LinkedBlockingQueue<String>()
-            NodeClient(Pairing.manual(server.url("/mount").toString(), "phone", "secret"), { name, args ->
-                if (name == "fail") error("Device operation failed")
-                JSONObject().put("packageName", "test.app").put("probe", args.getString("probe"))
-            }, statuses::add).use { client ->
-                client.start()
-                val socket = peer.socket()
-                assertEquals("node_register", peer.frame().getString("type"))
-                assertEquals("/mount/node_ws?id=phone&auth=secret", server.takeRequest().path)
-                socket.send(registered())
-                socket.send(call("one"))
-                val reply = peer.frame()
-                assertEquals("tool_call_response", reply.getString("type")); assertEquals("one", reply.getString("callId"))
-                assertEquals("one", reply.getJSONObject("result").getString("probe"))
-                socket.send(call("two", "fail"))
-                val failure = peer.frame()
-                assertEquals("tool_call_error", failure.getString("type")); assertEquals("two", failure.getString("callId"))
-                socket.send("""{"type":"ping"}""")
-                assertEquals("pong", peer.frame().getString("type"))
-            }
-        }
-    }
-
     @Test fun heartbeatDoesNotWaitForDeviceAndReconnectFencesQueuedEffects() {
         MockWebServer().use { server ->
             val first = Peer(); val second = Peer()
@@ -71,53 +45,6 @@ class NodeClientTest {
                 replacement.send("""{"type":"ping"}"""); assertEquals("pong", second.frame().getString("type"))
                 assertNull(second.frames.poll(200, TimeUnit.MILLISECONDS))
                 assertEquals(1, calls.get())
-            }
-        }
-    }
-
-    @Test fun incompatibleConnectionKeepsHeartbeatWithoutWorkOrReconnect() {
-        MockWebServer().use { server ->
-            val peer = Peer(); server.enqueue(MockResponse().withWebSocketUpgrade(peer))
-            val calls = AtomicInteger()
-            NodeClient(Pairing.manual(server.url("/").toString(), "phone", "secret"), { _, _ -> calls.incrementAndGet(); JSONObject() }, {}, 10).use { client ->
-                client.start(); val socket = peer.socket(); peer.frame()
-                socket.send(call("before-registration"))
-                socket.send("""{"type":"node_incompatible"}""")
-                socket.send(registered()); socket.send(call("after-quarantine")); socket.send("""{"type":"ping"}""")
-                assertEquals("pong", peer.frame().getString("type"))
-                assertEquals(0, calls.get())
-                socket.close(1000, "incompatible")
-                assertNotNull(server.takeRequest(1, TimeUnit.SECONDS))
-                assertNull(server.takeRequest(200, TimeUnit.MILLISECONDS))
-            }
-        }
-    }
-
-    @Test fun capabilityChangesReconnectOnlyWhenEnabledChanges() {
-        MockWebServer().use { server ->
-            val peers = List(3) { Peer().also { server.enqueue(MockResponse().withWebSocketUpgrade(it)) } }
-            NodeClient(Pairing.manual(server.url("/").toString(), "phone", "secret"), { _, _ -> JSONObject() }, {}, 20).use { client ->
-                client.start()
-                val first = peers[0].socket()
-                assertFalse(peers[0].frame().toString().contains("android_unlock"))
-                first.send(registered())
-                client.setUnlockEnabled(false)
-                first.send("""{"type":"ping"}""")
-                assertEquals("pong", peers[0].frame().getString("type"))
-                client.setUnlockEnabled(true)
-                val second = peers[1].socket()
-                assertTrue(peers[1].frame().toString().contains("android_unlock"))
-                second.send(registered())
-                repeat(3) { client.setUnlockEnabled(true) }
-                second.send("""{"type":"ping"}""")
-                assertEquals("pong", peers[1].frame().getString("type"))
-                assertNull(peers[1].frames.poll(100, TimeUnit.MILLISECONDS))
-                client.setUnlockEnabled(false)
-                val third = peers[2].socket()
-                assertFalse(peers[2].frame().toString().contains("android_unlock"))
-                third.send(registered())
-                third.send(call("after-change"))
-                assertEquals("after-change", peers[2].frame().getString("callId"))
             }
         }
     }

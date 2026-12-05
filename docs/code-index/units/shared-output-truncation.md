@@ -1,6 +1,6 @@
 # Unit: shared-output-truncation
 
-Files: packages/shared/src/outputTruncation.ts, packages/shared/src/outputTruncation.test.ts
+Files: packages/shared/src/outputTruncation.ts
 
 ## Purpose
 
