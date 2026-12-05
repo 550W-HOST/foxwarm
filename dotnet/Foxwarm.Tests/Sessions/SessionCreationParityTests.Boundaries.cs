@@ -183,7 +183,7 @@ public sealed partial class SessionCreationParityTests
                 .Parse(
                     virtualModel
                         ? """
-                        {"default":"route","providers":{"local":{"providerType":"openai-responses","baseUrl":"http://127.0.0.1:1","models":["wire"]},"route":"local/wire"}}
+                        {"default":"route","providers":{"local":{"providerType":"openai-responses","baseUrl":"http://127.0.0.1:1","models":["wire"]},"route":{"providerType":"session-hash","targets":["local/wire"]}}}
                         """
                         : "{\"providers\":{}}"
                 )!

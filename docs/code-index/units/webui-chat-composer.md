@@ -33,8 +33,8 @@ A rich chat composer component for the web UI that handles ordered ordinary text
 | `keepChipsAtomic` | composerEditorModel.ts | Transaction filter widening any edit that partly overlaps a chip to the whole chip; touched chips are dropped |
 | `insertChipsSpec(state, segments, from, to)` | composerEditorModel.ts | Builds one transaction that replaces a range with serialized chips outside existing chips |
 | `formatModelLabel(option, defaultModelKey)` | ~67 | Formats a model option label with default indicator |
-| `resolveModelTriggerDisplayName(key, options)` | modelFilter.ts | Qualifies a concrete trigger label only when its exact actual model ID exists under another provider |
-| `formatVirtualModelDetail(option)` | modelFilter.ts | Formats ordered alias, session-hash, or failover targets for option-row secondary text |
+| `resolveModelTriggerDisplayName(key, options)` | modelFilter.ts | Qualifies a concrete trigger label only when its exact actual model ID exists under another provider; a virtual route or string alias (`providerType: "alias"`) is named by its own key |
+| `formatVirtualModelDetail(option)` | modelFilter.ts | Formats a string alias's target or ordered session-hash or failover targets for option-row secondary text |
 | `filterModelOptions(options, query, defaultModelKey?)` | modelFilter.ts | Case-insensitive visible-label/id substring filter that preserves server order |
 | `ModelSelector(props)` | ~85–430 | Popup component for filtering/selecting current and child models, selecting their effort overrides, or opening model settings |
 | `NodePicker(props)` | NodePicker.tsx | Session execution-node trigger with remote-placement status, an on-open directory and confirmed selection popup |

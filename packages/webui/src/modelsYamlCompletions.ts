@@ -12,6 +12,8 @@ export const PROVIDER_MODEL_FAILURE_TTL_MS = 5_000
 export type ModelsYamlSuggestions = {
   modelKeys: string[]
   concreteKeys: string[]
+  /** Keys a virtual's `targets` may name: concrete models and string aliases. */
+  targetKeys: string[]
   historyModelKeys: string[]
   providerKeys: string[]
 }
@@ -88,19 +90,23 @@ export function parseModelsYamlSuggestions(rawYaml: string): ModelsYamlSuggestio
   } catch {
     return null
   }
-  if (!root || typeof root !== 'object') return { modelKeys: [], concreteKeys: [], historyModelKeys: [], providerKeys: [] }
+  if (!root || typeof root !== 'object') return { modelKeys: [], concreteKeys: [], targetKeys: [], historyModelKeys: [], providerKeys: [] }
   const rawProviders = root.providers ?? root.models
   if (!rawProviders || typeof rawProviders !== 'object' || Array.isArray(rawProviders)) {
-    return { modelKeys: [], concreteKeys: [], historyModelKeys: [], providerKeys: [] }
+    return { modelKeys: [], concreteKeys: [], targetKeys: [], historyModelKeys: [], providerKeys: [] }
   }
 
   const concreteKeys: string[] = []
   const virtualKeys: string[] = []
+  const aliasKeys: string[] = []
   const historyModelKeys: string[] = []
   const providerKeys: string[] = []
   for (const [providerKey, rawEntry] of Object.entries(rawProviders as Record<string, unknown>)) {
     if (typeof rawEntry === 'string') {
-      if (rawEntry.trim()) virtualKeys.push(providerKey)
+      if (rawEntry.trim()) {
+        aliasKeys.push(providerKey)
+        virtualKeys.push(providerKey)
+      }
       continue
     }
     if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue
@@ -118,6 +124,7 @@ export function parseModelsYamlSuggestions(rawYaml: string): ModelsYamlSuggestio
 
   return {
     concreteKeys: [...new Set(concreteKeys)],
+    targetKeys: [...new Set([...concreteKeys, ...aliasKeys])],
     modelKeys: [...new Set([...concreteKeys, ...virtualKeys])],
     historyModelKeys: [...new Set(historyModelKeys)],
     providerKeys,
@@ -391,7 +398,7 @@ export function createModelsYamlCompletionProvider(
         const values = currentValues ?? suggestionsByModel.get(MODELS_YAML_MODEL_URI)
         const keys = kind === 'sameModelAs' ? values?.historyModelKeys
           : kind === 'sameProviderAs' ? values?.providerKeys
-            : kind === 'targets' ? values?.concreteKeys : values?.modelKeys
+            : kind === 'targets' ? values?.targetKeys : values?.modelKeys
         if (!keys?.length) return { suggestions: [] }
         const word = model.getWordUntilPosition(position)
         const range = {

@@ -41,6 +41,9 @@ internal sealed partial class HostModels
     internal static readonly string[] Efforts = ["none", "low", "medium", "high", "xhigh", "max"];
     private readonly Dictionary<string, ConcreteHostModel> entries = new(StringComparer.Ordinal);
     private readonly string[] displayKeys = [];
+    // Keys of string-shorthand aliases. Each maps to its target leaf in `entries` but stays the
+    // key that is listed, stored and reported.
+    private readonly HashSet<string> namedAliases = new(StringComparer.Ordinal);
     private readonly string defaultKey = "";
     private readonly ModelConfiguration? owner;
     internal ModelConfiguration? ConfigurationOwner => owner;
@@ -75,11 +78,17 @@ internal sealed partial class HostModels
         this.owner = owner;
     }
 
-    private HostModels(string key, Dictionary<string, ConcreteHostModel> entries, string[] display)
+    private HostModels(
+        string key,
+        Dictionary<string, ConcreteHostModel> entries,
+        string[] display,
+        HashSet<string> aliases
+    )
     {
         defaultKey = key;
         this.entries = entries;
         displayKeys = display;
+        namedAliases = aliases;
     }
 
     internal HostModels Capture() => owner?.Capture() ?? this;
@@ -107,8 +116,8 @@ internal sealed partial class HostModels
     public bool Contains(string key) =>
         owner is null ? entries.ContainsKey(key) : Capture().Contains(key);
 
-    // The other catalog keys of a key's entry, such as the bare provider key of a single-model
-    // provider for its provider-qualified key.
+    // The other catalog keys of a key's leaf: the bare provider key of a single-model provider,
+    // the provider-qualified key and every string alias of that leaf.
     public IReadOnlyList<string> Aliases(string key)
     {
         if (owner is not null)
@@ -123,19 +132,39 @@ internal sealed partial class HostModels
     }
 
     // The key a configured selection is listed and reported under: a lookup alias, such as the
-    // bare provider key of a single-model provider, becomes its provider-qualified key. Unknown
-    // keys are returned unchanged.
+    // bare provider key of a single-model provider, becomes its provider-qualified key. A string
+    // alias stays itself. Unknown keys are returned unchanged.
     [return: System.Diagnostics.CodeAnalysis.NotNullIfNotNull(nameof(key))]
     public string? Canonical(string? key)
     {
         if (owner is not null)
             return Capture().Canonical(key);
-        return key is not null && entries.TryGetValue(key, out var model) ? model.Key : key;
+        return key is not null && !namedAliases.Contains(key) && entries.TryGetValue(key, out var model)
+            ? model.Key
+            : key;
     }
 
+    internal bool IsAlias(string? key) =>
+        owner is null ? key is not null && namedAliases.Contains(key) : Capture().IsAlias(key);
+
+    // Listed entries. A string alias is presented under its own key as providerType `alias`
+    // with its target, and with the target's capabilities.
     public IReadOnlyList<ConcreteHostModel> Options =>
         owner is null
-            ? displayKeys.Select(key => entries[key] with { Key = key }).ToArray()
+            ? displayKeys
+                .Select(key =>
+                    namedAliases.Contains(key)
+                        ? entries[key] with
+                        {
+                            Key = key,
+                            ProviderKey = key,
+                            ModelId = "",
+                            ProviderType = "alias",
+                            Targets = [entries[key].Key],
+                        }
+                        : entries[key] with { Key = key }
+                )
+                .ToArray()
             : Capture().Options;
     internal IReadOnlyCollection<ConcreteHostModel> All =>
         owner is null ? entries.Values : Capture().All;
@@ -189,7 +218,8 @@ internal sealed partial class HostModels
         return new HostModels(
             model.Key,
             new Dictionary<string, ConcreteHostModel> { [model.Key] = model },
-            [model.Key]
+            [model.Key],
+            []
         );
     }
 
@@ -208,6 +238,7 @@ internal sealed partial class HostModels
         var models = new Dictionary<string, ConcreteHostModel>(StringComparer.Ordinal);
         var display = new List<string>();
         var virtuals = new List<(string Key, JsonObject Config)>();
+        var aliases = new List<(string Key, string Target)>();
         var llm = app["llm"] as JsonObject ?? new JsonObject();
         var defaults = root.ContainsKey("defaults")
             ? root["defaults"] as JsonObject
@@ -222,16 +253,7 @@ internal sealed partial class HostModels
             {
                 if (target.Trim().Length == 0)
                     throw new InvalidDataException("Provider alias requires a nonempty target.");
-                virtuals.Add(
-                    (
-                        providerKey,
-                        new JsonObject
-                        {
-                            ["providerType"] = "session-hash",
-                            ["targets"] = new JsonArray(target.Trim()),
-                        }
-                    )
-                );
+                aliases.Add((providerKey, target.Trim()));
                 continue;
             }
             var provider =
@@ -296,6 +318,22 @@ internal sealed partial class HostModels
                     models[providerKey] = leaf;
                 display.Add(key);
             }
+        }
+        // A string alias selects its target leaf: the same entry, without routing or settings of
+        // its own. Virtual targets below may name it and resolve to that leaf.
+        var aliasKeys = aliases.Select(alias => alias.Key).ToHashSet(StringComparer.Ordinal);
+        foreach (var (key, target) in aliases)
+        {
+            if (
+                aliasKeys.Contains(target)
+                || virtuals.Any(entry => entry.Key == target)
+                || !models.TryGetValue(target, out var leaf)
+            )
+                throw new InvalidDataException(
+                    "Provider alias " + key + " requires a known concrete model target."
+                );
+            models[key] = leaf;
+            display.Add(key);
         }
         foreach (var (key, config) in virtuals)
         {
@@ -408,13 +446,18 @@ internal sealed partial class HostModels
         foreach (var key in models.Keys.ToArray())
             models[key] = models[key] with { HistoryCompatibility = compatibility };
         var ordered = source
-            .SelectMany(provider => display.Where(key => models[key].ProviderKey == provider.Key))
+            .SelectMany(provider =>
+                display.Where(key =>
+                    (aliasKeys.Contains(key) ? key : models[key].ProviderKey) == provider.Key
+                )
+            )
             .ToArray();
         var requested = SessionWait.Text(root["default"]);
         var selected =
-            requested is not null && models.TryGetValue(requested, out var named) ? named.Key
+            requested is not null && aliasKeys.Contains(requested) ? requested
+            : requested is not null && models.TryGetValue(requested, out var named) ? named.Key
             : ordered.FirstOrDefault() ?? requested ?? "";
-        return new HostModels(selected, models, ordered)
+        return new HostModels(selected, models, ordered, aliasKeys)
         {
             KnownLabels = TextRedactionKnownLabels.FromDefaults(defaults),
             defaultRetryIntervals = ReadRetryIntervals(defaults),

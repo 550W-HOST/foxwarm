@@ -97,7 +97,12 @@ internal static class SessionModelSettings
         {
             ["childModelDefault"] = model,
             ["childModelPolicySource"] = model is null ? "follow-parent" : "explicit",
-            ["effectiveChildModelKey"] = leaf?.Key ?? models.DefaultKey,
+            ["effectiveChildModelKey"] =
+                leaf is not null
+                && (model ?? SessionWait.Text(envelope["model"])) is { } selected
+                && models.Contains(selected)
+                    ? models.Canonical(selected)
+                    : models.DefaultKey,
             ["childEffortDefault"] = effort,
             ["effectiveChildEffort"] = effective,
             ["childEffortAllowed"] = new JsonArray(

@@ -15,14 +15,14 @@ a provider WebSocket. It remains a concrete leaf for virtual routing; completed
 connection state is scoped to that exact selected leaf and cannot cross a
 failover to another leaf. Connection matching and the timing of live pool settings are owned by [WebSocket connection reuse](../units/model-responses.md#websocket-connection-reuse).
 
-A non-empty string value in the preferred `providers` map is alias shorthand. At provider expansion it becomes exactly one virtual `session-hash` entry targeting the trimmed string; it does not create a separate alias or routing mechanism. The legacy root `models` naturally uses the same entry reader, while generated examples use `providers`.
+A non-empty string value in the preferred `providers` map is a string alias: it selects exactly one concrete leaf, without routing, health or settings of its own, and stays the listed and stored key ([D-config-string-alias-kind](../units/model-configuration.md#d-config-string-alias-kind)). The legacy root `models` naturally uses the same entry reader, while generated examples use `providers`.
 
 Two virtual `providerType` values are supported:
 
 - `session-hash` — stable session-prefix routing.
 - `failover` — ordered health-aware fallback.
 
-A virtual entry uses `targets`, containing model lookup keys that resolve strictly to concrete leaves in the same models-config snapshot. Canonical identity is an actual expansion key, so slash-containing model IDs remain exact and a single-model bare alias and qualified key resolve to the same leaf; the qualified key is the one listed and reported ([D-config-canonical-model-keys](../units/model-configuration.md#d-config-canonical-model-keys)). Version 1 rejects empty targets, unknown targets, self references, virtual-to-virtual references, and aliases that resolve to the same canonical concrete target. `session-hash` accepts one or more targets; `failover` requires at least two.
+A virtual entry uses `targets`, containing model lookup keys that resolve strictly to concrete leaves in the same models-config snapshot. Canonical identity is an actual expansion key, so slash-containing model IDs remain exact and a single-model bare alias and qualified key resolve to the same leaf; the qualified key is the one listed and reported ([D-config-canonical-model-keys](../units/model-configuration.md#d-config-canonical-model-keys)). A target may name a string alias, which resolves to its leaf. Version 1 rejects empty targets, unknown targets, self references, virtual-to-virtual references, and keys that resolve to the same canonical concrete target. `session-hash` accepts one or more targets; `failover` requires at least two.
 
 Virtual entries do not accept `models`, legacy `model`, `baseUrl`, `apiKey`, `requestCompression`, `extraFields`, `extraHeaders`, `webSearch`, `imageGeneration`, `contextLimit`, `maxOutput`, `providerImageOutputFormat`, `imageInput`, `effort`, `historyReasoningField`, `asyncCompact`, `idleCompactMinutes`, `idleCompactMinContextPercent`, or `disallowEmptyResponse`. `session-hash` also rejects failover-only threshold/cooldown fields. Concrete entries reject virtual routing fields. Provider entries must be plain objects, and failover threshold/cooldown values are positive integers. Request connection and serialization fields always come from the selected concrete leaf.
 
@@ -134,7 +134,7 @@ Virtual routing remains a `providerType` contract. `session-hash` and `failover`
 
 Version 1 virtual targets are strict concrete leaves. Canonical identity is the actual qualified expansion key, not a reconstruction from the raw model ID. Reject nesting and canonical duplicates rather than defining recursive health, attribution, or cycle semantics implicitly.
 
-[2026-08-18] A non-empty provider string is only syntax sugar for `{ providerType: 'session-hash', targets: [trimmedString] }` at the canonical provider-expansion boundary. The alias key remains a normal virtual model key and inherits all existing single-target session-hash resolution, validation, fingerprint, effort, context, compaction, display, default-selection, and attribution behavior. Empty targets, unknown/self targets, virtual-to-virtual nesting, and canonical duplicates remain rejected by the existing leaf-only graph rules; no recursive alias or second runtime alias mechanism is introduced.
+[2026-08-18; superseded 2026-12-05 by [D-config-string-alias-kind](../units/model-configuration.md#d-config-string-alias-kind)] A non-empty provider string was syntax sugar for `{ providerType: 'session-hash', targets: [trimmedString] }` at the canonical provider-expansion boundary. The alias key remains a normal virtual model key and inherits all existing single-target session-hash resolution, validation, fingerprint, effort, context, compaction, display, default-selection, and attribution behavior. Empty targets, unknown/self targets, virtual-to-virtual nesting, and canonical duplicates remain rejected by the existing leaf-only graph rules; no recursive alias or second runtime alias mechanism is introduced.
 
 ### D-model-routing-prefix-hash
 
@@ -196,7 +196,7 @@ Failover health is process-local, configuration-fingerprinted, generation-scoped
 
 **Governing attribution constraint; directly selected.** It makes [selection versus execution](../behaviors/models-and-requests.md#selection-is-not-execution-identity) observable and supplies evidence for usage, replay and diagnostics. Persisted IDs name actual completed attempts; upstream aliases and later mutable settings cannot stand in for them.
 
-Configured selection surfaces retain the virtual key. Successful results and provider-generated assistant history record the canonical concrete Foxwarm leaf that actually succeeded in the existing `modelId`; when and only when the resolved route was virtual, they also record its resolved models-config key as optional `virtualModelKey`. Resolve that key at routing time rather than inferring it later from mutable session selection. Do not substitute upstream vendor-reported model aliases, duplicate the concrete identity under a new field, or annotate user, tool, synthetic, failed, or legacy messages.
+Configured selection surfaces retain the virtual key. Successful results and provider-generated assistant history record the canonical concrete Foxwarm leaf that actually succeeded in the existing `modelId`; when and only when the resolved route was virtual, they also record its resolved models-config key as optional `virtualModelKey`. A string alias is not a route and records none. Resolve that key at routing time rather than inferring it later from mutable session selection. Do not substitute upstream vendor-reported model aliases, duplicate the concrete identity under a new field, or annotate user, tool, synthetic, failed, or legacy messages.
 
 ### D-model-routing-history-reasoning-compatibility
 

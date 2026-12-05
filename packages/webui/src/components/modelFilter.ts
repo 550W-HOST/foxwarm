@@ -57,7 +57,8 @@ export function resolveModelTriggerDisplayName(
   const trimmed = typeof key === 'string' ? key.trim() : ''
   if (!trimmed) return ''
   const option = options.find((candidate) => candidate.key === trimmed)
-  if (!option || option.isVirtual) return resolveModelDisplayName(trimmed, options)
+  // Virtual routes and aliases are named by their own key, not a target's model ID.
+  if (!option || option.isVirtual || option.providerType === 'alias') return resolveModelDisplayName(trimmed, options)
   const providerKey = option.providerKey?.trim() || ''
   const modelId = option.modelId?.trim() || ''
   const rawLabel = option.label?.trim() || ''
@@ -75,10 +76,11 @@ export function resolveModelTriggerDisplayName(
   return duplicatedAcrossProviders ? `${providerKey}/${displayName}` : displayName
 }
 
-/** Ordered virtual-routing summary for the model-option secondary label. */
+/** Ordered virtual-routing summary, or an alias's target, for the model-option secondary label. */
 export function formatVirtualModelDetail(option: FilterableModelOption): string | null {
-  if (!option.isVirtual) return null
   const targets = (option.targets || []).map((target) => target.trim()).filter(Boolean)
+  if (option.providerType === 'alias') return targets[0] ?? null
+  if (!option.isVirtual) return null
   if (targets.length === 0) return null
   if (option.providerType === 'session-hash') {
     return targets.length === 1 ? targets[0] : `session-hash: ${targets.join(', ')}`

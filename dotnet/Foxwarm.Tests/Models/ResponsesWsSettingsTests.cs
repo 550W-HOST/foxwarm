@@ -13,7 +13,8 @@ public sealed class ResponsesWsSettingsTests
                 """
                 {"defaults":{}, "providers":{
                   "ws":{"providerType":"openai-ws","models":["inherit",{"id":"m"}]},
-                  "http":{"providerType":"openai-responses"}, "route":"ws/m"
+                  "http":{"providerType":"openai-responses"},
+                  "route":{"providerType":"session-hash","targets":["ws/m"]}
                 }}
                 """
             )!

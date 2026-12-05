@@ -50,7 +50,18 @@ internal sealed partial class ModelConfiguration
                 HostModels.Text(draft, "providerType")
                 ?? HostModels.Text(previous, "providerType")
                 ?? HostModels.Text(previous, "provider")
+                ?? (old[key] is JsonValue ? "alias" : null)
                 ?? "openai-completions";
+            // A string alias stays a string: its one target, without settings of its own.
+            if (type == "alias")
+            {
+                var target = Split(draft.ContainsKey("targets") ? draft["targets"] : old[key]);
+                next[key] =
+                    target.Length == 1
+                        ? target[0]
+                        : throw new InvalidDataException("An alias requires exactly one target.");
+                continue;
+            }
             config["providerType"] = type;
             config.Remove("provider");
             if (type is "session-hash" or "failover")

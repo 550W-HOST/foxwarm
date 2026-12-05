@@ -188,7 +188,7 @@ const wsConnectionProperties = {
 
 const modelDefaultProperties = {
   ...wsConnectionProperties,
-  retryIntervalsMs: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 0, maximum: 2147483647 }, default: [2000, 5000, 10000, 20000, 40000, 60000], description: 'Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults. Saves apply to the next retry wait; an active wait keeps its deadline.' },
+  retryIntervalsMs: { type: 'array', minItems: 1, items: { type: 'integer', minimum: 0, maximum: 2147483647 }, default: [2000, 5000, 10000, 20000, 40000, 60000], description: 'Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults; an alias uses those of its model. Saves apply to the next retry wait; an active wait keeps its deadline.' },
   textRedaction,
   contextLimit: { ...positiveInteger, description: 'Context limit in tokens.' },
   idleCompactMinutes: { type: 'number', minimum: 0, description: 'Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults.' },
@@ -344,7 +344,7 @@ const providerEntry = {
     {
       type: 'string',
       pattern: '\\S',
-      description: 'Alias shorthand for a single-target session-hash virtual provider.',
+      description: 'Alias for one concrete model, written as its model key. Selecting the alias behaves like selecting that model.',
     },
     providerObjectEntry,
   ],

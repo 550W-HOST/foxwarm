@@ -54,12 +54,14 @@ public sealed partial class ToolAuthorizationEffectsTests
         Assert.Equal("pool", catalog.Canonical("pool"));
         Assert.Equal("missing", catalog.Canonical("missing"));
         Assert.Null(catalog.Canonical(null));
-        Assert.Equal(["solo"], catalog.Aliases("solo/wire"));
-        Assert.Equal(["solo/wire"], catalog.Aliases("solo"));
+        // The string alias `pool` of the same leaf is an alias too, kept under its own key.
+        Assert.Equal(["pool", "solo"], catalog.Aliases("solo/wire"));
+        Assert.Equal(["pool", "solo/wire"], catalog.Aliases("solo"));
+        Assert.Equal(["solo", "solo/wire"], catalog.Aliases("pool"));
         Assert.Empty(catalog.Aliases("multi/a"));
         Assert.Empty(catalog.Aliases("missing"));
-        // A virtual target written as the bare key resolves to the canonical leaf.
-        Assert.Equal(["solo/wire"], catalog.Resolve("pool").Targets);
+        // A string alias whose target is the bare key selects the canonical leaf.
+        Assert.Equal("solo/wire", catalog.Resolve("pool").Key);
 
         var listed = WebUiContract.Models(catalog, "solo");
         Assert.Equal("solo/wire", SessionWait.Text(listed["defaultKey"]));
@@ -201,13 +203,19 @@ public sealed partial class ToolAuthorizationEffectsTests
         Assert.Equal("solo", SessionWait.Text(unchanged["timers"]![0]!["model"]));
     }
 
+    // String aliases match both ways: a rule naming the target covers requests through the
+    // alias, and a rule naming the alias covers direct target requests.
     [Theory]
-    [InlineData("solo", "solo/wire")]
-    [InlineData("solo/wire", "solo")]
-    [InlineData("solo/*", "solo")]
+    [InlineData("solo", "solo/wire", "solo/wire")]
+    [InlineData("solo/wire", "solo", "solo/wire")]
+    [InlineData("solo/*", "solo", "solo/wire")]
+    [InlineData("solo/wire", "pool", "pool")]
+    [InlineData("pool", "solo/wire", "solo/wire")]
+    [InlineData("pool", "solo", "solo/wire")]
     public async Task A_model_request_rule_matches_the_canonical_key_or_any_alias_of_the_leaf(
         string ruleModel,
-        string requested
+        string requested,
+        string reported
     )
     {
         using var temp = new TempDirectory();
@@ -223,7 +231,7 @@ public sealed partial class ToolAuthorizationEffectsTests
             $"version: 1\nrules:\n- {{id: no-solo, op: model.request, model: '{ruleModel}', action: deny}}\n"
         );
         // A named model and the Session's stored bare selection are both the same leaf.
-        foreach (var call in new[] { $"'{requested}'", "None" })
+        foreach (var (call, named) in new[] { ($"'{requested}'", reported), ("None", "solo/wire") })
         {
             var denied = ScriptError(
                 await Call(
@@ -236,7 +244,7 @@ public sealed partial class ToolAuthorizationEffectsTests
                 )
             );
             Assert.Contains(
-                "Rule `no-solo` (#1) in the global policy denied the operation `model.request` (model `solo/wire`)",
+                $"Rule `no-solo` (#1) in the global policy denied the operation `model.request` (model `{named}`)",
                 denied
             );
         }
