@@ -164,7 +164,7 @@ internal static class WindowsExecProcess
                 ) + "\0\0"
             );
             var command = new StringBuilder(
-                string.Join(" ", new[] { start.FileName }.Concat(start.ArgumentList).Select(Quote))
+                string.Join(" ", new[] { start.FileName }.Concat(start.ArgumentList).Select(ExecNative.QuoteWindowsArgument))
             );
             if (
                 !CreateProcess(
@@ -198,24 +198,6 @@ internal static class WindowsExecProcess
             if (handles != IntPtr.Zero)
                 Marshal.FreeHGlobal(handles);
         }
-    }
-
-    private static string Quote(string value)
-    {
-        var result = new StringBuilder("\"");
-        var slashes = 0;
-        foreach (var character in value)
-        {
-            if (character == '\\')
-            {
-                slashes++;
-                continue;
-            }
-            result.Append('\\', character == '"' ? slashes * 2 + 1 : slashes);
-            result.Append(character);
-            slashes = 0;
-        }
-        return result.Append('\\', slashes * 2).Append('"').ToString();
     }
 
     [StructLayout(LayoutKind.Sequential)]
