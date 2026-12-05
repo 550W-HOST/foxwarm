@@ -2,7 +2,7 @@
 
 The root `Dockerfile` builds and runs native Main from source by default. Its
 `release` target uses the same runtime base with a prebuilt native release;
-root Compose runs that published image. See the [Docker installation guide](../website/src/content/docs/docs/installing.md#docker-compose)
+root Compose runs that published image. See the [Docker installation guide](../website/src/content/docs/docs/installing.md#docker)
 for new installations and [the delivery contract](../docs/code-index/units/public-main-docker.md)
 for image contents, packaging and qualification.
 
