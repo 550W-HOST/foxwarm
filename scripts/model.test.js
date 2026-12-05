@@ -5,10 +5,25 @@ require('./test/test-process-env.cjs').initializeTestEnvironment();
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawn } = require('node:child_process');
+const { PassThrough } = require('node:stream');
 const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { run } = require('./foxwarm.js');
+
+function capture() {
+  let value = '';
+  const stream = new PassThrough();
+  stream.on('data', chunk => { value += chunk; });
+  return { stream, value: () => value };
+}
+
+test('public model help needs no configured backend', async () => {
+  const stdout = capture();
+  assert.equal(await run(['model', '--help'], { stdout: stdout.stream }), 0);
+  assert.match(stdout.value(), /foxwarm model --model/);
+});
 
 function invoke(args, env, input = '') {
   return new Promise((resolve, reject) => {
