@@ -25,7 +25,14 @@ test('the bundled host runs page operations from one file', { skip: environment.
   readline.createInterface({ input: child.stdout }).on('line', (line) => replies.push(JSON.parse(line)));
   const ask = async (id, tool, args, { cancel = false } = {}) => {
     child.stdin.write(JSON.stringify({ id, tool, args }) + '\n');
-    if (cancel) child.stdin.write(JSON.stringify({ cancel: id }) + '\n');
+    if (cancel) {
+      // Cancel an admitted navigation, after the browser has sent the request.
+      await Promise.race([
+        site.stalled,
+        new Promise((_, reject) => setTimeout(reject, 10_000, new Error('Navigation did not reach the site')).unref()),
+      ]);
+      child.stdin.write(JSON.stringify({ cancel: id }) + '\n');
+    }
     for (let i = 0; i < 400 && !replies.some((reply) => reply.id === id); i++) await new Promise((r) => setTimeout(r, 50));
     const reply = replies.find((entry) => entry.id === id);
     assert.equal(reply?.ok, !cancel, JSON.stringify(reply));

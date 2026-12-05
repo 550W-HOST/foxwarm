@@ -7,8 +7,12 @@ import puppeteer from 'puppeteer-core';
 import { locateChromium } from '../src/chromium.js';
 
 export async function startSite() {
+  const stalled = Promise.withResolvers();
   const server = http.createServer((request, response) => {
-    if (request.url === '/stall') return;
+    if (request.url === '/stall') {
+      stalled.resolve();
+      return;
+    }
     response.setHeader('Content-Type', 'text/html');
     response.end(request.url === '/second' ? '<title>Second page</title>' : `
       <title>Fixture home</title>
@@ -20,6 +24,7 @@ export async function startSite() {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   return {
+    stalled: stalled.promise,
     url: (route = '/') => `http://127.0.0.1:${server.address().port}${route}`,
     close: () => new Promise(resolve => {
       server.close(resolve);

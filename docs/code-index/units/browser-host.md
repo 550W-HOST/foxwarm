@@ -30,4 +30,4 @@ Authorization is the generic Node-capability path: browser tools follow selectio
 
 `packages/browser-host/test` runs the real host against a loopback site and the installed Chromium (a test-owned launcher is used only where this environment cannot start Chromium's sandbox). The fixture's environment check is ready only once the selected launcher has started Chromium and rendered a page, under its own startup bound: a machine's first Chromium start can take tens of seconds while its files are first read from disk (fresh CI runners), and the tests' per-call budgets cover work in a browser that has started once.
 
-`dotnetMainBrowser.e2e.mjs` covers Main browser dispatch, policy and image delivery through the built application.
+`bundle.test.mjs` observes the held navigation at the loopback peer before sending cancellation and checks that the unrelated tab stays usable. `dotnetMainBrowser.e2e.mjs` covers Main browser dispatch, policy and image delivery through the built application.

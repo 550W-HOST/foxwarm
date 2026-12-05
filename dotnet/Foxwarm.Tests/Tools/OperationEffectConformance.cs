@@ -28,12 +28,10 @@ namespace Foxwarm.Tests;
 /// parent), the Agent catalog and metadata (an inheritance it sets is a view of the inherited
 /// Agent), Task owners, approved Nodes, the secret store, MCP
 /// server configuration, file trees, and channel deliveries a case's transport double observes
-/// (the conversation delivered to, compared with the declared `channel.send` resource). To cover another capability, add a <see cref="Case"/> to
-/// a case table (ToolAuthorizationEffectsTests.Differential.cs, NodeAuthorizationTreeTests
-/// .Differential.cs, AgentRulesTreeTests.Differential.cs); each table also runs whitespace-padded
-/// variants of its identifier arguments, which the handler must either reject without effect or
-/// perform as planned. To observe another kind of effect, extend <see cref="Take"/> and
-/// <see cref="Diff"/>.
+/// (the conversation delivered to, compared with the declared channel resource). The retained
+/// case table in AgentRulesTreeTests.Differential.cs checks secret and MCP configuration writers
+/// and their padded identifier variants. A handler must reject a variant without effect or
+/// perform it as declared by its plan.
 /// </summary>
 internal static class OperationEffectConformance
 {
