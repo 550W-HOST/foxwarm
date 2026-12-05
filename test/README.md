@@ -1,58 +1,23 @@
-# Managed Main Docker delivery
+# Main Docker delivery
 
-The root `Dockerfile` is the single production/test application recipe. Both
-root Compose and `test/docker-compose.yml` build it from source. The container
-target is Linux x64. For a new instance, follow the
-[Docker installation guide](../website/src/content/docs/docs/installing.md#docker-compose).
+The root `Dockerfile` builds and runs native Main from source by default. Its
+`release` target uses the same runtime base with a prebuilt native release;
+root Compose runs that published image. See the [Docker installation guide](../website/src/content/docs/docs/installing.md#docker-compose)
+for new installations and [the delivery contract](../docs/code-index/units/public-main-docker.md)
+for image contents, packaging and qualification.
 
-## Build and runtime
+## Local test instance
+
+From the repository root:
 
 ```sh
-# Production candidate, without starting or replacing a service:
-docker compose build foxwarm
-# Test consumer, using the same recipe:
 docker compose -f test/docker-compose.yml build foxwarm-test
+docker compose -f test/docker-compose.yml up -d foxwarm-test
 ```
 
-The existing Node 24.17.0 / Debian 13 Trixie build and runtime bases are retained.
-Microsoft's official Debian 13 signed package feed supplies `dotnet-sdk-10.0`
-in the build stage and `aspnetcore-runtime-10.0` in runtime. Debian supplies
-`/usr/bin/chromium` through its normal package update path. The actual resolved
-package patches belong to each image's qualification evidence, not a private
-browser cache or a frozen test-browser update policy.
-
-The build installs committed npm lockfiles, prepares Shared/TS CLI Node,
-original WebUI and tracked Code extensions, then publishes complete managed
-Main. `Delivery.targets` owns the resource/notices graph: templates, global
-Skills and resources, Node archive/bootstrap inputs and bundles, extensions,
-native PTY and Monty 1.6.0, raster dependencies and their notices. No second
-Docker asset collector is maintained. Host `dist`, `node_modules`, `bin`/`obj`,
-state, workspace, `data_dir`, caches and private images are not build inputs.
-
-The default command is `dotnet Foxwarm.dll`, with `/app` as installation root,
-`/data` as data root, and port 3001. No experiment overrides are baked into the
-image. Node and the existing Python, compiler, Git, network and operator tools
-remain available for actual JavaScript, public CLI and stdio MCP consumers.
-Main itself uses the ASP.NET Core 10 runtime; the SDK is not installed in the
-runtime stage. External MCP servers still need their configured dependencies.
-
-## Compose data and shutdown
-
-Root Compose mounts `foxwarm-data` at `/data` and publishes port 3001. Its
-healthcheck, init process and optional separately paired sandbox Node remain.
-Read the administrator token from `foxwarm-data/state/token`; it is not an
-environment token override. Set `url` in the mounted `state/config.yaml` to the
-externally reachable origin and optional mount path when configuring a reverse proxy.
-The listener reads `bot.httpPort` from the same YAML (default 3001) and binds all
-IPv4 interfaces.
-Changing `bot.httpPort` also requires matching port/healthcheck configuration.
-
-The retained test Compose consumer publishes host port 3002 and preserves
-`test/state` at `/data/state` and `test/agents` at `/data/agents`. The latter
-is the ordinary Agents root: `main/` and other Agent folders live beneath it,
-with the global `00_SYSTEM.md` at its root. These private directories remain
-outside Git and Docker context. Build alone does not restart a service. Set
-ordinary app YAML before starting this consumer, for example:
+This instance uses host port 3002, `test/state` at `/data/state` and
+`test/agents` at `/data/agents`. Sign in with `test/state/token`. Main reads its
+public URL and listener from `test/state/config.yaml`, for example:
 
 ```yaml
 url: http://127.0.0.1:3002
@@ -60,51 +25,25 @@ bot:
   httpPort: 3001
 ```
 
-The published URL and container listener port have separate roles. Use the actual
-reachable URL for the deployment; keep the container port aligned with Compose.
+Keep the container listener port aligned with the Compose mapping, and set
+`url` to the address clients can reach. When stopping the instance, leave the
+configured 30 seconds for Main's Session drain. The [test runner](../docs/testing.md)
+uses disposable fixtures rather than this instance's state or port.
 
-A normal container stop requests Main's ordered Session drain before teardown.
-Test Compose allows 30 seconds for shutdown, covering the existing five-second
-foreground grace and five-second cancellation windows plus remaining teardown.
-A forced timeout is not successful drain. Restart against the same owned volume
-preserves data.
-Source native running jobs are not automatically adopted by managed Main:
-before an actual cutover, choose drain versus separately specified adoption.
-Keep original Worker/controller configuration and records; those hosts and
-Main TUI remain excluded.
+## Optional browser features
 
-## Optional Code workbench and HEIC
+The image includes Chromium. Optional HEIC/HEIF decoding requires the separate
+[native prerequisites](../docs/native-image-prerequisites.md).
 
-Large official Code-OSS assets are not downloaded by this recipe. Prepare a
-matching asset set with the [workbench package](../packages/vscode-web/README.md),
-including vendor licenses/notices, under ignored `test/.temp/code-assets`. Its
-root must contain `out/`, `extensions/` and the rest of the workbench payload.
-After service replacement is authorized, the retained read-only override is:
+To add the optional Code workbench, prepare the assets (including vendor
+notices) with the [workbench package](../packages/vscode-web/README.md) under
+`test/.temp/code-assets`. Its root must contain `out/`, `extensions/` and the
+rest of the workbench payload. Optional Red Hat YAML assets belong at
+`/app/packages/vscode-web/assets/extensions/redhat.vscode-yaml`.
 
 ```sh
 docker compose -f test/docker-compose.yml -f test/docker-compose.code.yml up -d --no-build foxwarm-test
 ```
 
-It mounts the prepared payload read-only at Main's installed resource location,
-`/app/packages/vscode-web/assets/vscode-web`. Without prepared assets, Main runs
-and Code reports missing optional workbench assets. Optional Red Hat YAML assets
-belong at `/app/packages/vscode-web/assets/extensions/redhat.vscode-yaml`.
-
-NuGet publish supplies Skia raster input support. Optional libheif 1.23.5 /
-libde265 1.1.3 are not installed; HEIC/HEIF input reports its local prerequisite
-error without provider I/O. PNG/JPEG and ordinary browser screenshots do not
-require HEIF. See [native image prerequisites](../docs/native-image-prerequisites.md).
-
-## Qualification
-
-A source-built image needs its own managed default startup, original App/auth/
-Setup, Node source archive/resources, actual image Chromium/browser/image tool
-path, normal stop/drain/restart and preserved owned-data proof. Historical
-private-image or host-browser results do not qualify a new public recipe.
-Image and publish smoke checks cover their stated delivery paths. Run the
-complete application and CI checks separately; a successful smoke check alone
-does not establish that every application feature works.
-Linux image evidence does not imply ARM, macOS, Windows container or Main AOT
-support. Windows source/control qualification is separate. Default CI uses the
-[maintained test runners](../docs/testing.md), not an existing installation's
-ports, tokens or configuration. Local equivalents are not hosted CI runs.
+The overlay mounts the workbench read-only. Without it, Main runs and Code
+reports the missing optional assets.
