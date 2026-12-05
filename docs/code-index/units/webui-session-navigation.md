@@ -1,7 +1,7 @@
 # Unit: WebUI Session navigation handoff
 
 Files: packages/webui/src/preparedChatHistory.ts
-Secondary files: packages/webui/src/App.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/WorkbenchContentHost.tsx, packages/webui/test/workbenchPreview.e2e.mjs
+Secondary files: packages/webui/src/App.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/WorkbenchContentHost.tsx
 
 ## Purpose and symbols
 

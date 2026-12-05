@@ -211,14 +211,7 @@ function browserGroup() {
       // Cold Code assets plus the serial managed builds take nearly ten minutes in CI.
       { ...directStep('prepare', process.execPath, ['scripts/test/prepare-browser.mjs'], 900_000), prepareDependencies: true },
       ...files.map(file => ({
-        ...nodeTestStep(path.basename(file), [file], {
-          concurrency: 1,
-          // Workbench exercises many complete application mounts and navigation paths. Its serial tests take
-          // about 340 s on a CI runner and a loaded shard is a few percent slower, so the budget is about twice that.
-          timeoutMs: path.basename(file) === 'workbenchPreview.e2e.mjs' ? 720_000 : 240_000,
-        }),
-        // This fixture rebuilds the WebUI dist consumed by its peers.
-        exclusive: path.basename(file) === 'setupModels.e2e.mjs',
+        ...nodeTestStep(path.basename(file), [file], { concurrency: 1, timeoutMs: 240_000 }),
         browserFixture: true,
       })),
     ],
@@ -434,10 +427,9 @@ for (const group of groups) {
     // Preparation and shared-output writers are barriers; independent files
     // between them share a bounded queue without changing their own test order.
     for (let start = 0; start < group.steps.length && !interrupted && !preparationFailed;) {
-      const exclusive = step => step.prepareDependencies || step.exclusive
       let end = start + 1
-      if (!exclusive(group.steps[start])) {
-        while (end < group.steps.length && !exclusive(group.steps[end])) end++
+      if (!group.steps[start].prepareDependencies) {
+        while (end < group.steps.length && !group.steps[end].prepareDependencies) end++
       }
       let next = start
       await Promise.all(Array.from({ length: Math.min(group.concurrency || 1, end - start) }, async () => {

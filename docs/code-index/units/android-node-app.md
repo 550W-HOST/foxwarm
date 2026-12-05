@@ -51,6 +51,5 @@ Robolectric runs offline. Left alone, it downloads `android-all-instrumented` ru
 - `app/src/test/java/io/foxwarm/android/ScreenControlTest.kt`: gesture timing, screen state, protected settings gate and wake Activity lifecycle.
 - `app/src/test/java/io/foxwarm/android/KeyguardPinPadTest.kt`: System UI-only digit matching, OEM labels, ambiguity refusal and confirm node actions.
 - `node-test/main-host.mjs` plus `MainPeer.kt`: actual JVM client against the repository's disposable Main harness; direct QR credential, protocol 3, prefixed URL, capability-change reconnect, ordinary replies/errors, current screenshot writer through image history, persisted trust and cold Main reconnect. Only the Android device bridge is synthetic.
-- `mainHostNodeOnboarding.e2e.mjs`: production WebUI Android choice, public download QR before creation, explicit creation, distinct pairing QR/manual fields, copy, narrow layout and credential lifetime.
 
 Physical accessibility, camera scanning, display capture, OEM background policy and gesture behavior require the `packages/android-node/PHONE-TESTING.md` checklist; JVM tests do not qualify those effects.

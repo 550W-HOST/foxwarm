@@ -1,7 +1,7 @@
 # Unit: Outbound MCP client
 
 Files: `dotnet/Foxwarm/McpClient.Connections.cs`, `dotnet/Foxwarm/McpClient.External.cs`, `dotnet/Foxwarm/McpClient.ExternalResults.cs`, `dotnet/Foxwarm/McpClient.cs`, `dotnet/Foxwarm/McpClient.Authorizations.cs`, `dotnet/Foxwarm/McpClient.Setup.cs`, `dotnet/Foxwarm/McpConfiguration.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.SetupMcp.cs`
-Secondary files: `dotnet/Foxwarm.Tests/Mcp/McpServerSummaryTests.cs`, `dotnet/Foxwarm.Tests/Mcp/McpSetupTests.cs`, `packages/webui/test/mainHostSetupMcp.e2e.mjs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`, `packages/webui/test/mainHostMcp.e2e.mjs`, `packages/webui/test/mainHostMcp.peer.mjs`
+Secondary files: `dotnet/Foxwarm.Tests/Mcp/McpServerSummaryTests.cs`, `dotnet/Foxwarm.Tests/Mcp/McpSetupTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpLifecycleTests.cs`, `dotnet/Foxwarm.Tests/Mcp/OutboundMcpResultsTests.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/outbound-peer.mjs`
 
 ## Purpose
 
@@ -79,5 +79,3 @@ For HTTP transports, the token is a default Bearer Authorization header and expl
 `OutboundSdkPeer` preserves official response routing before its raw-result serialization override; malformed metadata must reach the correlated response instead of changing the transport's response classification. The ordinary inbound malformed-result regression qualifies this path with the real official C# client.
 
 `OutboundMcpResultsTests` uses those peers plus an official C# SDK ASP.NET stateless/discover peer. Default SDK result metadata is preserved; an explicit official outgoing-message filter also qualifies metadata-free scalar/null/array structured results. Tests pass real values through the Session executor, native Monty, ordinary turn pairing, JSON/Archive persistence, image references/provider projection, and compaction previews. Audio and binary resource content remain result data, without playback or decoding.
-
-`mainHostMcp.e2e.mjs` exercises the original App and actual HTTP Main through disposable SDK peers and a synthetic provider, including paired result forms, stdio process-key changes with active calls, real Stop, four HTTP/SSE/auto placements, control receipts, clean restart, Archive rows, and owned process cleanup. Existing authorization, image, ToolScript, and owner lifecycle regressions remain relevant.

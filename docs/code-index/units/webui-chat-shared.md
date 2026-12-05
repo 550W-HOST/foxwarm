@@ -1,7 +1,7 @@
 # Unit: webui-chat-shared
 
 Files: packages/webui/src/components/chatShared.tsx, packages/webui/src/components/markdownRenderer.ts, packages/webui/src/components/webSearchCitations.ts, packages/webui/src/components/MarkdownHtmlSegment.tsx, packages/webui/src/components/mermaidPolicy.ts, packages/webui/test/chatSharedMetadata.test.mjs, packages/webui/test/markdownRenderer.test.mjs, packages/webui/test/mermaidPolicy.test.mjs
-Secondary files: packages/webui/src/components/SpecialBlock.tsx, packages/webui/test/specialBlocks.e2e.mjs
+Secondary files: packages/webui/src/components/SpecialBlock.tsx
 
 ## Purpose
 
@@ -112,7 +112,7 @@ WebUI identity image rendering uses the same deployment-relative API helper but 
 
 ## Native hosted-search citations
 
-`getPartWebSearchAnnotations` selects the text part's original Responses annotations or aggregates citations from the text blocks in `providerMeta.anthropic.contentBlocks`. Native text-run ownership belongs to [the Anthropic converter](./model-anthropic-completions.md#d-anthropic-text-runs); the shared Markdown and Sources renderer consumes one canonical text part. The shared safe Sources renderer accepts `web_search_result_location` without assigning OpenAI reference IDs or offsets. Exact inline-marker resolution still requires Responses span annotations. `webSearchCitations.e2e.mjs` covers the native citation/search-source distinction and excludes unsafe URLs and opaque replay fields from rendered prose.
+`getPartWebSearchAnnotations` selects the text part's original Responses annotations or aggregates citations from the text blocks in `providerMeta.anthropic.contentBlocks`. Native text-run ownership belongs to [the Anthropic converter](./model-anthropic-completions.md#d-anthropic-text-runs); the shared Markdown and Sources renderer consumes one canonical text part. The shared safe Sources renderer accepts `web_search_result_location` without assigning OpenAI reference IDs or offsets. Exact inline-marker resolution still requires Responses span annotations.
 
 ## Integration
 

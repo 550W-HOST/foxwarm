@@ -1,6 +1,6 @@
 # Unit: webui-settings-menu
 
-Files: packages/webui/src/components/GlobalUiSettingsMenu.tsx, packages/webui/src/components/SessionUiSettingsMenu.tsx, packages/webui/src/chatPreferences.ts, packages/webui/src/contextScrollbarSettings.ts, packages/webui/src/components/menuPositioning.ts, packages/webui/test/settingsMenuPosition.e2e.mjs, packages/webui/test/chatSettingsPlacement.e2e.mjs, packages/webui/test/mobileUsageSwitch.e2e.mjs
+Files: packages/webui/src/components/GlobalUiSettingsMenu.tsx, packages/webui/src/components/SessionUiSettingsMenu.tsx, packages/webui/src/chatPreferences.ts, packages/webui/src/contextScrollbarSettings.ts, packages/webui/src/components/menuPositioning.ts
 
 ## Purpose
 
@@ -54,11 +54,6 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 - The menu keeps its existing in-tree absolute positioning and z-index rather than moving into a global portal, so Code iframe/stacking behavior and unrelated dropdowns/popovers are unchanged.
 - The normal and Code-embedded sidebars prefer `menuAlign="end"`; the collapsed rail uses `variant="rail"` with `menuAlign="start"`. Placement is measured against the whole split control. When `setupActive` is true (App: Setup or Logs is the current view, expanded and collapsed; Code-embedded: Setup target), the gear gets the accent selected treatment and `aria-current="page"`, and the shared border turns accent; the chevron stays neutral.
 
-## Tests
-
-- `mobileUsageSwitch.e2e.mjs` (built WebUI, 390px, en/zh-CN, light/dark) checks the mobile switch is only under Advanced, toggles `foxwarm_show_usage_badge_v1`, and adds or removes Detailed/Grouped badges and Conversation token totals; at desktop width the switch stays outside Advanced.
-- `workbenchPreview.e2e.mjs` clicks into the embedded Code frame while the Nodes popover, the global settings menu and a tab ContextMenu are open, and checks each closes; a window `blur` without frame focus keeps the Nodes popover.
-
 ## Integration
 
 - `GlobalUiSettingsMenu` connects only the compact color-mode control to the shared browser-local runtime and delegates Setup/reload/Logs. Chat/App owns the session-header menu's existing browser-local preference state. Instance name/tab icon are server-backed WebUI settings edited in Setup Appearance.
@@ -72,7 +67,7 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 
 ## Design Decisions
 
-- [2026-11-12] User decision: Setup is one click from the sidebar header through the gear's primary action rather than a menu row or another navigation row; canonical in [D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement). Browser coverage: `workbenchPreview.e2e.mjs` (split geometry, accessible attributes, gear/menu/Logs/collapsed-rail flows; `FOXWARM_SETTINGS_SPLIT_SCREENSHOT_DIR` captures header screenshots) and `settingsMenuPosition.e2e.mjs`.
+- [2026-11-12] User decision: Setup is one click from the sidebar header through the gear's primary action rather than a menu row or another navigation row; canonical in [D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement).
 
 - [2026-07-22] Global UI settings placement is preferred-alignment plus viewport clamping: preserve the current start/end alignment when there is room, but if either horizontal edge would leave the body/visual viewport, shift the whole menu inside an 8px safe gutter even though it no longer aligns with the trigger corner. Apply this to ordinary desktop/mobile and Code-embedded sidebars without changing other popovers or iframe stacking.
 

@@ -188,10 +188,6 @@ test('browser send streams incrementally, commits exactly once, and survives rel
   await sendMessage('APP_E2E_INCREMENTAL')
   await page.waitForFunction(() => document.body.textContent?.includes('streamed '), { timeout: 15_000 })
   assert.equal(await page.evaluate(() => document.body.textContent?.includes('streamed answer')), false)
-  if (process.env.FOXWARM_APP_E2E_INTERRUPT_HOLD === '1') {
-    console.log('APP_E2E_INTERRUPT_READY')
-    await new Promise(resolve => setTimeout(resolve, 300_000))
-  }
   const release = await fetch(`${providerUrl}/__control/release-incremental`, { method: 'POST' })
   assert.equal(release.status, 204)
   await page.waitForFunction(() => document.body.textContent?.includes('streamed answer'), { timeout: 15_000 })
@@ -203,6 +199,14 @@ test('browser send streams incrementally, commits exactly once, and survives rel
   await waitForWebUiReady(page)
   await page.waitForFunction(() => document.body.textContent?.includes('streamed answer'), { timeout: 15_000 })
   assert.equal(await page.$$eval('[data-chat-timeline="committed"]', roots => roots.flatMap(root => [...root.querySelectorAll('*')]).filter(node => node.textContent === 'streamed answer').length > 0), true)
+  for (const [id, expected] of [['main', 'main message 2'], [sessionId, 'streamed answer']]) {
+    const row = await page.waitForSelector(`[data-session-id="${id}"]`, { visible: true })
+    await row.click()
+    await page.waitForFunction((selected, text) => {
+      const chat = document.querySelector('.foxwarm-chat-root')
+      return chat?.dataset.chatSessionId === selected && chat.textContent.includes(text)
+    }, {}, id, expected)
+  }
   const state = await providerState()
   const request = state.requests.find(entry => entry.marker === 'INCREMENTAL')
   assert.equal(request.protocol, 'responses')

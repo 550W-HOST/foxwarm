@@ -28,6 +28,4 @@ Schema v4 adds nullable TEXT column `last_reply_excerpt` to `session_catalog` as
 
 `dotnet/Foxwarm.Tests/Sessions/SessionCatalogMigrationTests.cs`; `SessionCatalogPublicationTests.cs`; `SessionReplyExcerptTests.cs`.
 
-`packages/webui/test/mainHostCatalog.e2e.mjs` uses the actual Source catalog migration before Archive branch seeding. Its ambiguous presentation aliases, Unicode identities and parent cycles qualify the catalog-first persisted boundary without presenting those aliases as committed pre-catalog Archive moves. The real Main/browser scenarios retain bounded list queries, publication failures, pre-effect ordering and missing cold authority admission.
-
 The execution-context and timer-lifecycle browser scenarios prepare post-migration catalog changes through the managed [DevTools catalog fixture](./devtools.md), not the retired TypeScript catalog reader. Timer membership snapshots use the normal host list route before shutdown.

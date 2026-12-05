@@ -12,7 +12,7 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { until } from './mainHostFixture.mjs'
 import { publishedToolOutcomes } from './publishedToolOutcomes.mjs'
 import { browserEnvironment } from '../../browser-host/test/fixture.mjs'
-import { functionCall, responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
+import { responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
 
 const payload = process.env.FOXWARM_PUBLISHED_CORE
 assert(payload, 'Set FOXWARM_PUBLISHED_CORE to an owned complete Core publish directory.')
@@ -65,7 +65,10 @@ const peer = createServer(async (request, response) => {
       : requests.length === 3
       ? [{ type: 'function_call', call_id: 'packaged-browser-image', name: 'browser_screenshot', arguments: JSON.stringify({ tabId: 1 }) }]
       : requests.length === 4
-      ? [functionCall('packaged-react-artifact', 'artifact', { action: 'publish', filePath: join(payload, 'skills/react-artifacts/examples/sorting.json') })]
+      ? [{ type: 'function_call', call_id: 'packaged-react-artifact', name: 'ctl', arguments: JSON.stringify({
+        command: 'artifact publish @file',
+        values: { file: join(payload, 'skills/react-artifacts/examples/sorting.json') },
+      }) }]
       : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'PACKAGED-NATIVE-DONE' }] }]
     lastProviderReply = outputRows[0].name || outputRows[0].type
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -151,13 +154,12 @@ try {
   // Cover the full scripted turn, including cold browser startup and artifact preparation.
   await until(async () => {
     qualificationHistory = (await api('GET', '/api/sessions/' + encodeURIComponent(id) + '/history')).body
-    return JSON.stringify(qualificationHistory).includes('PACKAGED-NATIVE-DONE')
+    return qualificationHistory.session?.busy === false && JSON.stringify(qualificationHistory.messages).includes('PACKAGED-NATIVE-DONE')
   }, 'packaged native/browser/image/artifact turn', 60_000)
   assert.equal(requests.length, 5)
   assert.match(JSON.stringify(responsesHistory(requests[2])), /Packaged browser/)
   assert.match(JSON.stringify(responsesHistory(requests[3])), /input_image/)
-  const history = (await api('GET', '/api/sessions/' + encodeURIComponent(id) + '/history')).body
-  const artifactIds = [...new Set(JSON.stringify(history).match(/art_[a-f0-9]{32}/g) || [])]
+  const artifactIds = [...new Set(JSON.stringify(qualificationHistory.messages).match(/art_[a-f0-9]{32}/g) || [])]
   assert.equal(artifactIds.length, 1)
   const artifact = await api('GET', `/api/sessions/${encodeURIComponent(id)}/artifacts/${artifactIds[0]}/1`)
   assert.equal(artifact.status, 200)

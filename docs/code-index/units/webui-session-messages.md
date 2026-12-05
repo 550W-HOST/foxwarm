@@ -1,7 +1,7 @@
 # Unit: WebUI Session messages
 
-Files: packages/webui/src/components/sessionCommunications.ts, packages/webui/src/components/SessionMessageCard.tsx, packages/webui/test/sessionCommunications.test.mjs, packages/webui/test/conversationDisplaySettings.e2e.mjs, packages/webui/test/mainHostTaskCards.e2e.mjs
-Secondary files: packages/webui/src/components/timelineRows.ts, packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/App.tsx, packages/webui/test/conversationTimeline.e2e.mjs, packages/webui/test/chatTimelineWindow.e2e.mjs
+Files: packages/webui/src/components/sessionCommunications.ts, packages/webui/src/components/SessionMessageCard.tsx, packages/webui/test/sessionCommunications.test.mjs
+Secondary files: packages/webui/src/components/timelineRows.ts, packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/App.tsx
 
 ## Purpose and symbols
 
@@ -11,4 +11,4 @@ Secondary files: packages/webui/src/components/timelineRows.ts, packages/webui/s
 
 Conversation defaults to cards outside Activity and indexes their rendered body once. Disabling Show inter-agent messages renders both directions inside expanded Activity, retaining native call/result evidence and metadata-backed delivery bodies without Search hits. Cards share tool-result three-line clamping, actual-overflow fades and native thread-card height transitions; expansion and transient Search reveal show the full available body without altering history. Technical source records remain available in process details. Canonical behavior: [Session communication presentation](../threads/session-communication-presentation.md).
 
-`sessionCommunications.test.mjs` covers Task envelopes in any attribute order, recipient roles with the older hint fallback, user-sourced notices, the first input beside the Session tag and every delivery-list source. `conversationActivity.test.mjs` counts recorded deliveries. `mainHostTaskCards.e2e.mjs` runs a real Main with the coordinator workflow and checks Task cards in Conversation, Search, the switch, the Task link and a first-message From card. `conversationDisplaySettings.e2e.mjs` covers the actual Chat menu, browser preference synchronization, standalone/folded bodies and full-body disclosure. Its detached-reading probe starts inside an expanded delivery and awaits completed native wheel movement before streaming/resizing: the follow button confirms intent, not movement. It checks native position through resize correction frames and explicit bottom rejoin.
+`sessionCommunications.test.mjs` covers Task envelopes in any attribute order, recipient roles with the older hint fallback, user-sourced notices, the first input beside the Session tag and every delivery-list source. `conversationActivity.test.mjs` counts recorded deliveries. Its detached-reading probe starts inside an expanded delivery and awaits completed native wheel movement before streaming/resizing: the follow button confirms intent, not movement. It checks native position through resize correction frames and explicit bottom rejoin.
