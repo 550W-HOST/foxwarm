@@ -131,7 +131,14 @@ test('real public model caller uses only Core, captured settings, one-shot reque
   const listed = await invoke(['model', '--list-models'], env);
   assert.equal(listed.code, 0, listed.stderr);
   assert.match(listed.stdout, /Default: sticky/);
-  assert.match(listed.stdout, /provider: session-hash/);
+  const aliasBlock = listed.stdout.match(/^  sticky \(default\) -> test\/model\n(?:    .*\n)*/m)?.[0];
+  assert.ok(aliasBlock, listed.stdout);
+  assert.match(aliasBlock, /^    provider: alias$/m);
+  assert.doesNotMatch(aliasBlock, /^    baseUrl:/m);
+  const concreteBlock = listed.stdout.match(/^  test\/model -> model\n(?:    .*\n)*/m)?.[0];
+  assert.ok(concreteBlock, listed.stdout);
+  assert.match(concreteBlock, /^    provider: openai$/m);
+  assert.ok(concreteBlock.includes(`    baseUrl:  http://127.0.0.1:${server.address().port}\n`));
   assert.equal(requests.length, 0);
   const json = await invoke(['model', '-p', 'hello', '-s', 'only supplied system', '-j'], env);
   assert.equal(json.code, 0, json.stderr);
