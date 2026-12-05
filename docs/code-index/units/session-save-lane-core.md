@@ -1,7 +1,6 @@
 # Unit: Session save-lane core
 
 Files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.cs`
-Secondary files: `dotnet/Foxwarm.Tests/Sessions/CanonicalNotificationOwnershipTests.cs`
 
 ## Purpose
 
@@ -14,7 +13,7 @@ Serializes all persistence operations for one `SessionEntry` through a task tail
 - `SaveStrictAsync` and `SaveBestEffortAsync` persist ordinary snapshots with distinct failure semantics.
 - `CommitCanonicalAppendAsync` stages canonical history and delegates Archive-first publication to `PersistentSessionAuthorityStore`. Its result-bearing counterpart retains the exact appended rows; ordinary appends publish those rows, while queue appends suppress individual notifications and use their dedicated batch owner.
 - `CommitCompactionAsync` stages compacted history/blocks and delegates the same durable ordering while optionally refreshing the memory snapshot.
-- `CommitMemorySnapshotAsync`, `CommitDisplayNameAsync`, `CommitInterSessionAsync`, and `CommitBackgroundExecCompletionAsync` make specialized state changes join the same tail.
+- `CommitMemorySnapshotAsync`, `CommitInterSessionAsync`, and `CommitBackgroundExecCompletionAsync` make specialized state changes join the same tail.
 - `MutateIdentityAsync` and `RetireAsync` ensure identity changes/store close cannot overlap an earlier write.
 
 ## Contract and side effects
@@ -27,6 +26,6 @@ Notifications belong to the append, not a scan of later history. Settings/state 
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/CanonicalNotificationOwnershipTests.cs` checks the supported settings/queue and delayed ordinary-notice continuations plus cold-load non-replay. `dotnet/Foxwarm.Tests/Sessions/PersistentSessionTurnTests.cs`; `RetryInputSafePointTests.cs`; `SessionCwdCommitTests.cs`; `SessionPresentationTests.cs`.
+`PersistentSessionTurnTests` exercises append/admission ordering and truthful pre- and post-rename publication. `SessionCatalogPublicationTests` exercises committed settings with a failed catalog projection.
 
 Canonical usage append also accumulates optional `stats.totalCost` from present `usage.cost` and clones the full `lastUsage` at the same staged/publication boundary as tokens. Missing cost leaves the recorded subtotal unchanged; see [D-model-usage-cost](../threads/model-request-and-streaming.md#d-model-usage-cost).

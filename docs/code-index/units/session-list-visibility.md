@@ -62,20 +62,6 @@ The list chooses its candidates as follows:
 
 `ListedCount(agent, total)` uses the same split. Rows outside the explicit set share the Agent's unrelated class, so a count is either the catalog total minus hidden explicit rows, or the admitted explicit rows.
 
-Measured in `SessionListVisibilityScaleTests` on 4,000 synthetic Sessions (development Provider, Debug build):
-
-| Policy | Listed | Probes (class memo vs per row) | Class memo time | List call |
-| --- | --- | --- | --- | --- |
-| unrestricted | 4,001 | 5 vs 4,000 | about 15 ms | about 10 ms (indexed page) |
-| mixed: same-Agent view, literal denies and allows, child ask, parent task | 1,261 | 77 vs about 34,000 | about 20 ms | about 75 ms (Agent-scoped candidates) |
-| restricted: self recall and `<parent>` send | 2 | 45 vs about 43,000 | about 6 ms | about 37 ms (explicit set of about 570 children) |
-
 ## Tests
 
-`AgentRulesTreeTests.ListVisibility.cs` covers:
-
-- **Session list.** Relation, literal and alias admission; filtering before scope, `query` and paging. Wholesale `session` grants match the unfiltered output; `sameAgent`-scoped `session` grants; self-oriented, management and Task-own grants don't widen the list. `ask`, conditional versus unconditional denies, and Agent-local layers with a `<parent>` literal.
-- **`list_agents`.** Listing through owned listed Sessions, `create_session` targets, strict-ancestor rule replacement and delegated creation limits, with listed counts.
-- **Status children and failure.** Status children are filtered, while the administrator status is not; lists fail when policy is unavailable.
-
-`SessionListVisibilityScaleTests` checks class-memo versus per-row equality, probe counts bounded by classes rather than rows, and list totals on a 4,000-Session catalog, and logs the timings above. `SessionListQueryTests` keeps the unrestricted keyword-list contract.
+`AgentRulesTreeTests.ListVisibility.cs` exercises relation and literal admission and filters inaccessible Sessions before scope, search and pagination.

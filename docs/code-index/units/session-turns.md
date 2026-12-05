@@ -2,7 +2,7 @@
 
 Files: `dotnet/Foxwarm/Sessions/Turns/SessionSteering.cs`, `dotnet/Foxwarm/Sessions/SessionOwner.ToolActivity.cs`, `dotnet/Foxwarm/Sessions/SessionOwner.LiveActivity.cs`, `dotnet/Foxwarm/Sessions/SessionLiveActivity.cs`, `dotnet/Foxwarm/Sessions/SessionOwner.Requests.cs`, `dotnet/Foxwarm/Sessions/SessionOwner.cs`, `dotnet/Foxwarm/Sessions/SessionRuntime.cs`, `dotnet/Foxwarm/Sessions/SessionRuntimeState.cs`, `dotnet/Foxwarm/Sessions/Turns/DeferredQueueInput.cs`, `dotnet/Foxwarm/Sessions/Turns/InputWrapperMetadata.cs`, `dotnet/Foxwarm/Sessions/Turns/LocalSessionTurnHost.Tools.cs`, `dotnet/Foxwarm/Sessions/Turns/LocalSessionTurnHost.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionControl.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionEntry.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionIngress.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionRegistry.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionTestDoubles.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionTurnRunner.cs`, `dotnet/Foxwarm/Sessions/Turns/SessionTypes.cs`, `dotnet/Foxwarm/Sessions/Turns/TurnContracts.cs`
 
-Secondary files: `dotnet/Foxwarm.Tests/Sessions/LlmFailureStateTests.cs`, `dotnet/Foxwarm.Tests/Sessions/LlmFailureStateTests.Lifecycle.cs`
+Secondary files: `dotnet/Foxwarm.Tests/Sessions/LlmFailureStateTests.cs`
 
 ## Purpose
 
@@ -60,7 +60,7 @@ The turn runner does not write raw JSON or Archive directly. It stages snapshots
 
 The exact owner implements [D-streaming-delta-and-bootstrap](../threads/streaming-pipeline.md#d-streaming-delta-and-bootstrap) with separate latest and emitted transient snapshots. Provider progress always updates the cumulative subscription draft; the presentation emitter uses the fast 80 ms cadence for text, reasoning, part changes and function identity, and a fixed one-second cadence for raw arguments. Sequence numbers advance only for published changes. Argument offsets use the emitted baseline, while a late subscriber receives current collected arguments plus the existing sequence watermark. Unchanged ordered-part phases do not manufacture updates.
 
-Owner timers are fenced by the current draft and timer identity under the draft gate. Reset, request completion/error/Stop cleanup and matching canonical publication flush the latest arguments and cancel pending timers; prefix trims flush before replacing the emitted baseline with the remaining output items. Old timer callbacks cannot publish into a later stream or after canonical completion. The existing request-progress/activity path remains unthrottled, and none of this state enters persistence. `SessionOwnerStreamingTests` qualifies deterministic cadence, coverage, snapshots, final/reset/Stop and commentary trim boundaries; the original-App payload fixture exercises the real provider-to-browser path.
+Owner timers are fenced by the current draft and timer identity under the draft gate. Reset, request completion/error/Stop cleanup and matching canonical publication flush the latest arguments and cancel pending timers; prefix trims flush before replacing the emitted baseline with the remaining output items. Old timer callbacks cannot publish into a later stream or after canonical completion. The existing request-progress/activity path remains unthrottled, and none of this state enters persistence. the original-App payload fixture exercises the real provider-to-browser path.
 
 `SessionOwner.ToolCallActivitySnapshot` and authorized tool leases own the [transient per-call lifecycle](../threads/streaming-pipeline.md#d-streaming-tool-call-activity), independent of the single foreground runtime projection. The bounded running-ID set is snapshot-covered for reconnect and never changes durable batch settlement.
 
@@ -86,20 +86,8 @@ Active provider/tool phases are transient. Wait state persists. Legacy busy fiel
 
 ## Tests
 
-`SessionProcessorContextTests` uses ordinary real-Monty child creation and sends, a later child report, and loopback provider turns to verify that the report-triggered parent declares a direct wait with an exact persisted ID and fallback without a surplus request. Direct child creation is the non-script control; existing ToolScript terminal-wait tests cover legitimate nested wait arming.
-
-`SessionTurnTests` exercises both default constructor paths past 500 iterations and through exact 5,000-iteration exhaustion with deterministic in-memory model/tool fixtures, plus the existing explicit two-iteration limit.
+`PersistentSessionTurnTests` covers ordered ingress and canonical append. `SessionShutdownTests` checks complete launched-tool pairs and accepted busy deletion. `SendDeliveryTests` covers passive and held delivery, including restart. `LlmFailureStateTests` checks real terminal request failure and reopen.
 
 `CanonicalSequenceCueTests` covers final wrapper seq in active/Archive rows, nested/queued text retention and alternate child/fork builders.
 
 `StopWithoutRunningTurnTests` covers a processor that starts after an unobserved Stop; `SessionCommandEffectsTests` (`Stop_accepted_after_the_turn_last_checked_it_does_not_block_later_input`, `Stop_on_an_idle_Session_leaves_no_stopping_state`) covers `/stop`, the `stop_session` handler and the WebUI Stop runtime call landing after the turn's last check, followed by a user message, Task notification, timer or wait wake, and an idle Stop with passive input and a wait. `MainLocalToolsStopTests` checks self Stop through real batch and native ToolScript calls, truthful current-call receipts, ordered unstarted results, and an independent script timer that still executes while the foreground owner is stopping.
-
-`SessionShutdownTests.Normal_manager_shutdown_cancels_foreground_pure_VM_work_after_grace` uses an ordinary loopback provider and native `run_script` to qualify normal manager shutdown directly and after Stop/Run queued, without replacing production grace/cancellation deadlines. Prior foreground controls do not preempt pure VM work; shutdown cancels its worker and preserves the existing queued-input policy.
-
-`SessionShutdownTests.Normal_manager_shutdown_keeps_an_accepted_script_timer_independent_of_foreground_cancellation` holds a real scheduled slice in an owned exec while the same owner's foreground VM is cancelled. Shutdown waits for that timer's host return and later write before closing dependencies.
-
-`dotnet/Foxwarm.Tests/Sessions/SessionTurnTests.cs`; `PersistentSessionTurnTests.cs`; `SessionAdmissionTests.cs`; `RetryInputSafePointTests.cs`; `SessionExecutionEnvironmentTests.cs`; `SessionWait` and `SessionIdentityInterleaving` coverage; `DeferredInputTests.cs`; `PassiveTaskInputTests.cs`; `CompactContinuationTests.cs`; `SessionShutdownTests.cs`; `ExecSegmentPolicyLossTests.cs` (held parallel exec segments around a policy-unavailable fatal: later siblings skipped, a sibling taken before the latch settles); `dotnet/Foxwarm.Tests/scripts/qualify-shutdown-recovery.mjs`; `SessionUsageTests.cs` (cumulative usage, metadata/explicit usage, usage-only completions, reopen and pre/post-commit boundaries).
-
-`SendDeliveryTests*.cs` covers no-wake and when-idle admission in idle, waiting and running Sessions, release at final answers and `end_turn` (not waits or failures), Stop and Run queued, queue changes and withdrawn selections, `send_to_session` receipts, the child-report rule and restart.
-
-`LlmFailureStateTests*.cs` exercises actual provider rejection/exhaustion, retry recovery, request-scope propagation from compact preparation, retry-notice/release faults, accepted/passive queues, Stop/Run queued delivery races, cold catalog/status/history, Continue, fork, Clear and maintenance-only admission.

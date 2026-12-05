@@ -26,5 +26,5 @@ Task envelopes name the recipient's role in a `recipient` attribute: `owner`, `p
 - [Tool executor](../units/tools-registry.md) and [ToolScript](../units/toolscript.md) persist out-of-band presentation data.
 - [Session message rendering](../units/webui-session-messages.md) owns projection, identity and cards.
 - [Timeline](../modules/webui-timeline.md) owns display boundaries, Search and request accounting.
-- `SessionDeliveryRecordTests` executes real direct Task, child and send calls, scripted, nested, failed and background runs, and the Activity and Session Sequence readers. `DeliverySeqTests` checks delivery positions on both sides and that no provider request carries the records. The frontend pure/native cases check trusted envelopes, recipient roles, failures, viewport cuts, source order, stable DOM and one visible Search match.
+- `TaskCompletionDeliveryTests` exercises the real completion receipt and durable delivery; `SessionSequenceProjectionTests` exercises inference for legacy rows without delivery IDs.
 - Inter-agent and Task wrappers may carry a `deliverySeq` attribute ([D-session-delivery-seq](./session-sequence-view.md#d-session-delivery-seq)); card parsing keeps only the trusted outer wrapper and does not depend on attribute order or the attribute set.

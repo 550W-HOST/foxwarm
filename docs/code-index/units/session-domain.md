@@ -47,7 +47,7 @@ C# admits `wait-sources-quiescent` through the strict owner save lane using the 
 
 Old `waitLivenessFingerprints` metadata and old queued open fields are inert unknown data under ordinary persistence compatibility. No scan or migration rewrites metadata, history or queued wrappers. Already-admitted diagnostics resume normal queue consumption; fresh admission and fast-reply reapplication still reject a stale `waitLivenessWaitId`. New catalog projections omit obsolete receipts.
 
-`WaitLivenessTests.Activity.cs` covers the inclusive age boundary, recent-only startup query, stale catalog recency versus authoritative admission, hot/cold transition suppression, reactivation by input and unaffected old deadline/busy/queue recovery. `WaitLivenessTests.cs` exercises normal declarations and diagnostic processing with a localhost provider: repeated idle observations, intervening dependency work, cold idle/cycle/missing dependency graphs, input-backed progress, stale wait-ID admission/reapplication, old stored metadata/history/queue consumption, ordinary all-report release/user interruption and four-owner admission with pending release. Legacy declarations without the current version remain covered by `LegacyWaitAuthorityTests`.
+`WaitLivenessTests` exercises ordinary all-report release and user interruption; `LegacyWaitAuthorityTests` covers persisted declarations from before the current version.
 
 ## Agent directories and retained layouts
 
@@ -59,7 +59,7 @@ Directory membership is not Session identity recovery evidence. The existing ide
 
 ### D-framework-prompt-copy-retirement
 
-**Derived from [framework prompt sources](../behaviors/conversation-and-history.md#framework-prompt-sources).** `AgentCatalog.BootstrapMainMemoryAsync` deletes a root or main-fallback `00_SYSTEM.md` whose content, with CRLF normalized to LF, matches the SHA-256 digest of a template version shipped at `templates/agents/00_SYSTEM.md` or `templates/main/memory/00_SYSTEM.md`. The list in `FrameworkPrompt.cs` is closed because later templates are never copied. An unedited root copy is retained while an edited fallback exists, because removing it would activate that fallback instead of the bundled base. A remaining replacement is logged at each startup with the local-addition migration path. `FrameworkPromptTests` covers retirement and source order.
+**Derived from [framework prompt sources](../behaviors/conversation-and-history.md#framework-prompt-sources).** `AgentCatalog.BootstrapMainMemoryAsync` deletes a root or main-fallback `00_SYSTEM.md` whose content, with CRLF normalized to LF, matches the SHA-256 digest of a template version shipped at `templates/agents/00_SYSTEM.md` or `templates/main/memory/00_SYSTEM.md`. The list in `FrameworkPrompt.cs` is closed because later templates are never copied. An unedited root copy is retained while an edited fallback exists, because removing it would activate that fallback instead of the bundled base. A remaining replacement is logged at each startup with the local-addition migration path.
 
 ### D-session-external-framing-lookalikes
 
@@ -103,15 +103,11 @@ Agent removal has two catalog outcomes after exact Session cleanup: operator com
 
 Persisted attachment compatibility belongs in normalization. Runtime APIs expose only current names, and canonical writes remove legacy fields.
 
-### D-session-channels-source-reader
-
-Best-channel selection keeps narrow readers for persisted source wrappers while every new inbound message uses the current channel wrapper.
-
 ## Tests
 
 `RunnableSkillTests` holds the catalog prefix guard (the exact text of a catalog without a runnable skill, including one with an invalid `run` block) and checks the `<run>` and `<args>` elements, their escaping (including non-ASCII kept unescaped in the JSON), the absence of `<args>` without `run.args`, an over-limit schema and the sentence's single placement. `SkillAccessTests` checks the filter through real snapshots: exact bytes for unrestricted Agents and for a policy allowing both tools, the shipped `restricted-worker` rules (`<run>` for its own skills except `advisor`) and `channel-assistant` rules (listed without `<run>` or the sentence), each agreeing with load, run and `skill run --help`, a name deny, an ask, run rules on unknown arguments, unreadable layers and the unavailable-policy fallback.
 
-`AgentDeletionTests*.cs` covers deletion layouts, retained selection/membership and reopen behavior. `CanonicalPathsTests.cs` covers frozen Source metadata, Session serialization and directory membership, unknown fields, missing-only bootstrap after an explicit Agents-root change, fallback memory, retained physical layouts and exact identity recovery. `dotnet/Foxwarm.Tests/Sessions/*` (including `SessionHistoryOwnershipTests.cs`); `dotnet/Foxwarm.Tests/Memory/MessageJsonTests.cs`; `ConditionalMemoryTests.cs`; presentation/list/identity tests.
+`CanonicalPathsTests` covers frozen Source metadata, serialization and directory membership. `SessionHistoryOwnershipTests` keeps compatibility for historically integral sequence spellings; `ConditionalMemoryTests` covers condition grammar and literal fallback.
 
 `SessionBoundary.ExternalChannelInput` creates the approved escaped normal/send-only external wrapper, with senders' text neutralized per [D-session-external-framing-lookalikes](#d-session-external-framing-lookalikes), and optional send-only reply notice before User queue admission. Its routing and identity boundary is owned by [external channels](./dotnet-external-channels.md).
 

@@ -27,4 +27,4 @@ SessionManager bootstrap/admission or SessionSaveLane commit
 
 ## Representative tests
 
-`SessionCatalogPublicationTests`; `SessionCatalogTests`; `SessionIdentityBoundaryTests`; WebUI list/architecture route tests.
+`SessionCatalogPublicationTests` checks committed settings and cold projection. `SessionCatalogMigrationTests` exercises retained membership and failed selected-authority reads.

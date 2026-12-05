@@ -22,4 +22,4 @@ Task UI/API work is implemented with task-id child attachment, typed handoff rec
 
 ## Tests
 
-`FirstRunWelcomeTests.cs` (send-key default record and its preservation); `WebUiRealtimeRevisionTests.cs`; `SessionCatalogTests.cs`; `TaskStoreTests.cs`; catalog relation/query tests.
+`FirstRunWelcomeTests.cs` (send-key default record and its preservation); `WebUiRealtimeRevisionTests.cs`; `TaskStoreTests.cs`; catalog relation/query tests.
