@@ -22,6 +22,8 @@
   --foxwarm-content-width: 1100px;
   --foxwarm-content-gutter: 1rem;
   --foxwarm-context-minimap-width: 20px;
+  /* The usage label below the desktop overview column (minimap or turn scrollbar). */
+  --foxwarm-context-usage-height: 22px;
 
   /*
    * Runtime visual-viewport top offset. On iOS the visual viewport can shift
@@ -451,7 +453,7 @@ html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:wher
   .foxwarm-context-scrollbar {
     position: relative;
     width: 100%;
-    height: calc(100% - 22px);
+    height: calc(100% - var(--foxwarm-context-usage-height));
     min-height: 24px;
     overflow: hidden;
     cursor: pointer;
@@ -3149,11 +3151,29 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   pointer-events: none;
 }
 
+/* In the desktop column the context usage label sits below the turn scrollbar. The rail always
+ * ends above its slot, even before the label mounts, so its window size, caps and overview
+ * measure one stable track. */
+.foxwarm-context-usage-slot {
+  display: none;
+}
+
 @container foxwarm-chat (min-width: 768px) {
   .foxwarm-context-scrollbar-overlay .foxwarm-turn-rail-shell {
     right: calc(-1 * (var(--foxwarm-content-gutter) + var(--foxwarm-context-minimap-width)));
     width: var(--foxwarm-context-minimap-width);
-    height: 100cqh;
+    height: calc(100cqh - var(--foxwarm-context-usage-height));
+  }
+
+  .foxwarm-context-usage-slot {
+    display: block;
+    position: absolute;
+    top: calc(100cqh - var(--foxwarm-context-usage-height));
+    right: calc(-1 * (var(--foxwarm-content-gutter) + var(--foxwarm-context-minimap-width)));
+    width: var(--foxwarm-context-minimap-width);
+    height: var(--foxwarm-context-usage-height);
+    pointer-events: auto;
+    z-index: 30;
   }
 }
 

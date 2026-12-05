@@ -12,6 +12,7 @@ import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, pr
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
 import ContextScrollbar from './ContextScrollbar'
 import ConversationTurnRail from './ConversationTurnRail'
+import { ActiveContextUsageLabel } from './ContextUsageLabel'
 import { useConversationTurns } from '../useConversationTurns'
 import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
@@ -1104,8 +1105,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   useLayoutEffect(() => keepAttachedBottom())
 
-  const snapshotSystemMessage = useMemo<Message | null>(() => {
-    if (webUiIdentityMode || historyMode === 'continuous' || !persistentMemorySnapshot.trim()) {
+  // The persistent snapshot is part of the model's context in every view; only active history
+  // draws it as a timeline row.
+  const persistentSnapshotMessage = useMemo<Message | null>(() => {
+    if (webUiIdentityMode || !persistentMemorySnapshot.trim()) {
       return null
     }
 
@@ -1117,7 +1120,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         synthetic: 'persistentMemorySnapshot',
       },
     }
-  }, [webUiIdentityMode, historyMode, persistentMemorySnapshot])
+  }, [webUiIdentityMode, persistentMemorySnapshot])
+  const snapshotSystemMessage = historyMode === 'continuous' ? null : persistentSnapshotMessage
 
   const { start: continuousWindowStart, end: continuousWindowEnd } = useMemo(() => {
     let start = continuousWindowKey === null ? Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
@@ -1879,6 +1883,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }, [activeMessages, t])
 
+  // Conversation draws the context usage label below the turn scrollbar, in the column the
+  // rail reserves on desktop (the rail leaves its slot free), once active history is complete.
+  const showConversationUsage = showTurnRail && !isMobile && isFullHistoryLoaded
   const contextLimit = useMemo(() => {
     const currentModelKey = sessionRecord?.modelKey
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
@@ -2034,9 +2041,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           data-turn-rail={showTurnRail || undefined}
           className="foxwarm-chat-messages foxwarm-content-gutter h-full overflow-x-hidden overflow-y-auto py-4"
         >
-          {showTurnRail && railTurnsShown && railTurnsShown.length > 0 && (
+          {showTurnRail && (!!railTurnsShown?.length || showConversationUsage) && (
             <div className="foxwarm-context-scrollbar-overlay">
-              <ConversationTurnRail
+              {railTurnsShown && railTurnsShown.length > 0 && <ConversationTurnRail
                 turns={railTurnsShown!}
                 hasEarlier={conversationTurns.hasEarlier}
                 onNeedEarlier={conversationTurns.loadEarlier}
@@ -2046,7 +2053,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 following={followingBottom && displayingLatest}
                 atLatest={displayingLatest}
                 onNavigate={handleTurnNavigate}
-              />
+              />}
+              {showConversationUsage && (
+                <div className="foxwarm-context-usage-slot">
+                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} contextLimit={contextLimit} memorySize={webUiIdentityMode ? null : memorySize} />
+                </div>
+              )}
             </div>
           )}
           {!isMobile && showMinimap && (

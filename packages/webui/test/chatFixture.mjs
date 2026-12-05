@@ -28,7 +28,8 @@ async function buildFixtureBundle() {
       storeChatViewportState('fixture/main', { kind: 'anchor', messageKey: 'seq-local-1', offsetPx: 24 })
     }
 
-    window.fixtureTimelineView = new URLSearchParams(location.search).has('continuous') ? 'conversation' : undefined
+    // A full-height page (continuous) shows Conversation unless it names another view.
+    window.fixtureTimelineView = new URLSearchParams(location.search).has('continuous') ? new URLSearchParams(location.search).get('view') || 'conversation' : undefined
     window.fixtureHistoryMode = new URLSearchParams(location.search).has('continuous') ? undefined : 'active'
     // A page may supply its own Archive before load, such as a long Session for the turn scrollbar.
     window.fixtureArchive = window.fixtureArchiveOverride || Array.from({ length: 600 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Original narrative ' + (index + 1) + ' ' + 'Readable history. '.repeat(5) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
@@ -103,6 +104,7 @@ async function buildFixtureBundle() {
         session: { id: extras.sessionId || 'fixture/main', busy: extras.busy ?? false, busyStartedAt: extras.busyStartedAt, runtimeState: extras.runtimeState ?? { state: extras.busy ? 'requesting-model' : 'idle', busy: extras.busy ?? false, queueLength }, queueLength, messageCount: extras.messageCount ?? messages.length, historyVersion, modelKey: 'fixture/model' },
         messages,
         persistentMemorySnapshot: 'snapshot supplied by history',
+        memorySize: extras.memorySize,
         queuedMessages: extras.queuedMessages ?? [],
         queueLength,
         latestSeq,
@@ -167,6 +169,8 @@ async function buildFixtureBundle() {
           .map(message => ({ seq: message.__meta.seq, timestamp: message.__meta.timestamp, kind: window.fixtureIncomingTurns?.includes(message.__meta.seq) ? 'incoming' : 'user', preview: (message.parts[0]?.text || '').slice(0, 160) }))
         const reply = () => new Response(JSON.stringify({ turns: all.slice(-limit), latestSeq: window.fixtureArchive.at(-1)?.__meta.seq || 0, hasEarlier: all.length > limit }), { status: 200 })
         if (window.fixtureDelayEarlierTurns && query.has('beforeSeq')) return new Promise(resolve => (window.fixtureEarlierTurnResolvers ||= []).push(() => resolve(reply())))
+        // The index can stay loading until the page resolves it.
+        if (window.fixtureDelayTurns) return new Promise(resolve => { window.resolveFixtureTurns = () => resolve(reply()) })
         return reply()
       }
       if (url.includes('/history/continuous')) {

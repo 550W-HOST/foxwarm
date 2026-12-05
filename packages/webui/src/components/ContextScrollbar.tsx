@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject
 import { CONTEXT_SCROLLBAR_ANCHOR_SELECTOR } from '../chatViewportState'
 import { writeContextScrollbarSettings, type ContextScrollbarSettings } from '../contextScrollbarSettings'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import ContextUsageLabel from './ContextUsageLabel'
 import {
   buildContextScrollbarSegments,
   buildContextScrollbarScaleSegments,
@@ -15,7 +16,6 @@ import {
 import type { Message } from './chatShared'
 import type { MemorySize } from './useChatConversationSync'
 import { useI18n } from '../i18n/react'
-import { formatCount } from '../i18n/format'
 import { getConversationTurn } from '../conversationTurns'
 import { getContextScrollbarAnchorKey } from '../chatViewportState'
 
@@ -41,16 +41,6 @@ const clamp = (value: number, min = 0, max = 1) => Math.max(min, Math.min(max, v
 // drag solution use this drawn thumb, so the point under the pointer is the point that stays there.
 const MIN_THUMB_HEIGHT_PX = 12
 const minThumbFraction = (trackHeight: number) => MIN_THUMB_HEIGHT_PX / Math.max(1, trackHeight)
-const formatTooltipValue = (tokens: number, percentage: number) => `${(tokens / 1000).toFixed(1)}K (${percentage.toFixed(0)}%)`
-const legendLabels = {
-  snapshot: 'contextScrollbar.legend.snapshot',
-  system: 'contextScrollbar.legend.system',
-  tools: 'contextScrollbar.legend.tools',
-  user: 'contextScrollbar.legend.user',
-  reasoning: 'contextScrollbar.legend.reasoning',
-  model: 'contextScrollbar.legend.model',
-  free: 'contextScrollbar.legend.free',
-} as const
 const verticalScaleLabels = {
   tokens: 'contextScrollbar.scale.tokens',
   'tokens-logarithmic': 'contextScrollbar.scale.tokensLogarithmic',
@@ -279,15 +269,6 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     dragThumbFractionRef.current = 0.5
   }, [])
 
-  const usedFraction = contextUsage ? clamp(contextUsage.usedTokens / contextUsage.capacityTokens) : null
-  const tooltipLegendStats = useMemo(() => {
-    if (!contextUsage) return legendStats
-    const rawTotal = legendStats.reduce((total, stat) => total + stat.estimatedTokens, 0)
-    return legendStats.map(stat => {
-      const tokens = rawTotal > 0 ? contextUsage.usedTokens * stat.estimatedTokens / rawTotal : 0
-      return { ...stat, estimatedTokens: tokens, percentage: tokens / contextUsage.capacityTokens * 100 }
-    })
-  }, [contextUsage, legendStats])
   // Turn ticks share the Conversation turn scrollbar's notion of a turn.
   const turnMarks = useMemo(() => {
     if (totalEstimatedTokens <= 0) return []
@@ -304,8 +285,6 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
     const block = segments.filter(segment => segment.tone === 'context-block').at(-1)
     return block && totalEstimatedTokens > 0 ? block.endTokens / totalEstimatedTokens : null
   }, [segments, totalEstimatedTokens])
-  const usagePercent = usedFraction === null ? null : Math.round(usedFraction * 100)
-  const formatTokens = (tokens: number) => `${formatCount(tokens / 1000, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}K`
   const viewportTop = viewportRange?.top ?? 0
   const viewportBottom = viewportRange?.bottom ?? viewportTop
 
@@ -351,47 +330,7 @@ const ContextScrollbar = memo(function ContextScrollbar({ settings, messages, co
         )}
       </div>
       <ContextMenu open={scaleMenu !== null} point={scaleMenu} entries={scaleMenuEntries} onClose={() => setScaleMenu(null)} />
-      <div className="foxwarm-context-scrollbar-info">
-        <button
-          type="button"
-          draggable={false}
-          className="foxwarm-context-scrollbar-info-button"
-          data-memory-warning={memorySize?.overThreshold || undefined}
-          data-context-usage={usagePercent === null ? 'unknown' : 'measured'}
-          style={usedFraction === null ? undefined : { ['--foxwarm-context-usage' as string]: `${usedFraction * 100}%` }}
-          aria-label={usagePercent === null ? t('contextScrollbar.usageButtonUnknown') : t('contextScrollbar.usageButton', { percent: formatCount(usagePercent) })}
-          onPointerDown={(event) => { event.preventDefault(); event.stopPropagation() }}
-          onClick={(event) => event.stopPropagation()}
-          onDragStart={(event) => event.preventDefault()}
-        >
-          {usagePercent === null ? '–' : formatCount(usedFraction!, { style: 'percent', maximumFractionDigits: 0 })}
-        </button>
-        <div className="foxwarm-context-scrollbar-tooltip" role="tooltip">
-          {memorySize && <div className={`foxwarm-memory-size mb-2 text-xs leading-5 border-b border-fw-border pb-2 ${memorySize.overThreshold ? "text-fw-warning" : ""}`} data-memory-warning={memorySize.overThreshold}>
-            <div>{t('contextScrollbar.memory', { size: formatCount(memorySize.bytes / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 }), tokens: formatCount(memorySize.estimatedTokens) })}</div>
-            {memorySize.overThreshold && <div>{t('contextScrollbar.memoryOver', { percent: formatCount(memorySize.thresholdFraction * 100) })}</div>}
-          </div>}
-          {contextUsage?.estimated && <div className="mb-1 text-xs">{t('contextScrollbar.estimated')}</div>}
-          {contextUsage && <>
-            <div className="foxwarm-context-scrollbar-usage-summary">{t('contextScrollbar.usedOfCapacity', { used: formatTokens(contextUsage.usedTokens), capacity: formatTokens(contextUsage.capacityTokens) })}</div>
-            <div className="foxwarm-context-scrollbar-usage-bar" aria-hidden="true">
-              {tooltipLegendStats.map(stat => stat.percentage > 0 && <span key={stat.category} className={`foxwarm-context-scrollbar-category-${stat.category}`} style={{ width: `${stat.percentage}%` }} />)}
-            </div>
-          </>}
-          {tooltipLegendStats.map(stat => (
-            <div key={stat.category} className="foxwarm-context-scrollbar-legend-row">
-              <span className={`foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-${stat.category}`} />
-              <span className="foxwarm-context-scrollbar-legend-label">{t(legendLabels[stat.category])}</span>
-              <span className="foxwarm-context-scrollbar-legend-value">{formatTooltipValue(stat.estimatedTokens, stat.percentage)}</span>
-            </div>
-          ))}
-          <div className="foxwarm-context-scrollbar-legend-row">
-            <span className="foxwarm-context-scrollbar-legend-swatch foxwarm-context-scrollbar-category-free" />
-            <span className="foxwarm-context-scrollbar-legend-label">{t(legendLabels.free)}</span>
-            <span className="foxwarm-context-scrollbar-legend-value">{contextUsage ? formatTooltipValue(contextUsage.freeTokens, (1 - usedFraction!) * 100) : t('contextScrollbar.unknown')}</span>
-          </div>
-        </div>
-      </div>
+      <ContextUsageLabel legendStats={legendStats} contextUsage={contextUsage} memorySize={memorySize} />
     </div>
   )
 })
