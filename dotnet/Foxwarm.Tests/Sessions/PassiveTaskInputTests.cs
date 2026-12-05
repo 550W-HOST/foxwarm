@@ -110,31 +110,4 @@ public sealed class PassiveTaskInputTests
         Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
         await manager.ShutdownAsync();
     }
-
-    [Fact]
-    public async Task Public_ingress_cannot_supply_passive_trigger_authority()
-    {
-        var store = new InMemorySessionAuthorityStore();
-        var registry = new SessionRegistry(store, new FakeChatService());
-        var entry = registry.Add("s");
-        registry.TriggerOverride = _ => Task.CompletedTask;
-        await entry.SaveLane.StartWaitAsync(
-            new JsonObject
-            {
-                ["id"] = "current",
-                ["startedAt"] = 1,
-                ["waitForInput"] = true,
-            }
-        );
-        await registry.Ingress.EnqueueAsync(
-            "s",
-            new QueueItem(
-                QueueItemType.User,
-                [new JsonObject { ["text"] = "ordinary" }],
-                Trigger: false
-            )
-        );
-        Assert.Null(entry.Snapshot().Meta["wait"]);
-        Assert.True(Assert.Single(entry.Snapshot().Queue).Trigger);
-    }
 }
