@@ -23,7 +23,7 @@ function parseArgs(argv) {
 
 async function runArchiveCli(argv, options = {}) {
   const input = parseArgs(argv);
-  return (options.backend || runCoreCli)('archive', input, options);
+  return runCoreCli('archive', input, options);
 }
 
 module.exports = { ArchiveCliUsageError, parseArgs, runArchiveCli };

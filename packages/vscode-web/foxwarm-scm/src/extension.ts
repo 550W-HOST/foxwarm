@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
-import { buildFoxwarmNodeUriString, normalizeGitRelativePath, parseFoxwarmUri } from './foxwarmUri';
+import { buildFoxwarmNodeUriString, parseFoxwarmUri } from '../../foxwarm-fs/src/foxwarmUri';
+import { normalizeGitRelativePath } from './gitPath';
 import { COMMIT_DETAILS_VIEW_ID, CommitDetailsViewProvider, openCommitDetails, normalizeCommitOpenRequest } from './commitDetails';
-export { buildFoxwarmNodeUriString, normalizeGitRelativePath, parseFoxwarmUri } from './foxwarmUri';
+export { buildFoxwarmNodeUriString, normalizeGitRelativePath, parseFoxwarmUri };
 
 type GitSubmoduleChange = {
   headOid: string;
