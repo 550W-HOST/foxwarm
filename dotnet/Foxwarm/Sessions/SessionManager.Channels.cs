@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using Foxwarm.Channels;
 
 namespace Foxwarm.Sessions;
@@ -272,84 +271,6 @@ internal sealed partial class SessionManager
                 ["conversationId"] = source.Conversation,
             }
         );
-    }
-
-    internal string? BestChannel(SessionOwner owner)
-    {
-        var attachments = deletionChannels.ReadForDelivery()["channels"]!
-            .AsObject()
-            .Where(pair => SessionWait.Text(pair.Value?["sessionId"]) == owner.Id)
-            .Select(pair => pair.Key)
-            .ToArray();
-        var last = Catalog.Get(owner.Id)?["meta"]?["lastChannel"];
-        var target =
-            (SessionWait.Text(last?["channelId"]) ?? SessionWait.Text(last?["platform"]))
-            + ":"
-            + (
-                SessionWait.Text(last?["conversationId"])
-                ?? SessionWait.Text(last?["channelUserId"])
-            );
-        if (attachments.Contains(target, StringComparer.Ordinal))
-            return target;
-        foreach (
-            var message in owner
-                .History()
-                .Reverse()
-                .Where(row => SessionWait.Text(row["role"]) == "user")
-        )
-        foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
-        {
-            target = ParseSourceChannel(SessionWait.Text(part["system"]) ?? "");
-            if (target is not null && attachments.Contains(target, StringComparer.Ordinal))
-                return target;
-        }
-        return attachments.FirstOrDefault();
-    }
-
-    private static string? ParseSourceChannel(string system)
-    {
-        var opening = Regex.Match(system, @"^<foxwarm-message\b([^>]*)>");
-        if (opening.Success)
-        {
-            var attrs = Regex
-                .Matches(opening.Groups[1].Value, "([a-zA-Z]+)=\"([^\"]*)\"")
-                .ToDictionary(
-                    match => match.Groups[1].Value,
-                    match => System.Net.WebUtility.HtmlDecode(match.Groups[2].Value),
-                    StringComparer.Ordinal
-                );
-            if (attrs.GetValueOrDefault("type") == "channel")
-            {
-                var instance =
-                    attrs.GetValueOrDefault("channelInstanceId")
-                    ?? attrs.GetValueOrDefault("channelId")
-                    ?? attrs.GetValueOrDefault("channelType");
-                var conversation =
-                    attrs.GetValueOrDefault("conversationId")
-                    ?? attrs.GetValueOrDefault("channelUserId");
-                return string.IsNullOrEmpty(instance) || string.IsNullOrEmpty(conversation)
-                    ? null
-                    : instance + ":" + conversation;
-            }
-        }
-        if (system.StartsWith("FROM: ", StringComparison.Ordinal))
-        {
-            var raw = system[6..];
-            var colon = raw.IndexOf(':');
-            if (colon <= 0)
-                return null;
-            var conversation = Regex.Replace(raw[(colon + 1)..], @"\s\([^)]*\)$", "");
-            return conversation.Length == 0 ? null : raw[..colon] + ":" + conversation;
-        }
-        var channelId = Regex.Match(system, @"channel_(?:instance_)?id:\s*`([^`]+)`");
-        if (!channelId.Success)
-            return null;
-        var conversationId = Regex.Match(system, @"conversation_id:\s*`([^`]+)`");
-        if (conversationId.Success)
-            return channelId.Groups[1].Value + ":" + conversationId.Groups[1].Value;
-        var legacy = channelId.Groups[1].Value;
-        var split = legacy.IndexOf(':');
-        return split > 0 && split < legacy.Length - 1 ? legacy : null;
     }
 
     // Guests take their authorization policy from the template Agent: an inherited guest is

@@ -157,8 +157,6 @@ internal sealed partial class SessionOwner
         };
     }
 
-    private static JsonNode JsonSerializerNode(object value) => JsonData.SerializeToNode(value)!;
-
     public Task StartProcessing(bool retry = false, Action? admitted = null)
     {
         if (Registry.Runner.Closing)

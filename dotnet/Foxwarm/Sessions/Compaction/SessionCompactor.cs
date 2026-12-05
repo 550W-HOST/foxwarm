@@ -118,14 +118,6 @@ internal sealed partial class SessionCompactor
                     && !run.Cancellation.IsCancellationRequested;
         }
     }
-    public string? Phase
-    {
-        get
-        {
-            lock (gate)
-                return active?.Phase;
-        }
-    }
 
     public async Task DrainAsync()
     {

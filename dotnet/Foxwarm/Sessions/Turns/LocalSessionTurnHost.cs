@@ -17,7 +17,6 @@ public sealed partial class LocalSessionTurnHost
     private readonly Func<long> clock;
     private readonly Func<string?>? parentSessionResolver;
     private readonly Func<string, string, Task>? childReportMissing;
-    private int releaseCommits;
     private readonly Action? assertCanContinue;
     private readonly Func<bool>? closing;
     private bool Closing => closing?.Invoke() == true;
@@ -69,8 +68,6 @@ public sealed partial class LocalSessionTurnHost
     }
 
     internal Task SafePointAsync() => safePoint?.Invoke() ?? Task.CompletedTask;
-
-    public int ReleaseCommitCount => Volatile.Read(ref releaseCommits);
 
     public async Task<bool> TryClaimBusyAsync(bool continuing = false)
     {
@@ -625,7 +622,6 @@ public sealed partial class LocalSessionTurnHost
             releaseForeground?.Invoke();
             return;
         }
-        Interlocked.Increment(ref releaseCommits);
         try
         {
             await entry.SaveLane.SaveStrictAsync().ConfigureAwait(false);
@@ -689,7 +685,6 @@ public sealed partial class LocalSessionTurnHost
             )
             .ConfigureAwait(false);
         NoteInitiator(appended);
-        Interlocked.Increment(ref releaseCommits);
         releaseForeground?.Invoke();
         if (entry.TurnStopped is { } stopped)
             await stopped();
