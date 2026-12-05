@@ -169,6 +169,39 @@ public sealed class ModelConfigurationFormTests
     }
 
     [Fact]
+    public async Task Structured_saves_keep_a_string_alias_a_string()
+    {
+        using var temp = new TempDirectory();
+        var configuration = KeyedConfiguration(temp);
+        await configuration.SaveAsync(
+            new JsonObject
+            {
+                ["yaml"] = """{"default":"opus","providers":{"a":{"models":["m","n"]},"opus":"a/m"}}""",
+            }
+        );
+        // An alias draft, and one that omits its type, both stay a string alias.
+        foreach (var draft in new[] { ""","providerType":"alias" """, "" })
+        {
+            var receipt = await configuration.SaveAsync(
+                JsonNode
+                    .Parse(
+                        $$"""
+                        {"providers":[{"id":"a","models":"m,n"},{"id":"opus","targets":["a/n"]{{draft}}}],"defaultModel":"opus"}
+                        """
+                    )!
+                    .AsObject()
+            );
+            Assert.True(receipt["saved"]!.GetValue<bool>());
+            var saved = ConfigurationYaml.Parse(
+                await File.ReadAllTextAsync(configuration.ActivePath),
+                "models config"
+            );
+            Assert.Equal("a/n", saved["providers"]!["opus"]!.GetValue<string>());
+            Assert.Equal("a/n", configuration.Capture().Resolve("opus").Key);
+        }
+    }
+
+    [Fact]
     public async Task Mixed_key_HTTP_save_publishes_every_submitted_provider_and_routes_the_next_normal_request()
     {
         const string done =
@@ -349,7 +382,7 @@ public sealed class ModelConfigurationFormTests
         Assert.False(rawModel.Configuration["disallowEmptyResponse"]!.GetValue<bool>());
         var rawCatalog = (await client.GetFromJsonAsync<JsonObject>("/api/models"))!;
         Assert.Equal("raw/wire", rawCatalog["defaultKey"]!.GetValue<string>());
-        Assert.Equal("raw", rawCatalog["models"]![0]!["key"]!.GetValue<string>());
+        Assert.Equal("raw/wire", rawCatalog["models"]![0]!["key"]!.GetValue<string>());
         Assert.Equal("wire", rawCatalog["models"]![0]!["modelId"]!.GetValue<string>());
         Assert.True(rawCatalog["models"]![0]!["asyncCompact"]!.GetValue<bool>());
     }

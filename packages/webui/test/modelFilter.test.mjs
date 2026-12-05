@@ -73,4 +73,15 @@ test('virtual model details preserve target order and distinguish aliases, sessi
   assert.equal(formatVirtualModelDetail({ key: 'sticky', label: 'sticky', isVirtual: true, providerType: 'session-hash', targets: ['alpha/a', 'beta/b'] }), 'session-hash: alpha/a, beta/b')
   assert.equal(formatVirtualModelDetail({ key: 'route', label: 'route', isVirtual: true, providerType: 'failover', targets: ['beta/b', 'alpha/a'] }), 'failover: beta/b, alpha/a')
   assert.equal(formatVirtualModelDetail({ key: 'leaf', label: 'leaf', isVirtual: false, providerType: 'openai', targets: ['ignored'] }), null)
+  // A string alias is its own kind: not virtual, detailed by its one target.
+  assert.equal(formatVirtualModelDetail({ key: 'opus', label: 'opus', isVirtual: false, providerType: 'alias', targets: ['alpha/model-a'] }), 'alpha/model-a')
+})
+
+test('an alias trigger shows the alias name, not its target model ID', () => {
+  const options = [
+    { key: 'alpha/model-a', label: 'alpha/model-a', providerKey: 'alpha', modelId: 'model-a', providerType: 'openai', isVirtual: false },
+    { key: 'opus', label: 'opus', providerKey: 'opus', modelId: '', providerType: 'alias', isVirtual: false, targets: ['alpha/model-a'] },
+  ]
+  assert.equal(resolveModelTriggerDisplayName('opus', options), 'opus')
+  assert.equal(resolveModelTriggerDisplayName('alpha/model-a', options), 'model-a')
 })

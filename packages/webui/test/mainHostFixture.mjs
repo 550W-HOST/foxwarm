@@ -27,6 +27,11 @@ export function requiredCompactOperations(text, summary) {
   return [...seen.values()]
 }
 
+// The signed-in page's document, fetched again: the Main's App route serves it uncached.
+export const appDocument = page => page.evaluate(async () => {
+  const response = await fetch(location.pathname, { headers: { authorization: 'Bearer ' + localStorage.getItem('foxwarm_token') } })
+  return { status: response.status, cacheControl: response.headers.get('cache-control'), app: (await response.text()).includes('id="root"') }
+})
 export const NEW_SESSION_DIALOG_TRIGGER = 'button[aria-haspopup="dialog"]:is([aria-label="New session"], [aria-label="New session options"])'
 // Setup opens Models in the form view when the form can represent the file; fixtures that write exact YAML switch to the editor.
 // First run shows Models alone on its own surface, without the section rail.

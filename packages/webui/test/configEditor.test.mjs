@@ -445,7 +445,7 @@ test('models schema lists only known provider types and documents legacy readers
   assert.equal(provider.allOf[0].then.not.anyOf.some((rule) => rule.required.includes('keepReasoningOnError')), true)
 })
 
-test('dynamic models suggestions use the current document and exclude virtual targets', () => {
+test('dynamic models suggestions use the current document; targets offer concrete keys and string aliases', () => {
   const parsed = completions.parseModelsYamlSuggestions(`
 default: route
 providers:
@@ -467,8 +467,10 @@ providers:
     providerType: failover
     targets: [one, many/model-b]
 `)
-  assert.deepEqual(parsed.concreteKeys, ['one', 'many/model-b', 'many/model-c', 'custom'])
-  assert.deepEqual(parsed.modelKeys, ['one', 'many/model-b', 'many/model-c', 'custom', 'sticky', 'fast', 'route'])
+  // A single-model provider is offered by its qualified key; the bare provider key is only an alias.
+  assert.deepEqual(parsed.concreteKeys, ['one/model-a', 'many/model-b', 'many/model-c', 'custom'])
+  assert.deepEqual(parsed.targetKeys, ['one/model-a', 'many/model-b', 'many/model-c', 'custom', 'fast'])
+  assert.deepEqual(parsed.modelKeys, ['one/model-a', 'many/model-b', 'many/model-c', 'custom', 'sticky', 'fast', 'route'])
   assert.deepEqual(parsed.historyModelKeys, ['one/model-a', 'many/model-b', 'many/model-c', 'custom'])
   assert.deepEqual(parsed.providerKeys, ['one', 'many', 'custom'])
 })

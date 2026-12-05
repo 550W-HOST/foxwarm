@@ -366,14 +366,15 @@ internal sealed partial class ModelConfiguration
                     ? obj
                     : new JsonObject
                     {
-                        ["providerType"] = "session-hash",
+                        ["providerType"] = "alias",
                         ["targets"] = new JsonArray(SessionWait.Text(value)?.Trim()),
                     };
                 var type =
                     HostModels.Text(config, "providerType")
                     ?? HostModels.Text(config, "provider")
                     ?? "openai-completions";
-                var virtualModel = type is "session-hash" or "failover";
+                // Entries without connection settings of their own.
+                var virtualModel = type is "session-hash" or "failover" or "alias";
                 var secret = SessionWait.Text(config["apiKey"]) ?? "";
                 if (!virtualModel && ModelApiKeys.IsPlaceholder(secret))
                     placeholder.Add((System.Text.Json.Nodes.JsonNode?)(key));

@@ -208,7 +208,7 @@ internal sealed partial class SessionManager
         if (models.All.Count > 0)
         {
             var selected = models.Resolve(null);
-            defaultKey = selected.Key;
+            defaultKey = models.DefaultKey;
             var concrete = selected;
             var seen = new HashSet<string>(StringComparer.Ordinal);
             while (

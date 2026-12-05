@@ -320,7 +320,7 @@ internal sealed partial class MessageRouter
             await owner.Entry.SaveLane.CommitSettingsAsync(patch, runtime.Manager.Models);
         var dto = owner.BuildDto();
         var models = runtime.Manager.Models.Capture();
-        var rawModel = owner.Metadata().Model;
+        var rawModel = models.Canonical(owner.Metadata().Model);
         var currentKey =
             rawModel is not null && models.Contains(rawModel) ? rawModel : models.DefaultKey;
         var current = models.All.Count == 0 ? null : models.Resolve(currentKey);

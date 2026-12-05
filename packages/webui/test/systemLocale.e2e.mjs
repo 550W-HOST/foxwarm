@@ -188,6 +188,8 @@ const LATIN_ALLOWED = new Set([
   'Linux', 'macOS', 'CLI', 'Shell', 'Windows', 'Docker', 'Android', 'req', 'systemd',
   // New nodes: platform requirements, client tools, browsers and the Browser Node extension's own buttons.
   'Mac', 'Intel', 'Arm', 'Apple', 'windows', 'x', 'POSIX', 'sh', 'curl', 'PowerShell', 'Chrome', 'Chromium', 'Firefox', 'Edge', 'ZIP', 'Connect', 'Ask', 'Auto',
+  // Reconnect: the keyboard shortcut that stops a foreground launcher.
+  'Ctrl', 'C',
 ])
 // Product names containing a word that is otherwise untranslated, and links.
 const LATIN_PHRASES = /Foxwarm Node|Browser Node|Node\.js|https?:\/\/\S+/g
@@ -258,27 +260,19 @@ test('System sections and their inspectors in Simplified Chinese at desktop widt
     for (const label of ['添加节点', '待批准（1）', '批准']) assert.ok(onboarding.includes(label), label)
     await shot(page, 'node-onboarding-zh.png')
     await page.click('button[aria-label="关闭添加节点"]')
-    // A Node's start command.
+    // Reconnect… for a CLI Node: its platform and method preselected, and its saved-credential command.
+    const reconnectDialog = 'section[aria-labelledby="node-onboarding-title"]'
     await page.click('[data-node-menu="laptop"]')
     await page.waitForSelector('[role="menu"]', { visible: true })
-    await page.evaluate(() => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === '启动命令').click())
-    await page.waitForSelector('[data-node-actions] [data-node-start-command]', { visible: true })
-    await assertTranslated(page, '[data-node-actions]', 'Start command')
-    await shot(page, 'node-start-command-zh.png')
-    await page.click('button[aria-label="关闭节点操作"]')
-    // A Foxwarm Node app Node: its type, Reconnect and a reissued pairing code.
+    await page.evaluate(() => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === '重新连接…').click())
+    await page.waitForSelector(`${reconnectDialog} [data-node-saved-credentials] [data-node-start-command]`, { visible: true })
+    const reconnectCli = await assertTranslated(page, reconnectDialog, 'Reconnect CLI')
+    for (const label of ['重新连接 laptop', '当前', '使用已保存的凭据启动', '替换连接…']) assert.ok(reconnectCli.includes(label), label)
+    await shot(page, 'node-reconnect-cli-zh.png')
+    await page.click('button[aria-label="关闭重新连接"]')
+    await page.waitForSelector(reconnectDialog, { hidden: true })
+    // A Foxwarm Node app Node's type.
     assert.ok((await page.$eval('[data-system-node-id="studio-pc"]', row => row.textContent)).includes('Foxwarm Node 应用 · Windows'))
-    await page.click('[data-node-menu="studio-pc"]')
-    await page.waitForSelector('[role="menu"]', { visible: true })
-    await page.evaluate(() => [...document.querySelectorAll('[role="menu"] button')].find(button => button.textContent.trim() === '重新连接').click())
-    await page.waitForFunction(() => [...document.querySelectorAll('[data-node-actions] button')].some(button => button.textContent.trim() === '重新签发配对码' && !button.disabled))
-    await page.evaluate(() => [...document.querySelectorAll('[data-node-actions] button')].find(button => button.textContent.trim() === '重新签发配对码').click())
-    await page.evaluate(() => [...document.querySelectorAll('[data-node-actions] button')].find(button => button.textContent.trim() === '重新签发并显示配对码').click())
-    await page.waitForSelector('[data-node-actions] [data-node-app-pairing]', { visible: true })
-    const reconnect = await assertTranslated(page, '[data-node-actions]', 'Reconnect')
-    for (const label of ['重新连接', '打开 Foxwarm Node', '复制配对码']) assert.ok(reconnect.includes(label), label)
-    await shot(page, 'node-app-reconnect-zh.png')
-    await page.click('button[aria-label="关闭节点操作"]')
 
     await openSystemSection(page, 'timers', '[data-system-timer-inspector]')
     await page.click('[data-system-timer-id="tmr_disk"]')
@@ -363,6 +357,36 @@ test('New nodes platforms and methods in Simplified Chinese at desktop and phone
       for (const label of ['移除未使用的节点？', '保留', '移除']) assert.ok(unused.includes(label), label)
       await shot(page, `node-onboarding-unused-zh${mobile ? '-phone' : ''}.png`)
       await page.evaluate(() => [...document.querySelectorAll('[data-node-app-unused] button')].find(button => button.textContent.trim() === '保留').click())
+      await page.waitForSelector(dialog, { hidden: true })
+      // An existing ID, its replace offer, and reconnect mode through to the replacement.
+      await page.click('[data-node-onboarding-open]')
+      await page.click(`${dialog} [data-node-platform="windows"]`)
+      await page.waitForSelector(`${dialog} [data-node-app-connect]`)
+      await page.$eval(`${dialog} input[aria-label="节点名称"]`, input => { input.focus(); input.select() })
+      await page.keyboard.type('studio-pc')
+      await page.waitForSelector(`${dialog} [data-node-exists] [data-node-replace-link]`)
+      const exists = await assertTranslated(page, dialog, 'New nodes › existing ID')
+      for (const label of ['studio-pc 已存在。', '替换它的连接…']) assert.ok(exists.includes(label), label)
+      await shot(page, `node-onboarding-exists-zh${mobile ? '-phone' : ''}.png`)
+      await page.click(`${dialog} [data-node-replace-link]`)
+      await page.waitForSelector(`${dialog} [data-node-replace-offer]`)
+      const offer = await assertTranslated(page, dialog, 'New nodes › replace offer')
+      for (const label of ['替换 studio-pc 的连接？', '继续']) assert.ok(offer.includes(label), label)
+      await shot(page, `node-replace-offer-zh${mobile ? '-phone' : ''}.png`)
+      await page.click(`${dialog} [data-node-replace-continue]`)
+      await page.waitForSelector(`${dialog} [data-node-reconnect="app"]`)
+      await page.evaluate(selector => [...document.querySelectorAll(`${selector} button`)].find(button => button.textContent.trim() === '替换连接…').click(), dialog)
+      await page.waitForSelector(`${dialog} [data-node-replace-confirm]`)
+      const confirm = await assertTranslated(page, dialog, 'Reconnect › confirm')
+      for (const label of ['重新连接 studio-pc', '替换并显示配对码', '取消']) assert.ok(confirm.includes(label), label)
+      await shot(page, `node-reconnect-confirm-zh${mobile ? '-phone' : ''}.png`)
+      await page.click(`${dialog} [data-node-replace-confirm]`)
+      await page.waitForSelector(`${dialog} [data-node-replaced] [data-node-app-pairing]`, { visible: true })
+      const replaced = await assertTranslated(page, dialog, 'Reconnect › replaced')
+      for (const label of ['打开 Foxwarm Node', '正在等待 studio-pc 连接…', '之前的设置：Foxwarm Node 应用 · Windows', '在“设置 › 应用”中卸载 Foxwarm Node。']) assert.ok(replaced.includes(label), `${label} in ${JSON.stringify(replaced)}`)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false)
+      await shot(page, `node-reconnect-replaced-zh${mobile ? '-phone' : ''}.png`)
+      await page.click('button[aria-label="关闭重新连接"]')
       await page.waitForSelector(dialog, { hidden: true })
       assert.deepEqual(page.pageErrors, [])
     } finally {

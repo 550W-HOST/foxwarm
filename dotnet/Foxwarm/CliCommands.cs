@@ -52,11 +52,12 @@ internal static class CliCommands
             foreach (var entry in catalog.Options)
             {
                 var marker = entry.Key == catalog.DefaultKey ? " (default)" : "";
-                var model = entry.ModelId.Length == 0 ? "" : " -> " + entry.ModelId;
+                var modelId = entry.ProviderType == "alias" ? entry.Targets[0] : entry.ModelId;
+                var model = modelId.Length == 0 ? "" : " -> " + modelId;
                 Console.WriteLine($"  {entry.Key}{marker}{model}");
                 if (entry.ProviderType.Length > 0)
                     Console.WriteLine("    provider: " + entry.ProviderType);
-                if (!string.IsNullOrEmpty(entry.BaseUrl))
+                if (entry.ProviderType != "alias" && !string.IsNullOrEmpty(entry.BaseUrl))
                     Console.WriteLine("    baseUrl:  " + entry.BaseUrl);
             }
             return;

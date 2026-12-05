@@ -85,7 +85,6 @@ const SIDEBAR_WIDTH_STORAGE_KEY = 'foxwarm_sidebar_width_v1'
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'foxwarm_sidebar_collapsed_v1'
 const FOXWARM_TOKEN_KEY = 'foxwarm_token'
 const TERMINAL_REGISTRY_POLL_MS = 30_000
-const mainHost = document.querySelector('meta[name="foxwarm-host"]')?.getAttribute('content') === 'dotnet'
 const CUSTOM_FAVICON_LINK_ID = 'foxwarm-custom-favicon'
 
 type OriginalFaviconLink = {
@@ -1754,8 +1753,6 @@ function App() {
       return (
         <Chat
           key={`chat:${tab.sessionId}`}
-          sessionMessageMode={mainHost}
-          sessionMessageAttachments={mainHost}
           sessionId={tab.sessionId}
           searchShortcutActive={tab.id === focusedActiveTabId && (!isMobile || !showSessionList)}
           canonicalSessionId={sessionRecord?.id || tab.sessionId}

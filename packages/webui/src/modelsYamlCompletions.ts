@@ -12,6 +12,8 @@ export const PROVIDER_MODEL_FAILURE_TTL_MS = 5_000
 export type ModelsYamlSuggestions = {
   modelKeys: string[]
   concreteKeys: string[]
+  /** Keys a virtual's `targets` may name: concrete models and string aliases. */
+  targetKeys: string[]
   historyModelKeys: string[]
   providerKeys: string[]
 }
@@ -65,7 +67,9 @@ function modelId(value: unknown): string {
   return ''
 }
 
-function getDisplayConcreteKeys(providerKey: string, entry: ParsedProvider): string[] {
+// A concrete provider's catalog keys: `provider/model` for each model, including a single-model
+// provider's (its bare provider key is only a lookup alias), or the provider key without models.
+function getConcreteKeys(providerKey: string, entry: ParsedProvider): string[] {
   const rawModels = entry.models ?? entry.model
   const models = rawModels === undefined || rawModels === null || rawModels === ''
     ? []
@@ -73,8 +77,7 @@ function getDisplayConcreteKeys(providerKey: string, entry: ParsedProvider): str
       ? rawModels
       : [rawModels]
   const ids = models.map(modelId).filter(Boolean)
-  if (ids.length <= 1) return [providerKey]
-  return ids.map((id) => `${providerKey}/${id}`)
+  return ids.length ? ids.map((id) => `${providerKey}/${id}`) : [providerKey]
 }
 
 export function parseModelsYamlSuggestions(rawYaml: string): ModelsYamlSuggestions | null {
@@ -87,19 +90,23 @@ export function parseModelsYamlSuggestions(rawYaml: string): ModelsYamlSuggestio
   } catch {
     return null
   }
-  if (!root || typeof root !== 'object') return { modelKeys: [], concreteKeys: [], historyModelKeys: [], providerKeys: [] }
+  if (!root || typeof root !== 'object') return { modelKeys: [], concreteKeys: [], targetKeys: [], historyModelKeys: [], providerKeys: [] }
   const rawProviders = root.providers ?? root.models
   if (!rawProviders || typeof rawProviders !== 'object' || Array.isArray(rawProviders)) {
-    return { modelKeys: [], concreteKeys: [], historyModelKeys: [], providerKeys: [] }
+    return { modelKeys: [], concreteKeys: [], targetKeys: [], historyModelKeys: [], providerKeys: [] }
   }
 
   const concreteKeys: string[] = []
   const virtualKeys: string[] = []
+  const aliasKeys: string[] = []
   const historyModelKeys: string[] = []
   const providerKeys: string[] = []
   for (const [providerKey, rawEntry] of Object.entries(rawProviders as Record<string, unknown>)) {
     if (typeof rawEntry === 'string') {
-      if (rawEntry.trim()) virtualKeys.push(providerKey)
+      if (rawEntry.trim()) {
+        aliasKeys.push(providerKey)
+        virtualKeys.push(providerKey)
+      }
       continue
     }
     if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) continue
@@ -108,16 +115,16 @@ export function parseModelsYamlSuggestions(rawYaml: string): ModelsYamlSuggestio
     if (providerType === 'session-hash' || providerType === 'failover') {
       virtualKeys.push(providerKey)
     } else {
-      concreteKeys.push(...getDisplayConcreteKeys(providerKey, entry))
+      const keys = getConcreteKeys(providerKey, entry)
+      concreteKeys.push(...keys)
+      historyModelKeys.push(...keys)
       providerKeys.push(providerKey)
-      const members = entry.models ?? entry.model
-      const ids = (Array.isArray(members) ? members : [members]).map(modelId).filter(Boolean)
-      historyModelKeys.push(...(ids.length ? ids.map((id) => `${providerKey}/${id}`) : [providerKey]))
     }
   }
 
   return {
     concreteKeys: [...new Set(concreteKeys)],
+    targetKeys: [...new Set([...concreteKeys, ...aliasKeys])],
     modelKeys: [...new Set([...concreteKeys, ...virtualKeys])],
     historyModelKeys: [...new Set(historyModelKeys)],
     providerKeys,
@@ -391,7 +398,7 @@ export function createModelsYamlCompletionProvider(
         const values = currentValues ?? suggestionsByModel.get(MODELS_YAML_MODEL_URI)
         const keys = kind === 'sameModelAs' ? values?.historyModelKeys
           : kind === 'sameProviderAs' ? values?.providerKeys
-            : kind === 'targets' ? values?.concreteKeys : values?.modelKeys
+            : kind === 'targets' ? values?.targetKeys : values?.modelKeys
         if (!keys?.length) return { suggestions: [] }
         const word = model.getWordUntilPosition(position)
         const range = {

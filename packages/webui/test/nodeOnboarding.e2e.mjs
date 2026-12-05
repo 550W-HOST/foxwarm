@@ -270,9 +270,10 @@ test('every setup method supports explicit pre-creation, safe switching, updates
   await pick('Linux CLI')
   await choose('Pre-created token')
   await replace('Node name', 'offline-example')
-  await click('Create')
-  await page.waitForFunction(() => document.querySelector('[role=alert]')?.textContent.includes('Node id already exists'))
-  await idle()
+  // A listed ID is refused before creation, with the offer to replace that Node's connection.
+  await page.waitForFunction(() => document.querySelector('[data-node-exists]')?.textContent.startsWith('offline-example already exists.'))
+  assert.ok(await page.$('[data-node-exists] [data-node-replace-link]'))
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('[role=dialog] button')].find(button => button.textContent.trim() === 'Create').disabled), true)
   assert.equal(await page.$('[data-node-command]'), null)
   assert.equal((await registry.listApprovedNodes()).length, baseline)
   await replace('Node name', 'browser-token')

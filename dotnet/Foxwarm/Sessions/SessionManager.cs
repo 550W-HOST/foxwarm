@@ -310,6 +310,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         clientOptions = options with { Tools = tools.ModelDefinitions() };
         this.models = models;
         timers = Foxwarm.Timers.MainTimers.Reporting(this.root, DeliverTimerAsync);
+        timers.ReportedModel = model => this.models.Canonical(model);
         waitTimeouts = new SessionWaitTimeouts(this);
         waitLiveness = new WaitLiveness(this);
         Journal = new LlmRequestJournalStore(this.root);

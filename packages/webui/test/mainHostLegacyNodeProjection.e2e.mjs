@@ -4,7 +4,7 @@ import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import WebSocket from 'ws'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { appDocument, createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 // Seeded legacy authority has active history, without an Archive fixture.
@@ -123,7 +123,7 @@ try {
     await Promise.all([recovery.waitForNavigation({ waitUntil: 'domcontentloaded' }), recovery.click('#foxwarm-boot-reload')])
     await waitForWebUiReady(recovery)
     await recovery.waitForFunction(() => document.body.innerText.includes('Retained historical reply'))
-    assert.equal(await recovery.evaluate(() => document.querySelector('meta[name="foxwarm-host"]')?.content), 'dotnet')
+    assert.deepEqual(await appDocument(recovery), { status: 200, cacheControl: 'no-store', app: true })
   } finally { await recovery.close() }
   socket.terminate(); socket = undefined
   await fixture.stop()

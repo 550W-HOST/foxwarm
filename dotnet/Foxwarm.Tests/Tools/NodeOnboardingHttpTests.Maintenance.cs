@@ -132,6 +132,125 @@ public sealed partial class NodeOnboardingHttpTests
         successor.Abort();
     }
 
+    private static async Task<JsonObject> Maintain(Fixture fixture, string route, object body)
+    {
+        using var response = await fixture.Admin.PostAsJsonAsync("api/nodes/restart/" + route, body);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        return (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+    }
+
+    private static async Task<JsonObject> Launch(Fixture fixture)
+    {
+        var node = (await fixture.Admin.GetFromJsonAsync<JsonObject>("api/nodes"))!["nodes"]!.AsArray()
+            .Single(value => value!["id"]!.GetValue<string>() == "restart")!;
+        return node["launchInfo"]!.AsObject();
+    }
+
+    [Fact]
+    public async Task Reissue_switches_between_a_CLI_command_and_an_app_pairing_link_on_the_same_ID()
+    {
+        await using var fixture = await Fixture.Start();
+        var registry = fixture.Hub.Registry;
+        var auth = registry.Create("restart")["authToken"]!.GetValue<string>();
+        registry.Create("child", "restart");
+        using var cli = await Register(fixture, auth, new JsonObject
+        {
+            ["method"] = "bareMetalInstall", ["platform"] = "linux", ["installDir"] = "/srv/node",
+            ["serviceScope"] = "system", ["stateDir"] = "/srv/node/data",
+        });
+        var url = "https://example.invalid/prefix";
+        // The stored launcher's stop command, for the operator's cleanup after a switch.
+        var stored = await Maintain(fixture, "restart-command", new { baseUrl = url });
+        Assert.Equal("systemctl disable --now 'foxwarm-node-restart.service'", stored["stopCommand"]!.GetValue<string>());
+
+        // CLI → app: no command, a pairing link, and none of the CLI's paths.
+        var toApp = await Maintain(fixture, "reissue-token", new { baseUrl = url, method = "app" });
+        var appToken = toApp["authToken"]!.GetValue<string>();
+        Assert.Null(toApp["command"]);
+        Assert.Null(toApp["stopCommand"]);
+        Assert.True(JsonNode.DeepEquals(new JsonObject { ["method"] = "app" }, toApp["launchInfo"]));
+        Assert.True(JsonNode.DeepEquals(NodeBootstrap.AndroidPairing(url, "restart", appToken), toApp["androidPairing"]));
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            Assert.Equal(WebSocketMessageType.Close, (await cli.ReceiveAsync(new byte[4096], timeout.Token)).MessageType);
+        Assert.False(registry.Authenticate("restart", auth));
+        using var app = await Register(fixture, appToken, new JsonObject { ["method"] = "app", ["platform"] = "win32", ["version"] = "1.0.0" });
+        var launch = await Launch(fixture);
+        Assert.Equal("app", launch["method"]!.GetValue<string>());
+        Assert.Null(launch["installDir"]);
+
+        // App → CLI: the CLI's own defaults, not the app's facts.
+        var toCli = await Maintain(fixture, "reissue-token", new { baseUrl = url, method = "bareMetal" });
+        var cliToken = toCli["authToken"]!.GetValue<string>();
+        Assert.Contains("--auth-token='" + cliToken + "'", toCli["command"]!.GetValue<string>());
+        Assert.Contains("--dir='/opt/foxwarm-node'", toCli["command"]!.GetValue<string>());
+        Assert.True(JsonNode.DeepEquals(NodeBootstrap.AndroidPairing(url, "restart", cliToken), toCli["androidPairing"]));
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            Assert.Equal(WebSocketMessageType.Close, (await app.ReceiveAsync(new byte[4096], timeout.Token)).MessageType);
+        using var successor = await Register(fixture, cliToken, new JsonObject { ["method"] = "bareMetal", ["platform"] = "darwin", ["installDir"] = "~/foxwarm-node" });
+        launch = await Launch(fixture);
+        Assert.Equal("bareMetal", launch["method"]!.GetValue<string>());
+        Assert.Equal("darwin", launch["platform"]!.GetValue<string>());
+        Assert.Null(launch["version"]);
+
+        // Interactive and Docker without a directory run where the operator starts them.
+        var interactive = await Maintain(fixture, "restart-command", new { baseUrl = url, method = "interactive", installDir = "" });
+        Assert.StartsWith("curl ", interactive["command"]!.GetValue<string>());
+        // The Node keeps its identity and its child throughout.
+        Assert.Equal(new[] { "restart", "child" }, registry.Forest().Subtree("restart"));
+        successor.Abort();
+    }
+
+    [Fact]
+    public async Task Reissue_switches_a_CLI_Node_to_a_Shell_command_and_back()
+    {
+        await using var fixture = await Fixture.Start();
+        var registry = fixture.Hub.Registry;
+        var auth = registry.Create("restart")["authToken"]!.GetValue<string>();
+        using var cli = await Register(fixture, auth, new JsonObject { ["method"] = "docker", ["platform"] = "linux", ["installDir"] = "/srv/compose" });
+        var url = "https://example.invalid";
+        var stored = await Maintain(fixture, "restart-command", new { baseUrl = url });
+        Assert.Equal("cd '/srv/compose' && docker compose --env-file '.env' -f 'docker-compose.yaml' down", stored["stopCommand"]!.GetValue<string>());
+
+        var toShell = await Maintain(fixture, "reissue-token", new { baseUrl = url, method = "windowsShell" });
+        var shellToken = toShell["authToken"]!.GetValue<string>();
+        Assert.True(toShell["requiresToken"]!.GetValue<bool>());
+        Assert.Contains("run-shell.ps1", toShell["command"]!.GetValue<string>());
+        Assert.Null(toShell["androidPairing"]);
+        using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5)))
+            Assert.Equal(WebSocketMessageType.Close, (await cli.ReceiveAsync(new byte[4096], timeout.Token)).MessageType);
+        async Task<HttpStatusCode> Shell(string token)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, "node/shell/register")
+            {
+                Content = new ByteArrayContent(Encoding.UTF8.GetBytes(@"C:\Node")),
+            };
+            request.Content.Headers.ContentType = new("application/octet-stream");
+            request.Headers.Authorization = new("Bearer", token);
+            request.Headers.Add("X-Foxwarm-Node", "restart");
+            request.Headers.Add("X-Foxwarm-Shell-Dialect", "powershell");
+            using var anonymous = new HttpClient { BaseAddress = fixture.Admin.BaseAddress };
+            return (await anonymous.SendAsync(request)).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized, await Shell(auth));
+        Assert.Equal(HttpStatusCode.NoContent, await Shell(shellToken));
+        var node = (await fixture.Admin.GetFromJsonAsync<JsonObject>("api/nodes"))!["nodes"]!.AsArray()
+            .Single(value => value!["id"]!.GetValue<string>() == "restart")!;
+        Assert.Equal("shell-node", node["type"]!.GetValue<string>());
+        Assert.Equal("windowsShell", (await Launch(fixture))["method"]!.GetValue<string>());
+
+        var toCli = await Maintain(fixture, "reissue-token", new { baseUrl = url, method = "windows" });
+        var cliToken = toCli["authToken"]!.GetValue<string>();
+        Assert.Contains("-AuthToken '" + cliToken + "'", toCli["command"]!.GetValue<string>());
+        Assert.Contains(@"Set-Location -LiteralPath 'C:\foxwarm-node'", toCli["command"]!.GetValue<string>());
+        Assert.Equal(HttpStatusCode.Unauthorized, await Shell(shellToken));
+        using var successor = await Register(fixture, cliToken, new JsonObject { ["method"] = "windows", ["platform"] = "win32", ["installDir"] = @"C:\foxwarm-node" });
+        node = (await fixture.Admin.GetFromJsonAsync<JsonObject>("api/nodes"))!["nodes"]!.AsArray()
+            .Single(value => value!["id"]!.GetValue<string>() == "restart")!;
+        Assert.Equal("cli-node", node["type"]!.GetValue<string>());
+        Assert.Equal("windows", (await Launch(fixture))["method"]!.GetValue<string>());
+        successor.Abort();
+    }
+
     [Fact]
     public void Launch_facts_keep_a_bounded_version_and_drop_unknown_methods()
     {

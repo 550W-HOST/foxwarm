@@ -7,7 +7,7 @@ namespace Foxwarm.Tests;
 public sealed partial class WebUiStartupTests
 {
     [Fact]
-    public async Task Sidebar_groups_page_pinned_rows_apart_and_put_each_agent_main_first()
+    public async Task Sidebar_groups_page_pinned_rows_apart_and_order_groups_and_members_by_activity()
     {
         await using var h = new Host();
         await File.WriteAllTextAsync(h.TokenPath, h.Token);
@@ -51,10 +51,30 @@ public sealed partial class WebUiStartupTests
         );
         Assert.Equal(["starred"], Ids(sidebar!["sessions"]));
         var groups = sidebar["groups"]!.AsArray().Select(group => group!.AsObject()).ToArray();
+        // `loose` is the newest member activity, so main leads by activity, not by name.
         Assert.Equal(["main", "kids"], groups.Select(group => group["key"]!.GetValue<string>()));
         Assert.Equal(4, groups[1]["count"]!.GetValue<int>());
         // The focus path is shown in the group of its top-level row.
         Assert.Equal("kids", sidebar["presentationGroups"]!["kids/k1"]!.GetValue<string>());
+        // Flat shows the focus row alone, in its own group.
+        var flatSidebar = await h.Client.GetFromJsonAsync<JsonObject>(
+            "/api/session-list/sidebar?mode=flat-time&group=agent&focusSessionId=visitor"
+        );
+        Assert.Equal(
+            ["visitor:main"],
+            flatSidebar!["presentationGroups"]!
+                .AsObject()
+                .Select(pair => $"{pair.Key}:{pair.Value!.GetValue<string>()}")
+        );
+        // New activity in kids moves its group first; there is no main-first rule.
+        await Create(new { agentId = "kids", sessionId = "k4" });
+        var reordered = await h.Client.GetFromJsonAsync<JsonObject>(
+            "/api/session-list/sidebar?mode=default&group=agent"
+        );
+        Assert.Equal(
+            ["kids", "main"],
+            reordered!["groups"]!.AsArray().Select(group => group!["key"]!.GetValue<string>())
+        );
 
         async Task<JsonObject> Pages(object body)
         {
@@ -75,9 +95,10 @@ public sealed partial class WebUiStartupTests
             }
         );
         var kids = first["groups"]![0]!;
-        // k1 is last by its own time but holds the newest descendant (visitor), so it leads.
-        Assert.Equal(["kids/main", "kids/k1"], Ids(kids["sessions"]));
-        Assert.Equal(4, kids["total"]!.GetValue<int>());
+        // Members follow activity; the Agent main is an ordinary member. k1 is older than k2
+        // and k3 by its own time but holds visitor, so only k4 is newer.
+        Assert.Equal(["kids/k4", "kids/k1"], Ids(kids["sessions"]));
+        Assert.Equal(5, kids["total"]!.GetValue<int>());
         var rest = await Pages(
             new
             {
@@ -90,39 +111,21 @@ public sealed partial class WebUiStartupTests
                 },
             }
         );
-        Assert.Equal(["kids/k3", "kids/k2"], Ids(rest["groups"]![0]!["sessions"]));
+        Assert.Equal(["kids/k3", "kids/k2", "kids/main"], Ids(rest["groups"]![0]!["sessions"]));
         Assert.Null(rest["groups"]![0]!["nextCursor"]);
-        // A one-row first page holds the main alone and continues from the first other row.
-        var single = await Pages(
+        // A first page flagged `recent` is the initial window: every member is new, so five.
+        var windowed = await Pages(
             new
             {
                 group = "agent",
-                mode = "default",
-                limit = 1,
-                groups = new[] { new { key = "kids" } },
-            }
-        );
-        Assert.Equal(["kids/main"], Ids(single["groups"]![0]!["sessions"]));
-        var after = await Pages(
-            new
-            {
-                group = "agent",
-                mode = "default",
+                mode = "time",
                 limit = 10,
-                groups = new[]
-                {
-                    new
-                    {
-                        key = "kids",
-                        cursor = single["groups"]![0]!["nextCursor"]!.GetValue<string>(),
-                    },
-                },
+                groups = new[] { new { key = "kids", window = "recent" } },
             }
         );
-        Assert.Equal(3, Ids(after["groups"]![0]!["sessions"]).Length);
-        Assert.DoesNotContain("kids/main", Ids(after["groups"]![0]!["sessions"]));
+        Assert.Equal(5, Ids(windowed["groups"]![0]!["sessions"]).Length);
 
-        // Flat groups hold every unpinned Session of the group, still main first.
+        // Flat groups hold every unpinned Session of the group by its own time.
         var flat = await Pages(
             new
             {
@@ -131,7 +134,7 @@ public sealed partial class WebUiStartupTests
                 groups = new[] { new { key = "kids" }, new { key = "main" } },
             }
         );
-        Assert.Equal("kids/main", Ids(flat["groups"]![0]!["sessions"])[0]);
+        Assert.Equal("kids/k4", Ids(flat["groups"]![0]!["sessions"])[0]);
         var flatMain = Ids(flat["groups"]![1]!["sessions"]);
         Assert.Contains("visitor", flatMain);
         Assert.DoesNotContain("starred", flatMain);

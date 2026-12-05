@@ -2,7 +2,8 @@ import { appE2eRuntime } from '../../../test/app-e2e/runtime.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile } from 'node:fs/promises'
+import path from 'node:path'
 import puppeteer from 'puppeteer-core'
 
 const { baseUrl, tokenFile } = appE2eRuntime()
@@ -31,7 +32,6 @@ async function openList(storage = {}) {
     foxwarm_session_list_view_mode_v1: 'default',
     foxwarm_session_list_compact_v1: 'true',
     foxwarm_session_list_grouping_v1: 'none',
-    foxwarm_session_list_collapsed_groups_v1: '{}',
     ...storage,
   }
   await page.evaluateOnNewDocument(values => {
@@ -83,9 +83,40 @@ const connectors = (page, ids) => page.$$eval('[data-session-id]', (rows, wanted
   return connector ? Math.round(connector.getBoundingClientRect().width) : 0
 }), ids)
 
+// With FOXWARM_SIDEBAR_SCREENSHOT_DIR set, grouped Sidebars are captured for review.
+async function capture(page, name) {
+  const directory = process.env.FOXWARM_SIDEBAR_SCREENSHOT_DIR
+  if (!directory) return
+  await mkdir(directory, { recursive: true })
+  const list = await page.$('[data-session-list-scroll-container]')
+  const box = await list.boundingBox()
+  await page.screenshot({ path: path.join(directory, `${name}.png`), clip: { x: 0, y: 0, width: Math.ceil(box.x + box.width), height: 900 } })
+}
+
+const groupRows = (page, key) => page.$$eval(`[data-session-group="${key}"] [data-session-id]`, rows => rows.map(row => row.getAttribute('data-session-id')))
+const groupExpanded = (page, key) => page.$eval(`[data-session-group="${key}"] [data-session-group-toggle]`, button => button.getAttribute('aria-expanded'))
+const groupMore = (page, key) => page.$eval(`[data-session-group="${key}"]`, section => section.querySelector('[data-session-group-more]')?.textContent ?? null)
+const dormant = count => Array.from({ length: count }, (_, index) => `app-e2e-dormant-${String(14 - index).padStart(2, '0')}`)
+// A Session write invalidates the list; the refresh must keep explicit group choices.
+async function refreshList(page, id) {
+  const requests = []
+  const listener = request => { if (request.url().includes('/session-list/')) requests.push(request.url()) }
+  page.on('request', listener)
+  await api('POST', 'sessions', { agentId: 'beta', sessionId: id })
+  for (let attempt = 0; attempt < 100 && !requests.some(url => url.includes('/group-pages')); attempt++) await new Promise(resolve => setTimeout(resolve, 50))
+  page.off('request', listener)
+  await page.waitForNetworkIdle({ idleTime: 300, timeout: 10_000 })
+  assert.ok(requests.some(url => url.includes('/group-pages')), 'the list refreshed its groups')
+}
+
+// Opens a branch and waits until its replay settles. A branch with preview rows shows them at once,
+// with a loading row below until the replay lands; that row's removal moves every later row, so a
+// following click could land on the row or group header below its target.
 async function expand(page, id) {
   const toggle = await page.waitForSelector(`${rowSelector(id)} button[aria-expanded="false"]`, { timeout: 10_000 })
   await toggle.click()
+  await page.waitForFunction(id => document.querySelector(`[data-session-id="${CSS.escape(id)}"] button[aria-expanded="true"]`)
+    && !document.querySelector(`[data-session-branch-loading="${CSS.escape(id)}"]`), { timeout: 10_000 }, id)
 }
 
 before(async () => {
@@ -136,23 +167,27 @@ test('Without grouping, top-level Sessions stay top-level and real children join
   }
 })
 
-test('Agent groups list the main Agent first, start with the Agent main and keep real subtrees', async () => {
+test('Agent groups order by activity, open on their recent members and keep real subtrees', async () => {
   for (const [density, compact] of [['normal', 'true'], ['detailed', 'false']]) {
-    // The long main group starts collapsed; a collapsed group still reports its count.
-    const page = await openList({ foxwarm_session_list_grouping_v1: 'agent', foxwarm_session_list_collapsed_groups_v1: JSON.stringify({ agent: ['main'] }), foxwarm_session_list_compact_v1: compact, foxwarm_theme_selection_v3: dark })
+    // The retired per-grouping collapse key is no longer read and is removed.
+    const page = await openList({ foxwarm_session_list_grouping_v1: 'agent', foxwarm_session_list_collapsed_groups_v1: JSON.stringify({ agent: ['grp', 'beta'] }), foxwarm_session_list_compact_v1: compact, foxwarm_theme_selection_v3: dark })
     try {
       await page.waitForSelector(`${groupSelector('grp')} ${rowSelector('grp/main')}`, { timeout: 10_000 })
+      assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_session_list_collapsed_groups_v1')), null)
       const groups = await describeGroups(page)
-      assert.deepEqual(groups.map(group => group.key), ['main', 'beta', 'grp'])
+      // No main-first rule: beta/b is newer than visitor (grp/loose's child), and every
+      // main-Agent root is older than both.
+      assert.deepEqual(groups.map(group => group.key), ['beta', 'grp', 'main'])
       const grp = groups.find(group => group.key === 'grp')
-      assert.equal(grp.rows[0], 'grp/main')
-      assert.deepEqual([...grp.rows].sort(), ['grp/loose', 'grp/main'])
+      // Members follow descendant-aware activity; the Agent main is an ordinary row.
+      assert.deepEqual(grp.rows, ['grp/loose', 'grp/main'])
       assert.equal(grp.count, 2)
       // The application is shared with earlier scenario files, which add their own main-Agent
       // Sessions, so the expected count comes from the full Session list, not the seed size.
       const mainRoots = (await api('GET', 'sessions')).sessions.filter(row => row.agent === 'main' && !row.parentSessionId && !row.pinned)
-      assert.ok(mainRoots.length >= 42, 'the seeded main-Agent Sessions are listed')
-      assert.deepEqual([groups[0].rows, groups[0].count], [[], mainRoots.length], 'a collapsed group keeps its count')
+      assert.ok(mainRoots.length >= 56, 'the seeded main-Agent Sessions are listed')
+      assert.equal(groups[2].count, mainRoots.length, 'a group header keeps its member count')
+      assert.ok(groups[2].rows.length <= 5, 'an initial window holds at most five members')
       // Pinned rows keep their own section, outside the groups.
       assert.equal(await sectionOf(page, 'starred'), 'pinned')
       assert.equal(await page.$('[data-session-agent-tag]'), null, 'Agent groups show no Agent tags')
@@ -177,6 +212,7 @@ test('Agent groups list the main Agent first, start with the Agent main and keep
       assert.equal(geometry.pinned, geometry.label, 'Pinned uses the same section header')
       assert.equal(geometry.chevronInColumn, true, JSON.stringify(geometry))
       assert.ok(geometry.height >= 28 && geometry.height <= 32, JSON.stringify(geometry))
+      await capture(page, `grouping-agent-${density}`)
 
       await expand(page, 'grp/loose')
       await page.waitForSelector(`${groupSelector('grp')} ${rowSelector('visitor')}`, { timeout: 10_000 })
@@ -188,7 +224,99 @@ test('Agent groups list the main Agent first, start with the Agent main and keep
   }
 })
 
-test('Agent group headers create Sessions, open Agent settings and keep their collapsed state', async () => {
+test('Node groups order by activity, and a group without recent members opens by hand', async () => {
+  for (const [density, compact] of [['normal', 'true'], ['detailed', 'false']]) {
+    const page = await openList({ foxwarm_session_list_grouping_v1: 'node', foxwarm_session_list_compact_v1: compact, foxwarm_theme_selection_v3: dark })
+    try {
+      await page.waitForSelector(`${groupSelector('master')} ${rowSelector('grp/loose')}`, { timeout: 10_000 })
+      const [master, ...others] = await describeGroups(page)
+      assert.deepEqual([master.key, master.label, master.online], ['master', 'master', 'true'])
+      assert.equal(master.rows.includes('grp/real'), false, 'children stay under their parent')
+      assert.ok(master.rows.length <= 5, 'an initial window holds at most five members')
+      // The seeded Sessions of a Node missing from the directory are older than a day: the
+      // group renders collapsed with its member count.
+      assert.deepEqual(others.map(group => [group.key, group.label, group.online, group.count, group.rows]), [['retired-node', 'retired-node', 'false', 14, []]])
+      assert.equal(await groupExpanded(page, 'retired-node'), 'false')
+      assert.equal(await tagOf(page, 'grp/loose'), 'grp', 'Node groups keep Agent tags')
+      await capture(page, `grouping-node-${density}`)
+      await expand(page, 'grp/main')
+      await page.waitForSelector(`${groupSelector('master')} ${rowSelector('grp/real')}`, { timeout: 10_000 })
+    } finally {
+      await page.close()
+    }
+  }
+
+  const page = await openList({ foxwarm_session_list_grouping_v1: 'node' })
+  try {
+    await page.waitForSelector(`${groupSelector('retired-node')} [data-session-group-toggle]`, { timeout: 10_000 })
+    // Opening by hand shows the three most recent members; continuation adds ten.
+    await page.click(`${groupSelector('retired-node')} [data-session-group-toggle]`)
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-group="retired-node"] [data-session-id]').length === 3, { timeout: 10_000 })
+    assert.deepEqual(await groupRows(page, 'retired-node'), dormant(3))
+    assert.equal(await groupExpanded(page, 'retired-node'), 'true')
+    assert.equal(await groupMore(page, 'retired-node'), 'Show 10 more')
+    await page.click(`${groupSelector('retired-node')} [data-session-group-more]`)
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-group="retired-node"] [data-session-id]').length === 13, { timeout: 10_000 })
+    assert.deepEqual(await groupRows(page, 'retired-node'), dormant(13))
+    // An explicitly grown count survives a realtime refresh.
+    await refreshList(page, 'refresh-b')
+    assert.deepEqual(await groupRows(page, 'retired-node'), dormant(13))
+    assert.equal(await groupMore(page, 'retired-node'), 'Show 1 more')
+    // Collapsing discards the count; opening again starts from the opened window.
+    await page.click(`${groupSelector('retired-node')} [data-session-group-toggle]`)
+    await page.waitForFunction(() => !document.querySelector('[data-session-group="retired-node"] [data-session-id]'), { timeout: 10_000 })
+    await page.click(`${groupSelector('retired-node')} [data-session-group-toggle]`)
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-group="retired-node"] [data-session-id]').length === 3, { timeout: 10_000 })
+  } finally {
+    await page.close()
+  }
+})
+
+test('The current Session is revealed inside a group without recent members', async () => {
+  const page = await openList({ foxwarm_session_list_grouping_v1: 'node' })
+  try {
+    await page.waitForSelector(`${groupSelector('retired-node')} [data-session-group-toggle]`, { timeout: 10_000 })
+    await page.waitForFunction(() => !!window.foxwarmTest?.switchToSession)
+    await page.evaluate(() => window.foxwarmTest.switchToSession('app-e2e-dormant-05'))
+    // The focus path shows the current Session alone in its otherwise collapsed group.
+    await page.waitForSelector(`${groupSelector('retired-node')} ${rowSelector('app-e2e-dormant-05')}`, { timeout: 10_000 })
+    assert.deepEqual(await groupRows(page, 'retired-node'), ['app-e2e-dormant-05'])
+    assert.equal(await groupExpanded(page, 'retired-node'), 'true')
+    // A collapse by hand holds for the same current Session through refreshes.
+    await page.click(`${groupSelector('retired-node')} [data-session-group-toggle]`)
+    await page.waitForFunction(() => !document.querySelector('[data-session-group="retired-node"] [data-session-id]'), { timeout: 10_000 })
+    await refreshList(page, 'refresh-c')
+    assert.deepEqual(await groupRows(page, 'retired-node'), [])
+    // Selecting a Session in that group reveals it again, as a new active path does for a branch.
+    await page.evaluate(() => window.foxwarmTest.switchToSession('app-e2e-dormant-07'))
+    await page.waitForSelector(`${groupSelector('retired-node')} ${rowSelector('app-e2e-dormant-07')}`, { timeout: 10_000 })
+  } finally {
+    await page.close()
+  }
+})
+
+test('Flat groups list every Session of their group by its own time', async () => {
+  const flat = await openList({ foxwarm_session_list_grouping_v1: 'agent', foxwarm_session_list_view_mode_v1: 'flat-time', foxwarm_theme_selection_v3: dark })
+  try {
+    await flat.waitForSelector(`${groupSelector('grp')} ${rowSelector('grp/real')}`, { timeout: 10_000 })
+    const grp = (await describeGroups(flat)).find(group => group.key === 'grp')
+    assert.deepEqual(grp.rows, ['grp/loose', 'grp/second', 'grp/real', 'grp/main'])
+    assert.equal(await flat.$(`${groupSelector('grp')} ${rowSelector('visitor')}`), null, 'a Flat row is grouped by its own Agent')
+    // The main Agent's newest member is visitor; its window holds at most five rows.
+    const main = (await describeGroups(flat)).find(group => group.key === 'main')
+    assert.equal(main.rows[0], 'visitor')
+    // The restored current Session from the previous scenario is shown beside the window.
+    assert.ok(main.rows.filter(id => !id.startsWith('app-e2e-dormant-')).length <= 5, JSON.stringify(main.rows))
+    assert.equal(await flat.$(`${groupSelector('main')} ${rowSelector('starred')}`), null, 'pinned rows stay outside the groups')
+    await flat.click(`${groupSelector('main')} [data-session-group-toggle]`)
+    await flat.waitForFunction(() => !document.querySelector('[data-session-group="main"] [data-session-id]'), { timeout: 10_000 })
+    assert.equal(await flat.$('[data-session-agent-tag]'), null)
+  } finally {
+    await flat.close()
+  }
+})
+
+test('Agent group headers create Sessions, open Agent settings and keep a collapse through refreshes', async () => {
   const page = await openList({ foxwarm_session_list_grouping_v1: 'agent' })
   try {
     const header = await page.waitForSelector(`${groupSelector('beta')} [data-session-group-toggle]`, { timeout: 10_000 })
@@ -210,52 +338,20 @@ test('Agent group headers create Sessions, open Agent settings and keep their co
     await settings.click()
     await page.waitForSelector('[data-architecture-agent-inspector-id="beta"] [data-agent-tab-panel="settings"] [data-agent-settings-save]', { timeout: 10_000 })
 
+    // A collapse by hand holds through realtime refreshes, like a branch's, and keeps the count.
     await page.click(`${groupSelector('beta')} [data-session-group-toggle]`)
     await page.waitForFunction(() => !document.querySelector('[data-session-group="beta"] [data-session-id]'), { timeout: 10_000 })
-    assert.equal(await page.$eval(`${groupSelector('beta')} [data-session-group-toggle]`, button => button.getAttribute('aria-expanded')), 'false')
-    await page.reload({ waitUntil: 'domcontentloaded' })
-    await waitForWebUiReady(page)
-    await page.waitForSelector(`${groupSelector('grp')} ${rowSelector('grp/main')}`, { timeout: 10_000 })
-    assert.equal(await page.$(`${groupSelector('beta')} [data-session-id]`), null, 'a collapsed group stays collapsed')
-    assert.equal(await page.$eval(`${groupSelector('beta')} [data-session-group-count]`, element => element.textContent), '3')
+    assert.equal(await groupExpanded(page, 'beta'), 'false')
+    await refreshList(page, 'refresh-a')
+    assert.deepEqual(await groupRows(page, 'beta'), [], 'a collapsed group stays collapsed')
+    const betaRoots = (await api('GET', 'sessions')).sessions.filter(row => row.agent === 'beta' && !row.parentSessionId).length
+    assert.equal(await page.$eval(`${groupSelector('beta')} [data-session-group-count]`, element => element.textContent), String(betaRoots))
+    // Opening it by hand shows its recent members again, at most five.
+    await page.click(`${groupSelector('beta')} [data-session-group-toggle]`)
+    await page.waitForSelector(`${groupSelector('beta')} ${rowSelector('beta/refresh-a')}`, { timeout: 10_000 })
+    assert.equal((await groupRows(page, 'beta')).length, Math.min(5, betaRoots))
   } finally {
     await page.close()
-  }
-})
-
-test('Node groups show the Node state, and Flat groups every Session by its own group', async () => {
-  for (const [density, compact] of [['normal', 'true'], ['detailed', 'false']]) {
-    const page = await openList({ foxwarm_session_list_grouping_v1: 'node', foxwarm_session_list_compact_v1: compact, foxwarm_theme_selection_v3: dark })
-    try {
-      await page.waitForSelector(`${groupSelector('master')} ${rowSelector('grp/loose')}`, { timeout: 10_000 })
-      const [master, ...others] = await describeGroups(page)
-      assert.deepEqual([master.key, master.label, master.online], ['master', 'master', 'true'])
-      assert.deepEqual(others, [])
-      assert.equal(master.rows.includes('grp/real'), false, 'children stay under their parent')
-      assert.equal(await tagOf(page, 'grp/loose'), 'grp', 'Node groups keep Agent tags')
-      await expand(page, 'grp/main')
-      await page.waitForSelector(`${groupSelector('master')} ${rowSelector('grp/real')}`, { timeout: 10_000 })
-    } finally {
-      await page.close()
-    }
-  }
-
-  const flat = await openList({ foxwarm_session_list_grouping_v1: 'agent', foxwarm_session_list_view_mode_v1: 'flat-time', foxwarm_session_list_collapsed_groups_v1: JSON.stringify({ agent: ['main'] }), foxwarm_theme_selection_v3: dark })
-  try {
-    await flat.waitForSelector(`${groupSelector('grp')} ${rowSelector('grp/real')}`, { timeout: 10_000 })
-    const grp = (await describeGroups(flat)).find(group => group.key === 'grp')
-    assert.equal(grp.rows[0], 'grp/main')
-    assert.deepEqual([...grp.rows].sort(), ['grp/loose', 'grp/main', 'grp/real', 'grp/second'])
-    assert.equal(await flat.$(rowSelector('visitor')), null, 'a Flat row is grouped by its own Agent')
-    await flat.click(`${groupSelector('main')} [data-session-group-toggle]`)
-    await flat.waitForSelector(`${groupSelector('main')} ${rowSelector('visitor')}`, { timeout: 10_000 })
-    assert.equal((await describeGroups(flat))[0].rows[0], 'main', 'the Agent main leads its group')
-    assert.equal(await flat.$(`${groupSelector('main')} ${rowSelector('starred')}`), null, 'pinned rows stay outside the groups')
-    await flat.click(`${groupSelector('main')} [data-session-group-toggle]`)
-    await flat.waitForFunction(() => !document.querySelector('[data-session-group="main"] [data-session-id]'), { timeout: 10_000 })
-    assert.equal(await flat.$('[data-session-agent-tag]'), null)
-  } finally {
-    await flat.close()
   }
 })
 

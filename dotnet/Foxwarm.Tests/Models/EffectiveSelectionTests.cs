@@ -48,6 +48,8 @@ public sealed class EffectiveSelectionTests
                         ["targets"] = new JsonArray("a", "b"),
                         ["failureThreshold"] = 1,
                     },
+                    // A string alias of the same leaf, under a different canonical key.
+                    ["same"] = "a/wire-a",
                 },
             },
             new JsonObject()
@@ -172,8 +174,9 @@ public sealed class EffectiveSelectionTests
         owner.Registry.TriggerOverride = _ => Task.CompletedTask;
         try
         {
+            // The bare key `a` is stored as `a/wire-a`; the alias `same` keeps a distinct raw key.
             await owner.UpdateSettingsAsync(
-                new JsonObject { ["model"] = "a", ["effort"] = "high" },
+                new JsonObject { ["model"] = "same", ["effort"] = "high" },
                 false
             );
             await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("seed"));

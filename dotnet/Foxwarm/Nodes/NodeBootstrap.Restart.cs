@@ -51,12 +51,24 @@ internal sealed partial class NodeBootstrap
         return result;
     }
 
+    // Interactive and Docker launchers run from a directory; without one, the command runs in the
+    // caller's current directory, as a new Node's command does.
+    private static bool OptionalDirectory(string? method) => method is "interactive" or "docker";
+
     internal JsonObject ExistingLaunch(JsonObject record, JsonObject body)
     {
-        var launch = LaunchInfo(record["launchInfo"]) ?? new JsonObject
+        var stored = LaunchInfo(record["launchInfo"]) ?? new JsonObject
         {
             ["method"] = SessionWait.Text(record["nodeType"]) == "shell-node" ? "shell" : "bareMetal",
         };
+        // Another method is another launcher, possibly on another machine: the stored paths and
+        // platform describe the previous one, so it starts from that method's defaults.
+        var switching = body.ContainsKey("method")
+            && SessionWait.Text(body["method"]) != SessionWait.Text(stored["method"]);
+        var launch = switching ? new JsonObject() : stored;
+        var requestedMethod = body.ContainsKey("method")
+            ? SessionWait.Text(body["method"])
+            : SessionWait.Text(stored["method"]);
         foreach (
             var key in new[]
             {
@@ -74,7 +86,11 @@ internal sealed partial class NodeBootstrap
                 || text.Any(c => c is '\0' or '\r' or '\n')
             )
                 throw new InvalidDataException("Enter a valid " + key + ".");
-            if (key == "installDir" && string.IsNullOrWhiteSpace(text))
+            if (
+                key == "installDir"
+                && string.IsNullOrWhiteSpace(text)
+                && !(OptionalDirectory(requestedMethod) && text.Length == 0)
+            )
                 throw new InvalidDataException("Enter an installation directory.");
             if (text.Length == 0)
                 launch.Remove(key);
@@ -83,11 +99,10 @@ internal sealed partial class NodeBootstrap
         }
         if (!LaunchMethods.Contains(SessionWait.Text(launch["method"])))
             throw new InvalidDataException("Choose a launch method.");
-        if (IsApp(launch))
+        var method = SessionWait.Text(launch["method"]);
+        if (IsApp(launch) || method is "shell" or "windowsShell" || OptionalDirectory(method))
             return launch;
-        launch["installDir"] ??= SessionWait.Text(launch["method"]) == "windows"
-            ? @"C:\foxwarm-node"
-            : LinuxInstallDirectory;
+        launch["installDir"] ??= method == "windows" ? @"C:\foxwarm-node" : LinuxInstallDirectory;
         return launch;
     }
 
@@ -109,26 +124,39 @@ internal sealed partial class NodeBootstrap
         // The app is started on its own computer and pairs through a link, never a command.
         if (IsApp(launch) || shell && auth is null)
             return result;
-        var directory = launch["installDir"]!.GetValue<string>();
+        var directory = SessionWait.Text(launch["installDir"]);
         var commands = Commands(
             url, id, directory, auth, storedCredentials: auth is null, launch: launch
         );
         var command = commands["commands"]![method]!.GetValue<string>();
         if (auth is null && method == "docker")
-            command = "cd " + Quote(directory) + " && docker compose"
-                + " --env-file " + Quote(SessionWait.Text(launch["envFile"]) ?? ".env")
-                + " -f " + Quote(SessionWait.Text(launch["composeFile"]) ?? "docker-compose.yaml")
-                + " up -d";
+            command = Compose(launch, "up -d");
         if (auth is null && method == "bareMetalInstall")
-        {
-            var serviceId = id.Trim('-');
-            if (serviceId.Length == 0)
-                serviceId = "node";
-            command = "systemctl "
-                + (SessionWait.Text(launch["serviceScope"]) == "system" ? "" : "--user ")
-                + "restart " + Quote("foxwarm-node-" + serviceId + ".service");
-        }
+            command = Systemctl(id, launch, "restart");
         result["command"] = command;
+        // How to stop this launcher once the Node connects another way; a foreground launcher stops
+        // in its own terminal and the background one with the command it printed.
+        if (auth is null && method is "docker" or "bareMetalInstall")
+            result["stopCommand"] = method == "docker"
+                ? Compose(launch, "down")
+                : Systemctl(id, launch, "disable --now");
         return result;
+    }
+
+    private static string Compose(JsonObject launch, string action) =>
+        (SessionWait.Text(launch["installDir"]) is { } directory ? "cd " + Quote(directory) + " && " : "")
+        + "docker compose"
+        + " --env-file " + Quote(SessionWait.Text(launch["envFile"]) ?? ".env")
+        + " -f " + Quote(SessionWait.Text(launch["composeFile"]) ?? "docker-compose.yaml")
+        + " " + action;
+
+    private static string Systemctl(string id, JsonObject launch, string action)
+    {
+        var serviceId = id.Trim('-');
+        if (serviceId.Length == 0)
+            serviceId = "node";
+        return "systemctl "
+            + (SessionWait.Text(launch["serviceScope"]) == "system" ? "" : "--user ")
+            + action + " " + Quote("foxwarm-node-" + serviceId + ".service");
     }
 }

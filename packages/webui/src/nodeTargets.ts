@@ -18,6 +18,11 @@ export type WebUiNodeTarget = {
   launch?: { method: string; platform?: string }
 }
 
+/** An approved native CLI or Shell Node, including the Foxwarm Node app, whose connection can be replaced. */
+export function canReconnectNode(node: WebUiNodeTarget): boolean {
+  return !!node.credentialManaged && (node.type === 'cli-node' || node.type === 'shell-node')
+}
+
 export type NodeTargetService = 'vscode-fs' | 'vscode-pty'
 
 const NODE_ID_RE = /^(?:[A-Za-z0-9._:-]{1,128}|[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/

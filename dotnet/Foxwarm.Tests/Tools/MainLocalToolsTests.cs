@@ -1197,7 +1197,11 @@ public sealed partial class MainLocalToolsTests
         Assert.Contains(calls, call => SessionWait.Text(call["name"]) == "session");
         Assert.Contains(source.History(), row => row["role"]?.GetValue<string>() == "tool");
 
-        Assert.Equal("b", coldAttached.Catalog.Get(target.Id)!["model"]!.GetValue<string>());
+        // Creation stores the canonical key of the single-model provider `b`.
+        Assert.Equal(
+            "b/wire-b",
+            coldAttached.Catalog.Get(target.Id)!["model"]!.GetValue<string>()
+        );
 
         var detached = await manager.ExecuteAgentToolAsync(
             source,

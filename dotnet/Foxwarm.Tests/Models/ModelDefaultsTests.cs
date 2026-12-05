@@ -301,6 +301,63 @@ public sealed class ModelDefaultsTests
         Assert.Equal("done", result.AssistantMessage!["parts"]![0]!["text"]!.ToString());
     }
 
+    [Fact]
+    public async Task One_target_alias_requests_use_the_leaf_request_settings()
+    {
+        // The alias accepts none of these fields; each comes from the leaf, its provider or the
+        // root defaults through the leaf's chain.
+        var catalog = HostModels.Parse(
+            Obj(
+                """
+                {"defaults":{"maxOutput":321},"providers":{"a":{"providerType":"openai-responses","baseUrl":"http://localhost/a","effort":{"allowed":["low","high"],"default":"high"},"extraHeaders":{"x-leaf":"provider"},"extraFields":{"leaf_field":"${TURN_ID}"},"models":["m"]},"alias":"a/m"}}
+                """
+            ),
+            new JsonObject()
+        );
+        using var http = new HttpClient(
+            new Handler(async request =>
+            {
+                Assert.Equal("/a/responses", request.RequestUri!.AbsolutePath);
+                Assert.Equal("provider", request.Headers.GetValues("x-leaf").Single());
+                var body = Obj(await request.Content!.ReadAsStringAsync());
+                Assert.Equal("m", body["model"]!.ToString());
+                Assert.Equal(321, body["max_output_tokens"]!.GetValue<int>());
+                Assert.Equal("turn", body["leaf_field"]!.ToString());
+                Assert.Equal("high", body["reasoning"]!["effort"]!.ToString());
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(
+                        "data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"content\":[{\"type\":\"output_text\",\"text\":\"done\"}]}]}}\n\n",
+                        Encoding.UTF8,
+                        "text/event-stream"
+                    ),
+                };
+            })
+        );
+        var owner = new ModelRequestOwner(
+            http,
+            new(new Uri("http://localhost"), "m", "a/m", "", "", 999),
+            new ModelRouting(),
+            (_, _) => Task.CompletedTask
+        );
+        var result = await owner.RequestAsync(
+            "s",
+            catalog,
+            "alias",
+            null,
+            "cache",
+            "turn",
+            [new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = "hi" }) }],
+            (_, _) => Task.FromResult("prompt"),
+            null,
+            null,
+            null,
+            null,
+            CancellationToken.None
+        );
+        Assert.Equal("done", result.AssistantMessage!["parts"]![0]!["text"]!.ToString());
+    }
+
     private sealed class Handler(Func<HttpRequestMessage, Task<HttpResponseMessage>> send)
         : HttpMessageHandler
     {

@@ -747,6 +747,16 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const hiddenRootCount = bounded ? (bounded.hasMoreRoots ? MORE_VISIBLE_ROOTS_STEP : 0) : listedRootSessions.length - visibleRootSessions.length
 
   const resolvedCurrentSessionId = currentSession ? resolveSessionId(currentSession) || currentSession : undefined
+  // A canonical current-Session change reopens its group if the user collapsed it, as it clears
+  // manual collapse along a branch path; refreshes for the same Session keep the collapse.
+  const revealedGroupSessionRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!groupView || grouping === 'none' || !resolvedCurrentSessionId || revealedGroupSessionRef.current === resolvedCurrentSessionId) return
+    const key = rowGroupKeys.get(resolvedCurrentSessionId)
+    if (key === undefined) return
+    revealedGroupSessionRef.current = resolvedCurrentSessionId
+    groupView.revealGroup(key)
+  }, [resolvedCurrentSessionId, rowGroupKeys, grouping, groupView?.revealGroup])
 
   const isDescendantOf = (candidateSessionId: string | null | undefined, ancestorSessionId: string | null | undefined): boolean => {
     if (!candidateSessionId || !ancestorSessionId || candidateSessionId === ancestorSessionId) return false
@@ -1292,10 +1302,13 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <>
         {pinnedRoots.length > 0 && renderPinnedSection(pinnedRoots, true)}
         {view.groups.map(group => {
-          const collapsed = view.collapsed.has(group.key)
           const members = (byGroup.get(group.key) || []).map(rootFor).filter((session): session is Session => !!session)
           const page = view.pages.get(group.key)
-          const remaining = page?.nextCursor ? Math.max(1, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
+          // Like a branch, a group without recently active members (and not holding the current
+          // Session's path) renders collapsed with its count until opened by hand.
+          const disclosure = view.disclosure.get(group.key)
+          const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
+          const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
           const label = group.label
           return (
@@ -1304,7 +1317,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 label={label}
                 disclosureColumn={disclosureColumn}
                 collapsed={collapsed}
-                onToggle={() => view.toggleGroup(group.key)}
+                onToggle={() => collapsed ? view.expandGroup(group.key) : view.collapseGroup(group.key)}
                 toggleLabel={collapsed ? t('sessionList.group.expand', { label }) : t('sessionList.group.collapse', { label })}
                 title={agentGroup ? t('common.agentLabel', { agent: group.key }) : group.key === label ? t('common.nodeLabel', { node: group.key }) : t('sessionList.group.nodeWithId', { label, node: group.key })}
                 count={group.count}

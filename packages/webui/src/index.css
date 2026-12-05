@@ -22,6 +22,8 @@
   --foxwarm-content-width: 1100px;
   --foxwarm-content-gutter: 1rem;
   --foxwarm-context-minimap-width: 20px;
+  /* The usage label below the desktop overview column (minimap or turn scrollbar). */
+  --foxwarm-context-usage-height: 22px;
 
   /*
    * Runtime visual-viewport top offset. On iOS the visual viewport can shift
@@ -347,11 +349,35 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
   --tw-prose-pre-bg: var(--foxwarm-color-assistant-code-surface);
 }
 
-.foxwarm-assistant-message-markdown :where(code):not(:where(pre *)) {
+/* Inline code is marked by its own fill, not by quote characters (Typography's backticks are
+ * disabled in tailwind.config.js). Padding and radius are the same on every Markdown surface.
+ * Assistant replies, including communication cards, use the theme's inline-code fill, which the
+ * theme runtime derives from the inline-code surface (`--foxwarm-inline-code-fill`). Other surfaces
+ * (reasoning, context blocks, questions) and the console treatment, whose input-colored fill is close
+ * to the message surface, tint the code with its own text color instead. */
+.foxwarm-markdown :where(code):not(:where(pre *, [class~="not-prose"] *)) {
   border-radius: var(--foxwarm-radius-small-px);
-  background: var(--foxwarm-color-inline-code-surface);
-  color: var(--foxwarm-color-inline-code-text);
   padding: 0.1em 0.25em;
+  background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent), color-mix(in srgb, currentColor 10%, transparent));
+}
+
+.foxwarm-assistant-message-markdown :where(code):not(:where(pre *)) {
+  background-color: var(--foxwarm-inline-code-fill, var(--foxwarm-color-inline-code-surface));
+  background-image: none;
+  color: var(--foxwarm-color-inline-code-text);
+}
+
+html[data-foxwarm-component-treatment="console"] .foxwarm-assistant-message-markdown :where(code):not(:where(pre *)) {
+  background-image: linear-gradient(color-mix(in srgb, currentColor 10%, transparent), color-mix(in srgb, currentColor 10%, transparent));
+}
+
+/* Answers shown in a user bubble keep the bubble's foreground on a darker shade of the bubble, which
+ * keeps light bubble text readable. This must win over the console treatment's inline-code fill,
+ * a light input color that made such code unreadable. */
+html:root .foxwarm-markdown.foxwarm-question-user-content :where(code):not(:where(pre *)) {
+  background-color: transparent !important;
+  background-image: linear-gradient(rgb(0 0 0 / 0.18), rgb(0 0 0 / 0.18));
+  color: var(--foxwarm-color-user-text) !important;
 }
 
 @container foxwarm-chat (min-width: 768px) {
@@ -427,7 +453,7 @@ html .foxwarm-markdown.foxwarm-question-user-content :is(a, a:hover) {
   .foxwarm-context-scrollbar {
     position: relative;
     width: 100%;
-    height: calc(100% - 22px);
+    height: calc(100% - var(--foxwarm-context-usage-height));
     min-height: 24px;
     overflow: hidden;
     cursor: pointer;
@@ -3125,11 +3151,29 @@ body:has([data-foxwarm-popup-framed]) .foxwarm-frame-strip { background: transpa
   pointer-events: none;
 }
 
+/* In the desktop column the context usage label sits below the turn scrollbar. The rail always
+ * ends above its slot, even before the label mounts, so its window size, caps and overview
+ * measure one stable track. */
+.foxwarm-context-usage-slot {
+  display: none;
+}
+
 @container foxwarm-chat (min-width: 768px) {
   .foxwarm-context-scrollbar-overlay .foxwarm-turn-rail-shell {
     right: calc(-1 * (var(--foxwarm-content-gutter) + var(--foxwarm-context-minimap-width)));
     width: var(--foxwarm-context-minimap-width);
-    height: 100cqh;
+    height: calc(100cqh - var(--foxwarm-context-usage-height));
+  }
+
+  .foxwarm-context-usage-slot {
+    display: block;
+    position: absolute;
+    top: calc(100cqh - var(--foxwarm-context-usage-height));
+    right: calc(-1 * (var(--foxwarm-content-gutter) + var(--foxwarm-context-minimap-width)));
+    width: var(--foxwarm-context-minimap-width);
+    height: var(--foxwarm-context-usage-height);
+    pointer-events: auto;
+    z-index: 30;
   }
 }
 

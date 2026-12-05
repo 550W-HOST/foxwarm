@@ -1,5 +1,6 @@
 import test, { after, before } from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdir } from 'node:fs/promises'
 import { startChatFixture } from './chatFixture.mjs'
 
 // The Conversation turn scrollbar in the actual Chat. By default 600 Archive rows alternate
@@ -18,10 +19,15 @@ before(async () => {
 
 after(() => fixture?.close())
 
-async function openChat({ touch = false, turns = 300, width, height = 760, locale, fullWidth = true, range, pageSize, delayEarlier = false } = {}) {
+// Active history for the context usage cases: the newest model row carries provider usage
+// that the Archive rows lack, and the Agent memory is over its threshold.
+const USAGE_ROW_SEQ = 598
+const OVER_THRESHOLD_MEMORY = { bytes: 21600, estimatedTokens: 7128, contextFraction: 0.2, thresholdFraction: 0.15, overThreshold: true }
+
+async function openChat({ touch = false, turns = 300, width, height = 760, locale, fullWidth = true, range, pageSize, delayEarlier = false, view, usage = false, delayTurns = false, failTurns = false, waitForRail = !view && !delayTurns && !failTurns } = {}) {
   const page = await browser.newPage()
   await page.setViewport({ width: width ?? (touch ? 390 : 1000), height, hasTouch: touch })
-  await page.evaluateOnNewDocument((turns, fullWidth, range, pageSize, delayEarlier) => {
+  await page.evaluateOnNewDocument((turns, fullWidth, range, pageSize, delayEarlier, delayTurns, failTurns) => {
     if (pageSize) window.fixtureTurnPageSize = pageSize
     if (delayEarlier) window.fixtureDelayEarlierTurns = true
     if (turns !== 300) window.fixtureArchiveOverride = Array.from({ length: turns * 2 }, (_, index) => ({ role: index % 2 ? 'model' : 'user', parts: [{ text: 'Original narrative ' + (index + 1) + ' ' + 'Readable history. '.repeat(5) }], __meta: { seq: index + 1, timestamp: 1700000000000 + index } }))
@@ -31,14 +37,20 @@ async function openChat({ touch = false, turns = 300, width, height = 760, local
     // Pages share the fixture origin's storage; each starts from its own range.
     if (range) localStorage.setItem('foxwarm.turnRail.range', range)
     else localStorage.removeItem('foxwarm.turnRail.range')
-  }, turns, fullWidth, range, pageSize, delayEarlier)
-  await page.goto(`${fixtureUrl}?continuous=1`, { waitUntil: 'load' })
+    if (delayTurns) window.fixtureDelayTurns = true
+    if (failTurns) window.fixtureFailTurns = true
+  }, turns, fullWidth, range, pageSize, delayEarlier, delayTurns, failTurns)
+  await page.goto(`${fixtureUrl}?continuous=1${view ? `&view=${view}` : ''}`, { waitUntil: 'load' })
   if (locale) await page.evaluate(locale => window.setFixtureLocale(locale), locale)
   await page.waitForFunction(() => window.fixtureHistoryRequestCount === 1)
-  await page.evaluate(rows => {
-    window.resolveFixtureHistory(0, [{ role: 'model', parts: [{ text: 'Generated summary, not original history' }], __meta: { contextBlock: { id: 1, level: 1, sourceKind: 'message', rawStartSeq: 1, rawEndSeq: rows - 6 } } }, ...window.fixtureArchive.slice(-6)], 1, { latestSeq: rows })
-  }, turns * 2)
+  await page.evaluate((rows, usage, usageSeq, memorySize) => {
+    const active = window.fixtureArchive.slice(-6).map(message => usage && message.__meta.seq === usageSeq
+      ? { ...message, __meta: { ...message.__meta, usage: { inputTokens: 300, cachedTokens: 100, outputTokens: 20 } } }
+      : message)
+    window.resolveFixtureHistory(0, [{ role: 'model', parts: [{ text: 'Generated summary, not original history' }], __meta: { contextBlock: { id: 1, level: 1, sourceKind: 'message', rawStartSeq: 1, rawEndSeq: rows - 6 } } }, ...active], 1, { latestSeq: rows, ...(usage ? { memorySize } : {}) })
+  }, turns * 2, usage, USAGE_ROW_SEQ, OVER_THRESHOLD_MEMORY)
   await page.waitForSelector(`[data-chat-message-anchor-key="seq-local-${turns * 2}"]`)
+  if (!waitForRail) return page
   await page.waitForSelector('.foxwarm-turn-rail-tick, .foxwarm-turn-rail-groove')
   await page.waitForFunction(() => document.querySelector('.foxwarm-turn-rail-current')?.getAttribute('data-turn-index') !== null)
   return page
@@ -486,4 +498,138 @@ test('All turns loads every earlier page and spreads every turn over the rail', 
   await waitForTurnAtTop(page, 201)
   await waitForCurrent(page, 100)
   await page.close()
+})
+
+/** The usage label, its legend and whether the legend is open. */
+const usageLabel = page => page.evaluate(() => {
+  const button = document.querySelector('.foxwarm-context-scrollbar-info-button')
+  if (!button) return null
+  const tooltip = button.parentElement.querySelector('.foxwarm-context-scrollbar-tooltip')
+  return {
+    name: button.getAttribute('aria-label'),
+    text: button.textContent,
+    usage: button.getAttribute('data-context-usage'),
+    warning: button.getAttribute('data-memory-warning'),
+    color: getComputedStyle(button).color,
+    legend: tooltip.textContent,
+    rows: [...tooltip.querySelectorAll('.foxwarm-context-scrollbar-legend-row')].map(row => row.textContent),
+    open: getComputedStyle(tooltip).display !== 'none',
+  }
+})
+
+const box = (page, selector) => page.$eval(selector, element => { const { left, top, right, bottom, width, height } = element.getBoundingClientRect(); return { left, top, right, bottom, width, height } })
+const overlaps = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
+test('Conversation shows the context usage label below the turn scrollbar, with the legend Detailed shows for the Session', async () => {
+  const detailed = await openChat({ view: 'detailed', usage: true })
+  await detailed.waitForSelector('.foxwarm-context-scrollbar-shell .foxwarm-context-scrollbar-info-button')
+  const expected = await usageLabel(detailed)
+  const detailedButton = await box(detailed, '.foxwarm-context-scrollbar-info-button')
+  await detailed.close()
+  assert.equal(expected.usage, 'measured')
+  assert.match(expected.name, /^Context usage \d+%, show details$/)
+  assert.equal(expected.warning, 'true')
+  assert.match(expected.legend, /system prompt snapshot0\.\dK \([1-9]\d*%\)/, 'the persistent snapshot counts toward the context')
+
+  const page = await openChat({ usage: true })
+  await page.waitForSelector('.foxwarm-context-usage-slot .foxwarm-context-scrollbar-info-button')
+  const label = await usageLabel(page)
+  assert.deepEqual({ ...label, open: false }, { ...expected, open: false }, 'the same usage, warning colour and legend as Detailed, from active history rather than the loaded Archive rows')
+  assert.equal(label.open, false)
+  assert.equal(await page.$$eval('[role="scrollbar"]', elements => elements.length), 0, 'no context overview is mounted')
+
+  // Hover and keyboard focus open the legend; pressing the label never navigates.
+  const slot = await box(page, '.foxwarm-context-usage-slot')
+  const button = await box(page, '.foxwarm-context-usage-slot .foxwarm-context-scrollbar-info-button')
+  await page.mouse.move(button.left + button.width / 2, button.top + button.height / 2)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-context-usage-slot .foxwarm-context-scrollbar-tooltip')).display !== 'none')
+  const scrollTop = await page.$eval('.foxwarm-chat-messages', element => element.scrollTop)
+  await page.mouse.down()
+  assert.equal(await page.$('.foxwarm-turn-rail-shell[data-turn-rail-pressed]'), null, 'the press does not reach the rail')
+  await page.mouse.up()
+  await new Promise(resolve => setTimeout(resolve, 200))
+  assert.equal(await page.$eval('.foxwarm-chat-messages', element => element.scrollTop), scrollTop)
+  assert.equal(await page.$('[data-chat-scroll-button="bottom"]'), null, 'follow stays attached')
+  await page.mouse.move(400, 300)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.foxwarm-context-usage-slot .foxwarm-context-scrollbar-tooltip')).display === 'none')
+  await page.focus('.foxwarm-context-usage-slot .foxwarm-context-scrollbar-info-button')
+  assert.equal((await usageLabel(page)).open, true, 'keyboard focus opens the legend')
+
+  if (process.env.FOXWARM_E2E_SCREENSHOT_DIR) {
+    await mkdir(process.env.FOXWARM_E2E_SCREENSHOT_DIR, { recursive: true })
+    for (const mode of ['light', 'dark']) {
+      await page.evaluate(mode => window.initializeFixtureTheme(mode), mode)
+      await page.mouse.move(button.left + button.width / 2, button.top + button.height / 2)
+      await new Promise(resolve => setTimeout(resolve, 150))
+      await page.screenshot({ path: `${process.env.FOXWARM_E2E_SCREENSHOT_DIR}/conversation-context-usage-${mode}.png` })
+    }
+  }
+
+  // The label takes the bottom of the column; the rail ends above it.
+  const container = await box(page, '.foxwarm-chat-messages')
+  const shell = await box(page, '.foxwarm-turn-rail-shell')
+  assert.equal(slot.width, 20)
+  assert.ok(Math.abs(slot.right - container.right) < 0.5, 'the label sits in the scroller\'s right column')
+  assert.deepEqual(button, detailedButton, 'where Detailed draws it')
+  assert.ok(Math.abs(shell.bottom - slot.top) < 0.5 && Math.abs(slot.height - 22) < 0.5, `the rail ends where the label starts: ${shell.bottom} / ${slot.top}`)
+  assert.ok(button.top >= slot.top && button.bottom <= slot.bottom, 'the label stays in its slot')
+  await page.close()
+})
+
+test('the rail sizes its window, caps and the scroll buttons around the usage label', async () => {
+  const page = await openChat({ usage: true })
+  await page.waitForSelector('.foxwarm-context-usage-slot .foxwarm-context-scrollbar-info-button')
+  // Jump to the first turn so the lower cap and both scroll buttons show.
+  await page.focus('.foxwarm-turn-rail-focus')
+  await page.keyboard.press('Home')
+  await page.keyboard.press('Enter')
+  await page.waitForSelector('[data-chat-scroll-button="bottom"]')
+  await page.$eval('.foxwarm-chat-messages', element => { element.scrollTop -= 400 })
+  await page.waitForSelector('[data-chat-scroll-button="top"]')
+  await page.waitForSelector('.foxwarm-turn-rail-cap[data-cap="later"]')
+  const rail = await railState(page)
+  assert.equal(rail.indices.length, Math.floor((rail.railHeight - 12 - 60) / 8), `the window fits the shorter track: ${rail.indices.length} turns on ${rail.railHeight}px`)
+  const slot = await box(page, '.foxwarm-context-usage-slot')
+  const cap = await box(page, '.foxwarm-turn-rail-cap[data-cap="later"]')
+  assert.ok(cap.bottom <= slot.top, `the lower cap ends above the label: ${cap.bottom} / ${slot.top}`)
+  for (const name of ['top', 'bottom']) {
+    const button = await box(page, `[data-chat-scroll-button="${name}"]`)
+    assert.ok(!overlaps(button, slot) && button.right <= slot.left - 4, `${name} button clears the label`)
+  }
+  // The lower cap still opens every turn.
+  const capCentre = { x: cap.left + cap.width / 2, y: cap.top + cap.height / 2 }
+  await page.mouse.click(capCentre.x, capCentre.y)
+  await page.waitForSelector('.foxwarm-turn-rail[data-overview]')
+  await page.close()
+})
+
+test('the usage label shows while the turn index loads, and leaves with the rail column', async () => {
+  const loading = await openChat({ usage: true, delayTurns: true })
+  await loading.waitForSelector('.foxwarm-context-usage-slot .foxwarm-context-scrollbar-info-button')
+  assert.equal(await loading.$('.foxwarm-turn-rail-shell'), null, 'the index is still loading')
+  assert.equal(await loading.$eval('.foxwarm-chat-messages', element => element.getAttribute('data-show-system-scrollbar')), 'false')
+  const container = await box(loading, '.foxwarm-chat-messages')
+  const slot = await box(loading, '.foxwarm-context-usage-slot')
+  assert.ok(Math.abs(slot.right - container.right) < 0.5 && slot.width === 20, 'in the reserved column')
+  await loading.evaluate(() => window.resolveFixtureTurns())
+  await loading.waitForSelector('.foxwarm-turn-rail-tick, .foxwarm-turn-rail-groove')
+  assert.ok(Math.abs((await box(loading, '.foxwarm-turn-rail-shell')).bottom - slot.top) < 0.5, 'the rail arrives above the label')
+  // Turning the rail off returns the native scrollbar and its column, and the label with it.
+  await loading.evaluate(() => { localStorage.setItem('foxwarm.turnRail.show', 'false'); window.dispatchEvent(new Event('foxwarm-turn-rail-settings')) })
+  await loading.waitForFunction(() => !document.querySelector('.foxwarm-turn-rail-shell'))
+  assert.equal(await loading.$('.foxwarm-context-scrollbar-info-button'), null, 'no column, no label')
+  assert.equal(await loading.$eval('.foxwarm-chat-messages', element => element.getAttribute('data-show-system-scrollbar')), 'true')
+  await loading.evaluate(() => localStorage.removeItem('foxwarm.turnRail.show'))
+  await loading.close()
+
+  // A failed index returns the native scrollbar without the column.
+  const failed = await openChat({ usage: true, failTurns: true })
+  await failed.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.getAttribute('data-show-system-scrollbar') === 'true')
+  assert.equal(await failed.$('.foxwarm-context-scrollbar-info-button'), null)
+  await failed.close()
+
+  // Below the 768px band, as in Detailed, there is no label.
+  const narrow = await openChat({ usage: true, width: 600 })
+  assert.equal(await narrow.$('.foxwarm-context-scrollbar-info-button'), null)
+  await narrow.close()
 })

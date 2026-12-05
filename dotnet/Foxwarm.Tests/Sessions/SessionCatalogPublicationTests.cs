@@ -37,20 +37,20 @@ public sealed class SessionCatalogPublicationTests
         manager.Catalog.BeforeAuthorityProjection = _ =>
             throw new IOException("Owned projection fault.");
         await Assert.ThrowsAsync<AuthorityCommittedException>(() =>
-            runtime.UpdateSettingsAsync(owner.Id, new JsonObject { ["model"] = "b" })
+            runtime.UpdateSettingsAsync(owner.Id, new JsonObject { ["model"] = "b/wire-b" })
         );
-        Assert.Equal("b", owner.Entry.Snapshot().AuthorityEnvelope["model"]!.GetValue<string>());
+        Assert.Equal("b/wire-b", owner.Entry.Snapshot().AuthorityEnvelope["model"]!.GetValue<string>());
         Assert.Null(manager.Catalog.Get(owner.Id)!["model"]);
         Assert.False(owner.Entry.Snapshot().Busy);
         Assert.Equal(
-            "b",
+            "b/wire-b",
             new SessionListQueries(runtime).Projection(owner.Id)!["model"]!.GetValue<string>()
         );
         Assert.Single(manager.LocalProjections());
         var root = JsonNode.Parse(
             await File.ReadAllTextAsync(Path.Combine(data, "state", "sessions", owner.Id + ".json"))
         )!;
-        Assert.Equal("b", root["model"]!.GetValue<string>());
+        Assert.Equal("b/wire-b", root["model"]!.GetValue<string>());
         // A separately instantiated real cold owner reads catalog membership + newer JSON.
         // The source Manager is deliberately kept unchanged: no copy or projection retry is used.
         await using var cold = new SessionManager(data, work, options, models);
@@ -58,7 +58,7 @@ public sealed class SessionCatalogPublicationTests
         Assert.Empty(cold.Owners());
         await cold.RequiredAsync(owner.Id);
         Assert.Equal(
-            "b",
+            "b/wire-b",
             new SessionListQueries(new SessionRuntime(cold)).Projection(owner.Id)![
                 "model"
             ]!.GetValue<string>()
@@ -68,7 +68,7 @@ public sealed class SessionCatalogPublicationTests
         manager.Catalog.BeforeAuthorityProjection = null;
         await owner.Entry.SaveLane.SaveStrictAsync();
         owner.PublishStateChanged();
-        Assert.Equal("b", manager.Catalog.Get(owner.Id)!["model"]!.GetValue<string>());
+        Assert.Equal("b/wire-b", manager.Catalog.Get(owner.Id)!["model"]!.GetValue<string>());
         Assert.Empty(manager.LocalProjections());
     }
 

@@ -43,10 +43,11 @@ internal static class SessionPresentation
             ["pinned"] = meta.Pinned,
             ["sidebarOrder"] = meta.SidebarOrder,
             ["runtimeState"] = runtime,
-            ["model"] = meta.Model,
+            // Stored lookup aliases are reported under their canonical keys.
+            ["model"] = catalog.Canonical(meta.Model),
             ["modelKey"] =
                 meta.Model is not null && catalog.Contains(meta.Model)
-                    ? meta.Model
+                    ? catalog.Canonical(meta.Model)
                     : catalog.DefaultKey,
             ["defaultModelKey"] = catalog.DefaultKey,
             ["effort"] = meta.Effort,
@@ -71,12 +72,13 @@ internal static class SessionPresentation
             result["questions"] = questions.DeepClone();
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
             result["lastReplyExcerpt"] = lastReplyExcerpt;
-        var policyModel = meta.Runtime == ClaudeRuntimeState.Kind ? null : meta.Model;
+        var policyModel =
+            meta.Runtime == ClaudeRuntimeState.Kind ? null : catalog.Canonical(meta.Model);
         var settings = new JsonObject
         {
             ["model"] = policyModel,
             ["effort"] = meta.Effort,
-            ["childModelDefault"] = meta.ChildModel,
+            ["childModelDefault"] = catalog.Canonical(meta.ChildModel),
             ["childEffortDefault"] = meta.ChildEffort,
             ["compactThresholdTokens"] = meta.CompactThreshold,
         };
@@ -94,11 +96,12 @@ internal static class SessionPresentation
             hops.Add(parent);
             parentId = parent.ParentSessionId;
         }
-        var effectiveRaw = meta.ChildModel ?? policyModel;
+        var childModels = hops.Select(hop => catalog.Canonical(hop.ChildModel)).ToArray();
+        var effectiveRaw = childModels[0] ?? policyModel;
         var supplier = 0;
         if (effectiveRaw is not null)
             for (var index = 0; index < hops.Count; index++)
-                if (hops[index].ChildModel == effectiveRaw)
+                if (childModels[index] == effectiveRaw)
                     supplier = index;
         result["childPolicyChain"] = new JsonArray(
             hops.Select(
@@ -109,14 +112,16 @@ internal static class SessionPresentation
                                 ["level"] = index == 0 ? "session" : "inherited",
                                 ["sessionId"] = hop.Id,
                                 ["modelKey"] =
-                                    hop.Runtime == ClaudeRuntimeState.Kind ? null : hop.Model,
+                                    hop.Runtime == ClaudeRuntimeState.Kind
+                                        ? null
+                                        : catalog.Canonical(hop.Model),
                                 ["effort"] = hop.Effort,
-                                ["childModelDefault"] = hop.ChildModel,
+                                ["childModelDefault"] = childModels[index],
                                 ["childEffortDefault"] = hop.ChildEffort,
                                 ["source"] =
-                                    hop.ChildModel is null ? "follow-parent"
+                                    childModels[index] is null ? "follow-parent"
                                     : index + 1 < hops.Count
-                                    && hops[index + 1].ChildModel == hop.ChildModel
+                                    && childModels[index + 1] == childModels[index]
                                         ? "inherited"
                                     : "explicit",
                                 ["supplies"] = index == supplier,

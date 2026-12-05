@@ -46,10 +46,15 @@ const fixtureMarkup = `
         <pre><code class="language-js">const contextBlock = true;</code></pre>
       </div>
     </section>
-    <section id="assistant-markdown" class="foxwarm-assistant-message-markdown">
+    <section id="assistant-markdown" class="foxwarm-assistant-message-markdown" style="background: var(--foxwarm-color-assistant-surface)">
       <div class="foxwarm-markdown prose prose-sm dark:prose-invert max-w-none prose-pre:bg-fw-assistant-code-surface prose-pre:text-fw-assistant-code-text">
         <p>Inline <code>assistant_inline()</code></p>
         <pre><code class="language-js">const assistant = true;</code></pre>
+      </div>
+    </section>
+    <section id="user-answer" style="background: var(--foxwarm-color-user-surface); padding: 8px">
+      <div class="foxwarm-markdown prose prose-sm dark:prose-invert max-w-none foxwarm-question-user-content text-fw-user-text" style="--tw-prose-body: var(--foxwarm-color-user-text); --tw-prose-code: var(--foxwarm-color-user-text)">
+        <p>Answer <code>user_inline()</code></p>
       </div>
     </section>
   </main>
@@ -112,6 +117,8 @@ async function readComputedStyles() {
         return {
           color: style.color,
           backgroundColor: style.backgroundColor,
+          before: getComputedStyle(element, '::before').content,
+          after: getComputedStyle(element, '::after').content,
         }
       }
       const markdownStyle = getComputedStyle(markdown)
@@ -148,6 +155,30 @@ function assertReadable550aBlock(sample, expectedForeground, expectedBackground)
     `expected readable block code, received ${sample.blockCode.color} on ${sample.blockCode.backgroundColor}`,
   )
 }
+
+// Rendered colors: the inline-code fill (left padding) and the background just before the element.
+async function sampleInlineCode(sectionIds) {
+  const boxes = await page.evaluate(ids => ids.map(id => {
+    const code = document.querySelector(`#${id} p code`)
+    const rect = code.getBoundingClientRect()
+    return { id, x: rect.x, y: rect.y + rect.height / 2, color: getComputedStyle(code).color }
+  }), sectionIds)
+  const png = await page.screenshot({ encoding: 'base64' })
+  return page.evaluate(async ({ png, boxes }) => {
+    const image = new Image()
+    image.src = `data:image/png;base64,${png}`
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width
+    canvas.height = image.height
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0)
+    const pixel = (x, y) => `rgb(${[...context.getImageData(Math.round(x), Math.round(y), 1, 1).data.slice(0, 3)].join(', ')})`
+    return Object.fromEntries(boxes.map(box => [box.id, { color: box.color, fill: pixel(box.x + 1, box.y), outside: pixel(box.x - 3, box.y) }]))
+  }, { png, boxes })
+}
+
+const colorDistance = (first, second) => parseRgb(first).reduce((sum, channel, index) => sum + Math.abs(channel - parseRgb(second)[index]), 0)
 
 before(async () => {
   const assetNames = await readdir(assetsDirectory)
@@ -226,6 +257,35 @@ test('550A Mono retains the redesigned light and dark Markdown code pairings', a
     [dark.assistant.pre.color, dark.assistant.pre.backgroundColor],
     ['rgb(219, 226, 222)', 'rgb(20, 23, 22)'],
   )
+})
+
+test('inline code has no generated backticks and keeps its own surface in assistant replies', async () => {
+  for (const style of ['default', '550a', '550a-mono']) {
+    for (const dark of [false, true]) {
+      await applyTheme({ style, dark })
+      const styles = await readComputedStyles()
+      for (const [surface, sample] of Object.entries({ message: styles.message, processing: styles.processing, contextBlock: styles.contextBlock, assistant: styles.assistant })) {
+        assert.deepEqual([sample.inlineCode.before, sample.inlineCode.after], ['none', 'none'], `${style} ${dark ? 'dark' : 'light'} ${surface}`)
+      }
+      const { backgroundColor } = styles.assistant.inlineCode
+      assert.ok(!/^rgba\(0, 0, 0, 0\)$|^transparent$/.test(backgroundColor), `${style} ${dark ? 'dark' : 'light'} assistant inline code needs a surface, received ${backgroundColor}`)
+    }
+  }
+})
+
+test('inline code fill stays visible on every Markdown surface, and readable in user-bubble answers', async () => {
+  for (const style of ['default', '550a', '550a-mono']) {
+    for (const dark of [false, true]) {
+      await applyTheme({ style, dark })
+      const samples = await sampleInlineCode(['message-reasoning', 'context-block', 'assistant-markdown', 'user-answer'])
+      for (const [surface, sample] of Object.entries(samples)) {
+        const label = `${style} ${dark ? 'dark' : 'light'} ${surface}`
+        assert.ok(colorDistance(sample.fill, sample.outside) >= 15, `${label}: inline code fill ${sample.fill} is indistinguishable from ${sample.outside}`)
+      }
+      const answer = samples['user-answer']
+      assert.ok(contrastRatio(answer.color, answer.fill) >= 3, `${style} ${dark ? 'dark' : 'light'} user-bubble inline code: ${answer.color} on ${answer.fill}`)
+    }
+  }
 })
 
 test('default light and dark retain their Typography and assistant code-block rules', async () => {
