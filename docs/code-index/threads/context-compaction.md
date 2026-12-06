@@ -145,6 +145,8 @@ Block merges ignore the earlier same-level segment barriers: non-candidate rows 
 
 [2026-12-06, user-approved] The compaction prompt directs the planner to record source-backed facts and explicitly stated standing preferences while omitting setup failures, resolved errors, and conclusions that tools or features do not work.
 
+[2026-12-06, proposals v1] The same rule also limits facts to ones that still hold after the current work ends (decisions that only shape the work stay in the summary), leaves out what the instructions or Agent memory already state, and records a procedure or quirk as the working command and its condition. The `submit_compact_plan` schema and fact kinds are unchanged, so tool declarations stay the same.
+
 Durable compact facts belong only in the `memoryFacts` array of their matching `replaceAsBlocks` entry.
 
 - The planner does not submit a top-level fact payload or repeat facts in summary prose.
