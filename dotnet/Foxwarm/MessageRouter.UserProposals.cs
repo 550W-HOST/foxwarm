@@ -193,4 +193,49 @@ internal sealed partial class MessageRouter
             $"⚙️ Review settings for `{agent}`: review {(settings.Enabled ? "on" : "off")}, fact promotion {(settings.WeeklyFacts ? "weekly" : "off")}."
         );
     }
+
+    private async Task ProposalsFactsAsync(UserCommand command)
+    {
+        var agent = await ProposalAgentAsync(command);
+        if (!Proposals.Settings(agent).Enabled)
+            throw new UserCommandException(
+                $"❌ Review is off for `{agent}`. Turn it on with `/proposals settings --agent-name {agent} --review on`."
+            );
+        await StartRunAsync(
+            command,
+            ProposalService.FactKey(agent),
+            token => Proposals.RunFactPromotionAsync(agent, token),
+            $"🔎 Fact promotion for `{agent}` started. I'll post the result here when it finishes.",
+            $"⚠️ Fact promotion for `{agent}` is already running."
+        );
+    }
+
+    // The outcome is posted after the start reply, even when the run ends at once.
+    private async Task StartRunAsync(
+        UserCommand command,
+        string key,
+        Func<CancellationToken, Task<string>> run,
+        string started,
+        string busy
+    )
+    {
+        var replied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var admitted = Proposals.TryStart(
+            key,
+            run,
+            async summary =>
+            {
+                await replied.Task;
+                await command.Reply(summary);
+            }
+        );
+        try
+        {
+            await command.Reply(admitted ? started : busy);
+        }
+        finally
+        {
+            replied.TrySetResult();
+        }
+    }
 }

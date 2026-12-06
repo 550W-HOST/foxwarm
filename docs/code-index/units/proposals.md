@@ -1,10 +1,10 @@
 # Unit: Memory and skill proposals
 
-Files: `dotnet/Foxwarm/Proposals/ProposalModel.cs`, `dotnet/Foxwarm/Proposals/ProposalStore.cs`, `dotnet/Foxwarm/Proposals/ProposalValidation.cs`, `dotnet/Foxwarm/Proposals/ProposalService.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Runs.cs`, `dotnet/Foxwarm/MessageRouter.UserProposals.cs`
+Files: `dotnet/Foxwarm/Proposals/ProposalModel.cs`, `dotnet/Foxwarm/Proposals/ProposalStore.cs`, `dotnet/Foxwarm/Proposals/ProposalValidation.cs`, `dotnet/Foxwarm/Proposals/ProposalService.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Runs.cs`, `dotnet/Foxwarm/Proposals/FactPromotion.cs`, `dotnet/Foxwarm/Proposals/ReviewPrompts.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Review.cs`, `dotnet/Foxwarm/MessageRouter.UserProposals.cs`
 
-Secondary files: `dotnet/Foxwarm/Sessions/AgentCatalog.Metadata.cs`, `dotnet/Foxwarm/Tools/MemoryTools.cs`, `dotnet/Foxwarm/Tools/Ctl/CtlCommands.json`
+Secondary files: `dotnet/Foxwarm/Sessions/AgentCatalog.Metadata.cs`, `dotnet/Foxwarm/Tools/MemoryTools.cs`, `dotnet/Foxwarm/Tools/Ctl/CtlCommands.json`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Models/ModelRequestScope.cs`, `dotnet/Foxwarm/Vector/VectorRows.cs`
 
-`AgentCatalog.Metadata` stores the per-Agent `review` settings; `MemoryTools` supplies the shared path resolution and atomic writes; the registry declares the user-only `proposals` noun.
+`AgentCatalog.Metadata` stores the per-Agent `review` settings; `MemoryTools` supplies the shared path resolution and atomic writes; the registry declares the user-only `proposals` noun; the executor carries the review dispatch gate; `ModelRequestScope.Review` names review requests; `VectorRows.FactHash` is the fact identity both Vector and the fact ledger use.
 
 ## Purpose
 
@@ -45,6 +45,30 @@ Per Agent in Agent metadata, next to `defaultNode`, not inherited through `agent
 
 Restricted WebUI identities can't run command heads, so only the administrator and authorized channel users decide.
 
+## Review job and read-only gate
+
+### D-proposals-review-job
+
+**Coordinator decision (2026-12-06).** Every model request is issued for a Session and recorded against it (journal, usage, cost, authorization context), so producers run as a job of a Session, never as a direct request from Main. Reviews use the Session's own model and effort; v1 has no model override.
+
+`SessionManager.RunReviewJobAsync` runs one detached job on an exact Session owner, like BTW: it captures the prompt-cache key and snapshot, renders base instructions, memory snapshot, the Session's ordinary tool declarations and its active history exactly as a normal request does, and appends one instruction after them ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)). The tool declarations are not filtered. Requests use `ModelRequestScope.Review` (an `openai-ws` leaf uses the background-planner connection; Anthropic search pauses continue) and the producer's journal purpose (`review`, `review-facts`), so usage is attributed to the Session and purpose by the existing ledger.
+
+- Nothing is written to the Session: no history row, busy window, queue item, runtime phase or display notice. Results go to the proposal store and to the command conversation.
+- Tool calls go through a separate unattended `SessionToolExecutor` whose `DispatchGate` (`ReviewGate`) admits only `read`, `read_memory`, `skill` list/load, `recall`, `get_archived_messages`, `get_archived_blocks` and `task` get/list, decided on the resolved capability so `ctl` and direct forms are alike. Admitted calls keep the Session's ordinary authorization. Every other call, and any call that would ask for approval, gets one fixed refusal naming the allowed set, without dispatch. The refusal is explained because unexplained denials provoke retries.
+- Bounds: 12 rounds; up to 2 repair rounds for an invalid final answer; once a round's input exceeds 3 × the first round's input, further tool calls get a budget refusal.
+- The final answer is one fenced JSON block, validated by `ProposalValidator`: shape, kind, target containment (memory and skill targets only in Agents the producer may edit), resolvable evidence, `oldText` matching the current file once (the repair message shows the current text), memory additions of at most 800 characters, at most 3 proposals per review and 5 per fact run. Valid proposals are kept when others stay invalid after the repairs.
+- At most one run per Session (fact promotion: per Agent) and 2 at once in the installation; later runs wait in memory. Shutdown cancels them, and a run left `running` by an earlier process is closed as `cancelled` at startup; nothing resumes.
+
+## Fact promotion
+
+Per Agent with `review.enabled` and `review.facts: weekly`, `ProposalService` starts a run when the last one is at least 7 days old (checked hourly); `/proposals facts` runs it now. The run belongs to the Agent's `<agent>/fact-review` Session, created on first use and reused; its history stays empty.
+
+- **Family.** The Agent plus every Agent connected to it through `agent.inherit` in either direction. A proposal may target any family member, including the shared Agent when the facts came from one member.
+- **Input.** Memory facts of level-1 blocks of the family from the last 90 days, read from `archive_blocks.memory_facts_json` (the authority; a missing Archive file reads as no facts). Each fact occurrence enters the fact ledger as `pending`; occurrences share a hash when kind and normalized text match (`VectorRows.FactHash`). Without a pending fact, the run records `No new facts.` and makes no model request.
+- **Request.** The instruction lists the family and its inheritance, verbatim memory of family Agents outside the fact-review Session's own snapshot, Agent-local skills of the family, open, stale and recently rejected proposals of the family (at most 60, with rejection notes), and the facts grouped by hash with state, Sessions, blocks and a lexical "possibly covered by" hint when a backticked token of the fact appears in a family memory file. Facts are bounded to about 200,000 characters, pending first.
+- **Recurrence rule (host-checked).** A proposal cites at least one pending fact, and its facts come from at least two Sessions or two Agents, or include a preference or decision the user stated.
+- **Ledger.** Facts of a filed proposal become `promoted(<id>)`; of a proposal matching a rejected one, `dropped(rejected:<id>)`; `covered` and `dropped` lists in the answer record their reason. Decided facts are shown in later runs only for recurrence.
+
 ## Tests
 
-`ProposalStoreTests` covers the hash check and `--rebase`, stale proposals, skill-file creation and containment, the note handoff Task, duplicate occurrences and rejection, per-Agent settings and validator errors.
+`ProposalStoreTests` covers the hash check and `--rebase`, stale proposals, skill-file creation and containment, the note handoff Task, duplicate occurrences and rejection, per-Agent settings and validator errors. `FactPromotionTests` drives a scripted provider through a fact run (unfiltered declarations in every round, refused `exec` and memory writes with no effect, an admitted memory read, a recurrence repair, ledger states, empty fact-review history), the weekly cooldown and opt-in, per-key and installation run limits, and gate admission in direct and `ctl` form.

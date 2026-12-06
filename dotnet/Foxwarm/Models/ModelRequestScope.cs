@@ -10,6 +10,10 @@ internal enum ModelRequestScope
     Btw,
     CompactPlan,
     BackgroundCompactPlan,
+
+    // A detached, read-only review loop on a Session snapshot (proposals). Like background
+    // planning it uses its own WebSocket connection and may continue native search pauses.
+    Review,
 }
 
 internal static class ProviderPromptCache

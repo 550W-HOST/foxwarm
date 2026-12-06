@@ -226,6 +226,7 @@ internal static class ConfiguredModelRequests
                         is ModelRequestScope.Canonical
                             or ModelRequestScope.CompactPlan
                             or ModelRequestScope.BackgroundCompactPlan
+                            or ModelRequestScope.Review
                 )
             : throw new InvalidDataException(
                 "Unsupported providerType: " + model.ProviderType + "."

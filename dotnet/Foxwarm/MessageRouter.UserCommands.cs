@@ -214,6 +214,7 @@ internal sealed partial class MessageRouter
             "proposals-accept" => ProposalsAcceptAsync(command),
             "proposals-reject" => ProposalsRejectAsync(command),
             "proposals-settings" => ProposalsSettingsAsync(command),
+            "proposals-facts" => ProposalsFactsAsync(command),
             "timer-create" => TimerCreateAsync(command),
             "timer-list" => TimerListAsync(command),
             "exec-list" => ExecListAsync(command),

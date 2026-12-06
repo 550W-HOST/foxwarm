@@ -576,6 +576,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var owner in sessions.Values)
             await ReconcileTimerWaitsAsync(owner);
         timers.Start();
+        Proposals.Start();
     }
 
     public IEnumerable<SessionOwner> Owners() => sessions.Values;
@@ -871,6 +872,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         RuntimeCredentials.Close();
         mcp.StopNotificationProducer();
         timers.StopFuture();
+        Proposals.CancelRuns();
         // Detached runs do not survive the process; end them before draining their owners.
         ToolScript.CancelDetached();
         lock (lifecycle)

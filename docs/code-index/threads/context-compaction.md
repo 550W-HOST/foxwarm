@@ -150,6 +150,7 @@ Durable compact facts belong only in the `memoryFacts` array of their matching `
 - Normalized facts remain optional archive-block data. The framework appends a deterministic Markdown `Memory facts` section to the stored summary, so later layered compaction sees prior facts in source summaries.
 - Total fact caps and text deduplication apply across the whole plan, not once per block. The SQLite reader tolerates migrated historical blocks without this field.
 - Best-effort vector rows retain each creating block's identity, level, and raw source range; failures never undo the durable compact commit.
+- [2026-12-06] Opt-in [fact promotion](../units/proposals.md#fact-promotion) reads level-1 facts of an Agent family from the Archive and proposes recurring lessons for memory or skills; a person decides each proposal. Facts themselves remain unchanged.
 - Fork-lineage semantic search admits a fact-bearing inherited block only through its block cap. Legacy fact rows without block identity must end at or before the message fork cap; crossing facts are discarded, never range-clipped for recall.
 
 ## Active-history ranges

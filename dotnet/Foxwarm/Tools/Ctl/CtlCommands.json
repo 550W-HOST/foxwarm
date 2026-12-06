@@ -4387,6 +4387,29 @@
       ]
     },
     {
+      "path": "proposals facts",
+      "summary": "Run fact promotion for an Agent family now.",
+      "help": "Reads recent memory facts of the Agent and the Agents it shares inherited memory with, and files proposals for lessons that recur. Needs review on for the Agent.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-facts",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Agent whose family to read. Defaults to the Agent of this conversation's Session, or main."
+        }
+      ]
+    },
+    {
       "path": "proposals settings",
       "summary": "Show or change an Agent's review settings.",
       "help": "Settings belong to the Agent and are not inherited. Everything is off by default.",
