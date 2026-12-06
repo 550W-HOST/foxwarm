@@ -66,6 +66,9 @@ public sealed record QueueItem(
     // Runtime-only: the model request in flight when no-wake input arrived at a busy Session.
     internal object? AdmittedDuringRequest { get; init; }
 
+    // An in-flight submission already owns this item; changing delivery cannot recall it.
+    internal bool SentToModel { get; set; }
+
     // Runtime-only: set when a user replaced or removed this queued item; a pending drain skips it.
     internal bool Withdrawn { get; set; }
 
@@ -210,8 +213,6 @@ public sealed record SessionSnapshot(
             authorityEnvelope
         ) { }
 }
-
-public sealed record DisplayNameChange(bool Changed, string? Previous, string? Current);
 
 public enum SaveKind
 {

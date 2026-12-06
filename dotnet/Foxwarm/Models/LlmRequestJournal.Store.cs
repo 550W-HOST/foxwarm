@@ -117,7 +117,9 @@ public sealed partial class LlmRequestJournalStore : ILlmJournalStore
         string providerType,
         JsonNode semanticPayload,
         string effectivePrompt,
-        CancellationToken token
+        CancellationToken token,
+        string? parentRequestId,
+        int? parentAttempt
     ) =>
         EnqueueAttemptStartAsync(
             requestId,
@@ -127,7 +129,9 @@ public sealed partial class LlmRequestJournalStore : ILlmJournalStore
             providerType,
             semanticPayload,
             effectivePrompt,
-            token
+            token,
+            parentRequestId,
+            parentAttempt
         );
 
     Task ILlmJournalStore.AppendAttemptResultAsync(

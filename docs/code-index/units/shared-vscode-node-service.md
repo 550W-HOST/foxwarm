@@ -1,6 +1,6 @@
 # Unit: shared-vscode-node-service
 
-Files: packages/shared/src/codeWorkspace.ts, packages/shared/src/vscodeNodeService.ts, packages/shared/src/gitCommitDetails.ts, packages/shared/src/gitCommitDetails.test.ts
+Files: packages/shared/src/codeWorkspace.ts, packages/shared/src/vscodeNodeService.ts, packages/shared/src/gitCommitDetails.ts
 Secondary files: packages/shared/src/nodeCapabilities.ts
 
 ## Purpose

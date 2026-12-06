@@ -795,11 +795,13 @@ internal sealed partial class SessionManager
                     )
                         state.AuthorityEnvelope["cwd"] = defaultCwd;
                     if (model is not null)
-                        state.AuthorityEnvelope["model"] = model;
+                        state.AuthorityEnvelope["model"] = models.Canonical(model);
                     if (effort is not null)
                         state.AuthorityEnvelope["effort"] = effort;
                     if (childDefaults?.Model is string childModel)
-                        state.AuthorityEnvelope["childModelDefault"] = childModel;
+                        state.AuthorityEnvelope["childModelDefault"] = models.Canonical(
+                            childModel
+                        );
                     if (childDefaults?.Effort is string childEffort)
                         state.AuthorityEnvelope["childEffortDefault"] = childEffort;
                     state.AuthorityEnvelope["persistentMemorySnapshot"] = snapshotText;

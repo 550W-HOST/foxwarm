@@ -638,16 +638,7 @@ internal sealed partial class WebUIChannel
                 }
                 catch (CommittedSessionCreationException error)
                 {
-                    return Results.Json(
-                        new JsonObject
-                        {
-                            ["error"] = error.Message,
-                            ["sessionId"] = error.SessionId,
-                            ["committed"] = true,
-                            ["initialDeliveryCommitted"] = error.InitialDeliveryCommitted,
-                        },
-                        statusCode: 409
-                    );
+                    return CommittedCreationConflict(error);
                 }
                 catch (InvalidDataException error)
                     when (error.Message.Contains("already reserved", StringComparison.Ordinal))
@@ -760,16 +751,7 @@ internal sealed partial class WebUIChannel
                 }
                 catch (CommittedSessionCreationException error)
                 {
-                    return Results.Json(
-                        new JsonObject
-                        {
-                            ["error"] = error.Message,
-                            ["sessionId"] = error.SessionId,
-                            ["committed"] = true,
-                            ["initialDeliveryCommitted"] = error.InitialDeliveryCommitted,
-                        },
-                        statusCode: 409
-                    );
+                    return CommittedCreationConflict(error);
                 }
                 catch (Exception error)
                     when (error
@@ -811,4 +793,16 @@ internal sealed partial class WebUIChannel
             }
         );
     }
+
+    private static IResult CommittedCreationConflict(CommittedSessionCreationException error) =>
+        Results.Json(
+            new JsonObject
+            {
+                ["error"] = error.Message,
+                ["sessionId"] = error.SessionId,
+                ["committed"] = true,
+                ["initialDeliveryCommitted"] = error.InitialDeliveryCommitted,
+            },
+            statusCode: 409
+        );
 }

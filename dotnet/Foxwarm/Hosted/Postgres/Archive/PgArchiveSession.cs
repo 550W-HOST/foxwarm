@@ -324,12 +324,13 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId, Acti
         )
             is not null;
 
-    public IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessages(long after, long last) =>
+    public IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessagesDescending(long after, long last, int limit) =>
         database.Read(tx => Lineage(tx, sessionId)
             .Where(part => part.Messages > after)
-            .SelectMany(part => Messages(tx, part.SessionId, " AND role = 'user' AND seq > $2 AND seq <= $3", "seq", after, Math.Min(last, part.Messages)))
-            .OrderBy(row => row.Seq)
+            .SelectMany(part => Messages(tx, part.SessionId, " AND role = 'user' AND seq > $2 AND seq <= $3", "seq DESC LIMIT $4", after, Math.Min(last, part.Messages), limit))
+            .OrderByDescending(row => row.Seq)
             .ThenBy(row => row.Timestamp)
+            .Take(limit)
             .ToArray(), snapshot: true);
 
     public IReadOnlyList<ArchiveMessageRecord> ReadEffectiveMessagesRange(long first, long last) =>
@@ -414,6 +415,11 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId, Acti
 
     private static double? MinCap(double? requested, long cap) =>
         requested is null ? cap : Math.Min(requested.Value, cap);
+
+    public long? EffectiveLastMessageSeq() => database.Read(tx =>
+        Lineage(tx, sessionId).Select(part => tx.Scalar(
+            "SELECT max(seq) FROM archive_messages WHERE session_id=$1 AND seq<=$2", part.SessionId, part.Messages
+        ) as long?).Max(), snapshot: true);
 
     public ArchiveStats EffectiveMessageStats(long first = 1, long last = MaxSeq) =>
         database.Read(

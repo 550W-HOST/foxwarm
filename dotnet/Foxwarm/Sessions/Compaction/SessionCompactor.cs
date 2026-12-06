@@ -121,14 +121,6 @@ internal sealed partial class SessionCompactor
                     && !run.Cancellation.IsCancellationRequested;
         }
     }
-    public string? Phase
-    {
-        get
-        {
-            lock (gate)
-                return active?.Phase;
-        }
-    }
 
     public async Task DrainAsync()
     {
@@ -513,6 +505,12 @@ internal sealed partial class SessionCompactor
         return run.Committed;
     }
 
+    internal bool NeedsThresholdMaintenance(ChatResult result) =>
+        UsageTotal(result)
+        > hosted.Entry.WithState(state =>
+            SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
+        );
+
     private static double UsageTotal(ChatResult result)
     {
         var usage = result.Usage ?? result.AssistantMessage?["__meta"]?["usage"] as JsonObject;
@@ -551,12 +549,7 @@ internal sealed partial class SessionCompactor
             });
             if (committed)
                 return;
-            if (
-                UsageTotal(result)
-                <= hosted.Entry.WithState(state =>
-                    SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
-                )
-            )
+            if (!NeedsThresholdMaintenance(result))
                 return;
             var applied = await AutoAfterTurnAsync(result);
             if (!overLimit)

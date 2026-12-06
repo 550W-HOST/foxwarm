@@ -50,7 +50,18 @@ internal sealed partial class ModelConfiguration
                 HostModels.Text(draft, "providerType")
                 ?? HostModels.Text(previous, "providerType")
                 ?? HostModels.Text(previous, "provider")
+                ?? (old[key] is JsonValue ? "alias" : null)
                 ?? "openai-completions";
+            // A string alias stays a string: its one target, without settings of its own.
+            if (type == "alias")
+            {
+                var target = Split(draft.ContainsKey("targets") ? draft["targets"] : old[key]);
+                next[key] =
+                    target.Length == 1
+                        ? target[0]
+                        : throw new InvalidDataException("An alias requires exactly one target.");
+                continue;
+            }
             config["providerType"] = type;
             config.Remove("provider");
             if (type is "session-hash" or "failover")
@@ -60,37 +71,7 @@ internal sealed partial class ModelConfiguration
                         .Select(value => (JsonNode?)JsonValue.Create(value))
                         .ToArray()
                 );
-                foreach (
-                    var field in new[]
-                    {
-                        "models",
-                        "model",
-                        "baseUrl",
-                        "apiKey",
-                        "requestCompression",
-                        "extraFields",
-                        "extraHeaders",
-                        "webSearch",
-                        "imageGeneration",
-                        "pricing",
-                        "contextLimit",
-                        "maxOutput",
-                        "providerImageOutputFormat",
-                        "imageInput",
-                        "textRedaction",
-                        "streamContentInactivityTimeoutMs",
-                        "effort",
-                        "historyReasoningField",
-                        "asyncCompact",
-                        "idleCompactMinutes",
-                        "idleCompactMinContextPercent",
-                        "disallowEmptyResponse",
-                        "keepReasoningOnError",
-                        MessageEffort.Option,
-                        "messageThreads",
-                        "sameProviderAs",
-                    }.Concat(ResponsesWsSettings.Fields)
-                )
+                foreach (var field in HostModels.VirtualProviderConcreteFields)
                     config.Remove(field);
                 foreach (var field in new[] { "failureThreshold", "cooldownMs" })
                 {

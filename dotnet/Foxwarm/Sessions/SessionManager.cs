@@ -112,7 +112,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         // their handlers, and no connection is shared with another runtime.
         http = ProviderHttpRequest.CreateClient(Capabilities.Egress);
         this.hostPaths = hostPaths;
-        websockets = new(egress: Capabilities.Egress, configuration: models.ConfigurationOwner);
+        websockets = new(clock: options.Clock, egress: Capabilities.Egress, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
         Storage =
             storage
@@ -417,6 +417,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         clientOptions = options with { Tools = tools.ModelDefinitions() };
         this.models = models;
         timers = Foxwarm.Timers.MainTimers.Reporting(Storage.Documents, DeliverTimerAsync);
+        timers.ReportedModel = model => this.models.Canonical(model);
         waitTimeouts = new SessionWaitTimeouts(this);
         waitLiveness = new WaitLiveness(this);
         Journal = Storage.Journal;
@@ -1235,9 +1236,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Catalog.Dispose();
         http.Dispose();
     }
-
-    internal static bool IsOwnedId(string id) => SessionIdentity.IsValid(id);
-
     // The wire diagnostics' recording callback; null when the journal always records.
     internal Func<bool>? DiagnosticsRecordingForTest => diagnostics.Recording;
 }

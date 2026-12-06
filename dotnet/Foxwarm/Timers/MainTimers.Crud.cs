@@ -65,6 +65,8 @@ internal sealed partial class MainTimers
             view.Remove("scheduleGeneration");
             view.Remove("settledNomination");
         }
+        if (ReportedModel is not null && Text(row["model"]) is { } model)
+            view["model"] = ReportedModel(model);
         var runs = RecentRuns(row);
         view.Remove("recentRuns");
         if (recentRuns)

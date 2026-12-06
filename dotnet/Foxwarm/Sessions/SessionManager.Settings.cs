@@ -41,7 +41,7 @@ internal sealed partial class SessionManager
             await owner.Entry.SaveLane.CommitSettingsAsync(patch, models);
         var dto = owner.BuildDto();
         var catalog = models.Capture();
-        var raw = owner.Metadata().Model;
+        var raw = catalog.Canonical(owner.Metadata().Model);
         var current = raw is not null && catalog.Contains(raw) ? raw : catalog.DefaultKey;
         var leaf = catalog.All.Count == 0 ? null : catalog.Resolve(current);
         var result = new JsonObject

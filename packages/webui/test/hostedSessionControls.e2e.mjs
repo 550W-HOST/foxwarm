@@ -1,0 +1,126 @@
+import test, { before, after } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readdir, readFile } from 'node:fs/promises'
+import { build } from './browserFixtureBundle.mjs'
+import puppeteer from 'puppeteer-core'
+
+const webui = new URL('..', import.meta.url).pathname
+let browser, page, server, fixtureUrl
+before(async () => {
+  const assets = new URL('../dist/assets/', import.meta.url)
+  const cssName = (await readdir(assets)).find(name => /^index-.*\.css$/.test(name))
+  const css = await readFile(new URL(cssName, assets), 'utf8')
+  const source = `
+    import React from 'react'
+    import { createRoot } from 'react-dom/client'
+    import Chat from './src/components/Chat'
+    import NodePicker from './src/components/NodePicker'
+    import { InterleavedToolGroup } from './src/components/ToolTimelineItems'
+    import { ApprovalDecisionForm } from './src/components/ApprovalCard'
+    import { activityRuleLabel } from './src/activity'
+    const options = [{ id: 'box', label: 'box', online: true, selectable: true }]
+    function Picker() {
+      const [node, setNode] = React.useState(null)
+      return <NodePicker sessionId="s" currentNode={node} disabled={false} onChangeNode={async id => setNode(id)} />
+    }
+    const messages = [{ role: 'user', parts: [{ text: 'Ready' }], __meta: { seq: 1, timestamp: 1 } }]
+    let processing = false, stopping = false
+    const session = () => ({ id: 'fixture/status', busy: false, messageCount: 1, historyVersion: 1, runtimeState: { state: 'idle', processing, stopping } })
+    window.commands = []
+    window.fetch = async (url, init) => {
+      url = String(url)
+      if (init?.method === 'POST' && url.includes('/message')) {
+        const { text, controlRequestId } = JSON.parse(init.body)
+        window.commands.push(text)
+        if (text === '/stop' && controlRequestId) queueMicrotask(() => {
+          emit({type:'session-event', event:{type:'session-control-feedback', requestId:controlRequestId, feedback:{action:'stop', status:'accepted', message:'Accepted'}}})
+          stopping = true
+          emit({type:'session-state', session:session()})
+        })
+        return Response.json({accepted:true})
+      }
+      return Response.json(url.includes('/history') ? { session: session(), messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
+        : url.endsWith('/nodes') ? { nodes: options, masterNode: false } : url.includes('/models') ? { models: [] } : {})
+    }
+    class Socket {
+      static CLOSED = 3
+      static current
+      constructor() { Socket.current = this; this.readyState = 0; queueMicrotask(() => { this.readyState = 1; this.onopen?.({}); this.emit({ type: 'connected' }) }) }
+      close() { this.readyState = Socket.CLOSED }
+      emit(payload) { this.onmessage?.({ data: JSON.stringify(payload) }) }
+      send(raw) { const payload = JSON.parse(raw); if (payload.type === 'set-subscriptions') queueMicrotask(() => {
+        this.emit({ type: 'subscriptions-accepted', revision: payload.revision, sessionListResolutions: {}, sessionResolutions: { 'fixture/status': 'fixture/status' } })
+        this.emit({ type: 'subscriptions-applied', revision: payload.revision })
+      }) }
+    }
+    window.WebSocket = Socket
+    const emit = event => Socket.current.emit({ ...event, sessionId: 'fixture/status' })
+    window.setProcessing = value => {
+      stopping = false
+      processing = value
+      emit({type:'session-state', session:session()})
+    }
+    const root = createRoot(document.getElementById('root'))
+    if (location.search === '?picker') root.render(<Picker />)
+    else if (location.search === '?ceiling') {
+      const rule = { layer: 'ceiling', id: 'operator-exec', reason: 'Operator review of commands', effect: 'ask' }
+      root.render(<><span id="activity-rule">{activityRuleLabel(rule)}</span><ApprovalDecisionForm sessionId="s" onDecide={async () => {}} record={{ id:'a', status:'pending', canDecide:true, tool:{source:'builtin',name:'exec'}, approvers:[], rules:[rule] }} /></>)
+    } else if (location.search === '?path') {
+      const path = 'docs/b.md'
+      const msg = {role:'model',parts:[{functionCall:{id:'call',name:'read',args:{filePath:path}}}]}
+      const nextMsg = {role:'tool',parts:[{functionResponse:{tool_use_id:'call',name:'read',response:{output:'ok'},__meta:{resolvedPaths:[{raw:path,resolved:'$fw_agentdir/docs/b.md',nodeId:'@agent'}]}}}]}
+      root.render(<InterleavedToolGroup msg={msg} nextMsg={nextMsg} messageKeyPrefix="read" onOpenCodeFile={() => {throw new Error('Unexpected Code target')}} />)
+    } else root.render(<Chat historyMode="active" sessionId="fixture/status" canonicalSessionId="fixture/status" sessionDisplayName="Session" />)
+  `
+  const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'hosted-session-controls.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
+  server = createServer((_request, response) => {
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text}</script></body></html>`)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  fixtureUrl = `http://127.0.0.1:${server.address().port}`
+  browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
+  page = await browser.newPage()
+})
+after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
+
+test('a Session without a Node shows no selection and can be placed on a listed Node', async () => {
+  await page.goto(fixtureUrl + '/?picker')
+  const trigger = '.foxwarm-node-picker-trigger'
+  await page.waitForSelector(trigger + '[aria-label="Execution node: none"]')
+  await page.click(trigger)
+  await page.waitForSelector('[data-node-option="box"]')
+  assert.equal(await page.$$eval('[data-node-option]', rows => rows.length), 1)
+  assert.equal(await page.$('[data-node-picker-popup] [aria-pressed="true"]'), null)
+  await page.click('[data-node-option="box"]')
+  await page.waitForSelector(trigger + '[aria-label="Execution node: box"]')
+})
+
+test('an Agent-relative path with no master stays plain in the expanded tool row', async () => {
+  await page.goto(fixtureUrl + '/?path')
+  await page.waitForSelector('.foxwarm-tool-header-toggle')
+  await page.click('.foxwarm-tool-header-toggle')
+  await page.waitForSelector('.foxwarm-tool-call-args')
+  assert.equal(await page.$eval('.foxwarm-tool-code-path', el => el.textContent), 'docs/b.md')
+  assert.equal(await page.$('.foxwarm-tool-call-args a.foxwarm-code-link'), null)
+  assert.doesNotMatch(await page.$eval('#root', el => el.textContent), /@agent/)
+})
+
+test('the approval form and activity name the operator restriction', async () => {
+  await page.goto(fixtureUrl + '/?ceiling')
+  await page.waitForSelector('[data-approval-form="a"]')
+  assert.match(await page.$eval('[data-approval-form]', el => el.textContent), /Rule operator-exec · operator restriction — Operator review of commands/)
+  assert.match(await page.$eval('#activity-rule', el => el.textContent), /Operator restriction · operator-exec · Ask for approval/)
+})
+
+test('the composer can stop a processor waiting for busy-turn admission', async () => {
+  await page.goto(fixtureUrl)
+  await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('Ready'))
+  await page.evaluate(() => window.setProcessing(true))
+  await page.waitForSelector('button[aria-label="Stop session"]:not([disabled])')
+  await page.click('button[aria-label="Stop session"]')
+  await page.waitForFunction(() => window.commands.includes('/stop'))
+  await page.evaluate(() => window.setProcessing(false))
+  await page.waitForSelector('[data-composer-action="send"][disabled]')
+})

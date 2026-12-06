@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
@@ -336,50 +337,9 @@ internal sealed partial class McpClient : IAsyncDisposable
                         ownerGeneration,
                         async (client, config, requestToken) =>
                         {
-                            var toolType = McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(Tool));
                             var tools = new List<JsonObject>();
-                            string? cursor = null;
-                            int pages = 0;
-                            long bytes = 0;
-                            var cursors = new HashSet<string>(StringComparer.Ordinal);
-                            InvalidDataException DiscoveryLimit() => new($"The response from {server} was too large to process.");
-                            do
-                            {
-                                using var budget = CancellationTokenSource.CreateLinkedTokenSource(
-                                    requestToken
-                                );
-                                // Source's SDK applies this default to each request;
-                                // timeoutSeconds overrides tool calls, not discovery.
-                                budget.CancelAfter(TimeSpan.FromSeconds(60));
-                                ListToolsResult page;
-                                try
-                                {
-                                    page = await client.ListToolsAsync(
-                                        new ListToolsRequestParams { Cursor = cursor },
-                                        budget.Token
-                                    );
-                                }
-                                catch (OperationCanceledException)
-                                    when (!requestToken.IsCancellationRequested)
-                                {
-                                    throw new TimeoutException("MCP tool discovery timed out.");
-                                }
-                                if (page.Tools.Count > 8192 - tools.Count) throw DiscoveryLimit();
-                                foreach (var tool in page.Tools)
-                                {
-                                    var encoded = JsonSerializer.SerializeToUtf8Bytes(tool, toolType);
-                                    bytes += encoded.Length;
-                                    if (bytes > 32 * 1024 * 1024) throw DiscoveryLimit();
-                                    tools.Add(JsonNode.Parse(encoded)!.AsObject());
-                                }
-                                cursor = page.NextCursor;
-                                ++pages;
-                                if (cursor is not null)
-                                {
-                                    bytes += System.Text.Encoding.UTF8.GetByteCount(cursor);
-                                    if (pages >= 128 || bytes > 32 * 1024 * 1024 || !cursors.Add(cursor)) throw DiscoveryLimit();
-                                }
-                            } while (cursor is not null);
+                            await foreach (var tool in ListDiscoveredToolsAsync(server, client, requestToken, perPageDeadline: true))
+                                tools.Add(tool);
                             // A Session's discovery is the server's last observed outcome.
                             if (external is null)
                                 RecordObservation(server, revision, true, null, tools.Count);
@@ -402,6 +362,56 @@ internal sealed partial class McpClient : IAsyncDisposable
             },
             cancellationToken
         );
+
+    private static async IAsyncEnumerable<JsonObject> ListDiscoveredToolsAsync(
+        string name,
+        SdkClient client,
+        [EnumeratorCancellation] CancellationToken token,
+        bool perPageDeadline = false
+    )
+    {
+        string? cursor = null;
+        int count = 0, pages = 0;
+        long bytes = 0;
+        var cursors = new HashSet<string>(StringComparer.Ordinal);
+        var toolType = McpJsonUtilities.DefaultOptions.GetTypeInfo(typeof(Tool));
+        InvalidDataException DiscoveryLimit() => new($"The response from {name} was too large to process.");
+        do
+        {
+            // Ordinary discovery uses the Source SDK deadline per page. Setup checks
+            // use their shorter deadline over the entire connection and page walk.
+            using var budget = perPageDeadline ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+            budget?.CancelAfter(TimeSpan.FromSeconds(60));
+            ListToolsResult page;
+            try
+            {
+                page = await client.ListToolsAsync(
+                    new ListToolsRequestParams { Cursor = cursor },
+                    budget?.Token ?? token
+                );
+            }
+            catch (OperationCanceledException) when (perPageDeadline && !token.IsCancellationRequested)
+            {
+                throw new TimeoutException("MCP tool discovery timed out.");
+            }
+            if (page.Tools.Count > 8192 - count) throw DiscoveryLimit();
+            count += page.Tools.Count;
+            foreach (var tool in page.Tools)
+            {
+                var encoded = JsonSerializer.SerializeToUtf8Bytes(tool, toolType);
+                bytes += encoded.Length;
+                if (bytes > 32 * 1024 * 1024) throw DiscoveryLimit();
+                yield return JsonNode.Parse(encoded)!.AsObject();
+            }
+            cursor = page.NextCursor;
+            ++pages;
+            if (cursor is not null)
+            {
+                bytes += System.Text.Encoding.UTF8.GetByteCount(cursor);
+                if (pages >= 128 || bytes > 32 * 1024 * 1024 || !cursors.Add(cursor)) throw DiscoveryLimit();
+            }
+        } while (cursor is not null);
+    }
 
     internal Task<JsonNode?> CallAsync(
         string server,

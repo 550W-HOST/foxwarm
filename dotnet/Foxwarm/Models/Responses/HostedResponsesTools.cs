@@ -141,23 +141,12 @@ internal static class HostedResponsesTools
             }
             try
             {
-                var bytes = DecodeBase64(Text(item["result"])!, MaxImageBytes);
-                if (budget.UsedBytes + bytes.Length > MaxResponseBytes)
-                    throw new InvalidDataException(
-                        "response exceeded the generated image byte budget."
-                    );
-                var mime = Foxwarm.Images.RasterImageMime.Detect(bytes);
-                if (mime is null or "image/bmp")
-                    throw new InvalidDataException(
-                        "image result bytes were not a supported raster image."
-                    );
-                var declared = DeclaredMime(Text(item["output_format"]));
-                if (declared is not null && declared != mime)
-                    throw new InvalidDataException(
-                        "image result MIME did not match output_format."
-                    );
-                var reference = await images
-                    .PutAsync(bytes, mime, imageId, token)
+                var (bytes, mime) = DecodeGeneratedImage(
+                    Text(item["result"])!,
+                    DeclaredMime(Text(item["output_format"])),
+                    budget.UsedBytes
+                );
+                var part = await PutGeneratedImageAsync(images, bytes, mime, imageId, token)
                     .ConfigureAwait(false);
                 var safe = SafeMetadata(item);
                 if (safe["output_format"] is null)
@@ -168,32 +157,19 @@ internal static class HostedResponsesTools
                         "image/webp" => "webp",
                         _ => "gif",
                     };
-                parts[index] = new JsonObject
+                part["providerMeta"] = new JsonObject
                 {
-                    ["inlineDataRef"] = reference,
-                    ["imageMeta"] = new JsonObject
+                    ["openaiResponses"] = new JsonObject
                     {
-                        ["imageId"] = imageId,
-                        ["origin"] = "generated",
-                        ["mimeType"] = mime,
-                        ["sizeBytes"] = bytes.Length,
-                        ["sha256"] = reference["sha256"]?.DeepClone(),
-                        ["width"] = reference["width"]?.DeepClone(),
-                        ["height"] = reference["height"]?.DeepClone(),
-                    },
-                    ["providerMeta"] = new JsonObject
-                    {
-                        ["openaiResponses"] = new JsonObject
-                        {
-                            ["sourceModelId"] = sourceModelId,
-                            ["outputItem"] = safe,
-                        },
+                        ["sourceModelId"] = sourceModelId,
+                        ["outputItem"] = safe,
                     },
                 };
+                parts[index] = part;
                 budget.UsedBytes += bytes.Length;
                 budget.Success++;
                 success++;
-                if (Text(reference["blobId"]) is string blobId)
+                if (Text(part["inlineDataRef"]?["blobId"]) is string blobId)
                     replayBytes[blobId] = bytes;
             }
             catch (OperationCanceledException)
@@ -206,6 +182,48 @@ internal static class HostedResponsesTools
             }
         }
         return new(parts, failures, success, replayBytes, failureParts);
+    }
+
+    internal static (byte[] Bytes, string Mime) DecodeGeneratedImage(
+        string encoded,
+        string? declaredMime,
+        long usedBytes
+    )
+    {
+        var bytes = DecodeBase64(encoded, MaxImageBytes);
+        if (usedBytes + bytes.Length > MaxResponseBytes)
+            throw new InvalidDataException("response exceeded the generated image byte budget.");
+        var mime = RasterImageMime.Detect(bytes);
+        if (mime is null or "image/bmp")
+            throw new InvalidDataException("image result bytes were not a supported raster image.");
+        if (declaredMime is not null && declaredMime != mime)
+            throw new InvalidDataException("image result MIME did not match output_format.");
+        return (bytes, mime);
+    }
+
+    internal static async Task<JsonObject> PutGeneratedImageAsync(
+        ImageBlobStore images,
+        byte[] bytes,
+        string mime,
+        string imageId,
+        CancellationToken token
+    )
+    {
+        var reference = await images.PutAsync(bytes, mime, imageId, token).ConfigureAwait(false);
+        return new JsonObject
+        {
+            ["inlineDataRef"] = reference,
+            ["imageMeta"] = new JsonObject
+            {
+                ["imageId"] = imageId,
+                ["origin"] = "generated",
+                ["mimeType"] = mime,
+                ["sizeBytes"] = bytes.Length,
+                ["sha256"] = reference["sha256"]?.DeepClone(),
+                ["width"] = reference["width"]?.DeepClone(),
+                ["height"] = reference["height"]?.DeepClone(),
+            },
+        };
     }
 
     internal static JsonObject BuildReplayItem(JsonObject metadata, byte[] bytes)

@@ -29,8 +29,6 @@ internal static class UserCommands
     internal static JsonObject? Find(string name) =>
         WebUiCommands().OfType<JsonObject>().FirstOrDefault(row => row["name"]!.GetValue<string>() == name);
 
-    internal static string Help() => CtlHelp.Overview(_ => true, Ingress);
-
     internal static JsonArray WebUiCommands()
     {
         var rows = new List<JsonObject>

@@ -1,10 +1,10 @@
 // System › Nodes: every Node in one table. Sessions are not listed here (the Sidebar groups them
 // by Node); each row's count opens the Sessions list filtered to that Node.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, EthernetPort, MoreHorizontal, Plus, Terminal, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, EthernetPort, MoreHorizontal, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
 import type { Session } from './SessionListCore'
-import { missingNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
+import { canReconnectNode, missingNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { NodeTargetStatus } from './StatusBadge'
 import NodeOnboardingModal, { useNodePendingApprovals } from './NodeOnboardingModal'
 import NodeActionsModal from './NodeActionsModal'
@@ -57,7 +57,8 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
   }, [])
   const narrow = phone || (width > 0 && width < NODE_TABLE_MIN_WIDTH)
   const [onboardingOpen, setOnboardingOpen] = useState(false)
-  const [nodeAction, setNodeAction] = useState<{ node: WebUiNodeTarget; action: 'command' | 'delete' } | null>(null)
+  const [deleting, setDeleting] = useState<WebUiNodeTarget | null>(null)
+  const [reconnecting, setReconnecting] = useState<WebUiNodeTarget | null>(null)
   const [menu, setMenu] = useState<{ node: WebUiNodeTarget; anchor: ContextMenuAnchorRect; trigger: HTMLButtonElement } | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [portsNode, setPortsNode] = useState<WebUiNodeTarget | null>(null)
@@ -110,8 +111,8 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
     </div>
   }
   const menuEntries: ContextMenuEntry[] = menu ? [
-    ...(menu.node.type === 'cli-node' || menu.node.type === 'shell-node' ? [{ key: 'command', label: menu.node.launch?.method === 'app' ? t('systemNodes.reconnect') : t('systemNodes.startCommand'), icon: <Terminal size={16} />, onSelect: () => setNodeAction({ node: menu.node, action: 'command' }) }] : []),
-    { key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setNodeAction({ node: menu.node, action: 'delete' }) },
+    ...(canReconnectNode(menu.node) ? [{ key: 'reconnect', label: t('systemNodes.reconnect'), icon: <RefreshCw size={16} />, onSelect: () => setReconnecting(menu.node) }] : []),
+    { key: 'delete', label: t('systemNodes.delete'), icon: <Trash2 size={16} />, danger: true, onSelect: () => setDeleting(menu.node) },
   ] : []
   const toggle = (node: WebUiNodeTarget) => <button type="button" aria-expanded={expanded === node.id} aria-label={t('systemNodes.details', { node: node.displayName })} onClick={() => setExpanded(expanded === node.id ? null : node.id)} className="rounded p-0.5 text-fw-text-muted hover:bg-fw-hover">{expanded === node.id ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}</button>
   const details = (node: WebUiNodeTarget) => expanded === node.id ? (
@@ -172,9 +173,9 @@ export default function SystemNodes({ nodes, previewSupport = NO_PREVIEWS, loade
       </div>
       <ContextMenu open={!!menu} entries={menuEntries} anchorRect={menu?.anchor} preferredPlacement="bottom-end"
         onClose={() => { const trigger = menu?.trigger; setMenu(null); if (trigger?.isConnected) trigger.focus() }} />
-      {nodeAction ? <NodeActionsModal key={`${nodeAction.node.id}:${nodeAction.action}`} {...nodeAction} onClose={() => setNodeAction(null)} onNodesChanged={onNodesChanged} /> : null}
+      {deleting ? <NodeActionsModal key={deleting.id} node={deleting} onClose={() => setDeleting(null)} onNodesChanged={onNodesChanged} /> : null}
       {portsNode ? <NodePortsDialog key={portsNode.id} node={portsNode} onClose={() => setPortsNode(null)} /> : null}
-      {onboardingOpen ? <NodeOnboardingModal pending={pending} onClose={() => setOnboardingOpen(false)} onNodesChanged={onNodesChanged} /> : null}
+      {onboardingOpen || reconnecting ? <NodeOnboardingModal key={reconnecting?.id ?? ''} pending={pending} reconnect={reconnecting ?? undefined} onClose={() => { setOnboardingOpen(false); setReconnecting(null) }} onNodesChanged={onNodesChanged} nodes={rows} /> : null}
     </div>
   )
 }

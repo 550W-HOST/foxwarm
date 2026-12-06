@@ -12,8 +12,9 @@ import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, pr
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
 import ContextScrollbar from './ContextScrollbar'
 import ConversationTurnRail from './ConversationTurnRail'
+import { ActiveContextUsageLabel } from './ContextUsageLabel'
 import { useConversationTurns } from '../useConversationTurns'
-import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail } from '../contextScrollbarSettings'
+import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange } from '../contextScrollbarSettings'
 import type { CodeCommitTarget } from '../commitMarker'
 import ContentHeader from './ContentHeader'
 import RunningCommands from './RunningCommands'
@@ -173,8 +174,6 @@ function buildAsrContext(messages: Message[], draftText: string): string {
 interface ChatProps {
   sessionId: string
   searchShortcutActive?: boolean
-  sessionMessageMode?: boolean
-  sessionMessageAttachments?: boolean
   canonicalSessionId?: string
   sessionDisplayName?: string
   webUiIdentityMode?: boolean
@@ -208,7 +207,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessionMessageMode = false, sessionMessageAttachments = false, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
@@ -284,6 +283,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
   const committedTimelineRef = useRef<HTMLDivElement>(null)
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [turnRailSetting, setTurnRailSetting] = useState(readShowTurnRail)
+  const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const showMinimap = timelineView !== 'conversation' && contextScrollbarSettings.showMinimap
   // Conversation's turn scrollbar replaces the native scrollbar while its index is loading
   // or loaded; with no turns or no index the native scrollbar returns.
@@ -295,7 +295,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
   // Hidden inter-agent messages fold into activity, so their turns leave the rail too.
   const railTurnsShown = useMemo(() => railTurns && !showInterAgentMessages ? railTurns.filter(turn => turn.kind === 'user') : railTurns, [railTurns, showInterAgentMessages])
   useEffect(() => {
-    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setTurnRailSetting(readShowTurnRail()) }
+    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setTurnRailSetting(readShowTurnRail()); setTurnRailRange(readTurnRailRange()) }
     window.addEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
     window.addEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
     window.addEventListener('storage', sync)
@@ -1105,8 +1105,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
 
   useLayoutEffect(() => keepAttachedBottom())
 
-  const snapshotSystemMessage = useMemo<Message | null>(() => {
-    if (webUiIdentityMode || historyMode === 'continuous' || !persistentMemorySnapshot.trim()) {
+  // The persistent snapshot is part of the model's context in every view; only active history
+  // draws it as a timeline row.
+  const persistentSnapshotMessage = useMemo<Message | null>(() => {
+    if (webUiIdentityMode || !persistentMemorySnapshot.trim()) {
       return null
     }
 
@@ -1118,7 +1120,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
         synthetic: 'persistentMemorySnapshot',
       },
     }
-  }, [webUiIdentityMode, historyMode, persistentMemorySnapshot])
+  }, [webUiIdentityMode, persistentMemorySnapshot])
+  const snapshotSystemMessage = historyMode === 'continuous' ? null : persistentSnapshotMessage
 
   const { start: continuousWindowStart, end: continuousWindowEnd } = useMemo(() => {
     let start = continuousWindowKey === null ? Math.max(0, messages.length - CONTINUOUS_HISTORY_WINDOW_SIZE)
@@ -1880,6 +1883,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
     })
   }, [activeMessages, t])
 
+  // Conversation draws the context usage label below the turn scrollbar, in the column the
+  // rail reserves on desktop (the rail leaves its slot free), once active history is complete.
+  const showConversationUsage = showTurnRail && !isMobile && isFullHistoryLoaded
   const contextLimit = useMemo(() => {
     const currentModelKey = sessionRecord?.modelKey
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
@@ -2035,16 +2041,24 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
           data-turn-rail={showTurnRail || undefined}
           className="foxwarm-chat-messages foxwarm-content-gutter h-full overflow-x-hidden overflow-y-auto py-4"
         >
-          {showTurnRail && railTurnsShown && railTurnsShown.length > 0 && (
+          {showTurnRail && (!!railTurnsShown?.length || showConversationUsage) && (
             <div className="foxwarm-context-scrollbar-overlay">
-              <ConversationTurnRail
+              {railTurnsShown && railTurnsShown.length > 0 && <ConversationTurnRail
                 turns={railTurnsShown!}
+                hasEarlier={conversationTurns.hasEarlier}
+                onNeedEarlier={conversationTurns.loadEarlier}
+                range={turnRailRange}
                 containerRef={messagesContainerRef}
                 timelineRef={committedTimelineRef}
                 following={followingBottom && displayingLatest}
                 atLatest={displayingLatest}
                 onNavigate={handleTurnNavigate}
-              />
+              />}
+              {showConversationUsage && (
+                <div className="foxwarm-context-usage-slot">
+                  <ActiveContextUsageLabel activeMessages={activeMessages} persistentMemorySnapshot={persistentSnapshotMessage} contextLimit={contextLimit} memorySize={webUiIdentityMode ? null : memorySize} />
+                </div>
+              )}
             </div>
           )}
           {!isMobile && showMinimap && (
@@ -2145,6 +2159,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
         {showScrollTopButton && (
           <button
             onClick={scrollToTop}
+            data-chat-scroll-button="top"
             className="absolute right-4 top-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-fw-accent text-fw-accent-text shadow-lg transition-all hover:bg-fw-accent dark:bg-fw-accent dark:hover:bg-fw-accent"
             aria-label={t('chat.scrollTop')}
             style={mobileUi ? {top: 'calc(var(--chat-mobile-header-height, 60px) + 1rem)'} : undefined}
@@ -2158,6 +2173,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
         {(!followingBottom || historyMode === 'continuous' && archivePage.hasLater) && (
           <button
             onClick={handleBottomNavigation}
+            data-chat-scroll-button="bottom"
             className="absolute bottom-4 right-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-fw-accent text-fw-accent-text shadow-lg transition-all hover:bg-fw-accent dark:bg-fw-accent dark:hover:bg-fw-accent"
             style={{ bottom: 'calc(var(--chat-composer-offset, 224px) + 1rem)' }}
             aria-label={t('chat.scrollBottom')}
@@ -2170,8 +2186,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
       </div>
 
       <ChatComposer
-        sessionMessageMode={sessionMessageMode}
-        sessionMessageAttachments={sessionMessageAttachments}
         compactModelSelector={compactModelSelector}
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
@@ -2213,7 +2227,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
         sendKeyMode={sendKeyMode}
         onHeightChange={handleComposerHeightChange}
         onSend={handleSend}
-        sendDeliveryChoices={!webUiIdentityMode && !sessionMessageMode}
+        sendDeliveryChoices={!webUiIdentityMode}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
         aboveInput={<QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
@@ -2250,8 +2264,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, sessio
 }, (prev, next) => (
   prev.sessionId === next.sessionId &&
   prev.searchShortcutActive === next.searchShortcutActive &&
-  prev.sessionMessageMode === next.sessionMessageMode &&
-  prev.sessionMessageAttachments === next.sessionMessageAttachments &&
   prev.sessionDisplayName === next.sessionDisplayName &&
   Boolean(prev.onBack) === Boolean(next.onBack) &&
   Boolean(prev.onNewSession) === Boolean(next.onNewSession) &&

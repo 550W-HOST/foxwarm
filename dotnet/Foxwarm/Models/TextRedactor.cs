@@ -174,17 +174,6 @@ internal sealed partial class TextRedactor : IDisposable
         }
     }
 
-    internal int CachedDetectionCount
-    {
-        get
-        {
-            lock (gate)
-                return detections.Count;
-        }
-    }
-
-    // `encode` formats an original for its surrounding syntax, for example JSON string
-    // content; by default the original is inserted as it is.
     internal string Restore(
         string text,
         IReadOnlyDictionary<string, string> registered,

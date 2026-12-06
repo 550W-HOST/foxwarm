@@ -246,6 +246,9 @@ public abstract class ArchiveStoreContractTests
         Assert.Equal([1L, 2L, 3L], nested.ReadEffectiveBlocksRange(1, 9).Select(row => row.Id));
         Assert.Equal([1L, 2L, 3L], nested.ReadEffectiveBlocksNumericRange(null, null).Select(row => row.Id));
         Assert.Equal(6, nested.ReadEffectiveMessagesNumericRange(null, null).Count);
+        Assert.Equal(6L, nested.EffectiveLastMessageSeq());
+        Assert.Null(zero.EffectiveLastMessageSeq());
+        Assert.Equal([("child", 5L), ("parent", 4L)], nested.ReadEffectiveInputMessagesDescending(1, 5, 2).Select(r => (r.SessionId, r.Seq)));
         Assert.Equal([6L, 5L], nested.ReadEffectiveMessagesPage(null, null, 2, descending: true).Select(row => row.Seq));
         Assert.Equal([2L, 3L], nested.ReadEffectiveMessagesBetween(2000, 4000).Select(row => row.Seq));
         Assert.Equal(new ArchiveStats(6, 1, 6), nested.EffectiveMessageStats());

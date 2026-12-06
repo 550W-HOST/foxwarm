@@ -13,9 +13,10 @@ export const QueuedMessageActionsContext = createContext<((clientMessageId: stri
  * The delivery note under a user message sent without waking or when idle, and, for the viewer's
  * own queued input, the menu that changes its delivery or removes it.
  */
-export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery, queued, clientMessageId, align = 'end' }: {
+export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery, queued, sentToModel, clientMessageId, align = 'end' }: {
   delivery: unknown
   queued: boolean
+  sentToModel?: boolean
   clientMessageId?: string
   /** User bubbles sit on the right; Session messages and events on the left. */
   align?: 'start' | 'end'
@@ -24,6 +25,7 @@ export const MessageDeliveryNote = memo(function MessageDeliveryNote({ delivery,
   const act = useContext(QueuedMessageActionsContext)
   const [anchor, setAnchor] = useState<ContextMenuAnchorRect | null>(null)
   const held = isHeldDelivery(delivery) ? delivery : null
+  if (queued && sentToModel) return <div data-search-exclude className="mt-1 text-xs text-fw-text-muted">{t('timeline.delivery.sentToModel')}</div>
   const manageable = queued && !!act && !!clientMessageId
   if (!held && !manageable) return null
   const current: SendDelivery = held || 'now'

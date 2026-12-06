@@ -67,7 +67,7 @@ internal interface IArchiveSession
     void RollbackInsertedBranch(ArchiveBranch? branch);
 
     // Effective views include the inherited part of a fork's lineage.
-    IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessages(long after, long last);
+    IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessagesDescending(long after, long last, int limit);
     IReadOnlyList<ArchiveMessageRecord> ReadEffectiveMessagesRange(long first, long last);
     IReadOnlyList<ArchiveMessageRecord> ReadEffectiveMessagesNumericRange(
         double? first,
@@ -82,6 +82,7 @@ internal interface IArchiveSession
     );
     IReadOnlyList<ArchiveBlockRecord> ReadEffectiveBlocksRange(long first, long last);
     IReadOnlyList<ArchiveBlockRecord> ReadEffectiveBlocksNumericRange(double? first, double? last);
+    long? EffectiveLastMessageSeq();
     ArchiveStats EffectiveMessageStats(long first = 1, long last = 9007199254740991);
     IReadOnlyList<ArchiveBlockTopology> EffectiveBlockTopology();
     long EffectiveBlockHighWater();

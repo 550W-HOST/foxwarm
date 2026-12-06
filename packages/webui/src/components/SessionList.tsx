@@ -47,7 +47,7 @@ interface SessionListProps {
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
   unreadSessionIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
-  bounded?: BoundedSessionListPresentationProps
+  bounded: BoundedSessionListPresentationProps
 }
 
 export default function SessionList({

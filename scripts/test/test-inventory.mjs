@@ -1,38 +1,19 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 
-// Both the full harness and per-scenario npm scripts use an owned application.
-// Raw invocation of these scenario files fails before reading an installation token.
-export const appRuntimeE2e = [
-  'packages/webui/test/lazyTimelineRestore.e2e.mjs',
-  'packages/webui/test/scrollState.e2e.mjs',
-  'packages/webui/test/sessionHeader.e2e.mjs',
-  'packages/webui/test/sessionListDrag.e2e.mjs',
-  'packages/webui/test/sessionListGrouping.e2e.mjs',
-  'packages/webui/test/sessionListLiveRefresh.e2e.mjs',
-  'packages/webui/test/systemTabs.e2e.mjs',
-]
-
 // Bounded `test:native` smoke against a published Main executable. These Main-host
 // fixtures also run in the ordinary Chromium shards; this list selects the
 // serialization-heavy routes and recent features for the native lane.
 export const nativeMainSmoke = [
-  'packages/webui/test/askUser.e2e.mjs',
   'packages/webui/test/dotnetMainBrowser.e2e.mjs',
-  'packages/webui/test/mainHostChat.e2e.mjs',
+  'packages/webui/test/mainHostAuthorization.e2e.mjs',
   'packages/webui/test/mainHostIsolationMigration.e2e.mjs',
+  'packages/webui/test/mainHostLoginCookies.e2e.mjs',
   'packages/webui/test/mainHostNodeFiles.e2e.mjs',
-  'packages/webui/test/mainHostProviderLifecycle.e2e.mjs',
+  'packages/webui/test/mainHostScopedAccess.e2e.mjs',
   'packages/webui/test/mainHostSecrets.e2e.mjs',
-  'packages/webui/test/mainHostSetupProviders.e2e.mjs',
-  'packages/webui/test/mainHostSse.e2e.mjs',
-  'packages/webui/test/mainHostSystemActivity.e2e.mjs',
-  'packages/webui/test/mainHostSystemTimers.e2e.mjs',
-  'packages/webui/test/mainHostSystemUsage.e2e.mjs',
-  'packages/webui/test/mainHostSystemWebhooks.e2e.mjs',
   'packages/webui/test/mainHostTextRedaction.e2e.mjs',
-  'packages/webui/test/mainHostToolScript.e2e.mjs',
-  'packages/webui/test/toolApproval.e2e.mjs',
+  'packages/webui/test/terminalNative.e2e.mjs',
 ]
 
 // Driven by test/app-e2e/run-app-e2e.mjs with a live application and a scripted
@@ -41,9 +22,9 @@ export const appHarnessE2e = [
   'test/app-e2e/core.e2e.mjs',
   'test/app-e2e/conversationHistory.e2e.mjs',
   'test/app-e2e/logs.e2e.mjs',
-  'test/app-e2e/artifacts.e2e.mjs',
   'test/app-e2e/imageGeneration.e2e.mjs',
   'test/app-e2e/imageGenerationRestart.e2e.mjs',
+  'test/app-e2e/artifacts.e2e.mjs',
 ]
 
 const testLike = /(?:\.test\.(?:ts|js|mjs|cjs)|\.e2e\.mjs|\/test_[^/]+\.py)$/
@@ -82,11 +63,10 @@ function classify(file) {
   if (/^skills\/.*\.test\.js$/.test(file)) return 'skill-node'
   if (/^packages\/vscode-web\/.*\/test\/.*\.test\.mjs$/.test(file)
     || /^packages\/vscode-web\/test\/.*\.test\.mjs$/.test(file)) return 'vscode-web'
-  if (file === 'packages/vscode-web/test/yamlSchema.e2e.mjs') return 'vscode-assets-e2e'
   if (/^packages\/webui\/test\/.*\.test\.mjs$/.test(file)) return 'webui-unit'
   if (file === 'packages/webui/test/hostedCode.e2e.mjs') return 'hosted-browser'
   if (/^packages\/webui\/test\/.*\.e2e\.mjs$/.test(file)) {
-    return appRuntimeE2e.includes(file) ? 'app-browser' : 'webui-browser'
+    return 'webui-browser'
   }
   if (appHarnessE2e.includes(file)) return 'app-browser'
   if (/^website\/tests\//.test(file)) return 'website-owned'
@@ -132,7 +112,6 @@ export const deferredGroups = {
   'managed': 'Compiled and executed by dotnet test through test:managed or test:unit.',
   'managed-delivery': 'Complete owned publish and original App proof through test:published.',
   'generated-test-artifact': 'Covered through its classified source test.',
-  'vscode-assets-e2e': 'Requires prepared VS Code and YAML extension assets.',
   'hosted-browser': 'Requires the hosted PostgreSQL and S3 fixtures besides the Chromium preparation; run by the first Chromium shard.',
   'website-owned': 'Owned by the website test workflow.',
   'manual-smoke': 'Stateful standalone smoke checks; run only with an explicitly assigned disposable environment.',

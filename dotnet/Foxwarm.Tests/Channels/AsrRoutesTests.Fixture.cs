@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text;
@@ -19,15 +17,12 @@ public sealed partial class AsrRoutesTests
     {
         internal const string Key = "synthetic-asr-service-secret";
         internal const string Token = "synthetic-human-token";
-        internal readonly TempDirectory Temp = new();
-        internal WebApplication Peer = null!;
-        internal HttpServer Server = null!;
-        internal SessionManager Manager = null!;
+        private readonly TempDirectory Temp = new();
+        private WebApplication Peer = null!;
+        private HttpServer Server = null!;
+        private SessionManager Manager = null!;
+        private Foxwarm.Terminal.TerminalRegistry Terminals = null!;
         internal HttpClient Client = null!;
-        internal Foxwarm.Terminal.TerminalRegistry Terminals = null!;
-        internal JsonObject Health = new() { ["ok"] = true, ["streamingSupported"] = true };
-        internal int StreamStatus;
-        internal int Requests;
         internal int Uploads;
         internal int AudioLength;
         internal JsonObject Metadata = new();
@@ -35,22 +30,12 @@ public sealed partial class AsrRoutesTests
         internal readonly List<string> ReceivedCookies = [];
         internal readonly List<string> ReceivedOrigins = [];
         internal Func<HttpContext, Task>? Upload;
-        internal Func<WebSocket, HttpContext, Task>? Stream = null;
         internal Func<HttpContext, Task>? BeforeStream;
-        internal readonly TaskCompletionSource StreamCompleted = new(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-        internal string PeerUrl = "";
-        internal string Data => Path.Combine(Temp.Path, "data");
-        internal string Work => Path.Combine(Temp.Path, "work");
-        internal string ConfigPath => Path.Combine(Data, "state", "config.yaml");
+        internal readonly TaskCompletionSource StreamCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private string Data => Path.Combine(Temp.Path, "data");
+        private string Work => Path.Combine(Temp.Path, "work");
 
-        internal static async Task<Fixture> Create(
-            Func<string, string>? config = null,
-            bool prefix = false,
-            bool enabled = true,
-            RuntimeCapabilities? capabilities = null
-        )
+        internal static async Task<Fixture> Create(bool prefix = false, Func<string, string>? config = null, RuntimeCapabilities? capabilities = null)
         {
             var f = new Fixture();
             Directory.CreateDirectory(f.Data);
@@ -63,7 +48,6 @@ public sealed partial class AsrRoutesTests
             f.Peer.Use(
                 async (context, next) =>
                 {
-                    Interlocked.Increment(ref f.Requests);
                     lock (f.ReceivedCookies)
                     {
                         f.ReceivedCookies.Add(context.Request.Headers.Cookie.ToString());
@@ -75,19 +59,11 @@ public sealed partial class AsrRoutesTests
                         await context.Response.WriteAsJsonAsync(new { error = Key });
                         return;
                     }
-                    if (context.Request.Path == "/ws/stream" && f.StreamStatus != 0)
-                    {
-                        context.Response.StatusCode = f.StreamStatus;
-                        context.Response.Headers.Location = f.PeerUrl + "/unexpected-stream";
-                        await context.Response.WriteAsJsonAsync(new { error = Key });
-                        return;
-                    }
                     if (context.Request.Path == "/ws/stream" && f.BeforeStream is not null)
                         await f.BeforeStream(context);
                     await next(context);
                 }
             );
-            f.Peer.MapGet("/health", () => f.Health);
             f.Peer.MapPost(
                 "/transcribe",
                 async (HttpContext context) =>
@@ -126,29 +102,16 @@ public sealed partial class AsrRoutesTests
                     using var socket = await context.WebSockets.AcceptWebSocketAsync();
                     try
                     {
-                        if (f.Stream is not null)
-                            await f.Stream(socket, context);
-                        else
-                            await f.EchoStream(socket, context.RequestAborted);
+                        await f.EchoStream(socket, context.RequestAborted);
                     }
                     catch (Exception error)
                         when (error is WebSocketException or OperationCanceledException) { }
                 }
             );
             await f.Peer.StartAsync();
-            f.PeerUrl = f.Peer.Urls.Single();
-            var path = f.ConfigPath;
+            var path = Path.Combine(f.Data, "state", "config.yaml");
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            File.WriteAllText(
-                path,
-                "bot:\n  enableWebUI: "
-                    + (enabled ? "true" : "false")
-                    + "\n"
-                    + (
-                        config?.Invoke(f.PeerUrl)
-                        ?? $"asrService:\n  url: {f.PeerUrl}\n  key: {Key}\n"
-                    )
-            );
+            await File.WriteAllTextAsync(path, config?.Invoke(f.Peer.Urls.Single()) ?? $"asrService:\n  url: {f.Peer.Urls.Single()}\n  key: {Key}\n");
             var model = new ModelConfiguration(f.Data);
             f.Manager = new(
                 f.Data,
@@ -161,8 +124,7 @@ public sealed partial class AsrRoutesTests
                     "",
                     1000
                 ),
-                model.Models,
-                capabilities: capabilities
+                model.Models, capabilities: capabilities
             );
             await f.Manager.LoadAsync();
             var address = prefix
@@ -174,32 +136,20 @@ public sealed partial class AsrRoutesTests
                 )
                 : new PublicWebAddress("http://127.0.0.1:0", PathString.Empty, "/", false);
             f.Terminals = new(f.Data, CancellationToken.None);
-            f.Server = new([], 0, Token, null, f.Manager, f.Terminals, address, enabled);
-            if (enabled)
+            f.Server = new([], 0, Token, null, f.Manager, f.Terminals, address, webUiEnabled: true);
+            f.Server.App.Use(async (context, next) =>
             {
-                f.Server.App.Use(
-                    async (context, next) =>
-                    {
-                        try
-                        {
-                            await next(context);
-                        }
-                        finally
-                        {
-                            if (context.Request.Path == "/api/asr/stream")
-                                f.StreamCompleted.TrySetResult();
-                        }
-                    }
-                );
-                var runtime = new SessionRuntime(f.Manager);
-                new Foxwarm.Channels.WebUi.WebUIChannel(
-                    f.Manager,
-                    runtime,
-                    new MessageRouter(runtime),
-                    f.Terminals,
-                    f.Server.Downloads
-                ).Register(f.Server.App);
-            }
+                try { await next(context); }
+                finally { if (context.Request.Path == "/api/asr/stream") f.StreamCompleted.TrySetResult(); }
+            });
+            var runtime = new SessionRuntime(f.Manager);
+            new Foxwarm.Channels.WebUi.WebUIChannel(
+                f.Manager,
+                runtime,
+                new MessageRouter(runtime),
+                f.Terminals,
+                f.Server.Downloads
+            ).Register(f.Server.App);
             await f.Server.App.StartAsync();
             f.Client = new HttpClient(new HttpClientHandler { UseCookies = false })
             {
@@ -247,17 +197,11 @@ public sealed partial class AsrRoutesTests
             }
         }
 
-        internal async Task<ClientWebSocket> Connect(
-            string path = "/api/asr/stream",
-            string? origin = null,
-            string? credential = Token
-        )
+        internal async Task<ClientWebSocket> Connect(string path = "/api/asr/stream", string? origin = null)
         {
             var socket = new ClientWebSocket();
-            if (credential is not null)
-                socket.Options.SetRequestHeader("Authorization", "Bearer " + credential);
-            if (origin is not null)
-                socket.Options.SetRequestHeader("Origin", origin);
+            socket.Options.SetRequestHeader("Authorization", "Bearer " + Token);
+            if (origin is not null) socket.Options.SetRequestHeader("Origin", origin);
             var uri = new UriBuilder(new Uri(Client.BaseAddress!, path)) { Scheme = "ws" };
             try
             {

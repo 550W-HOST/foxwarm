@@ -44,13 +44,11 @@ The Gradle wrapper pins 8.11.1; AGP 8.9.2 and Kotlin 2.1.10 build with JDK 17 an
 
 Robolectric runs offline. Left alone, it downloads `android-all-instrumented` runtime jars over HTTP from inside the test JVM, outside Gradle's retries and dependency cache, and one failed download fails every test on that SDK. Instead, `app/build.gradle.kts` resolves the jars as Gradle dependencies, each in its own configuration so conflict resolution can't merge the two versions of the module. It syncs them into `app/build/robolectric-android-all` and gives `Test` tasks `robolectric.offline=true` with that `robolectric.dependency.dir`. Each sandbox needs two jars: the runtime SDK from `@Config` (30) and Robolectric's newest SDK supported by the test JDK (35), which serves as the compile-time resource SDK. The jar versions come from Robolectric's `DefaultSdkProvider` table. Update them with the Robolectric version, and add a jar whenever a test uses another SDK level. A missing jar fails with `Path is not a file` and doesn't fall back to a download.
 
-- `core/src/test/kotlin/io/foxwarm/android/NodeProtocolTest.kt`: QR/manual parsing, prefixed/escaped endpoint, version validation and capability schema.
-- `core/src/test/kotlin/io/foxwarm/android/NodeClientTest.kt`: production transport dispatch/error correlation, heartbeat during blocked device work, reconnect/queued-work fencing, quarantine, rejected-credential retry suppression and deterministic capability-change reconnect.
-- `app/src/test/java/io/foxwarm/android/LifecycleTest.kt`: service construction before Context attachment and Connect availability after process loss.
-- `app/src/test/java/io/foxwarm/android/PinUnlockTest.kt`: AES-GCM round trip, persisted attempt refusal, one-attempt flow, auto-confirm, safe errors and no PIN in results/logs.
-- `app/src/test/java/io/foxwarm/android/ScreenControlTest.kt`: gesture timing, screen state, protected settings gate and wake Activity lifecycle.
-- `app/src/test/java/io/foxwarm/android/KeyguardPinPadTest.kt`: System UI-only digit matching, OEM labels, ambiguity refusal and confirm node actions.
+- `core/src/test/kotlin/io/foxwarm/android/NodeProtocolTest.kt`: prefixed/escaped pairing endpoint and current/legacy version negotiation.
+- `core/src/test/kotlin/io/foxwarm/android/NodeClientTest.kt`: heartbeat during blocked work, reconnect fencing and rejected-credential retry suppression.
+- `app/src/test/java/io/foxwarm/android/PinUnlockTest.kt`: encrypted storage across recreation and one-attempt authorization after rejection.
+- `app/src/test/java/io/foxwarm/android/ScreenControlTest.kt`: protected settings window and remote-device actions blocked during credential entry.
+- `app/src/test/java/io/foxwarm/android/KeyguardPinPadTest.kt`: refuses SIM PIN and PUK prompts.
 - `node-test/main-host.mjs` plus `MainPeer.kt`: actual JVM client against the repository's disposable Main harness; direct QR credential, protocol 3, prefixed URL, capability-change reconnect, ordinary replies/errors, current screenshot writer through image history, persisted trust and cold Main reconnect. Only the Android device bridge is synthetic.
-- `mainHostNodeOnboarding.e2e.mjs`: production WebUI Android choice, public download QR before creation, explicit creation, distinct pairing QR/manual fields, copy, narrow layout and credential lifetime.
 
 Physical accessibility, camera scanning, display capture, OEM background policy and gesture behavior require the `packages/android-node/PHONE-TESTING.md` checklist; JVM tests do not qualify those effects.

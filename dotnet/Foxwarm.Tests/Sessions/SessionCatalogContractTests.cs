@@ -338,8 +338,9 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Empty(children.Rows);
         Assert.Equal(0, children.Total);
         Assert.Empty(catalog.Page("time", 5, null, true, nul).Rows);
-        Assert.Equal(["one"], Ids(catalog.GroupPage("agent", "main", "time", 5, null, "\0").Rows));
-        Assert.Empty(catalog.GroupPage("agent", nul, "time", 5, null, null).Rows);
+        Assert.Empty(catalog.GroupPage("agent", nul, "time", 5, null).Rows);
+        Assert.DoesNotContain(nul, catalog.GroupTimes("agent", true, [nul]).Keys);
+        Assert.Equal(0, catalog.RecentGroupCounts("agent", true, [nul], 0, 5)[nul]);
         Assert.Empty(catalog.SubtreeTimes([nul]));
         Assert.Throws<SessionPresentationException>(() => catalog.Pin(nul, true));
     }
@@ -955,9 +956,8 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         ISessionCatalogStore catalog,
         string by,
         string key,
-        string mode,
-        string? exclude = null
-    ) => Ids(catalog.GroupPage(by, key, mode, 100, null, exclude).Rows);
+        string mode
+    ) => Ids(catalog.GroupPage(by, key, mode, 100, null).Rows);
 
     [Fact]
     public void Group_counts_and_pages_follow_own_agent_or_node_and_real_top_level_rows()
@@ -982,6 +982,12 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
             new Dictionary<string, long> { ["master"] = 4, ["box"] = 3, ["gone"] = 1 },
             catalog.GroupCounts("node", false)
         );
+        Assert.Equal(2, catalog.RecentGroupCounts("agent", true, ["alpha"], 0, 8)["alpha"]);
+        Assert.Equal(1, catalog.RecentGroupCounts("agent", false, ["alpha"], 0, 1)["alpha"]);
+        Assert.Equal(0, catalog.RecentGroupCounts("node", false, ["box"], 1000, 5)["box"]);
+        var nodeTimes = catalog.GroupTimes("node", false, ["box", "gone", "absent"]);
+        Assert.Equal(21, nodeTimes["gone"]);
+        Assert.DoesNotContain("absent", nodeTimes.Keys);
         // Children stay under their real parent and are not group members in tree modes,
         // even when they belong to another Agent or run on another Node.
         Assert.Equal(["alpha/loose", "alpha/main"], GroupMembers(catalog, "agent", "alpha", "time"));
@@ -991,8 +997,6 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         // Flat members are every unpinned row of the group, by recency.
         Assert.Equal(["alpha/loose", "alpha/main", "alpha/nested"], GroupMembers(catalog, "agent", "alpha", "flat-time"));
         Assert.Equal(["0905_child", "alpha/main", "alpha/nested"], GroupMembers(catalog, "node", "box", "flat-time"));
-        // The caller places an Agent main separately.
-        Assert.Equal(["alpha/loose"], GroupMembers(catalog, "agent", "alpha", "time", "alpha/main"));
         // The pinned section is paged alone.
         Assert.Equal(["alpha/pinned"], Ids(catalog.Page("default", 10, null, true, null, pinnedOnly: true).Rows));
         Assert.Equal(["alpha/pinned"], Ids(catalog.Page("flat-time", 10, null, true, null, pinnedOnly: true).Rows));
@@ -1018,17 +1022,17 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         ]);
         Assert.Equal(["gamma/b", "gamma/a", "gamma/d", "gamma/c"], GroupMembers(catalog, "agent", "gamma", "default"));
         Assert.Equal(["gamma/d", "gamma/c", "gamma/b", "gamma/a"], GroupMembers(catalog, "agent", "gamma", "time"));
-        var first = catalog.GroupPage("agent", "gamma", "default", 2, null, null);
+        var first = catalog.GroupPage("agent", "gamma", "default", 2, null);
         Assert.True(first.HasMore);
         var after = new JsonArray(0, 0, 2, -10, "gamma/a");
-        var rest = catalog.GroupPage("agent", "gamma", "default", 2, after, null);
+        var rest = catalog.GroupPage("agent", "gamma", "default", 2, after);
         Assert.Equal(["gamma/d", "gamma/c"], Ids(rest.Rows));
         Assert.False(rest.HasMore);
         // A start key below every member continues from the first row.
-        var start = catalog.GroupPage("agent", "gamma", "default", 10, new JsonArray(-1, 0, 0, 0, ""), "gamma/b");
-        Assert.Equal(["gamma/a", "gamma/d", "gamma/c"], Ids(start.Rows));
+        var start = catalog.GroupPage("agent", "gamma", "default", 10, new JsonArray(-1, 0, 0, 0, ""));
+        Assert.Equal(["gamma/b", "gamma/a", "gamma/d", "gamma/c"], Ids(start.Rows));
         // A fractional key part still compares numerically.
-        var fractional = catalog.GroupPage("agent", "gamma", "default", 10, new JsonArray(0, 0, 1.5, 0, ""), null);
+        var fractional = catalog.GroupPage("agent", "gamma", "default", 10, new JsonArray(0, 0, 1.5, 0, ""));
         Assert.Equal(["gamma/a", "gamma/d", "gamma/c"], Ids(fractional.Rows));
     }
 

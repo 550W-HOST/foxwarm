@@ -2,7 +2,7 @@ import type { Message } from './components/chatShared'
 
 /**
  * Turns of the Conversation turn scrollbar: one per committed input that starts work.
- * The server's `/history/turns` index covers the Archive; rows committed after its
+ * The server's `/history/turns` pages cover the Archive; rows committed after its
  * `latestSeq` are classified here with the same rules (`WebUiTurnIndex`, which reads
  * `TurnInitiator`): a person's input (WebUI, console or channel sender) is `user`; Task
  * notifications, inter-agent and inbound MCP or webhook input are `incoming`; background
@@ -95,3 +95,29 @@ export function getConversationTurn(message: Message): ConversationTurn | null {
 }
 
 export const getTurnAnchorKey = (turn: Pick<ConversationTurn, 'seq'>) => `seq-local-${turn.seq}`
+
+/**
+ * How the nearby window of the turn scrollbar moves (`nextTurnWindowStart`):
+ * - `end`: anchored to the latest turns, while following the live end;
+ * - `hold`: unchanged, while a press or drag maps the pointer onto it;
+ * - `contain`: unchanged unless the anchor leaves it, while the pointer rests on the rail;
+ * - `follow`: recentred on the anchor once it comes within the margin of an edge that has
+ *   turns beyond it, while reading or moving the keyboard focus.
+ */
+export type TurnWindowMode = 'end' | 'hold' | 'contain' | 'follow'
+
+export const TURN_WINDOW_MARGIN = 0.2
+
+export function nextTurnWindowStart(previous: number, count: number, size: number, anchor: number, mode: TurnWindowMode): number {
+  const maxStart = Math.max(0, count - size)
+  const start = Math.max(0, Math.min(maxStart, previous))
+  if (mode === 'end') return maxStart
+  if (mode === 'hold') return start
+  const centred = Math.max(0, Math.min(maxStart, Math.round(anchor - (size - 1) / 2)))
+  if (anchor < start || anchor > start + size - 1) return centred
+  if (mode === 'contain') return start
+  const margin = Math.max(1, Math.floor(size * TURN_WINDOW_MARGIN))
+  const nearTop = start > 0 && anchor < start + margin
+  const nearBottom = start < maxStart && anchor > start + size - 1 - margin
+  return nearTop || nearBottom ? centred : start
+}

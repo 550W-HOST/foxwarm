@@ -44,20 +44,6 @@ public static partial class SessionIdentity
         return agent == "main" ? sessionName : agent + "/" + sessionName;
     }
 
-    public static string ExecDirectorySegment(string id)
-    {
-        if (!IsValid(id))
-            throw new InvalidDataException("Invalid exec owner Session ID.");
-        if (IsLegacyGenerated(id))
-            return id;
-        return "id_"
-            + Convert
-                .ToBase64String(Encoding.UTF8.GetBytes(id))
-                .TrimEnd('=')
-                .Replace('+', '-')
-                .Replace('/', '_');
-    }
-
     [GeneratedRegex(@"^[a-zA-Z0-9_-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex AgentName();
 }

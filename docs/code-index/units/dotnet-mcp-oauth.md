@@ -1,7 +1,7 @@
 # Unit: Instance-shared outbound MCP OAuth
 
 Files: `dotnet/Foxwarm/McpOAuth.cs`, `dotnet/Foxwarm/McpOAuth.Consent.cs`, `dotnet/Foxwarm/McpOAuth.Resource.cs`, `dotnet/Foxwarm/McpOAuthHttp.cs`, `dotnet/Foxwarm/McpOAuthRoutes.cs`
-Secondary files: `dotnet/Foxwarm/McpClient.Authorizations.cs`, `dotnet/Foxwarm/McpClient.Connections.cs`, `dotnet/Foxwarm/Sessions/SessionManager.cs`, `dotnet/Foxwarm/HttpServer.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthTests.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthTests.Rotation.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthTests.Publication.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthTests.Initialization.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/oauth-peer.mjs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/mcp-oauth-fixture.mjs`, `packages/webui/test/mainHostMcpOAuth.e2e.mjs`
+Secondary files: `dotnet/Foxwarm/McpClient.Authorizations.cs`, `dotnet/Foxwarm/McpClient.Connections.cs`, `dotnet/Foxwarm/Sessions/SessionManager.cs`, `dotnet/Foxwarm/HttpServer.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthFixture.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthTests.cs`, `dotnet/Foxwarm.Tests/Mcp/McpOAuthTests.Rotation.cs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/oauth-peer.mjs`, `dotnet/Foxwarm.Tests/Mcp/Fixtures/mcp-oauth-fixture.mjs`, `packages/webui/test/mainHostMcpOAuth.e2e.mjs`
 
 ## Purpose and governing contract
 
@@ -42,11 +42,7 @@ Ordinary calls never initiate consent or registration. A standard Bearer HTTP 40
 
 ## Tests
 
-The owned loopback AS/official SDK fixture (`mcp-oauth-fixture.mjs`, shared with the browser scenario) qualifies pre-registration, CIMD and DCR, state/issuer/config/S256/resource rejection, private version-1 persistence and fresh-client use, distinct trusted Session contexts, native Monty/search/call consumers, rotation and stale refresh fences, consent/renewal merging, nonrotating refresh tokens, caller Stop, post-rename publication, scope status, no ambiguous replay, credential-bearing results/errors across intermediate rotations (including shared initialization after its first waiter's cancellation), bounded guard cleanup, expiry, and static/SSE/auto regressions. Existing outbound lifecycle/result tests remain applicable.
-
-`mainHostMcpOAuth.e2e.mjs` uses the built original App and the original .NET host, with owned TLS prefix proxy and certificate request configuration, real file-token login with Lax cookies, retained legacy Strict-cookie coverage and cross-site consent documents in Chromium and Firefox. It qualifies all three registration paths, real public CIMD fetch, callback without an opener, parameter stripping, narrow auth exemptions, JSON/Origin boundaries, safe administrator status, trusted Session search/call/native consumers, rotating credentials and fresh-process saved-grant use. Management calls are authenticated same-origin browser fetches against retained real routes; actual external consent and callback documents remain browser-driven. The original App is checked for the absent Setup entry, not replaced with the separately retained component harness.
-
-The browser security cases navigate from the real cross-site AS with forged code/state and an AS-issued code for a foreign state, verify no AS request or grant change, and then complete the original pending flow. Holding its completion POST proves that even a valid cookie-bearing callback GET has no authorization effect. Cross-site cookie-bearing inbound `/mcp` and outbound initiation GET controls remain rejected.
+`McpOAuthTests` exercises PKCE registration with a loopback authorization server, safe callback state, issuer and configuration fencing, private persisted grant reuse, and rotation/credential guards. `mainHostMcpOAuth.e2e.mjs` also uses the original App and authenticated Main with a TLS prefix proxy. The browser cases check that a cross-site callback GET alone cannot exchange a code and that only the authenticated JSON completion with matching pending state can publish a grant.
 
 ## Open Questions
 

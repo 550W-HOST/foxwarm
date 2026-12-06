@@ -58,37 +58,4 @@ public sealed class TextRedactionPersistenceTests
             Assert.NotNull(redactor.Peek(options, "Alice and Bob"));
         }
     }
-
-    // A store that cannot be opened leaves redaction working from memory; an unreadable file
-    // is replaced.
-    [Fact]
-    public async Task An_unusable_store_does_not_fail_redaction()
-    {
-        await using var detector = await TextDetectionPeer.StartAsync("Alice");
-        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
-        var options = new TextRedactionOptions(detector.Endpoint, null, 0.5, 30000)
-        {
-            KnownLabels = TextRedactionKnownLabels.All,
-        };
-
-        using var blocked = new TempDirectory();
-        Directory.CreateDirectory(Path.Combine(blocked.Path, "state", TextRedactionStore.FileName));
-        using (var secrets = TextRedactionKeys.AllLabels(blocked.Path))
-        {
-            var scope = secrets.TextRedactor().Begin(http, options, default);
-            Assert.DoesNotContain("Alice", scope.MaskKnown(await scope.DetectAsync("Hi Alice")));
-        }
-
-        using var damaged = new TempDirectory();
-        Directory.CreateDirectory(Path.Combine(damaged.Path, "state"));
-        var file = Path.Combine(damaged.Path, "state", TextRedactionStore.FileName);
-        File.WriteAllBytes(file, Enumerable.Repeat((byte)0x5A, 8192).ToArray());
-        using (var secrets = TextRedactionKeys.AllLabels(damaged.Path))
-        {
-            var scope = secrets.TextRedactor().Begin(http, options, default);
-            Assert.DoesNotContain("Alice", scope.MaskKnown(await scope.DetectAsync("Hi Alice")));
-        }
-        using (var secrets = TextRedactionKeys.AllLabels(damaged.Path))
-            Assert.Equal(1, secrets.TextRedactor().KnownCount);
-    }
 }

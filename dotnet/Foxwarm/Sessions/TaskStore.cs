@@ -401,14 +401,12 @@ internal sealed class TaskStore : IDisposable
             rows = rows.Select(CanonicalReferences).ToList();
             var total = db.Count(filter);
             return new(
-                TaskJson(
-                    new JsonObject
-                    {
-                        ["tasks"] = new JsonArray(rows.ToArray()),
-                        ["total"] = total,
-                        ["omitted"] = total - rows.Count,
-                    }
-                )
+                new JsonObject
+                {
+                    ["tasks"] = new JsonArray(rows.ToArray()),
+                    ["total"] = total,
+                    ["omitted"] = total - rows.Count,
+                }
             );
         }
         var taskId = Text(args["taskId"]);
@@ -456,7 +454,7 @@ internal sealed class TaskStore : IDisposable
                 requestedOwner is null ? null : now
             );
             return new(
-                TaskJson(new JsonObject { ["task"] = Public(db, id) }),
+                new JsonObject { ["task"] = Public(db, id) },
                 notifyNew ? new TaskAssignmentPlan(1, requestedOwner, null, actorKind) : null
             );
         }
@@ -466,7 +464,7 @@ internal sealed class TaskStore : IDisposable
             db.Read(taskId)
             ?? throw new TaskError("TASK_NOT_FOUND", $"Task {taskId} not found.", 404);
         if (action == "get")
-            return new(TaskJson(Details(db, task["id"]!.GetValue<string>())));
+            return new(Details(db, task["id"]!.GetValue<string>()));
         if (action == "comment")
         {
             var note = Text(args["note"]);
@@ -475,7 +473,7 @@ internal sealed class TaskStore : IDisposable
             db.AddNote(taskId, actorKind == "session" ? actor : null, actorKind, note, Now());
             db.Update(taskId, "updatedAt", Now());
             return new(
-                TaskJson(new JsonObject { ["task"] = Public(db, taskId) }),
+                new JsonObject { ["task"] = Public(db, taskId) },
                 CommentOwner: args["notifySession"]?.GetValue<bool>() == true
                     ? Canonical(Text(task["ownerSessionId"]))
                     : null
@@ -680,7 +678,7 @@ internal sealed class TaskStore : IDisposable
             }
         }
         var payload = new JsonObject { ["task"] = Public(db, taskId) };
-        return new(TaskJson(payload), plan, completed, commentOwner);
+        return new(payload, plan, completed, commentOwner);
     }
 
     private JsonObject Details(ITaskRows db, string id)
@@ -807,7 +805,6 @@ internal sealed class TaskStore : IDisposable
         return row;
     }
 
-    private static JsonObject TaskJson(JsonObject value) => value;
 
     private string? Canonical(string? id) => id is null ? null : resolveAlias(id) ?? id;
 
@@ -1063,12 +1060,6 @@ internal sealed class TaskStore : IDisposable
                 $"{key} must be a string of at most {max} characters."
             );
     }
-}
-
-internal static class TaskJsonExtensions
-{
-    internal static bool IsIn(this string? value, params string[] values) =>
-        value is not null && values.Contains(value, StringComparer.Ordinal);
 }
 
 internal static class SqliteTaskExtensions

@@ -144,7 +144,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
 
     // An operation with every fact operation rules read: its resources and attributes (the
     // normalized arguments they come from), path, resolved Sessions, Agent ancestry, Task
-    // authority and secret ownership.
+    // authority, secret ownership and the model's aliases.
     private static JsonObject OperationFact(AuthorizationOperation operation)
     {
         var result = operation.ToJson();
@@ -155,6 +155,7 @@ internal sealed class ToolApprovalScope(SessionOwner owner)
         result["taskOwned"] = operation.TaskOwned;
         result["taskCreated"] = operation.TaskCreated;
         result["secretOwned"] = operation.SecretOwned;
+        result["modelAliases"] = Facts(operation.ModelAliases, name => JsonValue.Create(name));
         return result;
     }
 

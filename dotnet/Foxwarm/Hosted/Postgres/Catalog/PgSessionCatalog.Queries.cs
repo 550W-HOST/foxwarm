@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Npgsql;
 
 namespace Foxwarm.Hosted.Postgres;
 
@@ -683,8 +684,7 @@ internal sealed partial class PgSessionCatalog
         string key,
         string mode,
         int limit,
-        JsonArray? after,
-        string? exclude
+        JsonArray? after
     )
     {
         var column = GroupColumn(by);
@@ -700,9 +700,6 @@ internal sealed partial class PgSessionCatalog
             var terms = new List<string> { $"{column}={args.Add(key)}", "pinned=0", "pinned_rank=1" };
             if (tree)
                 terms.Add("parent_session_id IS NULL AND presentation_root=1");
-            // A key PostgreSQL can't store (the main ID of an invalid Agent name) excludes nothing.
-            if (exclude is not null && Storable(exclude))
-                terms.Add("session_id<>" + args.Add(exclude));
             if (after is not null)
                 terms.Add(Keyset(args, columns, after));
             var sql =
@@ -715,6 +712,42 @@ internal sealed partial class PgSessionCatalog
             var rows = Read(tx => Rows(tx, sql, args.ToArray()));
             return new(rows.Take(limit).ToArray(), rows.Count > limit);
         }
+    }
+
+    private Dictionary<string, T> GroupActivity<T>(string by, bool tree, string[] keys,
+        Func<string, string, string> query, Func<NpgsqlDataReader, T> read, params object?[] values)
+    {
+        if (keys.Length > 100) throw new InvalidDataException("Group batch exceeds 100 keys.");
+        var column = GroupColumn(by);
+        if (keys.Length == 0) return new(StringComparer.Ordinal);
+        var terms = $"{column}=g.key AND pinned=0 AND pinned_rank=1" + (tree ? " AND parent_session_id IS NULL" : "");
+        var rank = tree ? "subtree_rank" : "recent_rank";
+        using (ReadGate())
+            return Read(tx =>
+            {
+                var result = new Dictionary<string, T>(StringComparer.Ordinal);
+                using var command = Command(tx, "SELECT g.key, a.value FROM unnest($1::text[]) g(key) CROSS JOIN LATERAL ("
+                    + query(terms, rank) + ") a WHERE a.value IS NOT NULL", [TextArray(StorableIds(keys)), .. values]);
+                using var reader = command.ExecuteReader();
+                while (reader.Read()) result[reader.GetString(0)] = read(reader);
+                return result;
+            });
+    }
+
+    public Dictionary<string, double> GroupTimes(string by, bool tree, string[] keys) =>
+        GroupActivity(by, tree, keys, (terms, rank) =>
+            $"SELECT -LEAST((SELECT {rank} FROM session_catalog WHERE {terms} AND archived=0 ORDER BY {rank} LIMIT 1),"
+            + $"(SELECT {rank} FROM session_catalog WHERE {terms} AND archived=1 ORDER BY {rank} LIMIT 1)) AS value",
+            reader => reader.GetDouble(1));
+
+    public Dictionary<string, int> RecentGroupCounts(string by, bool tree, string[] keys, double since, int cap)
+    {
+        var counts = GroupActivity(by, tree, keys, (terms, rank) =>
+            $"SELECT count(*)::integer AS value FROM (SELECT 1 FROM session_catalog WHERE {terms} AND archived=0 AND {rank}<=$2 LIMIT $3) recent",
+            reader => reader.GetInt32(1), -since, cap);
+        // A key PostgreSQL cannot store has no members, just like an absent group.
+        foreach (var key in keys) counts.TryAdd(key, 0);
+        return counts;
     }
 
     public Dictionary<string, string> GroupKeys(string[] ids, string by)

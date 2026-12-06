@@ -2,7 +2,7 @@ import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, ChevronUp, Copy, SquarePlus } from 'lucide-react'
+import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus } from 'lucide-react'
 import SessionRowContent from './SessionRowContent'
 import MobilePageHeader from './MobilePageHeader'
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
@@ -11,7 +11,7 @@ import SessionListSectionHeader, { SESSION_ROW_PADDING_PX } from './SessionListS
 import { copyTextToClipboard } from './chatShared'
 import { type SessionRuntimeState } from '../sessionRuntimeState'
 import { type SessionIdleNotificationMode } from '../sessionIdleNotifications'
-import { collapseSessionListExpandedBranch, compareSessionListSessions, getSessionListAutoExpandedPath, getSessionListChildDisclosure, getSessionListAgentTag, getSessionListDisplayId, assignSessionListGroupRoots, shouldElevateSessionToRoot, orderQuestionSessions, SESSION_LIST_GROUPING_KEY, loadStoredSessionListGrouping, type SessionListGrouping, type SessionListOrderMode } from '../sessionListPresentation'
+import { collapseSessionListExpandedBranch, getSessionListAutoExpandedPath, getSessionListChildDisclosure, getSessionListAgentTag, getSessionListDisplayId, assignSessionListGroupRoots, shouldElevateSessionToRoot, orderQuestionSessions, SESSION_LIST_GROUPING_KEY, loadStoredSessionListGrouping, type SessionListGrouping, type SessionListOrderMode } from '../sessionListPresentation'
 import type { SessionCreationRequest } from './AgentCreationMenu'
 import { GROUP_PAGE_STEP, type BoundedSessionGroupView } from '../boundedSessionList'
 import { shouldActivateSessionListDrag, shouldEnableSessionListDrag } from '../sessionListDrag'
@@ -68,7 +68,6 @@ export interface Session {
 }
 
 export interface BoundedSessionListPresentationProps {
-  serverOrdered: true
   hasMoreRoots: boolean
   childPages: Map<string, { ids: string[]; total: number; nextCursor: string | null }>
   branchLoadStates: Map<string, { status: 'loading' | 'error'; message?: string }>
@@ -107,7 +106,7 @@ interface SessionListCoreProps {
   onOpenAgentSettings?: (agent: string) => void
   /** Starts a conversation from the empty list. */
   onStartSession?: () => void
-  bounded?: BoundedSessionListPresentationProps
+  bounded: BoundedSessionListPresentationProps
 }
 
 export interface SessionMoveRequest {
@@ -135,9 +134,7 @@ interface ContextMenuState {
 }
 
 const FOXWARM_TOKEN_KEY = 'foxwarm_token'
-const DEFAULT_VISIBLE_CHILDREN = 5
 const MORE_VISIBLE_CHILDREN_STEP = 10
-const DEFAULT_VISIBLE_ROOTS = 50
 const MORE_VISIBLE_ROOTS_STEP = 50
 
 const SESSION_LIST_VIEW_MODES: SessionListViewMode[] = ['default', 'time', 'flat-time']
@@ -172,28 +169,6 @@ const loadStoredSessionListViewMode = (mobile: boolean): SessionListViewMode => 
     if (SESSION_LIST_VIEW_MODES.includes(stored as SessionListViewMode)) return stored as SessionListViewMode
   } catch { /* Preferences are optional when browser storage is unavailable. */ }
   return mobile ? 'flat-time' : 'default'
-}
-
-const getSessionFilterFields = (session: Session): string[] => {
-  return [
-    session.displayName,
-    session.id,
-    ...(session.aliases || []),
-    session.agent,
-    session.runtime,
-    session.currentNode,
-    session.cwd || undefined,
-    session.model || undefined,
-    session.modelKey,
-    session.defaultModelKey,
-    session.childModelDefault || undefined,
-    session.effectiveChildModelKey,
-  ].filter((value): value is string => typeof value === 'string' && value.trim().length > 0)
-}
-
-const sessionMatchesFilter = (session: Session, normalizedQuery: string): boolean => {
-  if (!normalizedQuery) return true
-  return getSessionFilterFields(session).some(field => field.toLowerCase().includes(normalizedQuery))
 }
 
 const getStoredAuthToken = () => {
@@ -516,7 +491,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   }, [compact, hasRunningDetailedSession])
   const primaryPointerCoarse = usePrimaryPointerCoarse()
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
-  const [visibleChildCounts, setVisibleChildCounts] = useState<Map<string, number>>(new Map())
   const [filterText, setFilterText] = useState('')
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [mobileViewAnchor, setMobileViewAnchor] = useState<ContextMenuAnchorRect | null>(null)
@@ -535,7 +509,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     query.addEventListener('change', update)
     return () => query.removeEventListener('change', update)
   }, [])
-  const [visibleRootCount, setVisibleRootCount] = useState(DEFAULT_VISIBLE_ROOTS)
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null)
   const [deleteConfirm, setDeleteConfirm] = useState<string | null>(null)
   const [deleteIncludeDescendants, setDeleteIncludeDescendants] = useState(false)
@@ -568,13 +541,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const allowSidebarOrder = viewMode === 'default'
   const allowParentDrop = viewMode !== 'flat-time'
 
-  const sortSessions = (a: Session, b: Session) => {
-    if (bounded?.serverOrdered) return 0
-    return compareSessionListSessions(a, b, viewMode)
-  }
-
   const normalizedFilterQuery = filterText.trim().toLowerCase()
-  const boundedOwnershipKey = bounded ? sessions.map(session => session.id).join('\0') : ''
+  const boundedOwnershipKey = sessions.map(session => session.id).join('\0')
   const isFiltering = normalizedFilterQuery.length > 0
 
   const sessionMap = useMemo(() => new Map([...relationRows.values(), ...sessions].map(session => [session.id, session])), [sessions, relationRows])
@@ -640,50 +608,19 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     return map
   }, [sessions, sessionMap, aliasMap])
 
-  const visibleSessionIds = useMemo(() => {
-    if (!isFiltering || bounded) {
-      return null
-    }
-
-    const ids = new Set<string>()
-    for (const session of sessions) {
-      if (sessionMatchesFilter(session, normalizedFilterQuery)) {
-        ids.add(session.id)
-      }
-    }
-    return ids
-  }, [isFiltering, normalizedFilterQuery, sessions])
-
-  const visibleSessions = useMemo(
-    () => visibleSessionIds ? sessions.filter(session => visibleSessionIds.has(session.id)) : sessions,
-    [sessions, visibleSessionIds]
-  )
-
   const visibleParentMap = useMemo(() => {
     const map = new Map<string, string | null>()
-
-    for (const session of visibleSessions) {
-      if (shouldElevateSessionToRoot(session, viewMode)) {
-        map.set(session.id, null)
-        continue
-      }
-
-      let parentId = normalizedParentMap.get(session.id) || null
-
-      while (parentId && visibleSessionIds && !visibleSessionIds.has(parentId)) {
-        parentId = normalizedParentMap.get(parentId) || null
-      }
-
-      map.set(session.id, parentId && (!visibleSessionIds || visibleSessionIds.has(parentId)) ? parentId : null)
+    for (const session of sessions) {
+      const parentId = shouldElevateSessionToRoot(session, viewMode) ? null : normalizedParentMap.get(session.id) ?? null
+      map.set(session.id, parentId)
     }
-
     return map
-  }, [visibleSessions, normalizedParentMap, visibleSessionIds, viewMode])
+  }, [sessions, normalizedParentMap, viewMode])
 
   const childrenMap = useMemo(() => {
     const map = new Map<string, Session[]>()
 
-    for (const session of visibleSessions) {
+    for (const session of sessions) {
       const parentId = visibleParentMap.get(session.id)
       if (!parentId) continue
 
@@ -693,23 +630,19 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       map.get(parentId)!.push(session)
     }
 
-    for (const children of map.values()) {
-      children.sort(sortSessions)
-    }
-
     return map
-  }, [visibleSessions, visibleParentMap, viewMode])
+  }, [sessions, visibleParentMap])
 
   const rootSessions = useMemo(
-    () => visibleSessions.filter(session => !visibleParentMap.get(session.id)).sort(sortSessions),
-    [visibleSessions, visibleParentMap, viewMode]
+    () => sessions.filter(session => !visibleParentMap.get(session.id)),
+    [sessions, visibleParentMap]
   )
 
   // Agent/Node groups of the bounded desktop list. Search, the mobile list and pinned rows
   // stay ungrouped; the server assigns every group member, the list only places loaded rows.
-  const groupView = bounded?.groupView
+  const groupView = bounded.groupView
   const grouping: SessionListGrouping = groupView && !isFiltering && !mobileList ? groupView.grouping : 'none'
-  const showAgentTags = !!bounded && !isFiltering && !mobileList && viewMode !== 'flat-time' && grouping !== 'agent'
+  const showAgentTags = !isFiltering && !mobileList && viewMode !== 'flat-time' && grouping !== 'agent'
   const groupedRoots = useMemo(
     () => grouping === 'none' || !groupView
       ? null
@@ -742,11 +675,19 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const questionRoots = useMemo(() => orderQuestionSessions(rootSessions), [rootSessions])
   const [listScroller, setListScroller] = useState<HTMLDivElement | null>(null)
   const [questionSection, setQuestionSection] = useState<HTMLElement | null>(null)
-  const listedRootSessions = useMemo(() => rootSessions.filter(session => !getSessionQuestionAttention(session)), [rootSessions])
-  const visibleRootSessions = bounded ? listedRootSessions : listedRootSessions.slice(0, visibleRootCount)
-  const hiddenRootCount = bounded ? (bounded.hasMoreRoots ? MORE_VISIBLE_ROOTS_STEP : 0) : listedRootSessions.length - visibleRootSessions.length
+  const visibleRootSessions = useMemo(() => rootSessions.filter(session => !getSessionQuestionAttention(session)), [rootSessions])
 
   const resolvedCurrentSessionId = currentSession ? resolveSessionId(currentSession) || currentSession : undefined
+  // A canonical current-Session change reopens its group if the user collapsed it, as it clears
+  // manual collapse along a branch path; refreshes for the same Session keep the collapse.
+  const revealedGroupSessionRef = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    if (!groupView || grouping === 'none' || !resolvedCurrentSessionId || revealedGroupSessionRef.current === resolvedCurrentSessionId) return
+    const key = rowGroupKeys.get(resolvedCurrentSessionId)
+    if (key === undefined) return
+    revealedGroupSessionRef.current = resolvedCurrentSessionId
+    groupView.revealGroup(key)
+  }, [resolvedCurrentSessionId, rowGroupKeys, grouping, groupView?.revealGroup])
 
   const isDescendantOf = (candidateSessionId: string | null | undefined, ancestorSessionId: string | null | undefined): boolean => {
     if (!candidateSessionId || !ancestorSessionId || candidateSessionId === ancestorSessionId) return false
@@ -764,11 +705,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
   useEffect(() => {
     try { localStorage.setItem(mobileList ? MOBILE_SESSION_LIST_VIEW_MODE_KEY : SESSION_LIST_VIEW_MODE_KEY, viewMode) } catch { /* Keep the in-memory choice. */ }
-    setVisibleRootCount(DEFAULT_VISIBLE_ROOTS)
-    bounded?.onModeChange(viewMode)
+    bounded.onModeChange(viewMode)
   }, [viewMode, normalizedFilterQuery, mobileList])
 
-  useEffect(() => { bounded?.onFilterChange(filterText) }, [filterText, bounded?.onFilterChange])
+  useEffect(() => { bounded.onFilterChange(filterText) }, [filterText, bounded.onFilterChange])
   // The mobile list stays ungrouped; the desktop list restores the stored grouping.
   useEffect(() => { groupView?.setGrouping(mobileList ? 'none' : loadStoredSessionListGrouping()) }, [mobileList, groupView?.setGrouping])
   const selectGrouping = (next: SessionListGrouping) => {
@@ -776,15 +716,13 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     groupView?.setGrouping(next)
   }
   // Presentation changes reset disclosure; selection only adds the new active path below.
-  useEffect(() => { if (bounded) setExpandedSessions(new Set()) }, [viewMode, filterText])
+  useEffect(() => { setExpandedSessions(new Set()) }, [viewMode, filterText])
   useEffect(() => {
-    if (!bounded) return
     relationGenerationRef.current += 1; setContextMenu(null); setDeleteConfirm(null); setArchiveConfirm(null); setRelationRows(new Map())
     descendantSummaryGenerationRef.current.clear(); setDescendantSummaries(new Map()); setDescendantSummaryLoading(new Set())
   }, [viewMode, filterText, resolvedCurrentSessionId])
   // Rows arriving or leaving elsewhere in the list keep an open menu or dialog; only its own row leaving closes it.
   useEffect(() => {
-    if (!bounded) return
     const present = new Set(sessions.map(session => session.id))
     if (contextMenu && !present.has(contextMenu.sessionId)) setContextMenu(null)
     if (deleteConfirm && !present.has(deleteConfirm)) setDeleteConfirm(null)
@@ -798,13 +736,12 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     for (const id of descendantSummaryGenerationRef.current.keys()) if (!active.has(id)) descendantSummaryGenerationRef.current.delete(id)
   }, [contextMenu?.sessionId, deleteConfirm, archiveConfirm])
   useEffect(() => {
-    if (!bounded) return
     // Open lifecycle actions reload their totals. The last total stays shown, so the descendant choice survives,
     // and Delete waits for the reload; the new generation fences answers requested before the invalidation.
     if (contextMenu) void loadDescendantSummary(contextMenu.sessionId)
     if (deleteConfirm) void loadDescendantSummary(deleteConfirm)
     if (archiveConfirm) void loadDescendantSummary(archiveConfirm)
-  }, [bounded?.invalidationVersion])
+  }, [bounded.invalidationVersion])
   useEffect(() => () => { relationGenerationRef.current += 1; descendantSummaryGenerationRef.current.clear(); sessionRefs.current.clear() }, [])
 
   useEffect(() => {
@@ -852,7 +789,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       return changed ? next : prev
     })
 
-    if (bounded && !normalizedFilterQuery && viewMode !== 'flat-time' && sessionsToExpand.length) {
+    if (!normalizedFilterQuery && viewMode !== 'flat-time' && sessionsToExpand.length) {
       bounded.onExpandBranches(sessionsToExpand)
     }
 
@@ -907,38 +844,16 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       : new Set(expandedSessions).add(sessionId)
     if (wasExpanded) {
       manuallyCollapsedSessionsRef.current.add(sessionId)
-      bounded?.onCollapseBranch(sessionId)
+      bounded.onCollapseBranch(sessionId)
     } else {
       const remainsActivePathBarrier = sessionId === resolvedCurrentSessionId
         || isDescendantOf(resolvedCurrentSessionId, sessionId)
       if (!remainsActivePathBarrier) {
         manuallyCollapsedSessionsRef.current.delete(sessionId)
       }
-      bounded?.onExpandBranch(sessionId)
+      bounded.onExpandBranch(sessionId)
     }
     setExpandedSessions(newExpanded)
-  }
-
-  const toggleShowMoreRoots = () => {
-    if (bounded) { bounded.onLoadMoreRoots(); return }
-    setVisibleRootCount(current => current >= rootSessions.length ? DEFAULT_VISIBLE_ROOTS : current + MORE_VISIBLE_ROOTS_STEP)
-  }
-
-  const toggleShowMore = (sessionId: string) => {
-    if (bounded) { bounded.onLoadMoreChildren(sessionId); return }
-    setVisibleChildCounts(prev => {
-      const next = new Map(prev)
-      const currentCount = next.get(sessionId) ?? DEFAULT_VISIBLE_CHILDREN
-      const totalChildren = childrenMap.get(sessionId)?.length ?? 0
-
-      if (currentCount >= totalChildren) {
-        next.delete(sessionId)
-      } else {
-        next.set(sessionId, currentCount + MORE_VISIBLE_CHILDREN_STEP)
-      }
-
-      return next
-    })
   }
 
   // Handle right click
@@ -1248,22 +1163,22 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // groups; each group lists its members in the current mode's order (an Agent group starts with
   // the Agent's main Session).
   const disclosureColumn = compact && viewMode !== 'flat-time' && !isFiltering
-  // `Show N more` / `Show less`: the chevron sits in the disclosure column and the label on the
+  // `Show N more`: the chevron sits in the disclosure column and the label on the
   // title column of the rows it continues. `contentX` is those rows' content start. `owner` names
   // the list being continued (a parent Session ID, `roots`, `pinned` or `group:<key>`), and with
   // `data-session-continuation` gives tests and tools a stable anchor independent of the copy.
-  const continuationRow = (props: { onClick: () => void; label: string; less?: boolean; contentX: number; owner: string; attributes?: Record<string, string> }) => (
+  const continuationRow = (props: { onClick: () => void; label: string; contentX: number; owner: string; attributes?: Record<string, string> }) => (
     <button
       type="button"
       onClick={props.onClick}
-      data-session-continuation={props.less ? 'less' : 'more'}
+      data-session-continuation="more"
       data-session-continuation-owner={props.owner}
       {...props.attributes}
       className="flex w-full items-center gap-1.5 py-2 pr-2 text-left text-xs text-fw-text-muted hover:text-fw-text dark:hover:text-fw-text-strong"
       style={{ paddingLeft: `${props.contentX}px` }}
     >
       <span className="flex w-4 shrink-0 justify-center" aria-hidden="true">
-        {props.less ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+        <ChevronDown className="h-3.5 w-3.5" />
       </span>
       {props.label}
     </button>
@@ -1272,8 +1187,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     <section aria-label={t('sessionList.section.pinned')} data-session-section="pinned" className="mb-2">
       <SessionListSectionHeader label={t('sessionList.section.pinned')} disclosureColumn={disclosureColumn} collapsed={pinnedCollapsed} onToggle={togglePinnedCollapsed} toggleLabel={pinnedCollapsed ? t('sessionList.section.expandPinned') : t('sessionList.section.collapsePinned')} count={pinnedCollapsed ? pinnedRoots.length : undefined} />
       {!pinnedCollapsed && pinnedRoots.map(session => renderSession(session))}
-      {!pinnedCollapsed && showMore && hiddenRootCount > 0 && (
-        continuationRow({ onClick: toggleShowMoreRoots, label: t('sessionList.showMore', { count: Math.min(hiddenRootCount, MORE_VISIBLE_ROOTS_STEP) }), contentX: SESSION_ROW_PADDING_PX, owner: 'pinned' })
+      {!pinnedCollapsed && showMore && bounded.hasMoreRoots && (
+        continuationRow({ onClick: bounded.onLoadMoreRoots, label: t('sessionList.showMore', { count: MORE_VISIBLE_ROOTS_STEP }), contentX: SESSION_ROW_PADDING_PX, owner: 'pinned' })
       )}
     </section>
   )
@@ -1292,10 +1207,13 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <>
         {pinnedRoots.length > 0 && renderPinnedSection(pinnedRoots, true)}
         {view.groups.map(group => {
-          const collapsed = view.collapsed.has(group.key)
           const members = (byGroup.get(group.key) || []).map(rootFor).filter((session): session is Session => !!session)
           const page = view.pages.get(group.key)
-          const remaining = page?.nextCursor ? Math.max(1, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
+          // Like a branch, a group without recently active members (and not holding the current
+          // Session's path) renders collapsed with its count until opened by hand.
+          const disclosure = view.disclosure.get(group.key)
+          const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
+          const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
           const label = group.label
           return (
@@ -1304,7 +1222,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 label={label}
                 disclosureColumn={disclosureColumn}
                 collapsed={collapsed}
-                onToggle={() => view.toggleGroup(group.key)}
+                onToggle={() => collapsed ? view.expandGroup(group.key) : view.collapseGroup(group.key)}
                 toggleLabel={collapsed ? t('sessionList.group.expand', { label }) : t('sessionList.group.collapse', { label })}
                 title={agentGroup ? t('common.agentLabel', { agent: group.key }) : group.key === label ? t('common.nodeLabel', { node: group.key }) : t('sessionList.group.nodeWithId', { label, node: group.key })}
                 count={group.count}
@@ -1347,28 +1265,24 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
   const renderSession = (session: Session, level: number = 0, parentSession: Session | null = null, lastInBranch = false) => {
     const children = childrenMap.get(session.id) || []
-    const boundedChildPage = bounded?.childPages.get(session.id)
-    const branchLoadState = bounded?.branchLoadStates.get(session.id)
+    const boundedChildPage = bounded.childPages.get(session.id)
+    const branchLoadState = bounded.branchLoadStates.get(session.id)
     const childDisclosure = getSessionListChildDisclosure({
-      bounded: !!bounded,
-      loadedCount: children.length,
       boundedTotal: boundedChildPage?.total,
       itemTotal: session.childTotal,
       allowTree: !isFiltering && viewMode !== 'flat-time',
     })
     const childTotal = childDisclosure.total
     const hasChildren = childDisclosure.canExpand
-    const descendantBusyCount = bounded?.descendantBusy.get(session.id) ?? descendantSummaries.get(session.id)?.busy ?? 0
+    const descendantBusyCount = bounded.descendantBusy.get(session.id) ?? descendantSummaries.get(session.id)?.busy ?? 0
     // A loaded window without rows (no child was active recently) renders collapsed, so old
     // branches add no rows; expanding it by hand asks for its most recent children.
-    const emptyWindow = !!bounded && !!boundedChildPage && !branchLoadState && children.length === 0
+    const emptyWindow = !!boundedChildPage && !branchLoadState && children.length === 0
     const isExpanded = isFiltering || (expandedSessions.has(session.id) && !emptyWindow)
-    const visibleCount = visibleChildCounts.get(session.id) ?? DEFAULT_VISIBLE_CHILDREN
-    const visibleChildren = bounded ? children : children.slice(0, visibleCount)
-    const hiddenCount = childTotal === null ? 0 : Math.max(0, childTotal - visibleChildren.length)
-    const showBranchLoading = !!bounded && branchLoadState?.status === 'loading'
-    const showBranchRetry = !!bounded && (branchLoadState?.status === 'error' || (!boundedChildPage && !branchLoadState))
-    const showMoreChildren = hiddenCount > 0 && (!bounded || (!!boundedChildPage && !branchLoadState))
+    const hiddenCount = childTotal === null ? 0 : Math.max(0, childTotal - children.length)
+    const showBranchLoading = branchLoadState?.status === 'loading'
+    const showBranchRetry = branchLoadState?.status === 'error' || (!boundedChildPage && !branchLoadState)
+    const showMoreChildren = hiddenCount > 0 && !!boundedChildPage && !branchLoadState
     const contentPaddingLeft = `${12 + level * 16}px`
 
     // Get display ID (with parent prefix removed if applicable)
@@ -1452,7 +1366,6 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       showBranchLoading && 'loading',
       showBranchRetry && 'retry',
       showMoreChildren && 'more',
-      !bounded && hiddenCount <= 0 && children.length > DEFAULT_VISIBLE_CHILDREN && 'less',
     ].filter(Boolean) as string[]
     // Loading, retry and continuation rows continue the line without a connector.
     const branchRow = (key: string, content: ReactNode) => (
@@ -1547,7 +1460,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
         {hasChildren && isExpanded && (
           <div>
-            {visibleChildren.map((child, index) => renderSession(child, level + 1, session, index === visibleChildren.length - 1 && auxRows.length === 0))}
+            {children.map((child, index) => renderSession(child, level + 1, session, index === children.length - 1 && auxRows.length === 0))}
             {showBranchLoading && branchRow('loading', (
               <div
                 data-session-branch-loading={session.id}
@@ -1555,29 +1468,26 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 className="p-2 text-xs text-fw-text-muted"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
               >
-                {visibleChildren.length ? t('sessionList.children.loadingMore') : t('sessionList.children.loading')}
+                {children.length ? t('sessionList.children.loadingMore') : t('sessionList.children.loading')}
               </div>
             ))}
             {showBranchRetry && branchRow('retry', (
               <button
                 type="button"
                 data-session-branch-retry={session.id}
-                onClick={(event) => { event.stopPropagation(); bounded?.onRetryBranch(session.id) }}
+                onClick={(event) => { event.stopPropagation(); bounded.onRetryBranch(session.id) }}
                 onPointerDown={(event) => event.stopPropagation()}
                 className="w-full p-2 text-left text-xs text-fw-danger hover:text-fw-danger dark:text-fw-danger dark:hover:text-fw-danger"
                 style={{ paddingLeft: `${28 + (level + 1) * 16}px` }}
                 title={branchLoadState?.message || t('sessionList.children.loadFailed')}
               >
                 {branchLoadState?.status === 'error'
-                  ? visibleChildren.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')
+                  ? children.length ? t('sessionList.children.retryMore') : t('sessionList.children.retry')
                   : t('sessionList.children.retryNotLoaded')}
               </button>
             ))}
             {showMoreChildren && branchRow('more', (
-              continuationRow({ onClick: () => toggleShowMore(session.id), label: t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }), contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
-            ))}
-            {!bounded && hiddenCount <= 0 && children.length > DEFAULT_VISIBLE_CHILDREN && branchRow('less', (
-              continuationRow({ onClick: () => toggleShowMore(session.id), label: t('sessionList.showLess'), less: true, contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
+              continuationRow({ onClick: () => bounded.onLoadMoreChildren(session.id), label: t('sessionList.showMore', { count: Math.min(hiddenCount, MORE_VISIBLE_CHILDREN_STEP) }), contentX: SESSION_ROW_PADDING_PX + (level + 1) * 16, owner: session.id })
             ))}
           </div>
         )}
@@ -1803,11 +1713,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                       </section>
                     ) : null
                   })}
-                  {!groupedRoots && hiddenRootCount > 0 && (
-                    continuationRow({ onClick: toggleShowMoreRoots, label: t('sessionList.showMore', { count: Math.min(hiddenRootCount, MORE_VISIBLE_ROOTS_STEP) }), contentX: SESSION_ROW_PADDING_PX, owner: 'roots' })
-                  )}
-                  {!bounded && hiddenRootCount <= 0 && rootSessions.length > DEFAULT_VISIBLE_ROOTS && (
-                    continuationRow({ onClick: toggleShowMoreRoots, label: t('sessionList.showLess'), less: true, contentX: SESSION_ROW_PADDING_PX, owner: 'roots' })
+                  {!groupedRoots && bounded.hasMoreRoots && (
+                    continuationRow({ onClick: bounded.onLoadMoreRoots, label: t('sessionList.showMore', { count: MORE_VISIBLE_ROOTS_STEP }), contentX: SESSION_ROW_PADDING_PX, owner: 'roots' })
                   )}
                 </>
               ) : (

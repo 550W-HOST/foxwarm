@@ -65,8 +65,8 @@ public sealed partial class SqliteArchiveMessageStore : IArchiveSession
     void IArchiveSession.RollbackInsertedBranch(ArchiveBranch? branch) =>
         RollbackInsertedBranch(branch);
 
-    IReadOnlyList<ArchiveMessageRecord> IArchiveSession.ReadEffectiveInputMessages(long after, long last) =>
-        ReadEffectiveInputMessages(after, last);
+    IReadOnlyList<ArchiveMessageRecord> IArchiveSession.ReadEffectiveInputMessagesDescending(long after, long last, int limit) =>
+        ReadEffectiveInputMessagesDescending(after, last, limit);
 
     IReadOnlyList<ArchiveMessageRecord> IArchiveSession.ReadEffectiveMessagesRange(
         long first,
@@ -99,6 +99,8 @@ public sealed partial class SqliteArchiveMessageStore : IArchiveSession
         double? first,
         double? last
     ) => ReadEffectiveBlocksNumericRange(first, last);
+
+    long? IArchiveSession.EffectiveLastMessageSeq() => EffectiveLastMessageSeq();
 
     ArchiveStats IArchiveSession.EffectiveMessageStats(long first, long last) =>
         EffectiveMessageStats(first, last);

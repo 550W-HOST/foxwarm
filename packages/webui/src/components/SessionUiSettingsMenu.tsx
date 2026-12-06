@@ -1,7 +1,7 @@
 import type { TimelineView } from '../chatPreferences'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Code2, Menu, MoreVertical, Search, SquareTerminal } from 'lucide-react'
-import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, writeContextScrollbarSettings, writeShowTurnRail } from '../contextScrollbarSettings'
+import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContextScrollbarSettings, readShowTurnRail, readTurnRailRange, writeContextScrollbarSettings, writeShowTurnRail, writeTurnRailRange } from '../contextScrollbarSettings'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
@@ -59,6 +59,7 @@ export default function SessionUiSettingsMenu({
   const [open, setOpen] = useState(false)
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
+  const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -67,7 +68,7 @@ export default function SessionUiSettingsMenu({
   const toggleRowClass = 'flex w-full items-center justify-between rounded px-2 py-1.5 text-left text-xs text-fw-text hover:bg-fw-hover dark:text-fw-text dark:hover:bg-fw-hover'
 
   useEffect(() => {
-    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setShowTurnRail(readShowTurnRail()) }
+    const sync = () => { setContextScrollbarSettings(readContextScrollbarSettings()); setShowTurnRail(readShowTurnRail()); setTurnRailRange(readTurnRailRange()) }
     window.addEventListener(CONTEXT_SCROLLBAR_SETTINGS_EVENT, sync)
     window.addEventListener(TURN_RAIL_SETTINGS_EVENT, sync)
     window.addEventListener('storage', sync)
@@ -144,6 +145,12 @@ export default function SessionUiSettingsMenu({
       <span className={`h-3 w-3 rounded-full bg-fw-surface transition ${enabled ? 'translate-x-3.5' : 'translate-x-0.5'}`} />
     </span>
   )
+  // One switch for both placements: the Chat list on desktop, Advanced on a phone.
+  const usageSwitch = (
+    <button type="button" role="switch" aria-checked={showUsageBadge} data-session-ui-show-usage onClick={() => onShowUsageBadgeChange(!showUsageBadge)} className={toggleRowClass}>
+      <span>{t('sessionMenu.showUsage')}</span>{toggle(showUsageBadge)}
+    </button>
+  )
 
   return (
     <div ref={rootRef} className="relative">
@@ -218,14 +225,17 @@ export default function SessionUiSettingsMenu({
               <button type="button" role="switch" aria-checked={fullWidth} onClick={() => onFullWidthChange(!fullWidth)} className={toggleRowClass}>
                 <span>{t('sessionMenu.fullWidth')}</span>{toggle(fullWidth)}
               </button>
-              {!mobile && <button type="button" onClick={() => onShowUsageBadgeChange(!showUsageBadge)} className={toggleRowClass}>
-                <span>{t('sessionMenu.showUsage')}</span>{toggle(showUsageBadge)}
-              </button>}
-              {timelineView === 'conversation' ? (
+              {!mobile && usageSwitch}
+              {timelineView === 'conversation' ? <>
                 <button type="button" role="switch" aria-checked={showTurnRail} onClick={() => writeShowTurnRail(!showTurnRail)} className={toggleRowClass}>
                   <span>{t('turnRail.show')}</span>{toggle(showTurnRail)}
                 </button>
-              ) : (
+                {showTurnRail && (
+                  <button type="button" role="switch" aria-checked={turnRailRange === 'all'} onClick={() => writeTurnRailRange(turnRailRange === 'all' ? 'nearby' : 'all')} className={toggleRowClass}>
+                    <span>{t('turnRail.showAll')}</span>{toggle(turnRailRange === 'all')}
+                  </button>
+                )}
+              </> : (
                 <button
                   type="button"
                   role="switch"
@@ -243,10 +253,11 @@ export default function SessionUiSettingsMenu({
             </div>
           </div>
 
-          {/* Rarely needed: message metadata and the Session's debug snapshot. */}
+          {/* Rarely needed: message metadata and the Session's debug snapshot; on a phone also usage. */}
           <details data-session-ui-advanced className="px-4 py-3">
             <summary className="cursor-pointer select-none text-xs font-medium text-fw-text-muted hover:text-fw-text">{t('sessionMenu.advanced')}</summary>
             <div className="mt-2 space-y-1">
+              {mobile && usageSwitch}
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>

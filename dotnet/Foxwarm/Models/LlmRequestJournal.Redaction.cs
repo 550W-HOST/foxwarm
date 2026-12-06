@@ -204,42 +204,9 @@ public sealed partial class LlmRequestJournalStore
         return written;
     }
 
-    private SqliteConnection? OpenRedactionReader()
-    {
-        if (!File.Exists(path))
-            return null;
-        var connection = OpenReadOnly();
-        if (
-            ReadScalar(
-                connection,
-                null,
-                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_redaction'"
-            )
-            is not null
-        )
-            return connection;
-        connection.Dispose();
-        return null;
-    }
-
     /// <summary>Distinct Sessions with recorded redaction statistics in [from, to).</summary>
-    internal IReadOnlyList<string> RedactionSessions(long from, long to)
-    {
-        CheckOpen();
-        using var connection = OpenRedactionReader();
-        if (connection is null)
-            return [];
-        using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT DISTINCT session_id FROM llm_redaction WHERE completed_at>=$from AND completed_at<$to AND session_id IS NOT NULL";
-        Add(command, "$from", from);
-        Add(command, "$to", to);
-        using var reader = command.ExecuteReader();
-        var result = new List<string>();
-        while (reader.Read())
-            result.Add(reader.GetString(0));
-        return result;
-    }
+    internal IReadOnlyList<string> RedactionSessions(long from, long to) =>
+        LedgerSessions("llm_redaction", from, to);
 
     /// <summary>
     /// Aggregates redaction rows into the same buckets, groups and Session attribution as
@@ -257,7 +224,7 @@ public sealed partial class LlmRequestJournalStore
             throw new ArgumentException("Usage queries need at least one time bucket.");
         if (groupColumn is not null && !UsageGroupColumns.Contains(groupColumn))
             throw new ArgumentException("Unknown usage grouping.");
-        using var connection = OpenRedactionReader();
+        using var connection = OpenLedgerReader("llm_redaction");
         if (connection is null)
             return [];
         var starts = bySession && sessionStarts is { Count: > 0 };

@@ -246,7 +246,7 @@ internal sealed partial class SessionManager
         if (model is null)
             row.Remove("model");
         else
-            row["model"] = model;
+            row["model"] = catalog.Canonical(model);
         if (effort is not null && leaf.AllowedEfforts.Contains(effort, StringComparer.Ordinal))
             row["effort"] = effort;
         else

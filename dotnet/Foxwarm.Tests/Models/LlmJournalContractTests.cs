@@ -185,6 +185,14 @@ public abstract partial class LlmJournalContractTests
             ));
         }
 
+        var observed = await store.EnqueueAttemptStartAsync(later[0], 1, "model-a", null, "responses",
+            new JsonObject(), "System", parentRequestId: first, parentAttempt: 2);
+        await observed.Completion;
+        var start = (await store.ReconstructAsync(later[0]))["attempts"]![0]!["start"]!;
+        Assert.Equal("server-steer", (string?)start["origin"]);
+        Assert.Equal(first, (string?)start["parentRequestId"]);
+        Assert.Equal(2, (int?)start["parentAttempt"]);
+
         var reconstructed = await store.ReconstructAsync(first);
         Assert.Equal("complete", reconstructed["completeness"]?.GetValue<string>());
         Assert.Equal(

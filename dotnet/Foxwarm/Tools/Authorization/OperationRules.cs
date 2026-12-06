@@ -26,6 +26,10 @@ internal sealed record AuthorizationOperation(string Op, JsonObject Resources, J
     // Whether the caller's Agent owns the `secret` resource.
     internal bool? SecretOwned { get; init; }
 
+    // Other catalog keys of the `model` resource's model, such as the bare provider key of a
+    // single-model provider. A `model` selector matches the resource or any of them.
+    internal IReadOnlyList<string> ModelAliases { get; init; } = [];
+
     // Set on the stand-in operation of a call whose operations could not be derived; every
     // operation rule is undecidable for it.
     internal string? Underivable { get; init; }
@@ -391,10 +395,16 @@ internal static class OperationRules
                 return Path(matcher.AsObject(), operation, request, restrictive);
             case "channel":
             case "nodeTool":
-            case "model":
                 return Of(
                     SessionWait.Text(value) is string text
                         && ToolAuthorizationEvaluation.Pattern(matcher, text)
+                );
+            case "model":
+                return Of(
+                    SessionWait.Text(value) is string model
+                        && operation
+                            .ModelAliases.Prepend(model)
+                            .Any(name => ToolAuthorizationEvaluation.Pattern(matcher, name))
                 );
             case "mcp":
             {

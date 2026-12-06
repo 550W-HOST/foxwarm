@@ -11,10 +11,10 @@ import { evaluateBounded, pressKey, typeText } from '../../browser-node/backgrou
 import { buildBrowserScreenshotResult } from '../../browser-node/background/toolResults.js';
 import { locateChromium } from './chromium.js';
 
-export const PROFILE = { variant: 'headless', windowed: false, keys: true, fullPage: true };
+const PROFILE = { variant: 'headless', windowed: false, keys: true, fullPage: true };
 export const definitions = () => toolDefinitions(PROFILE);
 
-export const LIMITS = {
+const LIMITS = {
   maxTabs: 10,
   idleMs: 10 * 60 * 1000,
   navigationMs: 30000,
@@ -24,10 +24,6 @@ export const LIMITS = {
   fullPageWidth: 4096,
   dialogText: 500,
 };
-
-// Launch policy: Chromium's own sandbox stays on and site isolation stays at its default. The
-// operator selects a launcher suited to their environment through the browser executable.
-export const LAUNCH_ARGS = [];
 
 const sleep = (ms, signal) =>
   new Promise((resolve, reject) => {
@@ -83,10 +79,7 @@ function launchDiagnostic(executablePath, env) {
 const allowedFrameUrl = (url) => /^(https?:|about:blank$|chrome-error:)/i.test(url);
 
 export class BrowserManager {
-  constructor({ launch = (options) => puppeteer.launch(options), limits = {}, env = process.env } = {}) {
-    this.launchFn = launch;
-    this.limits = { ...LIMITS, ...limits };
-    this.env = env;
+  constructor() {
     this.browser = null;
     this.launching = null;
     this.spare = [];
@@ -107,11 +100,11 @@ export class BrowserManager {
   }
 
   async launchBrowser() {
-    const found = locateChromium(this.env);
+    const found = locateChromium(process.env);
     if (!found.path) throw new Error(found.reason);
     let browser;
     try {
-      browser = await this.launchFn({
+      browser = await puppeteer.launch({
         executablePath: found.path,
         headless: true,
         pipe: true,
@@ -119,11 +112,12 @@ export class BrowserManager {
         handleSIGTERM: false,
         handleSIGHUP: false,
         defaultViewport: { width: 1280, height: 720 },
-        args: LAUNCH_ARGS,
+        // Keep Chromium's sandbox and site isolation at their defaults.
+        args: [],
       });
     } catch (error) {
       const message = String(error?.message || error);
-      const detail = /sandbox/i.test(message) ? '' : await launchDiagnostic(found.path, this.env);
+      const detail = /sandbox/i.test(message) ? '' : await launchDiagnostic(found.path, process.env);
       throw new Error(sandboxHint(detail ? message + '\n' + detail : message));
     }
     try {
@@ -163,7 +157,7 @@ export class BrowserManager {
     this.idleTimer = setTimeout(() => {
       if (this.active === 0) void this.closeBrowser();
       else this.armIdle();
-    }, this.limits.idleMs);
+    }, LIMITS.idleMs);
     this.idleTimer.unref?.();
   }
 
@@ -183,7 +177,7 @@ export class BrowserManager {
   adopt(page) {
     const known = this.byPage.get(page);
     if (known) return known;
-    if (this.tabs.size >= this.limits.maxTabs) {
+    if (this.tabs.size >= LIMITS.maxTabs) {
       void page.close().catch(() => {});
       return null;
     }
@@ -225,7 +219,7 @@ export class BrowserManager {
       const accept = dialog.type() === 'alert' || dialog.type() === 'beforeunload';
       tab.dialogs.push({
         type: dialog.type(),
-        message: dialog.message().slice(0, this.limits.dialogText),
+        message: dialog.message().slice(0, LIMITS.dialogText),
         handled: accept ? 'accepted' : 'dismissed',
       });
       try {
@@ -301,13 +295,13 @@ export class BrowserManager {
 
   // Bounded settle after an action: a short window to notice a navigation starting, then the
   // document commit and DOMContentLoaded, a little time for load, and a brief request lull.
-  async settle(tab, before, ctx, quietMs = this.limits.quietMs) {
+  async settle(tab, before, ctx, quietMs = LIMITS.quietMs) {
     const { signal } = ctx;
     const started = () => tab.navRequests !== before.requests || tab.navCommits !== before.commits;
     const quietEnd = Date.now() + quietMs;
     while (!started() && Date.now() < quietEnd) await sleep(25, signal);
     if (!started()) return;
-    const navEnd = Math.min(ctx.deadline, Date.now() + this.limits.navigationMs);
+    const navEnd = Math.min(ctx.deadline, Date.now() + LIMITS.navigationMs);
     while (Date.now() < navEnd) {
       if (tab.navInFlight.size === 0 && tab.navCommits !== before.commits) {
         const ready = await this.readyState(tab, signal);
@@ -315,7 +309,7 @@ export class BrowserManager {
       }
       await sleep(40, signal);
     }
-    const loadEnd = Math.min(ctx.deadline, Date.now() + this.limits.loadMs);
+    const loadEnd = Math.min(ctx.deadline, Date.now() + LIMITS.loadMs);
     while (Date.now() < loadEnd && (await this.readyState(tab, signal)) !== 'complete') await sleep(50, signal);
     const lullEnd = Math.min(ctx.deadline, Date.now() + 1500);
     let quietSince = Date.now();
@@ -328,7 +322,7 @@ export class BrowserManager {
 
   async load(tab, run, ctx) {
     const before = this.marks(tab);
-    const timeout = Math.max(1000, Math.min(this.limits.navigationMs, ctx.deadline - Date.now()));
+    const timeout = Math.max(1000, Math.min(LIMITS.navigationMs, ctx.deadline - Date.now()));
     const response = await abortable(
       run({ waitUntil: 'domcontentloaded', timeout }),
       ctx.signal,
@@ -377,8 +371,8 @@ export class BrowserManager {
 
   async open(args, ctx) {
     const browser = await this.ensureBrowser(ctx.signal);
-    if (this.tabs.size >= this.limits.maxTabs)
-      throw new Error(`Tab limit reached (${this.limits.maxTabs}). Close a tab with browser_close first.`);
+    if (this.tabs.size >= LIMITS.maxTabs)
+      throw new Error(`Tab limit reached (${LIMITS.maxTabs}). Close a tab with browser_close first.`);
     const page = this.spare.shift() ?? (await abortable(browser.newPage(), ctx.signal));
     const tab = this.adopt(page);
     if (!tab) throw new Error('Tab limit reached. Close a tab with browser_close first.');
@@ -530,8 +524,8 @@ export class BrowserManager {
     const options = { type: 'png', encoding: 'base64' };
     let truncated = false;
     if (args.fullPage) {
-      const width = Math.min(scrollWidth, this.limits.fullPageWidth);
-      const height = Math.min(scrollHeight, this.limits.fullPageHeight);
+      const width = Math.min(scrollWidth, LIMITS.fullPageWidth);
+      const height = Math.min(scrollHeight, LIMITS.fullPageHeight);
       truncated = width < scrollWidth || height < scrollHeight;
       Object.assign(options, { captureBeyondViewport: true, clip: { x: 0, y: 0, width, height } });
     }

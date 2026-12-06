@@ -35,14 +35,7 @@ internal sealed partial class WebUIChannel
                 if (!WorkspaceTools.RegularFile(path))
                     return Results.NotFound(new JsonObject { ["error"] = "File not found." });
                 var grant = downloads.Issue("path", path, input);
-                request.HttpContext.Response.Headers.CacheControl = "no-store";
-                return Results.Ok(
-                    new JsonObject
-                    {
-                        ["url"] = "download" + grant.Query,
-                        ["expiresAt"] = grant.ExpiresAt,
-                    }
-                );
+                return SignedDownload(request, "download", grant);
             }
         );
         app.MapMethods(
@@ -110,6 +103,18 @@ internal sealed partial class WebUIChannel
                 }
             )
             .WithMetadata(new WebUiDownloadResource("path"));
+    }
+
+    private static IResult SignedDownload(
+        HttpRequest request,
+        string path,
+        (string Query, long ExpiresAt) grant
+    )
+    {
+        request.HttpContext.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(
+            new JsonObject { ["url"] = path + grant.Query, ["expiresAt"] = grant.ExpiresAt }
+        );
     }
 
     private static void DownloadDisposition(HttpResponse response, string filename, bool inline)

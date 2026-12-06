@@ -11,7 +11,7 @@ const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit)
 export function publishedToolOutcomes(messages = []) {
   const responses = messages.flatMap(row => row.parts || []).map(part => part.functionResponse).filter(Boolean)
   return calls.flatMap(([id, name]) => {
-    const response = responses.findLast(row => row.tool_use_id === id && row.name === name)
+    const response = responses.findLast(row => row.tool_use_id === id && (row.name === name || (name === 'artifact' && row.name === 'ctl')))
     if (!response) return []
     const result = response.response, failure = result?.error
     return [{

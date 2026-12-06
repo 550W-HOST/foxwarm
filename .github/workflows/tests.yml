@@ -167,6 +167,7 @@ jobs:
         run: |
           npm run quality:code-index
           npm run quality:unused
+          npm --prefix packages/webui run check:i18n
       - name: Upload failure diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -489,11 +490,11 @@ jobs:
 
   chromium:
     needs: [code-resources, native-test-resources]
-    name: Chromium fixtures (${{ matrix.shard }}/8)
+    name: Chromium fixtures (${{ matrix.shard }}/2)
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2]
     runs-on: ubuntu-24.04
     # Shards reuse pinned resources; managed outputs remain checkout-local.
     timeout-minutes: 120
@@ -570,7 +571,7 @@ jobs:
           LD_LIBRARY_PATH: ${{ runner.temp }}/heif-test/prefix/lib
           FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
           FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
-        run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/8 --workers=2
+        run: npm run test:webui:e2e -- --shard=${{ matrix.shard }}/2 --workers=2
       # The hosted Code browser path needs the hosted fixtures beside the Chromium preparation
       # above (Code assets installed beside the Main build); one shard runs it.
       - name: Restore hosted fixtures

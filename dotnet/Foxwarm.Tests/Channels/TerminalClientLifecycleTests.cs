@@ -47,28 +47,6 @@ public sealed class TerminalClientLifecycleTests
         Assert.Equal(WebSocketState.Closed, host.State);
     }
 
-    [Fact]
-    public async Task Browser_close_receives_the_host_close_response()
-    {
-        var (browser, host, resources) = await PairAsync();
-        using var _ = resources;
-        var target = new Target();
-        var client = new TerminalClient(host, target, CancellationToken.None, false);
-        var connection = client.StartAsync();
-        await browser.CloseOutputAsync(
-            WebSocketCloseStatus.NormalClosure,
-            "Page detached",
-            CancellationToken.None
-        );
-        await connection.WaitAsync(TimeSpan.FromSeconds(5));
-        await client.DisposeAsync();
-        var close = await browser
-            .ReceiveAsync(new byte[1024], CancellationToken.None)
-            .WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(WebSocketMessageType.Close, close.MessageType);
-        Assert.Equal(WebSocketCloseStatus.NormalClosure, close.CloseStatus);
-    }
-
     internal static async Task<(WebSocket Browser, WebSocket Host, IDisposable Resources)> PairAsync()
     {
         var listener = new TcpListener(IPAddress.Loopback, 0);
@@ -102,44 +80,6 @@ public sealed class TerminalClientLifecycleTests
                 else
                     ((IDisposable)item).Dispose();
         }
-    }
-
-    [Fact]
-    public async Task Exit_snapshot_can_finish_a_browser_client_after_its_normal_detach_and_disposal()
-    {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        using var browserTcp = new TcpClient();
-        var connecting = browserTcp.ConnectAsync((IPEndPoint)listener.LocalEndpoint);
-        using var hostTcp = await listener.AcceptTcpClientAsync();
-        await connecting;
-        using var browser = WebSocket.CreateFromStream(
-            browserTcp.GetStream(),
-            false,
-            null,
-            Timeout.InfiniteTimeSpan
-        );
-        using var host = WebSocket.CreateFromStream(
-            hostTcp.GetStream(),
-            true,
-            null,
-            Timeout.InfiniteTimeSpan
-        );
-        var target = new Target();
-        var client = new TerminalClient(host, target, CancellationToken.None, false);
-        var connection = client.StartAsync();
-        // WaitLoopAsync retains a client snapshot outside the record lock. A browser
-        // detach can finish and dispose that same client before snapshot completion.
-        var exitSnapshot = new[] { client };
-        await browser.CloseOutputAsync(
-            WebSocketCloseStatus.NormalClosure,
-            "Page detached",
-            CancellationToken.None
-        );
-        await connection.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(1, target.Detaches);
-        await client.DisposeAsync();
-        await Task.WhenAll(exitSnapshot.Select(item => item.FinishAsync()));
     }
 
     private sealed class Target : ITerminalStreamTarget

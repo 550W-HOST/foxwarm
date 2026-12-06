@@ -93,9 +93,10 @@ internal interface ISessionCatalogStore : IDisposable
         string key,
         string mode,
         int limit,
-        JsonArray? after,
-        string? exclude
+        JsonArray? after
     );
+    Dictionary<string, double> GroupTimes(string by, bool tree, string[] keys);
+    Dictionary<string, int> RecentGroupCounts(string by, bool tree, string[] keys, double since, int cap);
     Dictionary<string, string> GroupKeys(string[] ids, string by);
     IReadOnlyList<SessionCatalog.SequenceSession> SequenceSessions();
     PresentationChange SetLastChannel(string id, JsonObject channel);

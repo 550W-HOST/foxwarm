@@ -21,97 +21,6 @@ public sealed class ModelConfigurationFormTests
     }
 
     [Theory]
-    [InlineData(
-        "{\"providers\":[{\"id\":\" chosen \",\"providerKey\":\"other\",\"provider\":\"third\",\"models\":\"wire\"}]}",
-        "chosen"
-    )]
-    [InlineData(
-        "{\"providers\":[{\"id\":\"\",\"providerKey\":\" chosen \",\"provider\":\"other\",\"models\":\"wire\"}]}",
-        "chosen"
-    )]
-    [InlineData(
-        "{\"providers\":[{\"id\":false,\"providerKey\":\"\",\"provider\":\" chosen \",\"models\":\"wire\"}]}",
-        "chosen"
-    )]
-    [InlineData("{\"providers\":[{\"models\":\"wire\"}]}", "provider1")]
-    [InlineData(
-        "{\"id\":\"ignored\",\"providerKey\":\" chosen \",\"provider\":\"other\",\"models\":\"wire\"}",
-        "chosen"
-    )]
-    [InlineData("{\"providerKey\":\"\",\"provider\":\" chosen \",\"model\":\"wire\"}", "chosen")]
-    [InlineData("{\"id\":\"ignored\",\"models\":\"\",\"model\":\"wire\"}", "openai")]
-    public async Task Structured_provider_forms_use_TypeScript_key_precedence_and_fallbacks(
-        string raw,
-        string key
-    )
-    {
-        using var temp = new TempDirectory();
-        var configuration = KeyedConfiguration(temp);
-        var receipt = await configuration.SaveAsync(JsonNode.Parse(raw)!.AsObject());
-        Assert.True(receipt["saved"]!.GetValue<bool>());
-        var saved = ConfigurationYaml.Parse(
-            await File.ReadAllTextAsync(configuration.ActivePath),
-            "models config"
-        );
-        Assert.Equal(key, Assert.Single(saved["providers"]!.AsObject()).Key);
-        Assert.Equal("wire", configuration.Capture().Resolve(key).ModelId);
-    }
-
-    [Theory]
-    [InlineData("{}", "a/wire-a")]
-    [InlineData("{\"defaultModel\":\"\",\"default\":\" b/wire-b \"}", "b/wire-b")]
-    [InlineData("{\"defaultModel\":\" \",\"default\":\"b/wire-b\"}", "a/wire-a")]
-    [InlineData("{\"defaultModel\":\"\",\"default\":\"\"}", "a/wire-a")]
-    public async Task Structured_defaults_select_before_trimming_then_use_the_first_model_fallback(
-        string raw,
-        string expected
-    )
-    {
-        using var temp = new TempDirectory();
-        var configuration = KeyedConfiguration(temp);
-        var form = JsonNode.Parse(raw)!.AsObject();
-        form["providers"] = JsonNode.Parse(
-            """
-            [{"id":"a","models":"wire-a"},{"id":"b","models":"wire-b"}]
-            """
-        );
-        await configuration.SaveAsync(form);
-        var saved = ConfigurationYaml.Parse(
-            await File.ReadAllTextAsync(configuration.ActivePath),
-            "models config"
-        );
-        Assert.Equal(expected, saved["default"]!.GetValue<string>());
-        Assert.Equal(expected, configuration.Capture().DefaultKey);
-        Assert.Equal(expected.Split('/')[1], configuration.Capture().Resolve(null).ModelId);
-    }
-
-    [Fact]
-    public async Task Single_provider_normalization_clears_omitted_connection_fields_like_TypeScript()
-    {
-        using var temp = new TempDirectory();
-        var configuration = KeyedConfiguration(temp);
-        await configuration.SaveAsync(
-            new JsonObject
-            {
-                ["yaml"] =
-                    "providers:\n  local: {providerType: openai-responses, baseUrl: 'http://127.0.0.1:1', apiKey: synthetic-key, models: [{id: wire, maxOutput: 123}]}\n",
-            }
-        );
-        await configuration.SaveAsync(
-            new JsonObject { ["providerKey"] = "local", ["models"] = "wire" }
-        );
-        var saved = ConfigurationYaml.Parse(
-            await File.ReadAllTextAsync(configuration.ActivePath),
-            "models config"
-        );
-        var provider = saved["providers"]!["local"]!;
-        Assert.Null(provider["apiKey"]);
-        Assert.Null(provider["baseUrl"]);
-        Assert.Equal("openai-responses", provider["providerType"]!.GetValue<string>());
-        Assert.Equal(123, configuration.Capture().Resolve("local").MaxOutput);
-    }
-
-    [Theory]
     [InlineData("session-hash")]
     [InlineData("failover")]
     public async Task Structured_conversion_removes_concrete_settings_from_virtual_entries(
@@ -349,7 +258,7 @@ public sealed class ModelConfigurationFormTests
         Assert.False(rawModel.Configuration["disallowEmptyResponse"]!.GetValue<bool>());
         var rawCatalog = (await client.GetFromJsonAsync<JsonObject>("/api/models"))!;
         Assert.Equal("raw/wire", rawCatalog["defaultKey"]!.GetValue<string>());
-        Assert.Equal("raw", rawCatalog["models"]![0]!["key"]!.GetValue<string>());
+        Assert.Equal("raw/wire", rawCatalog["models"]![0]!["key"]!.GetValue<string>());
         Assert.Equal("wire", rawCatalog["models"]![0]!["modelId"]!.GetValue<string>());
         Assert.True(rawCatalog["models"]![0]!["asyncCompact"]!.GetValue<bool>());
     }

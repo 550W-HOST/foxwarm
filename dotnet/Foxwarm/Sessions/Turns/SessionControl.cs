@@ -88,6 +88,7 @@ public sealed class SessionControl
 public enum QueuedInputChange
 {
     Missing,
+    Dispatched,
     Unchanged,
     Changed,
 }

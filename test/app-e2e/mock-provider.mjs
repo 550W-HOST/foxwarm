@@ -112,7 +112,7 @@ function replayedImageResults(body) {
 // request, so a scenario that failed before issuing all of its requests does not
 // make every later scenario's requests out of order. Skipped requests still fail
 // `assertConsumed`; requests within a segment stay strictly ordered.
-export async function startMockProvider({ toolFile, log, readyDelayMs = 0, enforceSequence = true }) {
+export async function startMockProvider({ toolFile, log, enforceSequence = true }) {
   const expectedSegments = [
     ['core:incremental', ['responses:INCREMENTAL']],
     ['core:responses-tool', ['responses:TOOL', 'responses:TOOL', 'responses:TOOL']],
@@ -428,10 +428,6 @@ export async function startMockProvider({ toolFile, log, readyDelayMs = 0, enfor
   })
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   const address = server.address()
-  if (readyDelayMs > 0) {
-    await log('provider allocation listening\n')
-    await new Promise(resolve => setTimeout(resolve, readyDelayMs))
-  }
   return {
     baseUrl: `http://127.0.0.1:${address.port}`,
     requests,

@@ -1,7 +1,7 @@
 # Unit: example-container-provider
 
 Files: skills/node-setup/examples/container/provider.py, skills/node-setup/examples/container/README.md, skills/node-setup/examples/container/Containerfile, skills/node-setup/examples/container/profiles.example.json
-Secondary files: skills/node-setup/examples/linux-ssh/target.py, skills/node-setup/tests/test_container_provider.py, skills/node-setup/tests/fake_container_engine.py, packages/webui/test/mainHostProviderContainer.e2e.mjs, .github/workflows/container-provider.yml, docs/executable-node-provider-protocol.md
+Secondary files: skills/node-setup/examples/linux-ssh/target.py, skills/node-setup/tests/test_container_provider.py, packages/webui/test/mainHostProviderContainer.e2e.mjs, .github/workflows/container-provider.yml, docs/executable-node-provider-protocol.md
 
 ## Purpose
 
@@ -33,7 +33,7 @@ An optional reference executable Provider that creates disposable Docker or Podm
 ## Contract and limits
 
 - Node IDs passed to the adapter are local IDs using letters, digits, `.`, `_` and `-` (Core also allows `:`, which container names do not). `create` without an ID generates `c-<12 hex>`.
-- File and exec primitives reuse `linux-ssh/target.py` unchanged in protocol: the same ranged filesystem operations, detached supervisor, UUID execution records and Linux process identity. Records live inside the container; stopping or removing it ends its commands, which polls then report as `lost`. Nodes declare `execStop`: the helper starts the command shell in its own process group and `exec-stop` signals that group (TERM, then KILL after `graceMs`) while the supervisor records the real exit status (`test_exec_stop_ends_the_command_group_and_its_real_status_is_recorded`).
+- File and exec primitives reuse `linux-ssh/target.py` unchanged in protocol: the same ranged filesystem operations, detached supervisor, UUID execution records and Linux process identity. Records live inside the container; stopping or removing it ends its commands, which polls then report as `lost`. Nodes declare `execStop`: the helper starts the command shell in its own process group and `exec-stop` signals that group (TERM, then KILL after `graceMs`) while the supervisor records the real exit status.
 - Output, logs and status files are written inside the container and can be forged by its workload; coordinators verify deliverables independently.
 - The image needs Linux, `python3`, `/bin/bash` and a working directory writable by the container user. `requireExec` in the shared probe checks the writable working/state directories and Bash at creation.
 - Code/Terminal requires a native CLI Node with `--stdio` in the image; the example `Containerfile`'s optional `with-code` stage adds a local CLI archive from the build context. These are administrator WebUI services, not model tools.
@@ -42,7 +42,7 @@ An optional reference executable Provider that creates disposable Docker or Podm
 
 ## Validation
 
-`test_container_provider.py` runs the adapter against `fake_container_engine.py`, a minimal engine CLI stand-in whose containers are directories and whose `exec` runs the requested command locally. It covers describe without an engine, configuration rejection, fixed flags and labels, profile-only parameters and safe IDs, cleanup after failed creation and failed image probes, ensure start/unpause/profile refusal, `maxNodes`, Provider separation on one engine, files and commands through the shared helper, `lost` after a stop or destroy but not while paused, destroy after a concurrent removal, unreachable engines, the service-channel relay until EOF, a refused unbounded ready line and an installed-skill copy.
+`test_container_provider.py` sends real provider requests and verifies that model-controlled engine options and invalid Node IDs, and profiles that attempt to enable networking, are refused before the engine is started.
 
 `mainHostProviderContainer.e2e.mjs` is a manual smoke test (`FOXWARM_TEST_CONTAINER_ENGINE`, `FOXWARM_TEST_CONTAINER_IMAGE`, optional `FOXWARM_TEST_CONTAINER_CODE_IMAGE`) through a real C# Main server and a real engine: discovery, rejected extra parameters, create with `NetworkMode: none`, canonical files and patches, a binary round trip, commands that see only loopback (`ENETUNREACH` for a public address) and no capabilities, the exact command reference across a Main server restart, loss reporting after a container stop and `ensure`, a terminal on a Code profile through `connect`, and destroy. It passes `XDG_RUNTIME_DIR` to the engine through `engineEnv` when set, as rootless Podman needs, and removes only containers labelled with its own Provider ID.
 

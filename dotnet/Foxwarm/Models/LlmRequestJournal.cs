@@ -14,18 +14,6 @@ namespace Foxwarm.Models;
 internal sealed class LlmJournalPreparationException(string message, Exception inner)
     : Exception(message, inner);
 
-internal sealed record LlmJournalRequest(
-    string RequestId,
-    string? SessionId,
-    string Purpose,
-    int Iteration,
-    string RequestedModelKey,
-    string Prompt,
-    JsonArray ToolDefinitions,
-    JsonArray Messages,
-    string PromptCacheKeyHash
-);
-
 internal readonly record struct JournalRequestAdmission(string RequestId, Task Completion);
 
 public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposable
@@ -230,7 +218,9 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
         string providerType,
         JsonNode semanticPayload,
         string effectivePrompt,
-        CancellationToken token = default
+        CancellationToken token = default,
+        string? parentRequestId = null,
+        int? parentAttempt = null
     )
     {
         CheckOpen();
@@ -262,7 +252,7 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                     using var command = connection.CreateCommand();
                     command.Transaction = transaction;
                     command.CommandText =
-                        "INSERT INTO llm_journal_attempt_starts(event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id) VALUES($event,$request,$attempt,$started,$model,$virtual,$provider,$hash,$prompt)";
+                        "INSERT INTO llm_journal_attempt_starts(event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt) VALUES($event,$request,$attempt,$started,$model,$virtual,$provider,$hash,$prompt,$parent,$parentAttempt)";
                     Add(command, "$event", Guid.NewGuid().ToString());
                     Add(command, "$request", requestId);
                     Add(command, "$attempt", attempt);
@@ -272,6 +262,8 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                     Add(command, "$provider", providerType);
                     Add(command, "$hash", payloadHash);
                     Add(command, "$prompt", overrideId);
+                    Add(command, "$parent", parentRequestId);
+                    Add(command, "$parentAttempt", parentAttempt);
                     command.ExecuteNonQuery();
                     return true;
                 },
@@ -674,7 +666,7 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                 "llm_journal_requests" =>
                     "SELECT request_id,session_id,purpose,iteration,created_at,prompt_object_id,tool_schema_object_id,requested_model_key,prompt_cache_key_hash,message_count,checkpoint_message_ids_json,base_request_id,common_prefix_length,appended_message_ids_json,delta_depth FROM llm_journal_requests ORDER BY rowid",
                 "llm_journal_attempt_starts" =>
-                    "SELECT event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id FROM llm_journal_attempt_starts ORDER BY rowid",
+                    "SELECT event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt FROM llm_journal_attempt_starts ORDER BY rowid",
                 _ =>
                     "SELECT event_id,request_id,attempt,completed_at,outcome,result_json,error_json FROM llm_journal_attempt_results ORDER BY rowid",
             };
@@ -876,6 +868,9 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                 "providerType",
                 "semanticPayloadSha256",
                 "promptObjectId",
+                "origin",
+                "parentRequestId",
+                "parentAttempt",
             },
             _ => new[]
             {
@@ -1040,6 +1035,20 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                 OptionalString(record, "virtualModelKey");
                 RequiredString(record, "providerType");
                 Sha256String(record, "semanticPayloadSha256");
+                if (
+                    record.TryGetProperty("origin", out _)
+                    || record.TryGetProperty("parentAttempt", out _)
+                    || record.TryGetProperty("parentRequestId", out _)
+                )
+                {
+                    if (
+                        !record.TryGetProperty("origin", out var origin)
+                        || origin.GetString() != "server-steer"
+                    )
+                        throw new InvalidDataException("Unknown journal response origin.");
+                    RequiredString(record, "parentRequestId");
+                    RequiredInteger(record, "parentAttempt", 1);
+                }
                 if (record.TryGetProperty("promptObjectId", out var prompt))
                     Sha256String(record, "promptObjectId");
                 break;
@@ -1141,7 +1150,7 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                 break;
             case "attempt-start":
                 command.CommandText =
-                    "INSERT OR IGNORE INTO llm_journal_attempt_starts(event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id) VALUES($event,$request,$attempt,$started,$model,$virtual,$provider,$hash,$prompt)";
+                    "INSERT OR IGNORE INTO llm_journal_attempt_starts(event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt) VALUES($event,$request,$attempt,$started,$model,$virtual,$provider,$hash,$prompt,$parent,$parentAttempt)";
                 Add(command, "$event", record.GetProperty("eventId").GetString());
                 Add(command, "$request", record.GetProperty("requestId").GetString());
                 Add(command, "$attempt", record.GetProperty("attempt").GetInt32());
@@ -1151,6 +1160,8 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                 Add(command, "$provider", record.GetProperty("providerType").GetString());
                 Add(command, "$hash", record.GetProperty("semanticPayloadSha256").GetString());
                 Add(command, "$prompt", OptionalString(record, "promptObjectId"));
+                Add(command, "$parent", OptionalString(record, "parentRequestId"));
+                Add(command, "$parentAttempt", OptionalInt(record, "parentAttempt"));
                 command.ExecuteNonQuery();
                 VerifyLegacyAttemptStartConflict(connection, transaction, record);
                 requestIds.Add(record.GetProperty("requestId").GetString()!);
@@ -1215,7 +1226,7 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
         using var starts = connection.CreateCommand();
         starts.Transaction = transaction;
         starts.CommandText =
-            "SELECT attempt,prompt_object_id FROM llm_journal_attempt_starts WHERE request_id=$id";
+            "SELECT attempt,prompt_object_id,parent_request_id,parent_attempt FROM llm_journal_attempt_starts WHERE request_id=$id";
         Add(starts, "$id", requestId);
         using var startReader = starts.ExecuteReader();
         var attempts = new HashSet<int>();
@@ -1373,7 +1384,7 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText =
-            "SELECT request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id FROM llm_journal_attempt_starts WHERE event_id=$id";
+            "SELECT request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt FROM llm_journal_attempt_starts WHERE event_id=$id";
         Add(command, "$id", record.GetProperty("eventId").GetString());
         using var row = command.ExecuteReader();
         if (
@@ -1386,6 +1397,9 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
             || row.GetString(5) != record.GetProperty("providerType").GetString()
             || row.GetString(6) != record.GetProperty("semanticPayloadSha256").GetString()
             || OptionalReaderString(row, 7) != OptionalString(record, "promptObjectId")
+            || OptionalReaderString(row, 8) != OptionalString(record, "parentRequestId")
+            || (row.IsDBNull(9) ? (int?)null : row.GetInt32(9))
+                != OptionalInt(record, "parentAttempt")
         )
             throw new InvalidDataException("Legacy attempt-start conflicts with SQLite authority.");
     }
@@ -1486,19 +1500,26 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
         columns.Transaction = schema;
         columns.CommandText = "PRAGMA table_info(llm_journal_attempt_starts)";
         using var reader = columns.ExecuteReader();
-        var hasPrompt = false;
+        var existing = new HashSet<string>();
         while (reader.Read())
-            if (reader.GetString(1) == "prompt_object_id")
-                hasPrompt = true;
+            existing.Add(reader.GetString(1));
         reader.Close();
-        if (!hasPrompt)
-        {
-            using var alter = connection.CreateCommand();
-            alter.Transaction = schema;
-            alter.CommandText =
-                "ALTER TABLE llm_journal_attempt_starts ADD COLUMN prompt_object_id TEXT";
-            alter.ExecuteNonQuery();
-        }
+        foreach (
+            var (name, type) in new[]
+            {
+                ("prompt_object_id", "TEXT"),
+                ("parent_request_id", "TEXT"),
+                ("parent_attempt", "INTEGER"),
+            }
+        )
+            if (!existing.Contains(name))
+            {
+                using var alter = connection.CreateCommand();
+                alter.Transaction = schema;
+                alter.CommandText =
+                    $"ALTER TABLE llm_journal_attempt_starts ADD COLUMN {name} {type}";
+                alter.ExecuteNonQuery();
+            }
         schema.Commit();
     }
 
@@ -1635,7 +1656,7 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
         public IReadOnlyList<LlmJournalStartRow> Starts(string requestId)
         {
             using var command = Command(
-                "SELECT event_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id FROM llm_journal_attempt_starts WHERE request_id=$id ORDER BY attempt,started_at",
+                "SELECT event_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt FROM llm_journal_attempt_starts WHERE request_id=$id ORDER BY attempt,started_at",
                 ("$id", requestId)
             );
             using var reader = command.ExecuteReader();
@@ -1650,7 +1671,9 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
                         reader.IsDBNull(4) ? null : reader.GetString(4),
                         reader.GetString(5),
                         reader.GetString(6),
-                        reader.IsDBNull(7) ? null : reader.GetString(7)
+                        reader.IsDBNull(7) ? null : reader.GetString(7),
+                        reader.IsDBNull(8) ? null : reader.GetString(8),
+                        reader.IsDBNull(9) ? null : reader.GetInt32(9)
                     )
                 );
             return rows;
@@ -1747,7 +1770,17 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
             result["virtualModelKey"] = reader.GetString(5);
         if (!reader.IsDBNull(8))
             result["promptObjectId"] = reader.GetString(8);
+        AddResponseOrigin(result, reader, 9);
         return result;
+    }
+
+    private static void AddResponseOrigin(JsonObject start, SqliteDataReader reader, int column)
+    {
+        if (reader.IsDBNull(column))
+            return;
+        start["origin"] = "server-steer";
+        start["parentRequestId"] = reader.GetString(column);
+        start["parentAttempt"] = reader.GetInt32(column + 1);
     }
 
     private static JsonObject AttemptResultJson(SqliteDataReader reader)
@@ -1779,6 +1812,8 @@ public sealed partial class LlmRequestJournalStore : IDisposable, IAsyncDisposab
             if (metadata?["modelId"] is JsonValue modelId)
                 clone["__meta"] = new JsonObject { ["modelId"] = modelId.DeepClone() };
         }
+        else if (SessionWait.Text(clone["__meta"]?["wsSteeredModel"]) is { } steeredModel)
+            clone["__meta"] = new JsonObject { ["wsSteeredModel"] = steeredModel };
         else
             clone.Remove("__meta");
         ConcreteRequestHistory.ProjectDisplayMetadata(clone);

@@ -155,7 +155,7 @@ public sealed partial class ToolAuthorizationEffectsTests
         Assert.Equal(600, read.Approval.TimeoutSeconds);
         Assert.Equal(["ops"], read.Approval.Approvers);
         // An approval of that exact request passes both.
-        var approved = Granted(new ToolApprovalScope(caller), "ap-read", read.Checks.Single().Fingerprint);
+        var approved = ApprovalStagingSupport.Granted(caller, null, read.Checks.Single().Fingerprint);
         using (ToolApprovalScope.Enter(approved))
             await manager.AuthorizeToolAsync(caller, Read("notes.txt"), execution.Files, CancellationToken.None);
     }

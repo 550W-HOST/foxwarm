@@ -4,7 +4,7 @@ namespace Foxwarm.Sessions;
 
 public sealed partial class SessionSaveLane
 {
-    internal async Task<(bool Changed, string? Previous, string? Current)> CommitCwdAsync(
+    internal Task<(bool Changed, string? Previous, string? Current)> CommitCwdAsync(
         string? value,
         bool preserveWhitespace = false,
         Func<bool>? condition = null
@@ -14,7 +14,33 @@ public sealed partial class SessionSaveLane
             value is null ? ""
             : preserveWhitespace ? value
             : SessionGoal.Trim(value);
-        var next = normalized.Length == 0 ? null : normalized;
+        return CommitPlacementAsync(
+            "cwd",
+            normalized.Length == 0 ? null : normalized,
+            clearCwd: false,
+            skipUnchanged: true,
+            condition
+        );
+    }
+
+    private async Task<(bool Changed, string? Previous, string? Current)> CommitPlacementAsync(
+        string key,
+        string? next,
+        bool clearCwd,
+        bool skipUnchanged,
+        Func<bool>? condition = null
+    )
+    {
+        void Apply(JsonObject envelope)
+        {
+            if (next is null)
+                envelope.Remove(key);
+            else
+                envelope[key] = next;
+            if (clearCwd)
+                envelope.Remove("cwd");
+        }
+
         (bool Changed, string? Previous, string? Current) result = default;
         await EnqueueOperationAsync(async () =>
         {
@@ -25,45 +51,36 @@ public sealed partial class SessionSaveLane
             {
                 var snapshot = state.Snapshot();
                 var envelope = (JsonObject)snapshot.AuthorityEnvelope.DeepClone();
-                var previous = SessionWait.Text(envelope["cwd"]);
                 result = (
                     !JsonNode.DeepEquals(
-                        envelope["cwd"],
+                        envelope[key],
                         next is null ? null : JsonValue.Create(next)
                     ),
-                    previous,
+                    SessionWait.Text(envelope[key]),
                     next
                 );
-                if (next is null)
-                    envelope.Remove("cwd");
-                else
-                    envelope["cwd"] = next;
+                Apply(envelope);
                 return snapshot with { AuthorityEnvelope = envelope };
             });
-            if (!result.Changed)
+            if (skipUnchanged && !result.Changed)
                 return;
-            void Publish(SessionState state)
-            {
-                if (next is null)
-                    state.AuthorityEnvelope.Remove("cwd");
-                else
-                    state.AuthorityEnvelope["cwd"] = next;
-            }
             operation = await PrepareGoalOnlyAsync(operation).ConfigureAwait(false);
+            void Publish()
+            {
+                entry.WithState(state => Apply(state.AuthorityEnvelope));
+                PublishGoalOnly(operation);
+                entry.InvokeCommitted(entry.Snapshot());
+            }
             try
             {
                 await store.CommitAsync(operation, SaveKind.Strict);
             }
             catch (AuthorityCommittedException)
             {
-                entry.WithState(Publish);
-                PublishGoalOnly(operation);
-                entry.InvokeCommitted(entry.Snapshot());
+                Publish();
                 throw;
             }
-            entry.WithState(Publish);
-            PublishGoalOnly(operation);
-            entry.InvokeCommitted(entry.Snapshot());
+            Publish();
         });
         return result;
     }

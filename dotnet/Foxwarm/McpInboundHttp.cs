@@ -27,9 +27,9 @@ internal sealed class McpInboundHttp : IAsyncDisposable, IHostedService
 
     private readonly AsyncLocal<PostScope?> currentPost = new();
     private readonly Timer sweep;
-    private readonly TimeSpan idle;
-    private readonly TimeSpan postDeadline;
-    private readonly int capacity;
+    private static readonly TimeSpan IdleTimeout = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan PostDeadline = TimeSpan.FromMinutes(65);
+    private const int Capacity = 32;
     private bool stopped;
     private Task? disposal;
 
@@ -59,27 +59,14 @@ internal sealed class McpInboundHttp : IAsyncDisposable, IHostedService
         }
     }
 
-    internal McpInboundHttp(
-        AccessConfiguration access,
-        McpInboundCatalog catalog,
-        TimeSpan? idle = null,
-        int capacity = 32,
-        TimeSpan? postDeadline = null
-    )
+    internal McpInboundHttp(AccessConfiguration access, McpInboundCatalog catalog)
     {
         this.access = access;
         this.catalog = catalog;
-        this.idle = idle ?? TimeSpan.FromMinutes(15);
-        this.capacity = capacity;
-        this.postDeadline = postDeadline ?? TimeSpan.FromMinutes(65);
         access.McpRuntimeAvailable = true;
         access.Changed += OnAccessChanged;
-        sweep = new Timer(
-            _ => Sweep(),
-            null,
-            TimeSpan.FromMilliseconds(Math.Min(this.idle.TotalMilliseconds, 60000)),
-            TimeSpan.FromMilliseconds(Math.Min(this.idle.TotalMilliseconds, 60000))
-        );
+        var sweepPeriod = TimeSpan.FromMinutes(1);
+        sweep = new Timer(_ => Sweep(), null, sweepPeriod, sweepPeriod);
     }
 
     internal void Register(WebApplication app) =>
@@ -104,7 +91,7 @@ internal sealed class McpInboundHttp : IAsyncDisposable, IHostedService
                     || connection.Run.IsCompleted
                     || connection.Get.IsCompleted
                     || connection.Posts == 0
-                        && DateTimeOffset.UtcNow - connection.LastActivity >= idle
+                        && DateTimeOffset.UtcNow - connection.LastActivity >= IdleTimeout
                 )
                     _ = Retire(connection);
     }
@@ -506,7 +493,7 @@ internal sealed class McpInboundHttp : IAsyncDisposable, IHostedService
                 }
                 else if (
                     connection.Posts == 0
-                    && DateTimeOffset.UtcNow - connection.LastActivity >= idle
+                    && DateTimeOffset.UtcNow - connection.LastActivity >= IdleTimeout
                 )
                 {
                     _ = Retire(connection);
@@ -523,7 +510,7 @@ internal sealed class McpInboundHttp : IAsyncDisposable, IHostedService
                 status = 400;
                 errorText = "Initialize a new MCP session first.";
             }
-            else if (live.Count >= capacity)
+            else if (live.Count >= Capacity)
             {
                 status = 503;
                 errorText = "MCP session capacity reached.";
@@ -592,7 +579,7 @@ internal sealed class McpInboundHttp : IAsyncDisposable, IHostedService
                 http.RequestAborted,
                 connection.Context.Lifetime.Token
             );
-            deadline.CancelAfter(postDeadline);
+            deadline.CancelAfter(PostDeadline);
             var previous = currentPost.Value;
             currentPost.Value = new(deadline.Token);
             try

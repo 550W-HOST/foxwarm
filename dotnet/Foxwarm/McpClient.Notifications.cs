@@ -13,7 +13,6 @@ internal sealed partial class McpClient
     internal const string SessionMessageMethod = "notifications/foxwarm/session_message";
     internal const int MaxNotificationBytes = 1024 * 1024 - 4096;
     private bool notificationsStopped;
-    internal TimeSpan NotificationPingInterval { get; set; } = TimeSpan.FromMinutes(5);
 
     internal static Dictionary<string, object> NotificationCapability() =>
         new()
@@ -258,7 +257,7 @@ internal sealed partial class McpClient
         {
             while (true)
             {
-                await Task.Delay(NotificationPingInterval, entry.Token);
+                await Task.Delay(TimeSpan.FromMinutes(5), entry.Token);
                 await reception.Authorize(entry.Token);
                 RequireReception(entry, reception);
                 try

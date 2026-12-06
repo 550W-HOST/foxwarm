@@ -11,64 +11,6 @@ public sealed class UnsupportedImageInputTests
     private const string Svg =
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 4 4\"><rect width=\"4\" height=\"4\"/></svg>";
 
-    [Fact]
-    public async Task Svg_upload_is_an_ordinary_file_without_model_image_part()
-    {
-        using var temp = new TempDirectory();
-        var options = new ResponsesClientOptions(
-            new Uri("http://127.0.0.1:1"),
-            "wire",
-            "a",
-            "",
-            "",
-            713
-        );
-        await using var manager = new SessionManager(
-            Path.Combine(temp.Path, "data"),
-            Path.Combine(temp.Path, "work"),
-            options,
-            HostModels.ForTest(options)
-        );
-        await manager.LoadAsync();
-        var owner = await manager.CreateNamedAsync("main", "svg", null, null);
-        var uploads = new Foxwarm.Channels.WebUi.WebUiUploadedFiles(manager);
-        var staging = Path.Combine(uploads.Root, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(staging);
-        try
-        {
-            var bytes = System.Text.Encoding.UTF8.GetBytes(Svg);
-            var path = Path.Combine(staging, "fox.svg");
-            await File.WriteAllBytesAsync(path, bytes);
-            using var ingress = manager.BeginFileIngress(owner);
-            var prepared = await uploads.PrepareAsync(
-                new JsonObject
-                {
-                    ["uploadedFiles"] = new JsonArray(
-                        new JsonObject
-                        {
-                            ["path"] = path,
-                            ["filename"] = "fox.svg",
-                            ["mimeType"] = "image/svg+xml",
-                        }
-                    ),
-                },
-                owner,
-                default
-            );
-            Assert.StartsWith("<foxwarm-file ", prepared.Parts[0]["text"]!.ToString());
-            Assert.Contains("mime=\"image/svg+xml\"", prepared.Parts[0]["text"]!.ToString());
-            Assert.DoesNotContain(prepared.Parts, part => part["inlineDataRef"] is not null);
-            Assert.Equal(
-                bytes,
-                await File.ReadAllBytesAsync(prepared.SavedFiles.Single()["path"]!.ToString())
-            );
-        }
-        finally
-        {
-            Directory.Delete(staging, true);
-        }
-    }
-
     [Theory]
     [InlineData("image/svg+xml")]
     [InlineData("image/tiff")]

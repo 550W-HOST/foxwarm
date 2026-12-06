@@ -1,7 +1,7 @@
 # Unit: WebUI theme workbench preview
 
 Files: packages/webui/src/components/ThemeWorkbenchPreview.tsx, packages/webui/src/components/ThemeWorkbenchPreview.css
-Secondary files: packages/webui/src/components/ThemeManager.tsx, packages/webui/test/workbenchPreview.e2e.mjs
+Secondary files: packages/webui/src/components/ThemeManager.tsx
 
 ## Purpose
 

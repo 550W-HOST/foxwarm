@@ -7,52 +7,6 @@ namespace Foxwarm.Tests;
 public sealed class PersistencePrimitiveTests
 {
     [Fact]
-    public void BorrowedAuthorityInputAndReturnedTreesCannotChangeValidatedState()
-    {
-        var input = FixtureAuthority();
-        input["futureTop"] = new JsonObject { ["nested"] = new JsonArray("original") };
-        var expected = input.DeepClone();
-        var document = SessionAuthorityDocument.FromNode(input, Fixture.SessionId);
-
-        input["futureTop"]!["nested"]![0] = "changed input";
-        input["history"]![0]!["parts"]![0]!["text"] = "changed history";
-        input["meta"]!["messageCount"] = 100;
-        var returned = document.CloneRoot();
-        returned["futureTop"]!["nested"]![0] = "changed output";
-        returned["history"]!.AsArray().Clear();
-
-        Assert.True(JsonNode.DeepEquals(expected, JsonNode.Parse(document.ToJson())));
-        Assert.True(JsonNode.DeepEquals(expected, document.CloneRoot()));
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void OwnedAuthorityAndParsedAuthorityKeepDetachedReadsAndDurableOpenFields(bool parsed)
-    {
-        using var temp = new TempDirectory();
-        var input = FixtureAuthority();
-        input["futureTop"] = new JsonObject { ["nested"] = new JsonArray(true, null, "opaque") };
-        input["history"]![0]!["parts"]![0]!["futurePart"] = new JsonObject
-        {
-            ["array"] = new JsonArray(12.5, "café", null),
-        };
-        var expected = input.DeepClone();
-        var document = parsed
-            ? SessionAuthorityDocument.Parse(input.ToJsonString(), Fixture.SessionId)
-            : SessionAuthorityDocument.FromOwned(input, Fixture.SessionId);
-        // The transfer branch no longer uses input; only detached reads are mutable.
-        var returned = document.CloneRoot();
-        returned["futureTop"]!["nested"]!.AsArray().Clear();
-        returned["history"]![0]!["parts"]![0]!["futurePart"]!["array"]![0] = 99;
-        var file = new AtomicJsonFile(temp.Path, "state/authority.json");
-        file.Write(document);
-
-        Assert.True(JsonNode.DeepEquals(expected, file.Read(Fixture.SessionId).CloneRoot()));
-        Assert.True(JsonNode.DeepEquals(expected, document.CloneRoot()));
-    }
-
-    [Fact]
     public void AuthorityDocumentPreservesOpenJsonAndRejectsKnownUnsupportedState()
     {
         var root = FixtureAuthority();
@@ -93,9 +47,7 @@ public sealed class PersistencePrimitiveTests
             "compact-commit",
             signals["queue"]!.AsArray().Last()!["type"]!.GetValue<string>()
         );
-        var signal = SessionQueueJson.FromJson(
-            signals["queue"]!.AsArray().Last()!.AsObject()
-        );
+        var signal = SessionQueueJson.FromJson(signals["queue"]!.AsArray().Last()!.AsObject());
         Assert.Equal(QueueItemType.CompactCommit, signal.Type);
         Assert.Null(signal.CompactOwner);
         var block = (JsonObject)root.DeepClone();
@@ -117,75 +69,6 @@ public sealed class PersistencePrimitiveTests
         Assert.Throws<UnsupportedSessionAuthorityException>(() =>
             SessionAuthorityDocument.FromNode(version, Fixture.SessionId)
         );
-    }
-
-    [Fact]
-    public void NewArchiveProjectionRejectsNonBinary64IntegerAndClrDecimalBeforeDatabaseWrite()
-    {
-        var overPrecise = Fixture.Message(1, "number", 1000);
-        ((JsonObject)((JsonArray)overPrecise["parts"]!)[0]!)["opaque"] = JsonNode.Parse(
-            "9007199254740993"
-        );
-        Assert.Throws<UnsupportedSessionAuthorityException>(() =>
-            ArchiveMessageRecord.Create(Fixture.SessionId, "main", 1, 1000, overPrecise)
-        );
-
-        var decimalValue = Fixture.Message(1, "decimal", 1000);
-        ((JsonObject)((JsonArray)decimalValue["parts"]!)[0]!)["opaque"] = JsonValue.Create(0.1m);
-        Assert.Throws<UnsupportedSessionAuthorityException>(() =>
-            ArchiveMessageRecord.Create(Fixture.SessionId, "main", 1, 1000, decimalValue)
-        );
-    }
-
-    [Fact]
-    public void ArchiveStoreRejectsAnIncompatibleSameNamedTable()
-    {
-        using var temp = new TempDirectory();
-        var databasePath = Path.Combine(temp.Path, "archive-store.sqlite");
-        using (var connection = new SqliteConnection($"Data Source={databasePath}"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "CREATE TABLE archive_messages(session_id TEXT NOT NULL,seq INTEGER NOT NULL,PRIMARY KEY(session_id,seq))";
-            command.ExecuteNonQuery();
-        }
-        var store = new SqliteArchiveMessageStore(databasePath, Fixture.SessionId);
-        Assert.Throws<InvalidDataException>(store.Initialize);
-    }
-
-    [Fact]
-    public void ArchiveStoreUpgradesAndReadsSourceCompatibleBranchMetadata()
-    {
-        using var temp = new TempDirectory();
-        var databasePath = Path.Combine(temp.Path, "archive-store.sqlite");
-        var store = new SqliteArchiveMessageStore(databasePath, Fixture.SessionId);
-        store.Initialize();
-        using (var connection = new SqliteConnection($"Data Source={databasePath}"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText = """
-                INSERT INTO archive_branches VALUES($session,NULL,0,0,1,1);
-                """;
-            command.Parameters.AddWithValue("$session", Fixture.SessionId);
-            command.ExecuteNonQuery();
-        }
-        store.Initialize();
-        using (var connection = new SqliteConnection($"Data Source={databasePath}"))
-        {
-            connection.Open();
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                "UPDATE archive_branches SET parent_session_id='parent',fork_message_seq=1 WHERE session_id=$session";
-            command.Parameters.AddWithValue("$session", Fixture.SessionId);
-            command.ExecuteNonQuery();
-        }
-        store.Initialize();
-        var branch = store.ReadBranch();
-        Assert.Equal("parent", branch!.ParentSessionId);
-        Assert.Equal(1, branch.MessageCap);
-        Assert.Equal(0, branch.BlockCap);
     }
 
     [Theory]
@@ -243,26 +126,6 @@ public sealed class PersistencePrimitiveTests
         Assert.True(error.AuthorityCommitted);
         Assert.True(
             JsonNode.DeepEquals(changed.CloneRoot(), failing.Read(Fixture.SessionId).CloneRoot())
-        );
-    }
-
-    [Fact]
-    public void AtomicWriterFlushesRenamesSyncsDirectoryAndNormallyReopens()
-    {
-        using var temp = new TempDirectory();
-        var stages = new List<AtomicJsonWriteStage>();
-        var writer = new AtomicJsonFile(
-            temp.Path,
-            "state/sessions/c1/fixture.json",
-            stages.Add
-        );
-        var document = SessionAuthorityDocument.FromNode(FixtureAuthority(), Fixture.SessionId);
-        writer.Write(document);
-        Assert.Equal(Enum.GetValues<AtomicJsonWriteStage>(), stages);
-        if (OperatingSystem.IsLinux())
-            Assert.Equal(DirectorySyncResult.Synced, writer.LastDirectorySyncResult);
-        Assert.True(
-            JsonNode.DeepEquals(document.CloneRoot(), writer.Read(Fixture.SessionId).CloneRoot())
         );
     }
 

@@ -289,14 +289,26 @@ focus paths, busy-descendant badges, search, Architecture, Tasks and lifecycle.
   pages only the pinned partition), and search is never grouped.
 - Bounded queries. The grouped `sidebar` response adds the non-empty groups with
   member counts and, for its focus paths, `presentationGroups` (a tree path's
-  first row's group, or each row's own group in Flat).
+  first row's group, or the focus row's own group in Flat).
   `POST /api/session-list/group-pages` returns keyset pages for up to 20 groups with
   the same child previews as root pages; `by-id` with `group`/`mode` returns
-  `presentationGroups` for exact rows. An Agent group's main Session is the first
-  row of its first page in every mode (when it is a member); continuations exclude it.
-- Order. Members follow the mode's order ([D-sidebar-tree-activity](#d-sidebar-tree-activity) in tree modes). Agent groups: `main` first, then by name. Node groups: `master` first,
-  then by display name; a Node missing from the directory is labelled with its ID
-  and reported offline.
+  `presentationGroups` for exact rows. A group request flagged `window: "recent"`
+  without a cursor gets the group's initial window (below).
+- Windows ([2026-12-04] user decision, replacing the fixed first page of 10 members
+  with `Show N more` adding 20). Groups follow the branch rules of
+  [D-sidebar-tree-activity](#d-sidebar-tree-activity): a group's initial window holds
+  its unarchived members active within the last 24 hours (subtree activity in tree
+  modes, own time in Flat), at most `min(limit, 5)` and possibly none. An empty window
+  reports `total` and has no cursor; continuations and unflagged first pages are sized
+  by `limit`. The count is one bounded seek per group through the same indexes as the
+  pages.
+- Order ([2026-12-04] user decision, replacing `main` first and `master` first, then by
+  name). Groups order by their latest activity: the newest subtree activity of their
+  top-level members in tree modes, the newest own time of their members in Flat;
+  archived members count, pinned rows are not members. Ties go by display name, then
+  key. Members follow the mode's order ([D-sidebar-tree-activity](#d-sidebar-tree-activity)
+  in tree modes); an Agent's main Session is an ordinary member, no longer placed first.
+  A Node missing from the directory is labelled with its ID and reported offline.
 - Storage. Agent counts reuse `catalog_parent_agent_count` (top-level) and
   `catalog_agent_count` (all); Node counts use the maintained
   `catalog_node_count` (all and top-level rows per Node). Both subtract the small
@@ -304,7 +316,10 @@ focus paths, busy-descendant badges, search, Architecture, Tasks and lifecycle.
   that subtraction: `/session-list/architecture` carries `agentCounts` and
   `nodeCounts` (`{node, count}` for every Session per stored current Node), and the
   Agent list's `lastActivity` is each Agent's `MIN(recent_rank)` over
-  `session_catalog`. Tree-mode group pages are keyset reads through
+  `session_catalog`. Group activity and window counts read the first rows of the
+  time-ordered member indexes: `idx_session_catalog_{agent,node}_root_activity` in tree
+  modes, `idx_session_catalog_agent_time` and `idx_session_catalog_node_time` in Flat.
+  Tree-mode group pages are keyset reads through
   the additive partial `idx_session_catalog_{agent,node}_root_activity[_default]`
   indexes ([D-sidebar-tree-activity](#d-sidebar-tree-activity)); Flat group pages use
   `idx_session_catalog_agent_time` and `idx_session_catalog_node_time`. The earlier
@@ -324,7 +339,7 @@ focus paths, busy-descendant badges, search, Architecture, Tasks and lifecycle.
 - Ordering. In Time mode, and in Default mode for rows without a saved `sidebarOrder` (a saved order still wins first), Sidebar roots, child windows, Agent/Node group members and the pinned section order by subtree activity: the newest `last_message_time` of the row and all of its descendants, by the real parent relation (a pinned or archived child still counts for its real parent; presentation elevation does not). Flat keeps each Session's own time. Architecture, wait liveness, recovery, question rows, offset pages and descendant previews keep `recent_rank`. The displayed own last-message time does not change; only the sort key and the cursor key do. The Sidebar DTO carries the value as `subtreeActivityTime` (the larger of the persisted value and the row's own overlaid time, so a running Session is current); cursors bind the same value and, like every cursor, a process-instance revision.
 - Storage. `session_catalog.subtree_time` is the maintained maximum; `subtree_rank` is its generated negation and is what indexes and `ORDER BY` use. It is not part of `metadata_json`. Three triggers keep it exact for every writer, including a Main that predates it: insert recomputes the row from its already-present children; an update of `last_message_time` or `parent_session_id` recomputes the row's ancestor chain and, after a reparent, the old parent's chain; delete recomputes the old parent's chain. Each recomputation is one statement over the chain, taking at each ancestor the running maximum of its own time and its children outside the chain, so decreases (a deleted or moved newest descendant) are as exact as increases and the cost is one indexed seek per ancestor. Children that lost a deleted parent become roots with their own values. A legacy cycle ends the walk and is not guaranteed exact.
 - Upgrade. The catalog stays at schema version 3 (additive, like [D-sidebar-groups](#d-sidebar-groups)). On open the column and `subtree_rank` are added when missing and every row is backfilled in the same transaction; indexes and triggers are `IF NOT EXISTS`. Reopen is a no-op. Additive indexes: `idx_session_catalog_parent_subtree` (maintenance and sibling maxima), `idx_session_catalog_{root,parent}_activity[_default]`, and the partial `idx_session_catalog_{agent,node}_root_activity[_default]`; Sidebar tree queries use no other index for their ordering. The base recency indexes stay for Flat, Architecture and the other readers.
-- Initial child window. Sidebar previews (`childWindow=recent` on `/api/session-list/sidebar` and `/group-pages`) and first child pages (`window: "recent"` on a `/api/session-list/children` parent without a cursor) hold as many children as are active within the last 24 hours, at most `min(limit, 5)` and with no minimum: a branch without recent children has an empty window ([2026-12-03] user decision, replacing the 2026-11-08 minimum of 3). An empty window still reports `total` and carries no cursor. A child is active by the same subtree activity, and pinned and archived children are not counted. The count is one bounded indexed seek per parent that stops at the maximum. `total`, continuation cursors and `Show N more` (10 per step) are unchanged; a request with a cursor is never windowed. Without the flag, and for the collapsed rail and Architecture, `limit` applies as before.
+- Initial child window. Sidebar previews (`childWindow=recent` on `/api/session-list/sidebar` and `/group-pages`; group member windows follow the same rule, [D-sidebar-groups](#d-sidebar-groups)) and first child pages (`window: "recent"` on a `/api/session-list/children` parent without a cursor) hold as many children as are active within the last 24 hours, at most `min(limit, 5)` and with no minimum: a branch without recent children has an empty window ([2026-12-03] user decision, replacing the 2026-11-08 minimum of 3). An empty window still reports `total` and carries no cursor. A child is active by the same subtree activity, and pinned and archived children are not counted. The count is one bounded indexed seek per parent that stops at the maximum. `total`, continuation cursors and `Show N more` (10 per step) are unchanged; a request with a cursor is never windowed. Without the flag, and for the collapsed rail and Architecture, `limit` applies as before.
 - Client. A branch target of `INITIAL_BRANCH_WINDOW` (0) means "the server's initial window". The server sizes it on every replay, so previews and default branches follow current activity; any explicit count (after `Show N more`) replaces it, replays with that count and is never shrunk by a refresh. Collapsing a branch discards its target.
 - Empty windows ([2026-12-03] user decision). A branch with children whose loaded window is empty renders collapsed with its child count and disclosure, so old roots and branches add no rows; it never renders as an expanded branch holding only `Show N more`. Expanding a branch by hand uses `OPENED_BRANCH_WINDOW`: the same server window, topped up to its 3 most recent children by subtree activity (or all, when fewer exist); an empty window has no cursor, so the top-up is an unflagged first page. Explicit expansion therefore always shows something. Automatic expansion of the current Session's ancestor path keeps the plain window; the current Session stays visible through the exact focus path (`forcedChildren`) even when it is older than 24 hours.
 - Source oracle. This ordering intentionally extends ordering by each row's own time. The oracle comparison is scoped rather than extended: its schema comparison excludes the additive objects and its comparison data keeps ancestors at least as new as descendants, while the new behavior has dedicated C# tests. This avoids backporting a feature into a compatibility source that no longer serves runtime traffic.

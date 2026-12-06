@@ -8,13 +8,11 @@ namespace Foxwarm.Models;
 internal sealed class SetupProviderRequestException(
     string code,
     string message,
-    int statusCode,
-    int? upstreamStatus = null
+    int statusCode
 ) : Exception(message)
 {
     internal string Code { get; } = code;
     internal int StatusCode { get; } = statusCode;
-    internal int? UpstreamStatus { get; } = upstreamStatus;
 }
 
 internal static class SetupProviderRequests
@@ -249,8 +247,7 @@ internal static class SetupProviderRequests
                         403 => $"The provider denied access with this API key ({status}).",
                         _ => $"Provider model list request failed ({status}).",
                     },
-                    502,
-                    (int)response.StatusCode
+                    502
                 );
             }
             JsonNode? payload;

@@ -33,13 +33,13 @@ Session metadata, DTOs, status and bounded global/descendant summaries project o
 
 ## Metadata search lowercasing
 
-`SessionListQueries.MetadataMatcher` is the shared metadata keyword matcher for WebUI `SearchAsync` and the model-facing `session` list `query` ([D-session-tool-list-scope](./session-manager-operations.md#d-session-tool-list-scope)). It lowercases both query and metadata candidates through `SourceStringLower`. Its generated mapping, Cased and Case_Ignorable tables use Unicode 17.0 data from Node 24.21.0, including supplementary case pairs and contextual final sigma. Original metadata remains unchanged; candidate normalization happens at query time. The existing generator and the full-scalar `String.prototype.toLowerCase` oracle (`Fixtures/lowercase-oracle.mjs`) require Unicode 17.0 input, while ordinary managed execution uses the checked-in tables independently of the host Node runtime. `SourceStringLowerParityTests` retains full-scalar and contextual comparison, and `WebUiStartupTests.UnicodeSearch.cs` covers authenticated creation/name-setting/search with new case pairs, contextual sigma, existing casing controls and an absent query.
+`SessionListQueries.MetadataMatcher` is the shared metadata keyword matcher for WebUI `SearchAsync` and the model-facing `session` list `query` ([D-session-tool-list-scope](./session-manager-operations.md#d-session-tool-list-scope)). It lowercases both query and metadata candidates through `SourceStringLower`. Its generated mapping, Cased and Case_Ignorable tables use Unicode 17.0 data from Node 24.21.0, including supplementary case pairs and contextual final sigma. Original metadata remains unchanged; candidate normalization happens at query time. The existing generator and the full-scalar `String.prototype.toLowerCase` oracle (`Fixtures/lowercase-oracle.mjs`) require Unicode 17.0 input, while ordinary managed execution uses the checked-in tables independently of the host Node runtime.
 
 ## Tool argument parsing
 
 `FunctionCallArguments.Parse` is the shared canonical boundary for Responses HTTP/WS, Chat Completions conversion, and Anthropic Messages. Null, direct objects, empty strings and JSON object strings retain their established meanings. Malformed strings, JSON strings containing nonobjects, and raw numeric/boolean/array values produce empty `args` plus `rawArgsText` and `argsParseError`; they do not reject valid siblings or enter whole-response provider retry. Direct malformed values use Source's diagnostic string projection, including array joining, without making those values executable arguments. Ordinary strings retain their exact text.
 
-The normal turn host returns a paired failure (`{error: "Invalid tool arguments JSON: ..."}`, no `code`; [D-tool-error-shape](./tools-registry.md#d-tool-error-shape)) without invoking the malformed call; valid same-batch calls proceed normally. Serializers replay parse errors as safe JSON objects containing the error and nonempty raw text, rather than forwarding invalid provider arguments. Canonical Session and Archive rows retain the original per-call error fields. `FunctionArgumentErrorTests` covers real normal-owner HTTP/WS/Messages batches, one valid sibling effect, canonical/Archive pairing and the next physical request; converter controls cover Chat Completions without adding another transport mode. The existing argument parity corpus compares the actual Source helper, retaining native JSON diagnostic wording as a compatibility category rather than an editorial contract.
+The normal turn host returns a paired failure (`{error: "Invalid tool arguments JSON: ..."}`, no `code`; [D-tool-error-shape](./tools-registry.md#d-tool-error-shape)) without invoking the malformed call; valid same-batch calls proceed normally. Serializers replay parse errors as safe JSON objects containing the error and nonempty raw text, rather than forwarding invalid provider arguments. Canonical Session and Archive rows retain the original per-call error fields. The existing argument parity corpus compares the actual Source helper, retaining native JSON diagnostic wording as a compatibility category rather than an editorial contract.
 
 ## Wait-liveness observation and admission
 
@@ -51,7 +51,7 @@ C# admits `wait-sources-quiescent` through the strict owner save lane using the 
 
 Old `waitLivenessFingerprints` metadata and old queued open fields are inert unknown data under ordinary persistence compatibility. No scan or migration rewrites metadata, history or queued wrappers. Already-admitted diagnostics resume normal queue consumption; fresh admission and fast-reply reapplication still reject a stale `waitLivenessWaitId`. New catalog projections omit obsolete receipts.
 
-`WaitLivenessTests.Activity.cs` covers the inclusive age boundary, recent-only startup query, stale catalog recency versus authoritative admission, hot/cold transition suppression, reactivation by input and unaffected old deadline/busy/queue recovery. `WaitLivenessTests.cs` exercises normal declarations and diagnostic processing with a localhost provider: repeated idle observations, intervening dependency work, cold idle/cycle/missing dependency graphs, input-backed progress, stale wait-ID admission/reapplication, old stored metadata/history/queue consumption, ordinary all-report release/user interruption and four-owner admission with pending release. Legacy declarations without the current version remain covered by `LegacyWaitAuthorityTests`.
+`WaitLivenessTests` exercises ordinary all-report release and user interruption; `LegacyWaitAuthorityTests` covers persisted declarations from before the current version.
 
 ## Agent directories and retained layouts
 
@@ -65,7 +65,7 @@ Directory membership is not Session identity recovery evidence. The existing ide
 
 ### D-framework-prompt-copy-retirement
 
-**Derived from [framework prompt sources](../behaviors/conversation-and-history.md#framework-prompt-sources).** `AgentCatalog.BootstrapMainMemoryAsync` deletes a root or main-fallback `00_SYSTEM.md` whose content, with CRLF normalized to LF, matches the SHA-256 digest of a template version shipped at `templates/agents/00_SYSTEM.md` or `templates/main/memory/00_SYSTEM.md`. The list in `FrameworkPrompt.cs` is closed because later templates are never copied. An unedited root copy is retained while an edited fallback exists, because removing it would activate that fallback instead of the bundled base. A remaining replacement is logged at each startup with the local-addition migration path. `FrameworkPromptTests` covers retirement and source order.
+**Derived from [framework prompt sources](../behaviors/conversation-and-history.md#framework-prompt-sources).** `AgentCatalog.BootstrapMainMemoryAsync` deletes a root or main-fallback `00_SYSTEM.md` whose content, with CRLF normalized to LF, matches the SHA-256 digest of a template version shipped at `templates/agents/00_SYSTEM.md` or `templates/main/memory/00_SYSTEM.md`. The list in `FrameworkPrompt.cs` is closed because later templates are never copied. An unedited root copy is retained while an edited fallback exists, because removing it would activate that fallback instead of the bundled base. A remaining replacement is logged at each startup with the local-addition migration path.
 
 ### D-session-external-framing-lookalikes
 
@@ -109,15 +109,11 @@ Agent removal has two catalog outcomes after exact Session cleanup: operator com
 
 Persisted attachment compatibility belongs in normalization. Runtime APIs expose only current names, and canonical writes remove legacy fields.
 
-### D-session-channels-source-reader
-
-Best-channel selection keeps narrow readers for persisted source wrappers while every new inbound message uses the current channel wrapper.
-
 ## Tests
 
 `RunnableSkillTests` holds the catalog prefix guard (the exact text of a catalog without a runnable skill, including one with an invalid `run` block) and checks the `<run>` and `<args>` elements, their escaping (including non-ASCII kept unescaped in the JSON), the absence of `<args>` without `run.args`, an over-limit schema and the sentence's single placement. `SkillAccessTests` checks the filter through real snapshots: exact bytes for unrestricted Agents and for a policy allowing both tools, the shipped `restricted-worker` rules (`<run>` for its own skills except `advisor`) and `channel-assistant` rules (listed without `<run>` or the sentence), each agreeing with load, run and `skill run --help`, a name deny, an ask, run rules on unknown arguments, unreadable layers and the unavailable-policy fallback.
 
-`AgentDeletionTests*.cs` covers deletion layouts, retained selection/membership and reopen behavior. `CanonicalPathsTests.cs` covers frozen Source metadata, Session serialization and directory membership, unknown fields, missing-only bootstrap after an explicit Agents-root change, fallback memory, retained physical layouts and exact identity recovery. `dotnet/Foxwarm.Tests/Sessions/*` (including `SessionHistoryOwnershipTests.cs`); `dotnet/Foxwarm.Tests/Memory/MessageJsonTests.cs`; `ConditionalMemoryTests.cs`; presentation/list/identity tests.
+`CanonicalPathsTests` covers frozen Source metadata, serialization and directory membership. `SessionHistoryOwnershipTests` keeps compatibility for historically integral sequence spellings; `ConditionalMemoryTests` covers condition grammar and literal fallback.
 
 `SessionBoundary.ExternalChannelInput` creates the approved escaped normal/send-only external wrapper, with senders' text neutralized per [D-session-external-framing-lookalikes](#d-session-external-framing-lookalikes), and optional send-only reply notice before User queue admission. Its routing and identity boundary is owned by [external channels](./dotnet-external-channels.md).
 

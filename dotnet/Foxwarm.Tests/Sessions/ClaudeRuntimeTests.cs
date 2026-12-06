@@ -10,16 +10,6 @@ namespace Foxwarm.Tests;
 
 public sealed partial class ClaudeRuntimeTests
 {
-    private static JsonObject Call(string tool, JsonObject? args = null) =>
-        new()
-        {
-            ["args"] = new JsonObject
-            {
-                ["toolId"] = "builtin:" + tool,
-                ["args"] = args ?? new JsonObject(),
-            },
-        };
-
     private static JsonObject NodeCall(string tool, JsonObject args) =>
         new()
         {

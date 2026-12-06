@@ -117,7 +117,7 @@ public sealed class CatalogStarvationTests
             while (!socket.Frames.Any(frame => frame["type"]?.ToString() == "subscriptions-applied"))
                 await Task.Delay(5, stop.Token);
             await WithCappedPoolAsync(() =>
-                SessionIdentityInterleavingTests.ExerciseConcurrentParentChangesAsync(manager, parent, child));
+                ExerciseConcurrentParentChangesAsync(manager, parent, child));
             while (socket.Frames.Count(frame => frame["type"]?.ToString() == "session-list-delta") < 2)
                 await Task.Delay(5, stop.Token);
         }
@@ -391,5 +391,28 @@ public sealed class CatalogStarvationTests
         }
         await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(10));
         Assert.Equal(0, tenant.InFlight);
+    }
+
+    private static async Task ExerciseConcurrentParentChangesAsync(SessionManager manager, SessionOwner parent, SessionOwner child)
+    {
+        var updates = Enumerable
+            .Range(0, 200)
+            .Select(index =>
+                Task.Run(() =>
+                    manager.ChangePresentationAsync(catalog =>
+                        catalog.SetParentAsync(child.Id, index % 2 == 0 ? parent.Id : null)
+                    )
+                )
+            )
+            .ToArray();
+        await Task.WhenAll(updates);
+
+        var catalogParent = SessionCatalog.Text(manager.Catalog.Get(child.Id)!["parentSessionId"]);
+        Assert.Equal(catalogParent, child.Entry.WithState(state => SessionCatalog.Text(state.AuthorityEnvelope["parentSessionId"])));
+        // Force a different final parent as well: a skipped hot write cannot pass just
+        // because the competing assignments happened to finish at their starting value.
+        var next = catalogParent is null ? parent.Id : null;
+        await manager.ChangePresentationAsync(catalog => catalog.SetParentAsync(child.Id, next));
+        Assert.Equal(next, child.Entry.WithState(state => SessionCatalog.Text(state.AuthorityEnvelope["parentSessionId"])));
     }
 }

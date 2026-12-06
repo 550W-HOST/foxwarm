@@ -55,15 +55,15 @@ Writers that keep their own publication: create-only first-publisher files (`Ins
 
 ## Validation
 
-`AtomicJsonFileTests` covers backup rotation order and names, best-effort rotation failure, owner-only backups, fallback load order and failure propagation, stage order with backups, and replacement while a reader allows deletion (and, on Windows, a pre-publication failure while a reader does not). `PersistencePrimitiveTests` and `AuthorityStreamingTests` keep the stage-classified commit contract; `ExternalNodeRegistryTests` covers `nodes.json` backup rotation and recovery through the real registry; `AtomicFileReplaceTests` covers the rename itself.
+`AtomicJsonFileTests` covers backup rotation order and names, best-effort rotation failure, owner-only backups, fallback load order and failure propagation, stage order with backups, and replacement while a reader allows deletion (and, on Windows, a pre-publication failure while a reader does not).
 
-Existing Main file/Provider/image and compact-repair tests exercise the relocated implementations through their actual callers. `WorkspacePatchTests` covers bounded failed-hunk feedback and ordinary Main repeated-anchor/EOF/malformed-patch effects. `CliNodeFileTests` and the Source/new-client native corpus retain the distinct caller effect and replacement-string contracts. See the [CLI unit](./dotnet-cli-node.md#validation-and-limits) for real process interoperability.
+Existing Main file/Provider/image and compact-repair tests exercise the relocated implementations through their actual callers. `WorkspacePatchTests` covers bounded failed-hunk feedback and ordinary Main repeated-anchor/EOF/malformed-patch effects. See the [CLI unit](./dotnet-cli-node.md#validation-and-limits) for real process interoperability.
 
 `IsAotCompatible` enables library trim/AOT analysis. Actual native publication and platform qualification remain executable-level work, not a consequence of this managed library boundary.
 
 Native primitives are not an RID-agnostic project reference: the consuming executable's target RID must flow through the path, so a Linux cross-publish of win-x64 does not collect a build-host PTY shared object. Linux builds compile the existing C PTY shim with the installed GCC and propagate its shared object to actual executable build/publish outputs. Native CLI delivery includes that library and still needs its real libc/shell dependencies and a writable local temporary directory for helper IPC. The [Linux x64 delivery unit](./dotnet-cli-linux-aot.md) owns the measured libc floor and PTY pidfd/kernel requirements; these shared-object measurements do not qualify the separate static build or other platforms. Windows retains current-user named pipes, PowerShell/cmd wrappers and ConPTY; its runtime qualification remains separate.
 
-`ExecNative.Launcher` and `TerminalNative.Handle.Spawn` remove inherited hosting-pane variables under the [independent launch tmux contract](./shared-persistent-exec.md#d-independent-launch-tmux-context). `IndependentProcessEnvironmentTests` exercises real Main exec and Main/CLI terminals, the CLI native-launch environment, retained ordinary variables and explicit command assignments.
+`ExecNative.Launcher` and `TerminalNative.Handle.Spawn` remove inherited hosting-pane variables under the [independent launch tmux contract](./shared-persistent-exec.md#d-independent-launch-tmux-context).
 
 `ExecNative.Launcher` binds POSIX `PWD` for Main and CLI under the shared [logical cwd contract](./shared-persistent-exec.md#d-persistent-exec-logical-cwd).
 
@@ -73,7 +73,7 @@ Main and CLI enable the shared detached Bash launcher on macOS. The same-executa
 
 `NativeProcessFacts.ReadIdentity` uses Darwin `proc_pidinfo(PROC_PIDTBSDINFO)` start seconds/microseconds and zombie state instead of Linux `/proc`. This keeps live commands pending beyond the missing-status grace period and rejects reused PIDs during recovery. Main obtains live physical cwd from `PROC_PIDVNODEPATHINFO`; completed cwd still comes from the Bash sidecar's logical `PWD`. Failed process inspection never invents a cwd.
 
-`NativeProcessFactsTests`, `PosixExecRecoveryTests`, the POSIX cases in `LocalExecRegistryTests` and `MainExecLifetimeTests`, and `MainExecCwdTests` cover identity, foreground/background results, Stop retaining the process, recovery without re-execution, acknowledged completion and cwd behavior. Interactive PTY and native ToolScript use the separate mechanisms described below and in [ToolScript](./toolscript.md).
+`ExecStopTests`, `CliNodeExecTests`, `LocalExecRegistryTests` and `RemoteExecProtocolTests` cover foreground cancellation, background process receipts and completion. Interactive PTY and native ToolScript use the separate mechanisms below and in [ToolScript](./toolscript.md).
 
 ### Windows persistent exec output
 
@@ -85,7 +85,7 @@ The parent bounds receipt settlement to ten seconds. A structured helper rejecti
 
 PowerShell user and wrapper scripts are UTF-8 with BOM for Windows PowerShell 5.1. The wrapper sets console input/output and pipeline encoding to BOM-less UTF-8 and atomically publishes BOM-less UTF-8 cwd/status files. Linux and macOS retain detached Bash launch, PID-selected paths and existing output redirection.
 
-`WindowsExecCaptureTests` targets actual Main/CLI native stdout/stderr, formatted/direct/piped Unicode output, exit status, cwd and script/status bytes. Capture assertions use the production shared snapshot reader: status publication is not a process-exit or capture-handle-close receipt. `WindowsExecSharingTests` disposes each actual manager's observers while the PowerShell PID remains alive, checks live read/write access and rename, then confirms output continues into the renamed capture. `WindowsExecBclInheritanceTests` overlaps real manager starts with independently live ordinary `Process.Start` children; after actual owner exit and observer disposal, an exclusive capture open detects a retained read/write handle even with delete sharing. This exercises the real inheritance window but does not deterministically force the old interleaving. `WindowsExecLaunchReceiptTests` covers real missing/malformed receipt streams with once-only fixture effects, live-effect survival of the settlement deadline, definite process-creation failure and actual Windows helper exclusive-creation rejection before command effect. The receipt controls are not a substitute for native Windows capture proof. These Windows paths require a real Windows runtime; Linux compilation or a guard-returned test is not Windows qualification. Existing independent-lifetime and ConPTY proofs remain distinct.
+Windows stdout/stderr capture, handle inheritance, launch receipts and ConPTY require a native runtime for qualification. Status publication is not a process-exit or capture-handle-close receipt.
 
 ### Static musl PTY boundary
 
@@ -103,10 +103,10 @@ A nonblocking cancellation pipe wakes PTY IO. Darwin shell signalling and nonblo
 
 Unix Code helper wrappers and sockets retain owner-only permissions on macOS. Terminal creation supplies a UTF-8 locale only when a macOS service has no explicit locale. Non-Bash shells obtain live cwd through start-identity-checked Darwin process inspection; Bash retains its logical cwd sidecar.
 
-`TerminalNativePlatformTests` exercises actual input/output, resize, cancellation, failed spawn and descriptor release; `TerminalNativeConsumerTests` exercises the Main registry, Unicode paths, close/reap and Code capability IPC. Apple Silicon runtime tests and a native Intel compile check are distinct qualification evidence.
+`TerminalClientLifecycleTests` covers browser-client terminal lifecycle. Native macOS execution and Intel compilation are distinct platform checks.
 
 ## macOS Code file metadata
 
 CodeFileOperations uses Darwin stat/lstat with the 64-bit-inode ABI (Intel uses the suffixed symbols), preserving POSIX file kinds, target-following symlink flags, status-change and modification times, native size, owner-readonly metadata and typed missing/non-directory errors. Linux retains statx; Windows retains its existing managed metadata path. Darwin ENOTEMPTY maps to DirectoryNotEmpty.
 
-CodeFileOperationsTests cover native metadata, chmod updating status-change time, special-file rejection, valid and broken links, non-directory symlink targets and create/write/read/rename/delete. The VS Code filesystem provider preserves backend error detail alongside the resource URI. Linux tests do not qualify the Darwin implementation; native macOS execution is required.
+The VS Code filesystem provider preserves backend error detail alongside the resource URI. Linux tests do not qualify the Darwin implementation; native macOS execution is required.

@@ -754,16 +754,7 @@ internal static class ToolAuthorizationEvaluation
     {
         foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
         {
-            var match = rule["match"]!.AsObject();
-            if (
-                rule["enabled"]!.GetValue<bool>()
-                && Version1(rule)
-                && !Ordinary(match)
-                && Identity(match, request, deny: Restrictive(rule))
-                && SecretNames(match["secrets"]!, request, Restrictive(rule))
-                && Arguments(match["args"] as JsonObject, request)
-                && Paths(match["path"] as JsonObject, request, Restrictive(rule))
-            )
+            if (rule["enabled"]!.GetValue<bool>() && Version1(rule) && MatchesSecrets(rule, request))
                 return new(RuleEffect(rule, request), rule, null);
         }
         // A secret the caller's Agent owns needs no allow rule.
@@ -964,15 +955,7 @@ internal static class ToolAuthorizationEvaluation
     {
         foreach (var rule in policy.Value["rules"]!.AsArray().OfType<JsonObject>())
         {
-            var match = rule["match"]!.AsObject();
-            if (
-                rule["enabled"]!.GetValue<bool>()
-                && Version1(rule)
-                && Ordinary(match)
-                && Identity(match, request, deny: Restrictive(rule))
-                && Arguments(match["args"] as JsonObject, request)
-                && Paths(match["path"] as JsonObject, request, Restrictive(rule))
-            )
+            if (rule["enabled"]!.GetValue<bool>() && Version1(rule) && MatchesCall(rule, request))
                 return new(RuleEffect(rule, request), rule);
         }
         return new(Default(policy, request), null);

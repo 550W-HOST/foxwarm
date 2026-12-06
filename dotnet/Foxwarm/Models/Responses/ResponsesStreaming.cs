@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
@@ -136,7 +137,9 @@ public sealed class ResponsesEventAccumulator
 
     public bool HasCompletedResponse => completedResponse is not null;
 
-    public void Consume(JsonObject input)
+    public void Consume(JsonObject input) => Consume(input, false);
+
+    internal void Consume(JsonObject input, bool allowSteered)
     {
         var eventNode = (JsonObject)input.DeepClone();
         var type = String(eventNode, "type");
@@ -402,6 +405,10 @@ public sealed class ResponsesEventAccumulator
                 )
                     callbacks?.OnSafetyBuffering?.Invoke((JsonObject)metadata.DeepClone());
                 return;
+            case "response.incomplete"
+                when allowSteered
+                    && SessionWait.Text(eventNode["response"]?["incomplete_details"]?["reason"])
+                        == "steered":
             case "response.completed":
                 if (eventNode["response"] is JsonObject response)
                 {
@@ -410,6 +417,30 @@ public sealed class ResponsesEventAccumulator
                     completedResponse["output"] = MergeCompletedOutputItems(
                         completedResponse["output"]
                     );
+                    if (
+                        type == "response.incomplete"
+                        && completedResponse["output"] is JsonArray items
+                    )
+                    {
+                        // Partial streamed arguments are a draft, never a tool dispatch. Use
+                        // only calls the provider actually returned at this terminal boundary.
+                        var calls = (response["output"] as JsonArray ?? [])
+                            .OfType<JsonObject>()
+                            .Where(item =>
+                                String(item, "type") == "function_call"
+                                && String(item, "status") is null or "completed"
+                            )
+                            .Select(item => String(item, "call_id"))
+                            .OfType<string>()
+                            .ToHashSet(StringComparer.Ordinal);
+                        for (int i = items.Count - 1; i >= 0; i--)
+                            if (
+                                items[i] is JsonObject item
+                                && String(item, "type") == "function_call"
+                                && !calls.Contains(String(item, "call_id") ?? "")
+                            )
+                                items.RemoveAt(i);
+                    }
                     EmitProgress();
                 }
                 return;

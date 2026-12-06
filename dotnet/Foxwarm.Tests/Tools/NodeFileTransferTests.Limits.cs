@@ -1,3 +1,4 @@
+using System.Net.WebSockets;
 using System.Text.Json.Nodes;
 using Foxwarm.Limits;
 
@@ -61,4 +62,80 @@ public sealed partial class NodeFileTransferTests
         await second.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal(0, slots.InUse);
     }
+
+    private static async Task<ClientWebSocket> ConnectEditPeer(
+        Fixture f,
+        bool unified,
+        bool programmatic = true
+    )
+    {
+        var credential = f.Manager.Nodes.Registry.Create("edit-peer");
+        var socket = new ClientWebSocket();
+        f.Sockets.Add(socket);
+        await socket.ConnectAsync(
+            new Uri(
+                f.App.Urls.Single().Replace("http", "ws")
+                    + "/node_ws?id=edit-peer&auth="
+                    + credential["authToken"]!.GetValue<string>()
+            ),
+            default
+        );
+        await Fixture.Send(
+            socket,
+            new JsonObject
+            {
+                ["type"] = "node_register",
+                ["nodeType"] = "cli-node",
+                ["nodeProtocol"] = new JsonObject { ["min"] = 1, ["max"] = 3 },
+                ["capabilities"] = new JsonObject
+                {
+                    ["tools"] = new JsonArray(
+                        new JsonObject { ["name"] = "read" },
+                        new JsonObject { ["name"] = "write" },
+                        new JsonObject { ["name"] = "edit" },
+                        new JsonObject { ["name"] = "apply_patch" }
+                    ),
+                    ["features"] = new JsonObject
+                    {
+                        ["unifiedEdit"] = unified,
+                        ["programmaticToolData"] = programmatic,
+                        ["externalToolOwner"] = 1,
+                    },
+                },
+            }
+        );
+        Assert.Equal("registered", (await Fixture.Read(socket))["type"]!.GetValue<string>());
+        await f.Manager.SelectNodeAsync(f.Owner, "edit-peer");
+        await f.Owner.UpdateCwdAsync("/peer/project");
+        return socket;
+    }
+
+    private static Task<JsonNode?> RemoteEdit(Fixture f, JsonObject args) =>
+        f.Manager.NodeProviders.ExecuteAsync(
+            "edit-peer",
+            "edit",
+            args,
+            f.Owner.Id,
+            f.Owner.Agent,
+            "edit-peer",
+            "/peer/project",
+            false,
+            default,
+            f.Owner
+        );
+
+    private static Task RespondEdit(
+        ClientWebSocket socket,
+        JsonObject request,
+        JsonNode? result = null
+    ) =>
+        Fixture.Send(
+            socket,
+            new JsonObject
+            {
+                ["type"] = "tool_call_response",
+                ["callId"] = request["callId"]!.DeepClone(),
+                ["result"] = result ?? new JsonObject { ["output"] = "File edited successfully" },
+            }
+        );
 }

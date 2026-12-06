@@ -1,5 +1,4 @@
 using System.IO.Pipes;
-using Microsoft.Win32.SafeHandles;
 
 namespace Foxwarm;
 
@@ -22,32 +21,7 @@ internal sealed class CliFrontendLifetime : IAsyncDisposable
         var name = Environment.GetEnvironmentVariable("FOXWARM_CLI_LIFETIME_PIPE");
         if (string.IsNullOrEmpty(name))
             throw new InvalidDataException("The CLI frontend lifetime pipe is required.");
-        if (!OperatingSystem.IsWindows())
-            return new(
-                new NamedPipeClientStream(
-                    PipeDirection.In,
-                    isAsync: true,
-                    isConnected: true,
-                    new SafePipeHandle((IntPtr)int.Parse(name), ownsHandle: true)
-                )
-            );
-        var pipe = new NamedPipeClientStream(
-            ".",
-            name,
-            PipeDirection.InOut,
-            PipeOptions.Asynchronous
-        );
-        try
-        {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            await pipe.ConnectAsync(timeout.Token);
-            return new(pipe);
-        }
-        catch
-        {
-            pipe.Dispose();
-            throw;
-        }
+        return new CliFrontendLifetime(await LauncherPipe.ConnectAsync(name));
     }
 
     private async Task ObserveAsync()

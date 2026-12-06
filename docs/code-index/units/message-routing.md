@@ -51,8 +51,6 @@ Final replies carry a generic `turnFinal` signal. Channels may use it to close a
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/SessionTurnTests.cs`; `SessionPresentationTests.cs`; `SessionDeletionTests.cs`; `SessionIdentityMoveTests.cs`; `DeferredInputTests.cs`; `dotnet/Foxwarm.Tests/scripts/qualify-attempt-input.mjs` (actual HTTP ingress and delayed input).
-
 Scoped browser calls reach the ordinary message router only after text/command/upload validation. Their optional final live assertion passes through the exact owner and existing ingress/save lane immediately before hot admission. Administrator selected-Session commands and correlated controls retain their existing authority; see [shared access](./dotnet-access-identities.md).
 
 External-channel discovery, authorization, guest creation, shared commands and attachment resolution are mapped in [external channels](./dotnet-external-channels.md). Telegram retains its distinct pre-Router command hook; ordinary external content reaches the existing User queue lane with external source metadata, not inter-Session authority.

@@ -70,10 +70,11 @@ The WebSocket transport reuses an open connection for later requests. Foxwarm st
 
 ### WebSocket connections
 
-Set these options on an `openai-ws` model, on its provider, or under root `defaults`, in that order of precedence. These defaults affect only `openai-ws` models. All four options take integers up to 2147483647; `wsIdleTimeoutMs` and `wsMaxAgeMs` must be positive.
+Set these options on an `openai-ws` model, on its provider, or under root `defaults`, in that order of precedence. These defaults affect only `openai-ws` models. The four connection limits take integers up to 2147483647; `wsIdleTimeoutMs` and `wsMaxAgeMs` must be positive.
 
 | Option | Default | What it controls |
 | --- | ---: | --- |
+| `wsSteering` | `false` | Lets a running Session's queued input (delivery `now` or `no_wake`) reach the model through `response.steer` instead of waiting for the next step. The response the server starts after the current one reads it; once sent, the input can no longer be removed from the queue. Requires an endpoint that supports `response.steer`; off by default. |
 | `wsKeepAliveMs` | 30000 | Milliseconds between heartbeats on a quiet connection. Set to `0` to disable heartbeats. |
 | `wsIdleTimeoutMs` | 600000 | Close a released connection after this many milliseconds without reuse. |
 | `wsMaxAgeMs` | 3600000 | Stop reusing a pooled connection at this age, in milliseconds. [OpenAI closes connections after 60 minutes](https://developers.openai.com/api/docs/guides/websocket-mode). |

@@ -1,6 +1,6 @@
 # Unit: VS Code Web package and extensions
 
-Files: packages/vscode-web/README.md, packages/vscode-web/package.json, packages/vscode-web/code-oss-version.json, packages/vscode-web/yaml-extension-version.json, packages/vscode-web/Dockerfile.code-oss, packages/vscode-web/scripts/build-code-docker.mjs, packages/vscode-web/scripts/build-code-oss.mjs, packages/vscode-web/scripts/prepare-assets.mjs, packages/vscode-web/scripts/prepare-yaml-extension.mjs, packages/vscode-web/scripts/yaml-extension-assets.mjs, packages/vscode-web/test/assetCommands.test.mjs, packages/vscode-web/test/sourceInstall.test.mjs, packages/vscode-web/test/yamlSchema.e2e.mjs, packages/vscode-web/foxwarm-fs/, packages/vscode-web/foxwarm-terminal/, packages/vscode-web/foxwarm-scm/, packages/vscode-web/foxwarm-webui/, skills/webui-markers/SKILL.md
+Files: packages/vscode-web/README.md, packages/vscode-web/package.json, packages/vscode-web/code-oss-version.json, packages/vscode-web/yaml-extension-version.json, packages/vscode-web/Dockerfile.code-oss, packages/vscode-web/scripts/build-code-docker.mjs, packages/vscode-web/scripts/build-code-oss.mjs, packages/vscode-web/scripts/prepare-assets.mjs, packages/vscode-web/scripts/prepare-yaml-extension.mjs, packages/vscode-web/scripts/yaml-extension-assets.mjs, packages/vscode-web/foxwarm-fs/, packages/vscode-web/foxwarm-terminal/, packages/vscode-web/foxwarm-scm/, packages/vscode-web/foxwarm-webui/, skills/webui-markers/SKILL.md
 Secondary files: package.json, .gitignore, Dockerfile
 
 ## Purpose
@@ -22,6 +22,8 @@ Cross-module contract: [Code integration](../threads/code-integration.md).
 - Both workbench preparation paths also download, SHA-256 verify, license-check, and extract the pinned stable `redhat.vscode-yaml` Web extension from Open VSX. The reviewed MIT license and notices are tracked; the artifact remains in ignored optional assets. Preparation applies only a fail-closed exact bundle patch so the telemetry library recognizes the effective disabled default; all other vendor files remain byte-for-byte unchanged.
 
 ## `foxwarm-fs`
+
+The filesystem and SCM extensions share the URI reader and builder in `foxwarm-fs/src/foxwarmUri.ts`.
 
 - Registers the writable, case-sensitive `foxwarm` filesystem provider.
 - Preferred URI: `foxwarm://node+<nodeId>/<absolute-path>`; reads the earlier `foxwarm://node/<nodeId>/...` form and writes current shape.
@@ -63,7 +65,7 @@ Cross-module contract: [Code integration](../threads/code-integration.md).
 - Sidebar terminal actions invoke the Code terminal extension rather than nesting a WebUI terminal.
 - Same-origin cookie auth is current. Separate isolated webview origins do not yet have scoped credential exchange.
 
-The filesystem `workspaceCommands.test.mjs` holds startup restoration pending and verifies that explicit file display waits, while a rejected display is not retried. The WebUI extension test holds successive remembered editors and verifies that the one completion receipt covers the entire restoration. `mainHostCode.e2e.mjs` checks the requested text file is active and rendered after reopening a workspace with remembered custom editors.
+The WebUI extension test reads legacy editor restore state and checks the workspace-scoped write. `mainHostCode.e2e.mjs` exercises the live workbench, including YAML diagnostics, terminal attachment, and explicit file display after workspace restoration.
 
 ## Commit markers
 

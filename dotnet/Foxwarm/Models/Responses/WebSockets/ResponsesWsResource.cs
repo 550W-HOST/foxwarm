@@ -1,6 +1,8 @@
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using System.Threading.Channels;
+using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
@@ -92,10 +94,16 @@ internal sealed class ResponsesWsResource(
     internal WsLease Begin(
         ResponsesStreamCallbacks callbacks,
         CancellationToken caller,
-        Action completed
+        Action completed,
+        bool steering = false
     )
     {
-        var value = new WsLease(new ResponsesEventAccumulator(callbacks), completed, callbacks);
+        var value = new WsLease(
+            new ResponsesEventAccumulator(callbacks),
+            completed,
+            callbacks,
+            steering
+        );
         lock (gate)
         {
             if (phase == WsPhase.Closed || socket.State != WebSocketState.Open)
@@ -164,9 +172,7 @@ internal sealed class ResponsesWsResource(
                     or "upstream-close"
                     or "attempt-timeout"
         );
-        active?.Completion.TrySetException(
-            new IOException("OpenAI Responses WebSocket request was interrupted.")
-        );
+        active?.Fail(new IOException("OpenAI Responses WebSocket request was interrupted."));
         try
         {
             socket.Abort();
@@ -292,7 +298,8 @@ internal sealed class ResponsesWsResource(
                     firstFrame ??= receivedAt;
                     frames++;
                 }
-                active.RawFrame(text);
+                if (active.Frames is null)
+                    active.RawFrame(text);
                 JsonObject input;
                 try
                 {
@@ -307,6 +314,19 @@ internal sealed class ResponsesWsResource(
                         "OpenAI Responses WebSocket received a malformed JSON frame.",
                         error
                     );
+                }
+                if (active.Frames is { } inbox)
+                {
+                    // A rejected steer can echo the complete user input. Control frames have
+                    // structured lifecycle diagnostics; do not put them in raw captures.
+                    if (
+                        SessionWait
+                            .Text(input["type"])
+                            ?.StartsWith("response.steer", StringComparison.Ordinal) != true
+                    )
+                        active.RawFrame(text);
+                    await inbox.Writer.WriteAsync(input, lifetime.Token);
+                    continue;
                 }
                 active.Accumulator.Consume(input);
                 if (!active.Accumulator.HasCompletedResponse)
@@ -333,13 +353,21 @@ internal sealed class ResponsesWsResource(
             WsLease? active;
             lock (gate)
                 active = lease;
-            active?.Completion.TrySetException(error);
+            active?.Fail(error);
             Abort("receive-failure");
         }
         finally
         {
             DisposeSocket();
         }
+    }
+
+    internal void FinishSteeringRead(WsLease active)
+    {
+        lock (gate)
+            if (phase == WsPhase.Active && ReferenceEquals(active, lease))
+                phase = WsPhase.Pending;
+        active.Completed();
     }
 
     private void DisposeSocket()
@@ -359,9 +387,21 @@ internal sealed class ResponsesWsResource(
 internal sealed class WsLease(
     ResponsesEventAccumulator accumulator,
     Action completed,
-    ResponsesStreamCallbacks callbacks
+    ResponsesStreamCallbacks callbacks,
+    bool steering
 )
 {
+    internal Channel<JsonObject>? Frames { get; } =
+        steering ? Channel.CreateBounded<JsonObject>(16) : null;
+
+    internal void Fail(Exception error)
+    {
+        if (Frames is { } frames)
+            frames.Writer.TryComplete(error);
+        else
+            Completion.TrySetException(error);
+    }
+
     internal ResponsesEventAccumulator Accumulator { get; } = accumulator;
     internal Action Completed { get; } = completed;
 

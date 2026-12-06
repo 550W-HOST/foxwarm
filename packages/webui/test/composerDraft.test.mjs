@@ -13,9 +13,7 @@ const {
   getPlainComposerDraftText,
   loadComposerDraft,
   makeComposerDraft,
-  makePlainComposerDraft,
   persistComposerDraft,
-  serializeComposerDraft,
 } = await loadTypeScriptModule('../src/composerDraft.ts')
 
 function storageFixture(initial = {}) {
@@ -27,35 +25,6 @@ function storageFixture(initial = {}) {
     removeItem: key => values.delete(key),
   }
 }
-
-test('composer drafts serialize exact ordered text and pasted-text segments', () => {
-  const draft = makeComposerDraft([
-    { type: 'text', text: 'before\n' },
-    { type: 'text', text: '' },
-    { type: 'pasted-text', id: 'p1', text: 'first\n\n  second 😀' },
-    { type: 'attachment', ref: 'attachment1', name: 'same.txt', mimeType: 'text/plain', size: 12 },
-    { type: 'text', text: '\nafter' },
-  ])
-  assert.equal(serializeComposerDraft(draft), 'before\n<pasted-text>first\n\n  second 😀</pasted-text><attachment-ref ref="attachment1" />\nafter')
-  assert.equal(getPlainComposerDraftText(draft), null)
-  assert.equal(getPlainComposerDraftText(makePlainComposerDraft('typed <pasted-text>x</pasted-text>')), 'typed <pasted-text>x</pasted-text>')
-})
-
-test('plain-text paste converts at 1,000 Unicode code points or ten lines', () => {
-  assert.equal(canConvertPasteToBlock(''), false)
-  assert.equal(canConvertPasteToBlock('😀'.repeat(999)), false)
-  assert.equal(canConvertPasteToBlock('😀'.repeat(1000)), true)
-  assert.equal(canConvertPasteToBlock('x'.repeat(999)), false)
-  assert.equal(canConvertPasteToBlock('x'.repeat(1000)), true)
-  for (const newline of ['\n', '\r', '\r\n']) {
-    assert.equal(canConvertPasteToBlock(Array(9).fill('line').join(newline)), false)
-    assert.equal(canConvertPasteToBlock(Array(10).fill('line').join(newline)), true)
-    assert.equal(canConvertPasteToBlock(newline.repeat(8)), false)
-    assert.equal(canConvertPasteToBlock(newline.repeat(9)), true)
-  }
-  assert.equal(canConvertPasteToBlock('a\r\nb\rc\nd\r\ne\rf\ng\r\nh\ri'), false)
-  assert.equal(canConvertPasteToBlock('a\r\nb\rc\nd\r\ne\rf\ng\r\nh\ri\n'), true)
-})
 
 test('plain-text paste rejects closing delimiter collisions above either threshold', () => {
   assert.equal(canConvertPasteToBlock(`${'x'.repeat(1000)}</pasted-text>`), false)

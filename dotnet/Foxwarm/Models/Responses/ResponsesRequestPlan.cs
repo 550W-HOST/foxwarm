@@ -92,27 +92,11 @@ internal static class ResponsesRequestPlan
         if (configuration?["enabled"]?.GetValue<bool>() != true)
             return null;
         var image = new JsonObject { ["type"] = "image_generation", ["partial_images"] = 0 };
-        foreach (
-            var key in new[]
-            {
-                "model",
-                "action",
-                "size",
-                "quality",
-                "background",
-                "outputFormat",
-                "outputCompression",
-            }
-        )
+        foreach (var key in new[] { "model", "action" })
             if (configuration[key] is JsonNode value)
-                image[
-                    key switch
-                    {
-                        "outputFormat" => "output_format",
-                        "outputCompression" => "output_compression",
-                        _ => key,
-                    }
-                ] = value.DeepClone();
+                image[key] = value.DeepClone();
+        foreach (var (field, value) in ImageGenerationRequests.WireImageOptions(configuration))
+            image[field] = value;
         return image;
     }
 }

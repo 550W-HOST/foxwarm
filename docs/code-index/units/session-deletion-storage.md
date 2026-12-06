@@ -20,6 +20,6 @@ Deletion claims are transient coordination state. The manager must stabilize can
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/SessionDeletionTests.cs`; `SessionIdentityBoundaryTests.cs`; `SessionIdentityInterleavingTests.cs`.
+`SessionDeletionTests` covers real Worker-v2 evidence and frozen-lifetime retry after an unlink failure.
 
 Normal legacy read/current write, critical versus ordinary binding persistence and shared ingress/delivery callers are mapped in [external channels](./dotnet-external-channels.md). Identity rewrite retains its existing representation-sensitive path rather than normalizing the whole file merely because an identity changes.

@@ -101,7 +101,7 @@ internal sealed partial class NodeBootstrap(
             + Quote(id);
         var stateDir = launch?["stateDir"]?.GetValue<string>();
         var sourceDir = launch?["sourceDir"]?.GetValue<string>();
-        var directoryPrefix = launch is null ? "" : "cd " + Quote(directory) + " && ";
+        var directoryPrefix = launch?["installDir"] is null ? "" : "cd " + Quote(directory) + " && ";
         var pathArgs = (stateDir is null ? "" : " --state-dir=" + Quote(stateDir))
             + (sourceDir is null ? "" : " --source-dir=" + Quote(sourceDir));
         return new JsonObject

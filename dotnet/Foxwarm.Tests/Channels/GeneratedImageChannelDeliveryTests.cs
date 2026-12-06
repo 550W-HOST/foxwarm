@@ -35,7 +35,7 @@ public sealed class GeneratedImageChannelDeliveryTests
                                 {
                                     ["status"] = "completed",
                                     ["output"] = new JsonArray(
-                                        TelegramHostTests.Output("image-answer"),
+                                        new JsonObject { ["type"] = "message", ["role"] = "assistant", ["content"] = new JsonArray(new JsonObject { ["type"] = "output_text", ["text"] = "image-answer" }) },
                                         new JsonObject
                                         {
                                             ["type"] = "image_generation_call",

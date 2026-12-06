@@ -854,7 +854,8 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         const request = requests.get(source)
         if (request && !requestOwners.has(request)) requestOwners.set(request, activityKey)
       }
-      const activity = old && old.summary === summary && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
+      // A reused Activity keeps the usage totals added under the badge preference; drop them once it is off.
+      const activity = old && (showUsageBadge || !('usage' in old)) && old.summary === summary && old.closedAt === closedAt && old.preview?.message === preview?.message && old.preview?.partIndex === preview?.partIndex
         && old.messages.length === activityMessages.length && old.messages.every((msg, i) => msg === activityMessages[i])
         && old.sources?.length === sources.length && old.sources.every((msg, i) => msg === sources[i])
         ? old : { messages: activityMessages, sources, preview, summary, closedAt }

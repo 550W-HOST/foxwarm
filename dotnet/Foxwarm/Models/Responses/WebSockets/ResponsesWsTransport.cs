@@ -9,7 +9,6 @@ internal sealed class ResponsesWsTransport(
     // The runtime's policy; file mode passes EgressPolicy.Unguarded.
     Foxwarm.Net.EgressPolicy egress,
     TimeProvider? clock = null,
-    Func<ClientWebSocket>? socketFactory = null,
     Action<JsonObject>? diagnostics = null,
     ModelConfiguration? configuration = null
 ) : IAsyncDisposable
@@ -53,22 +52,14 @@ internal sealed class ResponsesWsTransport(
                 return idle.Count;
         }
     }
-    internal int ResourceCount
-    {
-        get
-        {
-            lock (gate)
-                return resources.Count;
-        }
-    }
-
     internal void Log(
         ResponsesWsResource resource,
         string boundary,
         string cause,
         string? origin = null,
         int? code = null,
-        bool failure = false
+        bool failure = false,
+        JsonObject? details = null
     )
     {
         try
@@ -83,6 +74,9 @@ internal sealed class ResponsesWsTransport(
             };
             foreach (var (key, value) in resource.Summary())
                 data[key] = value?.DeepClone();
+            if (details is not null)
+                foreach (var (key, value) in details)
+                    data[key] = value?.DeepClone();
             if (origin is not null)
                 data["closeOrigin"] = origin;
             if (code is not null)
@@ -243,7 +237,8 @@ internal sealed class ResponsesWsTransport(
         string purpose = "low-level",
         CancellationToken? lifetimeCaller = null,
         ResponsesWsSettings? capturedSettings = null,
-        bool backgroundPlanner = false
+        bool backgroundPlanner = false,
+        ResponsesWsSteering? steering = null
     )
     {
         caller.ThrowIfCancellationRequested();
@@ -279,35 +274,36 @@ internal sealed class ResponsesWsTransport(
         var matched = Take(concreteIdentity, connection, fingerprint, settings.MaxAgeMs);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(caller);
         using var watchdog = new StreamActivityWatchdog(deadline, inactivityMs, Clock);
-        var watched = new ResponsesStreamCallbacks
-        {
-            OnProgress = callbacks.OnProgress,
-            OnOutputItemDone = callbacks.OnOutputItemDone,
-            OnResponseCompleted = callbacks.OnResponseCompleted,
-            OnDecodedChunk = callbacks.OnDecodedChunk,
-            OnSseBlock = callbacks.OnSseBlock,
-            OnMeaningfulProgress = () =>
+        ResponsesStreamCallbacks Watch(ResponsesStreamCallbacks callbacks) =>
+            new()
             {
-                watchdog.Progress();
-                callbacks.OnMeaningfulProgress?.Invoke();
-            },
-            OnImageGenerationActivity = () =>
-            {
-                watchdog.ExtendedActivity();
-                callbacks.OnImageGenerationActivity?.Invoke();
-            },
-            OnSafetyBuffering = value =>
-            {
-                watchdog.ExtendedActivity();
-                callbacks.OnSafetyBuffering?.Invoke(value);
-            },
-        };
+                OnProgress = callbacks.OnProgress,
+                OnOutputItemDone = callbacks.OnOutputItemDone,
+                OnResponseCompleted = callbacks.OnResponseCompleted,
+                OnDecodedChunk = callbacks.OnDecodedChunk,
+                OnSseBlock = callbacks.OnSseBlock,
+                OnMeaningfulProgress = () =>
+                {
+                    watchdog.Progress();
+                    callbacks.OnMeaningfulProgress?.Invoke();
+                },
+                OnImageGenerationActivity = () =>
+                {
+                    watchdog.ExtendedActivity();
+                    callbacks.OnImageGenerationActivity?.Invoke();
+                },
+                OnSafetyBuffering = value =>
+                {
+                    watchdog.ExtendedActivity();
+                    callbacks.OnSafetyBuffering?.Invoke(value);
+                },
+            };
         var resource = matched?.Resource;
         try
         {
             if (resource is null)
             {
-                var socket = socketFactory?.Invoke() ?? Foxwarm.Net.EgressHttp.WebSocket();
+                var socket = Foxwarm.Net.EgressHttp.WebSocket();
                 socket.Options.KeepAliveInterval =
                     settings.KeepAliveMs == 0
                         ? Timeout.InfiniteTimeSpan
@@ -387,7 +383,12 @@ internal sealed class ResponsesWsTransport(
                 }
                 resource.StartPump();
             }
-            var lease = resource.Begin(watched, lifetimeCaller ?? caller, watchdog.Finish);
+            var lease = resource.Begin(
+                Watch(callbacks),
+                lifetimeCaller ?? caller,
+                watchdog.Finish,
+                steering is not null
+            );
             using var abortDeadline = deadline.Token.Register(() =>
                 resource.Abort(
                     (lifetimeCaller ?? caller).IsCancellationRequested
@@ -428,9 +429,36 @@ internal sealed class ResponsesWsTransport(
                     deadline.Token
                 )
                 .ConfigureAwait(false);
-            var response = await lease
-                .Completion.Task.WaitAsync(deadline.Token)
-                .ConfigureAwait(false);
+            JsonObject response;
+            if (steering is null)
+                response = await lease
+                    .Completion.Task.WaitAsync(deadline.Token)
+                    .ConfigureAwait(false);
+            else
+            {
+                response = await steering.ReadAsync(
+                    lease.Frames!.Reader,
+                    resource.Socket,
+                    Watch(callbacks),
+                    child =>
+                    {
+                        watchdog.Restart(inactivityMs);
+                        return Watch(child);
+                    },
+                    body,
+                    Clock,
+                    (outcome, details) => Log(resource, "steer", outcome, details: details),
+                    deadline.Token
+                );
+                resource.FinishSteeringRead(lease);
+                if (steering.Sent)
+                {
+                    if (!steering.ConfirmedParent)
+                        caller.ThrowIfCancellationRequested();
+                    resource.Abort("steering-finished");
+                    return new WsPendingCompletion(response, _ => { });
+                }
+            }
             caller.ThrowIfCancellationRequested();
             var responseId = SessionWait.Text(response["id"]);
             if (

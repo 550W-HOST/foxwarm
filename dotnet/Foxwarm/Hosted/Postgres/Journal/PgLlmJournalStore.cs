@@ -249,7 +249,9 @@ internal sealed partial class PgLlmJournalStore : ILlmJournalStore
         string providerType,
         JsonNode semanticPayload,
         string effectivePrompt,
-        CancellationToken token = default
+        CancellationToken token = default,
+        string? parentRequestId = null,
+        int? parentAttempt = null
     )
     {
         CheckOpen();
@@ -282,7 +284,7 @@ internal sealed partial class PgLlmJournalStore : ILlmJournalStore
                         overrideId = prompt.Id;
                     }
                     tx.Execute(
-                        "INSERT INTO llm_journal_attempt_starts(event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+                        "INSERT INTO llm_journal_attempt_starts(event_id,request_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)",
                         Guid.NewGuid().ToString(),
                         requestId,
                         (long)attempt,
@@ -291,7 +293,9 @@ internal sealed partial class PgLlmJournalStore : ILlmJournalStore
                         virtualModelKey,
                         providerType,
                         payloadHash,
-                        overrideId
+                        overrideId,
+                        parentRequestId,
+                        parentAttempt
                     );
                     return true;
                 },
@@ -587,7 +591,7 @@ internal sealed partial class PgLlmJournalStore : ILlmJournalStore
         public IReadOnlyList<LlmJournalStartRow> Starts(string requestId)
         {
             using var command = tx.Command(
-                "SELECT event_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id FROM llm_journal_attempt_starts WHERE request_id=$1 ORDER BY attempt,started_at,seq",
+                "SELECT event_id,attempt,started_at,concrete_model_id,virtual_model_key,provider_type,semantic_payload_sha256,prompt_object_id,parent_request_id,parent_attempt FROM llm_journal_attempt_starts WHERE request_id=$1 ORDER BY attempt,started_at,seq",
                 requestId
             );
             using var reader = command.ExecuteReader();
@@ -602,7 +606,9 @@ internal sealed partial class PgLlmJournalStore : ILlmJournalStore
                         reader.IsDBNull(4) ? null : reader.GetString(4),
                         reader.GetString(5),
                         reader.GetString(6),
-                        reader.IsDBNull(7) ? null : reader.GetString(7)
+                        reader.IsDBNull(7) ? null : reader.GetString(7),
+                        reader.IsDBNull(8) ? null : reader.GetString(8),
+                        reader.IsDBNull(9) ? null : reader.GetInt32(9)
                     )
                 );
             return rows;

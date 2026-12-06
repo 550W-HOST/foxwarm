@@ -1,6 +1,6 @@
 # Unit: WebUI reply files
 
-Files: packages/webui/src/components/replyFiles.ts, packages/webui/src/components/ReplyFileGrid.tsx, packages/webui/test/replyFiles.test.mjs, packages/webui/test/replyFiles.e2e.mjs
+Files: packages/webui/src/components/replyFiles.ts, packages/webui/src/components/ReplyFileGrid.tsx, packages/webui/test/replyFiles.test.mjs
 Secondary files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/downloadShared.ts, packages/webui/src/index.css
 
 ## Purpose

@@ -32,6 +32,10 @@ Cancellation before retry-owner preparation finishes does not start another atte
 
 ## Compatibility and recovery
 
+### Server-started responses
+
+A confirmed WebSocket steering successor has its own request, attempt, result and usage row. Its start records `origin: server-steer`, `parentRequestId` and `parentAttempt`. The manifest describes the inherited context plus the settled parent output and the input sent to the successor. Its digest describes that effective semantic input, not a client-issued create frame. It can be recorded only after observing the successor. Explicit dispatches retain the before-send manifest/start boundary. A control without a successor does not create a journal request; its input remains owned by the Session queue. Existing start records have no origin or parent fields; export, import and reconstruction preserve this distinction.
+
 Existing session message/block archives remain readable and unchanged. They do not receive fabricated historical request manifests. `reconstructLlmRequest` reports an unknown/legacy request as `legacy-partial` with named missing facts rather than guessing from current history or prompt snapshots.
 
 `foxwarm archive export-jsonl --output <directory>` provides an explicit SQLite-backed compatibility export for training and inspection.

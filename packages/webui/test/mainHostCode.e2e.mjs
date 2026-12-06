@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { execFileSync, spawn } from 'node:child_process'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { createHostFixture, until } from './mainHostFixture.mjs'
+import { appDocument, createHostFixture, until } from './mainHostFixture.mjs'
 import sharp from 'sharp'
 import { WebSocket } from 'ws'
 import { writeModelFixture } from './mainModelFixture.mjs'
@@ -195,7 +195,7 @@ try {
   for (const stream of [remoteCli.stdout, remoteCli.stderr]) stream.on('data', bytes => { remoteOutput = (remoteOutput + bytes).slice(-4000) })
   await until(async () => (await owned.api('GET', '/api/nodes')).body.nodes.some(node => node.id === 'code-peer' && node.online), 'second Node connected', 40000)
   await page.evaluate(() => window.foxwarmTest.switchToSession('main')); await page.waitForSelector('.foxwarm-chat-root')
-  assert.equal(await page.evaluate(() => document.querySelector('meta[name="foxwarm-host"]')?.content), 'dotnet')
+  assert.deepEqual(await appDocument(page), { status: 200, cacheControl: 'no-store', app: true })
   assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_token')), owned.token)
   const loginCookie = (await page.cookies()).find(cookie => cookie.name === 'foxwarm_token'); assert.equal(loginCookie.httpOnly, false); assert.equal(loginCookie.value, owned.token); assert.equal(loginCookie.secure, declaredMode === 'https'); assert.equal(loginCookie.path, declaredMode ? '/published/main/' : '/')
   page.on('pageerror', error => browserErrors.push(error.message))
@@ -279,8 +279,20 @@ try {
   await page.click('[data-tab-id="vscode-web:master"]')
   stage('official Code terminal and helper')
   await palette(code, 'Foxwarm: New Terminal')
-  await until(async () => (await owned.api('GET', '/api/terminals')).body.terminals.length === 1, 'official Code terminal backend', 30000)
-  await code.waitForSelector('.xterm-screen canvas', { timeout: 30000 }); await code.click('.xterm-screen'); await code.page().keyboard.type("printf 'CODE-PTY\\n' > ui-pty.txt"); await code.page().keyboard.press('Enter')
+  const codeTerminal = await until(async () => (await owned.api('GET', '/api/terminals')).body.terminals.find(row => row.nodeId === 'master'), 'official Code terminal backend', 30000)
+  assert.equal(codeTerminal.cwd, owned.work)
+  await code.waitForSelector('.xterm-screen canvas', { visible: true, timeout: 30000 })
+  // The terminal exists before the Code socket attaches. A viewport resize is visible
+  // at the backend only after the Code client can send through that socket.
+  const viewport = page.viewport()
+  await page.setViewport({ ...viewport, width: viewport.width + 120 })
+  await until(async () => {
+    const { body } = await owned.api('GET', '/api/terminals/' + encodeURIComponent(codeTerminal.id))
+    return body.terminal?.cols > codeTerminal.cols
+  }, 'official Code terminal receives resized columns', 30000)
+  await code.click('.xterm-screen')
+  await code.waitForFunction(() => document.activeElement?.classList.contains('xterm-helper-textarea'))
+  await page.keyboard.type("printf 'CODE-PTY\\n' > ui-pty.txt"); await page.keyboard.press('Enter')
   await until(async () => (await readFile(join(owned.work, 'ui-pty.txt'), 'utf8').catch(() => '')) === 'CODE-PTY\n', 'official Code keyboard reached PTY', 30000)
   await code.click('.xterm-screen'); await code.page().keyboard.type("code --goto notes.txt:2:1"); await code.page().keyboard.press('Enter'); await code.waitForFunction(() => document.body.innerText.includes('Ln 2, Col 1'))
   stage('official Code file save')

@@ -227,8 +227,7 @@ public sealed class PostgresSessionCatalogGoldenTests(ITestOutputHelper output)
             foreach (var (by, keysOf) in new[] { ("agent", agents), ("node", nodes) })
             foreach (var key in keysOf)
             {
-                var exclude = by == "agent" ? SessionCatalog.AgentMainId(key) : null;
-                Walk($"group {by} {mode}", (after, store) => store.GroupPage(by, key, mode, 4, after, exclude), SessionCatalog.OrderColumns(mode, true, activity));
+                Walk($"group {by} {mode}", (after, store) => store.GroupPage(by, key, mode, 4, after), SessionCatalog.OrderColumns(mode, true, activity));
             }
             // Child windows for every row, in batches, each parent continued to its end.
             foreach (var batch in ids.Chunk(100))

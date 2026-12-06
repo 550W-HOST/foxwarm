@@ -32,7 +32,9 @@ internal sealed record LlmJournalStartRow(
     string? VirtualModelKey,
     string ProviderType,
     string SemanticPayloadSha256,
-    string? PromptObjectId
+    string? PromptObjectId,
+    string? ParentRequestId,
+    int? ParentAttempt
 );
 
 internal sealed record LlmJournalResultRow(
@@ -218,6 +220,12 @@ internal static class LlmJournalReconstruction
                 ["providerType"] = row.ProviderType,
                 ["semanticPayloadSha256"] = row.SemanticPayloadSha256,
             };
+            if (row.ParentRequestId is not null)
+            {
+                start["origin"] = "server-steer";
+                start["parentRequestId"] = row.ParentRequestId;
+                start["parentAttempt"] = row.ParentAttempt;
+            }
             if (row.VirtualModelKey is not null)
                 start["virtualModelKey"] = row.VirtualModelKey;
             if (row.PromptObjectId is not null)

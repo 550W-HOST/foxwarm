@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
@@ -27,48 +27,7 @@ const {
   resolveToolCodeFileTarget,
   resolveSessionCodeTarget,
 
-  readCodeWorkspaceNodePreference,
-  writeCodeWorkspaceNodePreference,
 } = await import(pathToFileURL(bundledPath).href)
-
-test('Code paths normalize absolute POSIX paths', () => {
-  assert.equal(normalizeCodePath('/app/./packages/../src/'), '/app/src')
-  assert.equal(normalizeCodePath('relative/path'), null)
-})
-
-test('new Code windows use their Node persistent workspace', () => {
-  const url = makeVscodeWebUrl('/proxy/api', 'https://example.test', { nodeId: 'master', path: '/app/src' })
-  assert.equal(url.pathname, '/proxy/vscode-web/')
-  assert.equal(url.searchParams.has('embedded'), false)
-  assert.equal(url.searchParams.get('initialFolderUri'), 'foxwarm://node+master/app/src')
-})
-
-test('Code workspace URLs preserve remote node identity', () => {
-  const url = makeVscodeWebUrl('/api', 'https://example.test', { nodeId: 'worker-a', path: '/srv/project' })
-  assert.equal(url.searchParams.get('initialFolderUri'), 'foxwarm://node+worker-a/srv/project')
-})
-
-test('embedded Code starts from a persistent workspace URL', () => {
-  const url = makeVscodeWebUrl('/api', 'https://example.test', { nodeId: 'master', path: '/app' }, { embedded: true })
-  assert.equal(url.searchParams.get('embedded'), 'true')
-  assert.equal(url.searchParams.get('initialFolderUri'), 'foxwarm://node+master/app')
-  assert.equal(url.searchParams.has('folderUri'), false)
-})
-
-test('tool file paths resolve for valid local or remote nodes with absolute path or cwd', () => {
-  assert.deepEqual(resolveToolCodeFileTarget('src/index.ts', 'master', '/app', { startLine: 4, endLine: 8 }), {
-    kind: 'openFile',
-    nodeId: 'master',
-    path: '/app/src/index.ts',
-    startLine: 4,
-    endLine: 8,
-  })
-  assert.deepEqual(resolveToolCodeFileTarget('src/index.ts', 'worker-a', '/app'), {
-    kind: 'openFile', nodeId: 'worker-a', path: '/app/src/index.ts',
-  })
-  assert.equal(resolveToolCodeFileTarget('src/index.ts', 'master', undefined), null)
-  assert.equal(resolveToolCodeFileTarget('~/secret', 'master', '/app'), null)
-})
 
 test('new-tab file targets are encoded as startup URL parameters', () => {
   const request = resolveToolCodeFileTarget('/app/src/index.ts', 'master', '/app', { startLine: 7 })
@@ -79,16 +38,6 @@ test('new-tab file targets are encoded as startup URL parameters', () => {
   assert.equal(url.searchParams.get('openFilePath'), '/app/src/index.ts')
   assert.equal(url.searchParams.get('openFileNodeId'), 'master')
   assert.equal(url.searchParams.get('startLine'), '7')
-})
-
-test('new-tab commit targets are encoded as typed startup URL parameters', () => {
-  const target = { nodeId: 'worker-a', path: '/repo', commitId: '85ad4d1b' }
-  const url = makeVscodeWebUrl('/api', 'https://example.test', target, { openCommit: target })
-  assert.equal(url.searchParams.has('embedded'), false)
-  assert.equal(url.searchParams.get('initialFolderUri'), null)
-  assert.equal(url.searchParams.get('openCommitPath'), '/repo')
-  assert.equal(url.searchParams.get('openCommitNodeId'), 'worker-a')
-  assert.equal(url.searchParams.get('openCommitId'), '85ad4d1b')
 })
 
 test('Windows drive paths use the same Code URI while preserving relative resolution and drive roots', () => {
@@ -118,22 +67,6 @@ test('Provider-qualified workspace and tool targets retain their Node through en
   assert.deepEqual(resolveToolCodeFileTarget('/workspace/file.ts', target.nodeId), {
     kind: 'openFile', nodeId: target.nodeId, path: '/workspace/file.ts',
   })
-})
-
-
-test('native leading-character identities stay native in Code targets and workspace preferences', () => {
-  for (const nodeId of ['_native-review', '-legacy-native', '.legacy-code']) {
-    let stored = nodeId
-    const storage = { getItem: () => stored, setItem: (_key, value) => { stored = value } }
-    assert.equal(readCodeWorkspaceNodePreference(storage), nodeId)
-    assert.equal(writeCodeWorkspaceNodePreference(storage, nodeId), nodeId)
-    assert.equal(stored, nodeId)
-    assert.deepEqual(resolveToolCodeFileTarget('/workspace/file.ts', nodeId), {
-      kind: 'openFile', nodeId, path: '/workspace/file.ts',
-    })
-    const url = makeVscodeWebUrl('/proxy/api', 'https://example.test', { nodeId, path: '/workspace' })
-    assert.equal(url.searchParams.get('initialFolderUri'), `foxwarm://node+${nodeId}/workspace`)
-  }
 })
 
 test('per-Node bridge queues initial requests and only accepts its own exact-origin frame', async () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight } from 'lucide-react'
 import type { Session } from './SessionListCore'
@@ -7,6 +7,7 @@ import { getSessionRuntimeTone } from '../sessionRuntimeState'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { formatDuration } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { webUiRealtime } from '../realtime'
 
 /**
  * First column of the Usage tables. Below md the table keeps its natural layout inside a
@@ -80,3 +81,71 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
     </div>, document.body) : null}
   </>
 }
+
+/** Owns a list's reload generation on the shared realtime connection. */
+export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timers-changed' | 'webhooks-changed') {
+  const [rows, setRows] = useState<T[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState('')
+  const generation = useRef(0)
+  const reload = useCallback(async () => {
+    const current = ++generation.current
+    try {
+      const next = await load()
+      if (current !== generation.current) return
+      setRows(next)
+      setError('')
+    } catch (cause) {
+      if (current === generation.current) setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (current === generation.current) setLoaded(true)
+    }
+  }, [load])
+  useEffect(() => {
+    setLoaded(false)
+    void reload()
+    let pending: number | null = null
+    const schedule = () => {
+      if (pending === null) pending = window.setTimeout(() => {
+        pending = null
+        void reload()
+      }, 250)
+    }
+    const unsubscribe = webUiRealtime.subscribeSessionList([], {
+      onOpen: schedule,
+      onMessage: message => { if (message.type === eventType) schedule() },
+    })
+    return () => {
+      if (pending !== null) window.clearTimeout(pending)
+      unsubscribe()
+      generation.current++
+    }
+  }, [reload, eventType])
+  return { rows, setRows, loaded, error, reload }
+}
+
+export function useSystemRelativeTime() {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer) }, [])
+  return now
+}
+
+const toneClasses = {
+  success: 'bg-fw-success-surface text-fw-success',
+  danger: 'bg-fw-danger-surface text-fw-danger',
+  warning: 'bg-fw-warning-surface text-fw-warning',
+  muted: 'bg-fw-surface-sunken text-fw-text-muted',
+  active: 'bg-fw-accent-surface text-fw-accent',
+}
+export const SystemOutcomeBadge = ({ tone, children, title }: { tone: keyof typeof toneClasses; children: ReactNode; title?: string }) =>
+  <span title={title} className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${toneClasses[tone]}`}>{children}</span>
+
+export const SystemInspectorField = ({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) => (
+  <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-2 py-1 text-xs">
+    <dt className="text-fw-text-muted">{label}</dt>
+    <dd className={`min-w-0 break-words text-fw-text-strong ${mono ? 'font-mono' : ''}`}>{children}</dd>
+  </div>
+)
+
+export const SYSTEM_INSPECTOR_SECTION_CLASS = 'mt-4 border-t border-fw-border-muted pt-4'
+export const SYSTEM_INSPECTOR_HEADING_CLASS = 'text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'

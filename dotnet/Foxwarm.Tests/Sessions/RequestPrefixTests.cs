@@ -209,7 +209,10 @@ public sealed partial class RequestPrefixTests
         var normal = captures[0]["input"]!.AsArray();
         var compact = captures[1]["input"]!.AsArray();
         Assert.Equal("high", captures[0]["reasoning"]!["effort"]!.ToString());
-        Assert.Equal(captures[0]["reasoning"]!.ToJsonString(), captures[1]["reasoning"]!.ToJsonString());
+        Assert.Equal(
+            captures[0]["reasoning"]!.ToJsonString(),
+            captures[1]["reasoning"]!.ToJsonString()
+        );
         static bool Update(JsonNode? item) => item?["type"]?.ToString() == "configuration_update";
         Assert.Equal("low", Assert.Single(normal, Update)!["reasoning"]!["effort"]!.ToString());
         if (chained)
@@ -233,115 +236,6 @@ public sealed partial class RequestPrefixTests
         );
     }
 
-    [Fact]
-    public async Task Node_selection_cwd_and_connection_changes_leave_ordinary_and_BTW_prefix_stable()
-    {
-        if (!OperatingSystem.IsLinux())
-            return;
-        using var temp = new TempDirectory();
-        var captures = new List<JsonObject>();
-        await using var peer = new ScriptedResponsesSequenceServer(
-            9,
-            async (_, stream, captured) =>
-            {
-                captures.Add(JsonNode.Parse(captured.Body)!.AsObject());
-                await LoopbackResponsesServer.WriteResponseAsync(
-                    stream,
-                    200,
-                    "text/event-stream",
-                    Encoding.UTF8.GetBytes(Reply(null))
-                );
-            }
-        );
-        await using var manager = await CreateManager(
-            temp.Path,
-            peer.BaseUri,
-            providerNode: true,
-            routedSeparateImages: true
-        );
-        var owner = await manager.CreateNamedAsync("main", "placement-prefix", null, null);
-        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
-        await Turn(owner);
-        await manager.RunBtwAsync(owner, "Synthetic side question.");
-        var original = owner.Entry.Snapshot();
-        await owner.UpdateCwdAsync(Path.Combine(temp.Path, "work"));
-        await Turn(owner);
-        await manager.SelectNodeAsync(owner, "fixture/readonly");
-        await Turn(owner);
-        await manager.NodeProviders.LifecycleAsync(
-            "create",
-            "fixture",
-            "fixture/selected",
-            new JsonObject(),
-            owner.Id,
-            owner.Agent,
-            default
-        );
-        await manager.SelectNodeAsync(owner, "fixture/selected");
-        Assert.Equal("fixture/selected", manager.ExecutionPlacement(owner).Node);
-        Assert.Null(manager.ExecutionPlacement(owner).Cwd);
-        await Turn(owner);
-        await owner.UpdateCwdAsync("opaque://root/changed");
-        Assert.Equal("opaque://root/changed", manager.ExecutionPlacement(owner).Cwd);
-        await Turn(owner);
-        await manager.RunBtwAsync(owner, "Synthetic selected-Node side question.");
-        Assert.True(manager.NodeProviders.Connected("fixture/selected"));
-        await manager.NodeProviders.LifecycleAsync(
-            "destroy",
-            null,
-            "fixture/selected",
-            new JsonObject(),
-            owner.Id,
-            owner.Agent,
-            default
-        );
-        Assert.False(manager.NodeProviders.Connected("fixture/selected"));
-        await Turn(owner);
-        await manager.RunBtwAsync(owner, "Synthetic offline side question.");
-
-        Assert.Equal(9, captures.Count);
-        Assert.Contains(
-            captures[0]["tools"]!.AsArray(),
-            tool => tool?["name"]?.ToString() == "generate_image"
-        );
-        Assert.All(
-            captures,
-            request => Assert.Equal(Instructions(captures[0]), Instructions(request))
-        );
-        Assert.True(
-            JsonNode.DeepEquals(
-                original.AuthorityEnvelope["persistentMemorySnapshot"],
-                owner.Entry.Snapshot().AuthorityEnvelope["persistentMemorySnapshot"]
-            )
-        );
-        Assert.True(
-            JsonNode.DeepEquals(
-                original.AuthorityEnvelope["promptCacheKey"],
-                owner.Entry.Snapshot().AuthorityEnvelope["promptCacheKey"]
-            )
-        );
-        Assert.All(
-            captures,
-            request =>
-                Assert.Equal(captures[0]["tools"]!.ToJsonString(), request["tools"]!.ToJsonString())
-        );
-        Assert.Equal("fixture/selected", manager.ExecutionPlacement(owner).Node);
-        Assert.Equal("opaque://root/changed", manager.ExecutionPlacement(owner).Cwd);
-        var sideResults = owner
-            .History()
-            .Where(row => row["__meta"]?["noticeType"]?.GetValue<string>() == "btw")
-            .ToArray();
-        Assert.Equal(3, sideResults.Length);
-        Assert.All(
-            sideResults,
-            row =>
-                Assert.Contains(
-                    "Synthetic completed reply.",
-                    row["parts"]![0]!["text"]!.GetValue<string>()
-                )
-        );
-    }
-
     private static async Task<SessionManager> CreateManager(
         string root,
         Uri uri,
@@ -351,7 +245,10 @@ public sealed partial class RequestPrefixTests
         bool hostedTools = false,
         bool overrideChoice = false,
         bool messageEffort = false,
-        bool routedSeparateImages = false
+        bool routedSeparateImages = false,
+        bool steering = false,
+        TimeProvider? clock = null,
+        JsonObject? redaction = null
     )
     {
         var data = Path.Combine(root, "data");
@@ -380,6 +277,9 @@ public sealed partial class RequestPrefixTests
             new JsonObject
             {
                 ["default"] = routedSeparateImages ? "route" : "synthetic/wire",
+                ["defaults"] = redaction is null
+                    ? new JsonObject()
+                    : new JsonObject { ["textRedaction"] = redaction },
                 ["providers"] = new JsonObject
                 {
                     ["route"] = new JsonObject
@@ -391,7 +291,11 @@ public sealed partial class RequestPrefixTests
                     {
                         ["providerType"] = websocket ? "openai-ws" : "openai-responses",
                         ["baseUrl"] = uri.ToString(),
-                        ["models"] = new JsonArray("wire"),
+                        ["models"] = steering
+                            ? new JsonArray(
+                                new JsonObject { ["id"] = "wire", ["wsSteering"] = true }
+                            )
+                            : new JsonArray("wire"),
                         ["contextLimit"] = 200000,
                         ["asyncCompact"] = background,
                         ["perMessageEffort"] = messageEffort,
@@ -435,7 +339,10 @@ public sealed partial class RequestPrefixTests
             "",
             "Stable base instructions.",
             1000
-        );
+        )
+        {
+            Clock = clock,
+        };
         var manager = new SessionManager(data, work, options, models, Path.Combine(root, "skills"));
         await manager.LoadMainHostAsync();
         return manager;

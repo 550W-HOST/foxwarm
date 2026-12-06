@@ -269,7 +269,7 @@ public sealed class HostedWebUiFileDeliveryProcessTests
             Assert.Equal(HttpStatusCode.Unauthorized, issuance.StatusCode);
 
         // The original WebUI: cards, a reload, and a native signed download.
-        if (BrowserHostFixture.Chromium is { } chromium && BrowserHost.FindNode() is { } node
+        if (HostedBrowserLauncher.Chromium is { } chromium && BrowserHost.FindNode() is { } node
             && Environment.GetEnvironmentVariable("FOXWARM_REPO_ROOT") is { Length: > 0 } repository)
         {
             var downloads = Directory.CreateDirectory(Path.Combine(temp.Path, "downloads")).FullName;

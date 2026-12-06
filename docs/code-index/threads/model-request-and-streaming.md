@@ -74,8 +74,6 @@ Authority validates optional saved cost fields. Catalog schema v3 projects nulla
 
 [2026-11-09] Installation-wide usage aggregates the same recorded per-request `usage.cost` values through the journal's [usage ledger](./llm-request-journal.md#d-llm-request-journal-usage-ledger), across every request purpose. Its backfill copies recorded results; it does not reprice requests that were saved without a cost, which remain tokens-only. Setup model checks now save their computed cost in their journal result, like other purposes; they still add nothing to Session stats.
 
-Evidence: `ModelUsageCostTests`, `SessionUsageTests`, `ResponsesPrefixCommitTests`, `ResponsesWsTests`, `ModelConfigurationFormTests`, `SessionCatalogTests`, and `packages/webui/test/usageCost.e2e.mjs` cover configuration, concrete request capture, protocol normalization, completion ownership, persistence, bounded summaries and rendered consumers.
-
 ## Canonical units and tests
 
 - [Model configuration/routing](../units/model-configuration.md)
@@ -83,4 +81,4 @@ Evidence: `ModelUsageCostTests`, `SessionUsageTests`, `ResponsesPrefixCommitTest
 - [Anthropic/Completions](../units/model-anthropic-completions.md)
 - [Responses](../units/model-responses.md)
 - [Journal](../units/model-journal.md)
-- `RoutingAttemptsTests`, provider request/streaming tests, `RequestHistoryRepairTests`, `LlmRequestJournalQualificationTests`, `PreparedCancellationTests` (normal owner serializer/notice/draft boundaries, queued durable start cancellation and real ToolScript one-shot), retry safe-point tests, `HostedResponsesWsImageTests`, and generated-image non-retryable/all-fail tests.
+- The model adapter and journal units map retained provider-wire, retry, and durability coverage.

@@ -40,6 +40,22 @@ public sealed partial class SqliteArchiveMessageStore
         );
     }
 
+    /// <summary>The last stored seq through <paramref name="last"/>: one index probe, unlike
+    /// <see cref="MessageStats"/>, which counts the range.</summary>
+    internal long? LastMessageSeq(long last = 9007199254740991)
+    {
+        if (!File.Exists(databasePath))
+            return null;
+        using var connection = OpenExistingReadOnly();
+        var canonical = ResolveReadOnly(connection, sessionId);
+        using var command = connection.CreateCommand();
+        command.CommandText =
+            "SELECT MAX(seq) FROM archive_messages WHERE session_id=$s AND seq <= $last";
+        command.Parameters.AddWithValue("$s", canonical);
+        command.Parameters.AddWithValue("$last", last);
+        return command.ExecuteScalar() is long seq ? seq : null;
+    }
+
     internal IReadOnlyList<ArchiveBlockTopology> BlockTopology()
     {
         if (!File.Exists(databasePath))

@@ -104,14 +104,16 @@ internal sealed partial class WebUIChannel
                     {
                         var nodes = GroupNodes();
                         result["groups"] = await view.GroupsAsync(grouping, mode, nodes);
-                        // Tree paths are shown under their first row; Flat shows every row by itself.
+                        // Tree paths are shown under their first row; Flat shows the focus row by itself.
                         result["presentationGroups"] = await view.PresentationGroupsAsync(
-                            mode == "flat-time"
-                                ? context
-                                : (focus["paths"] as JsonObject)!
-                                    .Select(pair => (pair.Value as JsonArray)?.FirstOrDefault())
-                                    .Select(first => first?.GetValue<string>())
-                                    .OfType<string>(),
+                            (focus["paths"] as JsonObject)!
+                                .Select(pair =>
+                                    mode == "flat-time"
+                                        ? (pair.Value as JsonArray)?.LastOrDefault()
+                                        : (pair.Value as JsonArray)?.FirstOrDefault()
+                                )
+                                .Select(row => row?.GetValue<string>())
+                                .OfType<string>(),
                             grouping,
                             mode
                         );
@@ -304,6 +306,7 @@ internal sealed partial class WebUIChannel
                                 "groups accepts at most 20 requests."
                             );
                         var seen = new HashSet<string>(StringComparer.Ordinal);
+                        var windowed = new HashSet<string>(StringComparer.Ordinal);
                         var requests = new List<(string Key, string? Cursor)>();
                         foreach (var node in groups)
                         {
@@ -315,7 +318,8 @@ internal sealed partial class WebUIChannel
                             SessionListQueries.Keys(
                                 group.Select(pair => pair.Key),
                                 "key",
-                                "cursor"
+                                "cursor",
+                                "window"
                             );
                             var key = SessionCatalog.Text(group["key"]);
                             if (key is null || key.Length is < 1 or > 512 || !seen.Add(key))
@@ -332,9 +336,23 @@ internal sealed partial class WebUIChannel
                                     "Group cursor must be a string."
                                 );
                             requests.Add((key, SessionCatalog.Text(group["cursor"])));
+                            // A first page flagged `recent` is the group's initial window.
+                            if (
+                                group.ContainsKey("window")
+                                && SessionListQueries.ChildWindow(
+                                    SessionCatalog.Text(group["window"])
+                                )
+                            )
+                                windowed.Add(key);
                         }
                         var view = new SessionListQueries(runtime);
-                        var result = await view.GroupPagesAsync(requests.ToArray(), grouping, mode, limit);
+                        var result = await view.GroupPagesAsync(
+                            requests.ToArray(),
+                            grouping,
+                            mode,
+                            limit,
+                            windowed
+                        );
                         // Tree-mode members carry the same child previews as Sidebar roots.
                         var previews =
                             mode == "flat-time"

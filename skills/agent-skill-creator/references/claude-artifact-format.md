@@ -32,12 +32,5 @@ syntactically valid React — but the runtime instruction to emit them
 using "Claude's artifact protocol" has no concrete syntax to point at
 until this file is populated.
 
-If you are following the plan in
-`docs/superpowers/plans/2026-05-27-agent-skill-creator-v5-artifacts-first.md`,
-Task 1 produces the content for this file. Do not skip it.
-
-## References
-
-- Spec: `docs/superpowers/specs/2026-05-27-agent-skill-creator-v5-artifacts-first-design.md`, §3.3 and §11 Q1-Q3
-- Plan: `docs/superpowers/plans/2026-05-27-agent-skill-creator-v5-artifacts-first.md`, Task 1
-- Phase 2 reference: `references/phase2-artifact-assessment.md`, Step 4
+See `references/phase2-artifact-assessment.md`, Step 4, and the pinned
+upstream development materials listed in `FOXWARM-ADAPTATION.md`.

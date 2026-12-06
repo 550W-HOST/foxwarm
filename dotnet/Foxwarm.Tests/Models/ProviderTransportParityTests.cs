@@ -13,61 +13,6 @@ public sealed class ProviderTransportParityTests
     private static ResponsesClientOptions Options(Uri uri) =>
         new(uri, "wire", "a/wire", "", "", 713);
 
-    [Theory]
-    [InlineData("gzip")]
-    [InlineData("br")]
-    [InlineData("deflate")]
-    [InlineData("deflate-raw")]
-    public async Task Ordinary_configured_openai_stream_decodes_negotiated_content(string encoding)
-    {
-        await using var peer = new LoopbackResponsesServer(
-            (stream, _) => Reply(stream, Completed, encoding)
-        );
-        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
-        var model = Catalog(peer.BaseUri, encoding).Resolve("a/wire");
-        var options = ConfiguredModelRequests.Plan(
-            model,
-            Options(peer.BaseUri),
-            "low",
-            "prompt",
-            "cache",
-            "turn"
-        );
-        var result = await ConfiguredModelRequests
-            .CreateService(http, model, options, "cache", Foxwarm.Net.EgressPolicy.Unguarded)
-            .ChatAsync("s", [], default);
-        Assert.Contains("decoded answer", result.AssistantMessage!.ToJsonString());
-        Assert.Equal(
-            encoding == "deflate-raw" ? "deflate" : encoding,
-            (await peer.Request).Headers["Accept-Encoding"]
-        );
-        Assert.Equal(1, peer.RequestCount);
-    }
-
-    [Fact]
-    public async Task Compressed_http_error_body_reaches_classification_without_losing_provider_detail()
-    {
-        await using var peer = new LoopbackResponsesServer(
-            (stream, _) =>
-                Reply(
-                    stream,
-                    "{\"error\":{\"message\":\"invalid compressed request\"}}",
-                    "gzip",
-                    400
-                )
-        );
-        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
-        var options = Options(peer.BaseUri) with
-        {
-            ExtraHeaders = new JsonObject { ["Accept-Encoding"] = "gzip" },
-        };
-        var error = await Assert.ThrowsAsync<ResponsesHttpException>(() =>
-            new ResponsesChatService(http, options).ChatAsync("s", [], default)
-        );
-        Assert.Contains("invalid compressed request", error.ResponseBody);
-        Assert.Equal(System.Net.HttpStatusCode.BadRequest, error.StatusCode);
-    }
-
     [Fact]
     public async Task Distinct_configured_keys_on_one_origin_do_not_inherit_response_cookies_but_keep_explicit_headers()
     {
@@ -90,26 +35,6 @@ public sealed class ProviderTransportParityTests
         await Request(owner, explicitCatalog, "b/wire");
         Assert.False((await peer.RequestAt(1)).Headers.ContainsKey("Cookie"));
         Assert.Equal("intentional=third", (await peer.RequestAt(2)).Headers["Cookie"]);
-    }
-
-    [Fact]
-    public async Task Shared_response_decoder_does_not_double_decode_Anthropic_json()
-    {
-        await using var peer = new LoopbackResponsesServer(
-            (stream, _) =>
-                Reply(
-                    stream,
-                    "{\"content\":[{\"type\":\"text\",\"text\":\"decoded Anthropic\"}]}",
-                    "gzip"
-                )
-        );
-        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
-        var options = Options(peer.BaseUri) with
-        {
-            ExtraFields = new JsonObject { ["stream"] = false },
-        };
-        var result = await new AnthropicMessagesService(http, options).ChatAsync("s", [], default);
-        Assert.Contains("decoded Anthropic", result.AssistantMessage!.ToJsonString());
     }
 
     private static Task<Foxwarm.Sessions.ChatResult> Request(

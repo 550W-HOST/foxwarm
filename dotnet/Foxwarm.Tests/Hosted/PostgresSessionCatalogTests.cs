@@ -399,9 +399,9 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
             ("node", "time", "idx_session_catalog_node_root_activity"),
             ("node", "flat-time", "idx_session_catalog_node_time"),
         })
-            AssertIndexed(Single(() => catalog.GroupPage(by, by == "agent" ? "alpha" : "box", mode, 50, null, by == "agent" ? "alpha/main" : null)), index);
+            AssertIndexed(Single(() => catalog.GroupPage(by, by == "agent" ? "alpha" : "box", mode, 50, null)), index);
         AssertIndexed(
-            Single(() => catalog.GroupPage("agent", "alpha", "time", 50, new JsonArray(0, -900, "r0900"), null)),
+            Single(() => catalog.GroupPage("agent", "alpha", "time", 50, new JsonArray(0, -900, "r0900"))),
             "idx_session_catalog_agent_root_activity"
         );
 

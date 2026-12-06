@@ -621,6 +621,16 @@ internal sealed partial class WebUIChannel(
             if (hosted is null)
                 return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
             var result = await runtime.ChangeQueuedInputAsync(hosted.Id, clientMessageId, delivery);
+            if (result == QueuedInputChange.Dispatched)
+                return Results.Json(
+                    new JsonObject
+                    {
+                        ["error"] =
+                            "This message was already sent to the model and can't be changed or removed.",
+                        ["code"] = "QUEUED_MESSAGE_DISPATCHED",
+                    },
+                    statusCode: 409
+                );
             return result == QueuedInputChange.Missing
                 ? Results.Json(
                     new JsonObject

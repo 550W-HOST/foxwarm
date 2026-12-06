@@ -83,7 +83,9 @@ internal interface ILlmJournalStore : IAsyncDisposable
         string providerType,
         JsonNode semanticPayload,
         string effectivePrompt,
-        CancellationToken token = default
+        CancellationToken token = default,
+        string? parentRequestId = null,
+        int? parentAttempt = null
     );
 
     Task AppendAttemptResultAsync(

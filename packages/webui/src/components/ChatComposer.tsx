@@ -62,8 +62,6 @@ interface ChatComposerProps {
   sessionId: string
   sessionRuntime?: 'foxwarm' | 'claude-code'
   externalCostEstimate?: number
-  sessionMessageMode?: boolean
-  sessionMessageAttachments?: boolean
   webUiIdentityMode?: boolean
   currentNode?: string | null
   onChangeNode?: (nodeId: string, signal: AbortSignal) => Promise<void>
@@ -144,15 +142,6 @@ function formatEffortLabel(value: string): string {
 /** An effort level inside a sentence (`high`); unknown levels show as stored. */
 function formatEffortValue(value: string): string {
   return known(EFFORT_VALUES, value) ? t(EFFORT_VALUES[value]) : value
-}
-
-function getBrowserScrollbarWidth(): number {
-  const probe = document.createElement('div')
-  probe.style.cssText = 'position:absolute;visibility:hidden;overflow:scroll;width:100px;height:100px;'
-  document.body.appendChild(probe)
-  const width = probe.offsetWidth - probe.clientWidth
-  probe.remove()
-  return width
 }
 
 function EffortRangeControl({
@@ -339,7 +328,6 @@ function ModelSelector({
   const [filterQuery, setFilterQuery] = useState('')
   const [childFilterQuery, setChildFilterQuery] = useState('')
   const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-  const [scrollbarWidth] = useState(() => getBrowserScrollbarWidth())
   const rootRef = useRef<HTMLDivElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const popupRef = useRef<HTMLDivElement | null>(null)
@@ -655,11 +643,7 @@ function ModelSelector({
         <div
           ref={popupRef}
           className="foxwarm-model-selector-popup z-[1000] flex flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:border-fw-border dark:bg-fw-canvas"
-          style={{
-            ...popupStyle,
-            height: popupStyle.maxHeight,
-            '--foxwarm-model-selector-scrollbar-width': `${scrollbarWidth}px`,
-          } as React.CSSProperties}
+          style={{ ...popupStyle, height: popupStyle.maxHeight }}
           role="dialog"
           aria-modal="false"
           aria-label={t('composer.model.selection')}
@@ -775,8 +759,6 @@ const ChatComposer = memo(function ChatComposer({
   sessionRunning = false,
   onStop,
   asrAvailable,
-  sessionMessageMode = false,
-  sessionMessageAttachments = false,
   modelOptions,
   currentModelKey,
   sessionModel,
@@ -811,7 +793,6 @@ const ChatComposer = memo(function ChatComposer({
   onCreateStreamingTranscriber,
 }: ChatComposerProps) {
   const { t } = useI18n()
-  const attachmentEnabled = !sessionMessageMode || sessionMessageAttachments
   const loadedDraft = useMemo(() => loadComposerDraft(sessionId), [sessionId])
   const [draftState, setDraftState] = useState<{ sessionId: string; draft: ComposerDraft }>(() => ({ sessionId, draft: loadedDraft }))
   const draft = draftState.sessionId === sessionId ? draftState.draft : loadedDraft
@@ -1536,7 +1517,7 @@ const ChatComposer = memo(function ChatComposer({
       ref={rootRef}
       className="foxwarm-chat-composer foxwarm-content-gutter pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-10"
     >
-      {isDragging && attachmentEnabled && (
+      {isDragging && (
         <div className="absolute inset-0 flex items-center justify-center bg-fw-accent-surface/80 dark:bg-fw-accent-surface-strong/40 pointer-events-none">
           <div className="inline-flex items-center gap-2 rounded-lg border border-fw-accent-border dark:border-fw-accent-border bg-fw-surface/90 dark:bg-fw-canvas/80 px-4 py-3 text-fw-accent dark:text-fw-accent text-base font-semibold shadow-sm">
             <Paperclip size={18} />
@@ -1547,9 +1528,9 @@ const ChatComposer = memo(function ChatComposer({
 
       <div
         className="foxwarm-chat-composer-inner foxwarm-content-column pointer-events-auto"
-        onDragOver={!attachmentEnabled ? undefined : handleDragOver}
-        onDragLeave={!attachmentEnabled ? undefined : handleDragLeave}
-        onDrop={!attachmentEnabled ? undefined : handleDrop}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
       >
         {transcribeError && (
           <div role="alert" className="mb-3 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-sm text-fw-warning dark:border-fw-warning-border/80 dark:bg-fw-warning-surface-strong/20 dark:text-fw-warning">
@@ -1631,7 +1612,7 @@ const ChatComposer = memo(function ChatComposer({
               isDragging ? 'border-fw-accent-border dark:border-fw-accent-border' : ''
             }`}
           >
-        {attachmentEnabled && <input
+        <input
           type="file"
           id="file-upload"
           multiple
@@ -1642,7 +1623,7 @@ const ChatComposer = memo(function ChatComposer({
             e.currentTarget.value = ''
           }}
           className="hidden"
-        />}
+        />
         <ComposerAttachmentGrid key={sessionId}
           attachments={attachmentSegments}
           resolveFile={ref => getMessageAttachmentFile(sessionId, ref)}
@@ -1658,13 +1639,13 @@ const ChatComposer = memo(function ChatComposer({
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
             : answersQuestion ? t('composer.placeholder.answer')
-            : mobileUi ? '' : t(webUiIdentityMode ? 'composer.placeholder.identity' : sessionMessageMode ? 'composer.placeholder.sessionMessage' : 'composer.placeholder.default', { key: sendShortcutLabel(sendKeyMode) })}
+            : mobileUi ? '' : t(webUiIdentityMode ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
             commitDraft(nextDraft)
             setDismissedSlashQuery(null)
           }}
           onBlur={() => persistDraftSafely(sessionId, draftRef.current)}
-          onAttachFiles={(files) => !attachmentEnabled ? [] : createMessageAttachmentDrafts(sessionId, files, draftRef.current.segments.flatMap(segment => segment.type === 'attachment' ? [segment.ref] : [])).map(({ ref, file }) => ({
+          onAttachFiles={(files) => createMessageAttachmentDrafts(sessionId, files, draftRef.current.segments.flatMap(segment => segment.type === 'attachment' ? [segment.ref] : [])).map(({ ref, file }) => ({
             type: 'attachment',
             ref,
             name: file.name || 'attachment',
@@ -1681,7 +1662,7 @@ const ChatComposer = memo(function ChatComposer({
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto pb-0.5">
-              {attachmentEnabled && <label
+              <label
                 htmlFor="file-upload"
                 onClick={(event) => { if (recordingLockRef.current) event.preventDefault() }}
                 className={`inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse ${recordingLocked ? 'pointer-events-none opacity-50' : ''}`}
@@ -1689,7 +1670,7 @@ const ChatComposer = memo(function ChatComposer({
                 aria-label={t('composer.attachFiles')}
               >
                 <Plus size={18} />
-              </label>}
+              </label>
               {asrAvailable && (
                 <button
                   type="button"

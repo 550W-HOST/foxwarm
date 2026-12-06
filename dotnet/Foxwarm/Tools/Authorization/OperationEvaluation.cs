@@ -37,20 +37,15 @@ internal static class OperationEvaluation
     {
         if (request.Operations is { } given)
             return given;
-        var resolved = new ResolvedTool(
-            request.Name,
-            request.Source,
-            request.Name,
-            request.Args,
-            request.Server,
-            request.Source == "node" ? request.TargetNode ?? "master" : request.TargetNode ?? "master"
-        );
         return OperationPlan.AuthorizationOperations(
-            resolved,
+            ResolveRequest(request),
             request,
             new PlanContext(request.CurrentNode ?? "master")
         );
     }
+
+    private static ResolvedTool ResolveRequest(ToolAuthorizationRequest request) =>
+        new(request.Name, request.Source, request.Name, request.Args, request.Server, request.TargetNode ?? "master");
 
     private static IReadOnlyList<JsonObject> Rules(ToolAuthorizationPolicy policy) =>
         policy.Value["rules"]!.AsArray().OfType<JsonObject>().ToArray();
@@ -79,7 +74,7 @@ internal static class OperationEvaluation
             // else that has none is underivable.
             operations = [new AuthorizationOperation("", [], []) { Underivable = "no operations" }];
         var decisions = operations.Select(operation => Decide(policy, rules, wholeCall, operation, request)).ToArray();
-        var call = Strictest(decisions.Select(item => (item.Effect, item.Rule, (object)item)));
+        var call = decisions.MaxBy(item => item.Effect)!;
         var callDecision = new AuthorizationDecision(call.Effect, call.Rule);
         var asking = new List<JsonObject?>();
         foreach (var item in decisions.Where(item => item.Effect == ToolAuthorizationEffect.Ask))
@@ -131,7 +126,7 @@ internal static class OperationEvaluation
         }
         foreach (var item in perName.Where(item => item.Effect == ToolAuthorizationEffect.Ask))
             Add(asking, item.Rule ?? item.Fallback?.Rule);
-        var strictest = perName.First(item => item.Effect == perName.Max(other => other.Effect));
+        var strictest = perName.MaxBy(item => item.Effect)!;
         var secrets = new SecretsDecision(
             strictest.Effect,
             strictest.Rule,
@@ -157,16 +152,6 @@ internal static class OperationEvaluation
     {
         if (!asking.Any(item => ReferenceEquals(item, rule)))
             asking.Add(rule);
-    }
-
-    private static (ToolAuthorizationEffect Effect, JsonObject? Rule) Strictest(
-        IEnumerable<(ToolAuthorizationEffect Effect, JsonObject? Rule, object Item)> items
-    )
-    {
-        var list = items.ToArray();
-        var max = list.Max(item => item.Effect);
-        var first = list.First(item => item.Effect == max);
-        return (max, first.Rule);
     }
 
     private static OperationDecision Decide(
@@ -289,14 +274,7 @@ internal static class OperationEvaluation
             : OperationPlan
                 .BranchOperations(
                     declaration,
-                    new ResolvedTool(
-                        request.Name,
-                        request.Source,
-                        request.Name,
-                        request.Args,
-                        request.Server,
-                        request.TargetNode ?? "master"
-                    ),
+                    ResolveRequest(request),
                     request,
                     actionKnown,
                     knownArgs,

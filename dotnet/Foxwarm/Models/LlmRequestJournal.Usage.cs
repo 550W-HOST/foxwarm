@@ -283,16 +283,17 @@ public sealed partial class LlmRequestJournalStore
         command.ExecuteNonQuery();
     }
 
-    private static bool UsageTableExists(
+    private static bool LedgerExists(
         SqliteConnection connection,
-        SqliteTransaction? transaction
+        SqliteTransaction? transaction,
+        string table
     ) =>
         ReadScalar(
             connection,
             transaction,
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='llm_usage'"
-        )
-            is not null;
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name=$name",
+            ("$name", table)
+        ) is not null;
 
     /// <summary>
     /// Rebuilds missing ledger rows from successful attempt results: first results written while
@@ -347,7 +348,7 @@ public sealed partial class LlmRequestJournalStore
                 (connection, transaction) =>
                 {
                     var reset = false;
-                    if (!UsageTableExists(connection, transaction))
+                    if (!LedgerExists(connection, transaction, "llm_usage"))
                     {
                         using var create = connection.CreateCommand();
                         create.Transaction = transaction;
@@ -571,27 +572,32 @@ public sealed partial class LlmRequestJournalStore
     }
 
     /// <summary>A read-only connection to an existing ledger, or null when there is none yet.</summary>
-    private SqliteConnection? OpenUsageReader()
+    private SqliteConnection? OpenLedgerReader(string table)
     {
         if (!File.Exists(path))
             return null;
         var connection = OpenReadOnly();
-        if (UsageTableExists(connection, null))
+        if (LedgerExists(connection, null, table))
             return connection;
         connection.Dispose();
         return null;
     }
 
     /// <summary>Distinct Sessions with recorded usage in [from, to).</summary>
-    internal IReadOnlyList<string> UsageSessions(long from, long to)
+    internal IReadOnlyList<string> UsageSessions(long from, long to) =>
+        LedgerSessions("llm_usage", from, to);
+
+    private IReadOnlyList<string> LedgerSessions(string table, long from, long to)
     {
         CheckOpen();
-        using var connection = OpenUsageReader();
+        using var connection = OpenLedgerReader(table);
         if (connection is null)
             return [];
         using var command = connection.CreateCommand();
-        command.CommandText =
-            "SELECT DISTINCT session_id FROM llm_usage WHERE completed_at>=$from AND completed_at<$to AND session_id IS NOT NULL";
+        command.CommandText = $"""
+            SELECT DISTINCT session_id FROM {table}
+            WHERE completed_at>=$from AND completed_at<$to AND session_id IS NOT NULL
+            """;
         Add(command, "$from", from);
         Add(command, "$to", to);
         using var reader = command.ExecuteReader();
@@ -620,7 +626,7 @@ public sealed partial class LlmRequestJournalStore
             throw new ArgumentException("Usage queries need at least one time bucket.");
         if (groupColumn is not null && !UsageGroupColumns.Contains(groupColumn))
             throw new ArgumentException("Unknown usage grouping.");
-        using var connection = OpenUsageReader();
+        using var connection = OpenLedgerReader("llm_usage");
         if (connection is null)
             return [];
         var starts = bySession && sessionStarts is { Count: > 0 };
@@ -705,7 +711,7 @@ public sealed partial class LlmRequestJournalStore
     internal LlmUsageCoverage UsageCoverage()
     {
         CheckOpen();
-        using var connection = OpenUsageReader();
+        using var connection = OpenLedgerReader("llm_usage");
         if (connection is null)
             return new(null, false);
         var earliest = ReadScalar(connection, null, "SELECT min(completed_at) FROM llm_usage");

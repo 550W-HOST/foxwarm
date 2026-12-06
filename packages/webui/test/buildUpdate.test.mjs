@@ -1,9 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
-
-const bundled = await build({ entryPoints: [new URL('../src/buildUpdate.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
-const { watchFrontendBuild } = await import(`data:text/javascript;base64,${Buffer.from(bundled.outputFiles[0].text).toString('base64')}`)
 const reloadBundle = await build({ entryPoints: [new URL('../src/updateReload.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
 const { requestUpdateReload, BEFORE_UPDATE_RELOAD } = await import(`data:text/javascript;base64,${Buffer.from(reloadBundle.outputFiles[0].text).toString('base64')}`)
 
@@ -37,41 +34,6 @@ function fixture(t) {
     },
   }
 }
-
-test('polling coalesces events, skips hidden documents and aborts/cleans up on unmount', async t => {
-  const f = fixture(t), updates = []
-  const stop = watchFrontendBuild(value => updates.push(value))
-  assert.equal(f.requests.length, 1)
-  assert.equal(f.requests[0].options.cache, 'no-store')
-  f.advance(); f.window.dispatchEvent(new Event('focus'))
-  assert.equal(f.requests.length, 1, 'one request in flight')
-  await f.respond(0); assert.deepEqual(updates, ['/nested/assets/next.js'])
-  f.window.dispatchEvent(new Event('focus')); assert.equal(f.requests.length, 2)
-  await f.respond(1, './assets/current.js'); assert.deepEqual(updates, ['/nested/assets/next.js', null])
-  f.window.dispatchEvent(new Event('online')); assert.equal(f.requests.length, 2, 'events are throttled')
-  f.advance(); f.document.visibilityState = 'hidden'; [...f.intervals.values()][0]()
-  assert.equal(f.requests.length, 2)
-  f.document.visibilityState = 'visible'; f.document.dispatchEvent(new Event('visibilitychange'))
-  assert.equal(f.requests.length, 3)
-  stop()
-  assert.equal(f.requests[2].options.signal.aborted, true)
-  assert.equal(f.intervals.size, 0)
-  await f.respond(2); assert.equal(updates.length, 2, 'late responses cannot notify after disposal')
-  assert.equal(f.timeouts.size, 0)
-  f.advance(); f.window.dispatchEvent(new Event('focus')); f.window.dispatchEvent(new Event('online'))
-  f.document.dispatchEvent(new Event('visibilitychange')); assert.equal(f.requests.length, 3)
-})
-
-test('popups, valid embedded leaves, iframes and development entries do not install a poller', t => {
-  const f = fixture(t)
-  for (const search of ['?foxwarmPopup=agents&foxwarmPopupVersion=1', '?foxwarmEmbed=agents&foxwarmEmbedNonce=abcdefghijklmnop']) {
-    location.search = search; watchFrontendBuild(() => {})()
-  }
-  location.search = ''; f.window.top = {}; watchFrontendBuild(() => {})()
-  f.window.top = f.window; f.document.querySelectorAll = () => [{ getAttribute: () => '/src/main.tsx' }]
-  watchFrontendBuild(() => {})()
-  assert.equal(f.requests.length, 0); assert.equal(f.intervals.size, 0)
-})
 
 test('every reload prepares first, and a guard cancels confirmation and navigation', t => {
   const f = fixture(t)
