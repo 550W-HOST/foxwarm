@@ -40,6 +40,8 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 - Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after the base for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
 
+[2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.
+
 ### When do changed instructions reach the model?
 
 **Derived adoption policy; directly selected to preserve [stable prompt prefixes](../threads/conditional-memory-snapshots.md#d-memory-request-prefix-stability).** Editing a source must not force every Session to rebuild. Explicit refresh and meaningful lifecycle/model changes adopt instructions through the existing owner; the adopted inactivity cutoff and refresh scopes specify the policy, while refresh helpers implement it.

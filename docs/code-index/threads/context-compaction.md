@@ -142,6 +142,8 @@ Block merges ignore the earlier same-level segment barriers: non-candidate rows 
 
 **Directly selected representation constraint for facts discovered during [summarization](#overview).** Per-block association and framework-appended summary text avoid requiring the planner to write each fact twice. This keeps [source-backed recall](./archive-and-recall.md#d-context-source-backed-recall) and fork limits meaningful. The exact storage encoding, caps/deduplication and derived Vector rows are engineering mechanisms, not a second authoritative memory store.
 
+[2026-12-06, user-approved] The compaction prompt directs the planner to record source-backed facts and explicitly stated standing preferences while omitting setup failures, resolved errors, and conclusions that tools or features do not work.
+
 Durable compact facts belong only in the `memoryFacts` array of their matching `replaceAsBlocks` entry.
 
 - The planner does not submit a top-level fact payload or repeat facts in summary prose.
