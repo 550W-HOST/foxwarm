@@ -52,6 +52,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
     internal TaskService Tasks { get; }
+    internal Foxwarm.Proposals.ProposalService Proposals { get; }
+    internal AgentCatalog AgentStore => agents;
     private readonly AnthropicThreadAvailability threadAvailability = new();
     private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
@@ -160,6 +162,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 ),
             installDefaultNode: () => models.ConfigurationOwner?.AgentDefaultNode
         );
+        Proposals = new Foxwarm.Proposals.ProposalService(this, this.root);
         skills = new Skills(
             agents,
             Path.GetFullPath(
@@ -905,6 +908,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         await Journal.DisposeAsync();
         await archiveWriter.DisposeAsync();
         Tasks.Dispose();
+        await Proposals.DisposeAsync();
         admissionStop.Dispose();
         Catalog.Dispose();
         http.Dispose();

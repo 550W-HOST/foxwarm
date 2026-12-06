@@ -97,6 +97,13 @@
       "copy": {
         "external": "Read results of commands started through this connection."
       }
+    },
+    {
+      "name": "proposals",
+      "summary": "Review memory and skill proposals.",
+      "copy": {
+        "user": "Review, accept and reject proposed memory and skill changes."
+      }
     }
   ],
   "commands": [
@@ -4248,6 +4255,179 @@
         "handler": "exec-stop",
         "session": "required"
       }
+    },
+    {
+      "path": "proposals list",
+      "summary": "List proposals for an Agent.",
+      "help": "Shows proposals filed under the Agent and those made from its Sessions.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-list",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main."
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "kind": "flag",
+          "values": [
+            "open",
+            "accepted",
+            "rejected",
+            "stale",
+            "all"
+          ],
+          "help": "Proposals with this status. Defaults to open."
+        }
+      ]
+    },
+    {
+      "path": "proposals show",
+      "summary": "Show a proposal with its diff and evidence.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-show",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "proposalId",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Proposal ID from `/proposals list`."
+        }
+      ]
+    },
+    {
+      "path": "proposals accept",
+      "summary": "Accept a proposal.",
+      "help": "A memory or skill proposal is applied to its file. A note becomes a Task for a Session of its Agent, which decides how to carry it out.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-accept",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "proposalId",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Proposal ID from `/proposals list`."
+        },
+        {
+          "name": "rebase",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Apply even though the file changed since the proposal was made, when every edit still applies."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "For a note: the Session to hand it to. Defaults to the main Session of the note's Agent."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "kind": "rest",
+          "help": "Optional note: the rest of the text."
+        }
+      ]
+    },
+    {
+      "path": "proposals reject",
+      "summary": "Reject a proposal; later reviews won't propose it again.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-reject",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "proposalId",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Proposal ID from `/proposals list`."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "kind": "rest",
+          "help": "Optional reason: the rest of the text."
+        }
+      ]
+    },
+    {
+      "path": "proposals settings",
+      "summary": "Show or change an Agent's review settings.",
+      "help": "Settings belong to the Agent and are not inherited. Everything is off by default.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-settings",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main."
+        },
+        {
+          "name": "review",
+          "type": "enum",
+          "kind": "flag",
+          "values": [
+            "on",
+            "off"
+          ],
+          "help": "Allow /review and /proposals facts for the Agent."
+        },
+        {
+          "name": "facts",
+          "type": "enum",
+          "kind": "flag",
+          "values": [
+            "weekly",
+            "off"
+          ],
+          "help": "Run fact promotion weekly. Needs --review on."
+        }
+      ]
     }
   ],
   "shortcuts": [
