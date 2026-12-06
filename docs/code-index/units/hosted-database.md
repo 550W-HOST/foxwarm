@@ -76,6 +76,11 @@ Migrations create these by calling `foxwarm_tenant_table(table, privileges)` rig
 
 `SchemaLintTests` checks all of these on the migrated schema, using the catalog queries in `SchemaLint`.
 
+**No foreign key to `tenants`.** A tenant table doesn't declare `REFERENCES tenants (tenant_id)`, and no deletion cascades from `tenants` (`ON DELETE CASCADE`). The `tenant_id` default and the RLS policy already bind each row to its tenant. `SchemaLint` doesn't check this rule yet.
+- **Lock order.** A foreign-key check locks the referenced `tenants` row `FOR KEY SHARE`, but a tenant write already holds the lease row `FOR KEY SHARE` from `TenantDb`. The operator and placement changes lock the tenant row `FOR UPDATE` first and the lease row second, so such a write could deadlock with every suspend, delete or placement change.
+- **Deletion.** Tenant rows are removed in bounded chunks by the operator's sweep over `foxwarm_deletion_tables()`. A cascade would delete them all in the one statement that removes the `tenants` row.
+- Cluster tables keyed by tenant, such as `tenant_leases`, `tenant_auth` and `operator_deletions`, may reference `tenants`.
+
 **Roles.** The runtime role and the operator role are the roles named at the first migration, recorded in `schema_info` (`app_role`, `operator_role`). Both must exist before migrating and must differ; later migrations must name the same roles. A database migrated before the operator role existed records it at its next migration. The runtime role has DML only on tenant tables and isn't the table owner, so forced RLS applies to it. The operator role has no grant on tenant tables. The migrating role owns the schema. Migrations read the role names from the transaction settings `foxwarm.app_role` and `foxwarm.operator_role`.
 
 ### D-hosted-cluster-tables
@@ -96,8 +101,9 @@ Migrations create these by calling `foxwarm_tenant_table(table, privileges)` rig
 **Derived from design §8.3.** Schema changes run only through `foxwarm db migrate`, never implicitly at replica start.
 
 - **Migration files.** Each migration is an embedded `NNNN_<name>.sql` resource whose first line is `-- reader-floor: N`.
-  - N is the lowest binary schema level that can still run against a database with this migration applied. Expand-only migrations keep the floor of the schema before them.
-  - The binary's level is its highest migration version. The additive [catalog v4 column](./hosted-session-catalog.md) has floor 1; it does not raise the installation reader level. Scripted Agent rule layers raise that separate, tenant-specific floor to 3 through the installation document.
+  - N is the lowest binary schema level that can still run against a database with this migration applied. `SchemaMigrator.Parse` requires `1 <= N <= version`.
+  - An expand-only migration declares the floor its own change needs, normally 1, not the latest floor of the cluster. Older binaries stay fenced by the floors of the earlier migrations they don't know. This matters for a low-numbered migration merged after higher versions: it can't declare a floor above its own version.
+  - The binary's level is its highest migration version. A migration that later binaries must be told apart by, such as one behind a per-tenant serving gate (`min_reader_version`, as with 1205), takes a version above the current highest migration. A lower number leaves the level unchanged, so binaries with and without it would report the same level. The additive [catalog v4 column](./hosted-session-catalog.md) has floor 1; it does not raise the installation reader level. Scripted Agent rule layers raise that separate, tenant-specific floor to 3 through the installation document.
 - **Applying.** The migrator applies missing versions in version order, each in its own transaction under `pg_advisory_xact_lock`. Version numbers are reserved per track and may merge out of order.
   - Each applied migration is recorded with its SHA-256 and reader floor.
   - A changed applied migration is refused.
