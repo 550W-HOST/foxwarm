@@ -47,7 +47,7 @@ A skill listed with a `<run>` element ships its own entry script: `ctl skill run
 - Existing files defining `def main(args):` are called automatically after the source loads. Waiting runs continue from their stored snapshot, without reparsing or rewriting the source.
 - Keep the script self-contained. Imports of neighboring `.py` files are unavailable.
 - `print(...)` writes to the run's captured stdout; it does not emit a normal outer-session message.
-- Host-call failures enter the script as runtime exceptions. Catch `Exception` when a failure is recoverable.
+- Host-call failures enter the script as runtime exceptions, including a tool call that completes with an error (an unmatched `edit`, a `write` onto an existing file). The exception message is the tool's error text. Catch `Exception` when a failure is recoverable.
 
 ```python
 def read_optional(path):
@@ -126,8 +126,8 @@ Common shapes:
 | `read` on a directory | string containing a formatted directory listing |
 | `read` on an image | dictionary with image metadata and inline data |
 | `exec` | dictionary with `output`, captured `content` when available, `truncated`, `status`, completion `exitCode`, `execId` and log metadata |
-| `write` / `edit` | success string; failure raises an exception |
-| `edit` with `apply_patch` | string summarizing changed files |
+| `write` / `edit` | dictionary with the success text in `output`; failure raises an exception |
+| `edit` with `apply_patch` | dictionary whose `output` summarizes the changed files |
 | `ctl` with `tool search` | dictionary with `tools` rows (`toolId`, `kind`, `summary`, `description`; `command` and `usage` for commands; `inputSchema` unless `--no-schema`) and actual warnings when present |
 | `ctl` with another command | the native value of the tool the command runs |
 | `request_model_without_context` | dictionary containing `text` and `parts` (text and stored-image references) |

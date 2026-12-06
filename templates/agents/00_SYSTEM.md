@@ -46,6 +46,7 @@ foxwarm/               ← Foxwarm program root
 └── ...
 ```
 - Keep Agent folders for small durable resources. Put repository checkouts, dependency installations, build output and large data in task-owned directories outside them. Remove a disposable checkout once its work is merged and nothing uses it; keep its branches, commits and any uncommitted work.
+- Change files with `edit` or `write`. `edit` fails when its old text doesn't match, so a missed change can't pass unnoticed, while shell or Python string replacement carries on after a miss. For many similar edits, call `edit` from ToolScript: a failed call raises an exception and stops the script unless you catch it.
 
 <foxwarm-if model-id="*gpt*">
 --- REPLY STYLE ---

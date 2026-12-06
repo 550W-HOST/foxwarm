@@ -89,6 +89,99 @@ public sealed class ToolScriptHostTests
         Assert.Equal("failed", row["status"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task A_failed_nested_tool_result_raises_and_a_successful_one_is_returned()
+    {
+        await using var f = await ScriptFixture.Create();
+        await File.WriteAllTextAsync(Path.Combine(f.Work, "probe.txt"), "alpha\nbeta\n");
+        var run = await f.Call(
+            "run_script",
+            new JsonObject
+            {
+                ["code"] = """
+                    out = []
+                    try:
+                        call_tool('edit', {'filePath': 'probe.txt', 'oldText': 'gamma', 'newText': 'delta'})
+                        out.append('edit returned')
+                    except RuntimeError as e:
+                        out.append('edit: ' + str(e))
+                    try:
+                        call_tool('edit', {'apply_patch': '*** Begin Patch\n*** Update File: probe.txt\n@@\n-gamma\n+delta\n*** End Patch'})
+                        out.append('patch returned')
+                    except RuntimeError as e:
+                        out.append('patch: ' + str(e))
+                    try:
+                        call_tool('write', {'filePath': 'probe.txt', 'content': 'x'})
+                        out.append('write returned')
+                    except RuntimeError as e:
+                        out.append('write: ' + str(e))
+                    out.append(call_tool('edit', {'filePath': 'probe.txt', 'oldText': 'beta', 'newText': 'delta'}))
+                    return out
+                    """,
+            }
+        );
+        Assert.Equal("completed", run["status"]!.GetValue<string>());
+        var values = run["result"]!.AsArray();
+        var result = values.Take(3).Select(item => item!.GetValue<string>()).ToArray();
+        Assert.Equal(4, values.Count);
+        Assert.StartsWith("edit: Could not find oldText", result[0]);
+        Assert.StartsWith("patch: Could not match patch context", result[1]);
+        // The retry hint of the failed write reaches the script with the exception.
+        Assert.StartsWith("write: File already exists", result[2]);
+        Assert.Contains("contentRef", result[2]);
+        // A successful call still returns its ordinary result, as a direct call does.
+        var direct = await f.Tools.ExecuteAsync(
+            new JsonObject
+            {
+                ["id"] = "direct-edit",
+                ["name"] = "edit",
+                ["args"] = new JsonObject
+                {
+                    ["filePath"] = "probe.txt",
+                    ["oldText"] = "delta",
+                    ["newText"] = "beta",
+                },
+            },
+            default
+        );
+        Assert.True(JsonNode.DeepEquals(direct, values[3]), values[3]?.ToJsonString());
+        Assert.Equal("alpha\nbeta\n", await File.ReadAllTextAsync(Path.Combine(f.Work, "probe.txt")));
+        var record = JsonNode.Parse(
+            await File.ReadAllTextAsync(
+                Directory.GetFiles(Path.Combine(f.Data, "state", "toolscript-runs")).Single()
+            )
+        )!;
+        Assert.Equal(
+            ["failed", "failed", "failed", "completed"],
+            record["subCalls"]!
+                .AsArray()
+                .Select(call => call!["status"]!.GetValue<string>())
+                .ToArray()
+        );
+    }
+
+    [Fact]
+    public void Only_a_string_error_is_a_nested_failure()
+    {
+        Assert.Null(SessionToolExecutor.ToolScriptFailure(new JsonObject { ["output"] = "ok" }));
+        Assert.Null(SessionToolExecutor.ToolScriptFailure(JsonValue.Create("text")));
+        Assert.Null(
+            SessionToolExecutor.ToolScriptFailure(
+                new JsonObject { ["error"] = new JsonObject { ["type"] = "x" } }
+            )
+        );
+        Assert.Equal(
+            "bad",
+            SessionToolExecutor.ToolScriptFailure(new JsonObject { ["error"] = "bad" })
+        );
+        Assert.Equal(
+            "bad\n{\"code\":\"c\"}",
+            SessionToolExecutor.ToolScriptFailure(
+                new JsonObject { ["error"] = "bad", ["code"] = "c" }
+            )
+        );
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
