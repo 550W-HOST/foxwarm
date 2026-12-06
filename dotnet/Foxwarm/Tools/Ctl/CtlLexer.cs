@@ -70,6 +70,32 @@ internal sealed class CtlLexer(string text, bool shell = true)
             : value is '\t' or '\n' or '\v' or '\f' or '\r' or ' ' or '\u00A0' or '\u1680' or '\u2028' or '\u2029' or '\u202F' or '\u205F' or '\u3000' or '\uFEFF'
                 || value is >= '\u2000' and <= '\u200A';
 
+    // A word that starts with a Windows drive path (`C:\work\a`), or an option whose inline value
+    // does (`--target-path=C:\work\a`), keeps its unquoted backslashes as typed. Quoted parts of
+    // the word follow the ordinary rules.
+    private bool DriveWord(int start)
+    {
+        if (DrivePath(start))
+            return true;
+        if (string.CompareOrdinal(text, start, "--", 0, 2) != 0)
+            return false;
+        for (var index = start + 2; index < text.Length; index++)
+        {
+            var current = text[index];
+            if (current == '=')
+                return DrivePath(index + 1);
+            if (Space(current) || current is '\'' or '"' or '\\')
+                return false;
+        }
+        return false;
+    }
+
+    private bool DrivePath(int index) =>
+        index + 2 < text.Length
+        && char.IsAsciiLetter(text[index])
+        && text[index + 1] == ':'
+        && text[index + 2] == '\\';
+
     internal CtlToken? Next()
     {
         SkipSpace();
@@ -79,10 +105,11 @@ internal sealed class CtlLexer(string text, bool shell = true)
         var builder = new StringBuilder();
         var quoted = false;
         var plain = -1;
+        var drive = DriveWord(start);
         while (position < text.Length && !Space(text[position]))
         {
             var current = text[position];
-            if (current is '\'' or '"' or '\\' && plain < 0)
+            if ((current is '\'' or '"' || current == '\\' && !drive) && plain < 0)
                 plain = builder.Length;
             if (current == '\'')
             {
@@ -123,7 +150,7 @@ internal sealed class CtlLexer(string text, bool shell = true)
                 if (!closed)
                     throw new InvalidDataException("Unterminated double quote.");
             }
-            else if (current == '\\')
+            else if (current == '\\' && !drive)
             {
                 if (position + 1 >= text.Length)
                     throw new InvalidDataException("A trailing backslash escapes nothing.");
