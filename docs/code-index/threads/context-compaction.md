@@ -136,7 +136,8 @@ Block merges ignore the earlier same-level segment barriers: non-candidate rows 
 - Missing or invalid values are unscored and omitted without failing an otherwise valid plan. Zero is a valid scored value. Existing active/archive blocks without the field stay unknown; there is no historical backfill or immutable-record rewrite.
 - Normalized scores flow through the existing compact job, immutable block record, nullable SQLite `friction_score` column, archive readers/export/import, and structured `__meta.contextBlock` metadata. Ordinary CTX-BLOCK text, summaries, headers, and recall text are unchanged.
 - Higher-level candidate prompts expose valid source scores from authoritative active-history metadata, never by rebuilding active input from Archive. The planner reassesses the new range using summaries and available scores; the backend does not average, maximize, accumulate, or rank by them.
-- This field adds no automatic optimization, memory/skill edits, UI scoring controls, separate storage/indexes, or logging/events. Candidate quotas, commit compatibility, lineage, token controls, and compact triggers remain unchanged; durable facts still use `memoryFacts`.
+- This field adds no automatic optimization, UI scoring controls, separate storage/indexes, or logging/events. Candidate quotas, commit compatibility, lineage, token controls, and compact triggers remain unchanged; durable facts still use `memoryFacts`.
+- [2026-12-06, user decision for proposals v1] The score has one consumer: a manual `/review` lists the scores of the summary blocks in its range as context for the reviewer. A review proposes memory or skill edits that a person decides ([proposals](../units/proposals.md)); nothing is edited automatically. No score triggers a review in v1.
 
 ### D-context-block-associated-memory-facts
 

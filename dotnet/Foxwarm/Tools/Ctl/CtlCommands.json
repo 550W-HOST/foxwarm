@@ -827,6 +827,15 @@
           "ingress": [
             "user"
           ]
+        },
+        {
+          "name": "review",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Cancel a running review instead of stopping the run.",
+          "ingress": [
+            "user"
+          ]
         }
       ],
       "user": {
@@ -836,7 +845,7 @@
       "copy": {
         "user": {
           "summary": "Stop the current run of this conversation's Session, or cancel its compaction.",
-          "help": "--compaction cancels active or pending compaction without stopping the run.",
+          "help": "--compaction cancels active or pending compaction without stopping the run. --review cancels a running review.",
           "params": {
             "sessionId": "Session to stop. Defaults to this conversation's Session."
           }
@@ -893,6 +902,35 @@
           "kind": "rest",
           "required": true,
           "help": "Question: the rest of the text, with quotes kept."
+        }
+      ]
+    },
+    {
+      "path": "session review",
+      "summary": "Review this Session's recent work for lasting memory and skill lessons.",
+      "help": "Runs in the background on the Session's own model without changing its conversation, and files proposals for /proposals. Without a range it reviews everything since the last review. Needs review on for the Session's Agent.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "session-review",
+        "session": "required"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "range",
+          "type": "string",
+          "kind": "positional",
+          "help": "Messages to review: msg#<first>-<last>, msg#<seq> or B#<id>."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "Session to review. Defaults to this conversation's Session."
         }
       ]
     },
@@ -4506,6 +4544,13 @@
       "name": "whoami",
       "command": "channel whoami",
       "positional": []
+    },
+    {
+      "name": "review",
+      "command": "session review",
+      "positional": [
+        "range"
+      ]
     }
   ]
 }

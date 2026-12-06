@@ -238,4 +238,38 @@ internal sealed partial class MessageRouter
             replied.TrySetResult();
         }
     }
+
+    private async Task SessionReviewAsync(UserCommand command)
+    {
+        var owner = await command.TargetAsync();
+        var replied = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string range;
+        try
+        {
+            range = Proposals.StartReview(
+                owner,
+                command.Text("range"),
+                async summary =>
+                {
+                    await replied.Task;
+                    await command.Reply(summary);
+                }
+            );
+        }
+        catch (InvalidDataException error)
+        {
+            replied.TrySetResult();
+            throw new UserCommandException("❌ " + error.Message);
+        }
+        try
+        {
+            await command.Reply(
+                $"🔎 Review of {range} started on the Session's own model. Proposals will be listed in `/proposals list`; I'll post the result here."
+            );
+        }
+        finally
+        {
+            replied.TrySetResult();
+        }
+    }
 }

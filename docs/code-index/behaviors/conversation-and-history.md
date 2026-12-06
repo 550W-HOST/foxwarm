@@ -90,6 +90,8 @@ This makes current deletion and pruning visible while preserving continuous read
 
 ### Actions and consequences
 
+`/review [range]` reads the Session's snapshot in a detached job and changes nothing in it: no history row, notice, busy state or prompt-cache change. Its outcome is posted to the conversation that asked and its proposals go to `/proposals` ([review job](../units/proposals.md#d-proposals-review-job)).
+
 `/session delete-messages N` removes up to N entries from the beginning of active history; a negative N removes that many from its end. Counts are active entries, not rendered bubbles, original Archive rows, or CTX descendants. A CTX is one active entry. The command is not permanent erasure of historical originals.
 
 A clear request against a busy Session can request interruption and return `cleared:false` with a retry requirement instead of completing the reset below. Main-local preparation can drop queued input before that retry; Worker preparation has its own owner boundary. Neither a stop acknowledgement nor dropped input proves active history was cleared. The command reports the actual outcome; [runtime history mutation](../units/session-turns.md) locates these paths.

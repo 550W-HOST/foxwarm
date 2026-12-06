@@ -202,6 +202,15 @@ internal sealed partial class MessageRouter
     private async Task SessionStopAsync(UserCommand command)
     {
         var owner = await command.TargetAsync();
+        if (command.Flag("review"))
+        {
+            await command.Reply(
+                runtime.Manager.Proposals.Cancel(owner.Id)
+                    ? "🛑 Review cancelled. The current Session run was not stopped."
+                    : "⚠️ No running review to cancel."
+            );
+            return;
+        }
         if (command.Flag("compaction"))
         {
             var cancelled = await owner.Compactor.StopAsync();

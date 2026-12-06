@@ -192,6 +192,7 @@ internal sealed partial class MessageRouter
             "session-continue" => SessionContinueAsync(command),
             "session-dequeue" => SessionDequeueAsync(command),
             "session-btw" => SessionBtwAsync(command),
+            "session-review" => SessionReviewAsync(command),
             "session-model" => SessionModelAsync(command, child: false),
             "session-child-model" => SessionModelAsync(command, child: true),
             "session-fork" => SessionForkAsync(command),

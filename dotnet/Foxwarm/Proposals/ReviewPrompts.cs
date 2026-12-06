@@ -89,6 +89,58 @@ internal static class ReviewPrompts
         return text.ToString();
     }
 
+    // A manual review of a range of this Session's own history.
+    internal static string Review(
+        string range,
+        string? archivedNote,
+        string blocks,
+        string skills,
+        string proposals
+    )
+    {
+        var text = new StringBuilder();
+        text.Append(
+            """
+            Review for lasting lessons. You are reviewing your own recent work in this Session to propose improvements to Agent memory or skills. A person reads every proposal and accepts or rejects it; nothing is applied automatically. A proposal that is wrong, redundant or only about this work costs that person time and, if accepted, misleads every later Session. "Nothing to propose" is the expected and correct result for most reviews.
+
+
+            """
+        );
+        text.Append("The range to review: ").Append(range).Append('\n');
+        if (archivedNote is not null)
+            text.Append(archivedNote).Append('\n');
+        if (blocks.Length > 0)
+            text.Append(
+                    "Summary blocks in this range with their friction scores (0-100; higher means more repeated errors, corrections or rework):\n"
+                )
+                .Append(blocks)
+                .Append('\n');
+        text.Append("Skills loaded in this range: ")
+            .Append(skills.Length == 0 ? "none" : skills)
+            .Append("\n\n");
+        text.Append(
+            """
+            What friction is worth a proposal
+            - The same mistake, misunderstanding or detour that a fresh Session doing similar work would very likely repeat, and that one short rule or procedure step would prevent.
+            - A loaded skill or a memory rule that was wrong, incomplete or misleading here. Fixing the sentence that misled you is the most valuable proposal there is.
+            - A user correction that the user stated as general ("always", "from now on", "don't ever", or a standing like or dislike).
+
+
+            """
+        );
+        text.Append(Placement).Append("\n\n").Append(Tools).Append('\n');
+        text.Append(
+            "- Ground every proposal in this conversation: cite msg#<seq>, msg#<first>-<last> or B#<id> of this Session as evidence.\n\n"
+        );
+        text.Append(
+                "Open and rejected proposals for these Agents (do not propose them again; a rejection says why):\n"
+            )
+            .Append(proposals.Length == 0 ? "(none)" : proposals)
+            .Append("\n\n");
+        text.Append(Answer).Append("\nAt most 3 proposals.");
+        return text.ToString();
+    }
+
     internal static string Repair(IReadOnlyList<string> errors) =>
         "Your answer was not accepted:\n- "
         + string.Join("\n- ", errors)

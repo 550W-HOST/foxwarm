@@ -1,6 +1,6 @@
 # Unit: Memory and skill proposals
 
-Files: `dotnet/Foxwarm/Proposals/ProposalModel.cs`, `dotnet/Foxwarm/Proposals/ProposalStore.cs`, `dotnet/Foxwarm/Proposals/ProposalValidation.cs`, `dotnet/Foxwarm/Proposals/ProposalService.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Runs.cs`, `dotnet/Foxwarm/Proposals/FactPromotion.cs`, `dotnet/Foxwarm/Proposals/ReviewPrompts.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Review.cs`, `dotnet/Foxwarm/MessageRouter.UserProposals.cs`
+Files: `dotnet/Foxwarm/Proposals/ProposalModel.cs`, `dotnet/Foxwarm/Proposals/ProposalStore.cs`, `dotnet/Foxwarm/Proposals/ProposalValidation.cs`, `dotnet/Foxwarm/Proposals/ProposalService.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Runs.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Review.cs`, `dotnet/Foxwarm/Proposals/FactPromotion.cs`, `dotnet/Foxwarm/Proposals/ReviewPrompts.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Review.cs`, `dotnet/Foxwarm/MessageRouter.UserProposals.cs`
 
 Secondary files: `dotnet/Foxwarm/Sessions/AgentCatalog.Metadata.cs`, `dotnet/Foxwarm/Tools/MemoryTools.cs`, `dotnet/Foxwarm/Tools/Ctl/CtlCommands.json`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Models/ModelRequestScope.cs`, `dotnet/Foxwarm/Vector/VectorRows.cs`
 
@@ -69,6 +69,15 @@ Per Agent with `review.enabled` and `review.facts: weekly`, `ProposalService` st
 - **Recurrence rule (host-checked).** A proposal cites at least one pending fact, and its facts come from at least two Sessions or two Agents, or include a preference or decision the user stated.
 - **Ledger.** Facts of a filed proposal become `promoted(<id>)`; of a proposal matching a rejected one, `dropped(rejected:<id>)`; `covered` and `dropped` lists in the answer record their reason. Decided facts are shown in later runs only for recurrence.
 
+## Manual review
+
+`/review [msg#a-b | msg#n | B#id] [--session-id]` (`session review`, user ingress only) reviews a range of a Session's own history for lessons, on the Session's model and effort, as a review job of that Session. It needs `review.enabled` for the Session's Agent.
+
+- Without a range it covers raw seqs after the Session's review watermark through the newest message; with nothing new it asks for a range. A block locator covers that block's raw range. Watermarks are Main-owned, keyed by canonical Session ID, and advance to the reviewed range's end when the reviewer answered.
+- The instruction names the range, the friction scores of active summary blocks overlapping it ([D-context-block-execution-friction](../threads/context-compaction.md#d-context-block-execution-friction)), skills loaded in its active raw rows (the compaction skill-load scan), open, stale and recently rejected proposals of the Agent family, and, when part of the range is already summarized, how to recall it.
+- Memory and skill targets are limited to the Session's inheritance chain plus the framework addition; evidence must be `msg#` or `B#` locators of this Session. At most 3 proposals.
+- `/stop --review` cancels a running review; an ordinary Stop doesn't.
+
 ## Tests
 
-`ProposalStoreTests` covers the hash check and `--rebase`, stale proposals, skill-file creation and containment, the note handoff Task, duplicate occurrences and rejection, per-Agent settings and validator errors. `FactPromotionTests` drives a scripted provider through a fact run (unfiltered declarations in every round, refused `exec` and memory writes with no effect, an admitted memory read, a recurrence repair, ledger states, empty fact-review history), the weekly cooldown and opt-in, per-key and installation run limits, and gate admission in direct and `ctl` form.
+`ProposalStoreTests` covers the hash check and `--rebase`, stale proposals, skill-file creation and containment, the note handoff Task, duplicate occurrences and rejection, per-Agent settings and validator errors. `FactPromotionTests` drives a scripted provider through a fact run (unfiltered declarations in every round, refused `exec` and memory writes with no effect, an admitted memory read, a recurrence repair, ledger states, empty fact-review history), the weekly cooldown and opt-in, per-key and installation run limits, and gate admission in direct and `ctl` form. `SessionReviewTests` runs `/review` after a normal turn and checks the unchanged Session (history, version, cache key), identical instructions and declarations, the normal request's input as the review request's prefix, the refused call, the filed proposal and the watermark.

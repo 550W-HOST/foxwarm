@@ -280,7 +280,7 @@ internal sealed partial class SessionCompactor
         return summary.Trim() + "\n\n### Memory facts\n" + string.Join('\n', lines);
     }
 
-    private static IReadOnlyList<string> CompactedSkillNames(IEnumerable<HistoryMessage> consumed)
+    internal static IReadOnlyList<string> CompactedSkillNames(IEnumerable<HistoryMessage> consumed)
     {
         var names = new List<string>();
         foreach (var record in consumed)
