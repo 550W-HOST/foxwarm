@@ -5,7 +5,7 @@ Secondary/integration references: `package.json`, `package-lock.json`, `README.m
 
 ## Purpose and exports
 
-The installable `foxwarm` bin is a thin JavaScript frontend over existing C# configuration/model/journal/Archive owners. It does not load TypeScript backend libraries or run Main. Independent Multica remains a JavaScript client.
+The installable `foxwarm` bin is a thin JavaScript frontend over existing C# configuration/model/journal/Archive owners. It does not load TypeScript backend libraries or run Main.
 
 - `run(argv, streams?)` is the root dispatcher. No arguments/help show usage; version reads the root package version; unknown commands return usage exit 2.
 - `runModelCli(argv, options?)` parses options, handles help without Core/configuration, and forwards parsed metadata plus optional raw prompt stdin through `runCoreCli`. `main` maps usage errors to 2 and operational launch failures to 1.
@@ -26,6 +26,6 @@ Shell automation uses the production one-shot model request stack through `foxwa
 
 ## Tests and consumers
 
-`scripts/model.test.js` checks the public model entry against a loopback Responses peer, including timeout/retry, parent loss and tool-free journal export. `CliArchiveMigrationTests.cs` exercises public export artifacts and Source compatibility consumers. Multica retains separate HTTP/JSONL coverage.
+`scripts/model.test.js` checks the public model entry against a loopback Responses peer, including timeout/retry, parent loss and tool-free journal export. `CliArchiveMigrationTests.cs` exercises public export artifacts and Source compatibility consumers.
 
 The standalone Code Index generator invokes the public model command rather than maintaining its own provider/configuration implementation.

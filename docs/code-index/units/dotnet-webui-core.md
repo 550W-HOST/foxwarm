@@ -40,7 +40,7 @@ Optional `controlRequestId` is a nonempty string of at most 128 UTF-16 units, va
 
 Scoped responses omit the prompt snapshot and use role-safe Session/list DTOs. The shared live identity, default-administrator routes, text-only ingress and post-await/admission boundaries are canonical in [shared access](./dotnet-access-identities.md).
 
-Administrator `GET /api/sessions/{id}/state` and per-Session SSE use the same owner `BuildDto` and `WebUiContract.Event` projections as WebUI, not the internal diagnostic `State()` shape. SSE registers before `connected` and its initial state; live commits retain `type: message` so the unchanged shipped Multica bin receives model text, tool results and terminal channel errors. Diagnostic-only request-progress is not a public event; ordinary model-stream events remain unchanged. Keepalives recheck scoped authority; disconnect, deletion and host stop release the owner subscription. Administrator access remains full, while scoped identities retain the existing per-Session stream allowlist and cannot read the administrator state/debug routes. No second bridge protocol or durable replay is introduced.
+Administrator `GET /api/sessions/{id}/state` and per-Session SSE use the same owner `BuildDto` and `WebUiContract.Event` projections as WebUI, not the internal diagnostic `State()` shape. SSE registers before sending `connected` and its initial state. Live commits deliver model text, tool results and terminal channel errors in `type: message` envelopes. Diagnostic-only request-progress is not a public event; ordinary model-stream events remain unchanged. Keepalives recheck scoped authority; disconnect, deletion and host stop release the owner subscription. Administrator access remains full, while scoped identities retain the existing per-Session stream allowlist and cannot read the administrator state/debug routes. SSE has no durable replay.
 
 ## Conversation request metadata
 
@@ -48,6 +48,6 @@ The original Conversation projection is merged from the retained frontend rather
 
 ## Tests
 
-`npm run test:published` exercises the unchanged public Multica bin against an owned HTTP/SSE peer and the original App against published Main.
+`npm run test:published` exercises the original App against published Main.
 
 `WebUiStartupTests` covers normal listener startup and management token handling. `WebUiAccessTests` and `mainHostScopedAccess.e2e.mjs` cover administrator and scoped access.
