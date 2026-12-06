@@ -26,17 +26,22 @@ async function buildFixtureBundle() {
     function SidebarFixture() {
       const [view, setView] = useState('session')
       const noop = () => {}
+      const mobileList = location.search === '?mobile-list'
       return React.createElement('div', { style: { width: 'min(340px, 100vw)', height: '100dvh' } },
-        React.createElement(location.search === '?mobile-list' ? SessionList : Sidebar, {
+        React.createElement(mobileList ? SessionList : Sidebar, {
           sessions: Array.from({ length: 50 }, (_, i) => ({ id: 'demo/s' + i, displayName: 'Session ' + i, messageCount: 2, lastMessageTime: 100-i, parentSessionId: null })),
           agents: [], currentSession: 'demo/s0', currentView: view,
           onSelectSession: noop, onSelectArchitecture: noop, onSelectSearch: noop, onSelectSetup: () => setView('setup'), onSelectLogs: () => setView('logs'),
-          nodesMenu: {
+          ...(mobileList ? {
+            renderPage: () => null, nodeTargets: [], codePath: '/', codeNodeId: 'master', codeOpenInNewWindow: false,
+            onRefreshNodeTargets: noop, onOpenCode: noop, onCodeNodeChange: noop, onCodePathChange: noop,
+            onCodeOpenInNewWindowChange: noop, onCreateTerminalTab: noop,
+          } : { nodesMenu: {
             nodeTargets: [], onRefreshNodeTargets: noop, current: { nodeId: 'master', cwd: '/' },
             openInNewWindow: false, onOpenInNewWindowChange: noop, onOpenCode: noop, onOpenTerminal: noop,
             pending: { items: [], total: 0, nextOffset: null, offset: 0, setOffset: noop, error: '', refresh: async () => {}, watch: () => noop, interval: 30000 },
             onNodesChanged: async () => {}, onOpenAllNodes: noop, active: false,
-          },
+          } }),
           onCreateAgent: async () => {}, onCreateSession: async () => {}, onToggleCollapsed: noop,
           idleNotificationModes: {}, onToggleIdleNotificationMode: noop,
         })
