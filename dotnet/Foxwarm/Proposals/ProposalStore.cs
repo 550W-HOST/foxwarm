@@ -56,6 +56,22 @@ internal sealed class ProposalStore : IDisposable
 
     internal Func<long> Clock { get; set; } = () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
 
+    // Called after a proposal or run row changes, outside the store lock. The WebUI turns it
+    // into a data-free realtime notice and rereads through its routes.
+    internal Action? Changed { get; set; }
+
+    private void Notify()
+    {
+        try
+        {
+            Changed?.Invoke();
+        }
+        catch (Exception error)
+        {
+            MainLog.Diagnostic("Proposal change notice failed: " + MainLog.SafeFailure(error));
+        }
+    }
+
     private SqliteConnection Open()
     {
         if (connection is not null)
@@ -88,6 +104,19 @@ internal sealed class ProposalStore : IDisposable
     // occurrence, a rejected one is left alone. Returns the stored or matched proposal and
     // whether it was new.
     internal (Proposal Proposal, bool Created) File(
+        ProposalDraft draft,
+        string source,
+        string sourceAgent,
+        string? sourceSessionId,
+        string? runId
+    )
+    {
+        var filed = FileLocked(draft, source, sourceAgent, sourceSessionId, runId);
+        Notify();
+        return filed;
+    }
+
+    private (Proposal Proposal, bool Created) FileLocked(
         ProposalDraft draft,
         string source,
         string sourceAgent,
@@ -193,6 +222,27 @@ internal sealed class ProposalStore : IDisposable
         }
     }
 
+    // Proposals filed by these runs (their own new proposals, not later occurrences).
+    internal IReadOnlyList<Proposal> ByRuns(IEnumerable<string> runIds)
+    {
+        lock (gate)
+        {
+            using var command = Open().CreateCommand();
+            var ids = runIds.Distinct(StringComparer.Ordinal).ToArray();
+            if (ids.Length == 0)
+                return [];
+            command.CommandText =
+                "SELECT payload FROM proposals WHERE "
+                + InList(command, "json_extract(payload,'$.runId')", "$r", ids)
+                + " ORDER BY created_at";
+            var result = new List<Proposal>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                result.Add(Parse(reader.GetString(0)));
+            return result;
+        }
+    }
+
     // Replaces a stored proposal when its status is still `expected`; false when another
     // decision got there first.
     internal bool Update(Proposal proposal, params string[] expected)
@@ -209,7 +259,20 @@ internal sealed class ProposalStore : IDisposable
                 return false;
             Write(db, tx, proposal with { UpdatedAt = Clock() });
             tx.Commit();
-            return true;
+        }
+        Notify();
+        return true;
+    }
+
+    // How many proposals have this status, for the WebUI's open count.
+    internal int Count(string status)
+    {
+        lock (gate)
+        {
+            using var command = Open().CreateCommand();
+            command.CommandText = "SELECT COUNT(*) FROM proposals WHERE status=$status";
+            command.Parameters.AddWithValue("$status", status);
+            return Convert.ToInt32(command.ExecuteScalar());
         }
     }
 
@@ -265,6 +328,12 @@ internal sealed class ProposalStore : IDisposable
                 (proposal.Occurrences ?? []).Select(item => (JsonNode?)item.DeepClone()).ToArray()
             ),
         };
+        if (proposal.AppliedEdits is { } applied)
+            result["appliedEdits"] = new JsonArray(
+                applied.Select(edit => (JsonNode?)edit.ToJson()).ToArray()
+            );
+        if (proposal.AppliedContent is { } appliedContent)
+            result["appliedContent"] = appliedContent;
         return result;
     }
 
@@ -278,13 +347,7 @@ internal sealed class ProposalStore : IDisposable
             ProposalTarget.FromJson(value["target"]!.AsObject()),
             Text("rule") ?? "",
             Text("reason") ?? "",
-            (value["edits"] as JsonArray ?? [])
-                .OfType<JsonObject>()
-                .Select(edit => new ProposalEdit(
-                    SessionWait.Text(edit["oldText"]) ?? "",
-                    SessionWait.Text(edit["newText"]) ?? ""
-                ))
-                .ToArray(),
+            Edits(value["edits"] as JsonArray ?? []),
             Text("content"),
             Text("confidence"),
             (value["evidence"] as JsonArray ?? [])
@@ -311,9 +374,20 @@ internal sealed class ProposalStore : IDisposable
             (value["occurrences"] as JsonArray ?? [])
                 .OfType<JsonObject>()
                 .Select(item => (JsonObject)item.DeepClone())
-                .ToArray()
+                .ToArray(),
+            value["appliedEdits"] is JsonArray applied ? Edits(applied) : null,
+            Text("appliedContent")
         );
     }
+
+    private static ProposalEdit[] Edits(JsonArray value) =>
+        value
+            .OfType<JsonObject>()
+            .Select(edit => new ProposalEdit(
+                SessionWait.Text(edit["oldText"]) ?? "",
+                SessionWait.Text(edit["newText"]) ?? ""
+            ))
+            .ToArray();
 
     // ---- Run ledger ----
 
@@ -342,6 +416,7 @@ internal sealed class ProposalStore : IDisposable
             command.Parameters.AddWithValue("$at", run.StartedAt);
             command.ExecuteNonQuery();
         }
+        Notify();
         return run;
     }
 
@@ -359,32 +434,62 @@ internal sealed class ProposalStore : IDisposable
             command.Parameters.AddWithValue("$count", proposals);
             command.ExecuteNonQuery();
         }
+        Notify();
     }
 
     // The newest run of a kind for an Agent, or null.
-    internal ReviewRun? LastRun(string kind, string agent)
+    internal ReviewRun? LastRun(string kind, string agent) =>
+        Runs(agent, null, kind, 1).FirstOrDefault();
+
+    // Runs newest first, of one Agent or one Session, optionally of one kind.
+    internal IReadOnlyList<ReviewRun> Runs(
+        string? agent,
+        string? sessionId,
+        string? kind,
+        int limit
+    )
     {
         lock (gate)
         {
             using var command = Open().CreateCommand();
+            var where = new List<string>();
+            if (agent is not null)
+            {
+                where.Add("agent=$agent");
+                command.Parameters.AddWithValue("$agent", agent);
+            }
+            if (sessionId is not null)
+            {
+                where.Add("session_id=$session");
+                command.Parameters.AddWithValue("$session", sessionId);
+            }
+            if (kind is not null)
+            {
+                where.Add("kind=$kind");
+                command.Parameters.AddWithValue("$kind", kind);
+            }
             command.CommandText =
-                "SELECT id,kind,agent,session_id,started_at,finished_at,status,detail,proposals FROM review_runs WHERE kind=$kind AND agent=$agent ORDER BY started_at DESC LIMIT 1";
-            command.Parameters.AddWithValue("$kind", kind);
-            command.Parameters.AddWithValue("$agent", agent);
+                "SELECT id,kind,agent,session_id,started_at,finished_at,status,detail,proposals FROM review_runs"
+                + (where.Count == 0 ? "" : " WHERE " + string.Join(" AND ", where))
+                + " ORDER BY started_at DESC,id LIMIT $limit";
+            command.Parameters.AddWithValue("$limit", limit);
             using var reader = command.ExecuteReader();
-            return reader.Read()
-                ? new ReviewRun(
-                    reader.GetString(0),
-                    reader.GetString(1),
-                    reader.GetString(2),
-                    reader.IsDBNull(3) ? null : reader.GetString(3),
-                    reader.GetInt64(4),
-                    reader.IsDBNull(5) ? null : reader.GetInt64(5),
-                    reader.GetString(6),
-                    reader.IsDBNull(7) ? null : reader.GetString(7),
-                    reader.GetInt32(8)
-                )
-                : null;
+            var result = new List<ReviewRun>();
+            while (reader.Read())
+                result.Add(
+                    new ReviewRun(
+                        reader.GetString(0),
+                        reader.GetString(1),
+                        reader.GetString(2),
+                        reader.IsDBNull(3) ? null : reader.GetString(3),
+                        reader.GetInt64(4),
+                        reader.IsDBNull(5) ? null : reader.GetInt64(5),
+                        reader.GetString(6),
+                        reader.IsDBNull(7) ? null : reader.GetString(7),
+                        reader.GetInt32(8)
+                    )
+                );
+            return result;
         }
     }
 
@@ -515,6 +620,27 @@ internal sealed class ProposalStore : IDisposable
             }
             tx.Commit();
             return changed;
+        }
+    }
+
+    // Where a fact was recorded: each Session and block of its occurrences, for evidence links.
+    internal IReadOnlyList<(string SessionId, long BlockId, string Kind, string Text)> FactSources(
+        string hash
+    )
+    {
+        lock (gate)
+        {
+            using var command = Open().CreateCommand();
+            command.CommandText =
+                "SELECT session_id,block_id,kind,text FROM fact_ledger WHERE hash=$h ORDER BY created_at LIMIT 20";
+            command.Parameters.AddWithValue("$h", hash);
+            var result = new List<(string, long, string, string)>();
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                result.Add(
+                    (reader.GetString(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3))
+                );
+            return result;
         }
     }
 

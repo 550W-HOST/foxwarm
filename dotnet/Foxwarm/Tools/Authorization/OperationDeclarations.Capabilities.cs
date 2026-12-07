@@ -319,6 +319,20 @@ internal static partial class OperationDeclarations
         Control("set_session_model", "settings"),
         Control("set_session_child_model", "settings"),
         Control("set_session_compact_threshold", "settings"),
+        // A review reads the Session's history in a detached job of that Session; reviewing
+        // another Session needs the caller's view of it.
+        Declare(
+            "builtin:review_session",
+            [Call(Op("session.view", "targetSession=target-session"))],
+            [
+                Primary(),
+                Sub(
+                    "target-view",
+                    "builtin:view_session",
+                    "view of the reviewed Session when it is not the caller's own"
+                ),
+            ]
+        ),
         Declare(
             "builtin:move_session",
             [
@@ -372,6 +386,45 @@ internal static partial class OperationDeclarations
         ),
         // Agents.
         Simple("builtin:list_agents", Op("agent.list")),
+        // Proposals of the caller's Agent family. Deciding one is checked as the caller's own
+        // write of the target file, or its own Task creation for a note (ProposalTools.Requests).
+        Declare(
+            "builtin:proposals",
+            [
+                Branch("list", "list", Op("agent.view", "targetAgent=named-agent")),
+                Branch("show", "show", Op("agent.view", "targetAgent=caller-agent")),
+                Branch("accept", "accept", Op("agent.view", "targetAgent=caller-agent")),
+                Branch("reject", "reject", Op("agent.view", "targetAgent=caller-agent")),
+                Branch("facts", "facts", Op("agent.view", "targetAgent=caller-agent")),
+            ],
+            [
+                Primary(),
+                Sub(
+                    "memory-write",
+                    "builtin:edit_memory",
+                    "the caller's own edit_memory of each replacement in the target memory file",
+                    "action:accept|reject"
+                ),
+                Sub(
+                    "file-edit",
+                    "node:edit",
+                    "the caller's own edit of the target skill file or framework addition on master",
+                    "action:accept|reject"
+                ),
+                Sub(
+                    "file-create",
+                    "node:write",
+                    "the caller's own write of a new skill file on master",
+                    "action:accept|reject"
+                ),
+                Sub(
+                    "handoff-task",
+                    "builtin:task",
+                    "the caller's own creation of the Task that hands a note over",
+                    "action:accept|reject"
+                ),
+            ]
+        ),
         Declare(
             "builtin:skill",
             [

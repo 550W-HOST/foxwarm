@@ -1306,6 +1306,10 @@ internal sealed partial class SessionToolExecutor(
         handlers["submit_compact_plan"] = (owner, args, token) =>
             owner.SubmitCompactPlanAsync(args, token);
         handlers["task"] = (owner, args, token) => owner.ExecuteTaskAsync(args, token);
+        handlers[Foxwarm.Proposals.ProposalTools.Name] = (owner, args, token) =>
+            Foxwarm.Proposals.ProposalTools.ExecuteAsync(owner.Manager, owner.Hosted, args, token);
+        handlers[Foxwarm.Proposals.ProposalTools.ReviewName] = (owner, args, token) =>
+            Foxwarm.Proposals.ProposalTools.ReviewAsync(owner.Manager, owner.Hosted, args, token);
         foreach (
             var name in new[]
             {

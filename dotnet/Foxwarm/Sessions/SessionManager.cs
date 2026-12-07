@@ -276,6 +276,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             definitions.Add(definition);
         foreach (var definition in SessionSettingsDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
+        foreach (var definition in Foxwarm.Proposals.ProposalTools.Definitions())
+            definitions.Add(definition?.DeepClone());
         definitions.Add(CompactToolDefinition.Definition());
         definitions.Add(CompactPrompt.ToolDefinition());
         foreach (var definition in UnifiedToolDefinitions.All())

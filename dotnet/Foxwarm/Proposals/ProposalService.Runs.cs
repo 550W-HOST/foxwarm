@@ -109,6 +109,7 @@ internal sealed partial class ProposalService
             {
                 running.TryRemove(new KeyValuePair<string, CancellationTokenSource>(key, source));
                 source.Dispose();
+                RaiseChanged();
             }
             if (report is not null)
                 try
@@ -122,6 +123,7 @@ internal sealed partial class ProposalService
         });
         tasks[task] = 0;
         _ = task.ContinueWith(done => tasks.TryRemove(done, out _), TaskScheduler.Default);
+        RaiseChanged();
         return true;
     }
 

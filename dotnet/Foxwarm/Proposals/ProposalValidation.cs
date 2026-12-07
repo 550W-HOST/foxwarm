@@ -133,7 +133,7 @@ internal sealed class ProposalValidator
     private const int RuleLimit = 1200;
     private const int ReasonLimit = 400;
     private const int DetailsLimit = 4000;
-    private const int ContentLimit = 20000;
+    internal const int ContentLimit = 20000;
 
     internal required ProposalTargets Targets { get; init; }
     internal required int MaxProposals { get; init; }

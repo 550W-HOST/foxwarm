@@ -69,6 +69,17 @@ internal static partial class OperationDeclarations
         ),
         Site(Auth, "SecretFactsAsync", 1, Assess, "builtin:set_config#candidate-read"),
         Site(
+            "Proposals/ProposalTools.cs",
+            "AuthorizeAsync",
+            1,
+            Tool,
+            "builtin:proposals#memory-write",
+            "builtin:proposals#file-edit",
+            "builtin:proposals#file-create",
+            "builtin:proposals#handoff-task"
+        ),
+        Site("Proposals/ProposalTools.cs", "ReviewAsync", 1, Tool, "builtin:review_session#target-view"),
+        Site(
             Staging,
             "RequireCreationTargetAsync",
             1,

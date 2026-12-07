@@ -91,10 +91,16 @@ internal sealed record Proposal(
     string? DecidedBy = null,
     string? DecisionNote = null,
     JsonObject? Handoff = null,
-    IReadOnlyList<JsonObject>? Occurrences = null
+    IReadOnlyList<JsonObject>? Occurrences = null,
+    // Set when the person deciding changed the proposal before accepting it: the replacements
+    // (or, for a created file, the content) that were applied instead of the proposed ones.
+    IReadOnlyList<ProposalEdit>? AppliedEdits = null,
+    string? AppliedContent = null
 )
 {
     internal string TargetAgent => Draft.Target.Agent;
+
+    internal bool Edited => AppliedEdits is not null || AppliedContent is not null;
 }
 
 internal static class ProposalStatuses

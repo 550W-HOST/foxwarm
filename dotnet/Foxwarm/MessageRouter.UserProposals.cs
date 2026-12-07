@@ -111,19 +111,8 @@ internal sealed partial class MessageRouter
         return text.ToString().TrimEnd();
     }
 
-    // Every Agent a memory or skill edit reaches: the owner and the Agents inheriting from it.
-    private IEnumerable<string> Reaches(ProposalDraft draft)
-    {
-        if (draft.Target.Agent == ProposalTargets.Framework)
-            return ["every Agent"];
-        var agents = runtime.Manager.AgentStore;
-        var seen = new List<string> { draft.Target.Agent };
-        for (var index = 0; index < seen.Count; index++)
-            foreach (var inheritor in agents.Inheritors(seen[index]))
-                if (!seen.Contains(inheritor))
-                    seen.Add(inheritor);
-        return seen;
-    }
+    private IEnumerable<string> Reaches(ProposalDraft draft) =>
+        Proposals.Reaches(draft) ?? ["every Agent"];
 
     private async Task ProposalsAcceptAsync(UserCommand command)
     {
@@ -133,7 +122,7 @@ internal sealed partial class MessageRouter
         {
             result = await Proposals.AcceptAsync(
                 id,
-                Actor(command),
+                ProposalDecider.Administrator(runtime.Manager, Actor(command)),
                 command.Flag("rebase"),
                 command.Text("sessionId"),
                 command.Text("note")?.Trim() is { Length: > 0 } note ? note : null
@@ -161,7 +150,11 @@ internal sealed partial class MessageRouter
         var id = command.Text("proposalId")!;
         try
         {
-            Proposals.Reject(id, Actor(command), command.Text("note"));
+            await Proposals.RejectAsync(
+                id,
+                ProposalDecider.Administrator(runtime.Manager, Actor(command)),
+                command.Text("note")
+            );
         }
         catch (InvalidDataException error)
         {

@@ -834,6 +834,7 @@
           "kind": "flag",
           "help": "Cancel a running review instead of stopping the run.",
           "ingress": [
+            "model",
             "user"
           ]
         }
@@ -910,6 +911,7 @@
       "summary": "Review this Session's recent work for lasting memory and skill lessons.",
       "help": "Runs in the background on the Session's own model without changing its conversation, and files proposals for /proposals. Without a range it reviews everything since the last review. Needs review on for the Session's Agent.",
       "ingress": [
+        "model",
         "user"
       ],
       "user": {
@@ -917,7 +919,8 @@
         "session": "required"
       },
       "target": {
-        "local": "user"
+        "source": "builtin",
+        "name": "review_session"
       },
       "params": [
         {
@@ -932,7 +935,16 @@
           "kind": "flag",
           "help": "Session to review. Defaults to this conversation's Session."
         }
-      ]
+      ],
+      "copy": {
+        "model": {
+          "summary": "Review a Session's recent work for lasting memory and skill lessons. Results become proposals.",
+          "help": "",
+          "params": {
+            "sessionId": "Session to review. Defaults to this Session."
+          }
+        }
+      }
     },
     {
       "path": "session model",
@@ -4299,6 +4311,7 @@
       "summary": "List proposals for an Agent.",
       "help": "Shows proposals filed under the Agent and those made from its Sessions.",
       "ingress": [
+        "model",
         "user"
       ],
       "user": {
@@ -4306,7 +4319,11 @@
         "session": "optional"
       },
       "target": {
-        "local": "user"
+        "source": "builtin",
+        "name": "proposals",
+        "fixed": {
+          "action": "list"
+        }
       },
       "params": [
         {
@@ -4328,12 +4345,23 @@
           ],
           "help": "Proposals with this status. Defaults to open."
         }
-      ]
+      ],
+      "copy": {
+        "model": {
+          "summary": "List memory and skill proposals for an Agent in this Session's Agent family.",
+          "help": "",
+          "params": {
+            "agentName": "Agent whose proposals to list. Defaults to this Session's Agent.",
+            "status": "Proposals with this status. Defaults to open."
+          }
+        }
+      }
     },
     {
       "path": "proposals show",
       "summary": "Show a proposal with its diff and evidence.",
       "ingress": [
+        "model",
         "user"
       ],
       "user": {
@@ -4341,7 +4369,11 @@
         "session": "optional"
       },
       "target": {
-        "local": "user"
+        "source": "builtin",
+        "name": "proposals",
+        "fixed": {
+          "action": "show"
+        }
       },
       "params": [
         {
@@ -4351,13 +4383,23 @@
           "required": true,
           "help": "Proposal ID from `/proposals list`."
         }
-      ]
+      ],
+      "copy": {
+        "model": {
+          "summary": "Show a proposal with its diff and evidence.",
+          "help": "",
+          "params": {
+            "proposalId": "Proposal ID from `ctl proposals list`."
+          }
+        }
+      }
     },
     {
       "path": "proposals accept",
       "summary": "Accept a proposal.",
       "help": "A memory or skill proposal is applied to its file. A note becomes a Task for a Session of its Agent, which decides how to carry it out.",
       "ingress": [
+        "model",
         "user"
       ],
       "user": {
@@ -4365,7 +4407,11 @@
         "session": "optional"
       },
       "target": {
-        "local": "user"
+        "source": "builtin",
+        "name": "proposals",
+        "fixed": {
+          "action": "accept"
+        }
       },
       "params": [
         {
@@ -4393,12 +4439,25 @@
           "kind": "rest",
           "help": "Optional note: the rest of the text."
         }
-      ]
+      ],
+      "copy": {
+        "model": {
+          "summary": "Apply a proposal the user decided to accept.",
+          "help": "Call this only after the user has decided to accept the proposal. A memory or skill edit is applied with this Session's own permission to edit that file. A note becomes a Task for the Session that should carry it out.",
+          "params": {
+            "proposalId": "Proposal ID from `ctl proposals list`.",
+            "rebase": "Apply even though the target file changed since the proposal was made, when every edit still applies.",
+            "sessionId": "For a note: the Session to hand it to. Defaults to the main Session of the note's Agent.",
+            "note": "Optional note recorded with the decision."
+          }
+        }
+      }
     },
     {
       "path": "proposals reject",
       "summary": "Reject a proposal; later reviews won't propose it again.",
       "ingress": [
+        "model",
         "user"
       ],
       "user": {
@@ -4406,7 +4465,11 @@
         "session": "optional"
       },
       "target": {
-        "local": "user"
+        "source": "builtin",
+        "name": "proposals",
+        "fixed": {
+          "action": "reject"
+        }
       },
       "params": [
         {
@@ -4422,13 +4485,24 @@
           "kind": "rest",
           "help": "Optional reason: the rest of the text."
         }
-      ]
+      ],
+      "copy": {
+        "model": {
+          "summary": "Reject a proposal the user decided to reject; later reviews won't propose it again.",
+          "help": "",
+          "params": {
+            "proposalId": "Proposal ID from `ctl proposals list`.",
+            "note": "Optional reason, shown to later reviews."
+          }
+        }
+      }
     },
     {
       "path": "proposals facts",
       "summary": "Run fact promotion for an Agent family now.",
       "help": "Reads recent memory facts of the Agent and the Agents it shares inherited memory with, and files proposals for lessons that recur. Needs review on for the Agent.",
       "ingress": [
+        "model",
         "user"
       ],
       "user": {
@@ -4436,16 +4510,30 @@
         "session": "optional"
       },
       "target": {
-        "local": "user"
+        "source": "builtin",
+        "name": "proposals",
+        "fixed": {
+          "action": "facts"
+        }
       },
       "params": [
         {
           "name": "agentName",
           "type": "string",
           "kind": "flag",
-          "help": "Agent whose family to read. Defaults to the Agent of this conversation's Session, or main."
+          "help": "Agent whose family to read. Defaults to the Agent of this conversation's Session, or main.",
+          "ingress": [
+            "user"
+          ]
         }
-      ]
+      ],
+      "copy": {
+        "model": {
+          "summary": "Run fact promotion for this Session's Agent family now. It runs model requests; start it only when asked.",
+          "help": "",
+          "params": {}
+        }
+      }
     },
     {
       "path": "proposals settings",

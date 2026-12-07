@@ -233,6 +233,7 @@ internal sealed partial class WebUIChannel(
         RegisterHistoryRoutes(app);
         RegisterTaskRoutes(app);
         RegisterTimerRoutes(app);
+        RegisterProposalRoutes(app);
         RegisterUsageRoutes(app);
         RegisterRedactionRoutes(app);
         RegisterActivityRoutes(app);

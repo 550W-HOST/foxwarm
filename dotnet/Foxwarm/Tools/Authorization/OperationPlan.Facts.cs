@@ -111,6 +111,7 @@ internal sealed partial record OperationPlan
             "target-session" or "timer-owner" => ["sessionId"],
             "agent-or-caller" => ["agentName"],
             "skill-agent" => ["agentName"],
+            "named-agent" => ["agentName"],
             "timer-kind" => ["action"],
             "placement" or "child-node" or "session-node" => ["node", "agentName"],
             "recall-mode" => ["vector_query"],
@@ -166,6 +167,7 @@ internal sealed partial record OperationPlan
             case "timer-owner":
             case "agent-or-caller":
             case "skill-agent":
+            case "named-agent":
             case "has-secret-questions":
             case "session-scope":
                 return ("request", []);
