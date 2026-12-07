@@ -100,7 +100,7 @@ Per Agent with `review.enabled` and `review.facts: weekly`, `ProposalService` st
 
 ## WebUI status
 
-A review writes nothing to its Session, so the WebUI never reads review state from a Session row. `ProposalStore.Changed` (proposal filed or updated, run started or finished) and `ProposalService` (settings, run start and end) raise `ProposalService.Changed`; `WebUiRealtime` turns it into a data-free `proposals-changed` notice for list subscribers (administrator only), and clients reread `/api/proposals*` and `/api/sessions/{id}/review` (running flag from the run table, latest runs from `review_runs`, the produced proposals by `runId`). The routes are in [WebUI Proposals](./webui-proposals.md).
+A review writes nothing to its Session, so the WebUI never reads review state from a Session row. `ProposalStore.Changed` (proposal filed or updated, run started or finished) and `ProposalService` (settings, run start and end) raise `ProposalService.Changed`; `WebUiRealtime` turns it into a data-free `proposals-changed` notice for list subscribers (administrator only), and clients reread `/api/proposals*`. Running reviews come with the installation-wide `GET /api/proposals/summary` (`ProposalService.RunningReviews`, the in-memory run registry), so opening a Session reads nothing; `/api/sessions/{id}/review` (latest runs from `review_runs`, the produced proposals by `runId`) is read for a finished review's result. The routes are in [WebUI Proposals](./webui-proposals.md).
 
 ## Tests
 

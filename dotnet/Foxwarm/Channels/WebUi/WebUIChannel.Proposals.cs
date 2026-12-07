@@ -354,6 +354,33 @@ internal sealed partial class WebUIChannel
 
     private void RegisterProposalRoutes(WebApplication app)
     {
+        // The installation-wide state every administrator page shows: the open count for the
+        // navigation entry and the Sessions with a running review for their review bars. One read
+        // serves both, so opening a Session adds no request.
+        app.MapGet(
+            "/api/proposals/summary",
+            () =>
+            {
+                try
+                {
+                    var service = sessions.Proposals;
+                    return Results.Json(
+                        new JsonObject
+                        {
+                            ["openCount"] = service.Store.Count(ProposalStatuses.Open),
+                            ["reviewing"] = new JsonArray(
+                                service.RunningReviews().Select(id => (JsonNode?)id).ToArray()
+                            ),
+                        }
+                    );
+                }
+                catch (Exception error)
+                {
+                    return ProposalFailure(error);
+                }
+            }
+        );
+
         app.MapGet(
             "/api/proposals",
             (HttpRequest request) =>

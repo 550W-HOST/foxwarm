@@ -98,7 +98,7 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
     }
     const order = [...crawlFirst, ...ids.filter(id => !crawlFirst.includes(id))]
     for (const id of order) await visit(`#tab/chat:${id}`)
-    for (const tab of ['system:tasks', 'system:agents', 'system:search', 'system:setup', 'system:logs']) await visit(`#tab/${tab}`)
+    for (const tab of ['system:tasks', 'system:proposals', 'system:agents', 'system:search', 'system:setup', 'system:logs']) await visit(`#tab/${tab}`)
     await visit('#nodes')
   } finally {
     await browser.close()

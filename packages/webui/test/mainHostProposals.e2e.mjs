@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Proposals in the administrator WebUI against an owned Main: turn review on for an Agent, review a
 // Session from its menu, then accept, accept after a rebase confirmation, edit then accept and
-// reject the proposals it produced; a second review is cancelled from the Session's review bar.
+// reject the proposals it produced; a second review shows in another tab and after a reload, and
+// is cancelled from that tab's review bar. Opening Sessions reads no per-Session review state.
 // FOXWARM_PROPOSALS_SHOTS=<dir> also saves screenshots, in FOXWARM_PROPOSALS_LOCALE (en, zh-CN)
 // and FOXWARM_PROPOSALS_THEME (light, dark). All data is fictional.
 import assert from 'node:assert/strict'
@@ -92,6 +93,19 @@ try {
   await send('one')
 
   page = await fixture.openApp()
+  const reviewReads = []
+  const recordReads = (target, label) => target.on('request', request => {
+    const path = new URL(request.url()).pathname
+    if (request.method() === 'GET' && /^\/api\/sessions\/[^/]+\/review$/.test(path)) reviewReads.push(label + ' ' + path)
+  })
+  recordReads(page, 'first')
+  // Switching Sessions adds no review read: running reviews come with the installation-wide summary.
+  for (const id of ['harbor/main', 'harbor-docs/main', SESSION]) {
+    await page.evaluate(value => window.foxwarmTest.switchToSession(value), id)
+    await page.waitForFunction(value => decodeURIComponent(location.hash).endsWith(value), {}, id)
+    await page.waitForNetworkIdle({ idleTime: 300, timeout: 10000 }).catch(() => {})
+  }
+  assert.deepEqual(reviewReads, [])
   // The navigation entry opens an empty view that says review is off and offers settings.
   await click('[data-sidebar-nav="proposals"]')
   await page.waitForSelector('[data-proposals-empty] [data-proposal-open-settings]', { visible: true })
@@ -112,6 +126,8 @@ try {
   await page.waitForSelector('[data-session-review="running"]', { visible: true })
   await shot('02-review-running')
   await page.waitForSelector('[data-session-review-show]', { visible: true, timeout: 30000 })
+  // The finished review's result is the one per-Session read.
+  assert.equal(reviewReads.length, 1, reviewReads.join(', '))
   await shot('03-review-finished')
   await click('[data-session-review-show]')
   await page.waitForSelector('[data-proposal-run-filter]', { visible: true })
@@ -180,16 +196,34 @@ try {
   await click(`[data-proposal-detail="${note}"] [data-proposal-close]`)
   await page.waitForSelector('[data-proposals-empty]', { visible: true })
 
-  // A second review is cancelled from the Session's review bar.
+  // A second review started here shows in another tab, and there again after a reload while it
+  // runs; that tab cancels it, and both show the outcome.
   holdReviews = true
   const before = reviews.length
   await send('two')
+  const other = await page.browser().newPage()
+  await other.setViewport({ width: 1440, height: 900 })
+  recordReads(other, 'other')
+  const openOther = async () => {
+    await other.goto(fixture.origin + '/#tab/chat:' + SESSION, { waitUntil: 'networkidle0' })
+    await other.waitForSelector(`[data-session-id="${SESSION}"]`, { visible: true })
+  }
+  await openOther()
+  // A background tab doesn't render; each step brings its page to the front.
+  await page.bringToFront()
   await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
   await click('[data-context-menu-key="review"]')
   await page.waitForSelector('[data-session-review-cancel]', { visible: true })
   await until(async () => reviews.length === before + 1, 'second review request')
-  await click('[data-session-review-cancel]')
+  await other.bringToFront()
+  await other.waitForSelector('[data-session-review="running"]', { visible: true })
+  await openOther()
+  await other.waitForSelector('[data-session-review="running"]', { visible: true })
+  await other.click('[data-session-review-cancel]')
+  await other.waitForSelector('[data-session-review-result="cancelled"]', { visible: true, timeout: 30000 })
+  await page.bringToFront()
   await page.waitForSelector('[data-session-review-result="cancelled"]', { visible: true, timeout: 30000 })
+  await other.close()
   const status = (await fixture.api('GET', route(SESSION) + '/review')).body
   assert.equal(status.running, false); assert.equal(status.runs[0].status, 'cancelled')
 

@@ -101,6 +101,7 @@ public sealed class WebUiProposalRoutesTests
             var denied = new List<HttpResponseMessage>
             {
                 await http.GetAsync("/api/proposals"),
+                await http.GetAsync("/api/proposals/summary"),
                 await http.GetAsync($"/api/proposals/{proposal.Id}"),
                 await http.PostAsJsonAsync(
                     $"/api/proposals/{proposal.Id}/accept",
@@ -130,6 +131,9 @@ public sealed class WebUiProposalRoutesTests
             var list = (await http.GetFromJsonAsync<JsonObject>("/api/proposals"))!;
             Assert.Equal(1, list["openCount"]!.GetValue<int>());
             Assert.Equal(proposal.Id, list["proposals"]![0]!["id"]!.GetValue<string>());
+            var summary = (await http.GetFromJsonAsync<JsonObject>("/api/proposals/summary"))!;
+            Assert.Equal(1, summary["openCount"]!.GetValue<int>());
+            Assert.Empty(summary["reviewing"]!.AsArray());
 
             // The target changed elsewhere: the detail shows the rebased context, and accepting
             // needs the second confirmation.

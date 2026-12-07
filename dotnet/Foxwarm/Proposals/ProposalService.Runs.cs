@@ -56,6 +56,13 @@ internal sealed partial class ProposalService
 
     internal bool IsRunning(string key) => running.ContainsKey(key);
 
+    // Sessions with a running review; fact-promotion runs are keyed by Agent and left out.
+    internal IReadOnlyList<string> RunningReviews() =>
+        running
+            .Keys.Where(key => !key.StartsWith("facts:", StringComparison.Ordinal))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+
     internal bool Cancel(string key)
     {
         if (!running.TryGetValue(key, out var source))

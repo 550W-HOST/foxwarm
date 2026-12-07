@@ -1,7 +1,7 @@
 // Memory and skill proposals: the administrator WebUI's client for the Proposals routes. Lists
 // and review status reload on the shared realtime connection's `proposals-changed` notice; the
 // notice carries no data.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { makeApiUrl } from './config'
 import { webUiRealtime } from './realtime'
 
@@ -49,6 +49,9 @@ export type ProposalAgent = {
 }
 
 export type ProposalList = { proposals: Proposal[]; openCount: number; agents: ProposalAgent[] }
+
+/** Installation-wide: the open count and the Sessions with a running review. */
+export type ProposalSummary = { openCount: number; reviewing: string[] }
 
 export type PreviewState = 'applies' | 'rebase' | 'stale' | 'note' | 'decided'
 export type PreviewEdit = ProposalEdit & { before?: string; after?: string }
@@ -115,6 +118,7 @@ const send = <T>(path: string, method: string, body?: unknown) =>
   request<T>(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body ?? {}) })
 
 export const proposalsApi = {
+  summary: (signal?: AbortSignal) => request<ProposalSummary>('/proposals/summary', { signal }),
   list: (status: string, signal?: AbortSignal) =>
     request<ProposalList>(`/proposals?status=${encodeURIComponent(status)}`, { signal }),
   detail: (id: string, signal?: AbortSignal) =>
@@ -194,11 +198,58 @@ export function useProposalRead<T>(read: ((signal: AbortSignal) => Promise<T>) |
   return { value, error, loading, reload, setValue }
 }
 
+// One installation-wide summary read serves the navigation count and every Session's review bar,
+// so opening a Session adds no request. It loads with its first subscriber and rereads on
+// `proposals-changed` and reconnect while anyone subscribes. `request` numbers each read: a review
+// bar trusts only reads issued after its own start or cancel returned.
+type SummarySnapshot = ProposalSummary & { loaded: boolean; request: number }
+let summary: SummarySnapshot = { openCount: 0, reviewing: [], loaded: false, request: 0 }
+let summaryRequests = 0
+let summaryStop: (() => void) | null = null
+const summaryListeners = new Set<() => void>()
+
+/** Rereads the summary now; returns the number of the read it issued. */
+export function refreshProposalSummary(): number {
+  const request = ++summaryRequests
+  proposalsApi.summary().then(next => {
+    if (request <= summary.request) return
+    summary = { openCount: next.openCount, reviewing: next.reviewing, loaded: true, request }
+    for (const listener of summaryListeners) listener()
+  }).catch(() => {})
+  return request
+}
+
+function subscribeSummary(listener: () => void) {
+  summaryListeners.add(listener)
+  if (!summaryStop) {
+    let pending: number | null = null
+    const schedule = () => {
+      if (pending === null) pending = window.setTimeout(() => { pending = null; refreshProposalSummary() }, 200)
+    }
+    const unsubscribe = webUiRealtime.subscribeSessionList([], {
+      onOpen: schedule,
+      onMessage: message => { if (message.type === 'proposals-changed') schedule() },
+    })
+    summaryStop = () => { if (pending !== null) window.clearTimeout(pending); unsubscribe() }
+    refreshProposalSummary()
+  }
+  return () => {
+    summaryListeners.delete(listener)
+    if (!summaryListeners.size && summaryStop) { summaryStop(); summaryStop = null }
+  }
+}
+
+const noSummary = () => () => {}
+const readSummary = () => summary
+
+/** The shared summary; `enabled: false` neither subscribes nor reads. */
+export function useProposalSummary(enabled = true): SummarySnapshot {
+  return useSyncExternalStore(enabled ? subscribeSummary : noSummary, readSummary)
+}
+
 /** The open proposal count for the navigation badge. */
 export function useOpenProposalCount(enabled = true) {
-  const read = useCallback((signal: AbortSignal) => proposalsApi.list('open', signal).then(list => list.openCount), [])
-  const { value } = useProposalRead<number>(enabled ? read : null)
-  return value ?? 0
+  return useProposalSummary(enabled).openCount
 }
 
 /** The Session a note goes to by default: its Agent's main Session. */

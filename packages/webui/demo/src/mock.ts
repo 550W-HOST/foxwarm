@@ -153,6 +153,30 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return { ...recorded.body, mode, scope: 'flat', sessions, children: [], nextCursor: null }
   }
 
+  // The showcase has no proposals and runs no reviews. Unless the snapshot recorded these reads,
+  // they answer as a quiet installation: nothing open, nothing running, review off for every
+  // Agent. Turning review on, deciding or starting a review are writes and get the read-only notice.
+  const agentNames = (): string[] => {
+    const agents = getIndex.get('/agents')?.get('')?.body?.agents
+    return Array.isArray(agents) ? agents.map((agent: Json) => agent?.id || agent?.agentId || agent?.name).filter((name: unknown) => typeof name === 'string') : []
+  }
+  const quietAgent = (name: string) => ({ name, review: false, facts: 'off', factsRunning: false })
+  function quietProposals(path: string): Json | null {
+    if (path === '/proposals/summary') return { openCount: 0, reviewing: [] }
+    if (path === '/proposals') return { proposals: [], openCount: 0, agents: agentNames().map(name => ({ ...quietAgent(name), open: 0 })) }
+    const agent = /^\/proposals\/agents\/([^/]+)$/.exec(path)
+    if (agent) {
+      const name = decodeURIComponent(agent[1])
+      return { ...quietAgent(name), family: [name], runs: [] }
+    }
+    const review = /^\/sessions\/([^/]+)\/review$/.exec(path)
+    if (review) {
+      const sessionId = decodeURIComponent(review[1])
+      return { sessionId, agent: sessionId.split('/')[0], review: false, running: false, reviewedThrough: null, runs: [] }
+    }
+    return null
+  }
+
   function answerGet(url: URL): Response {
     const path = url.pathname.slice(apiBase.length)
     if (path === '/auth/session') return json({ role: 'admin' })
@@ -190,6 +214,8 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       const row = snapshot.rows[decodeURIComponent(state[1])]
       if (row) return json(row)
     }
+    const proposals = quietProposals(path)
+    if (proposals) return json(proposals)
     if (path === '/history/search') return json({ error: 'History search is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     // Recorded usage depends on the visitor's current day, so the demo leaves the status bar Total out.
     if (path === '/usage') return json({ error: 'Usage is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)

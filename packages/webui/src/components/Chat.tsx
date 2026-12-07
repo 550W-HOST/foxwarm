@@ -2016,7 +2016,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         )}
       />
 
-      {!webUiIdentityMode && <SessionReviewBar sessionId={viewportSessionId} />}
+      {!webUiIdentityMode && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} />}
 
       {connectionState !== 'connected' && (
         <div data-chat-connection-status className={`sticky top-0 z-20 px-4 py-2 text-sm ${
