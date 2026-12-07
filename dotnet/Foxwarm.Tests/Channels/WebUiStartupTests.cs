@@ -210,6 +210,45 @@ public sealed class WebUiStartupTests
     }
 
     [Fact]
+    public async Task Actual_restart_logs_startup_and_shutdown_phase_timings()
+    {
+        await using var h = new Host();
+        h.Start();
+        await h.WaitForListening();
+        await h.Ready((await File.ReadAllTextAsync(h.TokenPath)).Trim());
+        await h.Stop();
+        var lines = (
+            await File.ReadAllLinesAsync(Path.Combine(h.Data, "state", "logs", "foxwarm.log"))
+        )
+            .Select(line => line[(line.IndexOf("] ", StringComparison.Ordinal) + 2)..])
+            .ToList();
+        int Index(string prefix) =>
+            lines.FindIndex(line => line.StartsWith(prefix, StringComparison.Ordinal));
+        static void AssertPhases(string line)
+        {
+            var entries = System.Text.RegularExpressions.Regex.Matches(
+                line,
+                @"(?:: |, )([A-Za-z]+)=(\d+)"
+            );
+            Assert.Equal("total", entries[0].Groups[1].Value);
+            // Several named phases, each a whole number of milliseconds.
+            Assert.True(entries.Count > 4, line);
+        }
+        var listening = Index("INFO: Main HTTP listening: ");
+        var startup = Index("INFO: Main startup phases (ms): ");
+        Assert.True(listening >= 0 && startup > listening, string.Join("\n", lines));
+        AssertPhases(lines[startup]);
+        var began = Index("INFO: Main shutdown started");
+        var shutdown = Index("INFO: Main shutdown phases (ms): ");
+        var stopped = Index("INFO: Main stopped.");
+        Assert.True(
+            began > startup && shutdown > began && stopped > shutdown,
+            string.Join("\n", lines)
+        );
+        AssertPhases(lines[shutdown]);
+    }
+
+    [Fact]
     public async Task Actual_invalid_secret_evidence_is_not_replaced()
     {
         await using var h = new Host();

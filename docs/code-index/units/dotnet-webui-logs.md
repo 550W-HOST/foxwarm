@@ -1,6 +1,6 @@
 # Unit: Managed Main Logs and file diagnostics
 
-Files: `dotnet/Foxwarm/MainLog.cs`, `dotnet/Foxwarm.NodePrimitives/AppendLogFile.cs`, `dotnet/Foxwarm.NodePrimitives/OpenFileMetadata.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiLogFile.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Logs.cs`
+Files: `dotnet/Foxwarm/MainLog.cs`, `dotnet/Foxwarm/MainPhaseTimeline.cs`, `dotnet/Foxwarm.NodePrimitives/AppendLogFile.cs`, `dotnet/Foxwarm.NodePrimitives/OpenFileMetadata.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiLogFile.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Logs.cs`
 Secondary files: `dotnet/Foxwarm/MainHost.cs`, `dotnet/Foxwarm/Program.cs`, `dotnet/Foxwarm.Desktop/DesktopWindow.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUIChannel.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`
 
 ## Contract and original ownership
@@ -22,6 +22,18 @@ The actual console and Desktop entries opt into one process Console capture owne
 Main capture uses the published synchronized stdout monitor for pending lines, file records, console forwarding, flush, disposal and file-failure reporting. Saved console writers are acquired afterward because Unix console output can reacquire the current stdout monitor. This retains synchronous record completion with one consistent lock order, including stderr redirection and failure fallback.
 
 One-shot model/archive commands, native helpers and the private Vector child dispatch before this capture exists, so their protocol framing and lifetimes remain unchanged. In-process embedding/test hosts do not replace global Console writers unless their entry explicitly opts in.
+
+## Restart phase timings
+
+A slow restart can be attributed from the Main log alone. The real console and Desktop entries write, through their `MainHost`, three timing records per restart besides the existing milestones (`Exec startup`, `Session catalog loaded`, `Session startup`, `Timer startup`, `Vector startup`, `WebUI transport registered`, `Main HTTP listening: <urls>`, `Main stopped.`):
+
+- `Main startup phases (ms): total=…, <phase>=…, ….` directly after the listening line (or `Main started without HTTP.`). The console timeline starts at process creation (`runtime` is runtime start until managed entry), then `launcher`, `lock` (installation lock acquisition, which never waits; see [installation lock](./installation-lock.md)), `configuration`, Session manager `construction`, one entry per step of `SessionManager.LoadMainHostAsync`/`LoadOwnersAsync` (Archive identity validation and SQLite-only migration, identity, main memory, isolation migration, Vector kickoff, timers load, catalog validation, exec records, backfill kickoff, owner recovery, placement, lost waits, wait transitions, timer-wait reconciliation, timer start, proposals, exec reconcile, owner processing), then the `MainHost.CreateAsync` steps (terminals, channels, HTTP server, WebUI) and `hostStart` until ASP.NET reports the listener started. Desktop's timeline starts when local Main starts.
+- `Main shutdown started (stop requested|host disposal).` when the host's stopping token first fires (signal, launcher stop, `/admin/shutdown`, Windows background control) or, without one, when disposal begins.
+- `Main shutdown phases (ms): total=…, ….` directly before `Main stopped.`, covering the actual order of `MainHost.DisposeCoreAsync`, `SessionManager.ShutdownAsync` and `SessionManager.DisposeAsync`: ingress, inbound MCP, turn drain, timers, publications, transfers and waits, compaction, owner drain, ToolScript, saves, Vector, channels, terminals, HTTP stop, host disposal, log rotation, services, Nodes and transports, backfills, journal, Archive, other stores and secrets.
+
+`MainPhaseTimeline` holds consecutive marks; a repeated name adds to its first entry, so entries add up to the total within rounding. Names and grouping follow the code and may change with it: tests check the records and that they carry phase entries, not the phase list. Hosts that do not capture the Main log (tests, DevTools) pass no timeline and write none of these records.
+
+Work that starts before HTTP and continues beside it records its own completion with elapsed milliseconds measured from its start, so its overlap with startup is visible from the record times: `Vector startup: …, elapsedMs=…` (or the shutdown-stopped variant), `Usage ledger backfill finished: elapsedMs=…, rows=…` and `Activity index backfill finished: elapsedMs=…, movedCheckMs=…, rows=…` (`movedCheckMs` is the once-per-process check for Sessions moved without the index). A backfill cancelled by shutdown writes `… stopped for shutdown: …` instead.
 
 ## Existing realtime sender integration
 

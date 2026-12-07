@@ -54,6 +54,9 @@ if (args.Contains("--tui", StringComparer.Ordinal))
 }
 try
 {
+    // Reported in the Main log with the rest of startup once HTTP listens.
+    var startup = MainPhaseTimeline.FromProcessStart();
+    startup.Mark("runtime");
     var background = args.Contains("--windows-background", StringComparer.Ordinal);
     if (background && !OperatingSystem.IsWindows())
         throw new PlatformNotSupportedException("The Windows background entry requires Windows.");
@@ -61,20 +64,24 @@ try
     await using var launcher = await MainLauncherLifetime.ConnectAsync();
     if (launcher?.StopRequested.IsCancellationRequested == true)
         return;
+    startup.Mark("launcher");
 
     var captured = HostPaths.Capture(applicationRoot);
     // Held until the process exits, after the host below has drained and disposed.
     using var installation = InstallationLock.Acquire(captured.DataRoot);
+    startup.Mark("lock");
     var configuration = new ModelConfiguration(captured);
     var paths = configuration.Paths;
     var http = await HttpServerSettings.CaptureAsync(configuration, paths.DataRoot);
     var distRoot = HttpAssets.WebUiDirectory(paths, validate: http.WebUiEnabled);
+    startup.Mark("configuration");
     await using var host = await MainHost.CreateAsync(
         args,
         configuration,
         http,
         distRoot,
-        captureDiagnostics: true
+        captureDiagnostics: true,
+        startup: startup
     );
     if (launcher?.StopRequested.IsCancellationRequested == true)
         return;
