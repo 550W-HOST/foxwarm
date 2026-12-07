@@ -28,7 +28,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 | `getUsageTotalTokens(usage)` | ~88 | Sums all token fields |
 | `formatTokenCount(count)` | ~92 | Formats a number as K/M shorthand |
 | `formatUsageTitle(usage, attribution, callCount)` | `ChatTimeline.tsx` | Builds the token/API tooltip without an inter-request field. |
-| `formatUsageModel` / `formatUsageTimes` | ~107–150 | Derive route attribution and stable local time/range text from persisted message metadata. |
+| `formatUsageTimes` | `ChatTimeline.tsx` | Derives stable local time/range text from persisted message metadata; model attribution comes from `formatUsageModels` in [timeline rows](./webui-timeline-rows.md). |
 | `formatUsageMessageSeq(seqs)` | `ChatTimeline.tsx` | Formats attributed model sequences as one message or an inclusive range, refusing incomplete attribution. |
 | `ModelUsageRow` | ~155 | Renders a single labeled token count with color tone |
 | `ModelUsageBadge` | `ChatTimeline.tsx` | Compact/expanded usage details and a separate expanded-only message-reference copy button. |

@@ -82,6 +82,7 @@ import { summarizeTextRedaction, textRedactionRows } from '../textRedaction'
 import { SentVersionButton, sentVersionTargets, useSentVersionAvailable } from './SentVersionDialog'
 import {
   buildTimelineRows,
+  formatUsageModels,
   getGroupContentPartIndex,
   type NormalizedTokenUsage,
   type TimelineRowView,
@@ -177,8 +178,6 @@ const formatUsageTime = (timestamp: number): string => formatDateTime(new Date(t
   second: '2-digit',
   hour12: false,
 })
-
-const formatUsageModels = (models: string[]): string => [...new Set(models)].join(' • ')
 
 const formatUsageTimes = (timestamps: UsageAttribution['timestamps']): string => {
   const valid = [...new Set(timestamps.filter((timestamp): timestamp is number => typeof timestamp === 'number'))].sort((a, b) => a - b)

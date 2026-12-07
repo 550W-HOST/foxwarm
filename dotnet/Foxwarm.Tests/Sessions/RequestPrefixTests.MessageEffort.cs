@@ -74,6 +74,9 @@ public sealed partial class RequestPrefixTests
             Path.Combine(temp.Path, "data/state/sessions/effort.json")
         );
         Assert.Equal(1, persisted.Split("\"effortChange\"").Length - 1);
+        // Each response records the effort in force where it was produced, not the cache-stable
+        // top level (`high` on every request below); the BTW notice is not a response.
+        Assert.Equal(["high", "low", "low"], ResponseEfforts(owner));
 
         async Task<JsonObject> Request(int index) =>
             ws is null
@@ -125,4 +128,54 @@ public sealed partial class RequestPrefixTests
             }
         }
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Response_records_the_top_level_effort_and_nothing_for_none(bool messageEffort)
+    {
+        using var temp = new TempDirectory();
+        await using var http = new ScriptedResponsesSequenceServer(
+            3,
+            (index, stream, _) =>
+                LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    Encoding.UTF8.GetBytes(Event(ResponsesWsTests.Response(index + 1)))
+                )
+        );
+        await using var manager = await CreateManager(
+            temp.Path,
+            http.BaseUri,
+            messageEffort: messageEffort
+        );
+        var owner = await manager.CreateNamedAsync("main", "effort-meta", null, null);
+        owner.Registry.TriggerOverride = _ => Task.CompletedTask;
+        await owner.UpdateSettingsAsync(new JsonObject { ["effort"] = "medium" }, false);
+        await Turn(owner);
+        await owner.UpdateSettingsAsync(new JsonObject { ["effort"] = "xhigh" }, false);
+        await Turn(owner);
+        await owner.UpdateSettingsAsync(new JsonObject { ["effort"] = "none" }, false);
+        await Turn(owner);
+
+        Assert.Equal(["medium", "xhigh", null], ResponseEfforts(owner));
+        Assert.Equal(messageEffort ? 1 : 0, owner.History().Count(EffortChangeRecord.Is));
+        var none = owner.History().Last(row => row["role"]?.ToString() == "model");
+        Assert.False(none["__meta"]!.AsObject().ContainsKey("effort"));
+        var third = JsonNode.Parse((await http.RequestAt(2)).Body)!.AsObject();
+        Assert.Equal("none", third["reasoning"]!["effort"]!.ToString());
+    }
+
+    private static List<string?> ResponseEfforts(SessionOwner owner) =>
+        owner
+            .History()
+            .Where(row =>
+                row["role"]?.ToString() == "model"
+                && row["__meta"]?["llmRequestId"] is not null
+                && row["__meta"]?["noticeType"] is null
+            )
+            .GroupBy(row => row["__meta"]!["llmRequestId"]!.ToString())
+            .Select(group => group.Last()["__meta"]?["effort"]?.ToString())
+            .ToList();
 }

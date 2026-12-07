@@ -79,6 +79,12 @@ public sealed class AnthropicMessageEffortTests
             return Obj((await peer.RequestAt(index)).Body);
         }
         JsonObject[] Records() => owner.History().Where(EffortChangeRecord.Is).ToArray();
+        string?[] ResponseEfforts() =>
+            owner
+                .History()
+                .Where(row => row["role"]?.ToString() == "model")
+                .Select(row => row["__meta"]?["effort"]?.ToString())
+                .ToArray();
         static string Envelope(JsonObject body)
         {
             var copy = (JsonObject)body.DeepClone();
@@ -103,6 +109,7 @@ public sealed class AnthropicMessageEffortTests
             Assert.NotEqual(Envelope(first), Envelope(second));
             Assert.DoesNotContain(Wire(third), message => message["role"]!.ToString() == "system");
             Assert.Equal(DefaultBetas, (await peer.RequestAt(2)).Headers["anthropic-beta"]);
+            Assert.Equal(["high", "low", "low"], ResponseEfforts());
             await manager.ShutdownAsync();
             return;
         }
@@ -145,6 +152,9 @@ public sealed class AnthropicMessageEffortTests
             Path.Combine(temp.Path, "data/state/sessions/effort.json")
         );
         Assert.Equal(2, persisted.Split("\"effortChange\"").Length - 1);
+        // Each response carries the effort in force where it was produced, although the top
+        // level stays `high`; the thinking-disabled response carries none.
+        Assert.Equal(["high", "low", "low", null, "medium"], ResponseEfforts());
         await manager.ShutdownAsync();
     }
 }
