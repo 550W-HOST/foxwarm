@@ -28,7 +28,8 @@ Pass --host only when the node should connect to a different reachable master UR
 
 Options:
   --dir=DIR           Required installation root. Source, data, env, logs, PID,
-                      launcher, and generated service files stay under this dir
+                      launcher, and generated service files stay under this dir.
+                      A leading ~ means this user's home, also when quoted
   --host=URL          Override Foxwarm master base URL (default: request-derived)
   --pairing=TOKEN     Pairing token for first setup; optional with stored credentials
   --auth-token=TOKEN  Per-node auth token from /node token (use with --node-id)
@@ -77,6 +78,11 @@ if [ -z "$INSTALL_DIR" ]; then
   usage >&2
   exit 1
 fi
+# Generated commands quote --dir, so a leading ~ arrives literally and is expanded here, on this machine.
+case "$INSTALL_DIR" in
+  '~') INSTALL_DIR="${HOME:?HOME is required to expand ~ in --dir}" ;;
+  '~/'*) INSTALL_DIR="${HOME:?HOME is required to expand ~ in --dir}/${INSTALL_DIR#'~/'}" ;;
+esac
 if [ -z "$HOST" ]; then
   echo "Error: --host is required because no request-derived default was available" >&2
   usage >&2

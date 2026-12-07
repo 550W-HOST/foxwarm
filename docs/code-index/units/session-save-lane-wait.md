@@ -12,6 +12,7 @@ Persists queue admission and declared waits while preserving passive/trigger beh
 - `StartWaitAsync`, `ClearWaitAsync`, and `MutateWaitAsync` validate one wait declaration, update wait metadata, flush deferred items when required, and preserve stale-token protection.
 - `CommitRemoteExecCompletionAsync` stages the remote deterministic receipt and queue item in one strict save; the newest 32 accepted IDs bound deduplication. Committed-but-unsynced receipt retries finish strict durability without another queue insertion or wake.
 - `ApplyAdmission` from [structured user questions](./session-questions.md) runs on every admission before `SessionWait.Apply`: a structured answer resolves its open question or fails as not open, and ordinary user input answers the questions the current wait lists in `waitQuestionIds`. Queued items replayed when a wait is declared are not treated as structured answers. `MutateQuestionsAsync` applies ask/close record changes through the same wait mutation path, and `PublishMeta` also publishes `questions`.
+- `ShapeDelivery` runs under the admission gate: held when-idle input to an idle (`IdleForHeldInput`) Session becomes ordinary and reports it through `deliveredNow`; no-wake input records the request in flight. A strict admission rechecks idleness at publish, because a turn may have released its held input while the save ran. `ReleaseHeld`/`ReleaseHeldAsync` make held input ordinary unless a wait is declared. `ChangeQueuedInputAsync` changes or removes a user's queued WebUI message in place through `MutateQueueAsync`, which also backs `MutateWaitAsync`. Contract: [send delivery modes](../threads/message-processing-pipeline.md#d-pipeline-send-delivery-modes).
 - `CommitWaitSnapshotAsync` publishes a wait-aware snapshot through the authority store; `PublishMeta` keeps metadata updates narrow.
 
 Callers: `SessionIngress`, `SessionManager` wait operations, timer tools, authenticated remote exec completion, and WebUI wait/task routes. The turn runner triggers processing only after admission reports a runnable item and the owner is neither busy nor stopping.
@@ -32,4 +33,4 @@ All queue insertion uses one wait-state transition path. Compact maintenance is 
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/SessionAdmissionTests.cs`; `PersistentSessionTurnTests.cs`; `PassiveTaskInputTests.cs`; `RetryNoticeTests.cs`; `WaitLivenessTests.cs`; `LegacyWaitAuthorityTests.cs`; `dotnet/Foxwarm.Tests/Timers/MainTimerToolsTests.cs`.
+`dotnet/Foxwarm.Tests/Sessions/SessionAdmissionTests.cs`; `SendDeliveryTests*.cs`; `PersistentSessionTurnTests.cs`; `PassiveTaskInputTests.cs`; `WaitLivenessTests.cs`; `LegacyWaitAuthorityTests.cs`; `dotnet/Foxwarm.Tests/Timers/MainTimerToolsTests.cs`.

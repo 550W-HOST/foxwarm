@@ -9,7 +9,7 @@ internal sealed partial class SessionCatalog
     internal const string QuestionPresenceIndexSql =
         "CREATE INDEX IF NOT EXISTS idx_session_catalog_question_presence ON session_catalog(recent_rank, session_id) WHERE json_extract(metadata_json,'$.meta.questions.open')>0";
 
-    // Base v2 layout; CostSchemaSql advances both fresh and existing catalogs to v3.
+    // Base v2 layout; CostSchemaSql advances to v3 and LastReplyExcerptSchemaSql advances to v4.
     private const string CreateSchemaSql = """
 
     CREATE TABLE catalog_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
@@ -273,5 +273,12 @@ BEGIN IMMEDIATE;
     END;
     UPDATE catalog_metadata SET value='3' WHERE key='schema_version';
     PRAGMA user_version=3;
+""";
+    private const string MigrateV3Sql = "BEGIN IMMEDIATE;" + LastReplyExcerptSchemaSql + "COMMIT;";
+
+    private const string LastReplyExcerptSchemaSql = """
+    ALTER TABLE session_catalog ADD COLUMN last_reply_excerpt TEXT;
+    UPDATE catalog_metadata SET value='4' WHERE key='schema_version';
+    PRAGMA user_version=4;
 """;
 }

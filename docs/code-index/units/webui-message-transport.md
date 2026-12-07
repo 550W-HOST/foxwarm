@@ -37,9 +37,3 @@ The ordinary WebUI projection runs first. Its approved opaque-length locations, 
 [2026-09-25] WebUI message responses omit `rawArgsText` from a real function-call part unless that call has `argsParseError`. Parse failures retain the raw text alongside structured args and the error. Apply this only when projecting WebUI transport messages, never to canonical Session history, archive/replay, provider requests, or arbitrary nested data fields.
 
 The managed implementation and its additional opaque-reasoning length contract are mapped in [WebUI message transport]().
-
-## Tests
-
-`WebUiMessageTransportTests` uses real provider canonical converters and replay serializers, UTF-16 supplementary/combining characters, empty/null/missing values, malformed calls and nested-data negative controls. Its owned HTTP/WS/SSE fixture covers full/ranged history, Debug, continuous and exact Archive reads (including `messageJson`), CTX copies and raw immutable canonical/Archive preservation. Exact streamed UTF-8 expectations use the shared readable encoder, including deep dynamic events that exceed the serializer's 64-level default. `WebUiAdjacentProjectionTests` additionally covers known hosted action allowlists, string-query caps, citations, opaque lengths and ordinary Chat/replay negative controls. `WebUiMessageTransportVectorTests` uses real local Vector indexing and the authenticated History search route.
-
-`packages/webui/test/mainHostPayloadStream.e2e.mjs` drives the built original App against an owned normal host and controlled Responses/Anthropic peers: successful and malformed tool cards, encrypted/redacted/signature projection, exact next-request replay, reconnect draft snapshots, fast text versus one-second arguments and final commit ordering. `emptyReasoningHandoff.e2e.mjs` also covers projected and legacy opaque-only inputs, zero-length presence and usage-free badges.

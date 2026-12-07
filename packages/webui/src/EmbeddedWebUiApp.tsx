@@ -8,6 +8,7 @@ import AgentCreationMenu, { type SessionCreationRequest } from './components/Age
 import GlobalUiSettingsMenu from './components/GlobalUiSettingsMenu'
 import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
+import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary } from './agentCreation'
 import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
@@ -15,19 +16,10 @@ import { useBoundedSessionList } from './boundedSessionList'
 import { useTheme } from './theme/useTheme'
 import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { useDragAccessibility } from './components/dragAccessibility'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const SetupView = lazy(() => import('./components/SetupView'))
-
-type WebUiSettings = { instanceName: string; tabIcon: string }
-
-function normalizeSettings(value: unknown): WebUiSettings {
-  const raw = value && typeof value === 'object' ? value as Partial<WebUiSettings> : {}
-  return {
-    instanceName: typeof raw.instanceName === 'string' ? raw.instanceName : '',
-    tabIcon: typeof raw.tabIcon === 'string' ? raw.tabIcon : '',
-  }
-}
 
 export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'sidebar' }> }) {
   useTheme()
@@ -42,7 +34,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   const fetchSessions = boundedSessions.refresh
   const loadError = ''
   const boundedPresentation = {
-    serverOrdered: true as const, hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
+    hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
     descendantBusy: boundedSessions.descendantBusy, invalidationVersion: boundedSessions.invalidationVersion,
     onModeChange: boundedSessions.setMode, onFilterChange: boundedSessions.setQuery,
@@ -126,10 +118,11 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   }
 
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
+  const dragAccessibility = useDragAccessibility()
   const currentRecord = sessions.find(item => item.id === currentSession || item.aliases?.includes(currentSession))
   const agentsActive = activeTarget?.kind === 'agents'
   return (
-    <DndContext>
+    <DndContext accessibility={dragAccessibility}>
       <div className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col bg-fw-surface">
         <div className="border-b border-fw-border p-3 dark:border-fw-border">
           <div className="flex items-center justify-between gap-2">
@@ -210,7 +203,7 @@ export function EmbeddedAgentsApp({ target }: { target: Extract<FoxwarmEmbeddedT
 
 export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'setup' }> }) {
   useTheme()
-  const [settings, setSettings] = useState<WebUiSettings>({ instanceName: '', tabIcon: '' })
+  const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   const [focusModelsRequest, setFocusModelsRequest] = useState(0)
   const handleFocusModelsRequestHandled = useCallback((handled: number) => {
     setFocusModelsRequest((current) => (current === handled ? 0 : current))
@@ -219,27 +212,9 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
     const response = await fetch(`${API_BASE_PATH}/webui/settings`)
     if (!response.ok) return
     const data = await response.json()
-    setSettings(normalizeSettings(data.settings))
+    setSettings(normalizeWebUiBranding(data.settings))
   }, [])
   useEffect(() => { void fetchSettings() }, [fetchSettings])
-  const saveInstanceName = async (instanceName: string) => {
-    const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instanceName }),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(data.error || 'Failed to save WebUI settings')
-    const normalized = normalizeSettings(data.settings)
-    setSettings(current => ({ ...current, instanceName: normalized.instanceName }))
-  }
-  const saveTabIcon = async (tabIcon: string) => {
-    const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tabIcon }),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(data.error || 'Failed to save WebUI settings')
-    const normalized = normalizeSettings(data.settings)
-    setSettings(current => ({ ...current, tabIcon: normalized.tabIcon }))
-  }
   useEffect(() => {
     const handleHostMessage = (event: MessageEvent) => {
       if (event.source !== window.parent) return
@@ -258,8 +233,8 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
           focusModelsRequest={focusModelsRequest}
           onFocusModelsRequestHandled={handleFocusModelsRequestHandled}
           webUiSettings={settings}
-          onInstanceNameChange={saveInstanceName}
-          onTabIconChange={saveTabIcon}
+          onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setSettings, 'Failed to save WebUI settings')}
+          onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setSettings, 'Failed to save WebUI settings')}
         />
       </Suspense>
     </div>

@@ -50,61 +50,17 @@ internal sealed class TextRedactionChatService(
             OmitOversized = options.TextRedactionOmitsOversized,
             Stats = stats,
         };
-        var started = Stopwatch.GetTimestamp();
-        Task<string> Detect(string text) => scope.DetectAsync(text);
-        Task<string> MaskKnown(string text) => Task.FromResult(scope.MaskKnown(text));
         string instructions;
         JsonArray? tools;
         try
         {
-            // With combined calls or a concurrency limit above one, detect the slot texts ahead.
-            // The collecting pass runs on a throwaway copy because the projection rewrites slots.
-            if (settings.MaxConcurrency > 1 || settings.BatchBytes > 0)
-            {
-                var texts = new List<string>();
-                Task<string> Collect(string text)
-                {
-                    texts.Add(text);
-                    return Task.FromResult(text);
-                }
-                await TextRedactionProjection
-                    .RedactHistoryAsync(
-                        history.Select(message => (JsonObject)message.DeepClone()).ToArray(),
-                        Collect,
-                        async values =>
-                        {
-                            await Collect(string.Concat(values));
-                            return values;
-                        }
-                    )
-                    .ConfigureAwait(false);
-                texts.Add(options.Instructions);
-                await TextRedactionProjection
-                    .ToolsAsync(options.Tools, Collect)
-                    .ConfigureAwait(false);
-                await scope.PrefetchAsync(texts).ConfigureAwait(false);
-            }
-            // Detect every slot in order, then mask known originals everywhere, including
-            // ones this request just found.
-            await TextRedactionProjection
-                .RedactHistoryAsync(history, Detect, scope.DetectRunAsync)
-                .ConfigureAwait(false);
-            instructions = await Detect(options.Instructions).ConfigureAwait(false);
-            tools = await TextRedactionProjection
-                .ToolsAsync(options.Tools, Detect)
-                .ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            await TextRedactionProjection
-                .RedactHistoryAsync(
-                    history,
-                    MaskKnown,
-                    values => Task.FromResult(scope.MaskKnownRun(values))
-                )
-                .ConfigureAwait(false);
-            instructions = scope.MaskKnown(instructions);
-            tools = await TextRedactionProjection
-                .ToolsAsync(tools, MaskKnown)
-                .ConfigureAwait(false);
+            (instructions, tools) = await PrepareAsync(
+                scope,
+                history,
+                options.Instructions,
+                options.Tools,
+                token
+            );
         }
         catch (OperationCanceledException)
             when (!cancellationToken.IsCancellationRequested
@@ -117,19 +73,51 @@ internal sealed class TextRedactionChatService(
                 kind: TextRedactionFailureKind.Timeout
             );
         }
-        finally
-        {
-            if (stats is not null)
-                stats.DetectionMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        }
-        if (stats is not null)
-            stats.Completed = true;
+        TextRedactionScope? pending = null;
         var committed = new List<JsonObject>();
         var preparedOptions = options with
         {
             TextRedaction = null,
             TextRedactionStats = null,
             Instructions = instructions,
+            Steering = options.Steering is not { } steering
+                ? null
+                : steering with
+                {
+                    RedactInput = async (rows, cancel) =>
+                    {
+                        var child = scope.Fork(cancel);
+                        try
+                        {
+                            await PrepareAsync(child, rows, "", null, cancel);
+                        }
+                        catch (Exception error)
+                            when (error
+                                    is not OperationCanceledException
+                                        and not OutOfMemoryException
+                            )
+                        {
+                            // No bytes have been sent. The ordinary continuation owns retry and
+                            // reporting if the detector also fails on its next full request.
+                            return false;
+                        }
+                        pending = child;
+                        return true;
+                    },
+                    StartSuccessor = async (parent, batch, context, _) =>
+                    {
+                        var child = pending!;
+                        await steering.StartSuccessor(
+                            RestoreResult(parent, scope, committed),
+                            batch,
+                            context,
+                            child.Stats
+                        );
+                        scope = child;
+                        pending = null;
+                        committed = [];
+                    },
+                },
             Tools = tools,
             CommitAssistantSegment = options.CommitAssistantSegment is null
                 ? null
@@ -153,6 +141,84 @@ internal sealed class TextRedactionChatService(
                 : (id, value) => progress(id, TextRedactionProjection.RestoreProgress(value, scope))
         );
         var result = await service.ChatAsync(sessionId, history, token).ConfigureAwait(false);
+        return RestoreResult(result, scope, committed);
+    }
+
+    private async Task<(string Instructions, JsonArray? Tools)> PrepareAsync(
+        TextRedactionScope scope,
+        IReadOnlyList<JsonObject> history,
+        string instructions,
+        JsonArray? tools,
+        CancellationToken token
+    )
+    {
+        var started = Stopwatch.GetTimestamp();
+        Task<string> Detect(string text) => scope.DetectAsync(text);
+        Task<string> MaskKnown(string text) => Task.FromResult(scope.MaskKnown(text));
+
+        try
+        {
+            // With combined calls or a concurrency limit above one, detect the slot texts ahead.
+            // The collecting pass runs on a throwaway copy because the projection rewrites slots.
+            if (settings.MaxConcurrency > 1 || settings.BatchBytes > 0)
+            {
+                var texts = new List<string>();
+                Task<string> Collect(string text)
+                {
+                    texts.Add(text);
+                    return Task.FromResult(text);
+                }
+                await TextRedactionProjection
+                    .RedactHistoryAsync(
+                        history.Select(message => (JsonObject)message.DeepClone()).ToArray(),
+                        Collect,
+                        async values =>
+                        {
+                            await Collect(string.Concat(values));
+                            return values;
+                        }
+                    )
+                    .ConfigureAwait(false);
+                texts.Add(instructions);
+                await TextRedactionProjection.ToolsAsync(tools, Collect).ConfigureAwait(false);
+                await scope.PrefetchAsync(texts).ConfigureAwait(false);
+            }
+            // Detect every slot in order, then mask known originals everywhere, including
+            // ones this request just found.
+            await TextRedactionProjection
+                .RedactHistoryAsync(history, Detect, scope.DetectRunAsync)
+                .ConfigureAwait(false);
+            instructions = await Detect(instructions).ConfigureAwait(false);
+            tools = await TextRedactionProjection.ToolsAsync(tools, Detect).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            await TextRedactionProjection
+                .RedactHistoryAsync(
+                    history,
+                    MaskKnown,
+                    values => Task.FromResult(scope.MaskKnownRun(values))
+                )
+                .ConfigureAwait(false);
+            instructions = scope.MaskKnown(instructions);
+            tools = await TextRedactionProjection
+                .ToolsAsync(tools, MaskKnown)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            if (scope.Stats is not null)
+                scope.Stats.DetectionMs = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        }
+        if (scope.Stats is not null)
+            scope.Stats.Completed = true;
+        return (instructions, tools);
+    }
+
+    private ChatResult RestoreResult(
+        ChatResult result,
+        TextRedactionScope scope,
+        IReadOnlyList<JsonObject> committed
+    )
+    {
         var wireAssistant = result.AssistantMessage is null
             ? null
             : (JsonObject)result.AssistantMessage.DeepClone();

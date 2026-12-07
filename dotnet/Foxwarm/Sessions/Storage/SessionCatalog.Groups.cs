@@ -58,19 +58,6 @@ internal sealed partial class SessionCatalog
     END;
 """;
 
-    // The canonical main Session ID; a legacy invalid Agent name cannot have one.
-    internal static string AgentMainId(string agent)
-    {
-        try
-        {
-            return SessionIdentity.Build(agent, "main");
-        }
-        catch (InvalidDataException)
-        {
-            return "\0";
-        }
-    }
-
     /// <summary>
     /// Retires the earlier Sidebar objects and adds the grouping objects when missing,
     /// filling the Node counts once when their table is created. Idempotent; the schema
@@ -156,17 +143,9 @@ internal sealed partial class SessionCatalog
 
     /// <summary>
     /// One keyset page of a group's members in Sidebar order: unpinned top-level rows in
-    /// tree modes, every unpinned row in Flat. <paramref name="exclude"/> omits a row the
-    /// caller places separately (an Agent's main Session).
+    /// tree modes, every unpinned row in Flat.
     /// </summary>
-    internal CatalogPage GroupPage(
-        string by,
-        string key,
-        string mode,
-        int limit,
-        JsonArray? after,
-        string? exclude
-    )
+    internal CatalogPage GroupPage(string by, string key, string mode, int limit, JsonArray? after)
     {
         var column = GroupColumn(by);
         var tree = mode != "flat-time";
@@ -193,8 +172,6 @@ internal sealed partial class SessionCatalog
             var terms = new List<string> { $"{column}={Param(key)}", "pinned=0", "pinned_rank=1" };
             if (tree)
                 terms.Add("parent_session_id IS NULL AND presentation_root=1");
-            if (exclude is not null)
-                terms.Add("session_id<>" + Param(exclude));
             if (after is not null)
                 terms.Add(
                     "("
@@ -213,6 +190,102 @@ internal sealed partial class SessionCatalog
             var rows = Rows(sql, args.ToArray());
             return new(rows.Take(limit).ToArray(), rows.Count > limit);
         }
+    }
+
+    // The time-ordered index over a group's members and its rank column: the subtree activity
+    // of unpinned top-level rows in tree modes, each unpinned row's own time in Flat. The
+    // terms state the partial-index conditions and the generated-column form together.
+    private static (string Index, string Rank, string Terms) GroupTimeIndex(string by, bool tree) =>
+        (by, tree) switch
+        {
+            ("agent", true) => (
+                "idx_session_catalog_agent_root_activity",
+                "subtree_rank",
+                "parent_session_id IS NULL AND pinned=0"
+            ),
+            ("node", true) => (
+                "idx_session_catalog_node_root_activity",
+                "subtree_rank",
+                "parent_session_id IS NULL AND pinned=0"
+            ),
+            ("agent", false) => ("idx_session_catalog_agent_time", "recent_rank", "pinned_rank=1"),
+            _ => ("idx_session_catalog_node_time", "recent_rank", "pinned=0"),
+        };
+
+    // One statement of per-key branches, at most 100 keys, each a bounded indexed seek.
+    private Dictionary<string, T> PerGroup<T>(
+        string[] keys,
+        List<object?> args,
+        Func<string, string> branch,
+        Func<SqliteDataReader, T> value
+    )
+    {
+        var result = new Dictionary<string, T>(StringComparer.Ordinal);
+        if (keys.Length == 0)
+            return result;
+        if (keys.Length > 100)
+            throw new InvalidDataException("Group batch exceeds 100 keys.");
+        lock (gate)
+        {
+            EnsureInitialized();
+            var branches = new List<string>();
+            foreach (var key in keys)
+            {
+                args.Add(key);
+                branches.Add(branch("$p" + (args.Count - 1)));
+            }
+            var sql = string.Join(" UNION ALL ", branches);
+            using var command = Command(db!, sql, args.ToArray());
+            using var reader = command.ExecuteReader();
+            while (reader.Read())
+                result[reader.GetString(0)] = value(reader);
+            QueryObserved?.Invoke(sql, result.Count);
+            return result;
+        }
+    }
+
+    /// <summary>
+    /// The latest activity of each group's members: the newest subtree activity of its
+    /// top-level rows in tree modes, the newest own time of its rows in Flat. Archived members
+    /// count; groups without members are absent.
+    /// </summary>
+    internal Dictionary<string, double> GroupTimes(string by, bool tree, string[] keys)
+    {
+        var column = GroupColumn(by);
+        var (index, rank, terms) = GroupTimeIndex(by, tree);
+        string Newest(string key, int archived) =>
+            $"(SELECT {rank} FROM session_catalog INDEXED BY {index} WHERE {column}={key} AND archived={archived} AND {terms} ORDER BY {rank} LIMIT 1)";
+        return PerGroup(
+            keys,
+            [],
+            key =>
+                $"SELECT * FROM (SELECT {key} AS group_key,min(coalesce({Newest(key, 0)},{Newest(key, 1)}),coalesce({Newest(key, 1)},{Newest(key, 0)})) AS group_rank) WHERE group_rank IS NOT NULL",
+            reader => -reader.GetDouble(1)
+        );
+    }
+
+    /// <summary>
+    /// For each group, how many unarchived members have activity at or after
+    /// <paramref name="since"/> (subtree activity in tree modes, own time in Flat), counting at
+    /// most <paramref name="cap"/> through one bounded indexed seek per group.
+    /// </summary>
+    internal Dictionary<string, int> RecentGroupCounts(
+        string by,
+        bool tree,
+        string[] keys,
+        double since,
+        int cap
+    )
+    {
+        var column = GroupColumn(by);
+        var (index, rank, terms) = GroupTimeIndex(by, tree);
+        return PerGroup(
+            keys,
+            [-since, cap],
+            key =>
+                $"SELECT {key} AS group_key,count(*) FROM (SELECT 1 FROM session_catalog INDEXED BY {index} WHERE {column}={key} AND archived=0 AND {terms} AND {rank}<=$p0 LIMIT $p1)",
+            reader => reader.GetInt32(1)
+        );
     }
 
     /// <summary>The group key (Agent or current Node) of each existing row.</summary>

@@ -29,6 +29,8 @@ internal static class SessionModelSettings
                 model = null;
             if (patch.ContainsKey(modelField) && model is not null && !models.Contains(model))
                 throw new InvalidDataException("Unknown or unsupported model key.");
+            // Every settings write stores the canonical key, including an unchanged stored alias.
+            model = models.Canonical(model);
             var selected = models.Resolve(model ?? fallback);
             var effortNode = patch.ContainsKey(effortField)
                 ? patch[effortField]
@@ -80,7 +82,7 @@ internal static class SessionModelSettings
     internal static JsonObject Presentation(JsonObject envelope, HostModels models, string id)
     {
         models = models.Capture();
-        var model = SessionWait.Text(envelope["childModelDefault"]);
+        var model = models.Canonical(SessionWait.Text(envelope["childModelDefault"]));
         var effort = SessionWait.Text(envelope["childEffortDefault"]);
         var leaf =
             models.All.Count == 0
@@ -95,7 +97,12 @@ internal static class SessionModelSettings
         {
             ["childModelDefault"] = model,
             ["childModelPolicySource"] = model is null ? "follow-parent" : "explicit",
-            ["effectiveChildModelKey"] = leaf?.Key ?? models.DefaultKey,
+            ["effectiveChildModelKey"] =
+                leaf is not null
+                && (model ?? SessionWait.Text(envelope["model"])) is { } selected
+                && models.Contains(selected)
+                    ? models.Canonical(selected)
+                    : models.DefaultKey,
             ["childEffortDefault"] = effort,
             ["effectiveChildEffort"] = effective,
             ["childEffortAllowed"] = new JsonArray(
@@ -109,7 +116,7 @@ internal static class SessionModelSettings
                 {
                     ["level"] = "session",
                     ["sessionId"] = id,
-                    ["modelKey"] = envelope["model"]?.DeepClone(),
+                    ["modelKey"] = models.Canonical(SessionWait.Text(envelope["model"])),
                     ["effort"] = envelope["effort"]?.DeepClone(),
                     ["childModelDefault"] = model,
                     ["childEffortDefault"] = effort,

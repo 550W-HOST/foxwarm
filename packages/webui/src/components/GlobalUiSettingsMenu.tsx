@@ -2,7 +2,14 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { ChevronDown, FileText, RefreshCw, Settings } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
-import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, readHorizontalViewportBounds } from './menuPositioning'
+import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
+import { useI18n } from '../i18n/react'
+
+const COLOR_MODE_KEYS = {
+  auto: 'sidebar.settings.colorMode.auto',
+  light: 'sidebar.settings.colorMode.light',
+  dark: 'sidebar.settings.colorMode.dark',
+} as const
 
 interface GlobalUiSettingsMenuProps {
   menuAlign?: 'start' | 'end'
@@ -17,6 +24,7 @@ interface GlobalUiSettingsMenuProps {
 /** Split button: the gear opens Setup, the attached chevron opens the color-mode and Application menu. */
 export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bottom', variant = 'toolbar', onOpenSetup, onOpenLogs, setupActive = false }: GlobalUiSettingsMenuProps) {
   const theme = useTheme()
+  const { t } = useI18n()
   const [open, setOpen] = useState(false)
   const menuId = useId()
   const rail = variant === 'rail'
@@ -39,7 +47,9 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
     }
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('keydown', handleEscape)
+    const stopFrameFocus = listenForFocusIntoFrame(() => setOpen(false))
     return () => {
+      stopFrameFocus()
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('keydown', handleEscape)
     }
@@ -106,8 +116,8 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
             onOpenSetup()
           }}
           className={`inline-flex items-center justify-center transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring/40 ${rail ? 'h-8 w-8' : 'h-[34px] w-8'} ${setupActive ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent' : 'text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse'}`}
-          title="Open setup"
-          aria-label="Open setup"
+          title={t('sidebar.settings.openSetup')}
+          aria-label={t('sidebar.settings.openSetup')}
           aria-current={setupActive ? 'page' : undefined}
         >
           <Settings className="h-4 w-4" aria-hidden="true" />
@@ -117,8 +127,8 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
           type="button"
           onClick={() => setOpen(current => !current)}
           className={`inline-flex items-center justify-center text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-fw-focus-ring/40 dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse ${rail ? 'h-4 w-8 border-t' : 'h-[34px] w-5 border-l'} ${setupActive ? 'border-fw-accent-border dark:border-fw-accent-border' : 'border-fw-border dark:border-fw-border'} ${open ? 'bg-fw-hover text-fw-text-strong dark:text-fw-text-inverse' : ''}`}
-          title="UI settings"
-          aria-label="Open UI settings"
+          title={t('sidebar.settings.menu')}
+          aria-label={t('sidebar.settings.openMenu')}
           aria-haspopup="dialog"
           aria-expanded={open}
           aria-controls={open ? menuId : undefined}
@@ -132,13 +142,13 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
           ref={menuRef}
           id={menuId}
           role="dialog"
-          aria-label="UI settings"
+          aria-label={t('sidebar.settings.menu')}
           data-global-ui-settings-menu
           className={`absolute ${menuAlignClass} ${menuSide === 'top' ? 'bottom-full mb-2 overflow-y-auto' : 'top-full mt-2'} z-50 w-72 rounded-lg border border-fw-border bg-fw-surface shadow-lg dark:border-fw-border dark:bg-fw-surface dark:text-fw-text-strong`}
           style={{ transform: `translateX(${menuOffset}px)`, visibility: menuPositioned ? 'visible' : 'hidden' }}
         >
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
-            <div className="mb-2 text-xs font-medium text-fw-text-muted">Color mode</div>
+            <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sidebar.settings.colorMode')}</div>
             <div className="flex gap-1">
               {(['auto', 'light', 'dark'] as const).map(mode => (
                 <button
@@ -150,19 +160,19 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
                   }}
                   className={`flex-1 rounded px-2 py-1 text-xs capitalize ${theme.selection.colorMode === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}
                 >
-                  {mode}
+                  {t(COLOR_MODE_KEYS[mode])}
                 </button>
               ))}
             </div>
           </div>
 
           <div className="px-4 py-3">
-            <div className="mb-2 text-xs font-medium text-fw-text-muted">Application</div>
+            <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sidebar.settings.application')}</div>
             <div className="space-y-1">
               <ReloadAppButton className={menuButtonClass}>
-                <span className="inline-flex items-center gap-2"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />Reload WebUI</span>
+                <span className="inline-flex items-center gap-2"><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.reload')}</span>
               </ReloadAppButton>
-              {onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />Open logs</span></button>}
+              {onOpenLogs && <button type="button" className={menuButtonClass} onClick={() => { onOpenLogs(); setOpen(false) }}><span className="inline-flex items-center gap-2"><FileText className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.openLogs')}</span></button>}
             </div>
           </div>
         </div>

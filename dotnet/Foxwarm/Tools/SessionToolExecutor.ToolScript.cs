@@ -273,6 +273,9 @@ internal sealed partial class SessionToolExecutor
                             new ToolAuthorizationUnavailableException()
                         );
                     hosted.Entry.RequireIdentityAuthority();
+                    // A failed call raises in the script, as a Main-side failure already does.
+                    if (ToolScriptFailure(execution.Response) is { } failure)
+                        throw new ToolScriptToolFailedException(failure);
                     return await sessions.NormalizeToolScriptResultAsync(
                         execution.Response,
                         resolved.Name,
@@ -474,4 +477,26 @@ internal sealed partial class SessionToolExecutor
             throw;
         }
     }
+
+    // The message a nested call's failure raises in the script, or null for a result. A failed
+    // tool reports a top-level string `error` (ToolFailure); its other top-level fields, such as a
+    // `code`, follow as JSON so the script sees every hint the model would.
+    internal static string? ToolScriptFailure(JsonNode? response)
+    {
+        if (
+            response is not JsonObject result
+            || result["error"] is not JsonValue error
+            || !error.TryGetValue<string>(out var message)
+        )
+            return null;
+        var details = new JsonObject();
+        foreach (var (key, value) in result)
+            if (key != "error")
+                details[key] = value?.DeepClone();
+        return details.Count == 0 ? message : message + "\n" + details.ToJsonString();
+    }
 }
+
+// A nested tool call that completed with a failure result. It reaches the script as RuntimeError.
+internal sealed class ToolScriptToolFailedException(string message)
+    : InvalidOperationException(message);

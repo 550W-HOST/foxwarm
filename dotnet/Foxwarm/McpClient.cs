@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
@@ -326,28 +327,7 @@ internal sealed partial class McpClient : IAsyncDisposable
                         async (client, config, requestToken) =>
                         {
                             var tools = new List<JsonObject>();
-                            string? cursor = null;
-                            do
-                            {
-                                using var budget = CancellationTokenSource.CreateLinkedTokenSource(
-                                    requestToken
-                                );
-                                // Source's SDK applies this default to each request;
-                                // timeoutSeconds overrides tool calls, not discovery.
-                                budget.CancelAfter(TimeSpan.FromSeconds(60));
-                                ListToolsResult page;
-                                try
-                                {
-                                    page = await client.ListToolsAsync(
-                                        new ListToolsRequestParams { Cursor = cursor },
-                                        budget.Token
-                                    );
-                                }
-                                catch (OperationCanceledException)
-                                    when (!requestToken.IsCancellationRequested)
-                                {
-                                    throw new TimeoutException("MCP tool discovery timed out.");
-                                }
+                            await foreach (var page in ListToolPagesAsync(client, requestToken, perPageDeadline: true))
                                 tools.AddRange(
                                     page.Tools.Select(tool =>
                                         JsonSerializer
@@ -355,8 +335,6 @@ internal sealed partial class McpClient : IAsyncDisposable
                                             .AsObject()
                                     )
                                 );
-                                cursor = page.NextCursor;
-                            } while (cursor is not null);
                             // A Session's discovery is the server's last observed outcome.
                             if (external is null)
                                 RecordObservation(server, revision, true, null, tools.Count);
@@ -379,6 +357,36 @@ internal sealed partial class McpClient : IAsyncDisposable
             },
             cancellationToken
         );
+
+    private static async IAsyncEnumerable<ListToolsResult> ListToolPagesAsync(
+        SdkClient client,
+        [EnumeratorCancellation] CancellationToken token,
+        bool perPageDeadline = false
+    )
+    {
+        string? cursor = null;
+        do
+        {
+            // Ordinary discovery uses the Source SDK deadline per page. Setup checks
+            // use their shorter deadline over the entire connection and page walk.
+            using var budget = perPageDeadline ? CancellationTokenSource.CreateLinkedTokenSource(token) : null;
+            budget?.CancelAfter(TimeSpan.FromSeconds(60));
+            ListToolsResult page;
+            try
+            {
+                page = await client.ListToolsAsync(
+                    new ListToolsRequestParams { Cursor = cursor },
+                    budget?.Token ?? token
+                );
+            }
+            catch (OperationCanceledException) when (perPageDeadline && !token.IsCancellationRequested)
+            {
+                throw new TimeoutException("MCP tool discovery timed out.");
+            }
+            yield return page;
+            cursor = page.NextCursor;
+        } while (cursor is not null);
+    }
 
     internal Task<JsonNode?> CallAsync(
         string server,

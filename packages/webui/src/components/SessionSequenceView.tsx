@@ -25,13 +25,14 @@ import {
   type SequenceData,
   type SequenceRow,
 } from '../sessionSequence'
+import { useI18n } from '../i18n/react'
 
 const COLUMN_CONTENT_WIDTH = SEQUENCE_COLUMN_STRIDE - 12
 const WIDTH_ANIMATION_MS = 180
 // Automatic older-page loading pauses after this many pages that add nothing to show.
 const EMPTY_PAGE_LIMIT = 5
 
-const STATE_LABELS: Record<SequenceColumnState, string> = { running: 'Running', waiting: 'Waiting', idle: 'Idle' }
+const STATE_LABELS = { running: 'sequence.state.running', waiting: 'sequence.state.waiting', idle: 'sequence.state.idle' } as const satisfies Record<SequenceColumnState, string>
 
 function StateDot({ state }: { state: SequenceColumnState }) {
   const tone = state === 'running' ? 'bg-fw-success animate-pulse' : state === 'waiting' ? 'bg-fw-warning' : 'bg-fw-border-strong'
@@ -84,6 +85,7 @@ const SequenceRowView = memo(function SequenceRowView({ row, columns, widths, da
 })
 
 function ColumnHeader({ column, width, pinned, onOpen }: { column: SequenceColumn; width: number; pinned: boolean; onOpen: (id: string) => void }) {
+  const { t } = useI18n()
   return (
     <Slot width={width} data-sequence-column={column.id} data-state={column.state} data-pinned={pinned ? '' : undefined}>
       <button type="button" onClick={() => onOpen(column.id)} title={column.id}
@@ -93,13 +95,14 @@ function ColumnHeader({ column, width, pinned, onOpen }: { column: SequenceColum
           <StateDot state={column.state} />
           <span className="min-w-0 truncate text-[13px] font-semibold text-fw-text-strong">{column.label}</span>
         </span>
-        <span className="mt-0.5 w-full truncate pl-3 text-[11px] text-fw-text-subtle">{[pinned ? 'This session' : null, STATE_LABELS[column.state], column.agent].filter(Boolean).join(' · ')}</span>
+        <span className="mt-0.5 w-full truncate pl-3 text-[11px] text-fw-text-subtle">{[pinned ? t('sequence.thisSession') : null, t(STATE_LABELS[column.state]), column.agent].filter(Boolean).join(' · ')}</span>
       </button>
     </Slot>
   )
 }
 
 export default function SessionSequenceView({ currentSession, onSelectSession }: { currentSession?: string; onSelectSession: (sessionId: string) => void }) {
+  const { t } = useI18n()
   const pinned = currentSession || null
   const { data, paging, loading, error, loadNewest, loadOlder, trimOlder } = useSequencePaging()
   const [connectedOnly, setConnectedOnly] = useState(!!pinned)
@@ -389,11 +392,11 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
   }
 
   const names = useMemo(() => {
-    const result: Record<string, string> = { [OTHER_SESSION_PEER]: 'Other session' }
+    const result: Record<string, string> = { [OTHER_SESSION_PEER]: t('sequence.otherSession') }
     for (const peer of data?.peers || []) if (!peer.opaque) result[peer.id] = sessionLabel(peer)
     for (const session of data?.sessions || []) result[session.id] = sessionLabel(session)
     return result
-  }, [data?.sessions, data?.peers])
+  }, [data?.sessions, data?.peers, t])
   const open = useCallback((sessionId: string, seq?: number) => openSessionAtSeq(sessionId, seq, onSelectSession), [onSelectSession])
   const actions = useMemo<SequenceItemActions>(() => ({ highlightKey, onHighlight: setHighlightKey, onOpen: open }), [highlightKey, open])
 
@@ -402,22 +405,22 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
   const separatorWidth = Math.max(0, Math.min((viewport.width || 0) - 24, totalWidth - 12))
   const pinnedLabel = pinned ? names[pinned] || pinned.split('/').pop() : null
   const pill = (active: boolean) => `rounded-md px-2.5 py-1 font-medium ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
-  const status = loading === 'older' ? 'Loading earlier activity…'
-    : !paging.hasMore ? (rows.length ? 'Start of history' : null)
+  const status = loading === 'older' ? t('sequence.loadingEarlier')
+    : !paging.hasMore ? (rows.length ? t('sequence.startOfHistory') : null)
     : !autoOlder ? null : ' '
 
   return (
     <div className="flex min-w-0 flex-col gap-3" data-session-sequence>
       <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-        <p className="text-xs text-fw-text-muted">What each session did, side by side, and the messages between them.</p>
+        <p className="text-xs text-fw-text-muted">{t('sequence.description')}</p>
         <div className="flex flex-wrap items-center gap-2 text-xs">
           {pinned ? (
-            <div className="inline-flex rounded-lg border border-fw-border bg-fw-surface p-0.5" role="group" aria-label="Sessions shown">
-              <button type="button" aria-pressed={!connectedOnly} onClick={() => setConnectedOnly(false)} className={pill(!connectedOnly)}>All</button>
-              <button type="button" aria-pressed={connectedOnly} onClick={() => setConnectedOnly(true)} title={`${pinnedLabel} and the sessions it exchanged messages, sessions or Tasks with`} className={`max-w-[220px] truncate ${pill(connectedOnly)}`}>Connected to {pinnedLabel}</button>
+            <div className="inline-flex rounded-lg border border-fw-border bg-fw-surface p-0.5" role="group" aria-label={t('sequence.shown')}>
+              <button type="button" aria-pressed={!connectedOnly} onClick={() => setConnectedOnly(false)} className={pill(!connectedOnly)}>{t('sequence.all')}</button>
+              <button type="button" aria-pressed={connectedOnly} onClick={() => setConnectedOnly(true)} title={t('sequence.connectedTitle', { session: pinnedLabel || '' })} className={`max-w-[220px] truncate ${pill(connectedOnly)}`}>{t('sequence.connected', { session: pinnedLabel || '' })}</button>
             </div>
           ) : null}
-          <button type="button" aria-label="Reload" onClick={reload} className="rounded-lg border border-fw-border bg-fw-surface p-1.5 text-fw-text-muted hover:bg-fw-hover"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
+          <button type="button" aria-label={t('sequence.reload')} title={t('sequence.reload')} onClick={reload} className="rounded-lg border border-fw-border bg-fw-surface p-1.5 text-fw-text-muted hover:bg-fw-hover"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /></button>
         </div>
       </div>
       {error ? <div className="rounded-xl border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">{error}</div> : null}
@@ -432,7 +435,7 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
                   {rendered.map(id => <ColumnHeader key={id} column={columnsById.get(id)!} width={widths[id] ?? 0} pinned={id === pinned} onOpen={open} />)}
                 </div>
                 <div style={{ width: separatorWidth }} className="sticky left-0 flex h-8 items-center justify-center text-[11px] text-fw-text-subtle" data-sequence-status>
-                  {status ?? (paging.hasMore ? <button type="button" onClick={loadEarlier} className="rounded-md px-2 py-0.5 text-fw-text-muted hover:bg-fw-hover">Load earlier activity</button> : null)}
+                  {status ?? (paging.hasMore ? <button type="button" onClick={loadEarlier} className="rounded-md px-2 py-0.5 text-fw-text-muted hover:bg-fw-hover">{t('sequence.loadEarlier')}</button> : null)}
                 </div>
                 <div ref={rowsRef} style={{ paddingTop: offsets[start] ?? 0, paddingBottom: (offsets.at(-1) ?? 0) - (offsets[end] ?? 0) }}>
                   {rows.slice(start, end).map(row => (
@@ -441,11 +444,11 @@ export default function SessionSequenceView({ currentSession, onSelectSession }:
                 </div>
               </div>
             </SessionMessageNamesContext.Provider>
-          ) : <div className="flex h-full items-center justify-center p-6 text-sm text-fw-text-muted">{loading ? 'Loading…' : 'No session activity yet.'}</div>}
+          ) : <div className="flex h-full items-center justify-center p-6 text-sm text-fw-text-muted">{loading ? t('common.loading') : t('sequence.empty')}</div>}
         </div>
         {!following && data ? (
           <button type="button" onClick={jumpToNewest} className="absolute bottom-4 right-6 inline-flex items-center gap-1 rounded-full border border-fw-border bg-fw-surface px-3 py-1.5 text-xs text-fw-text shadow-md hover:bg-fw-hover" data-sequence-jump-newest>
-            <ArrowDown className="h-3.5 w-3.5" />Newest
+            <ArrowDown className="h-3.5 w-3.5" />{t('sequence.newest')}
           </button>
         ) : null}
       </div>

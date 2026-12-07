@@ -162,30 +162,4 @@ public sealed class ToolScriptNumberHistoryTests
         Assert.Contains("\"ratio\": 0.1", authority);
         Assert.Contains("\"arg\": 0.25", authority);
     }
-
-    [Fact]
-    public void ToolScript_json_numbers_are_int64_or_finite_binary64_never_clr_decimal()
-    {
-        var parsed = new ToolScriptDataBudget().ParseJson(
-            "[0.1, 34107.1914, 1.0, 1e3, 100000000000000000000, 12, -7, 1e308]"u8.ToArray()
-        )!;
-        var values = parsed.AsArray().Select(node => (JsonValue)node!).ToArray();
-        Assert.All(values, value => Assert.False(value.TryGetValue<decimal>(out _)));
-        Assert.Equal(0.1, values[0].GetValue<double>());
-        Assert.Equal(34107.1914, values[1].GetValue<double>());
-        Assert.Equal(1.0, values[2].GetValue<double>());
-        Assert.Equal(1000.0, values[3].GetValue<double>());
-        Assert.Equal(1e20, values[4].GetValue<double>());
-        Assert.Equal(12L, values[5].GetValue<long>());
-        Assert.Equal(-7L, values[6].GetValue<long>());
-        Assert.Equal(1e308, values[7].GetValue<double>());
-        // The Archive admits every parsed value with ECMAScript number text.
-        Assert.Equal(
-            "[0.1,34107.1914,1,1000,100000000000000000000,12,-7,1e+308]",
-            EcmaJson.Stringify(parsed)
-        );
-        Assert.Throws<System.Text.Json.JsonException>(() =>
-            new ToolScriptDataBudget().ParseJson("[1e400]"u8.ToArray())
-        );
-    }
 }

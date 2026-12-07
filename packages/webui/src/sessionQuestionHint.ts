@@ -1,3 +1,5 @@
+import { t } from './i18n'
+
 /**
  * Logic of the Session list hint that points back to the `Needs your answer` section once it has
  * scrolled out of view. Kept free of React and the DOM so it can be tested directly.
@@ -27,7 +29,7 @@ export function shouldShowQuestionHint(count: number, placement: QuestionSection
 }
 
 export function questionHintLabel(count: number): string {
-  return count === 1 ? '1 session waiting for your answer' : `${count} sessions waiting for your answer`
+  return t('sessionList.questionHint', { count })
 }
 
 /**

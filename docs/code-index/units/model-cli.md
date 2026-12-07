@@ -1,11 +1,11 @@
 # Unit: Public model/archive CLI frontends
 
-Files: `scripts/foxwarm.js`, `scripts/model.js`, `scripts/model.test.js`, `scripts/archive.js`, `scripts/archive.test.js`
+Files: `scripts/foxwarm.js`, `scripts/model.js`, `scripts/model.test.js`, `scripts/archive.js`
 Secondary/integration references: `package.json`, `package-lock.json`, `README.md`, [Core delivery and one-shot backend](./core-delivery-cli.md).
 
 ## Purpose and exports
 
-The installable `foxwarm` bin is a thin JavaScript frontend over existing C# configuration/model/journal/Archive owners. It does not load TypeScript backend libraries or run Main. Independent Multica remains a JavaScript client.
+The installable `foxwarm` bin is a thin JavaScript frontend over existing C# configuration/model/journal/Archive owners. It does not load TypeScript backend libraries or run Main.
 
 - `run(argv, streams?)` is the root dispatcher. No arguments/help show usage; version reads the root package version; unknown commands return usage exit 2.
 - `runModelCli(argv, options?)` parses options, handles help without Core/configuration, and forwards parsed metadata plus optional raw prompt stdin through `runCoreCli`. `main` maps usage errors to 2 and operational launch failures to 1.
@@ -26,6 +26,6 @@ Shell automation uses the production one-shot model request stack through `foxwa
 
 ## Tests and consumers
 
-`scripts/model.test.js` drives the real public child against controlled Responses and nonstream Anthropic providers, including canonical settings, stdin/system/default/virtual/list behavior, timeout/retry, output/exit distinctions, and tool-free `purpose:cli` journaling without a Session/Main or TypeScript fallback. `scripts/archive.test.js` covers parser/output-path/frontend forwarding; `CliArchiveMigrationTests.cs` exercises actual public export artifacts and real Source compatibility consumers. Multica's existing HTTP/JSONL callers retain their independent tests.
+`scripts/model.test.js` checks the public model entry against a loopback Responses peer, including timeout/retry, parent loss and tool-free journal export. `CliArchiveMigrationTests.cs` exercises public export artifacts and Source compatibility consumers.
 
 The standalone Code Index generator invokes the public model command rather than maintaining its own provider/configuration implementation.

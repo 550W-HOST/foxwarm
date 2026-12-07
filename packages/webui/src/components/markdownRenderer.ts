@@ -470,13 +470,11 @@ export const renderCachedAssistantMarkdownSegments = (
   artifacts: { enabled: boolean; streaming?: boolean },
   citations: CitationRenderOptions | false | undefined,
   fileLinks?: AssistantMarkdownFileLinks,
-  /** Another sanitizer policy under its own key; omitted uses the assistant allowlists. */
-  sanitizer?: { key: string; sanitize: HtmlSanitizer },
 ): readonly MarkdownRenderSegment[] => {
-  const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, sanitizer?.sanitize, artifacts, citations, fileLinks?.render)
+  const render = () => renderAssistantMarkdownSegmentsWithSanitizer(text, undefined, artifacts, citations, fileLinks?.render)
   if (artifacts.streaming || (citations && citations.streaming)) return render()
   const citationKey = citations === false ? false : citations ? [citations.annotations ?? null, citations.sourceText ?? null, citations.sourceOffset ?? null] : null
-  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, sanitizer ? sanitizer.key : null, artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, text])
+  const key = JSON.stringify([ASSISTANT_MARKDOWN_CACHE_POLICY, artifacts.enabled, citationKey, fileLinks ? fileLinks.key : null, text])
   const cached = assistantMarkdownCache.get(key)
   if (cached) {
     assistantMarkdownCacheStats.hits++
@@ -501,10 +499,6 @@ export const renderCachedAssistantMarkdownSegments = (
 /** Current cache occupancy and lookups, for tests and diagnostics. */
 export const getAssistantMarkdownCacheStats = () => ({ entries: assistantMarkdownCache.size, ...assistantMarkdownCacheStats })
 
-export const clearAssistantMarkdownCache = () => {
-  assistantMarkdownCache.clear()
-  Object.assign(assistantMarkdownCacheStats, { bytes: 0, hits: 0, misses: 0 })
-}
 /** Reuse the same top-level lexer contract for reply-tail deduplication. */
 export function assistantArtifactReferences(text: string): ArtifactReference[] {
   if (!text.includes('<foxwarm-artifact')) return []

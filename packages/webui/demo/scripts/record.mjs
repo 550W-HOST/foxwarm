@@ -53,6 +53,7 @@ export async function recordSnapshot({ baseUrl, token, log = () => {}, crawlFirs
   for (const id of ids) {
     const history = await recordGet(`/sessions/${enc(id)}/history?tail=100`)
     const continuous = await recordGet(`/sessions/${enc(id)}/history/continuous`)
+    await recordGet(`/sessions/${enc(id)}/history/turns`)
     await recordGet(`/sessions/${enc(id)}/questions`)
     for (const block of contextBlocks([history, continuous])) {
       await recordGet(`/sessions/${enc(id)}/context-blocks/${block}/expand?previewLength=4000`).catch(() => {})

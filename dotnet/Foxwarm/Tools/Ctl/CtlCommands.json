@@ -97,6 +97,13 @@
       "copy": {
         "external": "Read results of commands started through this connection."
       }
+    },
+    {
+      "name": "proposals",
+      "summary": "Review memory and skill proposals.",
+      "copy": {
+        "user": "Review, accept and reject proposed memory and skill changes."
+      }
     }
   ],
   "commands": [
@@ -820,6 +827,15 @@
           "ingress": [
             "user"
           ]
+        },
+        {
+          "name": "review",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Cancel a running review instead of stopping the run.",
+          "ingress": [
+            "user"
+          ]
         }
       ],
       "user": {
@@ -829,7 +845,7 @@
       "copy": {
         "user": {
           "summary": "Stop the current run of this conversation's Session, or cancel its compaction.",
-          "help": "--compaction cancels active or pending compaction without stopping the run.",
+          "help": "--compaction cancels active or pending compaction without stopping the run. --review cancels a running review.",
           "params": {
             "sessionId": "Session to stop. Defaults to this conversation's Session."
           }
@@ -886,6 +902,35 @@
           "kind": "rest",
           "required": true,
           "help": "Question: the rest of the text, with quotes kept."
+        }
+      ]
+    },
+    {
+      "path": "session review",
+      "summary": "Review this Session's recent work for lasting memory and skill lessons.",
+      "help": "Runs in the background on the Session's own model without changing its conversation, and files proposals for /proposals. Without a range it reviews everything since the last review. Needs review on for the Session's Agent.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "session-review",
+        "session": "required"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "range",
+          "type": "string",
+          "kind": "positional",
+          "help": "Messages to review: msg#<first>-<last>, msg#<seq> or B#<id>."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "Session to review. Defaults to this conversation's Session."
         }
       ]
     },
@@ -4268,6 +4313,202 @@
         "handler": "exec-stop",
         "session": "required"
       }
+    },
+    {
+      "path": "proposals list",
+      "summary": "List proposals for an Agent.",
+      "help": "Shows proposals filed under the Agent and those made from its Sessions.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-list",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main."
+        },
+        {
+          "name": "status",
+          "type": "enum",
+          "kind": "flag",
+          "values": [
+            "open",
+            "accepted",
+            "rejected",
+            "stale",
+            "all"
+          ],
+          "help": "Proposals with this status. Defaults to open."
+        }
+      ]
+    },
+    {
+      "path": "proposals show",
+      "summary": "Show a proposal with its diff and evidence.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-show",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "proposalId",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Proposal ID from `/proposals list`."
+        }
+      ]
+    },
+    {
+      "path": "proposals accept",
+      "summary": "Accept a proposal.",
+      "help": "A memory or skill proposal is applied to its file. A note becomes a Task for a Session of its Agent, which decides how to carry it out.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-accept",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "proposalId",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Proposal ID from `/proposals list`."
+        },
+        {
+          "name": "rebase",
+          "type": "boolean",
+          "kind": "flag",
+          "help": "Apply even though the file changed since the proposal was made, when every edit still applies."
+        },
+        {
+          "name": "sessionId",
+          "type": "string",
+          "kind": "flag",
+          "help": "For a note: the Session to hand it to. Defaults to the main Session of the note's Agent."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "kind": "rest",
+          "help": "Optional note: the rest of the text."
+        }
+      ]
+    },
+    {
+      "path": "proposals reject",
+      "summary": "Reject a proposal; later reviews won't propose it again.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-reject",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "proposalId",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Proposal ID from `/proposals list`."
+        },
+        {
+          "name": "note",
+          "type": "string",
+          "kind": "rest",
+          "help": "Optional reason: the rest of the text."
+        }
+      ]
+    },
+    {
+      "path": "proposals facts",
+      "summary": "Run fact promotion for an Agent family now.",
+      "help": "Reads recent memory facts of the Agent and the Agents it shares inherited memory with, and files proposals for lessons that recur. Needs review on for the Agent.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-facts",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Agent whose family to read. Defaults to the Agent of this conversation's Session, or main."
+        }
+      ]
+    },
+    {
+      "path": "proposals settings",
+      "summary": "Show or change an Agent's review settings.",
+      "help": "Settings belong to the Agent and are not inherited. Everything is off by default.",
+      "ingress": [
+        "user"
+      ],
+      "user": {
+        "handler": "proposals-settings",
+        "session": "optional"
+      },
+      "target": {
+        "local": "user"
+      },
+      "params": [
+        {
+          "name": "agentName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Agent whose proposals to use. Defaults to the Agent of this conversation's Session, or main."
+        },
+        {
+          "name": "review",
+          "type": "enum",
+          "kind": "flag",
+          "values": [
+            "on",
+            "off"
+          ],
+          "help": "Allow /review and /proposals facts for the Agent."
+        },
+        {
+          "name": "facts",
+          "type": "enum",
+          "kind": "flag",
+          "values": [
+            "weekly",
+            "off"
+          ],
+          "help": "Run fact promotion weekly. Needs --review on."
+        }
+      ]
     }
   ],
   "shortcuts": [
@@ -4323,6 +4564,13 @@
       "name": "whoami",
       "command": "channel whoami",
       "positional": []
+    },
+    {
+      "name": "review",
+      "command": "session review",
+      "positional": [
+        "range"
+      ]
     }
   ]
 }

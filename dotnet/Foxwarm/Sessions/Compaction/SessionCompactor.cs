@@ -20,7 +20,7 @@ internal sealed partial class SessionCompactor
     private readonly ResponsesClientOptions baseOptions;
     private readonly ModelRequestOwner requests;
     private readonly AgentMemory memory;
-    private readonly Func<JsonArray>? definitions;
+    private readonly Func<ConcreteHostModel, JsonArray>? definitions;
     private readonly object gate = new();
     private readonly ConcurrentDictionary<CompactRun, Task> lifetimes = new();
     private CompactRun? active;
@@ -77,7 +77,7 @@ internal sealed partial class SessionCompactor
         ResponsesClientOptions baseOptions,
         ModelRequestOwner requests,
         AgentMemory memory,
-        Func<JsonArray>? definitions = null,
+        Func<ConcreteHostModel, JsonArray>? definitions = null,
         TimeProvider? timeProvider = null
     )
     {
@@ -116,14 +116,6 @@ internal sealed partial class SessionCompactor
                 return active is { Ready: true, Applying: false } run
                     && (run.Background || run.Submission is not null)
                     && !run.Cancellation.IsCancellationRequested;
-        }
-    }
-    public string? Phase
-    {
-        get
-        {
-            lock (gate)
-                return active?.Phase;
         }
     }
 
@@ -427,6 +419,12 @@ internal sealed partial class SessionCompactor
         return run.Committed;
     }
 
+    internal bool NeedsThresholdMaintenance(ChatResult result) =>
+        UsageTotal(result)
+        > hosted.Entry.WithState(state =>
+            SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
+        );
+
     private static double UsageTotal(ChatResult result)
     {
         var usage = result.Usage ?? result.AssistantMessage?["__meta"]?["usage"] as JsonObject;
@@ -465,12 +463,7 @@ internal sealed partial class SessionCompactor
             });
             if (committed)
                 return;
-            if (
-                UsageTotal(result)
-                <= hosted.Entry.WithState(state =>
-                    SessionModelSettings.EffectiveThreshold(state.AuthorityEnvelope, models)
-                )
-            )
+            if (!NeedsThresholdMaintenance(result))
                 return;
             var applied = await AutoAfterTurnAsync(result);
             if (!overLimit)

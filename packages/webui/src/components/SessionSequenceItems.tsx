@@ -3,6 +3,9 @@ import { ToolTag, clampContentStyle, type ToolTagItem } from './chatShared'
 import SessionMessageCard from './SessionMessageCard'
 import { ToolGroupSummaryCard } from './ToolTimelineItems'
 import { formatSequenceDuration, sequenceLinkTitle, sequenceWaitMs, type SequenceData, type SequenceItem, type SequenceLink } from '../sessionSequence'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
+import { formatPhraseDuration } from '../i18n/format'
 
 /** Peer ID used for Sessions outside the caller's view; mapped to a name in the card names context. */
 export const OTHER_SESSION_PEER = '<other session>'
@@ -22,7 +25,7 @@ function ItemShell({ item, actions, linkKey, children, className = '' }: { item:
       data-sequence-item={item.type}
       data-sequence-link={linkKey}
       data-sequence-seq={item.seq}
-      title={item.seq !== undefined ? 'Open the session at this point' : undefined}
+      title={item.seq !== undefined ? t('sequence.openAtPoint') : undefined}
       className={`min-w-0 cursor-pointer rounded-lg ${className}`}
       onClick={event => { if (opensSession(event)) actions.onOpen(item.sessionId, item.seq) }}
       onMouseEnter={linkKey ? () => actions.onHighlight(linkKey) : undefined}
@@ -48,16 +51,17 @@ const TextItem = ({ item }: { item: Extract<SequenceItem, { type: 'text' }> }) =
 const toolTag = (tool: { name?: string; label?: string; status?: string }): ToolTagItem => ({ name: tool.name || 'tool', label: tool.label || tool.name || 'tool', tone: tool.status === 'error' ? 'error' : 'neutral', toolCall: true })
 
 const ToolsItem = memo(function ToolsItem({ item, onOpen }: { item: Extract<SequenceItem, { type: 'tools' }>; onOpen: SequenceItemActions['onOpen'] }) {
+  const { t } = useI18n()
   const [expanded, setExpanded] = useState(false)
   return (
     <ToolGroupSummaryCard items={item.tools.map(toolTag)} expanded={expanded} onExpand={() => setExpanded(value => !value)}>
       <div className="space-y-0.5 py-0.5">
         {item.tools.map(tool => (
           <div key={`${tool.seq}|${tool.call ?? 0}`} className="flex min-w-0 items-center gap-1.5 rounded px-0.5 text-[11px] hover:bg-fw-hover" data-sequence-tool={tool.name}
-            title="Open the session at this point" onClick={event => { event.stopPropagation(); onOpen(tool.sessionId, tool.callSeq ?? tool.seq) }}>
+            title={t('sequence.openAtPoint')} onClick={event => { event.stopPropagation(); onOpen(tool.sessionId, tool.callSeq ?? tool.seq) }}>
             <ToolTag {...toolTag(tool)} />
             <span className="min-w-0 flex-1 truncate text-fw-text-muted" title={tool.preview}>{tool.preview || (tool.subCalls?.length ? tool.subCalls.map(call => call.name).join(', ') : '')}</span>
-            {tool.status === 'error' ? <span className="shrink-0 text-fw-danger">{tool.error || 'Failed'}</span> : tool.status === 'canceled' ? <span className="shrink-0 text-fw-text-subtle">Canceled</span> : null}
+            {tool.status === 'error' ? <span className="shrink-0 text-fw-danger">{tool.error || t('sequence.failed')}</span> : tool.status === 'canceled' ? <span className="shrink-0 text-fw-text-subtle">{t('sequence.canceled')}</span> : null}
           </div>
         ))}
       </div>
@@ -70,7 +74,7 @@ const RunningItem = ({ item, now }: { item: Extract<SequenceItem, { type: 'runni
     <span className="h-1.5 w-1.5 shrink-0 animate-pulse rounded-full bg-fw-accent" />
     {item.event.kind === 'tool'
       ? <><ToolTag name={item.event.name || 'tool'} label={item.event.name || 'tool'} toolCall /><span className="min-w-0 flex-1 truncate">{item.event.preview}</span></>
-      : <span>Responding</span>}
+      : <span>{t('sequence.responding')}</span>}
     <span className="ml-auto shrink-0 tabular-nums">{formatSequenceDuration(Math.max(0, now - item.event.start))}</span>
   </div>
 )
@@ -81,7 +85,7 @@ function InputItem({ item }: { item: Extract<SequenceItem, { type: 'input' }> })
   const { link } = item
   if (item.variant === 'user') return (
     <div className="flex justify-end">
-      <div className="foxwarm-user-message-bubble min-w-0 max-w-[90%] truncate rounded-lg bg-fw-user-surface px-2.5 py-1.5 text-[12px] text-fw-user-text" title={link.preview}>{link.preview || 'Message'}</div>
+      <div className="foxwarm-user-message-bubble min-w-0 max-w-[90%] truncate rounded-lg bg-fw-user-surface px-2.5 py-1.5 text-[12px] text-fw-user-text" title={link.preview}>{link.preview || t('sequence.link.message')}</div>
     </div>
   )
   const label = link.kind === 'channel' && link.from.label ? link.from.label : sequenceLinkTitle(link)
@@ -112,8 +116,8 @@ function CardItem({ item, data, highlighted }: { item: Extract<SequenceItem, { t
       </SessionMessageCard>
       {pending || highlighted && (wait !== undefined || link.pairing === 'inferred') ? (
         <div className="-mt-0.5 flex flex-wrap gap-x-2 px-1 pb-0.5 text-[10px] text-fw-text-subtle" data-sequence-wait>
-          {pending ? <span>Not read yet</span> : wait !== undefined ? <span>{wait < 1000 ? 'Read immediately' : `Read after ${formatSequenceDuration(wait)}`}</span> : null}
-          {link.pairing === 'inferred' && highlighted ? <span>Matched by time</span> : null}
+          {pending ? <span>{t('sequence.notRead')}</span> : wait !== undefined ? <span>{wait < 1000 ? t('sequence.readImmediately') : t('sequence.readAfter', { duration: formatPhraseDuration(wait) })}</span> : null}
+          {link.pairing === 'inferred' && highlighted ? <span>{t('sequence.matchedByTime')}</span> : null}
         </div>
       ) : null}
     </div>
@@ -121,6 +125,7 @@ function CardItem({ item, data, highlighted }: { item: Extract<SequenceItem, { t
 }
 
 export const SequenceCell = memo(function SequenceCell({ items, data, now, actions }: { items: SequenceItem[]; data: SequenceData; now: number; actions: SequenceItemActions }) {
+  useI18n() // Its items read the catalog directly; re-render them on a language change.
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       {items.map(item => {

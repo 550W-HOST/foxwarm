@@ -8,6 +8,7 @@ WORKDIR /src
 COPY package.json ./
 COPY dotnet/Directory.Build.props dotnet/
 COPY dotnet/Foxwarm.CliNode/ dotnet/Foxwarm.CliNode/
+COPY dotnet/Foxwarm.NodeCore/ dotnet/Foxwarm.NodeCore/
 COPY dotnet/Foxwarm.NodePrimitives/ dotnet/Foxwarm.NodePrimitives/
 COPY scripts/native-aot/pty-native-probe.c scripts/native-aot/
 RUN dotnet --info && apk info -v && clang --version && gcc --version

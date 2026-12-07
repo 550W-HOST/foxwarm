@@ -4,7 +4,7 @@ import path from 'path';
 import { nativeFileOperations } from './fileOperations';
 import { resolveValidatedExecCwd } from './execCwd';
 import { expandAgentPathVariable } from './agentPathVariables';
-import { independentProcessEnvironment, nativeProcessOperations, type ProcessOperations } from './processOperations';
+import { independentProcessEnvironment, nativeProcessOperations } from './processOperations';
 import type { ExecStatus, RunningExecEntry, StartPersistentExecOptions, PersistentExecManagerOptions } from './persistentExec';
 
 const MISSING_STATUS_GRACE_MS = 3000;
@@ -122,7 +122,6 @@ function formatTime(date = new Date()): string {
 export class NativeExecBackend {
   readonly files = nativeFileOperations;
   constructor(private readonly options: PersistentExecManagerOptions) {}
-  private get processOperations(): ProcessOperations { return this.options.processOperations || nativeProcessOperations; }
   private getDefaultCwd(agentName: string): string { return this.options.getDefaultCwd(agentName); }
   private async waitForResolvedExecPaths(pathsPath: string, fallback: ResolvedExecPaths): Promise<ResolvedExecPaths> {
     const deadline = Date.now() + EXEC_PATHS_WAIT_TIMEOUT_MS;
@@ -172,8 +171,7 @@ export class NativeExecBackend {
     await fs.ensureDir(dateDir);
 
     const execId = options.execId;
-    const processOperations = this.processOperations;
-    const platform = processOperations.platform;
+    const platform = nativeProcessOperations.platform;
     const scriptPath = `${path.join(dateDir, execId)}.command${platform === 'win32' ? '.ps1' : '.sh'}`;
     const commandScriptPath = platform === 'win32' ? `${path.join(dateDir, execId)}.user.ps1` : undefined;
     const pathsPath = path.join(dateDir, `${execId}.paths.json`);
@@ -209,7 +207,7 @@ export class NativeExecBackend {
         if (name === 'fw_agentdir' || name === 'fw_tmp') delete hostEnv[key];
       }
       processStartedAt = Date.now();
-      launched = await processOperations.launch({
+      launched = await nativeProcessOperations.launch({
         command: launcher.command,
         args: launcher.args,
         cwd: initialCwd,
@@ -221,7 +219,7 @@ export class NativeExecBackend {
           FOXWARM_EXEC_LOG_DIR: dateDir,
           FOXWARM_EXEC_TIME_TOKEN: timeToken,
           FOXWARM_EXEC_PATHS_PATH: pathsPath,
-          FOXWARM_EXEC_NODE_PATH: processOperations.nodePath,
+          FOXWARM_EXEC_NODE_PATH: nativeProcessOperations.nodePath,
           ...(windowsPaths ? { FOXWARM_EXEC_STATUS_PATH: windowsPaths.statusPath, FOXWARM_EXEC_CWD_PATH: windowsPaths.cwdPath } : {}),
           ...(commandScriptPath ? { FOXWARM_EXEC_COMMAND_PATH: commandScriptPath } : {}),
         },
@@ -288,7 +286,7 @@ export class NativeExecBackend {
   async poll(entry: RunningExecEntry): Promise<ExecStatus | null> {
     const existing = await this.readExecStatus(entry.statusPath!);
     if (existing) return existing;
-    if (await this.processOperations.isRunning(entry.pid!)) return null;
+    if (await nativeProcessOperations.isRunning(entry.pid!)) return null;
     if (Date.now() - entry.startedAt < MISSING_STATUS_GRACE_MS) return null;
     const fallback: ExecStatus = { exitCode: null, finishedAt: new Date().toISOString(), error: MISSING_STATUS_ERROR };
     await fs.ensureDir(path.dirname(entry.statusPath!));
@@ -303,9 +301,9 @@ export class NativeExecBackend {
     return this.readExecCwd(entry.cwdPath!);
   }
   async readLiveWorkingDirectory(entry: RunningExecEntry): Promise<string | null> {
-    return this.processOperations.readWorkingDirectory(entry.pid!);
+    return nativeProcessOperations.readWorkingDirectory(entry.pid!);
   }
   async inspectSnapshot() {
-    return (this.options.processSnapshotProvider || (() => this.processOperations.inspectSnapshot()))();
+    return nativeProcessOperations.inspectSnapshot();
   }
 }

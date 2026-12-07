@@ -1,4 +1,7 @@
 import { API_BASE_PATH } from './config'
+import { t, type MessageKey, type PlainMessageKey } from './i18n'
+
+type ActivityKey = Extract<PlainMessageKey, `systemActivity.${string}`>
 
 /** Installation activity from POST /api/activity (administrator only). */
 export type ActivityKind =
@@ -62,87 +65,92 @@ export type ActivityFilters = {
   text?: string
 }
 
-export const ACTIVITY_KINDS: Array<{ id: NonNullable<ActivityFilters['kind']>; label: string }> = [
-  { id: 'changes', label: 'Changes' },
-  { id: 'all', label: 'All calls' },
-  { id: 'exec', label: 'Commands' },
-  { id: 'files', label: 'File changes' },
-  { id: 'communicate', label: 'Messages and files sent' },
-  { id: 'sessions', label: 'Sessions' },
-  { id: 'tasks', label: 'Tasks' },
-  { id: 'nodes', label: 'Nodes' },
-  { id: 'config', label: 'Configuration' },
-  { id: 'timers', label: 'Timers' },
-  { id: 'browser', label: 'Browser' },
-  { id: 'mcp', label: 'MCP tools' },
-  { id: 'read', label: 'Reads' },
-  { id: 'other', label: 'Other' },
-]
+export const ACTIVITY_KINDS = [
+  { id: 'changes', label: 'systemActivity.kind.changes' },
+  { id: 'all', label: 'systemActivity.kind.all' },
+  { id: 'exec', label: 'systemActivity.kind.exec' },
+  { id: 'files', label: 'systemActivity.kind.files' },
+  { id: 'communicate', label: 'systemActivity.kind.communicate' },
+  { id: 'sessions', label: 'systemActivity.kind.sessions' },
+  { id: 'tasks', label: 'systemActivity.kind.tasks' },
+  { id: 'nodes', label: 'systemActivity.kind.nodes' },
+  { id: 'config', label: 'systemActivity.kind.config' },
+  { id: 'timers', label: 'systemActivity.kind.timers' },
+  { id: 'browser', label: 'systemActivity.kind.browser' },
+  { id: 'mcp', label: 'systemActivity.kind.mcp' },
+  { id: 'read', label: 'systemActivity.kind.read' },
+  { id: 'other', label: 'systemActivity.kind.other' },
+] as const satisfies ReadonlyArray<{ id: NonNullable<ActivityFilters['kind']>; label: MessageKey }>
 
-export const ACTIVITY_OUTCOMES: Array<{ id: '' | NonNullable<ActivityFilters['outcome']>; label: string }> = [
-  { id: '', label: 'Any result' },
-  { id: 'problems', label: 'Not completed' },
-  { id: 'ok', label: 'Completed' },
-  { id: 'error', label: 'Failed' },
-  { id: 'denied', label: 'Denied by a rule' },
-  { id: 'approval-rejected', label: 'Approval rejected' },
-  { id: 'approval-expired', label: 'Approval expired' },
-  { id: 'cancelled', label: 'Cancelled' },
-]
+export const ACTIVITY_OUTCOMES = [
+  { id: '', label: 'systemActivity.outcomeFilter.any' },
+  { id: 'problems', label: 'systemActivity.outcomeFilter.problems' },
+  { id: 'ok', label: 'systemActivity.outcomeFilter.ok' },
+  { id: 'error', label: 'systemActivity.outcomeFilter.error' },
+  { id: 'denied', label: 'systemActivity.outcomeFilter.denied' },
+  { id: 'approval-rejected', label: 'systemActivity.outcomeFilter.approvalRejected' },
+  { id: 'approval-expired', label: 'systemActivity.outcomeFilter.approvalExpired' },
+  { id: 'cancelled', label: 'systemActivity.outcomeFilter.cancelled' },
+] as const satisfies ReadonlyArray<{ id: '' | NonNullable<ActivityFilters['outcome']>; label: MessageKey }>
 
-export const ACTIVITY_ORIGINS: Array<{ id: string; label: string }> = [
-  { id: '', label: 'Any source' },
-  { id: 'model', label: 'Session turns' },
-  { id: 'timer-script', label: 'Timer scripts' },
-  { id: 'webhook-script', label: 'Webhook scripts' },
-  { id: 'external-mcp', label: 'External MCP clients' },
-]
+export const ACTIVITY_ORIGINS = [
+  { id: '', label: 'systemActivity.origin.any' },
+  { id: 'model', label: 'systemActivity.origin.model' },
+  { id: 'timer-script', label: 'systemActivity.origin.timerScript' },
+  { id: 'webhook-script', label: 'systemActivity.origin.webhookScript' },
+  { id: 'external-mcp', label: 'systemActivity.origin.externalMcp' },
+] as const satisfies ReadonlyArray<{ id: string; label: MessageKey }>
 
-export const OUTCOME_LABELS: Record<string, string> = {
-  ok: 'Completed',
-  error: 'Failed',
-  denied: 'Denied',
-  'approval-rejected': 'Rejected',
-  'approval-expired': 'Expired',
-  cancelled: 'Cancelled',
-  skipped: 'Skipped',
+const OUTCOME_LABELS: Readonly<Record<string, ActivityKey>> = {
+  ok: 'systemActivity.outcome.ok',
+  error: 'systemActivity.outcome.error',
+  denied: 'systemActivity.outcome.denied',
+  'approval-rejected': 'systemActivity.outcome.rejected',
+  'approval-expired': 'systemActivity.outcome.expired',
+  cancelled: 'systemActivity.outcome.cancelled',
+  skipped: 'systemActivity.outcome.skipped',
 }
+
+/** A call's result in words; an unknown result stays as recorded. */
+export const activityOutcomeLabel = (outcome: string) => OUTCOME_LABELS[outcome] ? t(OUTCOME_LABELS[outcome]) : outcome
 
 /** Who started the turn of a call, in words. Unknown stays unknown. */
 export function activityInitiatorLabel(item: Pick<ActivityItem, 'initiator'>): string {
   const initiator = item.initiator
-  if (!initiator) return 'Not recorded'
+  if (!initiator) return t('systemActivity.notRecorded')
   const id = initiator.id || ''
   switch (initiator.kind) {
-    case 'administrator': return 'Administrator'
-    case 'identity': return id || 'Scoped user'
-    case 'user': return id === 'webui' ? 'WebUI user' : 'User'
-    case 'channel': return initiator.from ? `${initiator.from} via ${id || 'a channel'}` : id ? `Channel ${id}` : 'Channel'
-    case 'session': return id ? `Session ${id}` : 'Another session'
-    case 'task': return id ? `Task ${id}${initiator.from ? ` from ${initiator.from}` : ''}` : 'Task'
-    case 'timer': return id ? `Timer ${id}` : 'Timer'
-    case 'webhook': return id ? `Webhook ${id}` : 'Webhook'
-    case 'mcp-client': return id ? `MCP client ${id}` : 'MCP client'
-    case 'mcp-server': return id ? `MCP server ${id}` : 'MCP server'
-    case 'trigger': return 'Trigger'
-    default: return INITIATOR_KINDS[initiator.kind] || 'Other'
+    case 'administrator': return t('systemActivity.initiator.administrator')
+    case 'identity': return id || t('systemActivity.initiator.scopedUser')
+    case 'user': return id === 'webui' ? t('systemActivity.initiator.webuiUser') : t('systemActivity.initiator.user')
+    case 'channel': return initiator.from ? (id ? t('systemActivity.initiator.channelFrom', { from: initiator.from, channel: id }) : t('systemActivity.initiator.channelFromUnnamed', { from: initiator.from })) : id ? t('systemActivity.initiator.channelNamed', { channel: id }) : t('systemActivity.initiator.channel')
+    case 'session': return id ? t('systemActivity.initiator.sessionNamed', { session: id }) : t('systemActivity.initiator.session')
+    case 'task': return id ? (initiator.from ? t('systemActivity.initiator.taskFrom', { task: id, from: initiator.from }) : t('systemActivity.initiator.taskNamed', { task: id })) : t('systemActivity.initiator.task')
+    case 'timer': return id ? t('systemActivity.initiator.timerNamed', { timer: id }) : t('systemActivity.initiator.timer')
+    case 'webhook': return id ? t('systemActivity.initiator.webhookNamed', { webhook: id }) : t('systemActivity.initiator.webhook')
+    case 'mcp-client': return id ? t('systemActivity.initiator.mcpClientNamed', { client: id }) : t('systemActivity.initiator.mcpClient')
+    case 'mcp-server': return id ? t('systemActivity.initiator.mcpServerNamed', { server: id }) : t('systemActivity.initiator.mcpServer')
+    case 'trigger': return t('systemActivity.initiator.trigger')
+    default: return activityInitiatorKindLabel(initiator.kind) || t('systemActivity.initiator.other')
   }
 }
 
 /** Initiator kinds as filter chip labels. */
-export const INITIATOR_KINDS: Record<string, string> = {
-  administrator: 'Administrator',
-  identity: 'Scoped users',
-  user: 'Users',
-  channel: 'Channels',
-  session: 'Other sessions',
-  task: 'Tasks',
-  timer: 'Timers',
-  webhook: 'Webhooks',
-  'mcp-client': 'MCP clients',
-  'mcp-server': 'MCP servers',
-  trigger: 'Triggers',
+const INITIATOR_KINDS: Readonly<Record<string, ActivityKey>> = {
+  administrator: 'systemActivity.initiatorKind.administrator',
+  identity: 'systemActivity.initiatorKind.identity',
+  user: 'systemActivity.initiatorKind.user',
+  channel: 'systemActivity.initiatorKind.channel',
+  session: 'systemActivity.initiatorKind.session',
+  task: 'systemActivity.initiatorKind.task',
+  timer: 'systemActivity.initiatorKind.timer',
+  webhook: 'systemActivity.initiatorKind.webhook',
+  'mcp-client': 'systemActivity.initiatorKind.mcpClient',
+  'mcp-server': 'systemActivity.initiatorKind.mcpServer',
+  trigger: 'systemActivity.initiatorKind.trigger',
 }
+
+export const activityInitiatorKindLabel = (kind: string): string | null => INITIATOR_KINDS[kind] ? t(INITIATOR_KINDS[kind]) : null
 
 export function activityToolLabel(item: Pick<ActivityItem, 'tool' | 'server' | 'action'>): string {
   const name = item.server ? `${item.server} · ${item.tool}` : item.tool
@@ -152,9 +160,9 @@ export function activityToolLabel(item: Pick<ActivityItem, 'tool' | 'server' | '
 /** Where a tool comes from, for the detail view. */
 export function activitySourceLabel(item: Pick<ActivityItem, 'source' | 'server'>): string | null {
   switch (item.source) {
-    case 'builtin': return 'Built-in tool'
-    case 'node': return 'Node tool'
-    case 'mcp': return item.server ? `MCP server ${item.server}` : 'MCP tool'
+    case 'builtin': return t('systemActivity.source.builtin')
+    case 'node': return t('systemActivity.source.node')
+    case 'mcp': return item.server ? t('systemActivity.initiator.mcpServerNamed', { server: item.server }) : t('systemActivity.source.mcp')
     default: return null
   }
 }
@@ -162,38 +170,38 @@ export function activitySourceLabel(item: Pick<ActivityItem, 'source' | 'server'
 /** Who decided an approval: the administrator or a scoped user's name. */
 export function activityApproverLabel(approver: string | null): string | null {
   if (!approver) return null
-  if (approver === 'administrator') return 'Administrator'
+  if (approver === 'administrator') return t('systemActivity.initiator.administrator')
   return approver.replace(/^identity:/, '')
 }
 
-const APPROVAL_LABELS: Record<string, string> = { approved: 'Approved', rejected: 'Rejected', expired: 'Expired', pending: 'Waiting for approval' }
+const APPROVAL_LABELS: Readonly<Record<string, ActivityKey>> = { approved: 'systemActivity.approval.approved', rejected: 'systemActivity.approval.rejected', expired: 'systemActivity.approval.expired', pending: 'systemActivity.approval.pending' }
 
 export function activityApprovalLabel(approval: string | null): string | null {
   if (!approval) return null
-  return APPROVAL_LABELS[approval] || humanize(approval)
+  return APPROVAL_LABELS[approval] ? t(APPROVAL_LABELS[approval]) : humanize(approval)
 }
 
-const ERROR_LABELS: Record<string, string> = {
-  tool_authorization_denied: 'Denied by a rule',
-  tool_approval_rejected: 'Approval rejected',
-  tool_approval_expired: 'Approval expired',
-  tool_approval_unavailable: 'Approval unavailable',
-  tool_call_skipped: 'Skipped',
-  external_call_failed: 'The call failed',
+const ERROR_LABELS: Readonly<Record<string, ActivityKey>> = {
+  tool_authorization_denied: 'systemActivity.outcomeFilter.denied',
+  tool_approval_rejected: 'systemActivity.outcomeFilter.approvalRejected',
+  tool_approval_expired: 'systemActivity.outcomeFilter.approvalExpired',
+  tool_approval_unavailable: 'systemActivity.error.approvalUnavailable',
+  tool_call_skipped: 'systemActivity.outcome.skipped',
+  external_call_failed: 'systemActivity.error.externalFailed',
 }
 
 export function activityErrorLabel(errorType: string | null): string | null {
   if (!errorType) return null
-  return ERROR_LABELS[errorType] || humanize(errorType)
+  return ERROR_LABELS[errorType] ? t(ERROR_LABELS[errorType]) : humanize(errorType)
 }
 
-const RULE_EFFECTS: Record<string, string> = { allow: 'Allow', deny: 'Deny', ask: 'Ask for approval', approve: 'Ask for approval' }
+const RULE_EFFECTS: Readonly<Record<string, ActivityKey>> = { allow: 'systemActivity.effect.allow', deny: 'systemActivity.effect.deny', ask: 'systemActivity.effect.ask', approve: 'systemActivity.effect.ask' }
 
 /** One deciding rule: its policy layer, rule and effect. */
 export function activityRuleLabel(rule: { layer: string; id: string; effect: string }): string {
-  const layer = rule.layer === 'global' ? 'Global rules' : rule.layer.startsWith('agent:') ? `Agent ${rule.layer.slice(6)} rules` : rule.layer
-  const id = rule.id === 'defaultAction' ? 'Default action' : rule.id
-  return `${layer} · ${id} · ${RULE_EFFECTS[rule.effect] || humanize(rule.effect)}`
+  const layer = rule.layer === 'global' ? t('systemActivity.rule.global') : rule.layer.startsWith('agent:') ? t('systemActivity.rule.agent', { agent: rule.layer.slice(6) }) : rule.layer
+  const id = rule.id === 'defaultAction' ? t('systemActivity.rule.defaultAction') : rule.id
+  return `${layer} · ${id} · ${RULE_EFFECTS[rule.effect] ? t(RULE_EFFECTS[rule.effect]) : humanize(rule.effect)}`
 }
 
 function humanize(value: string): string {
@@ -233,7 +241,7 @@ export async function loadActivity(filters: ActivityFilters, cursor: ActivityPag
     signal,
   })
   const payload: any = await response.json().catch(() => null)
-  if (!response.ok) throw new Error(typeof payload?.error === 'string' && payload.error ? payload.error : `Activity request failed (${response.status})`)
-  if (!payload || !Array.isArray(payload.items)) throw new Error('Activity is unavailable.')
+  if (!response.ok) throw new Error(typeof payload?.error === 'string' && payload.error ? payload.error : t('systemActivity.error.request', { status: response.status }))
+  if (!payload || !Array.isArray(payload.items)) throw new Error(t('systemActivity.error.unavailable'))
   return payload as ActivityPage
 }

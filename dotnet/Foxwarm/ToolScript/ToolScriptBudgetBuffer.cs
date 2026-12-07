@@ -10,8 +10,6 @@ internal sealed class ToolScriptBudgetBuffer(ToolScriptDataBudget budget) : IBuf
     private int count;
     private int processed;
     private JsonReaderState readerState = new(new JsonReaderOptions { MaxDepth = 256 });
-    internal ReadOnlySpan<byte> Written => buffer.AsSpan(0, count);
-
     public void Advance(int amount)
     {
         if (amount < 0 || amount > buffer.Length - count)

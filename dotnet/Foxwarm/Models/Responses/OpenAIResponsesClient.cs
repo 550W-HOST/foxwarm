@@ -40,6 +40,7 @@ public sealed record ResponsesClientOptions(
     internal double? HardTimeoutMs { get; init; }
     internal TimeProvider? Clock { get; init; }
     internal bool KeepReasoningOnError { get; init; }
+    internal SteeringRequest? Steering { get; init; }
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal AnthropicMessageThreads.Attempt? MessageThread { get; init; }
     internal bool PerMessageEffort { get; init; }
@@ -170,7 +171,8 @@ public static partial class ResponsesRequestSerializer
 
             foreach (var part in (raw["parts"] as JsonArray ?? []).OfType<JsonObject>())
             {
-                RejectUnsupportedInput(part);
+                if (part["functionResponse"] is not null)
+                    throw new UnsupportedResponsesFeatureException("message part functionResponse");
                 if (String(part, "system") is { Length: > 0 } system)
                 {
                     PrepareAssistant(part);
@@ -178,7 +180,7 @@ public static partial class ResponsesRequestSerializer
                         new JsonObject
                         {
                             ["type"] = role == "assistant" ? "output_text" : "input_text",
-                            ["text"] = FormatSystemPartForModel(system),
+                            ["text"] = OpenAIRequestText.System(system),
                         }
                     );
                 }
@@ -474,47 +476,6 @@ public static partial class ResponsesRequestSerializer
             );
         }
     }
-
-    private static void RejectUnsupportedInput(JsonObject part)
-    {
-        foreach (var property in new[] { "functionResponse" })
-            if (part[property] is not null)
-                throw new UnsupportedResponsesFeatureException($"message part {property}");
-        if (part["providerMeta"]?["openaiResponses"]?["outputItem"] is JsonObject)
-            return;
-    }
-
-    private static string FormatSystemPartForModel(string system) =>
-        OpenAIRequestText.System(system);
-
-    private static string EcmaTrim(string value)
-    {
-        var start = 0;
-        while (start < value.Length && IsEcmaWhitespace(value[start]))
-            start++;
-        var end = value.Length;
-        while (end > start && IsEcmaWhitespace(value[end - 1]))
-            end--;
-        return value[start..end];
-    }
-
-    private static bool IsEcmaWhitespace(char character) =>
-        character
-            is '\u0009'
-                or '\u000A'
-                or '\u000B'
-                or '\u000C'
-                or '\u000D'
-                or '\u0020'
-                or '\u00A0'
-                or '\u1680'
-                or '\u2028'
-                or '\u2029'
-                or '\u202F'
-                or '\u205F'
-                or '\u3000'
-                or '\uFEFF'
-        || character is >= '\u2000' and <= '\u200A';
 
     private static string? RecognizedPhase(string? phase) =>
         phase is "commentary" or "final_answer" ? phase : null;
@@ -813,9 +774,7 @@ public sealed class WriteFixtureToolExecutor : ITurnToolExecutor
         }
         catch (IOException)
         {
-            return TargetExists(path)
-                ? ToolFailure.Result("File already exists.")
-                : ToolIoError();
+            return TargetExists(path) ? ToolFailure.Result("File already exists.") : ToolIoError();
         }
         catch (UnauthorizedAccessException)
         {

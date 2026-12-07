@@ -12,6 +12,7 @@ import ContentHeader from './ContentHeader'
 import { useWorkbenchTabHeader } from './WorkbenchTabHeader'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import ThemeManager from './ThemeManager'
+import LanguageSettings from './LanguageSettings'
 import FoxLoaderPreview from './FoxLoaderPreview'
 import NotificationSettings from './NotificationSettings'
 import SecretsPanel from './SecretsPanel'
@@ -764,6 +765,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
               <div className="mx-auto w-full max-w-5xl">
                 <ThemeManager />
                 <FoxLoaderPreview />
+                <LanguageSettings />
                 {webUiSettings && onInstanceNameChange && onTabIconChange && (
                   <WebUiBrandingSettings value={webUiSettings} onInstanceNameChange={onInstanceNameChange} onTabIconChange={onTabIconChange} />
                 )}

@@ -8,7 +8,7 @@ Creates and upgrades the Main-owned `state/catalog.sqlite`, defines its normaliz
 
 ## Stable methods and callers
 
-- `Initialize`/`Open` migrate schema versions 1/2 to 3, enable WAL/full sync/foreign keys, and reject unsupported versions.
+- `Initialize`/`Open` migrate schema versions 1/2/3 to 4, enable WAL/full sync/foreign keys, and reject unsupported versions (an older Main expecting schema version 3 fails closed when opening a v4 catalog).
 - Ordinary `Get`/`Resolve` reads lease separate provider-pooled read-only connections only after initialization finishes. The writer connection remains monitor-owned; disposal clears this catalog's reader pool and later access retains the existing reopen behavior.
 - `EnsureInitialized` opens an existing catalog, migrates ordered TypeScript `sessions.json`/backup candidates, or creates an empty catalog only when authority files and Archive history are absent. `PublishNew` stages a checked database and supported authority upgrades, preserves selected source evidence, then retires the candidates.
 - `NormalizeAuthority` transfers only compatibility fields from legacy catalog input, validates identity/agent/version, and validates the normalized shape through `SessionAuthorityDocument`. Historical null-parent copies and optional raw-message metadata follow the [authority compatibility contract](./session-authority-json.md). Main's context overlay writes current Catalog topology and omits null no-parent values. Admission, migration and [read-only upgrade inspection](./session-upgrade-inspection.md) share this compatibility path.
@@ -22,10 +22,10 @@ The catalog is a query projection. It may carry Main-only presentation metadata 
 
 Schema v3 adds nullable REAL request-cost subtotals and maintained known-cost and positive-contributor counts so all-unknown differs from recorded zero without scanning history. Removing or updating the last positive contributor resets the subtotal to exact zero instead of retaining floating-point subtraction residue. Migration copies only saved `stats.totalCost`; it never prices legacy tokens. See [saved USD estimates](../threads/model-request-and-streaming.md#d-model-usage-cost).
 
+Schema v4 adds nullable TEXT column `last_reply_excerpt` to `session_catalog` as Main-only presentation metadata (first non-empty plain-text line of the latest committed model text, capped at 200 characters, never written to Session authority JSON). Upgrading v3 to v4 leaves existing rows null with no startup history scan; rows populate on their next committed model reply or lazily when an owner loads history.
+
 ## Tests
 
 `dotnet/Foxwarm.Tests/Sessions/SessionCatalogMigrationTests.cs`; `SessionCatalogPublicationTests.cs`.
-
-`packages/webui/test/mainHostCatalog.e2e.mjs` uses the actual Source catalog migration before Archive branch seeding. Its ambiguous presentation aliases, Unicode identities and parent cycles qualify the catalog-first persisted boundary without presenting those aliases as committed pre-catalog Archive moves. The real Main/browser scenarios retain bounded list queries, publication failures, pre-effect ordering and missing cold authority admission.
 
 The execution-context and timer-lifecycle browser scenarios prepare post-migration catalog changes through the managed [DevTools catalog fixture](./devtools.md), not the retired TypeScript catalog reader. Timer membership snapshots use the normal host list route before shutdown.

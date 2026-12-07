@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { writeModelFixture } from './mainModelFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import { mainHostLaunch } from './mainHostFixture.mjs'
+import { appDocument, mainHostLaunch } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 import { createMcpOAuthFixture } from '../../../dotnet/Foxwarm.Tests/Mcp/Fixtures/mcp-oauth-fixture.mjs'
 assert(process.env.DOTNET_ROOT, 'Set DOTNET_ROOT to a .NET 10 SDK')
@@ -67,7 +67,7 @@ async function login(page) {
   await page.evaluate(() => { location.hash = '#setup' })
   await page.waitForSelector('#setup-tab-models')
   assert.equal(await page.$('[data-setup-tab="authorizations"]'), null, 'Setup no longer exposes the MCP panel')
-  assert.equal(await page.evaluate(() => document.querySelector('meta[name="foxwarm-host"]')?.content), 'dotnet')
+  assert.deepEqual(await appDocument(page), { status: 200, cacheControl: 'no-store', app: true })
 }
 async function configure(page, mode, clientId = '', secret = '') {
   const changed = await pageApi(page, 'setup/authorizations/Fixture%20MCP', {

@@ -1009,6 +1009,7 @@ var defaultTextRedaction = {
   }]
 };
 var wsConnectionProperties = {
+  wsSteering: { type: "boolean", default: false, description: "Steer eligible queued input into the response in progress with `response.steer`, instead of waiting for the next step. Enable only for endpoints that support it; off by default." },
   wsKeepAliveMs: { type: "integer", minimum: 0, maximum: 2147483647, default: 3e4, description: "Heartbeat interval in milliseconds for new openai-ws connections. Set to 0 to disable heartbeats." },
   wsIdleTimeoutMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 6e5, description: "How long an openai-ws connection can stay idle after release, in milliseconds." },
   wsMaxAgeMs: { type: "integer", minimum: 1, maximum: 2147483647, default: 36e5, description: "Maximum age in milliseconds for reusing an openai-ws connection. OpenAI closes connections after 60 minutes." },
@@ -1016,7 +1017,7 @@ var wsConnectionProperties = {
 };
 var modelDefaultProperties = {
   ...wsConnectionProperties,
-  retryIntervalsMs: { type: "array", minItems: 1, items: { type: "integer", minimum: 0, maximum: 2147483647 }, default: [2e3, 5e3, 1e4, 2e4, 4e4, 6e4], description: "Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults. Saves apply to the next retry wait; an active wait keeps its deadline." },
+  retryIntervalsMs: { type: "array", minItems: 1, items: { type: "integer", minimum: 0, maximum: 2147483647 }, default: [2e3, 5e3, 1e4, 2e4, 4e4, 6e4], description: "Delays in milliseconds for successive LLM retries; later retries reuse the last entry. Model overrides provider, then defaults. Virtual providers use only their own value or defaults; an alias uses those of its model. Saves apply to the next retry wait; an active wait keeps its deadline." },
   textRedaction,
   contextLimit: { ...positiveInteger, description: "Context limit in tokens." },
   idleCompactMinutes: { type: "number", minimum: 0, description: "Compact idle Sessions after this many minutes from their last provider request, before the provider prompt cache expires. Zero or omitted disables idle compaction. Model overrides provider, then defaults." },
@@ -1166,7 +1167,7 @@ var providerEntry = {
     {
       type: "string",
       pattern: "\\S",
-      description: "Alias shorthand for a single-target session-hash virtual provider."
+      description: "Alias for one concrete model, written as its model key. Selecting the alias behaves like selecting that model."
     },
     providerObjectEntry
   ]

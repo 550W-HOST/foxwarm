@@ -527,7 +527,11 @@ internal sealed partial class SessionManager
             status["parentSessionId"] = meta.ParentSessionId;
         if (meta.Archived)
             status["archived"] = true;
-        status["model"] = leaf?.Key ?? catalog.DefaultKey;
+        // Reported under its listed key, so a string alias stays the alias.
+        status["model"] =
+            leaf is not null && meta.Model is { } stored && catalog.Contains(stored)
+                ? catalog.Canonical(stored)
+                : catalog.DefaultKey;
         // A null effort is unset, and a null effective effort is the leaf's default.
         status["effort"] = meta.Effort;
         status["effectiveEffort"] = dto["effectiveEffort"]?.DeepClone();
@@ -570,7 +574,7 @@ internal sealed partial class SessionManager
         if (meta.Cost is double totalCost)
             status["totalCost"] = totalCost;
         // A null child model follows the current model; a null child effort is unset.
-        status["childModel"] = meta.ChildModel;
+        status["childModel"] = catalog.Canonical(meta.ChildModel);
         status["effectiveChildModel"] = dto["effectiveChildModelKey"]?.DeepClone();
         status["childEffort"] = meta.ChildEffort;
         status["effectiveChildEffort"] = dto["effectiveChildEffort"]?.DeepClone();

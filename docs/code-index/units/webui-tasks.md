@@ -1,7 +1,7 @@
 # Unit: WebUI Tasks
 
-Files: packages/webui/src/components/StatusBadge.tsx, packages/webui/src/components/TasksView.tsx, packages/webui/src/components/TasksView.css, packages/webui/src/components/SessionSelector.tsx, packages/webui/test/tasksView.e2e.mjs
-Secondary files: packages/webui/src/index.css, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/SystemNodes.tsx, packages/webui/src/App.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/EmbeddedWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/test/sessionListAndWorkbenchState.test.mjs, packages/webui/test/popupWebUi.test.mjs
+Files: packages/webui/src/components/StatusBadge.tsx, packages/webui/src/components/TasksView.tsx, packages/webui/src/components/TasksView.css, packages/webui/src/components/SessionSelector.tsx
+Secondary files: packages/webui/src/index.css, packages/webui/src/components/WorkbenchStatusBar.tsx, packages/webui/src/components/SystemNodes.tsx, packages/webui/src/App.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/EmbeddedWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/test/sessionListAndWorkbenchState.test.mjs
 
 ## Purpose
 
@@ -12,11 +12,12 @@ Provides a Tasks singleton workbench tab with Table and Board views, manual Refr
 | Symbol | Responsibility |
 |---|---|
 | `StatusBadge` / `TaskStatusBadge` / `NodeStatusBadge` | Share the existing Tasks badge geometry and semantic tones without sharing Task/Node state models |
+| `taskStatusLabel(status)` | A Task status in the active language (`tasks.status.*`); an unknown status shows as stored. Used by the badges, the Board's columns and status counts, and child rows |
 | `TasksView` | Own the selected view, bounded task windows, selected task details, loading/error states and manual refresh. A `focus` request (from a Task card's Task ID control through App's `openTask`) switches to All and selects that Task |
 | `SessionSelector` | Controlled bounded Session search/exact hydration control shared by task creation and owner changes |
 | `readTasks` | Read one deployment-relative JSON endpoint with cancellation and an actionable API error |
 | `writeTask` | Send deployment-relative JSON user mutations and surface server task errors |
-| `formatTime` / `formatRelativeTime` | Display full local timestamps and compact relative list dates |
+| `formatTime` / `relativeTime` | Display full local timestamps and compact relative list dates through the [i18n](./webui-i18n.md) formatters |
 | `SessionNames` / `SessionReference` | Hydrate bounded Session display names while retaining exact identity, copy, and navigation |
 | `STATUSES` / `LIST_LIMIT` | Select all four status windows with at most 50 tasks each |
 
@@ -55,12 +56,10 @@ Node status labels reuse that visual component with Online/Offline wording and a
 
 ### D-webui-tasks-navigation
 
-[2026-10-11] Tasks has a persistent direct entry rather than a settings-menu row. [Updated 2026-11-03] The expanded desktop sidebar shows `Tasks` as an icon + text navigation row after `System` ([D-sidebar-navigation](./webui-session-list.md#d-sidebar-navigation)); there is no sidebar footer. Mobile primary navigation is separately owned by the [mobile shell contract](../threads/webui-mobile-shell.md#d-mobile-shell-presentation) and does not activate desktop singleton tabs. The collapsed rail shows the Tasks icon between System and Search at the top. These entries reuse the ordinary singleton activation callback and are omitted when that callback is unavailable. The Code-embedded Sidebar shows a direct Tasks icon beside its header settings button, retaining its same-origin popup behavior and blocked-popup feedback.
+[2026-10-11] Tasks has a persistent direct entry rather than a settings-menu row. [Updated 2026-11-03] The expanded desktop sidebar shows `Tasks` as an icon + text navigation row after `System` ([D-sidebar-navigation](./webui-sidebar-navigation.md#d-sidebar-navigation)); there is no sidebar footer. Mobile primary navigation is separately owned by the [mobile shell contract](../threads/webui-mobile-shell.md#d-mobile-shell-presentation) and does not activate desktop singleton tabs. The collapsed rail shows the Tasks icon between System and Search at the top. These entries reuse the ordinary singleton activation callback and are omitted when that callback is unavailable. The Code-embedded Sidebar shows a direct Tasks icon beside its header settings button, retaining its same-origin popup behavior and blocked-popup feedback.
 
 ## Tests
 
-- `tasksView.e2e.mjs` owns an HTTP fixture beneath a deployment prefix and mounts the production component. It covers four bounded status reads, Agent relationship filtering, Table/Board switching, all columns and card contents, narrow-viewport overflow containment and fixed detail visibility, detail text and bounded note/child summaries, loading, empty views, errors, Refresh recovery, obsolete detail cancellation, and the create/comment/owner user-action controls. After creation, list actions wait for the mutation-triggered bounded reads and target row rather than treating dialog closure as list readiness.
-- `workbenchPreview.e2e.mjs` compares actual Task-page, first-popup and Node badges in Default light/dark, including shared type/dot/tone, compact popup sizing with unchanged page geometry, long-title containment, independent upgrade badges and complete directory scrolling. It also mounts the production built App against its existing mock APIs. It covers Tasks route restoration/reload, New task backdrop interception over Sidebar with retained draft and unchanged route, desktop expanded/collapsed singleton activation and footer layout, independent retained mobile primary navigation, embedded direct popup activation and blocked-popup feedback, popout URL/leaf behavior and sole-tab header close alongside the existing Chat, Agents, History, Logs, Setup, Terminal and Code behaviors.
 - Existing workbench normalization and popup URL/parser tests preserve old system tabs while accepting Tasks.
 
 Mobile-specific navigation, headers, and preferences follow the [mobile shell contract](../threads/webui-mobile-shell.md); desktop data and workbench owners remain unchanged.

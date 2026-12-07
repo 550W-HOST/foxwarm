@@ -1,4 +1,5 @@
 import { getRuntimeActivityText, getRuntimeStatusView } from './runtimeStatus'
+import { t } from './i18n'
 export type SessionRuntimeStateName = 'requesting-model' | 'running-tool' | 'waiting' | 'idle' | 'llm-failed'
 export type SessionRuntimeWaitingFor = 'question' | 'all-sessions' | 'any-session' | 'exec' | 'input' | 'fallback'
 
@@ -110,7 +111,7 @@ export function getSessionRuntimeStateName(session: RuntimeStateSessionLike): Se
 }
 
 export function getRuntimeStateSummary(runtimeState?: SessionRuntimeState | null, fallbackBusy = false): string {
-  return getRuntimeStatusView(runtimeState || undefined, fallbackBusy)?.label || 'idle'
+  return getRuntimeStatusView(runtimeState || undefined, fallbackBusy)?.label || t('runtimeStatus.idle')
 }
 
 export function getSessionRuntimeTone(session: RuntimeStateSessionLike): 'accent' | 'special' | 'warning' | 'danger' | 'muted' {

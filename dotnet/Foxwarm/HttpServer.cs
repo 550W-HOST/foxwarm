@@ -305,10 +305,6 @@ internal sealed class HttpServer
                 if (context.Request.Method == "GET" && path == "/")
                 {
                     var html = await dist.ReadTextAsync(prefix + "index.html", context.RequestAborted);
-                    const string marker = "<meta name=\"foxwarm-host\" content=\"dotnet\">";
-                    html = html.Contains("<head>", StringComparison.Ordinal)
-                        ? html.Replace("<head>", "<head>" + marker)
-                        : marker + html;
                     context.Response.ContentType = "text/html; charset=utf-8";
                     context.Response.Headers.CacheControl = "no-store";
                     await context.Response.WriteAsync(html, context.RequestAborted);

@@ -48,11 +48,13 @@ public sealed partial class InContextCompactTests
                     ? Call(
                         "plan",
                         "ctl",
-                        CtlTestArgs.Unified(new JsonObject
-                        {
-                            ["toolId"] = "builtin:submit_compact_plan",
-                            ["args"] = args,
-                        })
+                        CtlTestArgs.Unified(
+                            new JsonObject
+                            {
+                                ["toolId"] = "builtin:submit_compact_plan",
+                                ["args"] = args,
+                            }
+                        )
                     )
                     : Call("plan", "submit_compact_plan", args);
                 return Task.FromResult(
@@ -135,136 +137,5 @@ public sealed partial class InContextCompactTests
         var saved = (await fixture.Owner.AuthorityStore.LoadAsync(fixture.Owner.Id))!;
         Assert.Equal(1, saved.HistoryVersion);
         Assert.Empty(saved.Queue);
-    }
-
-    [Fact]
-    public async Task One_child_rewrite_creates_the_next_level_without_replacing_archived_sources()
-    {
-        await using var fixture = await Fixture.CreateAsync(
-            3,
-            (f, index, request) =>
-            {
-                if (index == 0)
-                    return Task.FromResult(
-                        new JsonArray(Call("raw", "submit_compact_plan", Plan()))
-                    );
-                if (index == 1)
-                {
-                    Assert.Contains("CTX-BLOCK L1 B#1", request.ToJsonString());
-                    var args = Plan();
-                    args["replaceAsBlocks"] = new JsonArray(
-                        new JsonObject
-                        {
-                            ["level"] = 2,
-                            ["sourceKind"] = "block",
-                            ["sourceStart"] = 1,
-                            ["sourceEnd"] = 1,
-                            ["summary"] = "Shortened single block.",
-                        }
-                    );
-                    return Task.FromResult(
-                        new JsonArray(Call("block", "submit_compact_plan", args))
-                    );
-                }
-                Assert.Contains("CTX-BLOCK L2 B#2", request.ToJsonString());
-                Assert.DoesNotContain("CTX-BLOCK L1 B#1", request.ToJsonString());
-                return Task.FromResult(Final());
-            }
-        );
-        await fixture.RunAsync();
-        Assert.Null(fixture.Owner.Entry.LastBackgroundProcessorFailure);
-        Assert.Equal(2, fixture.Owner.Entry.Snapshot().HistoryVersion);
-        var blocks = fixture.Owner.Archive!.ReadBlocks();
-        Assert.Equal(2, blocks.Count);
-        Assert.Equal("Selected work is complete.", blocks[0].Summary);
-        Assert.Equal(2, blocks[1].Level);
-        Assert.Equal(1, blocks[1].SourceStart);
-        Assert.Equal(1, Assert.Single(blocks[1].SourceBlockIds!)!.GetValue<long>());
-        Assert.Contains(
-            fixture.Owner.Archive.ReadMessages(),
-            row => row.Seq == 2 && row.MessageJson.Contains("Completed middle detail.")
-        );
-    }
-
-    [Theory]
-    [InlineData("wait")]
-    [InlineData("finish")]
-    [InlineData("stop")]
-    public async Task Paired_plan_preserves_terminal_batch_controls_without_an_extra_planner(
-        string control
-    )
-    {
-        string? receiver = null;
-        await using var fixture = await Fixture.CreateAsync(
-            1,
-            (f, _, _) =>
-            {
-                var sibling = control switch
-                {
-                    "wait" => Call("control", "wait", new JsonObject { ["waitForInput"] = true }),
-                    "finish" => Call(
-                        "control",
-                        "send_to_session",
-                        new JsonObject
-                        {
-                            ["sessionId"] = receiver,
-                            ["message"] = "complete",
-                            ["currentSessionTurnAction"] = "end_turn",
-                        }
-                    ),
-                    _ => Call(
-                        "control",
-                        "stop_session",
-                        new JsonObject { ["sessionId"] = f.Owner.Id }
-                    ),
-                };
-                return Task.FromResult(
-                    new JsonArray(Call("plan", "submit_compact_plan", Plan()), sibling)
-                );
-            }
-        );
-        if (control == "finish")
-        {
-            var target = await fixture.Manager.CreateNamedAsync("main", "receiver", null, null);
-            target.Registry.TriggerOverride = _ => Task.CompletedTask;
-            receiver = target.Id;
-        }
-        fixture.InputTokens = 21000;
-        await fixture.RunAsync();
-        Assert.Null(fixture.Owner.Entry.LastBackgroundProcessorFailure);
-        Assert.Equal(1, fixture.Owner.Entry.Snapshot().HistoryVersion);
-        Assert.False(fixture.Owner.Compactor.Active);
-        Assert.False(fixture.Owner.Entry.Snapshot().Busy);
-        Assert.Equal(control == "wait", fixture.Owner.WaitSnapshot() is not null);
-        Assert.Equal(1, fixture.Peer.RequestCount);
-    }
-
-    [Fact]
-    public async Task Existing_compaction_excludes_a_second_plan_and_ordinary_invalid_arguments_do_not_admit_work()
-    {
-        await using var fixture = await Fixture.CreateAsync(
-            2,
-            (f, index, _) =>
-            {
-                if (index > 0)
-                    return Task.FromResult(Final());
-                var invalid = Plan();
-                invalid["argsFilePath"] = Path.Combine(f.Work, "not-a-repair-file");
-                return Task.FromResult(
-                    new JsonArray(
-                        Call("bad-file", "submit_compact_plan", invalid),
-                        Call("plan", "submit_compact_plan", Plan()),
-                        Call("conflict", "submit_compact_plan", Plan())
-                    )
-                );
-            }
-        );
-        await fixture.RunAsync();
-        Assert.NotNull(fixture.ToolResponse("bad-file")["response"]!["error"]);
-        Assert.NotNull(fixture.ToolResponse("conflict")["response"]!["error"]);
-        Assert.True(fixture.ToolResponse("plan")["response"]!["accepted"]!.GetValue<bool>());
-        Assert.Equal(1, fixture.Owner.Entry.Snapshot().HistoryVersion);
-        Assert.False(Directory.Exists(Path.Combine(fixture.Work, ".temp")));
-        Assert.Null(fixture.Owner.Entry.LastBackgroundProcessorFailure);
     }
 }

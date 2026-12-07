@@ -2,6 +2,7 @@ import { useMemo, useState, type MouseEvent } from 'react'
 import { Bookmark, Copy, ExternalLink, X } from 'lucide-react'
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
 import type { WorkbenchTab } from '../workbench/types'
+import { useI18n } from '../i18n/react'
 
 export interface WorkbenchTabMenuOptions {
   tabs: WorkbenchTab[]
@@ -53,6 +54,7 @@ function getTabCopyPath(tab: WorkbenchTab) {
 }
 
 export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, canMoveTabToNewWindow, onCloseOtherTabs, onCloseAllTabs }: WorkbenchTabMenuOptions) {
+  const { t } = useI18n()
   const [contextMenu, setContextMenu] = useState<TabContextMenuState | null>(null)
   const contextMenuTab = useMemo(
     () => (contextMenu ? tabs.find((tab) => tab.id === contextMenu.tabId) || null : null),
@@ -68,7 +70,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
     if (contextMenuTab.type === 'chat' && contextMenuTab.preview) {
       entries.push({
         key: 'keep',
-        label: 'Keep',
+        label: t('workbench.menu.keep'),
         icon: <Bookmark className="h-4 w-4" />,
         onSelect: () => onKeepTab(contextMenuTab.id),
       })
@@ -76,7 +78,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
 
     entries.push({
       key: 'copy-id',
-      label: 'Copy id',
+      label: t('workbench.menu.copyId'),
       icon: <Copy className="h-4 w-4" />,
       onSelect: () => {
         void copyTextToClipboard(getTabCopyId(contextMenuTab))
@@ -86,7 +88,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
     if (copyPath) {
       entries.push({
         key: 'copy-path',
-        label: 'Copy path',
+        label: t('workbench.menu.copyPath'),
         icon: <Copy className="h-4 w-4" />,
         onSelect: () => {
           void copyTextToClipboard(copyPath)
@@ -97,7 +99,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
     entries.push({ key: 'separator-window', type: 'separator' })
     entries.push({
       key: 'move-new-window',
-      label: 'Move to new window',
+      label: t('workbench.menu.moveToWindow'),
       icon: <ExternalLink className="h-4 w-4" />,
       disabled: !canMoveTabToNewWindow(contextMenuTab.id),
       onSelect: () => onMoveTabToNewWindow(contextMenuTab.id),
@@ -106,7 +108,7 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
     entries.push({ key: 'separator-close', type: 'separator' })
     entries.push({
       key: 'close',
-      label: 'Close',
+      label: t('common.close'),
       icon: <X className="h-4 w-4" />,
       danger: true,
       onSelect: () => onCloseTab(contextMenuTab.id),
@@ -115,20 +117,20 @@ export function useWorkbenchTabMenu({ tabs, onCloseTab, onKeepTab, onMoveTabToNe
     entries.push({ key: 'separator-bulk-close', type: 'separator' })
     entries.push({
       key: 'close-others',
-      label: 'Close others',
+      label: t('workbench.menu.closeOthers'),
       icon: <X className="h-4 w-4" />,
       disabled: tabs.length <= 1,
       onSelect: () => onCloseOtherTabs(contextMenuTab.id),
     })
     entries.push({
       key: 'close-all',
-      label: 'Close all',
+      label: t('workbench.menu.closeAll'),
       icon: <X className="h-4 w-4" />,
       onSelect: onCloseAllTabs,
     })
 
     return entries
-  }, [canMoveTabToNewWindow, contextMenuTab, onCloseAllTabs, onCloseOtherTabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, tabs.length])
+  }, [canMoveTabToNewWindow, contextMenuTab, onCloseAllTabs, onCloseOtherTabs, onCloseTab, onKeepTab, onMoveTabToNewWindow, tabs.length, t])
 
   const openContextMenu = (tabId: string, event: MouseEvent<HTMLElement>) => {
     event.preventDefault()

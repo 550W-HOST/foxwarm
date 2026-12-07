@@ -1,6 +1,6 @@
 # Unit: webui-terminal
 
-Files: packages/webui/src/components/TerminalView.tsx, packages/webui/src/components/TerminalVirtualKeyboard.tsx, packages/webui/src/components/TerminalVirtualKeyboard.css, packages/webui/src/terminalVirtualKeyboard.ts, packages/webui/src/terminalPinchZoom.ts, packages/webui/src/terminalTarget.ts, packages/webui/src/terminalShortcuts.ts, packages/webui/src/terminalRegistry.ts, packages/webui/src/components/TerminalList.tsx
+Files: packages/webui/src/components/TerminalView.tsx, packages/webui/src/terminalInput.ts, packages/webui/src/components/TerminalVirtualKeyboard.tsx, packages/webui/src/components/TerminalVirtualKeyboard.css, packages/webui/src/terminalVirtualKeyboard.ts, packages/webui/src/terminalPinchZoom.ts, packages/webui/src/terminalTarget.ts, packages/webui/src/terminalShortcuts.ts, packages/webui/src/terminalRegistry.ts, packages/webui/src/components/TerminalList.tsx
 
 ## Purpose
 
@@ -18,8 +18,8 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 - `terminalFontSizeShortcutDelta(...)` — recognizes desktop Ctrl plus physical Minus/Equal font steps
 - `terminalShortcutAction(...)` / `attachTerminalUnloadGuard(...)` / `copyTerminalText(...)` — Terminal-owned physical shortcuts and the focused-terminal page-close prompt
 - `parseTerminalRegistry(...)` / `requestTerminalKill(...)` / `terminalKillConfirmation(...)` — running-terminal list data and the shared kill request
-- `default` (TerminalList) — running-terminal rows with open and kill actions, rendered inside the Terminal launcher
-- `RunningTerminalCount` — the running-terminal count beside the sidebar Terminal entry and the mobile Terminal tool
+- `default` (TerminalList) — running-terminal rows with open and kill actions, rendered in the Sidebar Nodes menu and the mobile Terminal tool
+- `RunningTerminalCount` — the running-terminal count on the Sidebar Nodes button and the mobile Terminal tool
 
 ## Function Index
 
@@ -28,6 +28,7 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 | `TerminalView(props)` | TerminalView.tsx | Main component managing terminal lifecycle, WebSocket connection, and UI rendering |
 | `useEffect` (xterm setup) | TerminalView.tsx | Initializes xterm.js Terminal instance, FitAddon, ResizeObserver, delayed/font-ready fit passes, and resize notification helper |
 | `useEffect` (terminal connection) | TerminalView.tsx | Creates or reuses a terminal and replaces connection-local input listeners for each manual attempt |
+| `attachTerminalInput(...)` / `replayTerminalBacklog(...)` | terminalInput.ts | Buffer input for one attach attempt and suppress terminal query replies while xterm parses replayed output |
 | `start()` | TerminalView.tsx | Resolves the remembered or initial terminal ID through lookup/list/create and wires up the current WebSocket |
 | `requestedTarget` (useMemo) | TerminalView.tsx | Normalizes the initial node and cwd into one terminal identity |
 | `findTerminalForTarget(...)` | terminalTarget.ts | Finds only an exact normalized node/cwd match for reuse |
@@ -45,7 +46,7 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 | `terminalShortcutAction(...)` | terminalShortcuts.ts | Maps a keydown to copy, native paste, word erase or font reset, or leaves it to xterm |
 | `attachTerminalUnloadGuard(...)` | terminalShortcuts.ts | Registers `beforeunload` only while xterm's textarea has focus and the view is attached, off Apple platforms and outside Desktop hosts |
 | `copyTerminalText(...)` | terminalShortcuts.ts | Copies through the browser copy command, falling back to the Clipboard API |
-| `parseTerminalRegistry(...)` / `terminalShellName(...)` / `formatTerminalAge(...)` | terminalRegistry.ts | Normalize `/terminals` rows and format list details |
+| `parseTerminalRegistry(...)` / `terminalShellName(...)` | terminalRegistry.ts | Normalize `/terminals` rows and format list details; the row age uses `formatAge` ([WebUI i18n](./webui-i18n.md)) |
 | `requestTerminalKill(...)` | terminalRegistry.ts | Sends the terminal DELETE; an already missing terminal counts as ended |
 | `TerminalList(props)` | TerminalList.tsx | Renders running terminals (cwd, Node, PID, shell, age, Open badge) with always-visible kill controls |
 | `RunningTerminalCount(props)` | TerminalList.tsx | Muted count of running terminals for a Terminal entry; nothing at zero or before the first list |
@@ -64,12 +65,13 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 - A remembered or initial terminal ID whose lookup returns 404 is a terminal that ended: the view shows the closed state with `[terminal is no longer running]` and creates nothing. Other lookup failures are errors with Reconnect. In any closed state, the header's New terminal action clears the remembered ID and creates a fresh PTY for the same Node and cwd in the same view; it does not show the Disconnected notice.
 - While a terminal is attached, the header's Kill control (right side, before pane controls; 28px on coarse pointers) confirms with `terminalKillConfirmation`, sends the DELETE and reports `onTerminalKilled`. App closes the tab; a popup leaf keeps the view, which then shows the PTY exit. `onTerminalClosed` reports the exit code of a PTY exit observed while attached.
 - Opens a WebSocket to `/terminals/stream`, forwarding user keystrokes and xterm binary-input events as `input` messages and writing received `output` data to xterm.
-- Keeps xterm `onData` as the only terminal-input-to-WebSocket route. Virtual keys call public `term.input(encoded, true)` and paste calls public `term.paste(text)`; the keyboard does not call backend APIs or xterm private members.
+- User input enters through xterm. Virtual keys call public `term.input(encoded, true)` and paste calls public `term.paste(text)`; the keyboard does not call backend APIs or xterm private members.
 - Uses the browser WebSocket implementation, which automatically answers the server's protocol-level keepalive pings; no application-level ping/pong message handling is needed.
 - Handles `ready` (with backlog replay), `output`, `exit`, and `error` WebSocket message types, updating component status accordingly.
 - Unexpected WebSocket closure marks the view disconnected without clearing its PID/node metadata or calling the PTY-exit callbacks. A compact red Disconnected label and Reconnect action follow the PID in the existing wrapping header; connected views add neither. The action remains disabled while reconnecting and becomes available again after failure.
-- Manual reconnect keeps the same xterm instance and first looks up the view's remembered terminal ID, including terminals originally created without an initial ID. It retains the existing missing-terminal lookup/list/create lifecycle and exact requested node/cwd identity. Each attempt disposes the previous input subscriptions and fences stale socket events and backlog callbacks; readiness resets/replays the existing backlog and restores input/resize forwarding. PTY exit stays closed, and unmount/Close cleanup does not offer or start reconnect. There is no automatic reconnect or new backend protocol.
-- During `ready` backlog replay, temporarily suppresses xterm-generated `onData` forwarding so stale terminal query responses from replayed output are not injected into the live PTY; live output after readiness still forwards terminal emulator responses normally.
+- Reconnect is manual. It keeps xterm, looks up the remembered terminal ID (including one created in this view), fences stale socket events and replay callbacks, and restores resize forwarding. PTY exit and unmount do not start reconnect.
+- From attach or Reconnect, the view buffers xterm `onData` and `onBinary` through lookup, creation, socket setup and backlog replay. After xterm parses the `ready` backlog it sends queued input in order, then forwards live input. Replies to historical terminal queries are suppressed during parsing; keys typed while the write is scheduled are retained.
+- Each attempt holds up to 16,384 UTF-16 code units. Overflow discards the whole batch, ignores further input until ready, and asks the user to retype it. Attach failure, PTY exit and detach discard pending input. Typing while Disconnected before clicking Reconnect is ignored, so a later attach cannot execute an abandoned command.
 - Invokes callbacks (`onTerminalReady`, `onTerminalClosed`, `onSessionsChanged`) at appropriate lifecycle points.
 - Cleans up WebSocket, xterm instance, and ResizeObserver on unmount or session change.
 - On coarse-pointer devices with no saved preference, defaults to the Web keyboard; on fine-pointer desktops, defaults collapsed so the physical keyboard remains normal. The explicit Web/native/collapsed choice is browser-local and persists under `foxwarm.terminalKeyboard.mode`.
@@ -87,9 +89,9 @@ Renders an interactive terminal session in the browser using xterm.js, connectin
 
 ## Running-terminal list
 
-`TerminalList` renders inside the sidebar Terminal launcher dropdown (`CreateTabButton` `terminalList`) and the mobile Terminal tool dialog, below the new-terminal form. App supplies the registry, refreshed whenever the dropdown or dialog opens and after this window's lifecycle events (create, PTY exit, kills). Terminals that start or end elsewhere (another window or device, a detached shell exiting) have no event source, so App also refreshes every 30 seconds and when the page becomes visible again, skipping hidden pages; a sequence number keeps an older response from overwriting a newer one. There is no new backend route. Rows are newest first and show the cwd (truncated from the start), Node, PID, shell name and age, plus an Open badge for terminals a tab of this window shows. Selecting a row opens or focuses that terminal's single tab through the ordinary terminal placement and closes the dropdown or dialog. Each row's always-visible kill control (44px on coarse pointers) confirms and kills; the list stays open. Lifecycle contract: [D-code-terminal-lifecycle](../threads/code-integration.md#d-code-terminal-lifecycle).
+`TerminalList` renders in the [Sidebar Nodes menu](./webui-sidebar-navigation.md#d-sidebar-navigation) and, below the new-terminal form, in the mobile Terminal tool dialog (`CreateTabButton` `terminalList`). App supplies the registry, refreshed whenever the menu or dialog opens and after this window's lifecycle events (create, PTY exit, kills). Terminals that start or end elsewhere (another window or device, a detached shell exiting) have no event source, so App also refreshes every 30 seconds and when the page becomes visible again, skipping hidden pages; a sequence number keeps an older response from overwriting a newer one. There is no new backend route. Rows are newest first and show the cwd (truncated from the start), Node, PID, shell name and age, plus an Open badge for terminals a tab of this window shows. Selecting a row opens or focuses that terminal's single tab through the ordinary terminal placement and closes the menu or dialog. Each row's always-visible kill control (44px on coarse pointers) confirms and kills; the list stays open. Lifecycle contract: [D-code-terminal-lifecycle](../threads/code-integration.md#d-code-terminal-lifecycle).
 
-**Directly requested (2026-11-22).** The sidebar Terminal entry shows the number of running terminals before its chevron (`RunningTerminalCount` through `SidebarNavItem` `trailing`), styled like the Session group counts and hidden at zero, so the count is visible without opening the dropdown. The mobile Workspace tools menu shows the same count on its Terminal item; the dialog's list heading keeps its own `· N`.
+**Directly requested (2026-11-22; moved 2026-12-03).** The Sidebar Nodes button shows the number of running terminals after its icon (`RunningTerminalCount` as the `SidebarNavRow` entry's `trailing`), styled like the Session group counts and hidden at zero, so the count is visible without opening the menu; the rail Nodes button shows it as a corner badge. The mobile Workspace tools menu shows the same count on its Terminal item; the dialog's list heading keeps its own `· N`.
 
 ## Integration
 
@@ -112,8 +114,4 @@ Connection startup checks disposal before creating a missing PTY, so hiding or c
 
 The normal sole-tab header controls and empty-header pane movement use [Single-tab headers](./webui-workbench.md#single-tab-headers). Standalone and embedded leaf roots retain their existing navigation and do not own Workbench tabs.
 
-`workbenchPreview.e2e.mjs` exercises controlled socket drops, compact red after-PID placement at wide/narrow sizes, retry failure, stale events, remembered IDs for existing and newly created remote terminals, single input forwarding, backlog query suppression, resize recovery, and PTY exit. Resize recovery compares the reconnected narrow grid with the original fitted wide grid, then requires that exact wide grid on the current socket rather than assuming a fixed column count. Its existing collapse/Close and pane-movement cases cover the unchanged resource lifecycle.
-
-`terminalList.e2e.mjs` drives the built App against a fixture registry: no automatic tabs, list rows and Open badges, open/focus of a single tab, detach-only Close with backlog reattachment, confirmed and dismissed kills from the list and header, the ended-terminal state with New terminal, exit-code tab handling, the copy/paste/^C/^W shortcuts through real Chromium key input and clipboard, the `beforeunload` guard (focused only; not on macOS or with a Desktop host frame; a real reload prompt), the touch-sized mobile list with the count on the Terminal tool, and the sidebar count (shown without opening the list, updated by a local create, by a visibility refresh after terminals end elsewhere, singular label, hidden after the last kill). `terminalShortcuts.test.mjs` covers the shortcut and guard decisions and registry formatting.
-
-`terminalPinchZoom.e2e.mjs` exercises the original pinch helper against real xterm instances with native Chromium touch input. Offscreen control hosts clip their unfitted screens, and each pinch verifies that both contact points hit the active terminal. The corpus covers baseline scaling, pinch containment against a control terminal, global preference reload, 5–24px bounds, desktop shortcut persistence and PTY-input suppression, and ordinary single-touch scrolling after pinch.
+`terminalInput.test.mjs` exercises delayed backlog parsing with xterm, live query replies, abandoned attempts and overflow.

@@ -67,6 +67,8 @@ internal static class ModelRoutingFingerprint
             };
             if (leaf.ProviderType == "openai-ws")
             {
+                if (leaf.WsSettings.Steering)
+                    entry["wsSteering"] = true;
                 entry["wsKeepAliveMs"] = leaf.WsSettings.KeepAliveMs;
                 entry["wsIdleTimeoutMs"] = leaf.WsSettings.IdleTimeoutMs;
                 entry["wsMaxAgeMs"] = leaf.WsSettings.MaxAgeMs;

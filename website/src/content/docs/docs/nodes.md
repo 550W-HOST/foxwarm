@@ -30,6 +30,7 @@ The approved Node receives its own credentials for subsequent connections. Save 
 
 ### Client choices
 
+- The Foxwarm Node app for Windows and Apple Silicon Macs installs like other apps and connects from **New nodes** with one click; see [Foxwarm Node for Windows](/docs/installing/#node-app-windows) and [for macOS](/docs/installing/#node-app-macos).
 - The standard CLI client runs directly on Linux, macOS, or Windows. Linux x64 onboarding downloads the standalone native client; it needs no Node.js or .NET runtime. Other platforms keep the Node.js client.
 - The interactive client adds a local approval interface for tool calls.
 - The Docker bootstrap selects the native client for Linux x64 containers and the Node.js client for other supported container architectures. Credentials and Agent files persist through data mounts.

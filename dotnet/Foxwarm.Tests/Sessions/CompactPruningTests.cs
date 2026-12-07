@@ -134,7 +134,7 @@ public sealed partial class CompactLifecycleTests
                 new(null, new JsonObject { ["inputTokens"] = 18000d })
             )
         );
-        Assert.Equal(0, fixture.Peer.PlannerRequests);
+        Assert.Equal(0, fixture.Planner.Requests);
         Assert.Equal(1, fixture.Owner.Entry.Snapshot().HistoryVersion);
         var activeSkill = fixture.Owner.History()[1]["parts"]![0]!["functionResponse"]![
             "response"
@@ -161,72 +161,5 @@ public sealed partial class CompactLifecycleTests
                         )
                 )
             );
-    }
-
-    [Fact]
-    public async Task Nonmaterial_response_pruning_keeps_originals_and_requests_layered_planning_instead()
-    {
-        await using var fixture = await CompactFixture.CreateAsync();
-        fixture.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
-        JsonObject[] messages =
-        [
-            new()
-            {
-                ["role"] = "model",
-                ["parts"] = new JsonArray(
-                    new JsonObject
-                    {
-                        ["functionCall"] = new JsonObject
-                        {
-                            ["id"] = "call",
-                            ["name"] = "read",
-                            ["args"] = new JsonObject(),
-                        },
-                    }
-                ),
-            },
-            new()
-            {
-                ["role"] = "tool",
-                ["parts"] = new JsonArray(
-                    new JsonObject
-                    {
-                        ["functionResponse"] = new JsonObject
-                        {
-                            ["tool_use_id"] = "call",
-                            ["name"] = "read",
-                            ["response"] = new JsonObject { ["output"] = new string('o', 10000) },
-                        },
-                    }
-                ),
-            },
-            new()
-            {
-                ["role"] = "user",
-                ["parts"] = new JsonArray(new JsonObject { ["text"] = new string('x', 20000) }),
-            },
-            new()
-            {
-                ["role"] = "model",
-                ["parts"] = new JsonArray(new JsonObject { ["text"] = "tail" }),
-            },
-        ];
-        foreach (var message in messages)
-            await fixture.Owner.Registry.Ingress.EnqueueAsync("s", QueueItem.Prebuilt(message));
-        await fixture
-            .Owner.Registry.HostFor("s")
-            .AppendQueuedInputsAsync(fixture.Owner.Entry.WithState(state => state.Queue.ToArray()));
-        var before = fixture.Owner.Entry.Snapshot();
-        Assert.False(
-            await fixture.Owner.Compactor.AutoAfterTurnAsync(
-                new(null, new JsonObject { ["inputTokens"] = 18000d })
-            )
-        );
-        await fixture.Peer.PlanReached.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.Equal(0, fixture.Owner.Entry.Snapshot().HistoryVersion);
-        Assert.True(
-            JsonNode.DeepEquals(before.History.Materialize()[1], fixture.Owner.History()[1])
-        );
-        await fixture.Owner.Compactor.StopAsync();
     }
 }

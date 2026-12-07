@@ -10,7 +10,8 @@ import Select from './Select'
 import { getRuntimeStateSummary, getSessionRuntimeStateName, isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import { getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
 import { UsagePie, formatBusyDuration, formatTokenCount, getStatusTone, renderMetaBadge } from './SystemShared'
-import { formatActivityTime } from '../activityTime'
+import { formatRelativeTime } from '../i18n'
+import { useI18n } from '../i18n/react'
 
 /** A Session's display name without its Agent's prefix. */
 export const sessionShortName = (session: Session) => {
@@ -21,11 +22,12 @@ export const sessionShortName = (session: Session) => {
 
 /** Runtime state and duration, shown only while the Session isn't idle. */
 export function SessionStateText({ session, now, className = '' }: { session: Session; now: number; className?: string }) {
+  const { t } = useI18n()
   const state = getSessionRuntimeStateName(session)
   const queueLength = session.runtimeState?.queueLength ?? session.queueLength ?? 0
   // A failed request needs attention even though the Session is no longer working.
   if (state === 'llm-failed') return <span className={`whitespace-nowrap font-medium text-fw-danger ${className}`}>{getRuntimeStateSummary(session.runtimeState, false)}</span>
-  if (isRuntimeStateInactiveName(state)) return queueLength > 0 ? <span className={`whitespace-nowrap font-medium text-fw-warning ${className}`}>{queueLength} queued</span> : null
+  if (isRuntimeStateInactiveName(state)) return queueLength > 0 ? <span className={`whitespace-nowrap font-medium text-fw-warning ${className}`}>{t('system.sessions.queued', { count: queueLength })}</span> : null
   return <span className={`whitespace-nowrap font-medium text-fw-accent ${className}`}>{getRuntimeStateSummary(session.runtimeState, !!session.busy)} · {formatBusyDuration(session.runtimeState?.since || session.busyStartedAt, now)}</span>
 }
 
@@ -39,6 +41,7 @@ export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, 
   onOpen: (sessionId: string) => void
   footer?: ReactNode
 }) {
+  const { t } = useI18n()
   return (
     <div className="overflow-hidden rounded-xl border border-fw-border bg-fw-surface">
       <ul className="divide-y divide-fw-border-muted" data-system-session-list>
@@ -54,20 +57,20 @@ export function SessionRows({ sessions, selectedId, currentId, now, nodeLabels, 
                 <div className="min-w-0 flex-1">
                   <div className="flex min-w-0 items-baseline gap-2">
                     <span className="truncate text-[13px] font-medium text-fw-text-strong" title={session.id}>{sessionShortName(session)}</span>
-                    {session.id === currentId ? renderMetaBadge('current', 'active') : null}
-                    {session.archived ? renderMetaBadge('archived', 'muted') : null}
+                    {session.id === currentId ? renderMetaBadge(t('system.sessions.badge.current'), 'active') : null}
+                    {session.archived ? renderMetaBadge(t('system.sessions.badge.archived'), 'muted') : null}
                     <SessionStateText session={session} now={now} className="text-[11px]" />
                   </div>
-                  <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[session.agent || 'main', nodeId !== 'master' ? `on ${nodeLabels.get(nodeId) || nodeId}` : '', session.parentSessionId ? 'child' : ''].filter(Boolean).join(' · ')}</div>
+                  <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[session.agent || 'main', nodeId !== 'master' ? t('system.sessions.row.onNode', { node: nodeLabels.get(nodeId) || nodeId }) : '', session.parentSessionId ? t('system.sessions.row.child') : ''].filter(Boolean).join(' · ')}</div>
                 </div>
-                <span className="shrink-0 text-[11px] tabular-nums text-fw-text-muted">{session.lastMessageTime ? formatActivityTime(session.lastMessageTime) : '—'}</span>
-                <button type="button" aria-label={`Open ${session.id}`} title="Open session" onClick={event => { event.stopPropagation(); onOpen(session.id) }} className="rounded-md p-1 text-fw-text-muted opacity-60 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><ExternalLink className="h-3.5 w-3.5" /></button>
+                <span className="shrink-0 text-[11px] tabular-nums text-fw-text-muted">{session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : '—'}</span>
+                <button type="button" aria-label={t('system.sessions.openNamed', { session: session.id })} title={t('system.sessions.open')} onClick={event => { event.stopPropagation(); onOpen(session.id) }} className="rounded-md p-1 text-fw-text-muted opacity-60 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><ExternalLink className="h-3.5 w-3.5" /></button>
               </div>
             </li>
           )
         })}
       </ul>
-      {sessions.length === 0 ? <div className="py-10 text-center text-sm text-fw-text-muted">No matching sessions.</div> : null}
+      {sessions.length === 0 ? <div className="py-10 text-center text-sm text-fw-text-muted">{t('system.sessions.noMatches')}</div> : null}
       {footer}
     </div>
   )
@@ -95,12 +98,13 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
   /** Further sections for the inspected Session, shown after its relationships. */
   extra?: ReactNode
 }) {
+  const { t } = useI18n()
   if (!session) {
     return (
       <aside className="rounded-xl border border-dashed border-fw-border-strong bg-fw-surface/60 p-6 text-center dark:border-fw-border dark:bg-fw-surface/50">
         <CircleDot className="mx-auto h-6 w-6 text-fw-text" />
-        <h3 className="mt-3 text-sm font-semibold text-fw-text-strong">Select a session</h3>
-        <p className="mt-1 text-xs leading-5 text-fw-text-muted">Inspect runtime, placement, queue, tokens, and lineage without navigating away.</p>
+        <h3 className="mt-3 text-sm font-semibold text-fw-text-strong">{t('system.sessions.inspector.emptyTitle')}</h3>
+        <p className="mt-1 text-xs leading-5 text-fw-text-muted">{t('system.sessions.inspector.emptyText')}</p>
       </aside>
     )
   }
@@ -121,95 +125,95 @@ export function SessionInspector({ session, parent, children, childTotal, hasMor
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="truncate text-base font-semibold text-fw-text-strong">{session.displayName || session.id}</h2>
-              {current ? renderMetaBadge('current', 'active') : null}
+              {current ? renderMetaBadge(t('system.sessions.badge.current'), 'active') : null}
             </div>
             {session.displayName ? <div className="mt-1 break-all font-mono text-[10px] text-fw-text-muted">{session.id}</div> : null}
           </div>
           <button type="button" onClick={() => onOpen(session.id)} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text">
-            <ExternalLink className="h-3.5 w-3.5" /> Open
+            <ExternalLink className="h-3.5 w-3.5" /> {t('system.sessions.inspector.open')}
           </button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
           <span className={`h-2 w-2 rounded-full ${getStatusTone(session)}`} />
           <span className="font-medium text-fw-text-strong">{getRuntimeStateSummary(runtime, !!session.busy)}</span>
-          {!isRuntimeStateInactiveName(state) ? <span className="text-fw-text-muted">for {formatBusyDuration(runtime?.since || session.busyStartedAt, now)}</span> : null}
+          {!isRuntimeStateInactiveName(state) ? <span className="text-fw-text-muted">{t('system.sessions.inspector.for', { duration: formatBusyDuration(runtime?.since || session.busyStartedAt, now) })}</span> : null}
         </div>
       </div>
 
       <div className="p-4">
         <section>
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">Runtime</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.runtime')}</h3>
           <dl className="mt-1">
-            <InspectorField label="State" value={state} />
-            <InspectorField label="Phase" value={runtime?.active?.phase || '—'} />
-            <InspectorField label="Model" value={model || '—'} mono />
-            <InspectorField label="Queue" value={String(queueLength)} />
-            {tool ? <InspectorField label="Tool" value={`${tool.name}${typeof tool.index === 'number' && typeof tool.total === 'number' ? ` ${tool.index + 1}/${tool.total}` : ''}`} /> : null}
-            {tool?.argsPreview ? <InspectorField label="Arguments" value={tool.argsPreview} mono /> : null}
+            <InspectorField label={t('system.sessions.inspector.state')} value={state} />
+            <InspectorField label={t('system.sessions.inspector.phase')} value={runtime?.active?.phase || '—'} />
+            <InspectorField label={t('system.sessions.inspector.model')} value={model || '—'} mono />
+            <InspectorField label={t('system.sessions.inspector.queue')} value={String(queueLength)} />
+            {tool ? <InspectorField label={t('system.sessions.inspector.tool')} value={`${tool.name}${typeof tool.index === 'number' && typeof tool.total === 'number' ? ` ${tool.index + 1}/${tool.total}` : ''}`} /> : null}
+            {tool?.argsPreview ? <InspectorField label={t('system.sessions.inspector.arguments')} value={tool.argsPreview} mono /> : null}
           </dl>
         </section>
 
         {waiting ? (
           <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-            <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-warning">Wait condition</h3>
+            <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-warning">{t('system.sessions.inspector.waitCondition')}</h3>
             <dl className="mt-1">
-              <InspectorField label="Waiting for" value={waiting.waitingFor} />
-              <InspectorField label="Reason" value={waiting.reason || '—'} />
-              {waiting.waitAllSessions ? <InspectorField label="Sessions" value={`${waiting.satisfiedSessions?.length || 0}/${waiting.waitAllSessions.length} satisfied`} /> : null}
-              {waiting.pendingSessions?.length ? <InspectorField label="Pending" value={waiting.pendingSessions.join(', ')} mono /> : null}
-              {waiting.waitExecIds?.length ? <InspectorField label="Exec IDs" value={waiting.waitExecIds.join(', ')} mono /> : null}
+              <InspectorField label={t('system.sessions.inspector.waitingFor')} value={waiting.waitingFor} />
+              <InspectorField label={t('system.sessions.inspector.reason')} value={waiting.reason || '—'} />
+              {waiting.waitAllSessions ? <InspectorField label={t('system.sessions.inspector.sessions')} value={t('system.sessions.inspector.satisfied', { satisfied: waiting.satisfiedSessions?.length || 0, total: waiting.waitAllSessions.length })} /> : null}
+              {waiting.pendingSessions?.length ? <InspectorField label={t('system.sessions.inspector.pending')} value={waiting.pendingSessions.join(', ')} mono /> : null}
+              {waiting.waitExecIds?.length ? <InspectorField label={t('system.sessions.inspector.execIds')} value={waiting.waitExecIds.join(', ')} mono /> : null}
             </dl>
           </section>
         ) : null}
 
         {session.runningExecs ? (
           <section data-inspector-running-commands className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-            <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">Running commands</h3>
-            <div className="mt-1"><RunningCommandList key={session.id} sessionId={session.id} active revision={session.runningExecs} emptyText="No commands are running." /></div>
+            <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.runningCommands')}</h3>
+            <div className="mt-1"><RunningCommandList key={session.id} sessionId={session.id} active revision={session.runningExecs} emptyText={t('system.sessions.inspector.noCommands')} /></div>
           </section>
         ) : null}
 
         <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">Placement</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.placement')}</h3>
           <dl className="mt-1">
-            <InspectorField label="Agent" value={session.agent || 'main'} />
-            <InspectorField label="Node" value={<span className="inline-flex items-center gap-1.5"><span className={`h-1.5 w-1.5 rounded-full ${node?.online ? 'bg-fw-success' : 'bg-fw-text-subtle'}`} />{node?.displayName || getArchitectureSessionNodeId(session)}</span>} />
-            <InspectorField label="Node ID" value={getArchitectureSessionNodeId(session)} mono />
-            <InspectorField label="CWD" value={session.cwd || '—'} mono />
+            <InspectorField label={t('system.sessions.inspector.agent')} value={session.agent || 'main'} />
+            <InspectorField label={t('system.sessions.inspector.node')} value={<span className="inline-flex items-center gap-1.5"><span className={`h-1.5 w-1.5 rounded-full ${node?.online ? 'bg-fw-success' : 'bg-fw-text-subtle'}`} />{node?.displayName || getArchitectureSessionNodeId(session)}</span>} />
+            <InspectorField label={t('system.sessions.inspector.nodeId')} value={getArchitectureSessionNodeId(session)} mono />
+            <InspectorField label={t('system.sessions.inspector.cwd')} value={session.cwd || '—'} mono />
           </dl>
         </section>
 
         <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">Activity</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.activity')}</h3>
           <dl className="mt-1">
-            <InspectorField label="Messages" value={String(session.messageCount || 0)} />
-            <InspectorField label="Updated" value={session.lastMessageTime ? formatActivityTime(session.lastMessageTime) : 'No messages yet'} />
-            <InspectorField label="Tokens" value={formatTokenCount(totalTokens)} />
-            {tokenUsage.cost !== undefined ? <InspectorField label="Estimated cost" value={formatUsdCost(tokenUsage.cost)} /> : null}
-            <InspectorField label="Cached" value={formatTokenCount(tokenUsage.cachedTokens)} />
-            <InspectorField label="Input / output" value={`${formatTokenCount(tokenUsage.inputTokens)} / ${formatTokenCount(tokenUsage.outputTokens)}`} />
+            <InspectorField label={t('system.sessions.inspector.messages')} value={String(session.messageCount || 0)} />
+            <InspectorField label={t('system.sessions.inspector.updated')} value={session.lastMessageTime ? formatRelativeTime(session.lastMessageTime) : t('system.sessions.inspector.noMessages')} />
+            <InspectorField label={t('system.sessions.inspector.tokens')} value={formatTokenCount(totalTokens)} />
+            {tokenUsage.cost !== undefined ? <InspectorField label={t('system.sessions.inspector.cost')} value={formatUsdCost(tokenUsage.cost)} /> : null}
+            <InspectorField label={t('system.sessions.inspector.cached')} value={formatTokenCount(tokenUsage.cachedTokens)} />
+            <InspectorField label={t('system.sessions.inspector.inputOutput')} value={`${formatTokenCount(tokenUsage.inputTokens)} / ${formatTokenCount(tokenUsage.outputTokens)}`} />
           </dl>
         </section>
 
         <section className="mt-4 border-t border-fw-border-muted pt-4 dark:border-fw-border">
-          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">Relationships</h3>
+          <h3 className="text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted">{t('system.sessions.inspector.relationships')}</h3>
           <div className="mt-2 space-y-1.5">
             {parent ? (
               <button type="button" onClick={() => onInspect(parent.id)} className="flex w-full items-center gap-2 rounded-lg border border-fw-border px-2.5 py-2 text-left text-xs hover:bg-fw-hover dark:border-fw-border dark:hover:bg-fw-hover">
                 <GitFork className="h-3.5 w-3.5 rotate-180 text-fw-text-muted" />
-                <span className="min-w-0 flex-1 truncate"><span className="text-fw-text-muted">parent</span> {parent.displayName || parent.id}</span>
+                <span className="min-w-0 flex-1 truncate"><span className="text-fw-text-muted">{t('system.sessions.inspector.parent')}</span> {parent.displayName || parent.id}</span>
                 <ChevronRight className="h-3.5 w-3.5 text-fw-text" />
               </button>
-            ) : <div className="text-xs text-fw-text-muted">Root session</div>}
+            ) : <div className="text-xs text-fw-text-muted">{t('system.sessions.inspector.root')}</div>}
             {children.map(child => (
               <button key={child.id} type="button" onClick={() => onInspect(child.id)} className="flex w-full items-center gap-2 rounded-lg border border-fw-border px-2.5 py-2 text-left text-xs hover:bg-fw-hover dark:border-fw-border dark:hover:bg-fw-hover">
                 <GitFork className="h-3.5 w-3.5 text-fw-text-muted" />
-                <span className="min-w-0 flex-1 truncate"><span className="text-fw-text-muted">child</span> {child.displayName || child.id}</span>
+                <span className="min-w-0 flex-1 truncate"><span className="text-fw-text-muted">{t('system.sessions.inspector.child')}</span> {child.displayName || child.id}</span>
                 <ChevronRight className="h-3.5 w-3.5 text-fw-text" />
               </button>
             ))}
-            {children.length === 0 && childTotal === 0 ? <div className="text-xs text-fw-text-muted">No child sessions</div> : null}
-            {hasMoreChildren ? <button type="button" onClick={() => onLoadMoreChildren(session.id)} className="w-full rounded-lg px-2.5 py-1.5 text-xs font-medium text-fw-accent hover:bg-fw-accent-surface dark:text-fw-accent dark:hover:bg-fw-accent-surface-strong/30">Load more relationships…</button> : null}
+            {children.length === 0 && childTotal === 0 ? <div className="text-xs text-fw-text-muted">{t('system.sessions.inspector.noChildren')}</div> : null}
+            {hasMoreChildren ? <button type="button" onClick={() => onLoadMoreChildren(session.id)} className="w-full rounded-lg px-2.5 py-1.5 text-xs font-medium text-fw-accent hover:bg-fw-accent-surface dark:text-fw-accent dark:hover:bg-fw-accent-surface-strong/30">{t('system.sessions.inspector.loadMore')}</button> : null}
           </div>
         </section>
         {extra}
@@ -248,22 +252,23 @@ export function SessionFilterBar({ filters, onChange, statusOptions, agents, tot
   models: Array<{ id: string; count: number }>
   usage: TokenUsage
 }) {
+  const { t } = useI18n()
   return (
     <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
       <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:w-auto sm:flex-1">
         <label className="relative w-full sm:w-64 sm:shrink-0">
           <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-fw-text-muted" />
-          <input value={filters.query} onChange={event => onChange({ query: event.target.value })} aria-label="Search sessions, models, tools" placeholder="Search sessions…" className="h-9 w-full rounded-lg border border-fw-border bg-fw-surface py-0 pl-9 pr-3 text-xs text-fw-text-strong outline-none hover:bg-fw-hover focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
+          <input value={filters.query} onChange={event => onChange({ query: event.target.value })} aria-label={t('system.sessions.filter.searchLabel')} placeholder={t('system.sessions.filter.searchPlaceholder')} className="h-9 w-full rounded-lg border border-fw-border bg-fw-surface py-0 pl-9 pr-3 text-xs text-fw-text-strong outline-none hover:bg-fw-hover focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
         </label>
         <div className="grid w-full grid-cols-2 gap-1 sm:contents">
-        <FilterSelect label="Filter by status" icon={<ListFilter className="h-3.5 w-3.5" />} value={filters.status} onChange={value => onChange({ status: value as ArchitectureStatusFilter })}
+        <FilterSelect label={t('system.sessions.filter.status')} icon={<ListFilter className="h-3.5 w-3.5" />} value={filters.status} onChange={value => onChange({ status: value as ArchitectureStatusFilter })}
           options={statusOptions.map(option => ({ value: option.id, label: `${option.label}${typeof option.count === 'number' ? ` · ${option.count}` : ''}` }))} />
-        <FilterSelect label="Filter by agent" icon={<Bot className="h-3.5 w-3.5" />} value={filters.agent || ''} onChange={value => onChange({ agent: value || null })}
-          options={[{ value: '', label: `All agents · ${totalSessions}` }, ...agents.map(agent => ({ value: agent.name, label: `${agent.name} · ${agent.sessionCount}` }))]} />
-        <FilterSelect label="Filter by node" icon={<Server className="h-3.5 w-3.5" />} value={filters.nodeId || ''} onChange={value => onChange({ nodeId: value || null })}
-          options={[{ value: '', label: 'All nodes' }, ...nodes.map(node => ({ value: node.id, label: `${node.label} · ${node.count}` }))]} />
-        <FilterSelect label="Filter by model" icon={<Sparkles className="h-3.5 w-3.5" />} value={filters.model || ''} onChange={value => onChange({ model: value || null })}
-          options={[{ value: '', label: 'All models' }, ...models.map(model => ({ value: model.id, label: `${model.id} · ${model.count}` }))]} />
+        <FilterSelect label={t('system.sessions.filter.agent')} icon={<Bot className="h-3.5 w-3.5" />} value={filters.agent || ''} onChange={value => onChange({ agent: value || null })}
+          options={[{ value: '', label: t('system.sessions.filter.allAgents', { count: totalSessions }) }, ...agents.map(agent => ({ value: agent.name, label: `${agent.name} · ${agent.sessionCount}` }))]} />
+        <FilterSelect label={t('system.sessions.filter.node')} icon={<Server className="h-3.5 w-3.5" />} value={filters.nodeId || ''} onChange={value => onChange({ nodeId: value || null })}
+          options={[{ value: '', label: t('system.sessions.filter.allNodes') }, ...nodes.map(node => ({ value: node.id, label: `${node.label} · ${node.count}` }))]} />
+        <FilterSelect label={t('system.sessions.filter.model')} icon={<Sparkles className="h-3.5 w-3.5" />} value={filters.model || ''} onChange={value => onChange({ model: value || null })}
+          options={[{ value: '', label: t('system.sessions.filter.allModels') }, ...models.map(model => ({ value: model.id, label: `${model.id} · ${model.count}` }))]} />
         </div>
       </div>
       <div className="ml-auto flex shrink-0 items-center">
@@ -289,10 +294,11 @@ export function SystemSessionsList({ phone, detailRequest, toolbar, sessions, se
   footer?: ReactNode
   detail: ReactNode
 }) {
+  const { t } = useI18n()
   const split = useSystemSplit(phone)
   useEffect(() => { if (detailRequest) split.open() }, [detailRequest])
   return (
-    <SystemSplit split={split} name="sessions" backLabel="Sessions" detailWidth="minmax(340px,400px)" toolbar={toolbar}
+    <SystemSplit split={split} name="sessions" backLabel={t('system.section.sessions')} detailWidth="minmax(340px,400px)" toolbar={toolbar}
       list={<SessionRows sessions={sessions} selectedId={split.narrow ? null : selectedId} currentId={currentId} now={now} nodeLabels={nodeLabels} onSelect={id => { onSelect(id); split.open() }} onOpen={onOpen} footer={footer} />}
       detail={detail} />
   )

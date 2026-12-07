@@ -172,6 +172,53 @@ internal sealed partial class AgentCatalog
         }
     }
 
+    // The Agent's `review` settings (memory and skill proposals), or an empty object. Like
+    // defaultNode, they belong to the Agent itself and are not inherited.
+    internal JsonObject ReviewSettings(string name)
+    {
+        lock (stateGate)
+            return metadata[name] is JsonObject row && row["review"] is JsonObject review
+                ? (JsonObject)review.DeepClone()
+                : new JsonObject();
+    }
+
+    internal async Task SetReviewSettingsAsync(string name, JsonObject? review)
+    {
+        ValidateName(name);
+        await createGate.WaitAsync();
+        try
+        {
+            if (!Exists(name))
+                throw new InvalidDataException($"Agent '{name}' does not exist.");
+            var next = MetadataSnapshot();
+            var row = next[name] as JsonObject ?? new JsonObject();
+            next[name] = row;
+            if (review is null || review.Count == 0)
+                row.Remove("review");
+            else
+                row["review"] = review.DeepClone();
+            try
+            {
+                AtomicIndexWrite(
+                    indexPath,
+                    Payload(List().Where(id => id != "main"), next).ToJsonText()
+                );
+            }
+            catch (AuthorityCommittedException)
+            {
+                lock (stateGate)
+                    metadata = next;
+                throw;
+            }
+            lock (stateGate)
+                metadata = next;
+        }
+        finally
+        {
+            createGate.Release();
+        }
+    }
+
     private JsonObject Payload(IEnumerable<string> names, JsonObject metadata) =>
         canonicalLayout
             ? metadata

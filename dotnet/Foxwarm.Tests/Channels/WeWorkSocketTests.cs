@@ -402,7 +402,7 @@ public sealed class WeWorkSocketTests
                     stream,
                     200,
                     "text/event-stream",
-                    WeWorkTurnTests.Complete(new JsonArray(TelegramHostTests.Output("late answer")))
+                    ExternalChannelFixture.Complete(new JsonArray(ExternalChannelFixture.Output("late answer")))
                 );
             }
         );

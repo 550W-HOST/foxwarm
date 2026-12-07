@@ -150,6 +150,7 @@ public sealed class VectorSearchQualityTests
                     actualHits[hit]!.AsObject().Remove("lexical_rank");
             }
         }
-        VectorRecipeTests.EqualJson(source, expected);
+        Assert.True(JsonNode.DeepEquals(source, expected),
+            "Expected:\n" + source.ToJsonString() + "\nActual:\n" + expected.ToJsonString());
     }
 }

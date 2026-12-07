@@ -10,7 +10,7 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <EmbeddedResource Include="Capabilities.json" />
+    <ProjectReference Include="../Foxwarm.NodeCore/Foxwarm.NodeCore.csproj" />
     <ProjectReference Include="../Foxwarm.NodePrimitives/Foxwarm.NodePrimitives.csproj" />
     <!-- The prebuilt browser host sits beside the executable. The delivery asset step builds it
          (npm run build:host); compilation never invokes npm. -->

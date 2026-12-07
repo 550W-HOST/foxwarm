@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The Node core: connection, tools, exec, services and the loopback trigger. Hosts (the CLI
+       executable, later the desktop Node apps) supply options and dispatch the same-executable
+       helper modes before starting it. The namespace stays Foxwarm.CliNode. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>Foxwarm.CliNode</RootNamespace>
+    <IsAotCompatible>true</IsAotCompatible>
+    <EnableSingleFileAnalyzer>true</EnableSingleFileAnalyzer>
+    <!-- Preserve the consuming target RID through the native-resource graph. -->
+    <IsRidAgnostic>false</IsRidAgnostic>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <EmbeddedResource Include="Capabilities.json" LogicalName="Foxwarm.CliNode.Capabilities.json" />
+    <ProjectReference Include="../Foxwarm.NodePrimitives/Foxwarm.NodePrimitives.csproj" />
+  </ItemGroup>
+</Project>

@@ -60,6 +60,8 @@ internal sealed partial class MainTimers
     private JsonObject View(JsonObject row, bool recentRuns = false)
     {
         var view = (JsonObject)row.DeepClone();
+        if (ReportedModel is not null && Text(row["model"]) is { } model)
+            view["model"] = ReportedModel(model);
         var runs = RecentRuns(row);
         view.Remove("recentRuns");
         if (recentRuns)

@@ -53,6 +53,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
     internal TaskService Tasks { get; }
+    internal Foxwarm.Proposals.ProposalService Proposals { get; }
+    internal AgentCatalog AgentStore => agents;
     private readonly AnthropicThreadAvailability threadAvailability = new();
     private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
@@ -81,7 +83,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     {
         Traces = traces;
         this.hostPaths = hostPaths;
-        websockets = new(configuration: models.ConfigurationOwner);
+        websockets = new(clock: options.Clock, configuration: models.ConfigurationOwner);
         // The test hooks belong to the default file context; a supplied context brings its own.
         Storage =
             storage
@@ -163,6 +165,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 ),
             installDefaultNode: () => models.ConfigurationOwner?.AgentDefaultNode
         );
+        Proposals = new Foxwarm.Proposals.ProposalService(this, this.root);
         skills = new Skills(
             agents,
             Path.GetFullPath(
@@ -313,6 +316,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         clientOptions = options with { Tools = tools.ModelDefinitions() };
         this.models = models;
         timers = Foxwarm.Timers.MainTimers.Reporting(this.root, DeliverTimerAsync);
+        timers.ReportedModel = model => this.models.Canonical(model);
         waitTimeouts = new SessionWaitTimeouts(this);
         waitLiveness = new WaitLiveness(this);
         Journal = new LlmRequestJournalStore(this.root);
@@ -575,6 +579,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var owner in sessions.Values)
             await ReconcileTimerWaitsAsync(owner);
         timers.Start();
+        Proposals.Start();
     }
 
     public IEnumerable<SessionOwner> Owners() => sessions.Values;
@@ -680,6 +685,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             traces: Traces,
             threadAvailability: threadAvailability
         );
+        JsonArray Definitions(ConcreteHostModel leaf) =>
+            ModelDefinitions(CaptureModelTools(hosted), leaf);
         var chat = new SessionChatService(
             requests,
             clientOptions,
@@ -694,7 +701,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     new JsonObject { ["text"] = update.Text, ["reasoning"] = update.Reasoning }
                 );
             },
-            () => ModelDefinitions(hosted),
+            Definitions,
             Tasks
         );
         var registry = new SessionRegistry(
@@ -726,7 +733,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             clientOptions,
             requests,
             memory,
-            () => ModelDefinitions(hosted)
+            Definitions
         );
         registry.OnTurnFailure = async (error, durable) =>
         {
@@ -872,6 +879,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         RuntimeCredentials.Close();
         mcp.StopNotificationProducer();
         timers.StopFuture();
+        Proposals.CancelRuns();
         // Detached runs do not survive the process; end them before draining their owners.
         ToolScript.CancelDetached();
         lock (lifecycle)
@@ -909,10 +917,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
         await Journal.DisposeAsync();
         await archiveWriter.DisposeAsync();
         Tasks.Dispose();
+        await Proposals.DisposeAsync();
         admissionStop.Dispose();
         Catalog.Dispose();
         http.Dispose();
     }
-
-    internal static bool IsOwnedId(string id) => SessionIdentity.IsValid(id);
 }

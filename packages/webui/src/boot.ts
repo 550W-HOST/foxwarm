@@ -3,6 +3,7 @@ import { DEFAULT_THEME_ID } from './theme/builtins'
 import { readThemeRegistry, readThemeSelection } from './theme/storage'
 import { parseFoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { parseFoxwarmPopupTarget } from './popupWebUi'
+import { bootText } from './i18n/bootText'
 
 // Bundled directly into index.html, before any external module can fail.
 // Reuse the real manifest registry/validator and preference compatibility path.
@@ -44,7 +45,7 @@ let screen: HTMLElement | null = null
 
 function errorMessage(error: unknown): string {
   return (error instanceof Error ? error.message : typeof error === 'string' ? error : '')
-    || 'An unexpected startup error occurred.'
+    || bootText('boot.unexpectedError')
 }
 
 function showRecovery(message: string, state: 'error' | 'notice') {
@@ -58,17 +59,20 @@ function showRecovery(message: string, state: 'error' | 'notice') {
   screen.removeAttribute('aria-label')
   screen.setAttribute('aria-labelledby', 'foxwarm-boot-title')
   screen.setAttribute('aria-describedby', 'foxwarm-boot-description')
-  document.getElementById('foxwarm-boot-title')!.textContent = state === 'error' ? 'Foxwarm couldn’t load'
-    : availableBuild && availableBuild !== dismissedBuild ? 'A new version is available' : 'Some features couldn’t load'
+  document.getElementById('foxwarm-boot-title')!.textContent = state === 'error' ? bootText('boot.failedTitle')
+    : availableBuild && availableBuild !== dismissedBuild ? bootText('boot.updateTitle') : bootText('boot.partialTitle')
   document.getElementById('foxwarm-boot-description')!.textContent = reloadBlocked
-    ? 'Finish sending or save your draft before reloading.'
+    ? bootText('boot.reloadBlocked')
     : state === 'error'
-    ? 'Reload to try again.'
-    : 'You can keep working, or reload to try again.'
+    ? bootText('boot.retry')
+    : bootText('boot.keepWorking')
+  document.querySelector('#foxwarm-boot-details > summary')!.textContent = bootText('boot.errorDetails')
   document.getElementById('foxwarm-boot-error')!.textContent = message
   document.getElementById('foxwarm-boot-recovery')!.hidden = false
   document.getElementById('foxwarm-boot-details')!.hidden = !message
-  document.getElementById('foxwarm-boot-reload')!.onclick = () => {
+  const reload = document.getElementById('foxwarm-boot-reload')!
+  reload.textContent = bootText('boot.reload')
+  reload.onclick = () => {
     const blocked = !requestUpdateReload(contentReady)
     if (blocked !== reloadBlocked) {
       reloadBlocked = blocked
@@ -77,6 +81,7 @@ function showRecovery(message: string, state: 'error' | 'notice') {
   }
   const dismiss = document.getElementById('foxwarm-boot-dismiss')!
   dismiss.hidden = state !== 'notice'
+  dismiss.textContent = bootText('boot.dismiss')
   dismiss.onclick = () => {
     resourceFailure = null
     dismissedBuild = availableBuild
@@ -190,9 +195,9 @@ function onStartupError(event: Event) {
   const target = event.target
   if (!(target instanceof Element) || !target.hasAttribute('data-foxwarm-boot-resource')) return
   if (target instanceof HTMLScriptElement && target.type === 'module') {
-    fail(`Could not load application module: ${target.src}`)
+    fail(bootText('boot.moduleFailed', { url: target.src }))
   } else if (target instanceof HTMLLinkElement && (target.rel === 'modulepreload' || target.rel === 'stylesheet')) {
-    fail(`Could not load application resource: ${target.href}`)
+    fail(bootText('boot.resourceFailed', { url: target.href }))
   }
 }
 
@@ -210,5 +215,9 @@ window.addEventListener('vite:preloadError', event => {
   reportResourceFailure((event as Event & { payload: unknown }).payload)
   // Preserve Vite's throw/console diagnostics. No automatic reload or data reset.
 })
-document.addEventListener('DOMContentLoaded', showFailure, { once: true })
+document.addEventListener('DOMContentLoaded', () => {
+  const splash = document.getElementById('foxwarm-boot')
+  if (splash?.hasAttribute('aria-label')) splash.setAttribute('aria-label', bootText('boot.loading'))
+  showFailure()
+}, { once: true })
 window.foxwarmBoot = { ready: markReady, fail, update: updateBuild }

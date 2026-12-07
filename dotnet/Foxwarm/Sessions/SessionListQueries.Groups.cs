@@ -32,8 +32,10 @@ internal sealed partial class SessionListQueries
     }
 
     /// <summary>
-    /// Non-empty groups with member counts: the main Agent or the master Node first, then
-    /// by name. Nodes missing from the directory keep their ID as the name.
+    /// Non-empty groups with member counts, most recently active first: by the newest
+    /// subtree activity of their top-level members in tree modes, by the newest own time of
+    /// their members in Flat. Ties go by name. Nodes missing from the directory keep their ID
+    /// as the name.
     /// </summary>
     public JsonArray Groups(
         string by,
@@ -41,9 +43,13 @@ internal sealed partial class SessionListQueries
         IReadOnlyDictionary<string, SessionGroupNode> nodes
     )
     {
-        var first = by == "agent" ? "main" : "master";
-        var groups = Catalog
-            .GroupCounts(by, mode != "flat-time")
+        var tree = mode != "flat-time";
+        var counts = Catalog.GroupCounts(by, tree);
+        var times = new Dictionary<string, double>(StringComparer.Ordinal);
+        foreach (var chunk in counts.Keys.Chunk(100))
+        foreach (var pair in Catalog.GroupTimes(by, tree, chunk))
+            times[pair.Key] = pair.Value;
+        var groups = counts
             .Select(pair =>
             {
                 var node = by == "node" ? nodes.GetValueOrDefault(pair.Key) : null;
@@ -51,10 +57,11 @@ internal sealed partial class SessionListQueries
                     Key: pair.Key,
                     Label: node?.Label ?? pair.Key,
                     Count: pair.Value,
-                    Online: node?.Online ?? false
+                    Online: node?.Online ?? false,
+                    Time: times.GetValueOrDefault(pair.Key)
                 );
             })
-            .OrderBy(group => group.Key == first ? 0 : 1)
+            .OrderByDescending(group => group.Time)
             .ThenBy(group => group.Label, StringComparer.OrdinalIgnoreCase)
             .ThenBy(group => group.Label, StringComparer.Ordinal)
             .ThenBy(group => group.Key, StringComparer.Ordinal);
@@ -76,20 +83,19 @@ internal sealed partial class SessionListQueries
         );
     }
 
-    // A continuation key below every member, used when a first page holds only the Agent's
-    // main Session.
-    private static JsonArray StartKey(string mode) =>
-        mode == "default" ? new JsonArray(-1, 0, 0, 0, "") : new JsonArray(-1, 0, "");
-
     /// <summary>
-    /// Keyset pages of group members. An Agent group's main Session is the first row of its
-    /// first page; continuations exclude it.
+    /// Keyset pages of group members in the mode's order. A first page of a group in
+    /// <paramref name="recentWindow"/> is its initial window, like a branch's: the members
+    /// active within the last 24 hours, at most the smaller of <paramref name="limit"/> and
+    /// five and possibly none. An empty window reports the total and has no cursor;
+    /// continuations are sized by the limit.
     /// </summary>
     public JsonObject GroupPages(
         (string Key, string? Cursor)[] requests,
         string by,
         string mode,
-        int limit
+        int limit,
+        IReadOnlySet<string>? recentWindow = null
     )
     {
         requests = requests
@@ -105,22 +111,29 @@ internal sealed partial class SessionListQueries
         );
         var tree = mode != "flat-time";
         var counts = Catalog.GroupCounts(by, tree);
+        var windowed = recentWindow is null
+            ? []
+            : requests
+                .Where((request, index) => (reset || decoded[index] is null) && recentWindow.Contains(request.Key))
+                .Select(request => request.Key)
+                .ToArray();
+        var limits = RecentGroupWindows(by, tree, windowed, Math.Min(limit, RecentChildWindowMax));
         var reads = requests
             .Select(
                 (request, index) =>
                 {
                     var after = reset ? null : decoded[index]?["key"] as JsonArray;
-                    var main = by == "agent" ? SessionCatalog.AgentMainId(request.Key) : null;
-                    var page = Catalog.GroupPage(by, request.Key, mode, limit, after, main);
-                    return (request.Key, After: after, Main: after is null ? main : null, page);
+                    var take = limits.GetValueOrDefault(request.Key, limit);
+                    var page = take > 0
+                        ? Catalog.GroupPage(by, request.Key, mode, take, after)
+                        : new CatalogPage([], false);
+                    return (request.Key, After: after, Take: take, Page: page);
                 }
             )
             .ToArray();
         var candidates = runtime.Projections(
             reads
-                .SelectMany(read =>
-                    read.page.Rows.Select(Id).Concat(read.Main is null ? [] : [read.Main])
-                )
+                .SelectMany(read => read.Page.Rows.Select(Id))
                 .Distinct(StringComparer.Ordinal)
                 .ToArray(),
             true
@@ -128,43 +141,25 @@ internal sealed partial class SessionListQueries
         var groups = new JsonArray();
         foreach (var read in reads)
         {
-            var members = candidates.Where(row => InGroup(row, by, read.Key, mode)).ToArray();
-            var main = read.Main is null
-                ? null
-                : members.FirstOrDefault(row => Id(row) == read.Main);
-            var excluded = by == "agent" ? SessionCatalog.AgentMainId(read.Key) : null;
-            var others = members
-                .Where(row => Id(row) != excluded)
+            var members = candidates
+                .Where(row => InGroup(row, by, read.Key, mode))
                 .Where(row =>
                     read.After is null || Compare(Key(row, mode, true, tree), read.After) > 0
                 )
                 .OrderBy(row => Key(row, mode, true, tree), Comparer<JsonArray>.Create(Compare))
                 .ToArray();
-            var room = limit - (main is null ? 0 : 1);
-            var selected = others.Take(room).ToArray();
-            var more = read.page.HasMore || others.Length > room;
+            var selected = members.Take(read.Take).ToArray();
+            var more = read.Page.HasMore || members.Length > read.Take;
             groups.Add(
                 new JsonObject
                 {
                     ["key"] = read.Key,
-                    ["sessions"] = Array(main is null ? selected : [main, .. selected]),
+                    ["sessions"] = Array(selected),
                     ["total"] = counts.GetValueOrDefault(read.Key),
-                    ["nextCursor"] = more
-                        ? Encode(
-                            new JsonObject
-                            {
-                                ["v"] = 1,
-                                ["kind"] = "page",
-                                ["mode"] = mode,
-                                ["scope"] = Scope(read.Key),
-                                ["revision"] = Revision,
-                                ["key"] =
-                                    selected.Length > 0
-                                        ? Key(selected[^1], mode, true, tree)
-                                        : StartKey(mode),
-                            }
-                        )
-                        : null,
+                    ["nextCursor"] =
+                        more && selected.Length > 0
+                            ? Cursor(selected[^1], mode, Scope(read.Key), true, tree)
+                            : null,
                 }
             );
         }
@@ -175,6 +170,20 @@ internal sealed partial class SessionListQueries
             ["reset"] = reset,
             ["groups"] = groups,
         };
+    }
+
+    // Initial window sizes of groups showing their first page: the number of unarchived
+    // members active within the last 24 hours, at most max, one bounded seek per group.
+    private Dictionary<string, int> RecentGroupWindows(string by, bool tree, string[] keys, int max)
+    {
+        var result = new Dictionary<string, int>(StringComparer.Ordinal);
+        var since = clock() - RecentChildWindowMilliseconds;
+        foreach (var chunk in keys.Chunk(100))
+        foreach (var pair in Catalog.RecentGroupCounts(by, tree, chunk, since, max))
+            result[pair.Key] = Math.Min(pair.Value, max);
+        foreach (var key in keys)
+            result.TryAdd(key, 0);
+        return result;
     }
 
     /// <summary>

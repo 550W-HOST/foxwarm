@@ -3,6 +3,7 @@ import { useDraggable } from '@dnd-kit/core'
 import { X } from 'lucide-react'
 import type { WorkbenchTab } from '../workbench/types'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
+import { useI18n } from '../i18n/react'
 
 export interface WorkbenchTabHeaderValue {
   tab: WorkbenchTab
@@ -31,6 +32,7 @@ export function WorkbenchPaneControls() {
 }
 
 export function WorkbenchTabClose({ className, iconClassName = 'h-5 w-5' }: { className: string; iconClassName?: string }) {
+  const { t } = useI18n()
   const header = useWorkbenchTabHeader()
   if (!header) return null
   return (
@@ -38,8 +40,8 @@ export function WorkbenchTabClose({ className, iconClassName = 'h-5 w-5' }: { cl
       type="button"
       data-workbench-tab-close={header.tab.id}
       className={className}
-      title="Close tab"
-      aria-label="Close tab"
+      title={t('workbench.closeTab')}
+      aria-label={t('workbench.closeTab')}
       onPointerDown={event => event.stopPropagation()}
       onClick={event => { event.stopPropagation(); header.onCloseTab(header.tab.id) }}
     >
@@ -49,6 +51,7 @@ export function WorkbenchTabClose({ className, iconClassName = 'h-5 w-5' }: { cl
 }
 
 function TabDragHandle({ header, children, className }: { header: WorkbenchTabHeaderValue; children: ReactNode; className?: string }) {
+  const { t } = useI18n()
   const { attributes, listeners, setNodeRef } = useDraggable({
     id: header.tab.id,
     disabled: !header.dragEnabled,
@@ -62,8 +65,8 @@ function TabDragHandle({ header, children, className }: { header: WorkbenchTabHe
       {...listeners}
       data-workbench-tab-handle={header.tab.id}
       className={`${className || ''} shrink-0 touch-none select-none ${header.dragEnabled ? 'cursor-grab active:cursor-grabbing' : ''}`}
-      title="Tab actions"
-      aria-label={`Tab actions: ${header.tab.title}`}
+      title={t('workbench.tabActions')}
+      aria-label={t('workbench.tabActionsFor', { title: header.tab.title })}
       aria-haspopup="menu"
       aria-disabled={false}
       onClick={event => { event.stopPropagation(); header.openMenuAtElement(header.tab.id, event.currentTarget) }}

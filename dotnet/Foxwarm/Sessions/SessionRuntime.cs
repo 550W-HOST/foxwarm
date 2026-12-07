@@ -52,7 +52,9 @@ internal sealed record SessionMetadata(
     bool LlmFailed = false,
     string Runtime = "foxwarm",
     JsonObject? ExternalRuntime = null,
-    JsonObject? Questions = null
+    JsonObject? Questions = null,
+    string? LastReplyExcerpt = null,
+    bool PreserveCatalogReplyExcerpt = false
 );
 
 /// <summary>Session-semantic in-process API. Channels receive cloned projections, never mutable owners.</summary>
@@ -103,24 +105,34 @@ internal sealed class SessionRuntime(SessionManager manager)
     public async Task ContinueAsync(string id) =>
         await (await manager.RequiredAsync(id)).StartProcessing(retry: true);
 
-    public async Task SubmitAndRunAsync(string id, QueueItem item)
+    public async Task SubmitAndRunAsync(
+        string id,
+        QueueItem item,
+        QueueDelivery delivery = QueueDelivery.Now
+    )
     {
         var owner = await manager.RequiredAsync(id);
-        await owner.Registry.Ingress.EnqueueAsync(owner.Id, item);
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
     }
 
     internal async Task SubmitAndRunAsync(
         SessionOwner owner,
         QueueItem item,
-        Action? beforeAdmission = null
+        Action? beforeAdmission = null,
+        QueueDelivery delivery = QueueDelivery.Now
     )
     {
         await manager.WaitForIdentityMutationAsync(owner.Id);
         manager.RequireFileIngressOwner(owner);
         if (beforeAdmission is null)
-            await owner.Registry.Ingress.EnqueueAsync(owner.Id, item);
+            await owner.Registry.Ingress.EnqueueAsync(owner.Id, item, delivery);
         else
-            await owner.Registry.Ingress.EnqueueCheckedAsync(owner.Id, item, beforeAdmission);
+            await owner.Registry.Ingress.EnqueueCheckedAsync(
+                owner.Id,
+                item,
+                beforeAdmission,
+                delivery
+            );
     }
 
     internal async Task SubmitChannelAsync(
@@ -291,11 +303,45 @@ internal sealed class SessionRuntime(SessionManager manager)
         var owner = await manager.RequiredAsync(id);
         return await owner.Registry.Control.DequeueAsync(owner.Id);
     }
+
+    /// <summary>Changes the delivery of a queued WebUI message, or removes it when null.</summary>
+    public async Task<QueuedInputChange> ChangeQueuedInputAsync(
+        string id,
+        string clientMessageId,
+        QueueDelivery? delivery
+    )
+    {
+        var owner = await manager.RequiredAsync(id);
+        return await owner.Registry.Control.ChangeQueuedInputAsync(
+            owner.Id,
+            clientMessageId,
+            delivery
+        );
+    }
 }
 
 internal sealed partial class SessionOwner
 {
     internal Func<SessionMetadata, SessionMetadata>? MainMetadata { get; init; }
+    private readonly object replyExcerptGate = new();
+    private SessionHistory? replyExcerptHistory;
+    private string? replyExcerpt;
+    private bool replyExcerptHasContextBlock;
+
+    private (string? Excerpt, bool HasContextBlock) ReplyExcerptState(SessionHistory history)
+    {
+        lock (replyExcerptGate)
+        {
+            if (ReferenceEquals(history, replyExcerptHistory))
+                return (replyExcerpt, replyExcerptHasContextBlock);
+            var excerpt = SessionReplyExcerpt.FromHistory(history);
+            var hasBlock = excerpt is null && SessionReplyExcerpt.HasContextBlock(history);
+            replyExcerptHistory = history;
+            replyExcerpt = excerpt;
+            replyExcerptHasContextBlock = hasBlock;
+            return (excerpt, hasBlock);
+        }
+    }
 
     internal string ExecutionNode(JsonObject authority) =>
         SessionManager.ResolveExecutionNode(authority);
@@ -305,6 +351,7 @@ internal sealed partial class SessionOwner
         var result = Entry.WithState(state =>
         {
             var envelope = state.AuthorityEnvelope;
+            var (excerpt, hasContextBlock) = ReplyExcerptState(state.History.Snapshot());
             static string? Text(JsonNode? node) =>
                 node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
             static double Number(JsonNode? node) => SessionWait.Number(node) ?? 0;
@@ -314,7 +361,7 @@ internal sealed partial class SessionOwner
             if (external is not null)
                 external["canContinue"] = ClaudeRuntimeState.CanContinue(
                     envelope,
-                    state.Queue.Any(SessionCompactor.Ordinary)
+                    state.Queue.Any(SessionTurnRunner.Deliverable)
                 );
             return new SessionMetadata(
                 Id,
@@ -350,7 +397,9 @@ internal sealed partial class SessionOwner
                 LlmFailed: Flag(state.Meta["llmFailed"]),
                 Runtime: Text(envelope["runtime"]) ?? "foxwarm",
                 ExternalRuntime: external,
-                Questions: SessionQuestions.Projection(state.Meta)
+                Questions: SessionQuestions.Projection(state.Meta),
+                LastReplyExcerpt: excerpt,
+                PreserveCatalogReplyExcerpt: hasContextBlock
             );
         });
         return MainMetadata?.Invoke(result) ?? result;

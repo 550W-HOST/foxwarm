@@ -16,7 +16,8 @@ internal static class WebUiContract
     )
     {
         models = models.Capture();
-        var rawModel = SessionWait.Text(snapshot.AuthorityEnvelope["model"]);
+        // A stored lookup alias is reported under its canonical key.
+        var rawModel = models.Canonical(SessionWait.Text(snapshot.AuthorityEnvelope["model"]));
         var rawEffort = SessionWait.Text(snapshot.AuthorityEnvelope["effort"]);
         var model =
             ClaudeRuntimeState.IsExternal(snapshot.AuthorityEnvelope) || models.All.Count == 0
@@ -231,6 +232,10 @@ internal static class WebUiContract
             meta["queuedPreview"] = true;
             meta["queueIndex"] = i;
             meta["queueType"] = type;
+            if (item.SentToModel)
+                meta["sentToModel"] = true;
+            if (SessionQueueJson.DeliveryName(item.Delivery) is { } delivery)
+                meta["delivery"] = delivery;
             // The browser hands its pending send row to this preview, and then to history, by this identity.
             if (!string.IsNullOrEmpty(item.ClientMessageId))
                 meta["clientMessageId"] = item.ClientMessageId;
@@ -355,7 +360,9 @@ internal static class WebUiContract
         {
             ["defaultKey"] = config.DefaultKey,
             ["currentKey"] =
-                current is not null && config.Contains(current) ? current : config.DefaultKey,
+                current is not null && config.Contains(current)
+                    ? config.Canonical(current)
+                    : config.DefaultKey,
             ["models"] = new JsonArray(
                 config
                     .Options.Select(model =>

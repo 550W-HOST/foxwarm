@@ -96,7 +96,7 @@ internal sealed partial class SessionManager
                 error => Trace.TraceWarning("Automatic Session title warning: {0}", error.Message),
                 timeout.Token,
                 ModelRequestScope.LowLevel,
-                () => new JsonArray(),
+                _ => new JsonArray(),
                 journalPurpose: SessionAutoTitle.JournalPurpose,
                 maxAttempts: 1
             );

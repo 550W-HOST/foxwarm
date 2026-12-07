@@ -19,6 +19,7 @@ import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
+import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
@@ -33,22 +34,21 @@ import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsCha
 import { getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
+import type { NodesMenuOptions } from './components/NodesMenu'
+import { useNodePendingApprovals } from './components/NodeOnboardingModal'
+import type { SystemNodeLaunch } from './components/SystemNodes'
 import { parseTerminalRegistry, requestTerminalKill, terminalKillConfirmation, type TerminalRegistryRecord } from './terminalRegistry'
 import { reloadInstallationChatDefaults, useChatPreferences } from './chatPreferences'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
+import { useDragAccessibility } from './components/dragAccessibility'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
 
 // systemSection carries a section route (#nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
 type RouteState = { view: 'tab'; tabId: string | null; systemSection?: SystemSection }
-
-type WebUiSettings = {
-  instanceName: string
-  tabIcon: string
-}
 
 type ApiErrorPayload = {
   error?: string
@@ -81,7 +81,6 @@ const SIDEBAR_WIDTH_STORAGE_KEY = 'foxwarm_sidebar_width_v1'
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'foxwarm_sidebar_collapsed_v1'
 const FOXWARM_TOKEN_KEY = 'foxwarm_token'
 const TERMINAL_REGISTRY_POLL_MS = 30_000
-const mainHost = document.querySelector('meta[name="foxwarm-host"]')?.getAttribute('content') === 'dotnet'
 const CUSTOM_FAVICON_LINK_ID = 'foxwarm-custom-favicon'
 
 type OriginalFaviconLink = {
@@ -99,14 +98,6 @@ const LogsView = lazy(() => import('./components/LogsView'))
 const TasksView = lazy(() => import('./components/TasksView'))
 const SetupView = lazy(() => import('./components/SetupView'))
 const TerminalView = lazy(() => import('./components/TerminalView'))
-
-function normalizeWebUiSettingsPayload(settings: unknown): WebUiSettings {
-  const raw = settings && typeof settings === 'object' ? settings as Partial<WebUiSettings> : {}
-  return {
-    instanceName: typeof raw.instanceName === 'string' ? raw.instanceName : '',
-    tabIcon: typeof raw.tabIcon === 'string' ? raw.tabIcon : '',
-  }
-}
 
 function getStoredAuthToken() {
   try {
@@ -513,7 +504,7 @@ function App() {
   })
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true')
   const { sendKeyMode, setSendKeyMode, timelineView, setTimelineView, showUsageBadge, setShowUsageBadge, showUserMessageMetadata, setShowUserMessageMetadata, showInterAgentMessages, setShowInterAgentMessages, showCommentary, setShowCommentary, fullWidth, setFullWidth } = useChatPreferences()
-  const [webUiSettings, setWebUiSettings] = useState<WebUiSettings>({ instanceName: '', tabIcon: '' })
+  const [webUiSettings, setWebUiSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   const codeFrames = useCodeFrames(request => {
     void requestEmbeddedCode(request, request).catch(error => {
       if (error instanceof Error && error.name === 'AbortError') return
@@ -525,6 +516,8 @@ function App() {
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
   const [nodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([MASTER_NODE_TARGET])
   const [nodeTargetsError, setNodeTargetsError] = useState('')
+  // The first directory load has completed or failed: until then a Node missing from it is loading, not unavailable.
+  const [nodeTargetsLoaded, setNodeTargetsLoaded] = useState(false)
 
 
   const tabsById = useWorkbenchStore((state) => state.tabsById)
@@ -554,6 +547,7 @@ function App() {
   const closingRouteTabIdsRef = useRef<Set<string>>(new Set())
   const didInitializeEmptyWorkbenchRef = useRef(false)
   const dragSensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 6 } }))
+  const dragAccessibility = useDragAccessibility()
 
   const allTabs = useMemo(() => Object.values(tabsById), [tabsById])
   const openTerminalIds = useMemo(() => new Set(allTabs.flatMap((tab) => tab.type === 'terminal' && tab.terminalId ? [tab.terminalId] : [])), [allTabs])
@@ -591,6 +585,13 @@ function App() {
     })
     return selectVisibleSessionIds(activeSessionIds, !isMobile || !showSessionList)
   }, [isMobile, showSessionList, focusedPane, paneNodes, tabsById])
+  // Node approvals for the Sidebar's Nodes dot, shared with System › Nodes: slow in the background,
+  // fast while System › Nodes, the Nodes menu or New nodes shows them.
+  const systemNodesVisible = !isMobile && paneNodes.some(pane => {
+    const tab = !pane.collapsed && pane.activeTabId ? tabsById[pane.activeTabId] : null
+    return tab?.type === 'agents' && tab.section === 'nodes'
+  })
+  const nodePendingApprovals = useNodePendingApprovals(!isMobile, { background: true, watched: systemNodesVisible })
   const exactSessionIds = useMemo(() => allTabs.flatMap(tab => isChatTab(tab) ? [tab.sessionId] : []), [allTabs])
   const boundedSessions = useBoundedSessionList({ focusIds: currentContextSessionId ? [currentContextSessionId] : [], exactIds: exactSessionIds, includeGlobalSummary: true, groupable: true, childWindow: 'recent' })
   const sessions = boundedSessions.knownSessions
@@ -601,7 +602,7 @@ function App() {
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
   const boundedPresentation = {
-    serverOrdered: true as const, hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
+    hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
     descendantBusy: boundedSessions.descendantBusy, invalidationVersion: boundedSessions.invalidationVersion,
     onModeChange: boundedSessions.setMode, onFilterChange: boundedSessions.setQuery,
@@ -632,38 +633,10 @@ function App() {
         return
       }
       const data = await res.json()
-      setWebUiSettings(normalizeWebUiSettingsPayload(data?.settings))
+      setWebUiSettings(normalizeWebUiBranding(data?.settings))
     } catch (error) {
       console.warn('Failed to load WebUI settings', error)
     }
-  }
-
-  const saveWebUiInstanceName = async (name: string) => {
-    const res = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instanceName: name }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data?.error || 'Failed to save instance name')
-    }
-    const normalized = normalizeWebUiSettingsPayload(data?.settings)
-    setWebUiSettings(current => ({ ...current, instanceName: normalized.instanceName }))
-  }
-
-  const saveWebUiTabIcon = async (tabIcon: string) => {
-    const res = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tabIcon }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data?.error || 'Failed to save tab icon')
-    }
-    const normalized = normalizeWebUiSettingsPayload(data?.settings)
-    setWebUiSettings(current => ({ ...current, tabIcon: normalized.tabIcon }))
   }
 
   useEffect(() => {
@@ -825,6 +798,8 @@ function App() {
     } catch (error) {
       console.error('Failed to fetch nodes:', error)
       setNodeTargetsError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setNodeTargetsLoaded(true)
     }
   }
 
@@ -1262,6 +1237,26 @@ function App() {
     onOpen: (terminal) => openTerminalTab({ terminalId: terminal.id }),
     onKill: (terminal) => { void killTerminal(terminal) },
     onRefresh: () => { void fetchActiveTerminals() },
+  }
+
+  const nodeLaunch: SystemNodeLaunch = {
+    current: { nodeId: currentContextSessionRecord?.currentNode, cwd: currentContextSessionRecord?.cwd },
+    onOpenCode: (nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' }),
+    onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/' }),
+  }
+  const nodesMenuOptions: NodesMenuOptions = {
+    ...nodeLaunch,
+    nodeTargets,
+    nodeTargetsError,
+    nodeTargetsLoaded,
+    onRefreshNodeTargets: () => { void fetchNodeTargets() },
+    openInNewWindow: codeOpenInNewWindow,
+    onOpenInNewWindowChange: updateCodeOpenInNewWindow,
+    terminalList: terminalListOptions,
+    pending: nodePendingApprovals,
+    onNodesChanged: fetchNodeTargets,
+    onOpenAllNodes: () => openNodesTab(),
+    active: focusedActiveTab?.type === 'vscode' || focusedActiveTab?.type === 'terminal',
   }
 
   const closeTerminalTabsFor = (terminalId: string) => {
@@ -1718,8 +1713,6 @@ function App() {
       return (
         <Chat
           key={`chat:${tab.sessionId}`}
-          sessionMessageMode={mainHost}
-          sessionMessageAttachments={mainHost}
           sessionId={tab.sessionId}
           searchShortcutActive={tab.id === focusedActiveTabId && (!isMobile || !showSessionList)}
           canonicalSessionId={sessionRecord?.id || tab.sessionId}
@@ -1797,6 +1790,8 @@ function App() {
             sessionsRequest={sessionsFilterRequest}
             usageRequest={usageRequest}
             onOpenSetupAuthorization={() => openSetupView({ tab: 'authorization' })}
+            nodeLaunch={nodeLaunch}
+            nodePendingApprovals={isMobile ? undefined : nodePendingApprovals}
             onOpenAgentMemory={(memoryRoot: string, filePath?: string) => {
               const workspace = { nodeId: 'master', path: memoryRoot }
               if (filePath) openCodeFile({ kind: 'openFile', nodeId: 'master', path: filePath }, workspace)
@@ -1819,8 +1814,8 @@ function App() {
             tabRequest={setupTabRequest}
             onFocusModelsRequestHandled={handleFocusModelsRequestHandled}
             webUiSettings={webUiSettings}
-            onInstanceNameChange={saveWebUiInstanceName}
-            onTabIconChange={saveWebUiTabIcon}
+            onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setWebUiSettings)}
+            onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setWebUiSettings)}
           />
         </Suspense>
       )
@@ -2167,6 +2162,7 @@ function App() {
   const renderWorkbenchSurface = (content: ReactNode) => (
     <DndContext
       sensors={dragSensors}
+      accessibility={dragAccessibility}
       collisionDetection={(args) => {
         const collisions = pointerWithin(args)
         if (args.active.data.current?.type === 'pane') {
@@ -2266,7 +2262,6 @@ function App() {
           codePath={codePath}
           codeNodeId={codeNodeId}
           codeOpenInNewWindow={codeOpenInNewWindow}
-          codeActive={focusedActiveTab?.type === 'vscode'}
           nodeTargets={nodeTargets}
           nodeTargetsError={nodeTargetsError}
           onRefreshNodeTargets={() => { void fetchNodeTargets() }}
@@ -2312,19 +2307,7 @@ function App() {
             onSelectSetup={openSetupView}
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
-            codePath={codePath}
-            codeNodeId={codeNodeId}
-            codeOpenInNewWindow={codeOpenInNewWindow}
-            codeActive={focusedActiveTab?.type === 'vscode'}
-            nodeTargets={nodeTargets}
-            nodeTargetsError={nodeTargetsError}
-            onRefreshNodeTargets={() => { void fetchNodeTargets() }}
-            onOpenCode={(nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' })}
-            onCodeNodeChange={updateCodeNodeId}
-            onCodePathChange={updateCodePath}
-            onCodeOpenInNewWindowChange={updateCodeOpenInNewWindow}
-            onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || currentContextSessionRecord?.currentNode || 'master', path: options?.path || currentContextSessionRecord?.cwd || '/' })}
-            terminalList={terminalListOptions}
+            nodesMenu={nodesMenuOptions}
             onCreateAgent={handleCreateAgent}
             onCreateSession={handleCreateSession}
             onToggleCollapsed={() => setSidebarCollapsed(true)}
@@ -2354,6 +2337,7 @@ function App() {
           onCreateSession={handleQuickCreateSession}
           onToggleCollapsed={() => setSidebarCollapsed(false)}
           unreadSessionIds={unreadSessionIds}
+          nodesMenu={nodesMenuOptions}
         />
       )}
       <div className="foxwarm-workbench-frame flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">

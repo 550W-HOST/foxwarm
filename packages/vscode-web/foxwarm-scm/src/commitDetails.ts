@@ -1,6 +1,7 @@
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity';
 import * as vscode from 'vscode';
-import { normalizeGitRelativePath, parseFoxwarmUri } from './foxwarmUri';
+import { parseFoxwarmUri } from '../../foxwarm-fs/src/foxwarmUri';
+import { normalizeGitRelativePath } from './gitPath';
 
 export type CommitOpenRequest = { kind: 'openCommit'; nodeId: string; path: string; commitId: string };
 

@@ -202,6 +202,15 @@ internal sealed partial class MessageRouter
     private async Task SessionStopAsync(UserCommand command)
     {
         var owner = await command.TargetAsync();
+        if (command.Flag("review"))
+        {
+            await command.Reply(
+                runtime.Manager.Proposals.Cancel(owner.Id)
+                    ? "🛑 Review cancelled. The current Session run was not stopped."
+                    : "⚠️ No running review to cancel."
+            );
+            return;
+        }
         if (command.Flag("compaction"))
         {
             var cancelled = await owner.Compactor.StopAsync();
@@ -320,7 +329,7 @@ internal sealed partial class MessageRouter
             await owner.Entry.SaveLane.CommitSettingsAsync(patch, runtime.Manager.Models);
         var dto = owner.BuildDto();
         var models = runtime.Manager.Models.Capture();
-        var rawModel = owner.Metadata().Model;
+        var rawModel = models.Canonical(owner.Metadata().Model);
         var currentKey =
             rawModel is not null && models.Contains(rawModel) ? rawModel : models.DefaultKey;
         var current = models.All.Count == 0 ? null : models.Resolve(currentKey);

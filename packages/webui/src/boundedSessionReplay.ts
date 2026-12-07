@@ -75,12 +75,39 @@ export async function replayCursorWindow<T>(options: {
 
 /**
  * Branch target meaning "the server's initial window": the children active in the last 24 hours,
- * between three and five. It is a default, not a count the user chose: the server sizes it on every
- * replay, and any explicit count (for example after `Show N more`) replaces it.
+ * at most five and possibly none. It is a default, not a count the user chose: the server sizes it
+ * on every replay, and any explicit count (for example after `Show N more`) replaces it.
  */
 export const INITIAL_BRANCH_WINDOW = 0
 /** The largest initial window; a batch containing an initial branch asks for at least this many rows. */
 export const INITIAL_BRANCH_WINDOW_MAX = 5
+/** The fewest children a branch opened by hand shows, when that many exist. */
+export const OPENED_BRANCH_WINDOW_MIN = 3
+/**
+ * Branch target for a branch the user opened by hand: the server's initial window, topped up to
+ * `OPENED_BRANCH_WINDOW_MIN` rows by subtree activity when fewer children are recent.
+ */
+export const OPENED_BRANCH_WINDOW = -OPENED_BRANCH_WINDOW_MIN
+
+/** Whether a branch target is a server-sized initial window rather than an explicit count. */
+export function isInitialBranchWindow(target: number): boolean {
+  return target <= 0
+}
+
+/**
+ * The target an expansion acquires, or null when the branch's owned target already serves it.
+ * Opening by hand upgrades an owned initial window, which may be empty, to the opened window;
+ * explicit counts are kept.
+ */
+export function branchExpansionTarget(owned: number | undefined, requested: number): number | null {
+  if (owned === undefined) return requested
+  return isInitialBranchWindow(owned) && isInitialBranchWindow(requested) && requested < owned ? requested : null
+}
+
+/** The explicit count a branch grows from: its explicit target, or the rows its initial window loaded. */
+export function branchCountBase(target: number | undefined, loaded: number): number {
+  return target !== undefined && !isInitialBranchWindow(target) ? target : loaded
+}
 
 export interface BranchReplayRequest {
   parentSessionId: string
@@ -110,7 +137,7 @@ export async function replayCursorBranches<T>(options: {
   for (let attempt = 0; attempt <= maxRestarts; attempt++) {
     const states = new Map([...options.targets].map(([id, target]) => [id, {
       target: Math.max(0, Math.floor(target)), items: [] as T[], cursor: null as string | null, total: 0,
-      initial: target === INITIAL_BRANCH_WINDOW, done: false,
+      initial: isInitialBranchWindow(target), minimum: isInitialBranchWindow(target) ? Math.floor(-target) : 0, done: false,
     }]))
     let restart = false
     let revision = options.expectedRevision
@@ -134,8 +161,14 @@ export async function replayCursorBranches<T>(options: {
           state.items.push(...group.items)
           state.cursor = group.nextCursor
           state.total = Number(group.total ?? state.total)
-          // The server decided how many rows the initial window holds; that page is complete.
-          if (state.initial) { state.initial = false; state.target = group.items.length; state.done = true; continue }
+          // The server decided how many rows the initial window holds. A branch opened by hand tops
+          // it up to its minimum: through the cursor, or, when the window is empty and so has no
+          // cursor, with an unflagged first page.
+          if (state.initial) {
+            state.initial = false; state.target = Math.max(group.items.length, Math.min(state.minimum, state.total))
+            state.done = state.items.length >= state.target || (!state.cursor && state.items.length > 0)
+            continue
+          }
           state.done = state.items.length >= state.target || !state.cursor || group.items.length === 0
         }
       }

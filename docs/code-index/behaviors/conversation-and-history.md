@@ -40,6 +40,8 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 - Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after the base for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
 
+[2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.
+
 ### When do changed instructions reach the model?
 
 **Derived adoption policy; directly selected to preserve [stable prompt prefixes](../threads/conditional-memory-snapshots.md#d-memory-request-prefix-stability).** Editing a source must not force every Session to rebuild. Explicit refresh and meaningful lifecycle/model changes adopt instructions through the existing owner; the adopted inactivity cutoff and refresh scopes specify the policy, while refresh helpers implement it.
@@ -88,6 +90,8 @@ This makes current deletion and pruning visible while preserving continuous read
 
 ### Actions and consequences
 
+`/review [range]` reads the Session's snapshot in a detached job and changes nothing in it: no history row, notice, busy state or prompt-cache change. Its outcome is posted to the conversation that asked and its proposals go to `/proposals` ([review job](../units/proposals.md#d-proposals-review-job)).
+
 `/session delete-messages N` removes up to N entries from the beginning of active history; a negative N removes that many from its end. Counts are active entries, not rendered bubbles, original Archive rows, or CTX descendants. A CTX is one active entry. The command is not permanent erasure of historical originals.
 
 A clear request against a busy Session can request interruption and return `cleared:false` with a retry requirement instead of completing the reset below. Main-local preparation can drop queued input before that retry; Worker preparation has its own owner boundary. Neither a stop acknowledgement nor dropped input proves active history was cleared. The command reports the actual outcome; [runtime history mutation](../units/session-turns.md) locates these paths.
@@ -111,7 +115,7 @@ History mutation remains subject to existing command/access authorization and ex
 
 Conversation starts with a recent page, not a whole-Archive scan. Earlier/later requests return at most 100 raw records each. Chat mounts a moving window normally containing 200 source messages, preserving the reader and nearby surfaces; a large folded process can require a larger protected source extent. A cached or searchable loaded message need not currently have mounted DOM.
 
-Scrolling loads history on demand. Returning to latest across an unloaded gap fetches a recent page rather than draining the missing interval. Reading positions are independent for active and continuous history and retained in memory across Chat remounts; restoring a continuous anchor uses bounded neighboring pages, not persisted page copies. Loading older rows or receiving a delayed page must preserve the reader's current position, not an obsolete request-time position. Failed history or CTX-membership reads expose Retry; they must not guess membership or resurrect rows from incomplete active authority. The synchronization and viewport mechanisms are in [continuous retrieval](../threads/archive-and-recall.md#d-webui-continuous-chat-history) and [Chat](../units/webui-chat.md#viewport-behavior).
+Scrolling loads history on demand. Returning to latest across an unloaded gap fetches a recent page rather than draining the missing interval. Reading positions are independent for active and continuous history and retained in memory across Chat remounts; restoring a continuous anchor uses bounded neighboring pages, not persisted page copies. Loading older rows or receiving a delayed page must preserve the reader's current position, not an obsolete request-time position. Failed history or CTX-membership reads expose Retry; they must not guess membership or resurrect rows from incomplete active authority. The synchronization and viewport mechanisms are in [continuous retrieval](../threads/archive-and-recall.md#d-webui-continuous-chat-history) and [Chat](../units/webui-chat-viewport.md#viewport-behavior).
 
 ### Search, recall, and statistics
 
@@ -129,7 +133,7 @@ Continuous pages reuse current Session/alias/access-identity authorization and e
 
 - [Prompt snapshots](../threads/conditional-memory-snapshots.md) and [conditional memory](../units/conditional-memory.md) connect source selection, catalog/load and refresh to actual requests.
 - [History/compaction flow](../threads/context-compaction-and-recall.md), [Session compaction](../units/session-compaction.md) and [Archive retrieval](../threads/archive-and-recall.md) locate the backend owners.
-- [Chat synchronization and viewport](../units/webui-chat.md) and [Timeline](../modules/webui-timeline.md) locate the separate source and renderer responsibilities; [WebUI history routes](../units/dotnet-webui-history-list.md) owns bounded route reads, access, aliases/fork caps and historical image access.
+- [Chat synchronization](../units/webui-chat.md), [viewport](../units/webui-chat-viewport.md), and [Timeline](../modules/webui-timeline.md) locate the separate source and renderer responsibilities; [WebUI history routes](../units/dotnet-webui-history-list.md) owns bounded route reads, access, aliases/fork caps and historical image access.
 - `packages/webui/test/continuousHistory.test.mjs` covers projection, preserved-row overrides, and true CTX membership; `test/app-e2e/conversationHistory.e2e.mjs` covers the real command-to-Chat path, paging, clear/delete, and reading-position behavior.
 
 ## Custom prompt files and creator authority

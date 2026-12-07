@@ -85,6 +85,18 @@ public sealed class LlmRequestJournalTests
                 "cache-b"
             );
 
+            var observed = await store.EnqueueAttemptStartAsync(
+                second,
+                1,
+                "model-a",
+                null,
+                "openai-ws",
+                new JsonObject { ["model"] = "model-a" },
+                "System",
+                parentRequestId: first,
+                parentAttempt: 1
+            );
+            await observed.Completion;
             var reconstructed = await store.ReconstructAsync(first);
             Assert.Equal("complete", reconstructed["completeness"]?.GetValue<string>());
             Assert.Equal(
@@ -106,6 +118,11 @@ public sealed class LlmRequestJournalTests
             Assert.True(await imported.MigrateLegacyAsync(export));
             await imported.MarkSqliteAuthorityAsync(LlmRequestJournalStore.MigrationId);
             Assert.True(await imported.HasSqliteAuthorityAsync(LlmRequestJournalStore.MigrationId));
+            var successor = await imported.ReconstructAsync(second);
+            var observedStart = successor["attempts"]![0]!["start"]!;
+            Assert.Equal("server-steer", (string?)observedStart["origin"]);
+            Assert.Equal(first, (string?)observedStart["parentRequestId"]);
+            Assert.Equal(1, (int?)observedStart["parentAttempt"]);
             var importedRequest = await imported.ReconstructAsync(first);
             Assert.Equal("complete", importedRequest["completeness"]?.GetValue<string>());
             Assert.Equal(

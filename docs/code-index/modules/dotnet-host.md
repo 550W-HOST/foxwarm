@@ -29,7 +29,6 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [WeWork callback, WebSocket, streams and media](../units/dotnet-wework.md)
 - [Speech proxy](../units/asr.md)
 - [OTLP tracing](../units/otlp-tracing.md)
-- [Multica bridge CLI](../units/multica-bridge-cli.md)
 - [Repository quality scripts](../units/quality-scripts.md)
 - [Code Index generators](../units/code-index-generators.md)
 

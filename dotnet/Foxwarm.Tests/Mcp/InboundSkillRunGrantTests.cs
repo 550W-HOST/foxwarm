@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
-using Foxwarm.CliNode;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
 using Foxwarm.ToolScript;
@@ -79,7 +78,7 @@ public sealed class InboundSkillRunGrantTests
         foreach (
             var arg in new[]
             {
-                typeof(NodeClient).Assembly.Location,
+                typeof(Foxwarm.CliNode.Program).Assembly.Location,
                 "--host",
                 url,
                 "--id",

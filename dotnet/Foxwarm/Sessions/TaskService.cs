@@ -43,8 +43,6 @@ internal sealed class TaskService : IDisposable
 
     internal string? CreatorSessionId(string taskId) => store.CreatorSessionId(taskId);
 
-    internal long? OwnerAssignedAt(string taskId) => store.OwnerAssignedAt(taskId);
-
     internal async Task<JsonObject> ExecuteAsUserAsync(JsonObject args)
     {
         var normalized = (JsonObject)args.DeepClone();

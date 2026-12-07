@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 
 namespace Foxwarm.Sessions;
@@ -62,8 +63,75 @@ public sealed partial class SessionSaveLane
     }
 
     // All wait/queue mutations share the existing ordered save lane. Stop retains its immediate state/CTS path.
-    internal Task<bool> AdmitAsync(QueueItem item, SaveKind kind, Action? beforeAdmission = null) =>
-        AdmitWithReceiptAsync(item, null, kind, beforeAdmission: beforeAdmission);
+    internal Task<bool> AdmitAsync(
+        QueueItem item,
+        SaveKind kind,
+        Action? beforeAdmission = null,
+        StrongBox<bool>? deliveredNow = null
+    ) =>
+        AdmitWithReceiptAsync(
+            item,
+            null,
+            kind,
+            beforeAdmission: beforeAdmission,
+            deliveredNow: deliveredNow
+        );
+
+    // A Session that is neither running nor waiting is idle for when-idle input.
+    internal static bool IdleForHeldInput(SessionState state, JsonObject meta) =>
+        !state.Busy && !state.Stopping && SessionWait.Current(meta) is null;
+
+    /// <summary>
+    /// Applies the delivery mode under the admission gate: when-idle input to an idle Session
+    /// becomes ordinary input, and no-wake input to a running Session records the request in
+    /// flight so canonical append can tell whether the next request read it.
+    /// </summary>
+    internal static QueueItem ShapeDelivery(
+        SessionState state,
+        JsonObject meta,
+        QueueItem item,
+        StrongBox<bool>? deliveredNow
+    )
+    {
+        if (item.Held && IdleForHeldInput(state, meta))
+        {
+            if (deliveredNow is not null)
+                deliveredNow.Value = true;
+            return item with { Trigger = true, Delivery = QueueDelivery.Now };
+        }
+        if (item.Delivery == QueueDelivery.NoWake)
+            return item with { AdmittedDuringRequest = state.Busy ? state.RequestToken : null };
+        return item;
+    }
+
+    /// <summary>
+    /// Releases held when-idle input as ordinary input. Callers decide that the Session is about
+    /// to go idle; nothing is released while a wait is declared.
+    /// </summary>
+    internal static int ReleaseHeld(List<QueueItem> queue, JsonObject meta)
+    {
+        if (SessionWait.Current(meta) is not null)
+            return 0;
+        var released = 0;
+        for (var index = 0; index < queue.Count; index++)
+            if (queue[index].Held)
+            {
+                queue[index] = queue[index] with { Trigger = true };
+                released++;
+            }
+        return released;
+    }
+
+    /// <summary>Persists the release of held when-idle input; false when nothing was held.</summary>
+    internal async Task<bool> ReleaseHeldAsync()
+    {
+        var released = await MutateWaitAsync(
+                (meta, queue, stopping) =>
+                    !stopping && ReleaseHeld(queue, meta) > 0 ? "released" : null
+            )
+            .ConfigureAwait(false);
+        return released is not null;
+    }
 
     private async Task<bool> AdmitWithReceiptAsync(
         QueueItem item,
@@ -71,7 +139,8 @@ public sealed partial class SessionSaveLane
         SaveKind kind = SaveKind.Strict,
         Action? beforeAdmission = null,
         ReceiptSlot? receiptSlot = null,
-        Func<IReadOnlyList<QueueItem>, QueueItem, QueueItem?>? shape = null
+        Func<IReadOnlyList<QueueItem>, QueueItem, QueueItem?>? shape = null,
+        StrongBox<bool>? deliveredNow = null
     )
     {
         var slot = receiptSlot ?? ExternalEventReceipts;
@@ -139,6 +208,7 @@ public sealed partial class SessionSaveLane
                     }
                     item = shaped with { Trigger = item.Trigger };
                 }
+                item = ShapeDelivery(state, meta, item, deliveredNow);
                 // Question answers resolve in the same staged meta as the wait they release.
                 item = SessionQuestions.ApplyAdmission(meta, item);
                 var items = SessionWait.Apply(meta, item);
@@ -168,8 +238,21 @@ public sealed partial class SessionSaveLane
             void Publish(SessionState state)
             {
                 PublishMeta(state.Meta, prepared.Snapshot.Meta);
-                state.Queue.AddRange(prepared.Items.Select(item => item.CloneItem()));
+                // A turn that went idle while this strict save ran released only the input it saw.
+                state.Queue.AddRange(
+                    prepared.Items.Select(item =>
+                        item.Held && IdleForHeldInput(state, state.Meta)
+                            ? Delivered(item)
+                            : item.CloneItem()
+                    )
+                );
                 admitted = true;
+            }
+            QueueItem Delivered(QueueItem item)
+            {
+                if (deliveredNow is not null)
+                    deliveredNow.Value = true;
+                return item.CloneItem() with { Trigger = true, Delivery = QueueDelivery.Now };
             }
             if (kind == SaveKind.BestEffort)
             {
@@ -330,9 +413,7 @@ public sealed partial class SessionSaveLane
                 if (flushDeferred && wait["waitAll"]?["deferredQueue"] is JsonArray deferred)
                     queue.InsertRange(
                         0,
-                        deferred.Select(row =>
-                            SessionQueueJson.FromJson(row!.AsObject())
-                        )
+                        deferred.Select(row => SessionQueueJson.FromJson(row!.AsObject()))
                     );
                 meta.Remove("wait");
                 return SessionWait.Text(wait["id"]);
@@ -377,13 +458,108 @@ public sealed partial class SessionSaveLane
             }
         );
 
+    /// <summary>
+    /// Changes the delivery of a user's queued message in place, or removes it (null delivery).
+    /// Sending it now applies the same wait and question transition as new user input; the
+    /// replaced or removed item is withdrawn from any drain that already selected it.
+    /// </summary>
+    internal async Task<QueuedInputChange> ChangeQueuedInputAsync(
+        string clientMessageId,
+        QueueDelivery? delivery
+    )
+    {
+        using var admission = entry.AdmitMutation();
+        QueueItem? original = null;
+        QueueItem? replacement = null;
+        var result = await MutateQueueAsync(
+                (state, meta, queue) =>
+                {
+                    var index = queue.FindIndex(item =>
+                        item.Type == QueueItemType.User && item.ClientMessageId == clientMessageId
+                    );
+                    if (index < 0)
+                        return nameof(QueuedInputChange.Missing);
+                    original = queue[index];
+                    if (original.SentToModel)
+                        return nameof(QueuedInputChange.Dispatched);
+                    if (delivery is not { } requested)
+                    {
+                        queue.RemoveAt(index);
+                        return nameof(QueuedInputChange.Changed);
+                    }
+                    var current =
+                        original.Held ? QueueDelivery.WhenIdle
+                        : original.Delivery == QueueDelivery.NoWake ? QueueDelivery.NoWake
+                        : QueueDelivery.Now;
+                    if (current == requested)
+                        return nameof(QueuedInputChange.Unchanged);
+                    var item = SessionIngress.WithDelivery(original.CloneItem(), requested) with
+                    {
+                        QueuedInput = original.QueuedInput,
+                        UserReplacement = true,
+                    };
+                    item = ShapeDelivery(state, meta, item, null);
+                    IReadOnlyList<QueueItem> items = [item];
+                    if (item.Trigger)
+                    {
+                        item = SessionQuestions.ApplyAdmission(meta, item);
+                        items = SessionWait
+                            .Apply(meta, item)
+                            .Select(entry => entry with { UserReplacement = true })
+                            .ToArray();
+                    }
+                    replacement = items.FirstOrDefault(entry =>
+                        entry.ClientMessageId == clientMessageId
+                    );
+                    queue.RemoveAt(index);
+                    queue.InsertRange(index, items);
+                    return nameof(QueuedInputChange.Changed);
+                },
+                state =>
+                {
+                    if (original is not null)
+                        original.Withdrawn = true;
+                    // A turn that went idle while the save ran released only what it saw.
+                    if (replacement is { Held: true } && IdleForHeldInput(state, state.Meta))
+                    {
+                        var index = state.Queue.IndexOf(replacement);
+                        if (index >= 0)
+                            state.Queue[index] = replacement with
+                            {
+                                Trigger = true,
+                                Delivery = QueueDelivery.Now,
+                            };
+                    }
+                },
+                change => change == nameof(QueuedInputChange.Changed)
+            )
+            .ConfigureAwait(false);
+        return Enum.Parse<QueuedInputChange>(result ?? nameof(QueuedInputChange.Missing));
+    }
+
     // Question records share the strict wait/queue lane so ask, answer and close stay ordered.
     // Records hold model-written questions and notes, so they are masked like history.
     internal Task<string?> MutateQuestionsAsync(Func<JsonObject, string?> mutate) =>
         MutateWaitAsync((meta, _, _) => mutate(meta), maskQuestions: true);
 
-    private async Task<string?> MutateWaitAsync(
+    private Task<string?> MutateWaitAsync(
         Func<JsonObject, List<QueueItem>, bool, string?> mutate,
+        bool maskQuestions = false
+    ) =>
+        MutateQueueAsync(
+            (state, meta, queue) => mutate(meta, queue, state.Stopping),
+            maskQuestions: maskQuestions
+        );
+
+    /// <summary>
+    /// Mutates staged wait metadata and the queue under the state gate (reading, not changing,
+    /// the live state), commits strictly and publishes. <paramref name="commit"/> decides whether
+    /// a non-null result is saved; by default every non-null result is.
+    /// </summary>
+    private async Task<string?> MutateQueueAsync(
+        Func<SessionState, JsonObject, List<QueueItem>, string?> mutate,
+        Action<SessionState>? afterPublish = null,
+        Func<string, bool>? commit = null,
         bool maskQuestions = false
     )
     {
@@ -395,7 +571,7 @@ public sealed partial class SessionSaveLane
                 var snapshot = state.Snapshot();
                 var meta = (JsonObject)snapshot.Meta.DeepClone();
                 var queue = state.Queue.ToList();
-                result = mutate(meta, queue, state.Stopping);
+                result = mutate(state, meta, queue);
                 return (
                     Snapshot: snapshot with
                     {
@@ -405,7 +581,7 @@ public sealed partial class SessionSaveLane
                     Queue: queue
                 );
             });
-            if (result is null)
+            if (result is null || commit?.Invoke(result) == false)
                 return;
             var staged = prepared.Snapshot;
             if (maskQuestions && staged.Meta["questions"] is JsonObject questions)
@@ -423,6 +599,7 @@ public sealed partial class SessionSaveLane
                 PublishMeta(state.Meta, staged.Meta);
                 state.Queue.Clear();
                 state.Queue.AddRange(prepared.Queue);
+                afterPublish?.Invoke(state);
             }
             try
             {

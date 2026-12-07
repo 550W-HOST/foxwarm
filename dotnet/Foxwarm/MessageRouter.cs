@@ -23,11 +23,16 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
         ChannelContext context,
         ChannelMessage message,
         SessionOwner? attachmentOwner = null,
-        Action? beforeAdmission = null
+        Action? beforeAdmission = null,
+        QueueDelivery delivery = QueueDelivery.Now
     )
     {
         if (TryReadCommand(message.Text, out var commandName, out var rawArgs))
+        {
+            if (delivery != QueueDelivery.Now)
+                throw new InvalidDataException("Session commands are sent without a delivery mode.");
             return await HandleWebCommandAsync(context, message, commandName, rawArgs, attachmentOwner);
+        }
         if (attachmentOwner is null && await runtime.GetOwnerAsync(context.SessionId) is null)
             throw new InvalidDataException("Session not found.");
         var parts = message.Parts ?? [new JsonObject { ["text"] = message.Text }];
@@ -39,9 +44,9 @@ internal sealed partial class MessageRouter(SessionRuntime runtime)
             OpenFields: InputSender.With(new JsonObject { ["userInput"] = true }, message.Sender)
         );
         if (attachmentOwner is null)
-            await runtime.SubmitAndRunAsync(context.SessionId, item);
+            await runtime.SubmitAndRunAsync(context.SessionId, item, delivery);
         else
-            await runtime.SubmitAndRunAsync(attachmentOwner, item, beforeAdmission);
+            await runtime.SubmitAndRunAsync(attachmentOwner, item, beforeAdmission, delivery);
         return new(
             202,
             new JsonObject

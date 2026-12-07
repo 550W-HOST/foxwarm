@@ -27,12 +27,11 @@ Pruning is a provider-free rewrite of direct history. Under Session-worker place
 
 ## Request-size failure diagnostics
 
-The maintained `ModelRequestOwner` adds estimated token counts for base instructions, the memory snapshot, tool declarations, and the history/request remainder to compact-plan provider failures and ordinary context-length/request-too-large failures. The same breakdown reaches existing retry/error presentation and attempt journal diagnostics, after the bounded provider-error summary so it is not truncated away. It uses the existing compaction text and image estimators over the effective instructions, declarations and repaired request history; these are estimates, not provider token accounting. These diagnostics are separate from the [planner’s size fallback](#d-context-compact-planner-prefix). `RequestSizeDiagnosticsTests` and `CompactLifecycleTests.MemoryDiagnostics` cover ordinary rejections and both actual awaited/background planner failure paths.
+The maintained `ModelRequestOwner` adds estimated token counts for base instructions, the memory snapshot, tool declarations, and the history/request remainder to compact-plan provider failures and ordinary context-length/request-too-large failures. The same breakdown reaches existing retry/error presentation and attempt journal diagnostics, after the bounded provider-error summary so it is not truncated away. It uses the existing compaction text and image estimators over the effective instructions, declarations and repaired request history; these are estimates, not provider token accounting. These diagnostics are separate from the [planner’s size fallback](#d-context-compact-planner-prefix).
 
 The [memory warning](./conditional-memory-snapshots.md#d-memory-size-warning) identifies an oversized reusable snapshot before a request fails.
 
 ## Modules and units
-
 
 ## Invariants
 
@@ -73,7 +72,7 @@ Continuation identity and skill-reload consequences are owned by [conversation a
 
 [2026-10-07] A successful planner-backed compact completion stores diagnostics at top-level `Message.compaction.planner`, not under `__meta`. `steps` counts planner rounds, `toolCalls` is a string array of tool names in occurrence order (including repeated names, rejected calls and repairs), and `messages` preserves complete newly appended planner instructions, responses and tool feedback without the inherited history prefix. Complete call arguments remain in `messages`, not duplicated in `toolCalls`. Optional `overBudget` lists summaries accepted above their budget tolerance under [D-context-log-retention](#d-context-log-retention) (`sourceKind`, `sourceStart`, `sourceEnd`, `level`, `tokens`, `budget`). Optional `usage` sums each round's reported result once; it excludes parent Session totals and does not recount usage echoed on assistant metadata. Reasoning usage remains a component of output usage. Provider-free cleanup does not invent a planner record, and missing provider usage remains absent.
 
-The completion row also carries its admission `compaction.trigger` and `compaction.blocks` (the exact `{id, level}` of each block allocated at this commit, including an empty list when none were created). Older rows omit unavailable fields. The [completion card](../units/webui-chat-timeline.md) displays these facts and any recorded planner rounds, tool outcomes and usage in both active and continuous history. It does not match blocks by time or reconstruct a plan from surviving blocks. The diagnostics use ordinary Session-history and Archive persistence. Request preparation excludes the entire `compaction` field from provider input and canonical request journals, while context estimates continue to count message parts only. The completion marker itself remains model-visible under [D-context-compact-completion](#d-context-compact-completion).
+The completion row also carries its admission `compaction.trigger`, `compaction.blocks` (the exact `{id, level}` of each block allocated at this commit, including an empty list when none were created) and `compaction.estimatedTokens` `{before, after}`: the estimated model-visible active history plus persistent memory snapshot of the live history at commit and of the committed result without the new completion row. When no model reply with usage follows the previous completion, `before` keeps that completion's value, so the ratio spans consecutive compactions measured by the same provider usage. Older rows omit unavailable fields. The [completion card](../units/webui-chat-timeline.md) displays these facts and any recorded planner rounds, tool outcomes and usage in both active and continuous history. It does not match blocks by time or reconstruct a plan from surviving blocks. The diagnostics use ordinary Session-history and Archive persistence. Request preparation excludes the entire `compaction` field from provider input and canonical request journals, while context estimates continue to count message parts only. The completion marker itself remains model-visible under [D-context-compact-completion](#d-context-compact-completion).
 
 ### D-context-compact-planner-prefix
 
@@ -137,11 +136,16 @@ Block merges ignore the earlier same-level segment barriers: non-candidate rows 
 - Missing or invalid values are unscored and omitted without failing an otherwise valid plan. Zero is a valid scored value. Existing active/archive blocks without the field stay unknown; there is no historical backfill or immutable-record rewrite.
 - Normalized scores flow through the existing compact job, immutable block record, nullable SQLite `friction_score` column, archive readers/export/import, and structured `__meta.contextBlock` metadata. Ordinary CTX-BLOCK text, summaries, headers, and recall text are unchanged.
 - Higher-level candidate prompts expose valid source scores from authoritative active-history metadata, never by rebuilding active input from Archive. The planner reassesses the new range using summaries and available scores; the backend does not average, maximize, accumulate, or rank by them.
-- This field adds no automatic optimization, memory/skill edits, UI scoring controls, separate storage/indexes, or logging/events. Candidate quotas, commit compatibility, lineage, token controls, and compact triggers remain unchanged; durable facts still use `memoryFacts`.
+- This field adds no automatic optimization, UI scoring controls, separate storage/indexes, or logging/events. Candidate quotas, commit compatibility, lineage, token controls, and compact triggers remain unchanged; durable facts still use `memoryFacts`.
+- [2026-12-06, user decision for proposals v1] The score has one consumer: a manual `/review` lists the scores of the summary blocks in its range as context for the reviewer. A review proposes memory or skill edits that a person decides ([proposals](../units/proposals.md)); nothing is edited automatically. No score triggers a review in v1.
 
 ### D-context-block-associated-memory-facts
 
 **Directly selected representation constraint for facts discovered during [summarization](#overview).** Per-block association and framework-appended summary text avoid requiring the planner to write each fact twice. This keeps [source-backed recall](./archive-and-recall.md#d-context-source-backed-recall) and fork limits meaningful. The exact storage encoding, caps/deduplication and derived Vector rows are engineering mechanisms, not a second authoritative memory store.
+
+[2026-12-06, user-approved] The compaction prompt directs the planner to record source-backed facts and explicitly stated standing preferences while omitting setup failures, resolved errors, and conclusions that tools or features do not work.
+
+[2026-12-06, proposals v1] The same rule also limits facts to ones that still hold after the current work ends (decisions that only shape the work stay in the summary), leaves out what the instructions or Agent memory already state, and records a procedure or quirk as the working command and its condition. The `submit_compact_plan` schema and fact kinds are unchanged, so tool declarations stay the same.
 
 Durable compact facts belong only in the `memoryFacts` array of their matching `replaceAsBlocks` entry.
 
@@ -149,6 +153,7 @@ Durable compact facts belong only in the `memoryFacts` array of their matching `
 - Normalized facts remain optional archive-block data. The framework appends a deterministic Markdown `Memory facts` section to the stored summary, so later layered compaction sees prior facts in source summaries.
 - Total fact caps and text deduplication apply across the whole plan, not once per block. The SQLite reader tolerates migrated historical blocks without this field.
 - Best-effort vector rows retain each creating block's identity, level, and raw source range; failures never undo the durable compact commit.
+- [2026-12-06] Opt-in [fact promotion](../units/proposals.md#fact-promotion) reads level-1 facts of an Agent family from the Archive and proposes recurring lessons for memory or skills; a person decides each proposal. Facts themselves remain unchanged.
 - Fork-lineage semantic search admits a fact-bearing inherited block only through its block cap. Legacy fact rows without block identity must end at or before the message fork cap; crossing facts are discarded, never range-clipped for recall.
 
 ## Active-history ranges

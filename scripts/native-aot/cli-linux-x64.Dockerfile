@@ -12,6 +12,7 @@ WORKDIR /src
 COPY package.json ./
 COPY dotnet/Directory.Build.props dotnet/
 COPY dotnet/Foxwarm.CliNode/ dotnet/Foxwarm.CliNode/
+COPY dotnet/Foxwarm.NodeCore/ dotnet/Foxwarm.NodeCore/
 COPY dotnet/Foxwarm.NodePrimitives/ dotnet/Foxwarm.NodePrimitives/
 RUN dotnet --info && clang --version && gcc --version && ldd --version
 RUN dotnet publish dotnet/Foxwarm.CliNode/Foxwarm.CliNode.csproj \

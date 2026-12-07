@@ -1,0 +1,456 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Foxwarm.Sessions;
+using Foxwarm.Tools;
+
+namespace Foxwarm.Proposals;
+
+// The file a memory or skill proposal names, resolved inside its Agent's directories.
+internal sealed record ResolvedProposalFile(string FullPath, bool Exists);
+
+// Resolves proposal targets with the memory tools' and skills' containment rules. Only an
+// Agent's top-level memory files, the installation's framework addition and Agent-local skill
+// files are editable targets; everything else is a note.
+internal sealed class ProposalTargets(SessionManager manager)
+{
+    internal const string Framework = "framework";
+
+    internal bool AgentExists(string agent) =>
+        agent == Framework || (IsAgentName(agent) && manager.AgentStore.Exists(agent));
+
+    private static bool IsAgentName(string agent)
+    {
+        try
+        {
+            AgentCatalog.ValidateName(agent);
+            return true;
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    internal ResolvedProposalFile Resolve(string kind, ProposalTarget target)
+    {
+        if (!AgentExists(target.Agent))
+            throw new InvalidDataException($"Agent `{target.Agent}` does not exist.");
+        string full;
+        if (kind == "memory")
+        {
+            var file = target.File ?? throw new InvalidDataException("target.file is required.");
+            if (target.Agent == Framework)
+            {
+                if (file != FrameworkPrompt.LocalFileName)
+                    throw new InvalidDataException(
+                        $"The only editable framework file is `{FrameworkPrompt.LocalFileName}`; propose other framework changes as a note."
+                    );
+                full = manager.AgentStore.FrameworkLocalPath;
+            }
+            else
+            {
+                if (
+                    file.Contains('/')
+                    || file.Contains('\\')
+                    || !file.EndsWith(".md", StringComparison.Ordinal)
+                )
+                    throw new InvalidDataException(
+                        "target.file must be a top-level .md file of the Agent's memory directory, such as MEMORY.md."
+                    );
+                full = MemoryTools.ResolvePath(manager, target.Agent, file);
+            }
+        }
+        else if (kind == "skill")
+        {
+            if (target.Agent == Framework)
+                throw new InvalidDataException(
+                    "Global and bundled skills cannot be edited; propose the change as a note."
+                );
+            var skill = target.Skill ?? throw new InvalidDataException("target.skill is required.");
+            Skills.ValidateName(skill);
+            var relative = target.Path ?? "SKILL.md";
+            if (
+                relative.Contains('\\')
+                || relative.Contains(':')
+                || Path.IsPathRooted(relative)
+                || relative.Split('/').Any(segment => segment.Length == 0 || segment is "." or "..")
+            )
+                throw new InvalidDataException(
+                    "target.path must be a relative path inside the skill directory."
+                );
+            var root = Path.Combine(manager.AgentStore.SourceDirectory(target.Agent), "skills");
+            full = Path.GetFullPath(Path.Combine(root, skill, relative));
+            if (
+                !full.StartsWith(
+                    Path.GetFullPath(root) + Path.DirectorySeparatorChar,
+                    StringComparison.Ordinal
+                )
+            )
+                throw new InvalidDataException("target.path leaves the skill directory.");
+            // No existing component may be a link.
+            var current = Path.GetFullPath(root);
+            foreach (
+                var segment in Path.GetRelativePath(current, full)
+                    .Split(Path.DirectorySeparatorChar)
+            )
+            {
+                current = Path.Combine(current, segment);
+                if (
+                    (File.Exists(current) || Directory.Exists(current))
+                    && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0
+                )
+                    throw new InvalidDataException("Skill paths cannot be symbolic links.");
+            }
+            if (Directory.Exists(full))
+                throw new InvalidDataException("target.path names a directory.");
+        }
+        else
+            throw new InvalidDataException($"A {kind} proposal has no file target.");
+        return new ResolvedProposalFile(full, File.Exists(full));
+    }
+}
+
+// What a producer answered, after host validation.
+internal sealed record ProposalAnswer(
+    IReadOnlyList<ProposalDraft> Proposals,
+    IReadOnlyList<string> Errors,
+    string? None,
+    JsonArray Covered,
+    JsonArray Dropped
+)
+{
+    internal bool Valid => Errors.Count == 0;
+}
+
+// Host-side checks for a producer's final answer: one fenced json block with `proposals` and
+// `none` (and, for fact promotion, `covered` and `dropped`). Each problem is reported with the
+// proposal's number so one repair message can name them all.
+internal sealed class ProposalValidator
+{
+    // Characters a memory proposal may add to a file (design: about a few lines).
+    internal const int MemoryAdditionLimit = 800;
+    private const int RuleLimit = 1200;
+    private const int ReasonLimit = 400;
+    private const int DetailsLimit = 4000;
+    private const int ContentLimit = 20000;
+
+    internal required ProposalTargets Targets { get; init; }
+    internal required int MaxProposals { get; init; }
+
+    // Agents whose memory and Agent-local skills this producer may target.
+    internal required IReadOnlySet<string> TargetAgents { get; init; }
+
+    // The Agent a note without a valid owner falls back to.
+    internal required string DefaultAgent { get; init; }
+
+    // Null when a locator resolves, otherwise why not.
+    internal required Func<string, string?> CheckEvidence { get; init; }
+
+    // Fact promotion: the facts of the input by hash, and whether the recurrence rule applies.
+    internal IReadOnlyDictionary<string, IReadOnlyList<FactOccurrence>>? Facts { get; init; }
+
+    internal static readonly Regex Fence = new(
+        "```json[ \\t]*\\r?\\n(?<body>[\\s\\S]*?)\\r?\\n```",
+        RegexOptions.Compiled
+    );
+
+    internal static JsonObject? ExtractJson(string text, out string? error)
+    {
+        error = null;
+        var matches = Fence.Matches(text);
+        var body = matches.Count > 0 ? matches[^1].Groups["body"].Value : text.Trim();
+        if (matches.Count == 0 && !body.StartsWith('{'))
+        {
+            error = "The answer has no fenced json block.";
+            return null;
+        }
+        try
+        {
+            if (JsonNode.Parse(body) is JsonObject value)
+                return value;
+            error = "The json block must contain one object.";
+        }
+        catch (JsonException parse)
+        {
+            error = "The json block is not valid JSON: " + parse.Message;
+        }
+        return null;
+    }
+
+    internal async Task<ProposalAnswer> ValidateAsync(string text, CancellationToken token)
+    {
+        var errors = new List<string>();
+        var drafts = new List<ProposalDraft>();
+        var value = ExtractJson(text, out var parseError);
+        if (value is null)
+            return new([], [parseError!], null, [], []);
+        var none = SessionWait.Text(value["none"]);
+        var covered = value["covered"] as JsonArray ?? [];
+        var dropped = value["dropped"] as JsonArray ?? [];
+        if (value["proposals"] is not JsonArray items)
+        {
+            if (value["proposals"] is not null)
+                errors.Add("`proposals` must be an array.");
+            else if (none is null)
+                errors.Add(
+                    "Give `proposals` (an array, possibly empty) and `none` when it is empty."
+                );
+            return new(
+                [],
+                errors,
+                none,
+                (JsonArray)covered.DeepClone(),
+                (JsonArray)dropped.DeepClone()
+            );
+        }
+        if (items.Count > MaxProposals)
+            errors.Add($"At most {MaxProposals} proposals; keep the most valuable ones.");
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var shownFiles = new HashSet<string>(StringComparer.Ordinal);
+        for (var index = 0; index < items.Count; index++)
+        {
+            var prefix = $"Proposal {index + 1}: ";
+            if (items[index] is not JsonObject item)
+            {
+                errors.Add(prefix + "must be an object.");
+                continue;
+            }
+            var problems = new List<string>();
+            var draft = await DraftAsync(item, problems, shownFiles, token);
+            if (problems.Count > 0)
+            {
+                errors.AddRange(problems.Select(problem => prefix + problem));
+                continue;
+            }
+            if (seen.Add(draft!.TargetKey + "\0" + draft.RuleKey))
+                drafts.Add(draft);
+        }
+        if (errors.Count == 0 && drafts.Count == 0 && none is null)
+            errors.Add("When `proposals` is empty, say why in `none`.");
+        return new(
+            drafts,
+            errors,
+            none,
+            (JsonArray)covered.DeepClone(),
+            (JsonArray)dropped.DeepClone()
+        );
+    }
+
+    private async Task<ProposalDraft?> DraftAsync(
+        JsonObject item,
+        List<string> problems,
+        HashSet<string> shownFiles,
+        CancellationToken token
+    )
+    {
+        var kind = SessionWait.Text(item["kind"]);
+        if (kind is not ("memory" or "skill" or "note"))
+        {
+            problems.Add("kind must be memory, skill or note.");
+            return null;
+        }
+        var targetValue = item["target"] as JsonObject;
+        if (targetValue is null)
+        {
+            problems.Add("target must be an object.");
+            return null;
+        }
+        var target = ProposalTarget.FromJson(targetValue);
+        var rule = SessionWait.Text(item["rule"])?.Trim() ?? "";
+        var reason = SessionWait.Text(item["reason"])?.Trim() ?? "";
+        if (rule.Length is 0 or > RuleLimit)
+            problems.Add($"rule must be 1 to {RuleLimit} characters.");
+        if (reason.Length is 0 or > ReasonLimit)
+            problems.Add($"reason must be one line of at most {ReasonLimit} characters.");
+        var confidence = SessionWait.Text(item["confidence"]) is "high" or "medium" or "low"
+            ? SessionWait.Text(item["confidence"])
+            : null;
+        var evidence = (item["evidence"] as JsonArray ?? [])
+            .Select(SessionWait.Text)
+            .OfType<string>()
+            .Select(locator => locator.Trim())
+            .Where(locator => locator.Length > 0)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        if (evidence.Length == 0)
+            problems.Add("evidence must list at least one locator.");
+        foreach (var locator in evidence)
+            if (CheckEvidence(locator) is { } invalid)
+                problems.Add(invalid);
+        if (Facts is not null && problems.Count == 0)
+            CheckRecurrence(evidence, problems);
+        var editsValue = item["edits"] as JsonArray;
+        var edits = new List<ProposalEdit>();
+        foreach (var edit in editsValue ?? [])
+        {
+            if (
+                edit is not JsonObject pair
+                || SessionWait.Text(pair["oldText"]) is not { } oldText
+                || SessionWait.Text(pair["newText"]) is not { } newText
+            )
+            {
+                problems.Add("each edit needs string oldText and newText.");
+                return null;
+            }
+            edits.Add(new ProposalEdit(oldText, newText));
+        }
+        if (kind == "note")
+        {
+            if (edits.Count > 0)
+                problems.Add("a note has no edits; put the proposed text in details.");
+            var about = target.About?.Trim();
+            if (string.IsNullOrEmpty(about))
+                problems.Add(
+                    "a note's target.about must say what it is for (a document, the Code Index, a component)."
+                );
+            var details = SessionWait.Text(item["details"])?.Trim();
+            if (details is { Length: > DetailsLimit })
+                problems.Add($"details must be at most {DetailsLimit} characters.");
+            var owner =
+                Targets.AgentExists(target.Agent) && target.Agent != ProposalTargets.Framework
+                    ? target.Agent
+                    : DefaultAgent;
+            return problems.Count > 0
+                ? null
+                : new ProposalDraft(
+                    kind,
+                    new ProposalTarget(owner, About: about),
+                    rule,
+                    reason,
+                    [],
+                    null,
+                    confidence,
+                    evidence,
+                    Details: string.IsNullOrEmpty(details) ? null : details
+                );
+        }
+        if (!TargetAgents.Contains(target.Agent))
+        {
+            problems.Add(
+                $"target.agent `{target.Agent}` is not editable from here; use one of {string.Join(", ", TargetAgents.Order(StringComparer.Ordinal))}, or a note."
+            );
+            return null;
+        }
+        ResolvedProposalFile file;
+        try
+        {
+            file = Targets.Resolve(kind, target);
+        }
+        catch (InvalidDataException error)
+        {
+            problems.Add(error.Message);
+            return null;
+        }
+        var create =
+            item["create"] is JsonValue flag && flag.TryGetValue<bool>(out var creates) && creates;
+        var content = create ? SessionWait.Text(item["content"]) : null;
+        target =
+            kind == "memory"
+                ? new ProposalTarget(target.Agent, File: target.File)
+                : new ProposalTarget(
+                    target.Agent,
+                    Skill: target.Skill,
+                    Path: target.Path ?? "SKILL.md"
+                );
+        if (create)
+        {
+            if (kind != "skill")
+                problems.Add("only skill files can be created; edit an existing memory file.");
+            else if (file.Exists)
+                problems.Add("the file already exists; edit it instead of creating it.");
+            else if (string.IsNullOrWhiteSpace(content) || content.Length > ContentLimit)
+                problems.Add($"create needs content of at most {ContentLimit} characters.");
+            if (edits.Count > 0)
+                problems.Add("a created file has content, not edits.");
+            return problems.Count > 0
+                ? null
+                : new ProposalDraft(kind, target, rule, reason, [], content, confidence, evidence);
+        }
+        if (edits.Count == 0)
+        {
+            problems.Add("edits must list at least one exact replacement.");
+            return null;
+        }
+        if (!file.Exists)
+        {
+            problems.Add(
+                kind == "skill"
+                    ? "the skill file does not exist; load the skill, or create the file with create:true and content."
+                    : "the memory file does not exist."
+            );
+            return null;
+        }
+        var current = await MemoryTools.ReadText(file.FullPath, token);
+        try
+        {
+            ProposalText.Apply(current, edits);
+        }
+        catch (InvalidDataException error)
+        {
+            var shown = shownFiles.Add(file.FullPath)
+                ? $" Current text of {Describe(kind, target)}:\n{Bounded(current)}"
+                : "";
+            problems.Add(error.Message + shown);
+            return null;
+        }
+        if (kind == "memory" && ProposalText.Added(edits, null) > MemoryAdditionLimit)
+            problems.Add(
+                $"a memory proposal adds at most {MemoryAdditionLimit} characters; shorten the rule."
+            );
+        return problems.Count > 0
+            ? null
+            : new ProposalDraft(
+                kind,
+                target,
+                rule,
+                reason,
+                edits,
+                null,
+                confidence,
+                evidence,
+                ProposalText.Sha256(current)
+            );
+    }
+
+    // Fact promotion's recurrence rule: facts from at least two Sessions or two Agents, or one
+    // standing preference or decision the user stated. At least one cited fact must still be
+    // pending, so decided clusters don't come back on their own.
+    private void CheckRecurrence(string[] evidence, List<string> problems)
+    {
+        var facts = evidence
+            .Where(locator => locator.StartsWith("fact:", StringComparison.Ordinal))
+            .SelectMany(locator => Facts!.TryGetValue(locator[5..], out var found) ? found : [])
+            .ToArray();
+        if (facts.Length == 0)
+        {
+            problems.Add("cite the facts it promotes as fact:<hash>.");
+            return;
+        }
+        if (facts.All(fact => fact.State != FactStates.Pending))
+        {
+            problems.Add("every cited fact was already decided; cite at least one new fact.");
+            return;
+        }
+        var sessions = facts.Select(fact => fact.SessionId).Distinct().Count();
+        var agents = facts.Select(fact => fact.Agent).Distinct().Count();
+        var standing = facts.Any(fact =>
+            fact.Kind is "preference" or "decision" && fact.AttributedTo == "user"
+        );
+        if (sessions < 2 && agents < 2 && !standing)
+            problems.Add(
+                "its facts come from one Session; promote only lessons that recur in at least two Sessions, or a standing preference or decision the user stated."
+            );
+    }
+
+    internal static string Describe(string kind, ProposalTarget target) =>
+        kind switch
+        {
+            "memory" => $"{target.Agent}/memory/{target.File}",
+            "skill" => $"{target.Agent} skill {target.Skill}/{target.Path ?? "SKILL.md"}",
+            _ => $"note for {target.Agent}: {target.About}",
+        };
+
+    private static string Bounded(string text) =>
+        text.Length <= 12000 ? text : text[..6000] + "\n[…]\n" + text[^6000..];
+}

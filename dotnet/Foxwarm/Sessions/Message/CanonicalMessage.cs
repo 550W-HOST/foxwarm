@@ -80,15 +80,10 @@ public sealed class CanonicalMessage
 
     public JsonObject ToJson() => (JsonObject)json.DeepClone();
 
-    public bool HasModelVisible => json.ContainsKey("modelVisible");
     public bool IsModelVisible =>
         json["modelVisible"] is not JsonValue value
         || !value.TryGetValue<bool>(out var visible)
         || visible;
-
-    public static IReadOnlyList<CanonicalMessage> FilterModelVisible(
-        IEnumerable<CanonicalMessage> messages
-    ) => messages.Where(message => message.IsModelVisible).ToList();
 }
 
 public sealed class MessagePartView
@@ -97,11 +92,5 @@ public sealed class MessagePartView
 
     internal MessagePartView(JsonObject owned) => json = owned;
 
-    public bool Has(string property) => json.ContainsKey(property);
-
     public JsonNode? Get(string property) => json[property]?.DeepClone();
-
-    public string? GetString(string property) => json[property]?.GetValue<string>();
-
-    public JsonObject ToJson() => (JsonObject)json.DeepClone();
 }

@@ -3,7 +3,7 @@ import { API_BASE_PATH } from './config'
 import type { Session } from './components/SessionListCore'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync, type SessionListRefreshScheduler } from './sessionListRefresh'
 import { loadStoredSessionListGrouping, type SessionListGroup, type SessionListGrouping, type SessionListOrderMode } from './sessionListPresentation'
-import { INITIAL_BRANCH_WINDOW, applyExactMissTombstone, captureExactAliasKeys, chunkBoundedIds, createEpochRows, mergeDeltaRows, mergeHttpRows, preserveKnownChildTotals, preserveKnownSequenceMessageCounts, pruneEpochRows, replayAtomicWindows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from './boundedSessionReplay'
+import { INITIAL_BRANCH_WINDOW, OPENED_BRANCH_WINDOW, type BranchReplayRequest, applyExactMissTombstone, branchCountBase, branchExpansionTarget, captureExactAliasKeys, chunkBoundedIds, createEpochRows, mergeDeltaRows, mergeHttpRows, preserveKnownChildTotals, preserveKnownSequenceMessageCounts, pruneEpochRows, replayAtomicWindows, replayCursorBranches, replayCursorWindow, trackHttpRowsRequest } from './boundedSessionReplay'
 import { dispatchSessionIdleDeleted, getSessionIdleUnreadIds, SESSION_IDLE_UNREAD_EVENT } from './sessionIdleAttention'
 import { webUiRealtime } from './realtime'
 
@@ -24,24 +24,23 @@ interface CacheState { rows: Map<string, Session>; rootIds: string[]; rootCursor
 const emptyState = (rootTarget: number): CacheState => ({ rows: new Map(), rootIds: [], rootCursor: null, rootTarget,
   childPages: new Map(), previewParents: new Set(), ownedBranches: new Map(), forcedChildren: {}, searchIds: null,
   descendantBusy: new Map(), invalidationVersion: 0, groups: [], groupPages: new Map(), rootGroups: {}, exactGroups: {}, questionIds: [] })
-const GROUP_PAGE_TARGET = 10; export const GROUP_PAGE_STEP = 20
-const COLLAPSED_GROUPS_KEY = 'foxwarm_session_list_collapsed_groups_v1'
-function loadCollapsedGroups(grouping: SessionListGrouping): Set<string> {
-  if (grouping === 'none') return new Set()
-  try { const stored = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) || '{}')?.[grouping]; return new Set(Array.isArray(stored) ? stored.filter((key: unknown): key is string => typeof key === 'string') : []) } catch { return new Set() }
-}
-function storeCollapsedGroups(grouping: SessionListGrouping, keys: ReadonlySet<string>) {
-  if (grouping === 'none') return
-  try { const stored = JSON.parse(localStorage.getItem(COLLAPSED_GROUPS_KEY) || '{}'); localStorage.setItem(COLLAPSED_GROUPS_KEY, JSON.stringify({ ...(stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {}), [grouping]: [...keys] })) } catch { /* Keep the in-memory choice. */ }
-}
+/** Members a group's `Show N more` adds, as for a branch. */
+export const GROUP_PAGE_STEP = 10
+/** A group's disclosure chosen by hand; without one a group is open while its window has rows. */
+export type BoundedGroupDisclosure = 'collapsed' | 'expanded'
+// Group disclosure was stored per grouping until groups followed the branch rules, which keep
+// disclosure in memory. The retired key is removed once.
+function retireStoredGroupDisclosure() { try { localStorage.removeItem('foxwarm_session_list_collapsed_groups_v1') } catch { /* Nothing to retire. */ } }
 const dedupe = (ids: Iterable<string>) => [...new Set(ids)]
 function responseError(response: Response): Promise<Error> { return response.json().catch(() => ({})).then(body => new Error(body?.error || `Request failed (${response.status})`)) }
 async function fetchJson(path: string, init?: RequestInit): Promise<any> { const response = await fetch(`${API_BASE_PATH}${path}`, init); if (!response.ok) throw await responseError(response); return response.json() }
 function currentWatchIds(): string[] { try { const value = JSON.parse(localStorage.getItem('foxwarm_session_idle_notifications_v1') || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? Object.keys(value) : [] } catch { return [] } }
 function currentUnreadIds(): string[] { return getSessionIdleUnreadIds(localStorage) }
 function currentAttentionIds(includeIdleWatches: boolean, unreadIds = currentUnreadIds()): string[] { return dedupe([...(includeIdleWatches ? currentWatchIds() : []), ...unreadIds]) }
-function structuralIds(state: Pick<CacheState, 'rootIds'|'childPages'|'forcedChildren'|'groupPages'|'questionIds'>): string[] {
-  const ids = [...state.rootIds, ...state.questionIds]
+function structuralIds(state: Pick<CacheState, 'rootIds'|'childPages'|'forcedChildren'|'groupPages'|'questionIds'|'rootGroups'>): string[] {
+  // A grouped list also owns the first row of each focus path, which its group shows even
+  // outside the group's loaded window.
+  const ids = [...state.rootIds, ...state.questionIds, ...Object.keys(state.rootGroups)]
   for (const page of state.groupPages.values()) ids.push(...page.ids)
   for (const page of state.childPages.values()) ids.push(page.parentSessionId, ...page.ids)
   for (const [parent, children] of Object.entries(state.forcedChildren)) ids.push(parent, ...children)
@@ -61,8 +60,10 @@ export type BoundedGlobalSummary = {
 
 /** Server-side Sidebar grouping: group headers, their loaded member windows and controls. */
 export interface BoundedSessionGroupView { grouping: SessionListGrouping; groups: SessionListGroup[]; pages: Map<string, BoundedGroupPage>
-  presentationGroups: Record<string, string>; collapsed: ReadonlySet<string>
-  setGrouping: (grouping: SessionListGrouping) => void; toggleGroup: (key: string) => void; loadMoreGroup: (key: string) => void }
+  presentationGroups: Record<string, string>; disclosure: ReadonlyMap<string, BoundedGroupDisclosure>
+  setGrouping: (grouping: SessionListGrouping) => void; expandGroup: (key: string) => void; collapseGroup: (key: string) => void
+  /** Reopens a group the user collapsed, for the current Session's path; its window stays as it was. */
+  revealGroup: (key: string) => void; loadMoreGroup: (key: string) => void }
 
 export interface BoundedSessionListController { sessions: Session[]; knownSessions: Session[]; mode: SessionListOrderMode; query: string; groupView: BoundedSessionGroupView
   hasMoreRoots: boolean; childPages: Map<string, BoundedChildPage>; branchLoadStates: Map<string, BoundedBranchLoadState>; descendantBusy: Map<string, number>; invalidationVersion: number
@@ -72,14 +73,19 @@ export interface BoundedSessionListController { sessions: Session[]; knownSessio
 
 export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: string[]; rootLimit?: number; childLimit?: number; childWindow?: 'recent'; connectStream?: boolean; includeGlobalSummary?: boolean; includeIdleWatches?: boolean; groupable?: boolean }): BoundedSessionListController {
   const rootLimit = options.rootLimit || 50; const childLimit = options.childLimit || 5
-  // With `recent`, a branch's first child window holds the children active in the last 24 hours (one to five) instead of a fixed count.
+  // With `recent`, a branch's first child window holds the children active in the last 24 hours (none to five) instead of a fixed count;
+  // a branch the user opens by hand shows at least three of its most recent children.
   const childWindow = options.childWindow
-  const initialBranchTarget = useCallback((loaded: number) => childWindow === 'recent' ? INITIAL_BRANCH_WINDOW : Math.max(childLimit, loaded), [childWindow, childLimit])
+  const initialBranchTarget = useCallback((loaded: number, opened = false) => childWindow === 'recent' ? (opened ? OPENED_BRANCH_WINDOW : INITIAL_BRANCH_WINDOW) : Math.max(childLimit, loaded), [childWindow, childLimit])
   const [mode, setModeState] = useState<SessionListOrderMode>('default'); const [query, setQueryState] = useState('')
   const [grouping, setGroupingState] = useState<SessionListGrouping>(() => options.groupable ? loadStoredSessionListGrouping() : 'none')
-  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(() => loadCollapsedGroups(grouping))
-  const collapsedGroupsRef = useRef(collapsedGroups); collapsedGroupsRef.current = collapsedGroups
+  // Groups follow the branch rules: an initial window of recently active members, a hand-opened
+  // minimum, explicit counts kept across refreshes, and disclosure held in memory.
+  const [groupDisclosure, setGroupDisclosureState] = useState<Map<string, BoundedGroupDisclosure>>(() => { retireStoredGroupDisclosure(); return new Map() })
+  const groupDisclosureRef = useRef(groupDisclosure)
   const groupTargetsRef = useRef<Map<string, number>>(new Map())
+  const setGroupDisclosure = useCallback((next: Map<string, BoundedGroupDisclosure>) => { groupDisclosureRef.current = next; setGroupDisclosureState(next) }, [])
+  const resetGroupIntent = useCallback(() => { groupTargetsRef.current = new Map(); setGroupDisclosure(new Map()) }, [setGroupDisclosure])
   const [unreadIds, setUnreadIds] = useState<string[]>(currentUnreadIds)
   const [watchIds, setWatchIds] = useState<string[]>(() => currentAttentionIds(options.includeIdleWatches !== false, unreadIds)); const [state, setState] = useState(() => emptyState(rootLimit))
   const [branchLoadStates, setBranchLoadStates] = useState<Map<string, BoundedBranchLoadState>>(new Map())
@@ -142,10 +148,10 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   // Member windows of every expanded group, with the child previews of their rows.
   const collectGroups = useCallback(async (groups: SessionListGroup[], expectedRevision?: string) => {
     const previews = new Map<string, { sessions: Session[]; total: number }>()
-    const targets = new Map(groups.filter(group => !collapsedGroupsRef.current.has(group.key)).map(group => [group.key, groupTargetsRef.current.get(group.key) || GROUP_PAGE_TARGET]))
+    const targets = new Map(groups.filter(group => groupDisclosureRef.current.get(group.key) !== 'collapsed').map(group => [group.key, groupTargetsRef.current.get(group.key) ?? INITIAL_BRANCH_WINDOW]))
     if (grouping === 'none' || !targets.size) return { pages: new Map<string, BoundedGroupPage>(), previews, rows: [] as Session[] }
     const replay = await replayCursorBranches<Session>({ targets, pageCap: 50, parentBatchCap: 20, expectedRevision,
-      fetchBatch: async (keys, limit) => { const payload = await fetchJson('/session-list/group-pages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group: grouping, mode, limit, childLimit, ...(childWindow ? { childWindow } : {}), groups: keys.map(item => ({ key: item.parentSessionId, ...(item.cursor ? { cursor: item.cursor } : {}) })) }) })
+      fetchBatch: async (keys, limit) => { const payload = await fetchJson('/session-list/group-pages', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ group: grouping, mode, limit, childLimit, ...(childWindow ? { childWindow } : {}), groups: keys.map((item: BranchReplayRequest) => ({ key: item.parentSessionId, ...(item.cursor ? { cursor: item.cursor } : {}), ...(item.window ? { window: item.window } : {}) })) }) })
         for (const preview of payload.children || []) previews.set(preview.parentSessionId, { sessions: preview.sessions, total: preview.total })
         return { reset: payload.reset, revision: payload.revision, groups: (payload.groups || []).map((group: any) => ({ parentSessionId: group.key, items: group.sessions, nextCursor: group.nextCursor, total: group.total })) } } })
     const pages = new Map<string, BoundedGroupPage>(); const rows: Session[] = []
@@ -248,19 +254,26 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   useEffect(() => { const ownerEpoch = ownerEpochRef.current; const exact = loadExact(); const generation = exactGenerationRef.current
     void exact.catch(error => reportErrorIfCurrent('Failed bounded Session exact context', error, ownerEpoch, generation, exactGenerationRef)) }, [loadExact, reportErrorIfCurrent])
 
-  const setMode = useCallback((nextMode: SessionListOrderMode) => { if (nextMode === mode) return; setModeState(nextMode); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership({ ...stateRef.current, rootTarget: rootLimit, groupPages: new Map(), groups: [] }); groupTargetsRef.current = new Map(); stateRef.current = next; setState(next) }, [mode, rootLimit])
-  const setGrouping = useCallback((nextGrouping: SessionListGrouping) => { if (nextGrouping === grouping || !options.groupable) return; setGroupingState(nextGrouping); const collapsed = loadCollapsedGroups(nextGrouping); collapsedGroupsRef.current = collapsed; setCollapsedGroups(collapsed); branchTargetsRef.current = new Map(); groupTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership({ ...stateRef.current, rootTarget: rootLimit, groupPages: new Map(), groups: [], rootGroups: {}, exactGroups: {} }); stateRef.current = next; setState(next) }, [grouping, rootLimit, options.groupable])
+  const setMode = useCallback((nextMode: SessionListOrderMode) => { if (nextMode === mode) return; setModeState(nextMode); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership({ ...stateRef.current, rootTarget: rootLimit, groupPages: new Map(), groups: [] }); resetGroupIntent(); stateRef.current = next; setState(next) }, [mode, rootLimit, resetGroupIntent])
+  const setGrouping = useCallback((nextGrouping: SessionListGrouping) => { if (nextGrouping === grouping || !options.groupable) return; setGroupingState(nextGrouping); resetGroupIntent(); branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership({ ...stateRef.current, rootTarget: rootLimit, groupPages: new Map(), groups: [], rootGroups: {}, exactGroups: {} }); stateRef.current = next; setState(next) }, [grouping, rootLimit, options.groupable, resetGroupIntent])
   const replayGroups = useCallback(() => { const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(stateRef.current.rootTarget, new Map(branchTargetsRef.current)); const generation = windowGenerationRef.current
     void replay.catch(error => reportErrorIfCurrent('Failed bounded Session group replay', error, ownerEpoch, generation, windowGenerationRef)) }, [replayOwnedWindows, reportErrorIfCurrent])
-  const toggleGroup = useCallback((key: string) => { const collapsed = new Set(collapsedGroupsRef.current); if (!collapsed.delete(key)) { collapsed.add(key); groupTargetsRef.current.delete(key) } collapsedGroupsRef.current = collapsed; setCollapsedGroups(collapsed); storeCollapsedGroups(grouping, collapsed); replayGroups() }, [grouping, replayGroups])
-  const loadMoreGroup = useCallback((key: string) => { const loaded = stateRef.current.groupPages.get(key)?.ids.length || 0; groupTargetsRef.current = new Map(groupTargetsRef.current).set(key, Math.max(groupTargetsRef.current.get(key) || GROUP_PAGE_TARGET, loaded) + GROUP_PAGE_STEP); replayGroups() }, [replayGroups])
+  // Opening by hand shows at least three members, like a branch; an explicit count is kept.
+  const expandGroup = useCallback((key: string) => { const target = branchExpansionTarget(groupTargetsRef.current.get(key), OPENED_BRANCH_WINDOW); if (target !== null) groupTargetsRef.current = new Map(groupTargetsRef.current).set(key, target)
+    setGroupDisclosure(new Map(groupDisclosureRef.current).set(key, 'expanded')); replayGroups() }, [replayGroups, setGroupDisclosure])
+  // Collapsing discards the group's count, as it does a branch's target.
+  const collapseGroup = useCallback((key: string) => { const targets = new Map(groupTargetsRef.current); targets.delete(key); groupTargetsRef.current = targets
+    setGroupDisclosure(new Map(groupDisclosureRef.current).set(key, 'collapsed')); replayGroups() }, [replayGroups, setGroupDisclosure])
+  const revealGroup = useCallback((key: string) => { if (groupDisclosureRef.current.get(key) !== 'collapsed') return; const next = new Map(groupDisclosureRef.current); next.delete(key); setGroupDisclosure(next); replayGroups() }, [replayGroups, setGroupDisclosure])
+  // An initial window grows from the rows it loaded.
+  const loadMoreGroup = useCallback((key: string) => { const loaded = stateRef.current.groupPages.get(key)?.ids.length || 0; groupTargetsRef.current = new Map(groupTargetsRef.current).set(key, branchCountBase(groupTargetsRef.current.get(key), loaded) + GROUP_PAGE_STEP); replayGroups() }, [replayGroups])
   const setQuery = useCallback((nextQuery: string) => {
     const cleared = !!queryRef.current.trim() && !nextQuery.trim()
-    if (nextQuery !== queryRef.current) { branchTargetsRef.current = new Map(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership(stateRef.current); stateRef.current = next; setState(next) }
+    if (nextQuery !== queryRef.current) { branchTargetsRef.current = new Map(); resetGroupIntent(); ++windowGenerationRef.current; ++branchLoadGenerationRef.current; setBranchLoadStates(new Map()); const next = clearBranchOwnership(stateRef.current); stateRef.current = next; setState(next) }
     setQueryState(nextQuery)
     if (cleared) { const ownerEpoch = ownerEpochRef.current; const replay = replayOwnedWindows(stateRef.current.rootTarget, new Map()); const generation = windowGenerationRef.current
       void replay.catch(error => reportErrorIfCurrent('Failed bounded Session search reset', error, ownerEpoch, generation, windowGenerationRef)) }
-  }, [replayOwnedWindows, reportErrorIfCurrent])
+  }, [replayOwnedWindows, reportErrorIfCurrent, resetGroupIntent])
   useEffect(() => { const value = query.trim(); ++searchGenerationRef.current; if (!value) { const next = { ...stateRef.current, searchIds: null, rows: new Map() }; pruneEpochRows(rowStoreRef.current, ownedKeepIds(next, exactIds)); next.rows = new Map(rowStoreRef.current.rows); stateRef.current = next; setState(next); return }
     const timer = window.setTimeout(() => { const ownerEpoch = ownerEpochRef.current; const search = loadSearch(value); const generation = searchGenerationRef.current
       void search.catch(error => reportErrorIfCurrent('Failed bounded Session search', error, ownerEpoch, generation, searchGenerationRef)) }, 150); return () => window.clearTimeout(timer) }, [query, loadSearch, exactIds.join('\0'), reportErrorIfCurrent])
@@ -281,17 +294,23 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       console.error('Failed bounded Session branch replay', error)
     }
   }, [replayOwnedWindows, isCurrentOwner])
-  const expandBranches = useCallback(async (ids: string[]) => {
+  // Automatic expansion (the current Session's path) takes the initial window as it is. Expansion by
+  // hand asks for at least three children, and upgrades an initial window that is already owned,
+  // since an empty one renders collapsed.
+  const acquireBranches = useCallback(async (ids: string[], opened: boolean) => {
     const current = stateRef.current; const targets = new Map(branchTargetsRef.current); const acquired: string[] = []
-    for (const id of dedupe(ids.filter(Boolean))) if (!targets.has(id)) {
+    for (const id of dedupe(ids.filter(Boolean))) {
+      const target = branchExpansionTarget(targets.get(id), initialBranchTarget(current.childPages.get(id)?.ids.length || 0, opened))
+      if (target === null) continue
       const knownTotal = current.childPages.get(id)?.total ?? current.rows.get(id)?.childTotal
       if (knownTotal === 0) continue
-      targets.set(id, initialBranchTarget(current.childPages.get(id)?.ids.length || 0)); acquired.push(id)
+      targets.set(id, target); acquired.push(id)
     }
     if (!acquired.length) return
     branchTargetsRef.current = targets; await replayBranchIntent(acquired, targets)
   }, [initialBranchTarget, replayBranchIntent])
-  const expandBranch = useCallback(async (id: string) => expandBranches([id]), [expandBranches])
+  const expandBranches = useCallback(async (ids: string[]) => acquireBranches(ids, false), [acquireBranches])
+  const expandBranch = useCallback(async (id: string) => acquireBranches([id], true), [acquireBranches])
   const retryBranch = useCallback(async (id: string) => {
     const current = stateRef.current; const targets = new Map(branchTargetsRef.current)
     if (!targets.has(id)) targets.set(id, initialBranchTarget(current.childPages.get(id)?.ids.length || 0))
@@ -309,8 +328,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
       console.error('Failed bounded Session collapse replay', error)
     }) }, [replayOwnedWindows, isCurrentOwner])
   const loadMoreRoots = useCallback(async () => { const current = stateRef.current; await replayOwnedWindows(current.rootTarget + 50, new Map(branchTargetsRef.current)) }, [replayOwnedWindows])
-  // An initial window (target 0) grows from the rows it loaded.
-  const loadMoreChildren = useCallback(async (id: string) => { const current = stateRef.current; const targets = new Map(branchTargetsRef.current); targets.set(id, (targets.get(id) || current.childPages.get(id)?.ids.length || 0) + 10); branchTargetsRef.current = targets; await replayBranchIntent([id], targets) }, [replayBranchIntent])
+  // An initial window grows from the rows it loaded.
+  const loadMoreChildren = useCallback(async (id: string) => { const current = stateRef.current; const targets = new Map(branchTargetsRef.current); targets.set(id, branchCountBase(targets.get(id), current.childPages.get(id)?.ids.length || 0) + 10); branchTargetsRef.current = targets; await replayBranchIntent([id], targets) }, [replayBranchIntent])
 
   const subscriptionIds = useMemo(() => dedupe([...exactIds, ...(state.searchIds || []), ...structuralIds(state)]), [exactIds.join('\0'), (state.searchIds || []).join('\0'), structuralIds(state).join('\0')])
   useEffect(() => {
@@ -334,8 +353,8 @@ export function useBoundedSessionList(options: { focusIds: string[]; exactIds?: 
   }, [subscriptionIds.join('\0'), options.connectStream, invalidate])
 
   const visibleIds = dedupe([...(state.searchIds || structuralIds(state)), ...unreadIds])
-  const groupView = useMemo<BoundedSessionGroupView>(() => ({ grouping, groups: state.groups, pages: state.groupPages, presentationGroups: { ...state.exactGroups, ...state.rootGroups }, collapsed: collapsedGroups, setGrouping, toggleGroup, loadMoreGroup }),
-    [grouping, state.groups, state.groupPages, state.exactGroups, state.rootGroups, collapsedGroups, setGrouping, toggleGroup, loadMoreGroup])
+  const groupView = useMemo<BoundedSessionGroupView>(() => ({ grouping, groups: state.groups, pages: state.groupPages, presentationGroups: { ...state.exactGroups, ...state.rootGroups }, disclosure: groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup }),
+    [grouping, state.groups, state.groupPages, state.exactGroups, state.rootGroups, groupDisclosure, setGrouping, expandGroup, collapseGroup, revealGroup, loadMoreGroup])
   return { sessions: visibleIds.map(id => state.rows.get(id)).filter((row): row is Session => !!row), knownSessions: [...state.rows.values()], mode, query, groupView,
     hasMoreRoots: !query.trim() && !!state.rootCursor, childPages: query.trim() ? new Map() : state.childPages, branchLoadStates: query.trim() ? new Map() : branchLoadStates, descendantBusy: state.descendantBusy,
     invalidationVersion: state.invalidationVersion, setMode, setQuery, loadMoreRoots, loadMoreChildren, expandBranch, expandBranches, retryBranch, collapseBranch, refresh, invalidate, globalSummary }

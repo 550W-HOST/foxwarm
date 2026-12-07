@@ -150,6 +150,8 @@ public sealed class SessionTurnRunner
         var turnSelected = retry;
         var suspended = false;
         var llmFailed = false;
+        // The last model turn ended without a wait or failure, so held when-idle input may follow.
+        var completed = false;
         Exception? escapingError = null;
         try
         {
@@ -166,7 +168,7 @@ public sealed class SessionTurnRunner
                         ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
                             ? !ClaudeRuntimeState.CanContinue(
                                 state.AuthorityEnvelope,
-                                state.Queue.Any(SessionCompactor.Ordinary)
+                                state.Queue.Any(Deliverable)
                             )
                             : !SessionContinuation.IsIncomplete(state.History)
                     )
@@ -194,7 +196,7 @@ public sealed class SessionTurnRunner
                 retry
                 && !entry.WithState(state =>
                     ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
-                    && state.Queue.Any(SessionCompactor.Ordinary)
+                    && state.Queue.Any(Deliverable)
                 );
             while (true)
             {
@@ -226,7 +228,15 @@ public sealed class SessionTurnRunner
                         && !registry.HasRunnableWork(entry)
                     )
                         break;
-                    if (!entry.WithState(state => state.Queue.Any(SessionCompactor.Ordinary)))
+                    // About to go idle: held when-idle input becomes ordinary input and runs now.
+                    if (
+                        !entry.WithState(state => state.Queue.Any(Deliverable))
+                        && !(
+                            completed
+                            && entry.WithState(state => state.Queue.Any(item => item.Held))
+                            && await entry.SaveLane.ReleaseHeldAsync().ConfigureAwait(false)
+                        )
+                    )
                         break;
                     if (registry.OnTurnStarting is not null)
                         await registry.OnTurnStarting(entry).ConfigureAwait(false);
@@ -242,8 +252,15 @@ public sealed class SessionTurnRunner
                 using var span = registry.Traces?.StartRun(sessionId, turnId);
                 try
                 {
-                    if (batch is not null)
-                        await host.AppendQueuedInputsAsync(batch).ConfigureAwait(false);
+                    if (
+                        batch is not null
+                        && !await host.AppendQueuedInputsAsync(batch).ConfigureAwait(false)
+                    )
+                    {
+                        turnSelected = false;
+                        FoxwarmTraces.End(span, "cancelled");
+                        continue;
+                    }
                     AssertCanContinue();
                 }
                 catch (Exception error)
@@ -257,7 +274,9 @@ public sealed class SessionTurnRunner
                 }
                 try
                 {
+                    completed = false;
                     var result = await host.ChatAsync(turnId).ConfigureAwait(false);
+                    completed = !result.Suspended;
                     if (
                         (result.AssistantMessage is not null || result.Usage is not null)
                         && !closing
@@ -290,7 +309,7 @@ public sealed class SessionTurnRunner
                         AssertCanContinue();
                         // Retry preparation may have committed the selected inputs before Run queued canceled it.
                         retryPending = entry.WithState(state =>
-                            !state.Queue.Any(SessionCompactor.Ordinary)
+                            !state.Queue.Any(Deliverable)
                             && SessionContinuation.IsIncomplete(state.History)
                         );
                         continue;
@@ -368,7 +387,7 @@ public sealed class SessionTurnRunner
                         {
                             AssertCanContinue();
                             retryPending = entry.WithState(state =>
-                                !state.Queue.Any(SessionCompactor.Ordinary)
+                                !state.Queue.Any(Deliverable)
                                 && SessionContinuation.IsIncomplete(state.History)
                             );
                             continue;
@@ -418,7 +437,11 @@ public sealed class SessionTurnRunner
                         )
                             await host.FinalizeStoppedAsync().ConfigureAwait(false);
                         else
-                            await host.ReleaseBusyAsync(llmFailed).ConfigureAwait(false);
+                            await host.ReleaseBusyAsync(
+                                    llmFailed,
+                                    releaseHeld: completed && !failed && !llmFailed
+                                )
+                                .ConfigureAwait(false);
                     }
                 }
                 catch (Exception error)
@@ -472,6 +495,10 @@ public sealed class SessionTurnRunner
         }
     }
 
+    /// <summary>Queued input a drain may take now: everything but compact wakes and held when-idle input.</summary>
+    internal static bool Deliverable(QueueItem item) =>
+        SessionCompactor.Ordinary(item) && !item.Held;
+
     internal static IReadOnlyList<QueueItem> DrainLeading(SessionEntry entry)
     {
         return entry.WithState(state =>
@@ -479,8 +506,8 @@ public sealed class SessionTurnRunner
             return (IReadOnlyList<QueueItem>)
                 (
                     ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
-                        ? state.Queue.Where(SessionCompactor.Ordinary).Take(1)
-                        : state.Queue.Where(SessionCompactor.Ordinary)
+                        ? state.Queue.Where(Deliverable).Take(1)
+                        : state.Queue.Where(Deliverable)
                 ).ToArray();
         });
     }
@@ -499,6 +526,8 @@ public sealed class SessionTurnRunner
         if (resume)
         {
             await entry.SaveLane.ClearWaitAsync().ConfigureAwait(false);
+            // Run queued runs everything queued, including held when-idle input.
+            await entry.SaveLane.ReleaseHeldAsync().ConfigureAwait(false);
             await entry.SaveLane.SaveBestEffortAsync().ConfigureAwait(false);
         }
         return resume;

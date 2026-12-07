@@ -1,4 +1,5 @@
 import { getPartWebSearchAnnotations } from './webSearchCitations'
+import { MessageDeliveryNote } from './MessageDeliveryNote'
 import ArtifactView from '../artifacts/ArtifactView'
 import { buildArtifactGroups } from '../artifacts/projection'
 import SessionMessageCard from './SessionMessageCard'
@@ -10,6 +11,9 @@ import ReplyFileGrid, { replyFileGalleryEntry } from './ReplyFileGrid'
 import { buildReplyFileGroups, type ReplyFileGroup } from './replyFiles'
 import { ImageGalleryContext, useImageGalleryStore, type ImageGalleryEntry } from './imageGallery'
 import { isSafeImagePreviewMime } from './ImagePreviewDialog'
+import { useI18n } from '../i18n/react'
+import { t } from '../i18n/core'
+import { formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i18n/format'
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
@@ -154,10 +158,17 @@ const formatTokenCount = (count: number): string => {
 const formatUsageTitle = (usage: NormalizedTokenUsage, attribution: UsageAttribution, callCount?: number) => {
   const total = getUsageTotalTokens(usage)
   const api = summarizeDurationSamples(attribution.apiDurationsMs).totalMs
-  return `Token usage: ${total} total • input ${usage.inputTokens} • output ${usage.outputTokens} • cached ${usage.cachedTokens}${callCount ? ` • calls ${callCount}` : ''}${api === null ? '' : ` • API ${formatDetailedDuration(api)}`}`
+  return [
+    t('timeline.usage.titleTotal', { total }),
+    t('timeline.usage.titleInput', { count: usage.inputTokens }),
+    t('timeline.usage.titleOutput', { count: usage.outputTokens }),
+    t('timeline.usage.titleCached', { count: usage.cachedTokens }),
+    ...(callCount ? [t('timeline.usage.titleCalls', { count: callCount })] : []),
+    ...(api === null ? [] : [t('timeline.usage.titleApi', { duration: formatDetailedPhraseDuration(api) })]),
+  ].join(' • ')
 }
 
-const formatUsageTime = (timestamp: number): string => new Intl.DateTimeFormat(undefined, {
+const formatUsageTime = (timestamp: number): string => formatDateTime(new Date(timestamp), {
   year: 'numeric',
   month: 'short',
   day: '2-digit',
@@ -165,7 +176,7 @@ const formatUsageTime = (timestamp: number): string => new Intl.DateTimeFormat(u
   minute: '2-digit',
   second: '2-digit',
   hour12: false,
-}).format(new Date(timestamp))
+})
 
 const formatUsageModels = (models: string[]): string => [...new Set(models)].join(' • ')
 
@@ -174,9 +185,9 @@ const formatUsageTimes = (timestamps: UsageAttribution['timestamps']): string =>
   const labels = valid.length > 1
     ? [`${formatUsageTime(valid[0])} – ${formatUsageTime(valid[valid.length - 1])}`]
     : valid.map(formatUsageTime)
-  if (timestamps.includes(null)) labels.push('unavailable')
-  if (timestamps.includes('invalid')) labels.push('invalid timestamp')
-  return labels.join(' • ') || 'unavailable'
+  if (timestamps.includes(null)) labels.push(t('timeline.usage.unavailable'))
+  if (timestamps.includes('invalid')) labels.push(t('timeline.usage.invalidTimestamp'))
+  return labels.join(' • ') || t('timeline.usage.unavailable')
 }
 
 const formatUsageMessageSeq = (seqs: UsageAttribution['messageSeqs']): { label: string; target: string } | null => {
@@ -198,9 +209,9 @@ const formatDurationSummary = (samples: DurationSample[]): string => {
   const summary = summarizeDurationSamples(samples)
   const labels: string[] = []
   if (summary.totalMs !== null) labels.push(formatDetailedDuration(summary.totalMs))
-  if (summary.unavailableCount > 0) labels.push('unavailable')
-  if (summary.invalidCount > 0) labels.push('invalid timing')
-  return labels.join(' • ') || 'unavailable'
+  if (summary.unavailableCount > 0) labels.push(t('timeline.usage.unavailable'))
+  if (summary.invalidCount > 0) labels.push(t('timeline.usage.invalidTiming'))
+  return labels.join(' • ') || t('timeline.usage.unavailable')
 }
 
 const ModelUsageRow = ({ label, value, tone }: { label: string; value: number; tone: 'normal' | 'warning' }) => {
@@ -232,6 +243,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
   expanded: boolean
   onToggle: () => void
 }) {
+  useI18n()
   const [copied, setCopied] = useState(false)
   const copyResetTimeoutRef = useRef<number | null>(null)
   const messageSeq = formatUsageMessageSeq(attribution.messageSeqs)
@@ -276,7 +288,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
     <div
       data-usage-badge
       role="group"
-      aria-label="Request usage"
+      aria-label={t('timeline.usage.label')}
       className={`${expanded ? 'flex max-w-full flex-col items-stretch gap-1.5 text-left w-fit' : 'inline-flex flex-row items-center'} pointer-events-auto rounded-md border border-fw-border bg-fw-surface/85 px-2 py-1 font-mono leading-none shadow-sm backdrop-blur dark:border-fw-border dark:bg-fw-canvas/85`}
       onPointerDown={stopUsageBadgeEvent}
       onClick={(event) => {
@@ -289,25 +301,25 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
         type="button"
         data-usage-badge-toggle
         aria-expanded={expanded}
-        aria-label={expanded ? 'Hide request usage and timing details' : 'Show request usage and timing details'}
+        aria-label={expanded ? t('timeline.usage.hideDetails') : t('timeline.usage.showDetails')}
         className={`${expanded ? 'flex w-full flex-col items-stretch gap-1.5 text-left' : `${isMobile ? 'gap-2' : 'gap-1.5'} inline-flex flex-row items-center`} min-w-0 cursor-pointer appearance-none font-mono focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring`}
         title={formatUsageTitle(usage, attribution, callCount)}
       >
         {expanded ? <>
-          {callCount ? <ModelUsageRow label="Calls" value={callCount} tone="normal" /> : null}
-          <ModelUsageRow label="Cached" value={usage.cachedTokens} tone="normal" />
-          <ModelUsageRow label="Input" value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
-          <ModelUsageRow label="Output" value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
-          {usage.cost !== undefined ? <ModelUsageTextRow label="Estimated cost" value={formatUsdCost(usage.cost)} /> : null}
+          {callCount ? <ModelUsageRow label={t('timeline.usage.calls')} value={callCount} tone="normal" /> : null}
+          <ModelUsageRow label={t('timeline.usage.cached')} value={usage.cachedTokens} tone="normal" />
+          <ModelUsageRow label={t('timeline.usage.input')} value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
+          <ModelUsageRow label={t('timeline.usage.output')} value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
+          {usage.cost !== undefined ? <ModelUsageTextRow label={t('timeline.usage.estimatedCost')} value={formatUsdCost(usage.cost)} /> : null}
           <ModelUsageTextRow label="API" value={formatDurationSummary(attribution.apiDurationsMs)} />
           {redaction ? textRedactionRows(redaction).map(([label, value]) => <ModelUsageTextRow key={label} label={label} value={value} />) : null}
-          <ModelUsageTextRow label="Time" value={formatUsageTimes(attribution.timestamps)} />
-          <ModelUsageTextRow label="Model" value={formatUsageModels(attribution.models)} />
+          <ModelUsageTextRow label={t('timeline.usage.time')} value={formatUsageTimes(attribution.timestamps)} />
+          <ModelUsageTextRow label={t('timeline.usage.model')} value={formatUsageModels(attribution.models)} />
         </> : <>
           {callCount ? <ModelUsageRow label="×" value={callCount} tone="normal" /> : null}
-          <ModelUsageRow label="C" value={usage.cachedTokens} tone="normal" />
-          <ModelUsageRow label="I" value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
-          <ModelUsageRow label="O" value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
+          <ModelUsageRow label={t('timeline.usage.cachedShort')} value={usage.cachedTokens} tone="normal" />
+          <ModelUsageRow label={t('timeline.usage.inputShort')} value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
+          <ModelUsageRow label={t('timeline.usage.outputShort')} value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
           {apiDurationMs !== null ? (
             <span
               data-usage-timing-summary
@@ -316,7 +328,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
               <span
                 data-usage-timing-kind="api"
                 className="inline-flex items-center gap-1 text-fw-text"
-                title={`API response: ${formatDetailedDuration(apiDurationMs)}`}
+                title={t('timeline.usage.apiResponse', { duration: formatDetailedPhraseDuration(apiDurationMs) })}
               >
                 <Cloud aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.8} />
                 <span className="text-[10px] font-semibold tabular-nums">{formatCompactDuration(apiDurationMs)}</span>
@@ -327,14 +339,14 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
       </button>
       {expanded && (
         <div data-usage-seq-row className="flex min-w-0 items-center justify-between gap-2 text-fw-text-muted">
-          <span className="shrink-0 text-[10px] uppercase tracking-wide opacity-80">Seq</span>
-          <span data-usage-seq-value className="ml-auto min-w-0 break-all text-right text-[10px] font-semibold leading-snug tabular-nums">{messageSeq?.label || 'unavailable'}</span>
+          <span className="shrink-0 text-[10px] uppercase tracking-wide opacity-80">{t('timeline.usage.seq')}</span>
+          <span data-usage-seq-value className="ml-auto min-w-0 break-all text-right text-[10px] font-semibold leading-snug tabular-nums">{messageSeq?.label || t('timeline.usage.unavailable')}</span>
           {reference && (
             <button
               type="button"
               data-usage-seq-copy
-              aria-label={copied ? 'Copied message reference' : 'Copy message reference'}
-              title={copied ? 'Copied message reference' : 'Copy message reference'}
+              aria-label={copied ? t('timeline.usage.copiedReference') : t('timeline.usage.copyReference')}
+              title={copied ? t('timeline.usage.copiedReference') : t('timeline.usage.copyReference')}
               className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring"
               onPointerDown={stopUsageBadgeEvent}
               onClick={copyReference}
@@ -644,16 +656,17 @@ export function stripGeneratedDescriptorLines(text: string, correlations: Map<st
 }
 
 function AttachmentHistoryGrid({ correlations, imageParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; pending: boolean }) {
+  useI18n()
   const files = [
     ...[...correlations.values()].map(item => ({ ...item, key: item.ref })),
-    ...imageParts.map((imagePart, index) => ({ key: `image-${index}`, ref: undefined, kind: 'image' as const, name: `Image ${index + 1}`, mimeType: '', imagePart })),
+    ...imageParts.map((imagePart, index) => ({ key: `image-${index}`, ref: undefined, kind: 'image' as const, name: t('timeline.attachments.image', { number: index + 1 }), mimeType: '', imagePart })),
   ]
   if (!files.length) return null
-  return <div data-search-exclude role="list" aria-label="Message attachments" className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(files.length, 3)}, minmax(0, 96px))`}}>
+  return <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(files.length, 3)}, minmax(0, 96px))`}}>
     {files.map(({key, ref, kind, name, mimeType, imagePart}, index) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
       {kind === 'image' && imagePart && !isOmittedAttachmentPreview(imagePart)
         ? <ImageItem part={imagePart} label={name} imageClassName="h-full w-full object-contain" />
-        : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && <span className="text-[10px]">{pending ? 'Queued' : 'Unavailable'}</span>}</span>}
+        : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && <span className="text-[10px]">{pending ? t('timeline.attachments.queued') : t('common.unavailable')}</span>}</span>}
       <span className="composer-attachment-number" aria-hidden="true">{index + 1}</span>
       <span className="composer-attachment-filename">{name}</span>
     </div>)}
@@ -743,6 +756,7 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
 })
 
 const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, messageKey, searchReveal = false }: { msg: Message; messageKey: string; searchReveal?: boolean }) {
+  const { rich, locale } = useI18n()
   const [manualExpanded, setExpanded] = useState(false)
   const expanded = manualExpanded || searchReveal
   const { ref: heightRef, prepare } = useThreadCardHeightTransition(expanded)
@@ -760,7 +774,8 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
   }), [msg.parts])
 
   const isSyntheticSnapshot = msg.__meta?.synthetic === 'persistentMemorySnapshot'
-  const messageKind = useMemo(() => getSystemMessagePreviewDescriptor(msg), [msg])
+  // The locale keeps the translated `From …:` prefix current.
+  const messageKind = useMemo(() => getSystemMessagePreviewDescriptor(msg), [msg, locale])
   const renderedText = messageKind.bodyText ?? allLines.join('\n')
   const renderedLines = useMemo(() => renderedText.split(/\r\n|\r|\n/), [renderedText])
   const interAgentPreview = useMemo(() => (
@@ -804,18 +819,18 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
         <ThreadLineButton
           expanded={expanded}
           onToggle={toggle}
-          label={expanded ? `Collapse ${messageKind.kind} message` : `Expand ${messageKind.kind} message`}
+          label={expanded ? t('timeline.system.collapse', { kind: messageKind.kind }) : t('timeline.system.expand', { kind: messageKind.kind })}
           className={`foxwarm-system-message-thread-line ${threadLineClass}`}
         />
         <div
           className={`foxwarm-system-message-header -ml-2 -mr-2 ${THREAD_CARD_HEADER_ROW_CLASS} px-2 py-1 ${headerClass} ${expanded ? `mb-1 cursor-pointer ${headerHoverClass}` : ''}`}
           onClick={expanded ? (event) => { event.stopPropagation(); toggle() } : undefined}
         >
-          <ToolTag name="system" iconName={`system-${messageKind.kind}`} label={compaction ? 'Compaction completed' : messageKind.kind === 'llm error' ? `LLM error ×${messageKind.lineCount || 1}` : `${messageKind.kind}${messageKind.lineCount ? ` ×${messageKind.lineCount}` : ''}`} tone="system" className="foxwarm-system-message-tag" />
+          <ToolTag name="system" iconName={`system-${messageKind.kind}`} label={compaction ? t('timeline.system.compactionCompleted') : messageKind.kind === 'llm error' ? t('timeline.system.llmError', { count: messageKind.lineCount || 1 }) : `${messageKind.kind}${messageKind.lineCount ? ` ×${messageKind.lineCount}` : ''}`} tone="system" className="foxwarm-system-message-tag" />
           {!expanded && (
-            <span ref={headerFade.ref} {...headerFade.overflowFadeProps} className={`foxwarm-system-message-preview ${THREAD_CARD_HEADER_PREVIEW_CLASS}`} title={messageKind.kind === 'inter-agent' && messageKind.previewSessionId ? `From ${messageKind.previewSessionId}:` : compactPreview ?? preview}>
+            <span ref={headerFade.ref} {...headerFade.overflowFadeProps} className={`foxwarm-system-message-preview ${THREAD_CARD_HEADER_PREVIEW_CLASS}`} title={messageKind.kind === 'inter-agent' && messageKind.previewSessionId ? t('timeline.system.from', { session: messageKind.previewSessionId }) : compactPreview ?? preview}>
               {compactPreview ?? (messageKind.previewSessionId ? (
-                <>From <span onClick={(event) => event.stopPropagation()}><SessionHashLink sessionId={messageKind.previewSessionId} /></span>:{messageKind.kind !== 'inter-agent' ? ` ${preview.slice(messageKind.previewPrefix.length)}` : null}</>
+                <>{rich('timeline.system.from', { session: <span onClick={(event) => event.stopPropagation()}><SessionHashLink sessionId={messageKind.previewSessionId} /></span> })}{messageKind.kind !== 'inter-agent' ? ` ${preview.slice(messageKind.previewPrefix.length)}` : null}</>
               ) : completionEvent ? <>{messageKind.previewPrefix}{withLeadingExecLink(preview.slice(messageKind.previewPrefix.length), 'completion', rest => rest)}</> : preview)}
             </span>
           )}
@@ -855,12 +870,13 @@ const SystemLikeMessageCard = memo(function SystemLikeMessageCard({ msg, message
 })
 
 const WebSearchCitationLinks = memo(function WebSearchCitationLinks({ annotations }: { annotations?: OpenAIResponsesAnnotation[] }) {
+  useI18n()
   const citations = useMemo(() => uniqueWebSearchCitations(annotations), [annotations])
 
   if (citations.length === 0) return null
   return (
     <div className="my-2 flex min-w-0 max-w-full flex-col items-start gap-1 text-xs text-fw-text-muted" onClick={handleMarkdownLinkClick}>
-      <span className="font-semibold">Sources:</span>
+      <span className="font-semibold">{t('timeline.sources')}</span>
       {citations.map((citation, index) => (
         <a
           key={citation.url}
@@ -879,6 +895,7 @@ const WebSearchCitationLinks = memo(function WebSearchCitationLinks({ annotation
 })
 
 const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessionId, annotations, onOpenCodeCommit, onOpenCodeFile, searchReveal = false, searchPartIndex, conversation = false, reasoningBadges }: { reasoningBadges?: readonly ReasoningBadgeInfo[]; conversation?: boolean; text: string; message: Message; sessionId: string; annotations?: OpenAIResponsesAnnotation[]; onOpenCodeCommit?: OpenCodeCommitHandler; onOpenCodeFile?: OpenCodeFileHandler; searchReveal?: boolean; searchPartIndex?: number }) {
+  useI18n()
   const mobileUi = useMobileChatViewport()
   const linkBase = useCodeLinkBase(message)
   const [viewMode, setViewMode] = useState<ViewMode>('rendered')
@@ -924,16 +941,16 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
 
   const actionButtons = (
     <div className={`foxwarm-assistant-action-buttons ${conversation ? 'order-last mt-1 self-start' : 'absolute right-1 top-1 z-10'} flex shrink-0 gap-0.5 opacity-0 transition-opacity`}>
-      <IconToggleButton onClick={() => setViewMode('rendered')} active={displayedViewMode === 'rendered'} title="Rendered (Markdown)">
+      <IconToggleButton onClick={() => setViewMode('rendered')} active={displayedViewMode === 'rendered'} title={t('timeline.assistant.rendered')}>
         <Eye size={12} />
       </IconToggleButton>
-      <IconToggleButton onClick={() => setViewMode('raw')} active={displayedViewMode === 'raw'} title="Raw Text">
+      <IconToggleButton onClick={() => setViewMode('raw')} active={displayedViewMode === 'raw'} title={t('timeline.assistant.raw')}>
         <Code size={12} />
       </IconToggleButton>
       <IconToggleButton onClick={() => setJsonSnapshot(JSON.stringify(message, null, 2))} active={jsonSnapshot !== null} title="JSON">
         <FileJson size={14} />
       </IconToggleButton>
-      <IconToggleButton onClick={handleCopy} active={copied} title={copied ? 'Copied' : 'Copy Raw Text'}>
+      <IconToggleButton onClick={handleCopy} active={copied} title={copied ? t('common.copied') : t('timeline.assistant.copyRaw')}>
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </IconToggleButton>
       <SentVersionButton targets={sentVersionTargets([{ meta: message.__meta }])} />
@@ -964,7 +981,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
             ) : segment.kind === 'commit' ? (
               <div key={`commit-${index}-${segment.target.commitId}`} data-search-exclude className="contents"><CommitMarkerCard target={segment.target} onOpen={onOpenCodeCommit} /></div>
             ) : (
-              <pre key={`invalid-commit-${index}`} className="my-2 whitespace-pre-wrap rounded border border-fw-warning-border bg-fw-warning-surface px-2 py-1.5 font-mono text-xs text-fw-warning dark:border-fw-warning-border dark:bg-fw-warning-surface-strong/30 dark:text-fw-warning" title="Invalid Foxwarm commit marker">
+              <pre key={`invalid-commit-${index}`} className="my-2 whitespace-pre-wrap rounded border border-fw-warning-border bg-fw-warning-surface px-2 py-1.5 font-mono text-xs text-fw-warning dark:border-fw-warning-border dark:bg-fw-warning-surface-strong/30 dark:text-fw-warning" title={t('timeline.assistant.invalidCommit')}>
                 {segment.raw}
               </pre>
             ))}
@@ -1020,6 +1037,7 @@ const MessageRow = memo(function MessageRow({
   expandedTools,
   onToolToggle,
 }: MessageRowProps) {
+  useI18n()
   const {
     key: messageKey,
     msg,
@@ -1128,12 +1146,12 @@ const MessageRow = memo(function MessageRow({
             : ''
         }`}
       >
-        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
-          <SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} />
+        {row.question ? <AskUserToolCard call={row.question} response={pairedToolResponse?.parts.find(part => part.functionResponse?.tool_use_id === row.question!.id)?.functionResponse} /> : row.communication ? <><SessionMessageCard communication={row.communication} searchReveal={rowSearchTarget?.surface === 'communication'} renderPreview={communicationMarkdown}>{communicationMarkdown(row.communication.message)}</SessionMessageCard><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></> : sessionNotice ? <SystemEventCard notice={sessionNotice} reveal={!!rowSearchTarget} /> : systemLikeMessage ? (
+          <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} pending={!!msg.__meta?.queuedPreview} />
-          {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">Answered the question</div>}
+          {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
           {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
             {textLikeParts.map((part, partIdx) => part.system && isQuestionAnswerMarker(part.system) ? null : isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system)) ? (
               <QuestionAnswerBubble key={`user-part-${partIdx}`} answer={msg.__meta!.questionAnswer} />
@@ -1149,6 +1167,7 @@ const MessageRow = memo(function MessageRow({
               </div>
             ))}
           </div>}
+          {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
           {hasUserBody && sentVersionAvailable && !msg.__meta?.queuedPreview ? <div data-search-exclude className="foxwarm-user-action-buttons mt-0.5 flex justify-end opacity-0 transition-opacity">
             <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />
           </div> : null}
@@ -1269,6 +1288,7 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
   missingRequests: number
   sessionId: string
 }) {
+  useI18n()
   const [expanded, setExpanded] = useState(false)
   const [copied, setCopied] = useState(false)
   const usage = badge?.usage
@@ -1277,28 +1297,32 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
   const seq = attribution ? formatUsageMessageSeq(attribution.messageSeqs) : null
   const redaction = useMemo(() => attribution ? summarizeTextRedaction(attribution.textRedaction) : null, [attribution])
   const rows = usage && attribution ? [
-    ['Requests', `${(badge.callCount || 0) + missingRequests + pendingRequests}${pendingRequests ? ` · ${pendingRequests} pending` : ''}${missingRequests ? ` · ${missingRequests} unavailable` : ''}`],
-    ['Cached', usage.cachedTokens.toLocaleString()],
-    ['Input', usage.inputTokens.toLocaleString()],
-    ['Output', usage.outputTokens.toLocaleString()],
-    ...(usage.cost !== undefined ? [['Estimated cost', formatUsdCost(usage.cost)]] : []),
-    ['Cache share', input ? `${(usage.cachedTokens / input * 100).toFixed(1)}%` : 'unavailable'],
-    ['API time', formatDurationSummary(attribution.apiDurationsMs)],
+    [t('timeline.process.requests'), [
+      formatCount((badge.callCount || 0) + missingRequests + pendingRequests),
+      ...(pendingRequests ? [t('timeline.process.pending', { count: pendingRequests })] : []),
+      ...(missingRequests ? [t('timeline.process.unavailable', { count: missingRequests })] : []),
+    ].join(' · ')],
+    [t('timeline.usage.cached'), formatCount(usage.cachedTokens)],
+    [t('timeline.usage.input'), formatCount(usage.inputTokens)],
+    [t('timeline.usage.output'), formatCount(usage.outputTokens)],
+    ...(usage.cost !== undefined ? [[t('timeline.usage.estimatedCost'), formatUsdCost(usage.cost)]] : []),
+    [t('timeline.process.cacheShare'), input ? `${(usage.cachedTokens / input * 100).toFixed(1)}%` : t('timeline.usage.unavailable')],
+    [t('timeline.process.apiTime'), formatDurationSummary(attribution.apiDurationsMs)],
     ...(redaction ? textRedactionRows(redaction) : []),
-    ['Time range', formatUsageTimes(attribution.timestamps)],
-    ['Model', formatUsageModels(attribution.models)],
+    [t('timeline.process.timeRange'), formatUsageTimes(attribution.timestamps)],
+    [t('timeline.usage.model'), formatUsageModels(attribution.models)],
   ] : []
   return <div className="min-w-0 text-xs text-fw-text-muted" data-conversation-usage>
     <div className="foxwarm-conversation-statistics flex min-w-0 items-start justify-between gap-3" data-conversation-statistics>
       {children}
-      {usage && <button type="button" aria-expanded={expanded} aria-label={expanded ? 'Hide process usage' : 'Show process usage'} className="ml-auto shrink-0 whitespace-nowrap rounded px-2 py-1 text-right tabular-nums hover:bg-fw-hover focus-visible:outline focus-visible:outline-fw-focus-ring"
+      {usage && <button type="button" aria-expanded={expanded} aria-label={expanded ? t('timeline.process.hide') : t('timeline.process.show')} className="ml-auto shrink-0 whitespace-nowrap rounded px-2 py-1 text-right tabular-nums hover:bg-fw-hover focus-visible:outline focus-visible:outline-fw-focus-ring"
       onClick={() => setExpanded(value => !value)}>
-        {`${formatTokenCount(getUsageTotalTokens(usage))} tokens${missingRequests ? ' · partial' : ''}`}
+        {missingRequests ? t('timeline.process.tokensPartial', { tokens: formatTokenCount(getUsageTotalTokens(usage)) }) : t('timeline.process.tokens', { tokens: formatTokenCount(getUsageTotalTokens(usage)) })}
       </button>}
     </div>
     {usage && expanded && <div className="flex min-w-0 justify-end"><div className="mt-1 grid w-fit min-w-0 max-w-full gap-1 rounded border border-fw-border px-3 py-2" data-conversation-usage-details>
       {rows.map(([label, value]) => <div key={label} className="flex min-w-0 justify-between gap-4"><span className="shrink-0">{label}</span><span className="min-w-0 break-words text-right tabular-nums">{value}</span></div>)}
-      <div className="flex items-center justify-between gap-4"><span>Seq</span><span className="ml-auto">{seq?.label || 'unavailable'}</span>{seq && <button type="button" title="Copy message reference" aria-label="Copy message reference" onClick={async () => {
+      <div className="flex items-center justify-between gap-4"><span>{t('timeline.usage.seq')}</span><span className="ml-auto">{seq?.label || t('timeline.usage.unavailable')}</span>{seq && <button type="button" title={t('timeline.usage.copyReference')} aria-label={t('timeline.usage.copyReference')} onClick={async () => {
         await copyTextToClipboard(`sessionId=${sessionId} msg#${seq.target}`)
         setCopied(true)
       }}>{copied ? <Check size={12} /> : <Copy size={12} />}</button>}</div>
@@ -1313,6 +1337,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
   onToggle: (key: string, expanded: boolean) => void
   rowProps: Omit<MessageRowProps, 'row'>
 }) {
+  useI18n()
   const { ref, prepare } = useThreadCardHeightTransition(expanded)
   const detailsId = useId()
   const toggleRef = useRef<HTMLButtonElement>(null)
@@ -1330,19 +1355,19 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
       data-chat-history-end-key={getMessageViewportAnchorKey(activity.sources?.at(-1) || activity.messages.at(-1) || row.msg)}
       className={`min-w-0 ${row.widthClass} ${row.marginClass}`}>
       <ConversationUsage badge={activity.usage} pendingRequests={activity.pendingRequests || 0} missingRequests={activity.missingRequests || 0} sessionId={rowProps.sessionId}>
-        {activity.runtimeOnly ? <div className="px-2 py-1 text-left text-xs text-fw-text-muted">{activity.summary}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? 'Collapse activity' : 'Expand activity'}
+        {activity.runtimeOnly ? <div className="px-2 py-1 text-left text-xs text-fw-text-muted">{activity.summary}</div> : <button ref={toggleRef} data-activity-toggle="top" type="button" aria-expanded={expanded} aria-controls={detailsId} aria-label={expanded ? t('timeline.activity.collapse') : t('timeline.activity.expand')}
           className="flex min-w-0 flex-1 items-center gap-2 rounded px-2 py-1 text-left text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
           onClick={() => { prepare(); onToggle(identityKey, !expanded) }}>
           <ChevronRight size={13} aria-hidden="true" className={`shrink-0 transition-transform ${expanded ? 'rotate-90' : ''}`} /><span>{activity.summary}</span>
         </button>}
       </ConversationUsage>
-      {expanded && !activity.runtimeOnly && <div id={detailsId} tabIndex={-1} role="region" aria-label="Activity details" className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
+      {expanded && !activity.runtimeOnly && <div id={detailsId} tabIndex={-1} role="region" aria-label={t('timeline.activity.details')} className="foxwarm-conversation-process focus:outline-none min-w-0 border-l border-fw-border py-1 pl-2" data-activity-details data-search-row={previewKey ? row.key : undefined} data-search-message-key={previewKey}>
         {rowProps.renderNestedMessages(activity.messages, identityKey, rowProps.nestedDepth + 1, 'detailed', previewSearch)}
       </div>}
-      {expanded && !activity.runtimeOnly && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label="Collapse activity"
+      {expanded && !activity.runtimeOnly && <button type="button" data-activity-toggle="bottom" aria-expanded="true" aria-controls={detailsId} aria-label={t('timeline.activity.collapse')}
         className="mt-1 inline-flex items-center gap-2 rounded px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline focus-visible:outline-fw-focus-ring"
         onClick={() => { prepare(); onToggle(identityKey,false); requestAnimationFrame(() => toggleRef.current?.focus({preventScroll:true})) }}>
-        <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>Collapse activity
+        <ChevronRight size={13} className="-rotate-90" aria-hidden="true"/>{t('timeline.activity.collapse')}
       </button>}
       {showPreview && <div data-conversation-preview data-search-row={row.key} className="min-w-0">
         <AssistantTextCard sessionId={rowProps.sessionId} conversation text={preview.message.parts[preview.partIndex].text || ''} message={preview.message} searchPartIndex={preview.partIndex} searchReveal={rowProps.searchTarget?.rowKey === row.key} onOpenCodeCommit={rowProps.onOpenCodeCommit} onOpenCodeFile={rowProps.onOpenCodeFile} />
@@ -1352,6 +1377,7 @@ const TimelineActivity = memo(function TimelineActivity({ row, identityKey, expa
 })
 
 const TimelineTimeSeparator = memo(function TimelineTimeSeparator({ marker }: { marker: TimelineTimeMarker }) {
+  useI18n()
   const { text, title } = formatTimelineTimeMarker(marker)
   return (
     <div data-timeline-time-separator className="my-3 w-full text-center text-[11px] text-fw-text-subtle">
@@ -1387,7 +1413,7 @@ function messageImages(message: Message): MessageImage[] {
     const group = part.toolUseId || ''
     const number = (counters.get(group) || 0) + 1
     counters.set(group, number)
-    images.push({ part, index, title: `Image ${number}` })
+    images.push({ part, index, title: t('timeline.attachments.image', { number }) })
   })
   messageImageCache.set(message, images)
   return images
@@ -1449,6 +1475,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
 }
 
 const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState }: ChatTimelineProps) {
+  const { locale } = useI18n()
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
   const [expandedTools, setExpandedTools] = useState<ExpandedTools>(new Map())
@@ -1487,7 +1514,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   ), [timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, isMobile, timelineView, showInterAgentMessages, showCommentary, showUsageBadge: showUsageBadge && !hideMetrics, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, isMobile, timelineView, showInterAgentMessages, showCommentary, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1502,7 +1529,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
     rowsCacheRef.current = result.cache
     return result.rows
-  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, isMobile, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics])
+  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, isMobile, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
   // A loaded predecessor can change the projected first row without changing the process being read.

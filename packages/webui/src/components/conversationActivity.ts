@@ -1,3 +1,4 @@
+import { t } from '../i18n/core'
 import { getMessageStableKey } from '../chatViewportState'
 import { isCommittedHistoryMessage } from '../chatHistoryState'
 import { getPartWebSearchAction, getPartWebSearchOutputItem } from '../webSearchAction'
@@ -137,10 +138,10 @@ export function buildConversationActivitySummary(messages: readonly Message[], h
       }
     }
     const facts: string[] = []
-    if (called) facts.push(`${called} call${called === 1 ? '' : 's'}`)
-    if (created) facts.push(`${created} child session${created === 1 ? '' : 's'}`)
-    if (sent) facts.push(`${sent} sent`)
-    if (received) facts.push(`${received} received`)
-    return facts.join(' · ') || 'Activity'
+    if (called) facts.push(t('timeline.activity.calls', { count: called }))
+    if (created) facts.push(t('timeline.activity.childSessions', { count: created }))
+    if (sent) facts.push(t('timeline.activity.sent', { count: sent }))
+    if (received) facts.push(t('timeline.activity.received', { count: received }))
+    return facts.join(' · ') || t('timeline.activity.label')
   }
 }

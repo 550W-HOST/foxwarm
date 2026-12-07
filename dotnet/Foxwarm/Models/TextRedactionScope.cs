@@ -11,14 +11,15 @@ internal sealed class TextRedactionScope(
     TextRedactor redactor,
     HttpClient http,
     TextRedactionOptions settings,
-    CancellationToken token
+    CancellationToken token,
+    TextRedactionKnownLabels? inheritedLabels = null
 )
 {
     internal const string OmittedText = "[Text omitted: too long for text redaction]";
 
     private readonly TextRedactionOptions options = settings with
     {
-        KnownLabels = redactor.KnownLabels,
+        KnownLabels = inheritedLabels ?? redactor.KnownLabels,
     };
 
     private readonly Dictionary<string, string> registered = new(StringComparer.Ordinal);
@@ -39,6 +40,25 @@ internal sealed class TextRedactionScope(
     internal TextRedactionStats? Stats { get; init; }
 
     internal IReadOnlyDictionary<string, string> Registered => registered;
+
+    // Provider context is inherited, but a pending correction grants no restoration
+    // authority to its parent. Only an adopted child uses the fork and its new pairs.
+    internal TextRedactionScope Fork(CancellationToken cancellationToken)
+    {
+        var child = new TextRedactionScope(
+            redactor,
+            http,
+            options,
+            cancellationToken,
+            options.KnownLabels
+        )
+        {
+            Stats = Stats is null ? null : new TextRedactionStats(),
+        };
+        foreach (var pair in registered)
+            child.registered.Add(pair.Key, pair.Value);
+        return child;
+    }
 
     // Detection results fetched ahead of the ordered pass, by slot text. Registration and
     // caching still happen in slot order in `DetectAsync`.
@@ -212,9 +232,6 @@ internal sealed class TextRedactionScope(
 
     internal string[] MaskKnownRun(string[] texts) =>
         redactor.RedactRun(texts, MaskKnown(string.Concat(texts)), registered);
-
-    internal async Task<string[]> RedactRunAsync(string[] texts) =>
-        MaskKnownRun(await DetectRunAsync(texts).ConfigureAwait(false));
 
     internal string[] RestoreRun(string[] texts) => redactor.RestoreRun(texts, registered);
 

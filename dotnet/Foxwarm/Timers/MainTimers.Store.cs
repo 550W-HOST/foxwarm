@@ -32,6 +32,9 @@ internal sealed partial class MainTimers : IAsyncDisposable
         closed;
     internal Action<AtomicJsonWriteStage>? WriteStage { get; set; }
     internal Func<string, Task>? BeforeDelivery { get; set; }
+
+    /// <summary>The key a stored model selection is reported under, such as its canonical key.</summary>
+    internal Func<string, string>? ReportedModel { get; set; }
     internal Action<string, Exception?>? Diagnostic { get; set; }
 
     /// <summary>Raised after a committed store change, including recorded run results.</summary>

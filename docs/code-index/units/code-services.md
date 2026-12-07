@@ -49,14 +49,8 @@ Workbench, static, extension, filesystem, and Git routes use WebUI authenticatio
 
 ## Tests
 
-`packages/webui/test/codeWindowFrame.e2e.mjs` exercises the adapter on a controlled DOM and the real workbench served by managed Main, with Windows and macOS inset providers and top-level browser and iframe controls. `packages/webui/test/codeLoadingTheme.e2e.mjs` pauses HTML, CSS, and main JS loads to verify dark, light, and cookie-absent fallback loading backgrounds across embedded and standalone Code surfaces plus clean `.initialShellColors` removal when the workbench mounts.
-
-`dotnet/Foxwarm.Tests/Channels/CodeRoutesTests.cs` (Windows virtual drive root over HTTP, missing-assets setup page/status/cache contract, real served files/Git, native metadata/link/error/partial-rename behavior, missing Git, renamed asset identifiers, unchanged source bytes and auth); `packages/webui/test/mainHostWorkbenchParity.e2e.mjs` (normal host/original App, optional official Code-OSS FS/SCM/PTY extensions, exact immutable Git content status/body and rendered diff within one 30-second bound rather than treating the mounted editor shell as loaded content); `NodeCodeServicesPathTests.cs` (Windows Node service mapping, virtual root, mutation refusal, mapped Git results and unchanged native/POSIX paths); `NodeServiceTransportTests.cs`; `packages/webui/test/mainHostNodeCode.e2e.mjs` (owned hosts, unchanged official CLI, original WebUI and optional official workbench/browser extensions).
-
-`packages/webui/test/dotnetCliNodeCodeMain.e2e.mjs` exercises the .NET CLI with normal Source/.NET Main, original App and prepared official FS/SCM extensions, without claiming remote PTY support.
-
-The remote-workspace data-folder command in `mainHostNodeCode.e2e.mjs` waits for the master frame’s Explorer root before checking master’s persisted workspace and unchanged remote roots. Keyboard dispatch alone does not settle the command.
-
 `Workspace_migration_and_defaults_publish_complete_replacement_files` holds readers across actual bootstrap requests and checks that old handles retain the prior complete document while reopening the path yields the replacement. The original-App per-Node fixture awaits the originating frame’s request acknowledgement before reading its workspace or starting another launcher interaction; the acknowledgement includes Explorer focus completion.
 
 The original-App Code fixture records bounded palette input, focus and result state only when its requested command-result wait fails. It rethrows the original error and avoids DOM evaluation after a native dialog has been reported, since that dialog can block CDP. This separates command-entry state from later editor-open failures without changing command selection or its timeout.
+
+`CodeRoutesTests` covers HTTP Code routes, and `mainHostCode.e2e.mjs` drives the built workbench with a real Node, terminal, file edits and Git details.

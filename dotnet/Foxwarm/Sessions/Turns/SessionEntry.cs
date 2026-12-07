@@ -17,11 +17,7 @@ public sealed class SessionEntry
     private int bestEffortFailures;
     private int postCommitNotificationFailures;
     private int backgroundProcessorFailures;
-    private Exception? lastPostCommitNotificationFailure;
     private Exception? lastBackgroundProcessorFailure;
-    private readonly TaskCompletionSource<Exception> backgroundProcessorFailureSignal = new(
-        TaskCreationOptions.RunContinuationsAsynchronously
-    );
 
     private Exception? identityUnavailable;
 
@@ -102,20 +98,15 @@ public sealed class SessionEntry
         return scope;
     }
 
-    internal static void DetachTurnScope() => currentTurn.Value = null;
-
     internal bool CanSettleDuringShutdown =>
         currentTurn.Value is { Active: true } scope && ReferenceEquals(scope.Entry, this);
 
     public SessionState State { get; }
     public SessionSaveLane SaveLane { get; }
-    public object StateGate => stateGate;
     public int BestEffortFailureCount => Volatile.Read(ref bestEffortFailures);
     public int ProcessorClaimCount => Volatile.Read(ref processorClaimCount);
     public int PostCommitNotificationFailureCount =>
         Volatile.Read(ref postCommitNotificationFailures);
-    public Exception? LastPostCommitNotificationFailure =>
-        Volatile.Read(ref lastPostCommitNotificationFailure);
     public int BackgroundProcessorFailureCount => Volatile.Read(ref backgroundProcessorFailures);
     public Exception? LastBackgroundProcessorFailure =>
         Volatile.Read(ref lastBackgroundProcessorFailure);
@@ -145,9 +136,8 @@ public sealed class SessionEntry
     internal void RecordBestEffortFailure(Exception error) =>
         Interlocked.Increment(ref bestEffortFailures);
 
-    internal void RecordPostCommitNotificationFailure(Exception error)
+    internal void RecordPostCommitNotificationFailure()
     {
-        Volatile.Write(ref lastPostCommitNotificationFailure, error);
         Interlocked.Increment(ref postCommitNotificationFailures);
     }
 
@@ -155,11 +145,7 @@ public sealed class SessionEntry
     {
         Volatile.Write(ref lastBackgroundProcessorFailure, error);
         Interlocked.Increment(ref backgroundProcessorFailures);
-        backgroundProcessorFailureSignal.TrySetResult(error);
     }
-
-    public Task<Exception> WaitForBackgroundProcessorFailureAsync() =>
-        backgroundProcessorFailureSignal.Task;
 
     internal bool HistoryMutation => Volatile.Read(ref historyMutation) != 0;
 
@@ -220,9 +206,7 @@ public sealed class SessionEntry
         get
         {
             lock (stateGate)
-                return State.Stopping
-                    && !State.Busy
-                    && Volatile.Read(ref processorClaim) == 0;
+                return State.Stopping && !State.Busy && Volatile.Read(ref processorClaim) == 0;
         }
     }
 
@@ -262,9 +246,10 @@ public sealed class SessionEntry
             llmFailed = State.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (State.Busy || State.Stopping)
                 return 0;
-            if (continuing || State.Queue.Any(SessionCompactor.Ordinary))
+            if (continuing || State.Queue.Any(SessionTurnRunner.Deliverable))
                 State.Meta.Remove("llmFailed");
             State.Busy = true;
+            State.RequestToken = new object();
             State.BusyStartedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
             return ++busyClaimVersion;
         }
@@ -283,26 +268,6 @@ public sealed class SessionEntry
             return true;
         }
     }
-
-    internal bool ReleaseBusy()
-    {
-        lock (stateGate)
-        {
-            if (!State.Busy && State.BusyStartedAt is null)
-                return false;
-            State.Busy = false;
-            State.BusyStartedAt = null;
-            return true;
-        }
-    }
-
-    public CancellationHandle RegisterCancellationForTest(CancellationTokenSource source) =>
-        RegisterCancellation(source)
-        ?? throw new InvalidOperationException("Cancellation registration was not created.");
-
-    public void ClearCancellationForTest(CancellationHandle handle) => ClearCancellation(handle);
-
-    public void SetStoppingForTest(bool value) => WithState(state => state.Stopping = value);
 
     internal CancellationHandle? RegisterCancellation(CancellationTokenSource source)
     {
@@ -403,18 +368,6 @@ public sealed class SessionEntry
         }
     }
 
-    public CancellationHandle? TakeCancellationForTest() => BeginStop();
-
-    internal IReadOnlyList<QueueItem> TakeAllQueueForStop()
-    {
-        lock (stateGate)
-        {
-            var items = State.Queue.Select(item => item.CloneItem()).ToArray();
-            State.Queue.Clear();
-            return items;
-        }
-    }
-
     // Scheduling seam after the successful canonical save and before its append-owned notification.
     internal Func<Task>? BeforeCanonicalNotification { get; set; }
 
@@ -430,11 +383,13 @@ public sealed class SessionEntry
         {
             Committed?.Invoke(snapshot);
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            RecordPostCommitNotificationFailure(error);
+            RecordPostCommitNotificationFailure();
         }
     }
+
+    internal volatile SessionSteering? Steering;
 
     internal void InvokeQueuedCommitted(
         SessionSnapshot snapshot,
@@ -443,14 +398,15 @@ public sealed class SessionEntry
     {
         try
         {
+            Steering?.Notify();
             if (appendedMessages is not null && QueueHistoryAppended is { } batch)
                 batch(snapshot, appendedMessages);
             else
                 Committed?.Invoke(snapshot);
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            RecordPostCommitNotificationFailure(error);
+            RecordPostCommitNotificationFailure();
         }
     }
 }

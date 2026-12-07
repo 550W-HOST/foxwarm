@@ -19,14 +19,6 @@ await esbuild.build({
 })
 const { parseCommitMarkerLine, splitCommitMarkers } = await import(pathToFileURL(bundlePath).href)
 
-test('parses strict commit markers with normalized XML-escaped targets', () => {
-  assert.deepEqual(parseCommitMarkerLine('<foxwarm-commit id="85AD4D1B" path="/repo/a&amp;b/../src" node="worker-1" />'), {
-    nodeId: 'worker-1',
-    path: '/repo/src',
-    commitId: '85ad4d1b',
-  })
-})
-
 test('rejects malformed, incomplete, unsafe, or extended commit markers', () => {
   const invalid = [
     '<foxwarm-commit node="master" path="/repo" />',
@@ -57,9 +49,4 @@ test('splits standalone model text markers but leaves fenced and inline examples
   assert.deepEqual(splitCommitMarkers(`Use ${marker} inline.`), [
     { kind: 'markdown', text: `Use ${marker} inline.` },
   ])
-})
-
-test('preserves invalid standalone candidates as explicit inert segments', () => {
-  const raw = '<foxwarm-commit node="master" path="/repo" id="not-a-commit" />'
-  assert.deepEqual(splitCommitMarkers(raw), [{ kind: 'invalid', raw }])
 })

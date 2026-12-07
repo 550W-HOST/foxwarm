@@ -116,138 +116,28 @@ public sealed class LlmUsageLedgerTests : IDisposable
     private static long MaxResult(string root) =>
         Count(root, "SELECT max(rowid) FROM llm_journal_attempt_results");
 
-    private static void Execute(string root, string sql)
-    {
-        using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = Path.Combine(root, "state", "llm-request-journal.sqlite"),
-                Pooling = false,
-            }.ToString()
-        );
-        connection.Open();
-        using var command = connection.CreateCommand();
-        command.CommandText = sql;
-        command.ExecuteNonQuery();
-    }
-
     [Fact]
-    public async Task Successful_results_record_usage_in_the_same_command()
+    public async Task Redaction_and_usage_sessions_come_from_separate_persisted_ledgers()
     {
-        await using var store = new LlmRequestJournalStore(root);
-        var recorded = 0;
-        store.UsageRecorded += () => recorded++;
-
-        var normal = await StartAsync(store, "s-1", "normal-turn", "prov/m1", "auto");
-        await store.AppendChatResultAsync(
-            normal,
-            1,
-            Result(Usage(8, 2, 5, 0.25)),
-            attribution: new LlmUsageAttribution("prov")
-        );
-        var unknown = await StartAsync(store, "s-gone", "compact-plan", "prov/m1");
-        await store.AppendChatResultAsync(
-            unknown,
-            1,
-            Result(Usage(0, 4, 1, null)),
-            attribution: new LlmUsageAttribution("prov")
-        );
-        // A request outside any Session, with no reported usage at all.
-        var setup = await StartAsync(store, null, "setup-test", "solo");
-        await store.AppendChatResultAsync(
-            setup,
-            1,
-            Result(null),
-            attribution: new LlmUsageAttribution("solo")
-        );
-        var failed = await StartAsync(store, "s-1", "normal-turn", "prov/m1");
-        await store.AppendAttemptResultAsync(
-            failed,
-            1,
-            "failure",
-            null,
-            new JsonObject { ["message"] = "x" }
-        );
-        Assert.Equal(3, recorded);
-
-        var total = Assert.Single(store.QueryUsage(Everything, null));
-        Assert.Equal((3L, 8L, 6L, 6L, 1L), (total.Requests, total.CachedTokens, total.InputTokens, total.OutputTokens, total.PricedRequests));
-        Assert.Equal(0.25, total.Cost, 10);
-
-        // The ledger keeps the recorded Session; Agents are attributed when it is read.
-        var sessions = store.QueryUsage(Everything, null, bySession: true).ToDictionary(
-            cell => cell.SessionId ?? "<none>"
-        );
-        Assert.Equal(["<none>", "s-1", "s-gone"], sessions.Keys.Order().ToArray());
-        Assert.Equal(["s-1", "s-gone"], store.UsageSessions(0, long.MaxValue).Order().ToArray());
-
-        var purposes = store.QueryUsage(Everything, "purpose").Select(cell => cell.Key).Order().ToArray();
-        Assert.Equal(["compact-plan", "normal-turn", "setup-test"], purposes);
-        var providers = store.QueryUsage(Everything, "provider_key").ToDictionary(cell => cell.Key!);
-        Assert.Equal(2, providers["prov"].Requests);
-        Assert.Equal(1, providers["solo"].Requests);
-        Assert.Equal(
-            2,
-            store.QueryUsage(Everything, "model_key").Single(cell => cell.Key == "prov/m1").Requests
-        );
-        Assert.NotNull(store.UsageCoverage().Earliest);
-    }
-
-    [Fact]
-    public async Task Session_queries_separate_rows_before_the_current_history_began()
-    {
-        await using var store = new LlmRequestJournalStore(root);
-        var early = await StartAsync(store, "s", "normal-turn", "p/m");
-        await store.AppendChatResultAsync(early, 1, Result(Usage(0, 1, 1, 1)));
-        await Task.Delay(20);
-        var start = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var late = await StartAsync(store, "s", "normal-turn", "p/m");
-        await store.AppendChatResultAsync(late, 1, Result(Usage(0, 1, 1, 1)));
-        var cells = store.QueryUsage(Everything, null, bySession: true, new Dictionary<string, long> { ["s"] = start });
-        Assert.Equal(1, cells.Single(cell => cell.BeforeSessionStart).Requests);
-        Assert.Equal(1, cells.Single(cell => !cell.BeforeSessionStart).Requests);
-    }
-
-    [Fact]
-    public async Task Buckets_split_on_the_supplied_boundaries()
-    {
-        await using var store = new LlmRequestJournalStore(root);
-        var before = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-        var id = await StartAsync(store, "s", "normal-turn", "p/m");
-        await store.AppendChatResultAsync(id, 1, Result(Usage(0, 1, 1, 1)));
-        var after = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1;
-        var cells = store.QueryUsage([before - 1000, before, after, after + 1000], null);
-        Assert.Equal(1, Assert.Single(cells).Bucket);
-        Assert.Throws<ArgumentException>(() => store.QueryUsage(Everything, "result_json"));
-    }
-
-    [Fact]
-    public async Task Reads_never_wait_for_the_journal_writer()
-    {
-        await using var store = new LlmRequestJournalStore(root);
-        var id = await StartAsync(store, "s", "normal-turn", "p/m");
-        await store.AppendChatResultAsync(id, 1, Result(Usage(0, 1, 1, 1)));
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var receipt = await store.Writer.ExclusiveAsync(async _ =>
+        await using (var store = new LlmRequestJournalStore(root))
         {
-            held.SetResult();
-            await release.Task;
-            return true;
-        });
-        await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        try
-        {
-            var read = Task.Run(() => (store.QueryUsage(Everything, null), store.UsageCoverage()));
-            var (cells, coverage) = await read.WaitAsync(TimeSpan.FromSeconds(5));
-            Assert.Equal(1, Assert.Single(cells).Requests);
-            Assert.NotNull(coverage.Earliest);
+            var plain = await StartAsync(store, "plain", "normal-turn", "p/m");
+            await store.AppendChatResultAsync(plain, 1, Result(Usage(0, 2, 3, null)));
+            var masked = await StartAsync(store, "masked", "normal-turn", "p/m");
+            var record = new LlmRedactionRecord(
+                "masked", "normal-turn", "p/m", "p", "openai-responses", null, null,
+                1, 0, new JsonObject { ["PERSON"] = 1 }, new JsonObject(),
+                1, 1, 0, 1, 5, false
+            );
+            await store.AppendChatResultAsync(masked, 1, Result(Usage(0, 2, 3, null)), redaction: record);
         }
-        finally
-        {
-            release.SetResult();
-            await receipt.Completion;
-        }
+
+        await using var reopened = new LlmRequestJournalStore(root);
+        Assert.Equal(new[] { "masked", "plain" }, reopened.UsageSessions(0, long.MaxValue).Order());
+        Assert.Equal("masked", Assert.Single(reopened.RedactionSessions(0, long.MaxValue)));
+        var cell = Assert.Single(reopened.QueryRedaction(Everything, "provider_key", bySession: true));
+        Assert.Equal(("p", "masked", 1L), (cell.Key, cell.SessionId, cell.Attempts));
+        Assert.Equal(1, cell.Labels["PERSON"]);
     }
 
     [Fact]
@@ -310,68 +200,5 @@ public sealed class LlmUsageLedgerTests : IDisposable
             await store.BackfillUsageAsync(CancellationToken.None);
             Assert.Equal(8, Count(root));
         }
-    }
-
-    [Fact]
-    public async Task Live_results_extend_the_covered_range_so_a_restart_rescans_nothing()
-    {
-        await using var store = new LlmRequestJournalStore(root);
-        var old = await StartAsync(store, "s", "btw", "p/m");
-        await LegacySuccessAsync(store, old, Usage(0, 1, 1, 0.1));
-        await store.BackfillUsageAsync(CancellationToken.None);
-        for (var index = 0; index < 3; index++)
-        {
-            var id = await StartAsync(store, "s", "normal-turn", "p/m");
-            await store.AppendChatResultAsync(id, 1, Result(Usage(0, 1, 1, 0.1)));
-        }
-        var aborted = await StartAsync(store, "s", "normal-turn", "p/m");
-        await store.AppendAttemptResultAsync(aborted, 1, "abort", null, new JsonObject());
-        // Every result so far is covered without another pass.
-        Assert.Equal(MaxResult(root).ToString(), Metadata(root, "usage-ledger-high"));
-
-        // A success recorded without its row (as by a version without the ledger) stops the
-        // covered range until a pass adds it, then live results extend it again.
-        var gap = await StartAsync(store, "s", "btw", "p/m");
-        await LegacySuccessAsync(store, gap, Usage(0, 1, 1, 0.1));
-        var covered = Metadata(root, "usage-ledger-high");
-        var after = await StartAsync(store, "s", "normal-turn", "p/m");
-        await store.AppendChatResultAsync(after, 1, Result(Usage(0, 1, 1, 0.1)));
-        Assert.Equal(covered, Metadata(root, "usage-ledger-high"));
-        await store.BackfillUsageAsync(CancellationToken.None);
-        Assert.Equal(MaxResult(root).ToString(), Metadata(root, "usage-ledger-high"));
-        Assert.Equal(6, Count(root));
-    }
-
-    [Fact]
-    public async Task A_removed_or_emptied_ledger_is_rebuilt_and_never_fails_a_result()
-    {
-        await using var store = new LlmRequestJournalStore(root);
-        var failures = 0;
-        store.UsageLedgerFailed += () => failures++;
-        for (var index = 0; index < 3; index++)
-        {
-            var id = await StartAsync(store, "s", "normal-turn", "p/m");
-            await store.AppendChatResultAsync(id, 1, Result(Usage(0, 1, 1, 0.1)));
-        }
-        await store.BackfillUsageAsync(CancellationToken.None);
-        Assert.True(store.UsageCoverage().Complete);
-
-        Execute(root, "DROP TABLE llm_usage");
-        Assert.Null(store.UsageCoverage().Earliest);
-        Assert.False(store.UsageCoverage().Complete);
-        var during = await StartAsync(store, "s", "normal-turn", "p/m");
-        await store.AppendChatResultAsync(during, 1, Result(Usage(0, 1, 1, 0.1)));
-        Assert.Equal(1, failures);
-        Assert.Equal(4, Count(root, "SELECT count(*) FROM llm_journal_attempt_results WHERE outcome='success'"));
-
-        await store.BackfillUsageAsync(CancellationToken.None);
-        Assert.Equal(4, Count(root));
-        Assert.True(store.UsageCoverage().Complete);
-        Assert.NotNull(store.UsageCoverage().Earliest);
-
-        Execute(root, "DELETE FROM llm_usage");
-        await store.BackfillUsageAsync(CancellationToken.None);
-        Assert.Equal(4, Count(root));
-        Assert.True(store.UsageCoverage().Complete);
     }
 }

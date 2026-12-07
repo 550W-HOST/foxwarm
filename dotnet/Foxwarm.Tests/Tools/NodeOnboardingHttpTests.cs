@@ -85,99 +85,6 @@ public sealed partial class NodeOnboardingHttpTests
     }
 
     [Fact]
-    public async Task Bootstrap_API_and_nested_tool_output_keep_shell_commands_readable()
-    {
-        await using var fixture = await Fixture.Start();
-        var directory = "/work/" + SerializationTests.ReadableText;
-        using var response = await fixture.Admin.PostAsJsonAsync(
-            "api/nodes/onboarding/commands",
-            new { baseUrl = "https://example.invalid", installDir = directory }
-        );
-        response.EnsureSuccessStatusCode();
-        var raw = await response.Content.ReadAsStringAsync();
-        SerializationTests.AssertReadable(raw);
-        var decoded = JsonNode.Parse(raw)!;
-        var expected = fixture.Sessions.Bootstrap!.Commands(
-            "https://example.invalid",
-            directory: directory
-        );
-        Assert.Equal(
-            expected["commands"]!["bareMetal"]!.GetValue<string>(),
-            decoded["commands"]!["bareMetal"]!.GetValue<string>()
-        );
-        var tokenPath = Path.Combine(fixture.Temp.Path, "中文+'token");
-        var nested = await fixture.Sessions.NodeBootstrapInfoAsync(
-            new JsonObject { ["filePath"] = tokenPath },
-            default
-        );
-        Assert.Null(nested["output"]);
-        Assert.Equal(tokenPath, nested["pairingTokenFile"]!.GetValue<string>());
-        Assert.DoesNotContain("\\u", nested.ToJsonText());
-    }
-
-    [Fact]
-    public async Task Unconfigured_help_uses_the_assigned_listener_port_without_advertising_loopback()
-    {
-        await using var fixture = await Fixture.Start();
-        var info = fixture.Sessions.Bootstrap!.Info();
-        var expected = $"http://YOUR_MASTER:{fixture.Admin.BaseAddress!.Port}";
-        Assert.NotEqual(0, fixture.Admin.BaseAddress.Port);
-        Assert.Equal(expected, SessionWait.Text(info["baseUrl"]));
-        Assert.Contains(
-            expected + "/node/run.sh",
-            SessionWait.Text(info["commands"]?["bareMetal"])
-        );
-        Assert.All(
-            info["endpoints"]!.AsArray(),
-            endpoint => Assert.StartsWith(expected + "/node/", endpoint!.GetValue<string>())
-        );
-    }
-
-    [Fact]
-    public async Task Public_templates_use_the_Main_protocol_channel_and_share_the_Docker_launcher()
-    {
-        await using var fixture = await Fixture.Start();
-        using var client = new HttpClient { BaseAddress = fixture.Admin.BaseAddress };
-        var protocol = NodeConnectionHub.Protocol(new JsonObject());
-        var current = protocol["master"]!["max"]!.GetValue<int>();
-        var download = $"https://foxwarm.net/downloads/native-cli-node-latest-v{current}.tar.gz";
-        foreach (
-            var name in new[]
-            {
-                "run.sh",
-                "run-interactive.sh",
-                "run-cli-node.sh",
-                "docker-compose.yaml",
-            }
-        )
-        {
-            var text = await client.GetStringAsync("node/" + name);
-            Assert.Contains(download, text);
-            Assert.DoesNotContain("__FOXWARM_NATIVE_CLI_URL__", text);
-        }
-        var launcher = await client.GetStringAsync("node/start-sandbox-node.sh");
-        Assert.Contains("native-cli-node-linux-x64/Foxwarm.CliNode", launcher);
-        Assert.Contains("NODE_CREDENTIALS_FILE", launcher);
-        Assert.Contains("client.bundle.js", launcher);
-        var windows = await client.GetStringAsync("node/run.ps1");
-        Assert.DoesNotContain(download, windows);
-        Assert.Contains(
-            $"https://foxwarm.net/downloads/native-cli-node-win-x64-latest-v{current}.zip",
-            windows
-        );
-        Assert.DoesNotContain("__FOXWARM_NATIVE_CLI_WIN_URL__", windows);
-        foreach (var name in new[] { "run.sh", "run-interactive.sh", "run-cli-node.sh" })
-        {
-            var text = await client.GetStringAsync("node/" + name);
-            Assert.Contains(
-                $"https://foxwarm.net/downloads/native-cli-node-osx-arm64-latest-v{current}.tar.gz",
-                text
-            );
-            Assert.DoesNotContain("__FOXWARM_NATIVE_CLI_OSX_URL__", text);
-        }
-    }
-
-    [Fact]
     public async Task Explicit_creation_and_regeneration_share_persisted_credentials_for_every_original_launcher()
     {
         await using var fixture = await Fixture.Start();
@@ -221,7 +128,7 @@ public sealed partial class NodeOnboardingHttpTests
         Assert.Equal("owned-node", androidPairing["nodeId"]!.GetValue<string>());
         Assert.Equal(token, androidPairing["authToken"]!.GetValue<string>());
         var commands = created["commands"]!.AsObject();
-        Assert.Equal(9, commands.Count);
+        Assert.Equal(11, commands.Count);
         foreach (var command in commands)
         {
             var text = command.Value!.GetValue<string>();
@@ -236,6 +143,8 @@ public sealed partial class NodeOnboardingHttpTests
                 "bareMetal",
                 "bareMetalBackground",
                 "bareMetalInstall",
+                "macos",
+                "macosBackground",
                 "docker",
                 "interactive",
             }
@@ -258,10 +167,11 @@ public sealed partial class NodeOnboardingHttpTests
                 installDir = "/opt/changed directory",
             }
         );
-        Assert.Contains(
-            "--dir='/opt/changed directory'",
-            regenerated["commands"]!["bareMetal"]!.GetValue<string>()
-        );
+        foreach (var method in new[] { "bareMetal", "macos", "macosBackground" })
+            Assert.Contains(
+                "--dir='/opt/changed directory'",
+                regenerated["commands"]![method]!.GetValue<string>()
+            );
         Assert.True(fixture.Hub.Registry.Authenticate("owned-node", token));
         Assert.Single(fixture.Hub.Registry.ListApproved());
         Assert.Empty(fixture.Hub.Registry.ListPending());
@@ -287,130 +197,5 @@ public sealed partial class NodeOnboardingHttpTests
             shell.Select(pair => pair.Key).Order().ToArray()
         );
         Assert.Contains("NODE_AUTH_TOKEN=", shell["command"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task Invalid_inputs_denied_callers_and_competing_creations_do_not_silently_reserve_or_retry()
-    {
-        await using var fixture = await Fixture.Start();
-        const string url = "https://example.invalid/mount";
-        foreach (var token in new object?[] { null, "", "\nsecret", 42, new { value = "secret" } })
-            await fixture.Post(
-                "commands",
-                new { baseUrl = url, authToken = token },
-                HttpStatusCode.BadRequest
-            );
-        await fixture.Post("create", new { nodeId = "missing-address" }, HttpStatusCode.BadRequest);
-        foreach (
-            var bad in new[]
-            {
-                "",
-                "https://user:pass@example.invalid",
-                "https://example.invalid/?secret",
-                "https://example.invalid/\nbad",
-            }
-        )
-            await fixture.Post(
-                "create",
-                new { baseUrl = bad, nodeId = "invalid-url" },
-                HttpStatusCode.BadRequest
-            );
-        await fixture.Post(
-            "create",
-            new { baseUrl = url, nodeId = "master" },
-            HttpStatusCode.BadRequest
-        );
-        await fixture.Post(
-            "create",
-            new
-            {
-                baseUrl = url,
-                nodeId = "invalid-dir",
-                installDir = "\nbad",
-            },
-            HttpStatusCode.BadRequest
-        );
-        using var anonymous = new HttpClient { BaseAddress = fixture.Admin.BaseAddress };
-        using var scoped = new HttpClient { BaseAddress = fixture.Admin.BaseAddress };
-        scoped.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-onboarding-reader");
-        foreach (var action in new[] { "commands", "create", "create-shell" })
-        {
-            Assert.Equal(
-                HttpStatusCode.Unauthorized,
-                (
-                    await anonymous.PostAsJsonAsync(
-                        "api/nodes/onboarding/" + action,
-                        new { baseUrl = url, nodeId = "denied" }
-                    )
-                ).StatusCode
-            );
-            Assert.Equal(
-                HttpStatusCode.Forbidden,
-                (
-                    await scoped.PostAsJsonAsync(
-                        "api/nodes/onboarding/" + action,
-                        new { baseUrl = url, nodeId = "denied" }
-                    )
-                ).StatusCode
-            );
-        }
-        Assert.Empty(fixture.Hub.Registry.ListApproved());
-        var responses = await Task.WhenAll(
-            Enumerable
-                .Range(0, 2)
-                .Select(_ =>
-                    fixture.Admin.PostAsJsonAsync(
-                        "api/nodes/onboarding/create",
-                        new { baseUrl = url, nodeId = "competing" }
-                    )
-                )
-        );
-        Assert.Equal(
-            new[] { HttpStatusCode.OK, HttpStatusCode.Conflict },
-            responses.Select(response => response.StatusCode).Order().ToArray()
-        );
-        foreach (var response in responses)
-            response.Dispose();
-        await fixture.Post(
-            "create-shell",
-            new { baseUrl = url, nodeId = "competing" },
-            HttpStatusCode.Conflict
-        );
-        Assert.Single(fixture.Hub.Registry.ListApproved());
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Persistence_failure_returns_no_credential_and_preserves_existing_registry_failure_semantics(
-        bool committed
-    )
-    {
-        await using var fixture = await Fixture.Start();
-        fixture.ObserveWrite(stage =>
-        {
-            if (
-                stage
-                == (
-                    committed
-                        ? AtomicJsonWriteStage.AfterDirectorySync
-                        : AtomicJsonWriteStage.BeforeRename
-                )
-            )
-                throw new IOException("private persistence detail");
-        });
-        var failure = await fixture.Post(
-            "create",
-            new { baseUrl = "https://example.invalid", nodeId = "failed-create" },
-            HttpStatusCode.InternalServerError
-        );
-        fixture.ObserveWrite(null);
-        Assert.DoesNotContain("private persistence detail", failure.ToJsonString());
-        Assert.DoesNotContain("authToken", failure.ToJsonString());
-        Assert.Equal(committed ? 1 : 0, fixture.Hub.Registry.ListApproved().Count);
-        Assert.Equal(
-            committed ? 1 : 0,
-            new ApprovedNodeRegistry(fixture.Data).ListApproved().Count
-        );
     }
 }

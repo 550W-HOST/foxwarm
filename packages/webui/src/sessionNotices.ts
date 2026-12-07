@@ -1,5 +1,6 @@
 import { parseSessionNotice, type SessionNotice } from '../../shared/src/sessionNotice'
 import type { Message } from './components/chatShared'
+import { t } from './i18n/core'
 
 export function getSessionNotice(message: Message): SessionNotice | null {
   if (message.role !== 'model' || message.modelVisible !== false) return null
@@ -16,8 +17,8 @@ export function getSessionNotice(message: Message): SessionNotice | null {
     : null
   return {
     version: 1, id: `retry:${message.__meta.seq || message.__meta.timestamp || 'legacy'}`,
-    source: 'model-request', severity: final ? 'error' : 'warning', title: final ? 'Request failed' : 'Request retry',
-    summary: explanation ? `${explanation} Check the model settings.` : final ? 'The model request did not complete.' : 'A model request attempt failed.',
+    source: 'model-request', severity: final ? 'error' : 'warning', title: final ? t('runtimeStatus.failed') : t('timeline.notice.retryTitle'),
+    summary: explanation ? t('timeline.notice.checkModelSettings', { explanation }) : final ? t('timeline.notice.requestIncomplete') : t('timeline.notice.attemptFailed'),
     ...(details ? { details } : {}),
     ...(explanation ? { action: 'open-model-settings' as const } : {}),
   }
@@ -35,11 +36,11 @@ export function getLastSessionFailure(messages: readonly Message[]): { title: st
   return null
 }
 
-export function createLocalSessionNotice(title: string, summary: string, details: string): Message {
+export function createLocalSessionNotice(title: string, summary: string, details?: string): Message {
   const id = globalThis.crypto?.randomUUID?.() || `notice-${Date.now()}-${Math.random().toString(36).slice(2)}`
-  return { role: 'model', modelVisible: false, parts: [{ text: details }], __meta: {
+  return { role: 'model', modelVisible: false, parts: [{ text: details || summary }], __meta: {
     temporary: true, timestamp: Date.now(), noticeType: 'system-event',
-    sessionNotice: { version: 1, id, source: 'session', severity: 'error', title: title.slice(0, 100), summary: summary.slice(0, 300), details: details.slice(0, 32768) },
+    sessionNotice: { version: 1, id, source: 'session', severity: 'error', title: title.slice(0, 100), summary: summary.slice(0, 300), ...(details ? { details: details.slice(0, 32768) } : {}) },
   } }
 }
 
@@ -64,8 +65,8 @@ export function getImageGenerationNotice(part: Message['parts'][number]): Sessio
   return {
     version: 1, id: `image:${value(failure.id, 120) || 'failure'}`,
     source: 'model-request', severity: 'error',
-    title: incomplete ? 'Image generation incomplete' : 'Image generation failed',
-    summary: 'No usable image was returned.',
+    title: incomplete ? t('timeline.notice.imageIncomplete') : t('timeline.notice.imageFailed'),
+    summary: t('timeline.notice.noImage'),
     ...(details ? { details } : {}),
   }
 }

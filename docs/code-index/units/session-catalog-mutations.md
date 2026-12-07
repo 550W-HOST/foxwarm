@@ -8,14 +8,15 @@ Owns the mutation edges around the Main catalog: authority publication, identity
 
 ## Stable methods and callers
 
-- `PublishAuthority` merges a staged authority snapshot with current Main fields and commits the projection only after active JSON has been durably written.
+- `PublishAuthority` merges a staged authority snapshot with current Main fields and commits the projection only after active JSON has been durably written. It updates `last_reply_excerpt` from committed model text (preserving an existing excerpt across compaction when no uncompacted model text remains, and clearing it when history has no replies or context blocks) without writing it into Session authority JSON.
+- `SetLastReplyExcerptIfNull` fills a null `last_reply_excerpt` column once when an owner already loads a Session's history, without touching authority JSON or scanning cold Sessions.
 - Identity helpers update canonical IDs/aliases and parent normalization while preserving alias ambiguity and reserved-ID rules.
 - Presentation helpers commit display name/parent/pinned/sidebar/channel-facing fields without entering Session authority validation.
 - Deletion helpers remove projection rows, aliases, counts, and dependent catalog metadata after the manager has completed its lifecycle claim.
 
 `RenameIfUnnamed` sets a label only when the row has none, checking and writing under the catalog gate; [automatic Session titles](./session-auto-title.md) use it so a concurrently set name wins.
 
-Callers: `SessionManager` lifecycle/identity/deletion methods, `SessionObservation` parent updates, `SessionSaveLane.CommitDisplayNameAsync`, `WebUIChannel` presentation routes, and `MessageRouter` presentation commands.
+Callers: `SessionManager` lifecycle/identity/deletion methods, `SessionObservation` parent updates, `WebUIChannel` presentation routes, and `MessageRouter` presentation commands.
 
 ## Contract and side effects
 
@@ -28,8 +29,6 @@ This unit cannot reconstruct active history, authorize a Session mutation, or by
 
 ## Tests
 
-`packages/webui/test/mainHostPresentation.e2e.mjs` drives zero-owner cold presentation commands, missing-authority versus offline-Node reads, immutable JSON/Archive controls, real SQLite rollback, original Sidebar/Architecture actions and catalog fields surviving a held semantic save and restart.
-
-`dotnet/Foxwarm.Tests/Sessions/SessionCatalogPublicationTests.cs`; `SessionIdentityMoveTests.cs`; `SessionDeletionTests.cs`; `SessionPresentationTests.cs`.
-
 `SetLastChannel` records external channel instance/type and conversation metadata in the catalog presentation lane. It does not copy that metadata into per-Session JSON authority; [external channels](./dotnet-external-channels.md) owns ingress and the retained best-channel readers.
+
+`SessionCatalogPublicationTests`, `SessionIdentityMoveTests` and `SessionDeletionTests` exercise durable publication, identity moves and deletion.

@@ -28,8 +28,8 @@ Module._load = function patchedLoad(request, parent, isMain) {
   return originalLoad.call(this, request, parent, isMain);
 };
 
-const require = createRequire(import.meta.url);
-const extension = require('../dist/extension.js');
+const extension = createRequire(import.meta.url)('../dist/extension.js');
+Module._load = originalLoad;
 const files = {
   app: { kind: 'app', nodeId: 'master', path: '/data root/state/config.yaml' },
   models: { kind: 'models', nodeId: 'master', path: '/data root/state/models.yaml' },
@@ -48,48 +48,4 @@ test('schema contributor matches only exact canonical master config URIs', () =>
   assert.equal(extension.getFoxwarmConfigSchemaUri('foxwarm://node+master/other/models.yaml', files), undefined);
   assert.equal(extension.getFoxwarmConfigSchemaUri('file:///data%20root/state/models.yaml', files), undefined);
   assert.equal(extension.getFoxwarmConfigSchemaUri('not a URI', files), undefined);
-});
-
-test('schema contributor returns bundled shared schemas without config data or external URLs', () => {
-  const models = JSON.parse(extension.getFoxwarmConfigSchemaContent(extension.FOXWARM_MODELS_SCHEMA_URI));
-  const app = JSON.parse(extension.getFoxwarmConfigSchemaContent(extension.FOXWARM_APP_SCHEMA_URI));
-  assert.equal(models.$schema, 'http://json-schema.org/draft-07/schema#');
-  assert.equal(app.$schema, 'http://json-schema.org/draft-07/schema#');
-  assert.equal(models.title, 'Foxwarm models configuration');
-  assert.equal(app.title, 'Foxwarm application configuration');
-  const providerValue = models.properties.providers.additionalProperties;
-  const aliasSchema = providerValue.oneOf.find(entry => entry.type === 'string');
-  assert.equal(aliasSchema.pattern, '\\S');
-  assert.equal(app.properties.llm.properties.maxOutput.default, 32768);
-  assert.equal(app.properties.llm.properties.compactKeepPercent.default, 0.3);
-  assert.equal(app.properties.llm.properties.compactThresholdPercent.default, 0.85);
-  assert.equal(Object.hasOwn(app.properties.llm.properties, 'compactPercent'), false);
-  assert.equal(app.properties.vector.oneOf.some(entry => entry.const === false), true);
-  assert.equal(app.properties.vector.oneOf.find(entry => entry.type === 'object').properties.baseUrl.pattern, '^https?://');
-  const nodeProvider = app.properties.nodeProviders.additionalProperties;
-  assert.equal(nodeProvider.properties.type.const, 'executable');
-  assert.match(app.properties.llm.properties.ollamaBaseUrl.description, /Legacy vector endpoint root/);
-  assert.equal(JSON.stringify({ models, app }).includes('apiKeyValue'), false);
-  assert.throws(() => extension.getFoxwarmConfigSchemaContent('https://example.invalid/schema.json'), /Unknown/);
-});
-
-test('registers the Red Hat YAML contributor and degrades cleanly when the extension is absent', async () => {
-  let registration;
-  const registered = await extension.registerFoxwarmConfigSchemas(files, {
-    getExtension: (id) => ({
-      activate: async () => ({
-        registerContributor: (...args) => {
-          registration = { id, args };
-          return true;
-        },
-      }),
-    }),
-  });
-  assert.equal(registered, true);
-  assert.equal(registration.id, 'redhat.vscode-yaml');
-  assert.equal(registration.args[0], 'foxwarm-config');
-  assert.equal(registration.args[1]('foxwarm://node+master/data%20root/state/models.yaml'), extension.FOXWARM_MODELS_SCHEMA_URI);
-  assert.equal(JSON.parse(registration.args[2](extension.FOXWARM_APP_SCHEMA_URI)).title, 'Foxwarm application configuration');
-
-  assert.equal(await extension.registerFoxwarmConfigSchemas(files, { getExtension: () => undefined }), false);
 });

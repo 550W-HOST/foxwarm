@@ -16,4 +16,4 @@ Deletion returns committed/partial/error state and cannot remove immutable Archi
 
 ## Tests
 
-`SessionDeletionTests.cs`; `WebUiRealtimeRevisionTests.cs`; `SessionDeletionTests.cs`; `NodeServiceTransportTests.cs`; `packages/webui/test/mainHostNodeCode.e2e.mjs`.
+`SessionDeletionTests`, `WebUiRealtimeRevisionTests` and `terminalNative.e2e.mjs` cover Session deletion, realtime revisions and terminal lifecycle.

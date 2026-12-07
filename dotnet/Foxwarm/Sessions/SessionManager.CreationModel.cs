@@ -95,7 +95,7 @@ internal sealed partial class SessionManager
             return null;
         var rawModel = SessionWait.Text(envelope["model"]);
         var key =
-            rawModel is not null ? rawModel
+            rawModel is not null ? models.Canonical(rawModel)
             : models.All.Count == 0 ? "default"
             : models.DefaultKey;
         var modelSource = rawModel is null ? "global default" : plan.ModelSource ?? "inherited";

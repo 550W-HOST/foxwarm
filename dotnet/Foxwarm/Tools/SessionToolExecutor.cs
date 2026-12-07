@@ -32,6 +32,11 @@ internal sealed partial class SessionToolExecutor(
 
     internal ClaudeRuntimeRun? ExternalRun { get; set; }
 
+    // A dispatch gate for detached read-only work (proposal reviews): calls whose resolved
+    // capability it doesn't admit, and calls that would ask for approval, get its fixed
+    // refusal without dispatch. Admitted calls keep the Session's ordinary authorization.
+    internal ToolDispatchGate? DispatchGate { get; init; }
+
     internal async Task AuthorizeAsync(
         ResolvedTool resolved,
         CancellationToken token,
@@ -67,7 +72,9 @@ internal sealed partial class SessionToolExecutor(
         // plan (stage B). Every later check inside the invocation passes an ask only for a
         // request a grant lists, and otherwise fails closed.
         var gate =
-            ToolApprovalScope.Current is { } scope && ReferenceEquals(scope.Owner, hosted)
+            DispatchGate is null
+            && ToolApprovalScope.Current is { } scope
+            && ReferenceEquals(scope.Owner, hosted)
                 ? scope
                 : null;
         if (gate is not null)
@@ -861,6 +868,8 @@ internal sealed partial class SessionToolExecutor(
                 && invocation.Value?.Command is { } command
             )
                 resolved = resolved with { Command = command };
+            if (DispatchGate is { } dispatchGate && !dispatchGate.Admits(resolved))
+                return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
             if (invocation.Value is { } targeted)
                 targeted.Target = TargetRecord(resolved);
             FoxwarmTraces.SetToolTarget(
@@ -983,6 +992,11 @@ internal sealed partial class SessionToolExecutor(
         {
             Interlocked.Exchange(ref policyUnavailable, 1);
             return ToolFailure.Result(error.Message, ToolAuthorizationUnavailableException.Code);
+        }
+        catch (ToolApprovalRequiredException) when (DispatchGate is { } dispatchGate)
+        {
+            // Background work never asks a person; an asking call fails closed.
+            return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
         }
         catch (ToolAuthorizationDeniedException error)
         {
@@ -1676,3 +1690,5 @@ internal sealed class TurnToolInvocation(string callId)
     internal string? DeliverySeq(bool script) =>
         InheritedDelivery ?? SessionManager.BatchDeliverySeq(AnchorSeq, Index, Total, script);
 }
+
+internal sealed record ToolDispatchGate(Func<ResolvedTool, bool> Admits, string Refusal, string Code);

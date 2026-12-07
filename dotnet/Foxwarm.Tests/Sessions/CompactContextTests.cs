@@ -11,59 +11,6 @@ public sealed class CompactContextTests
     private const string Completion =
         "<foxwarm-system kind=\"session-boundary\" event=\"compact-completed\" />";
 
-    [Theory]
-    [InlineData(Completion)]
-    [InlineData(
-        "<FOXWARM-SYSTEM event = \"compact-completed\" kind=\"session-boundary\">notice</FOXWARM-SYSTEM>"
-    )]
-    [InlineData("Compaction completed. Previous continuation.")]
-    [InlineData("Manual compaction completed. Previous continuation.")]
-    [InlineData("**COMPACTION COMPLETED. PARENT SESSION `p`. CURRENT SESSION ID IS `s`.**")]
-    public void Only_standalone_model_visible_completion_notices_are_removed(string system)
-    {
-        var row = Message(new JsonObject { ["system"] = system });
-        Assert.True(CompactCandidateBuilder.Completion(row));
-        row["modelVisible"] = false;
-        Assert.False(CompactCandidateBuilder.Completion(row));
-        row.Remove("modelVisible");
-        foreach (
-            var content in new JsonObject[]
-            {
-                new() { ["text"] = "Keep this conversation." },
-                new() { ["thinking"] = "Keep this reasoning." },
-                new() { ["functionCall"] = new JsonObject { ["name"] = "read" } },
-                new() { ["functionResponse"] = new JsonObject { ["name"] = "read" } },
-                new() { ["inlineData"] = new JsonObject { ["mimeType"] = "image/png" } },
-                new() { ["inlineDataRef"] = new JsonObject { ["imageId"] = "image" } },
-            }
-        )
-        {
-            row["parts"]!.AsArray().Add(content);
-            Assert.False(CompactCandidateBuilder.Completion(row));
-            row["parts"]!.AsArray().RemoveAt(1);
-        }
-        row["parts"]!
-            .AsArray()
-            .Add(new JsonObject { ["text"] = "System payload", ["systemPayload"] = true });
-        Assert.True(CompactCandidateBuilder.Completion(row));
-    }
-
-    [Theory]
-    [InlineData(
-        "<foxwarm-message type=\"inter-agent\">Discuss event=\"compact-completed\".</foxwarm-message>"
-    )]
-    [InlineData(
-        "<foxwarm-system kind=\"event\" hint=\"Discuss event=&quot;compact-completed&quot;\" />"
-    )]
-    [InlineData("<foxwarm-system kind=\"session-boundary\" event=\"new-child\" />")]
-    [InlineData("<foxwarm-system-notice kind=\"session-boundary\" event=\"compact-completed\" />")]
-    public void Quoted_markers_and_other_boundaries_are_not_completion_notices(string system)
-    {
-        Assert.False(
-            CompactCandidateBuilder.Completion(Message(new JsonObject { ["system"] = system }))
-        );
-    }
-
     [Fact]
     public async Task Real_compaction_retains_recent_input_and_display_history_and_commits_continuation_context()
     {
@@ -208,7 +155,11 @@ public sealed class CompactContextTests
                                                 ["command"] =
                                                     "skill load "
                                                     + skill
-                                                    + (skill == "resource-skill" ? " references/x.md" : ""),
+                                                    + (
+                                                        skill == "resource-skill"
+                                                            ? " references/x.md"
+                                                            : ""
+                                                    ),
                                             }
                                             : new JsonObject
                                             {

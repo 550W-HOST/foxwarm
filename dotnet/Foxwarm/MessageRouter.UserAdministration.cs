@@ -450,6 +450,7 @@ internal sealed partial class MessageRouter
             {
                 ("bareMetal", "Linux CLI", "bash"),
                 ("bareMetalInstall", "Linux CLI with systemd startup", "bash"),
+                ("macos", "macOS CLI", "bash"),
                 ("interactive", "Interactive CLI", "bash"),
                 ("docker", "Docker", "bash"),
                 ("manualCompose", "Manual Docker Compose", "bash"),

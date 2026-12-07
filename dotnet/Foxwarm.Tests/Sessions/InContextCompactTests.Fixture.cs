@@ -55,7 +55,6 @@ public sealed partial class InContextCompactTests
         internal SessionOwner Owner = null!;
         internal readonly List<JsonObject> Requests = [];
         internal int InputTokens = 50;
-        internal Action<string, AtomicJsonWriteStage>? AuthorityHook;
         internal string Data => Path.Combine(temp.Path, "data");
         internal string Work => Path.Combine(temp.Path, "work");
 
@@ -115,8 +114,7 @@ public sealed partial class InContextCompactTests
                 Work,
                 options,
                 models,
-                Path.Combine(temp.Path, "skills"),
-                authorityStageHook: (id, stage) => AuthorityHook?.Invoke(id, stage)
+                Path.Combine(temp.Path, "skills")
             );
         }
 

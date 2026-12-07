@@ -1,0 +1,198 @@
+name: Foxwarm Node app
+
+# Builds and qualifies the Foxwarm Node desktop apps. The Native CLI Node workflow deploys their
+# channel files with its downloads, and the release workflow publishes them as release assets
+# (standalone-artifacts, version-free names); this workflow publishes nothing itself.
+on:
+  workflow_call:
+    inputs:
+      standalone-artifacts:
+        description: Upload each package directly and keep build evidence separate
+        type: boolean
+        default: false
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Node app win-x64
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.403'
+      - name: Build the browser host bundle
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:host
+      # The image's own Inno Setup has come and gone between windows-2025 image versions.
+      - name: Install the pinned Inno Setup compiler
+        run: |
+          $iscc = ./scripts/release/install-inno-setup.ps1 -Destination "$env:RUNNER_TEMP/inno-setup"
+          "FOXWARM_ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Publish NativeAOT and build the setup
+        run: |
+          New-Item -ItemType Directory -Force .temp/node-app | Out-Null
+          $build = git show -s --format=%ct HEAD
+          python scripts/release/node-app/package-windows.py --output .temp/node-app --iscc "$env:FOXWARM_ISCC" --build $build 2>&1 |
+            Tee-Object -FilePath .temp/node-app/build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Check imports (no CLR, no Visual C++ runtime)
+        run: node scripts/release/windows-imports.mjs .temp/node-app/staging
+      - name: Foxwarm Desktop still compiles with the shared WindowsShell sources
+        run: dotnet build dotnet/Foxwarm.Desktop/Foxwarm.Desktop.csproj -c Release
+      - name: Prepare the isolated protocol driver
+        run: |
+          npm install --prefix "$env:RUNNER_TEMP/node-app-driver" --ignore-scripts --no-audit --no-fund ws@8.21.0
+          "NODE_PATH=$env:RUNNER_TEMP/node-app-driver/node_modules" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: Qualify the setup and the installed app
+        run: |
+          $setup = Get-ChildItem .temp/node-app/assets/downloads/foxwarm-node-win-x64-setup-latest-v*.exe | Select-Object -First 1
+          node scripts/release/node-app/qualify.mjs --package $setup.FullName --report .temp/node-app/qualification.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Scan the setup and the program with Microsoft Defender
+        run: |
+          $defender = Join-Path $env:ProgramFiles 'Windows Defender/MpCmdRun.exe'
+          $setup = Get-ChildItem .temp/node-app/assets/downloads/foxwarm-node-win-x64-setup-latest-v*.exe | Select-Object -First 1
+          $results = foreach ($target in @($setup.FullName, (Resolve-Path .temp/node-app/staging).Path)) {
+            $output = & $defender -Scan -ScanType 3 -File $target -DisableRemediation 2>&1 | Out-String
+            [pscustomobject]@{ target = Split-Path -Leaf $target; exitCode = $LASTEXITCODE; output = $output.Trim() }
+          }
+          $results | ConvertTo-Json | Out-File .temp/node-app/defender.json -Encoding utf8
+          $results | Format-List
+          # 0: no threat found; 2: a threat was found.
+          if ($results | Where-Object { $_.exitCode -ne 0 }) { exit 1 }
+      - name: Upload the qualified setup and build evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-app-win-x64-${{ github.sha }}
+          path: |
+            .temp/node-app/assets/
+            .temp/node-app/build.log
+            .temp/node-app/BUILD-INPUTS.txt
+            .temp/node-app/size.json
+            .temp/node-app/qualification.json
+            .temp/node-app/defender.json
+            ${{ inputs.standalone-artifacts && '!.temp/node-app/assets/downloads/*.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 30
+      # The release asset has the version-free name; the channel file keeps its protocol suffix.
+      - name: Name the release package
+        if: inputs.standalone-artifacts
+        run: |
+          New-Item -ItemType Directory -Force .temp/node-app/release | Out-Null
+          Copy-Item .temp/node-app/assets/downloads/foxwarm-node-win-x64-setup-latest-v3.exe .temp/node-app/release/foxwarm-node-win-x64-setup.exe
+      - name: Upload the release package
+        if: inputs.standalone-artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: .temp/node-app/release/foxwarm-node-win-x64-setup.exe
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain failed qualification diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-app-failed-win-x64-${{ github.sha }}
+          path: |
+            .temp/node-app/build.log
+            .temp/node-app/qualification.json
+            .temp/node-app/defender.json
+          if-no-files-found: ignore
+          retention-days: 7
+  macos:
+    name: Node app osx-arm64
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      # The Xcode release the pinned macos workload below is built for (as the macos-desktop job).
+      DEVELOPER_DIR: /Applications/Xcode_26.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.21.0
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.403'
+      - name: Confirm the native runner and install the pinned macOS workload
+        run: |
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          dotnet --version
+          printf '{"microsoft.net.sdk.macos":"26.2.10233/10.0.100"}' > "$RUNNER_TEMP/macos-workload.json"
+          dotnet workload config --update-mode manifests
+          dotnet workload install macos --from-rollback-file "$RUNNER_TEMP/macos-workload.json"
+          dotnet workload list
+      - name: Build the browser host bundle
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build:host
+      - name: Publish NativeAOT, check the bundle and zip it
+        run: |
+          mkdir -p .temp/node-app/assets/downloads
+          node scripts/release/node-app/package-macos.mjs \
+            --output .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip \
+            --build "$(git show -s --format=%ct HEAD)" --summary .temp/node-app/size.json 2>&1 | tee .temp/node-app/build.log
+          bytes=$(stat -f %z .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip)
+          echo "Foxwarm Node macOS zip: $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Prepare the isolated protocol driver
+        run: |
+          npm install --prefix "$RUNNER_TEMP/node-app-driver" --ignore-scripts --no-audit --no-fund ws@8.21.0
+          echo "NODE_PATH=$RUNNER_TEMP/node-app-driver/node_modules" >> "$GITHUB_ENV"
+      - name: Qualify the extracted app
+        run: |
+          # An owned root outside the per-user temporary directory (/var/folders), which
+          # LaunchServices treats differently from ordinary install locations.
+          node scripts/release/node-app/qualify.mjs --package .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip \
+            --root "$RUNNER_TEMP/fw-node-app-é测试" --report .temp/node-app/qualification.json
+      - name: Upload the qualified app and build evidence
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-app-osx-arm64-${{ github.sha }}
+          path: |
+            .temp/node-app/assets/
+            .temp/node-app/build.log
+            .temp/node-app/size.json
+            .temp/node-app/qualification.json
+            ${{ inputs.standalone-artifacts && '!.temp/node-app/assets/downloads/*.zip' || '' }}
+          if-no-files-found: error
+          retention-days: 30
+      - name: Name the release package
+        if: inputs.standalone-artifacts
+        run: |
+          mkdir -p .temp/node-app/release
+          cp .temp/node-app/assets/downloads/foxwarm-node-osx-arm64-latest-v3.zip .temp/node-app/release/foxwarm-node-osx-arm64.zip
+      - name: Upload the release package
+        if: inputs.standalone-artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          path: .temp/node-app/release/foxwarm-node-osx-arm64.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain failed qualification diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: node-app-failed-osx-arm64-${{ github.sha }}
+          path: |
+            .temp/node-app/build.log
+            .temp/node-app/qualification.json
+          if-no-files-found: ignore
+          retention-days: 7
