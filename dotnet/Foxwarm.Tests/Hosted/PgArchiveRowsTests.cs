@@ -50,6 +50,16 @@ public sealed class PgArchiveRowsTests
     }
 
     [Fact]
+    public async Task Archive_read_rejects_a_lone_array_before_prepending_the_session_id()
+    {
+        var (database, tenant) = await OpenAsync();
+        await using var _ = database;
+        string[] roles = ["user", "model"];
+        Assert.Throws<ArgumentException>(() => tenant.Read(tx =>
+            PgArchiveReads.Messages(tx, Session, " AND role IN ($2, $3)", "seq", roles)));
+    }
+
+    [Fact]
     public async Task Insert_returns_new_rows_and_exact_replays_are_no_ops()
     {
         var (database, tenant) = await OpenAsync();

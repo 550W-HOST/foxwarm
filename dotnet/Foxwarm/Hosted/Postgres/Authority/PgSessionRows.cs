@@ -344,6 +344,7 @@ internal static class PgSessionRows
 
     private static NpgsqlBatchCommand Add(NpgsqlBatch batch, string sql, params object?[] values)
     {
+        PgTx.ValidateParameterList(values);
         var command = new NpgsqlBatchCommand(sql);
         foreach (var value in values)
             command.Parameters.Add(PgTx.Parameter(value));

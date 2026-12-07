@@ -600,6 +600,7 @@ internal sealed class PgTx
     /// <summary>A command with positional parameters <c>$1…$n</c>; null values bind as SQL NULL.</summary>
     internal NpgsqlCommand Command(string sql, params object?[] parameters)
     {
+        ValidateParameterList(parameters);
         var command = new NpgsqlCommand(sql, connection, transaction);
         foreach (var value in parameters)
             command.Parameters.Add(Parameter(value));
@@ -654,6 +655,16 @@ internal sealed class PgTx
         using var command = Command(sql, parameters);
         var value = command.ExecuteScalar();
         return value is DBNull ? null : value;
+    }
+
+    // A covariant array passed to params keeps its runtime type until a wrapper copies it.
+    internal static void ValidateParameterList(object?[] parameters)
+    {
+        if (parameters?.GetType() != typeof(object[]))
+            throw new ArgumentException(
+                "Pass [value] to bind an array as one SQL parameter, or an explicit object?[] for separate parameters.",
+                nameof(parameters)
+            );
     }
 
     internal static NpgsqlParameter Parameter(object? value) =>

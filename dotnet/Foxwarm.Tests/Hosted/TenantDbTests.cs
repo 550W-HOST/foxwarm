@@ -29,6 +29,19 @@ public sealed class TenantDbTests
         );
 
     [Fact]
+    public async Task ArrayParameterRequiresAnExplicitPositionalList()
+    {
+        var server = await PostgresServer.SharedAsync();
+        await using var database = await server.CreateDatabaseAsync();
+        var tenant = new TenantDb(database.OpenApp(), await database.TenantIdAsync(), 0);
+        string[] ids = ["a", "b"];
+        const string sql = "SELECT $1::text || $2::text";
+        Assert.Throws<ArgumentException>(() => tenant.Read(tx => tx.Scalar(sql, ids)));
+        Assert.Equal("ab", tenant.Read(tx => tx.Scalar(sql, [.. ids])));
+        Assert.Equal(2, tenant.Read(tx => tx.Scalar("SELECT cardinality($1::text[])", [ids])));
+    }
+
+    [Fact]
     public async Task WritesNeedTheCurrentLeaseEpoch()
     {
         var (database, tenantId) = await PrepareAsync();

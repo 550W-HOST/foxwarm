@@ -27,6 +27,7 @@ internal static class PgArchiveReads
         params object?[] parameters
     )
     {
+        PgTx.ValidateParameterList(parameters);
         using var command = tx.Command(
             $"SELECT {MessageColumns} FROM archive_messages WHERE session_id = $1{where} ORDER BY {order}",
             [canonical, .. parameters]
@@ -80,6 +81,7 @@ internal static class PgArchiveReads
         params object?[] parameters
     )
     {
+        PgTx.ValidateParameterList(parameters);
         using var command = tx.Command(
             $"SELECT {BlockColumns} FROM archive_blocks b WHERE session_id = $1{where} ORDER BY {order}",
             [canonical, .. parameters]

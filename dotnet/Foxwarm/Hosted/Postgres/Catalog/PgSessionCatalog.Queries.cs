@@ -717,6 +717,7 @@ internal sealed partial class PgSessionCatalog
     private Dictionary<string, T> GroupActivity<T>(string by, bool tree, string[] keys,
         Func<string, string, string> query, Func<NpgsqlDataReader, T> read, params object?[] values)
     {
+        PgTx.ValidateParameterList(values);
         if (keys.Length > 100) throw new InvalidDataException("Group batch exceeds 100 keys.");
         var column = GroupColumn(by);
         if (keys.Length == 0) return new(StringComparer.Ordinal);
