@@ -195,6 +195,15 @@ Default model-facing tool properties have concrete schema shapes accepted by str
 
 Node-environment ownership and the removed deletion surface are canonical in [D-dispatch-node-environment-placement](../threads/tool-dispatch-node-execution.md#d-dispatch-node-environment-placement).
 
+### D-tool-execution-timing
+
+[2026-12-08] **Directly selected by the user.** A dispatched tool call's `executionTiming` records its whole call, not only the effect: the clock starts when `ExecuteAttributedAsync` begins, before tool resolution, Node discovery and authorization. A prepared direct exec adds its preparation's working time; the gap between preparation and dispatch (other members' approvals, the parallel limit) is not part of it. Time spent waiting for a user approval is left out, including the waits of nested ToolScript calls (`ToolApprovalWaitMeter` frames nest, so a wait counts for every enclosing call, host call and run).
+
+- `durationMs` is that working time in whole milliseconds (rounded half away from zero).
+- `completedAt` is the wall-clock end; `startedAt` is `completedAt - durationMs`. Without an approval wait this is the call's start; with one it is the start moved later by the wait. So `completedAt - startedAt` equals `durationMs`, and the interval readers derive from the two ends (Conversation Worked/Waited, the Session sequence projection, the activity index) never contains the approval wait, which stays a waiting gap as before. Readers need no change.
+- ToolScript `subCalls[]` and `lastHostCall` follow the same rule: their `durationMs` covers resolution and leaves out approval waits, and their `startedAt` moves later by the wait, so `startedAt + durationMs` is the end.
+- Calls that fail before dispatch still record no timing. Stored older records keep their meaning (timing from dispatch, ToolScript subcalls including approval waits); there is no migration.
+
 ## Tests
 
 `MainLocalToolsTests`, `ToolAuthorizationEffectsTests` and `CtlCommandTests` exercise ordinary tool dispatch, authority and ctl parsing/discovery. `OutboundMcpLifecycleTests` exercises discovery under a trusted Session through real SDK transports.

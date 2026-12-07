@@ -128,7 +128,7 @@ When the Session's model redacts text, message actions include `Sent version` (`
 
 ### D-webui-tool-header-duration
 
-[2026-10-15] The tool invocation header's upper-right duration appears only for valid `executionTiming.durationMs` values of at least 1000ms. Values below one second stay hidden; missing, malformed, or legacy timing remains unavailable rather than estimated. The shared native tool card applies this display threshold in every timeline mode and disclosure state. The duration is call-to-return time, not background-process lifetime or an inter-request interval. Keep the existing non-shrinking slot alongside header controls and any Reasoning badge. This does not change recorded/calculated timing, exec result-body Duration/Elapsed, Activity Worked/Waited, or ToolScript sub-call durations.
+[2026-10-15] The tool invocation header's upper-right duration appears only for valid `executionTiming.durationMs` values of at least 1000ms. Values below one second stay hidden; missing, malformed, or legacy timing remains unavailable rather than estimated. The shared native tool card applies this display threshold in every timeline mode and disclosure state. The duration is the call's working time from its start to its return, without approval waits ([D-tool-execution-timing](./tools-registry.md#d-tool-execution-timing)), not background-process lifetime or an inter-request interval. Keep the existing non-shrinking slot alongside header controls and any Reasoning badge. This does not change recorded/calculated timing, exec result-body Duration/Elapsed, Activity Worked/Waited, or ToolScript sub-call durations.
 
 ### D-webui-tool-group-collapse
 

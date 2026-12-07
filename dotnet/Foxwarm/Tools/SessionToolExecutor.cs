@@ -281,6 +281,7 @@ internal sealed partial class SessionToolExecutor(
                 {
                     Target = preparations[index]?.Target,
                     Resolution = waited ? null : value.Resolution,
+                    PreparationTime = preparations[index]?.PreparationTime ?? TimeSpan.Zero,
                 }
                 : null;
     }
@@ -400,6 +401,8 @@ internal sealed partial class SessionToolExecutor(
         // the call waits first (see SettleApprovalsAsync and the turn host's segment workers).
         var resolution = new ToolCallResolution();
         using var calling = NodeProviderRegistry.EnterToolCall(resolution);
+        var preparing = System.Diagnostics.Stopwatch.GetTimestamp();
+        TimeSpan Preparation() => System.Diagnostics.Stopwatch.GetElapsedTime(preparing);
         try
         {
             var args =
@@ -415,7 +418,7 @@ internal sealed partial class SessionToolExecutor(
             try
             {
                 await AuthorizeAsync(resolved, token, target);
-                return new(null, Resolution: resolution);
+                return new(null, Resolution: resolution, PreparationTime: Preparation());
             }
             catch (ToolApprovalRequiredException required)
             {
@@ -429,7 +432,8 @@ internal sealed partial class SessionToolExecutor(
                         unattended,
                         ApprovalWorkingDirectory(resolved)
                     ),
-                    Target: target
+                    Target: target,
+                    PreparationTime: Preparation()
                 );
             }
         }
@@ -516,6 +520,7 @@ internal sealed partial class SessionToolExecutor(
         ToolCallResolution? resolution = null
     )
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         // One Provider Node discovery per call: a caller that already started the call (a
         // ToolScript subcall, a prepared exec) passes the descriptors it resolved.
         using var calling = NodeProviderRegistry.EnterToolCall(
@@ -540,8 +545,11 @@ internal sealed partial class SessionToolExecutor(
             InheritedDelivery = scriptDelivery,
             Approval = (JsonObject?)approved?.Approval?.DeepClone(),
             Command = command,
+            Started = started,
+            Prepared = approved?.PreparationTime ?? TimeSpan.Zero,
         };
         invocation.Value = current;
+        using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
         // Each invocation gets its own approval scope; nested calls never inherit a grant.
         var scope = new ToolApprovalScope(hosted);
         if (approved?.Grant is { } prepared)
@@ -842,8 +850,6 @@ internal sealed partial class SessionToolExecutor(
                 approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended ? null : hosted.BeginTool(ToolRuntime(resolved));
-            var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var monotonic = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 var result = await registry.ExecuteAsync(resolved, this, cancellationToken);
@@ -864,14 +870,7 @@ internal sealed partial class SessionToolExecutor(
             finally
             {
                 if (invocation.Value is { } current)
-                    current.Timing = new JsonObject
-                    {
-                        ["startedAt"] = startedAt,
-                        ["completedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                        ["durationMs"] = Foxwarm.ToolScript.MainToolScript.WholeMilliseconds(
-                            System.Diagnostics.Stopwatch.GetElapsedTime(monotonic)
-                        ),
-                    };
+                    current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
                     hosted.EndTool(runtimeLease);
             }
@@ -1523,7 +1522,9 @@ internal sealed record TurnToolPreparation(
     JsonObject? Approval = null,
     JsonObject? Target = null,
     // The Node descriptors preparation resolved, for an execution that starts without waiting.
-    ToolCallResolution? Resolution = null
+    ToolCallResolution? Resolution = null,
+    // Working time of the preparation, which counts toward the call's recorded duration.
+    TimeSpan PreparationTime = default
 );
 
 internal sealed record TurnToolExecution(
@@ -1569,6 +1570,31 @@ internal sealed class TurnToolInvocation(string callId)
     internal WorkspaceTools? ExecFiles { get; set; }
     internal ToolScriptSourcePlacement? ScriptSource { get; set; }
     internal JsonObject? Timing { get; set; }
+
+    // The call's clock: it starts before resolution, Node discovery and authorization. A prepared
+    // exec adds the time its preparation took; approval waits inside the call are left out.
+    internal long Started { get; init; } = System.Diagnostics.Stopwatch.GetTimestamp();
+    internal TimeSpan Prepared { get; init; }
+    internal ToolApprovalWaitMeter ApprovalWait { get; } = new();
+
+    // `durationMs` is the call's working time in whole milliseconds and `startedAt` is
+    // `completedAt - durationMs`: the call's start, moved later by any approval wait, so the
+    // interval readers derive from the two ends never contains that wait.
+    internal JsonObject RecordTiming()
+    {
+        var durationMs = Foxwarm.ToolScript.MainToolScript.WholeMilliseconds(
+            System.Diagnostics.Stopwatch.GetElapsedTime(Started) + Prepared - ApprovalWait.Total
+        );
+        durationMs = Math.Max(0, durationMs);
+        var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return new JsonObject
+        {
+            ["startedAt"] = completedAt - durationMs,
+            ["completedAt"] = completedAt,
+            ["durationMs"] = durationMs,
+        };
+    }
+
     internal JsonArray? ResolvedPaths { get; set; }
     internal string? DeferredCwd { get; set; }
     internal string? DeferredCwdNode { get; set; }

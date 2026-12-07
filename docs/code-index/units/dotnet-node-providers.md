@@ -43,7 +43,7 @@ The registry connects files, process primitives, selection, Agent binding and th
 | `DescribeAsync` / `ListAsync` | Bounded descriptor/schema validation and successful description caching; no business-schema validator. |
 | `BoundedJson` | Plain-data finite-number, nesting, cardinality and JSON.stringify byte budgets. Protocol/schema value-count limits and Main service container/key limits remain distinct; no schema interpretation or transport serialization change. |
 | `AdmitExecAsync` / `ResolveExecBackend` | New starts check availability/capability against the call's descriptor; admitted jobs resolve their exact configured provider/Node without list/discovery or fallback. |
-| `ProviderExecBackend.StartAsync` / `PollAsync` / `Files` | Validated public process DTOs, one start/unknown-receipt semantics, target log operations and known cwd; no Session/Agent or process authority crosses the adapter. |
+| `ProviderExecBackend.StartAsync` / `PollAsync` / `Files` | Validated public process DTOs, one start/unknown-receipt semantics, target log operations and known cwd; no Session/Agent or process authority crosses the adapter. One exec result or completion message reads the log through one view (`LocalExecManager.ProviderOutput`): its display capture and programmatic content state the size once and reuse a read of the same range, so both describe one snapshot. |
 | `ProviderFileOperations` | Validates primitive stat/base64/parent/directory results and forwards only target data plus optional captured cwd. It carries no Session, Agent, programmatic hint or callback. |
 
 ## File and caller ownership

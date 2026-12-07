@@ -39,7 +39,7 @@ These budgets account for allocations Foxwarm materializes or retains; they do n
 
 [2026-11-12] ToolScript JSON values carry the [Archive number contract](./session-authority-json.md): integers that fit Int64 stay integers, and every other number is a finite binary64 value, as `JSON.parse` reads it. `ToolScriptDataBudget.ParseJson`/`ReadRecordAsync` therefore never produce CLR decimals. Stored run records reach tool results through `get_toolscript_run`, `list_toolscript_runs`, cancellation of a finished run and timer run inspection, and `argsJson` reaches script timer rows, so a decimal there would make the Session's canonical tool-row append fail.
 
-Recorded durations are whole milliseconds (rounded half away from zero) where they are produced: `subCalls[].durationMs`, `lastHostCall.durationMs` and `waiting.timeout.elapsedMs`. Existing stored records keep their earlier fractional values; they are read as binary64.
+Recorded durations are whole milliseconds (rounded half away from zero) where they are produced: `subCalls[].durationMs`, `lastHostCall.durationMs` and `waiting.timeout.elapsedMs`. Existing stored records keep their earlier fractional values; they are read as binary64. Host-call and subcall durations leave out approval waits, including nested ones, and their `startedAt` moves later by the wait ([D-tool-execution-timing](./tools-registry.md#d-tool-execution-timing)); a slice's time limit likewise excludes approval waits of nested runs.
 
 ## Detached background runs
 

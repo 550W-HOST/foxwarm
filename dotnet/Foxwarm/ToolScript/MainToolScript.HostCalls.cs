@@ -25,6 +25,10 @@ internal sealed partial class MainToolScript
         };
         record["lastHostCall"] = last;
         var watch = Stopwatch.StartNew();
+        // Like a tool call's duration, a host call's leaves out approval waits, including those
+        // of nested calls; its startedAt moves later by that wait.
+        var approvalWait = new Foxwarm.Tools.ToolApprovalWaitMeter();
+        using var waiting = Foxwarm.Tools.ToolApprovalWaitMeter.Enter(approvalWait);
         JsonObject? subcall = null;
         try
         {
@@ -172,13 +176,22 @@ internal sealed partial class MainToolScript
         }
         finally
         {
-            var durationMs = WholeMilliseconds(watch.Elapsed);
+            var elapsed = watch.Elapsed;
+            var durationMs = Math.Max(0, WholeMilliseconds(elapsed - approvalWait.Total));
+            var waitedMs = WholeMilliseconds(elapsed) - durationMs;
+            void Shift(JsonObject value)
+            {
+                if (waitedMs > 0)
+                    value["startedAt"] = (long)Number(value["startedAt"], 0) + waitedMs;
+            }
             last["durationMs"] = durationMs;
+            Shift(last);
             if (Text(last["status"]) == "running")
                 last["status"] = "completed";
             if (subcall is not null)
             {
                 subcall["durationMs"] = durationMs;
+                Shift(subcall);
                 if (Text(subcall["status"]) == "running")
                     subcall["status"] = "completed";
                 Emit();
