@@ -104,7 +104,7 @@ NativeAOT does not cross-compile between operating systems: each native target b
 
 ## Publishing a release
 
-The **Release packages** workflow builds all packages on every push to `testing` and `main` and qualifies them:
+The **Release packages** workflow builds all packages on every push to `main`, every `v*` tag and every manual run, and qualifies them as listed below. Pushes to `testing` build and qualify everything except the macOS server packages, macOS desktop app, macOS CLI and macOS Foxwarm Node app; run the workflow manually on a branch to qualify those before promoting it to `main`:
 
 - the Linux framework-dependent package on the runner;
 - the native Linux package: its glibc floor and library dependencies, installer/control smoke on the runner and on Ubuntu 22.04 without .NET, Main without CoreCLR, PTY, native ToolScript, the Vector child, detached exec across a Main restart, a framework-dependent installation switched to native, and the previous release's native installation upgraded to the new one on Ubuntu 22.04, by rerunning the installer and through its own `update`;
