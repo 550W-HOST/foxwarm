@@ -14,10 +14,12 @@ public sealed class SessionShutdownTests
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
     public async Task Launched_tools_settle_with_complete_pairs_and_unstarted_calls_do_not_execute(
-        bool terminal
+        bool terminal,
+        bool graceExpired
     )
     {
         var tools = new HeldTools(terminal);
@@ -30,8 +32,11 @@ public sealed class SessionShutdownTests
         var processing = registry.Runner.ProcessQueueAsync("s");
         await tools.Started.Task.WaitAsync(Deadline);
         await registry.Ingress.EnqueueAsync("s", QueueItem.UserText("later"));
-        var shutdown = registry.Runner.ShutdownAsync(TimeSpan.Zero, Deadline);
-        await tools.Cancelled.Task.WaitAsync(Deadline);
+        var shutdown = registry.Runner.ShutdownAsync(graceExpired ? TimeSpan.Zero : Deadline, Deadline);
+        if (graceExpired)
+            await tools.Cancelled.Task.WaitAsync(Deadline);
+        else
+            Assert.False(tools.Cancelled.Task.IsCompleted);
         Assert.False(shutdown.IsCompleted);
         tools.Release.TrySetResult();
         await shutdown;
@@ -62,6 +67,31 @@ public sealed class SessionShutdownTests
         }
         Assert.Equal(0, entry.BackgroundProcessorFailureCount);
         Assert.Equal(1, chat.Invocations);
+    }
+
+    [Fact]
+    public async Task Pending_provider_is_interrupted_without_waiting_for_tool_grace()
+    {
+        var chat = new FakeChatService();
+        chat.EnqueuePlan(async token =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return "unreachable";
+        });
+        var store = new InMemorySessionAuthorityStore();
+        var registry = new SessionRegistry(store, chat);
+        registry.TriggerOverride = _ => Task.CompletedTask;
+        registry.Add("s");
+        await registry.Ingress.EnqueueAsync("s", QueueItem.UserText("seed"));
+        var processing = registry.Runner.ProcessQueueAsync("s");
+        await chat.FirstCallStarted.Task.WaitAsync(Deadline);
+        await registry.Ingress.EnqueueAsync("s", QueueItem.UserText("later"));
+        await registry.Runner.ShutdownAsync(TimeSpan.FromMinutes(1)).WaitAsync(Deadline);
+        await processing;
+        var saved = (await store.LoadAsync("s"))!;
+        Assert.True(saved.Busy);
+        Assert.Single(saved.Queue);
+        Assert.Single(saved.History);
     }
 
     [Fact]

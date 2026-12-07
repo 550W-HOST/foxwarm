@@ -19,6 +19,7 @@ public sealed class SessionTurnRunner
 
     private readonly object lifecycle = new();
     private readonly Dictionary<SessionEntry, TaskCompletionSource> processors = new();
+    private readonly CancellationTokenSource providerShutdown = new();
     private volatile bool closing;
     private Task? shutdown;
 
@@ -28,6 +29,7 @@ public sealed class SessionTurnRunner
     {
         lock (lifecycle)
             closing = true;
+        providerShutdown.Cancel();
     }
 
     internal void AssertCanContinue()
@@ -42,9 +44,9 @@ public sealed class SessionTurnRunner
         Action<SessionEntry>? cancelForeground = null
     )
     {
+        CloseAdmission();
         lock (lifecycle)
         {
-            closing = true;
             return shutdown ??= DrainAsync(
                 processors.Values.Select(value => value.Task).ToArray(),
                 grace ?? TimeSpan.FromSeconds(5),
@@ -253,7 +255,7 @@ public sealed class SessionTurnRunner
                 try
                 {
                     completed = false;
-                    var result = await host.ChatAsync(Guid.NewGuid().ToString())
+                    var result = await host.ChatAsync(Guid.NewGuid().ToString(), providerShutdown.Token)
                         .ConfigureAwait(false);
                     completed = !result.Suspended;
                     if (

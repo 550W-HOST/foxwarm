@@ -107,7 +107,9 @@ public sealed partial class LocalSessionTurnHost
         return appended.Count > 0;
     }
 
-    public async Task<ChatResult> ChatAsync(string turnId)
+    public Task<ChatResult> ChatAsync(string turnId) => ChatAsync(turnId, default);
+
+    internal async Task<ChatResult> ChatAsync(string turnId, CancellationToken providerShutdown)
     {
         var requestCts = new CancellationTokenSource();
         CancellationHandle? handle = null;
@@ -140,19 +142,34 @@ public sealed partial class LocalSessionTurnHost
                 var history = entry.WithState(state => state.History.Snapshot());
                 var steering = new SessionSteering(this, entry, maxToolIterations - iteration - 1);
                 entry.Steering = steering;
-                var result = chat is ISessionChatService ordinary
-                    ? await ordinary
-                        .ChatAsync(
-                            entry.State.Id,
-                            history,
-                            PrepareRetryAsync,
-                            CommitAssistantSegmentAsync,
-                            registered.Token,
-                            iteration
-                        )
-                        .ConfigureAwait(false)
-                    : await chat.ChatAsync(entry.State.Id, history.Materialize(), registered.Token)
-                        .ConfigureAwait(false);
+                // Shutdown interrupts the provider and its retry delay, never the tool batch
+                // or authoritative append that takes ownership of a returned result.
+                ChatResult result;
+                using (var request = CancellationTokenSource.CreateLinkedTokenSource(registered.Token, providerShutdown))
+                {
+                    try
+                    {
+                        request.Token.ThrowIfCancellationRequested();
+                        result = chat is ISessionChatService ordinary
+                            ? await ordinary
+                                .ChatAsync(
+                                    entry.State.Id,
+                                    history,
+                                    PrepareRetryAsync,
+                                    CommitAssistantSegmentAsync,
+                                    request.Token,
+                                    iteration
+                                )
+                                .ConfigureAwait(false)
+                            : await chat.ChatAsync(entry.State.Id, history.Materialize(), request.Token)
+                                .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                        when (providerShutdown.IsCancellationRequested && !registered.Token.IsCancellationRequested)
+                    {
+                        throw new SessionTurnShutdownException();
+                    }
+                }
                 try
                 {
                     iteration += steering.Successors;

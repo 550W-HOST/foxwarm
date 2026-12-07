@@ -323,6 +323,29 @@ public sealed partial class ResponsesPrefixCommitTests
         Assert.Equal("abort", attempt!["result"]!["outcome"]!.GetValue<string>());
     }
 
+    [Fact]
+    public async Task Shutdown_interrupts_provider_retry_backoff_without_another_attempt()
+    {
+        var backoff = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var peer = await StreamingModelPeer.StartAsync(false, (context, _) =>
+        {
+            context.Abort();
+            return Task.CompletedTask;
+        });
+        await using var owner = new Owner(peer.Uri, false, retryDelay: (_, token) =>
+        {
+            backoff.TrySetResult();
+            return Task.Delay(Timeout.Infinite, token);
+        });
+        var processing = owner.Run();
+        await backoff.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await owner.Hosted.Registry.Runner.ShutdownAsync(TimeSpan.FromMinutes(1)).WaitAsync(TimeSpan.FromSeconds(5));
+        await processing;
+        Assert.Single(peer.Requests);
+        Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
+        Assert.True((await owner.Store.LoadAsync("s"))!.Busy);
+    }
+
     private sealed class Owner : IAsyncDisposable
     {
         private readonly TempDirectory temp = new();
@@ -347,7 +370,8 @@ public sealed partial class ResponsesPrefixCommitTests
             Action<ResponsesStreamProgress>? observed = null,
             bool diagnostics = false,
             bool priced = false,
-            JsonObject? providerFields = null
+            JsonObject? providerFields = null,
+            Func<int, CancellationToken, Task>? retryDelay = null
         )
         {
             var document = new JsonObject
@@ -392,7 +416,7 @@ public sealed partial class ResponsesPrefixCommitTests
                 http,
                 defaults,
                 new ModelRouting(),
-                (_, _) => Task.CompletedTask,
+                retryDelay ?? ((_, _) => Task.CompletedTask),
                 transport,
                 images: Store.Images,
                 journal: Journal,
