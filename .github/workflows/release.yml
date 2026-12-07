@@ -27,20 +27,43 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
+  # Hosted macOS runners are scarce, so a push to testing builds no macOS package. Pushes to
+  # main, tags and manual runs on any ref build and qualify every platform. This output is the
+  # one place that decides; the macOS jobs, the reusable workflows and checksums follow it.
+  plan:
+    name: Select the platforms
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.select.outputs.macos }}
+    steps:
+      - id: select
+        env:
+          MACOS: ${{ !(github.event_name == 'push' && github.ref == 'refs/heads/testing') }}
+        run: |
+          echo "macos=$MACOS" >> "$GITHUB_OUTPUT"
+          if [ "$MACOS" != true ]; then
+            echo 'macOS packages are not built on pushes to testing; run this workflow manually to qualify them.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   code-resources:
     uses: ./.github/workflows/code-resources.yml
 
   native-cli:
     name: Build and qualify standalone Native AOT CLI packages
+    needs: plan
     uses: ./.github/workflows/native-cli-node.yml
     with:
       standalone-artifacts: true
+      skip-macos: ${{ needs.plan.outputs.macos != 'true' }}
 
   node-app:
     name: Build and qualify the Foxwarm Node desktop apps
+    needs: plan
     uses: ./.github/workflows/node-app.yml
     with:
       standalone-artifacts: true
+      skip-macos: ${{ needs.plan.outputs.macos != 'true' }}
 
   # Release packages ship the LanceDB library and the ToolScript worker built from pinned,
   # patched upstream sources (scripts/release/build-lancedb.sh, build-monty.sh): LanceDB without
@@ -125,6 +148,8 @@ jobs:
 
   native-osx-arm64:
     name: Build the macOS LanceDB library and ToolScript worker
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 120
     steps:
@@ -248,7 +273,8 @@ jobs:
 
   macos:
     name: Build and qualify macOS arm64 packages
-    needs: native-osx-arm64
+    needs: [plan, native-osx-arm64]
+    if: needs.plan.outputs.macos == 'true'
     # The standard macos-15 label is arm64; macos-15-intel is a different image.
     runs-on: macos-15
     timeout-minutes: 75
@@ -349,7 +375,8 @@ jobs:
   # The Desktop app is a NativeAOT build of the AppKit host, published as its ad-hoc signed bundle.
   macos-desktop:
     name: Build and qualify the macOS Desktop app
-    needs: [code-resources, native-osx-arm64]
+    needs: [plan, code-resources, native-osx-arm64]
+    if: needs.plan.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -494,7 +521,19 @@ jobs:
 
   checksums:
     name: Generate release checksums
-    needs: [packages, macos, macos-desktop, native-cli, node-app, windows, android]
+    needs: [plan, packages, macos, macos-desktop, native-cli, node-app, windows, android]
+    # Every need must succeed, except that the macOS jobs are skipped when the plan builds no
+    # macOS package. A skipped need would otherwise skip this job too.
+    if: >-
+      ${{ !cancelled()
+      && needs.plan.result == 'success'
+      && needs.packages.result == 'success'
+      && needs.native-cli.result == 'success'
+      && needs.node-app.result == 'success'
+      && needs.windows.result == 'success'
+      && needs.android.result == 'success'
+      && ((needs.macos.result == 'success' && needs.macos-desktop.result == 'success')
+        || needs.plan.outputs.macos == 'false') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -511,15 +550,19 @@ jobs:
           merge-multiple: true
           path: dist
           skip-decompress: true
-      - name: Write one checksum list covering every platform
+      - name: Write one checksum list covering every built platform
+        env:
+          MACOS: ${{ needs.plan.outputs.macos }}
         run: |
           test -f dist/foxwarm-android-node.apk
           test -f dist/foxwarm-desktop-win-x64-setup.exe
           test -f dist/native-cli-node-latest-v3.tar.gz
           test -f dist/native-cli-node-win-x64-latest-v3.zip
-          test -f dist/native-cli-node-osx-arm64-latest-v3.tar.gz
           test -f dist/foxwarm-node-win-x64-setup.exe
-          test -f dist/foxwarm-node-osx-arm64.zip
+          if [ "$MACOS" = true ]; then
+            test -f dist/native-cli-node-osx-arm64-latest-v3.tar.gz
+            test -f dist/foxwarm-node-osx-arm64.zip
+          fi
           node scripts/release/package.mjs --output dist --checksums-only
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
