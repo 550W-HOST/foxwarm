@@ -18,7 +18,8 @@ internal sealed class TimerCommittedException(string id, Exception error)
 internal sealed partial class MainTimers : IAsyncDisposable
 {
     private readonly string path;
-    private readonly Func<JsonObject, Task<JsonObject?>> deliver;
+    private readonly Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver;
+    private readonly CancellationTokenSource scriptShutdown = new();
     private readonly object gate = new();
     private readonly SemaphoreSlim saveLane = new(1, 1);
     private readonly Dictionary<string, TimerRecord> records = new(StringComparer.Ordinal);
@@ -48,7 +49,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
 
     internal MainTimers(string root, Func<JsonObject, Task> deliver)
         : this(
-            async row =>
+            async (row, _) =>
             {
                 await deliver(row);
                 return null;
@@ -56,7 +57,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
             root
         ) { }
 
-    private MainTimers(Func<JsonObject, Task<JsonObject?>> reporting, string root)
+    private MainTimers(Func<JsonObject, CancellationToken, Task<JsonObject?>> reporting, string root)
     {
         path = Path.Combine(root, "state", "timers.json");
         deliver = reporting;
@@ -66,7 +67,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
     /// (<c>status</c>, <c>runId</c>, <c>error</c>) for the recent-run record.</summary>
     internal static MainTimers Reporting(
         string root,
-        Func<JsonObject, Task<JsonObject?>> deliver
+        Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver
     ) => new(deliver, root);
 
     internal string? Unavailable => unavailable;

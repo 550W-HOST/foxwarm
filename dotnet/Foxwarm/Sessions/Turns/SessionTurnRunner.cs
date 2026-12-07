@@ -39,6 +39,9 @@ public sealed class SessionTurnRunner
             throw new SessionTurnShutdownException();
     }
 
+    internal static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan CancellationGrace = TimeSpan.FromSeconds(5);
+
     internal Task ShutdownAsync(
         TimeSpan? grace = null,
         TimeSpan? cancellation = null,
@@ -51,8 +54,8 @@ public sealed class SessionTurnRunner
         {
             return shutdown ??= DrainAsync(
                 processors.Values.Select(value => value.Task).ToArray(),
-                grace ?? TimeSpan.FromSeconds(5),
-                cancellation ?? TimeSpan.FromSeconds(5),
+                grace ?? ShutdownGrace,
+                cancellation ?? CancellationGrace,
                 cancelForeground
             );
         }

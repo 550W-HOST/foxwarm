@@ -1,7 +1,7 @@
 // System › Timers: list projection, filters and edit validation.
 import { formatDateTime, t, type MessageKey } from './i18n'
 
-export type TimerRunOutcome = 'delivered' | 'failed' | 'completed' | 'paused' | 'skipped'
+export type TimerRunOutcome = 'delivered' | 'failed' | 'completed' | 'paused' | 'skipped' | 'interrupted'
 
 export type TimerRun = {
   at: number
@@ -89,10 +89,12 @@ export const TIMER_OUTCOME_LABELS = {
   completed: 'systemTimers.outcome.completed',
   paused: 'systemTimers.outcome.paused',
   skipped: 'systemTimers.outcome.skipped',
+  interrupted: 'systemTimers.outcome.interrupted',
 } as const satisfies Record<TimerRunOutcome, MessageKey>
 
 export const timerOutcomeTone = (outcome: TimerRunOutcome) =>
-  outcome === 'failed' ? 'danger' : outcome === 'paused' || outcome === 'skipped' ? 'warning' : 'success'
+  outcome === 'failed' ? 'danger'
+    : outcome === 'paused' || outcome === 'skipped' || outcome === 'interrupted' ? 'warning' : 'success'
 
 export function filterTimers(
   timers: TimerRow[],

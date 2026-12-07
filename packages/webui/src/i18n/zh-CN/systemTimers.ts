@@ -40,6 +40,7 @@ const zh: Translation<typeof en> = {
   'systemTimers.outcome.failed': '失败',
   'systemTimers.outcome.completed': '已完成',
   'systemTimers.outcome.paused': '脚本已暂停',
+  'systemTimers.outcome.interrupted': '停机时中断',
   'systemTimers.outcome.skipped': '已跳过 · 上次运行仍在进行',
 
   'systemTimers.scheduleText.repeatsPaused': '按 {cron} 重复 · 已暂停',

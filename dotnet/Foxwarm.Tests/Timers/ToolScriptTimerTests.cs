@@ -114,6 +114,78 @@ public sealed class ToolScriptTimerTests
         Assert.Empty(f.Owner.Entry.Snapshot().Queue);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Shutdown_settles_timer_host_effects_and_shares_the_foreground_grace(
+        bool interrupt
+    )
+    {
+        await using var f = await ScriptFixture.Create();
+        var deadline = TimeSpan.FromSeconds(8);
+        var foreground = Task.CompletedTask;
+        if (interrupt)
+        {
+            var chat = new ControlledChat();
+            chat.QueueChatResult(new ChatResult(JsonNode.Parse("""
+                {"role":"model","parts":[{"functionCall":{"id":"held","name":"held","args":{}}}]}
+                """)!.AsObject()));
+            var tools = new BarrierToolExecutor();
+            var registry = new SessionRegistry(f.Owner.AuthorityStore, chat, tools);
+            registry.BindIdentity(f.Owner.Id, f.Owner.Entry);
+            f.Owner.Registry = registry;
+            registry.TriggerOverride = _ => Task.CompletedTask;
+            await registry.Ingress.EnqueueAsync(f.Owner.Id, QueueItem.UserText("seed"));
+            foreground = registry.Runner.ProcessQueueAsync(f.Owner.Id);
+            await tools.Started.WaitAsync(deadline);
+        }
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var effectCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // create_session has committed the new authority, but its owner is not published yet.
+        f.Manager.BeforeCreationPublication = async id =>
+        {
+            Assert.Equal("accepted-effect", id);
+            effectCommitted.TrySetResult();
+            await release.Task.WaitAsync(deadline + deadline);
+        };
+        var code = "call_tool('create_session', {'agentName':'main', 'sessionName':'accepted-effect'})\n"
+            + (interrupt ? "import time\ntime.sleep(30)\n" : "") + "return 'done'";
+        var receipt = await f.Manager.ExecuteTimerToolAsync(f.Owner, "create_timer", new JsonObject
+        {
+            ["cron"] = "* * * * * *",
+            ["action"] = "toolscript",
+            ["script"] = new JsonObject { ["code"] = code, ["timeoutSecs"] = 60 },
+        }, default);
+        Assert.Null(receipt["error"]);
+        await effectCommitted.Task.WaitAsync(deadline);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        var phases = MainPhaseTimeline.StartNow();
+        var shutdown = f.Manager.ShutdownAsync(phases);
+        try
+        {
+            await foreground.WaitAsync(deadline);
+            Assert.False(shutdown.IsCompleted);
+        }
+        finally
+        {
+            release.TrySetResult();
+        }
+        await shutdown.WaitAsync(deadline);
+        Console.WriteLine($"Timer shutdown (interrupted={interrupt}): {phases.Format()}");
+        Assert.True(clock.Elapsed < (interrupt ? deadline : SessionTurnRunner.ShutdownGrace));
+        if (interrupt)
+            Assert.True(clock.Elapsed >= SessionTurnRunner.ShutdownGrace - TimeSpan.FromMilliseconds(100));
+        var rows = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(f.Data, "state", "timers.json")))!["timers"]!.AsArray();
+        Assert.NotNull(f.Manager.Find("accepted-effect"));
+        var timer = rows.Single(row => SessionWait.Text(row?["action"]) == "toolscript")!;
+        var last = timer["recentRuns"]![0]!;
+        Assert.Equal(interrupt ? "interrupted" : "completed", SessionWait.Text(last["outcome"]));
+        Assert.Equal(last["at"]!.GetValue<long>(), timer["lastTriggeredAt"]!.GetValue<long>());
+        var run = await f.Manager.ToolScript.Store.ReadAsync(last["runId"]!.GetValue<string>(), default);
+        Assert.Equal(interrupt ? "cancelled" : "completed", SessionWait.Text(run!["status"]));
+    }
+
     [Fact]
     public async Task Restart_fires_persisted_once_and_continuation_uses_saved_VM_not_source_or_replayed_effects()
     {

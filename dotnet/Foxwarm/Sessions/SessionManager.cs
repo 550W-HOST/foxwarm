@@ -847,6 +847,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         SessionOwner[] current;
         lock (lifecycle)
             current = sessions.Values.ToArray();
+        var timerDrain = timers.DisposeAsync().AsTask();
         // Start bounded foreground settlement immediately; accepted effects retain
         // their dependencies throughout grace and cancellation.
         await Task.WhenAll(
@@ -857,7 +858,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             )
         );
         phases?.Mark("turnDrain");
-        await timers.DisposeAsync();
+        await timerDrain;
         phases?.Mark("timers");
         // Webhook handlers are ToolScript runs too; settle them before ToolScript closes.
         await Webhooks.DrainAsync();
@@ -937,7 +938,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
         BeginShutdown();
         // A failed drain is not permission to close dependencies beneath its owner.
         await ShutdownAsync(phases);
-        await timers.DisposeAsync();
         await DrainPublicationsAsync();
         await waitTimeouts.DisposeAsync();
         await waitLiveness.DisposeAsync();

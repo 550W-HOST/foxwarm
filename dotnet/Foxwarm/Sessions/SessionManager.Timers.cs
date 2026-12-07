@@ -248,12 +248,16 @@ internal sealed partial class SessionManager
             row.Remove("effort");
     }
 
-    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer)
+    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer, CancellationToken shutdown)
     {
         if (TimerArguments.Script(timer))
         {
             var owner =
-                await GetExistingAsync(SessionWait.Text(timer["sessionId"])!, acceptedTimer: true)
+                await GetExistingAsync(
+                    SessionWait.Text(timer["sessionId"])!,
+                    shutdown,
+                    acceptedTimer: true
+                )
                 ?? throw new InvalidDataException("Timer owner Session not found.");
             var outcome = await RunOwnerScriptAsync(
                 owner,
@@ -261,8 +265,19 @@ internal sealed partial class SessionManager
                 acceptedTimer: true,
                 "Timer owner lifetime is unavailable.",
                 "timer",
-                SessionWait.Text(timer["id"])
+                SessionWait.Text(timer["id"]),
+                shutdown
             );
+            if (
+                shutdown.IsCancellationRequested
+                && (SessionWait.Text(outcome?["status"]) == "cancelled"
+                    || ToolFailure.Code(outcome) == "tool_call_cancelled")
+            )
+                return new JsonObject
+                {
+                    ["status"] = "interrupted",
+                    ["runId"] = outcome?["runId"]?.DeepClone(),
+                };
             if (outcome is JsonObject result && result["error"] is not null)
                 Console.Error.WriteLine(
                     "Timer ToolScript failed: "
@@ -317,12 +332,13 @@ internal sealed partial class SessionManager
         bool acceptedTimer,
         string unavailable,
         string origin,
-        string? originId
+        string? originId,
+        CancellationToken shutdown = default
     )
     {
         using (BeginOwnerMutation(owner, acceptedTimer))
         {
-            await WaitForIdentityMutationAsync(owner.Id);
+            await WaitForIdentityMutationAsync(owner.Id, shutdown);
             owner.Entry.RequireIdentityAuthority();
             if (!IsCurrentOwner(owner))
                 throw new InvalidOperationException(unavailable);
@@ -343,10 +359,10 @@ internal sealed partial class SessionManager
             unattended: true,
             unattendedOrigin: origin,
             unattendedOriginId: originId
-        );
+        ) { ScriptShutdown = shutdown };
         return await dispatcher.ExecuteAsync(
                 new JsonObject { ["name"] = "run_script", ["args"] = script.DeepClone() },
-                CancellationToken.None
+                shutdown
             ) as JsonObject;
     }
 

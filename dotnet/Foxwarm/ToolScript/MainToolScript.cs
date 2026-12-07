@@ -33,7 +33,9 @@ internal sealed partial class MainToolScript : IAsyncDisposable
             RecordOwner = Required(record, "ownerSessionId");
             // Foreground cancellation fences host effects; explicit run/shutdown cancellation owns the VM lifetime.
             Caller = token;
-            Cancel = new CancellationTokenSource();
+            Cancel = context.Shutdown.CanBeCanceled
+                ? CancellationTokenSource.CreateLinkedTokenSource(context.Shutdown)
+                : new CancellationTokenSource();
             hostCancellation = CancellationTokenSource.CreateLinkedTokenSource(token, Cancel.Token);
             Token = hostCancellation.Token;
             CommittedStatus = record["snapshotBase64"] is not null ? "waiting" : null;
@@ -467,10 +469,11 @@ internal sealed partial class MainToolScript : IAsyncDisposable
 
     internal void CancelForegroundForShutdown(SessionEntry entry)
     {
-        // Stop may already have taken the foreground handle. Timer slices do not carry its cancelled token.
+        // Stop may already have taken the foreground handle. Timers own a separate deadline.
         foreach (var run in active.Values)
             if (
                 ReferenceEquals(run.Context.Owner.Entry, entry)
+                && !run.Context.Shutdown.CanBeCanceled
                 && run.Caller.IsCancellationRequested
             )
                 run.RequestCancel();
