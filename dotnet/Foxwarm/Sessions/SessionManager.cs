@@ -893,16 +893,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         websockets.BeginShutdown();
         await ToolScript.DrainAsync();
         phases?.Mark("toolScript");
-        // Each owner keeps its strict save lane; overlap only independent final snapshots.
-        await Parallel.ForEachAsync(
-            current,
-            new ParallelOptions { MaxDegreeOfParallelism = 4 },
-            async (session, _) =>
-            {
-                if (!session.Entry.Retired)
-                    await session.Entry.SaveLane.SaveStrictAsync();
-            }
-        );
+        await SaveFinalOwnersAsync(current);
         phases?.Mark("saves");
         await DrainVectorHooksAsync();
         await Vector.DisposeAsync();
