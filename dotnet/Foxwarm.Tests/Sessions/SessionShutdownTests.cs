@@ -109,6 +109,72 @@ public sealed class SessionShutdownTests
         Assert.Equal(0, entry.BackgroundProcessorFailureCount);
     }
 
+    [Fact]
+    public async Task Final_saves_settle_independent_owners_and_retry_hot_input()
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(
+            new Uri("http://127.0.0.1:1"),
+            "wire",
+            "a",
+            "",
+            "",
+            713
+        );
+        using var release = new ManualResetEventSlim();
+        var blocked = Signal();
+        var otherSaved = Signal();
+        var rejectQueueWrites = false;
+        var holdingFinalWrite = false;
+        void Observe(string id, AtomicJsonWriteStage stage)
+        {
+            if (rejectQueueWrites && stage == AtomicJsonWriteStage.BeforeRename)
+                throw new IOException("Queue save unavailable.");
+            if (!holdingFinalWrite)
+                return;
+            if (id == "first" && stage == AtomicJsonWriteStage.BeforeRename)
+            {
+                blocked.TrySetResult();
+                if (!release.Wait(Deadline + Deadline))
+                    throw new TimeoutException();
+            }
+            if (id == "second" && stage == AtomicJsonWriteStage.AfterDirectorySync)
+                otherSaved.TrySetResult();
+        }
+        await using var manager = new SessionManager(
+            temp.Path,
+            temp.Path,
+            options,
+            HostModels.ForTest(options),
+            authorityStageHook: Observe
+        );
+        await manager.LoadAsync();
+        var first = await manager.CreateNamedAsync("main", "first", null, null);
+        var second = await manager.CreateNamedAsync("main", "second", null, null);
+        rejectQueueWrites = true;
+        foreach (var owner in new[] { first, second })
+            await owner.Entry.SaveLane.AdmitAsync(QueueItem.UserText(owner.Id), SaveKind.BestEffort);
+        rejectQueueWrites = false;
+        holdingFinalWrite = true;
+        var shutdown = manager.ShutdownAsync();
+        try
+        {
+            await Task.WhenAll(blocked.Task, otherSaved.Task).WaitAsync(Deadline);
+            Assert.False(shutdown.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await shutdown;
+        }
+        foreach (var owner in new[] { first, second })
+        {
+            var saved = await owner.AuthorityStore.LoadAsync(owner.Id);
+            Assert.Single(saved!.Queue);
+            Assert.Equal(1L, manager.Catalog.Get(owner.Id)!["queueLength"]!.GetValue<long>());
+        }
+    }
+
     private sealed class CallsChat(int calls, string name = "write", JsonObject? args = null)
         : IChatService
     {
