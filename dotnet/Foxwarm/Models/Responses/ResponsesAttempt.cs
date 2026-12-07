@@ -173,6 +173,8 @@ internal sealed class ResponsesAttempt : IDisposable
         lock (gate)
             pending = tail;
         await pending.ConfigureAwait(false);
+        if (failure is SessionTurnShutdownException shutdown)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(shutdown);
         if (failure is not null)
             throw new ModelPreparationException(
                 "Completed assistant segment could not be committed.",
@@ -192,7 +194,7 @@ internal sealed class ResponsesAttempt : IDisposable
             || responseCompleted
             || callbackFailed
             || attempt.IsCancellationRequested
-            || error is ModelPreparationException
+            || error is ModelPreparationException or SessionTurnShutdownException
         )
             return;
         var start = committedEnd;
@@ -216,7 +218,7 @@ internal sealed class ResponsesAttempt : IDisposable
         {
             await CommitAsync(start, end, output, false).ConfigureAwait(false);
         }
-        catch (Exception commitError)
+        catch (Exception commitError) when (commitError is not SessionTurnShutdownException)
         {
             throw new ModelPreparationException(
                 "Completed reasoning segment could not be committed.",

@@ -732,7 +732,8 @@ internal sealed class ModelRequestOwner(
                     succeeded = true;
                     return result;
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException error)
+                    when (error is SessionTurnShutdownException || cancellationToken.IsCancellationRequested)
                 {
                     await RecordFailedAttemptAsync(
                         "abort",

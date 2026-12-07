@@ -271,6 +271,58 @@ public sealed partial class ResponsesPrefixCommitTests
         Assert.Single(peer.Requests);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    public async Task Shutdown_during_segment_commit_keeps_the_busy_checkpoint(
+        bool websocket,
+        bool retainReasoningOnFailure
+    )
+    {
+        var prefix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var peer = await StreamingModelPeer.StartAsync(
+            websocket,
+            async (context, _) =>
+            {
+                await context.Send(Done(0, Commentary("committed before shutdown")));
+                await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (retainReasoningOnFailure)
+                {
+                    await context.Send(Done(1, Reasoning()));
+                    // EOF without response.completed attempts the optional reasoning save.
+                    return;
+                }
+                await context.Send(Done(1, Commentary("arrived during shutdown")));
+            }
+        );
+        await using var owner = new Owner(peer.Uri, websocket, keep: retainReasoningOnFailure);
+        owner.Hosted.Registry.OnTurnFailure = (error, durable) =>
+            owner.Hosted.PresentFailureAsync(error, durable);
+        owner.Entry.AssistantCommitted = _ =>
+        {
+            prefix.TrySetResult();
+            return Task.CompletedTask;
+        };
+        var processing = owner.Run();
+        await prefix.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        owner.Hosted.Registry.Runner.CloseAdmission();
+        closing.TrySetResult();
+        await processing.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var saved = (await owner.Store.LoadAsync("s"))!;
+        var rows = saved.History.Materialize();
+        Assert.DoesNotContain(rows, row => row["__meta"]?["noticeType"] is not null);
+        Assert.True(saved.Busy);
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("committed before shutdown", rows[1]["parts"]![0]!["text"]!.GetValue<string>());
+        var journalRow = Assert.Single(await owner.Journal.ListAsync("s", null, null, null, 10));
+        var journal = await owner.Journal.ReconstructAsync(journalRow!["requestId"]!.GetValue<string>());
+        var attempt = Assert.Single(journal["attempts"]!.AsArray());
+        Assert.Equal("abort", attempt!["result"]!["outcome"]!.GetValue<string>());
+    }
+
     private sealed class Owner : IAsyncDisposable
     {
         private readonly TempDirectory temp = new();
