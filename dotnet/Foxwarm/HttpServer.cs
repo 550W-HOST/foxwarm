@@ -42,7 +42,8 @@ internal sealed class HttpServer
         PublicWebAddress? publicAddress = null,
         bool? webUiEnabled = null,
         string bindAddress = "127.0.0.1",
-        bool desktop = false
+        bool desktop = false,
+        MainPhaseTimeline? phases = null
     )
     {
         var address = publicAddress ?? PublicWebAddress.Capture(port, bindAddress: bindAddress);
@@ -62,10 +63,11 @@ internal sealed class HttpServer
                 )
             )
             .ToLowerInvariant();
+        phases?.Mark("httpAccess");
         var builder = WebApplication.CreateBuilder(
             new WebApplicationOptions
             {
-                Args = args,
+                Args = HostArguments(args),
                 ContentRootPath =
                     sessions.Models.ConfigurationOwner?.Paths.ApplicationRoot
                     ?? AppContext.BaseDirectory,
@@ -119,7 +121,9 @@ internal sealed class HttpServer
         });
         InboundMcp = new(accessConfiguration, new McpInboundCatalog(sessions));
         builder.Services.AddSingleton<IHostedService>(InboundMcp);
+        phases?.Mark("httpBuilder");
         var app = builder.Build();
+        phases?.Mark("httpBuild");
         app.Lifetime.ApplicationStopped.Register(access.Dispose);
         var code = WebUiEnabled
             ? new Foxwarm.Code.CodeWorkbench(
@@ -128,6 +132,7 @@ internal sealed class HttpServer
                 true // The extension also serves advertised remote PTYs on non-PTY Main hosts.
             )
             : null;
+        phases?.Mark("httpCode");
         app.Lifetime.ApplicationStopping.Register(sessions.BeginShutdown);
         app.Use(
             async (context, next) =>
@@ -395,7 +400,18 @@ internal sealed class HttpServer
                 address.Origin = app.Urls.Single().TrimEnd('/')
             );
         App = app;
+        phases?.Mark("httpRoutes");
     }
+
+    /// <summary>
+    /// Host arguments that load the default configuration files once without watching them.
+    /// Reload-on-change makes the builder watch its content root, the installation root,
+    /// recursively: on Linux one inotify watch per directory, added synchronously during
+    /// builder creation, so startup time grows with the installation's directory count and
+    /// file-system cache state. Main reads no reloadable host configuration.
+    /// </summary>
+    internal static string[] HostArguments(string[] args) =>
+        ["--hostBuilder:reloadConfigOnChange=false", .. args];
 
     private static bool Authorized(HttpRequest request, string token, string derived)
     {

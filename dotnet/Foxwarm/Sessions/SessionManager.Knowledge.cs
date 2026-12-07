@@ -17,7 +17,7 @@ internal sealed partial class SessionManager
     )
     {
         if (!Accepting)
-            throw new InvalidOperationException("Host is shutting down.");
+            throw new HostShuttingDownException();
         parent = AgentCatalog.InheritName(parent);
         await agents.SetInheritAsync(name, parent);
         TopologyChanged?.Invoke();

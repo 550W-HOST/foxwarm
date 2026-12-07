@@ -148,7 +148,7 @@ internal sealed partial class SessionManager
                         && owner.Entry.CanSettleDuringShutdown
                 )
             )
-                throw new InvalidOperationException("Host is shutting down.");
+                throw new HostShuttingDownException();
             foreach (var id in ids)
             {
                 if (
@@ -228,7 +228,7 @@ internal sealed partial class SessionManager
         lock (lifecycle)
         {
             if (!accepting)
-                throw new InvalidOperationException("Host is shutting down.");
+                throw new HostShuttingDownException();
             foreach (var id in ids)
                 if (deletionClaims.TryGetValue(id, out var claim) && claim != operation)
                     throw new SessionDeletionException(

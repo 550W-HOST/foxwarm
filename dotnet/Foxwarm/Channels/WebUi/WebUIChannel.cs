@@ -82,6 +82,22 @@ internal sealed partial class WebUIChannel(
                         )
                         .ExecuteAsync(context);
                 }
+                catch (HostShuttingDownException) when (!context.Response.HasStarted)
+                {
+                    // Main is stopping; the same request succeeds against the restarted Main.
+                    context.Response.Headers.RetryAfter = "5";
+                    await Results
+                        .Json(
+                            new JsonObject
+                            {
+                                ["error"] = "Main server is shutting down.",
+                                ["code"] = "MAIN_SERVER_STOPPING",
+                                ["retryable"] = true,
+                            },
+                            statusCode: 503
+                        )
+                        .ExecuteAsync(context);
+                }
                 catch (BadHttpRequestException error) when (!context.Response.HasStarted)
                 {
                     await Results

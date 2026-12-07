@@ -67,7 +67,7 @@ internal sealed partial class SessionManager
             lock (lifecycle)
             {
                 if (!accepting && !acceptedTimer)
-                    throw new InvalidOperationException("Host is shutting down.");
+                    throw new HostShuttingDownException();
                 identityMoveClaims.TryGetValue(requestedId, out moving);
                 identities.TryGetValue(requestedId, out slot);
             }
@@ -95,7 +95,7 @@ internal sealed partial class SessionManager
             lock (lifecycle)
             {
                 if (!accepting && !acceptedTimer)
-                    throw new InvalidOperationException("Host is shutting down.");
+                    throw new HostShuttingDownException();
                 identityMoveClaims.TryGetValue(requestedId, out moving);
                 if (moving is null && canonical is not null)
                     identityMoveClaims.TryGetValue(canonical, out moving);
@@ -398,7 +398,7 @@ internal sealed partial class SessionManager
         lock (lifecycle)
         {
             if (!accepting)
-                throw new InvalidOperationException("Host is shutting down.");
+                throw new HostShuttingDownException();
             var completion = new TaskCompletionSource(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );

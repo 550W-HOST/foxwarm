@@ -205,7 +205,7 @@ internal sealed class MainHost : IAsyncDisposable
                 var builder = Host.CreateApplicationBuilder(
                     new HostApplicationBuilderSettings
                     {
-                        Args = args,
+                        Args = HttpServer.HostArguments(args),
                         ContentRootPath = paths?.ApplicationRoot ?? AppContext.BaseDirectory,
                     }
                 );
@@ -226,9 +226,9 @@ internal sealed class MainHost : IAsyncDisposable
                 http.Address,
                 http.WebUiEnabled,
                 http.BindAddress,
-                http.Desktop
+                http.Desktop,
+                phases
             );
-            phases?.Mark("http");
             if (server.WebUiEnabled)
             {
                 new WebUIChannel(sessions, runtime, router, terminals, server.Downloads).Register(

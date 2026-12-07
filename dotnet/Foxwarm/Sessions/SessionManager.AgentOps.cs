@@ -48,7 +48,7 @@ internal sealed partial class SessionManager
     {
         await EnsureIdentityStartupAsync();
         if (!accepting)
-            throw new InvalidOperationException("Host is shutting down.");
+            throw new HostShuttingDownException();
         if (creator is not null && guestTemplate is not null)
             throw new InvalidOperationException("A guest Agent has no creating Session.");
         var creatorAgent = creator?.Agent ?? guestTemplate;
@@ -543,7 +543,7 @@ internal sealed partial class SessionManager
         if (selfSend && string.IsNullOrEmpty(toolScriptRunId))
             throw new InvalidDataException("A Session cannot send to itself.");
         if (!accepting)
-            throw new InvalidOperationException("Host is shutting down.");
+            throw new HostShuttingDownException();
         var sourceParent = source.Metadata().ParentSessionId;
         var targetParent = target.Metadata().ParentSessionId;
         var relation =
@@ -713,7 +713,7 @@ internal sealed partial class SessionManager
             );
         using var membership = BeginAgentAdmission(agentName);
         if (!accepting)
-            throw new InvalidOperationException("Host is shutting down.");
+            throw new HostShuttingDownException();
         if (!agents.Exists(agentName))
             throw new InvalidDataException($"Agent '{agentName}' does not exist.");
         ValidateNewSessionName(sessionName);

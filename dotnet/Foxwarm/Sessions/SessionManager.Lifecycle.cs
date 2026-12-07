@@ -15,7 +15,7 @@ internal sealed partial class SessionManager
     public async Task<ClearHistoryResult> ClearAsync(SessionOwner owner)
     {
         if (!Accepting)
-            throw new InvalidOperationException("Host is shutting down.");
+            throw new HostShuttingDownException();
         using var mutation = BeginOwnerMutation(owner);
         if (!owner.Entry.TryBeginHistoryMutation(out var busy, out var captured))
             throw new InvalidOperationException("Session history change is already in progress.");
@@ -111,7 +111,7 @@ internal sealed partial class SessionManager
         ClaudeRuntimeState.RequireFoxwarm(parent, "Fork");
         using var membership = BeginAgentAdmission(parent.Agent);
         if (!Accepting)
-            throw new InvalidOperationException("Host is shutting down.");
+            throw new HostShuttingDownException();
         var original = await parent.Entry.SaveLane.CaptureForkAsync(
             parent.Archive.EffectiveBlockHighWater
         );

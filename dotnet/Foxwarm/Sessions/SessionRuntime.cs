@@ -178,7 +178,7 @@ internal sealed class SessionRuntime(SessionManager manager)
             () =>
             {
                 if (!manager.Accepting)
-                    throw new InvalidOperationException("Host is shutting down.");
+                    throw new HostShuttingDownException();
             },
             wake,
             shape
