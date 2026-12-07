@@ -919,15 +919,20 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Proposals.CancelRuns();
         // Detached runs do not survive the process; end them before draining their owners.
         ToolScript.CancelDetached();
+        SessionOwner[] current;
         lock (lifecycle)
         {
             accepting = false;
-            foreach (var session in sessions.Values)
+            current = sessions.Values.ToArray();
+            foreach (var session in current)
             {
                 session.Registry.Runner.CloseAdmission();
                 session.Compactor.StopIdleScheduling();
             }
         }
+        // All owners are fenced before provider cancellation runs transport callbacks.
+        foreach (var session in current)
+            session.Registry.Runner.CancelPendingProvider();
         admissionStop.Cancel();
         waitTimeouts.Stop();
         waitLiveness.Stop();

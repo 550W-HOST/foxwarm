@@ -29,8 +29,9 @@ public sealed class SessionTurnRunner
     {
         lock (lifecycle)
             closing = true;
-        providerShutdown.Cancel();
     }
+
+    internal void CancelPendingProvider() => providerShutdown.Cancel();
 
     internal void AssertCanContinue()
     {
@@ -45,6 +46,7 @@ public sealed class SessionTurnRunner
     )
     {
         CloseAdmission();
+        CancelPendingProvider();
         lock (lifecycle)
         {
             return shutdown ??= DrainAsync(
