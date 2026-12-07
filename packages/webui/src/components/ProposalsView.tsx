@@ -5,7 +5,7 @@ import { WorkbenchHeaderDragArea, WorkbenchPaneControls, WorkbenchTabClose, Work
 import Select from './Select'
 import ProposalDetailPanel from './ProposalDetailPanel'
 import AgentReviewPanel from './AgentReviewPanel'
-import { ProposalChip, PROPOSAL_STATUSES, proposalKindLabel, proposalStatusLabel } from './proposalLabels'
+import { ProposalChip, ProposalText, PROPOSAL_STATUSES, proposalKindLabel, proposalStatusLabel } from './proposalLabels'
 import { formatDateTime } from '../i18n'
 import { useI18n } from '../i18n/react'
 import { proposalsApi, useProposalRead, type Proposal, type ProposalAgent, type ProposalList } from '../proposals'
@@ -125,7 +125,7 @@ export default function ProposalsView({ onBack, onOpenSession: navigateToSession
   const row = (proposal: Proposal) => <button key={proposal.id} type="button" data-proposal-row={proposal.id} data-selected={panel?.kind === 'proposal' && panel.id === proposal.id || undefined}
     className="proposals-row" onClick={() => setPanel({ kind: 'proposal', id: proposal.id })}>
     <div className="proposals-row-main">
-      <div className="proposals-row-rule" title={proposal.rule}>{proposal.rule}</div>
+      <div className="proposals-row-rule" title={proposal.rule}><ProposalText text={proposal.rule} /></div>
       <div className="proposals-row-meta">
         <span>{proposal.kind === 'note' ? proposal.target.about : proposal.targetLabel}</span>
         <span>{proposal.source === 'facts' ? t('proposals.source.facts') : proposal.sourceSessionId ? t('proposals.fromSession', { session: proposal.sourceSessionId }) : t('proposals.source.review')}</span>

@@ -43,6 +43,8 @@ The administrator's side of [memory and skill proposals](./proposals.md) in the 
 - **Note.** Accept becomes Hand off as a task, with a Session selector defaulting to `<agent>/main` and an optional note.
 - **Edit and accept.** Each replacement shows the text it replaces and an editable replacement (a new skill file: its content); the server revalidates and an error stays in the panel. Edited decisions show an Edited chip and the applied version.
 - **Reject** takes an optional reason, which later reviews see.
+- Rules and reasons are plain text except Markdown code spans, which show as inline code with the theme's inline-code fill (`ProposalText`), the same fill assistant replies use.
+- The rebase confirmation uses the confirmations' full `bg-fw-overlay` backdrop and focuses Apply; Escape and an outside press cancel.
 - Status never comes from Session rows ([D-proposals-review-job](./proposals.md#d-proposals-review-job), [D-request-prefix-stability](../overview.md#d-request-prefix-stability)): the bar reads the review route once when the Chat opens, then only while a review it knows of runs.
 
 ## Copy and i18n

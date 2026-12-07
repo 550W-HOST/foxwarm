@@ -16,7 +16,7 @@ import {
   type Proposal,
   type ProposalDetail,
 } from '../proposals'
-import { ProposalChip, proposalKindLabel, proposalStatusLabel, useDecidedBy } from './proposalLabels'
+import { ProposalChip, ProposalText, proposalKindLabel, proposalStatusLabel, useDecidedBy } from './proposalLabels'
 
 type Mode = 'view' | 'edit' | 'reject' | 'rebase'
 
@@ -158,7 +158,9 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
   }
 
   const rebaseDialog = mode === 'rebase' && preview && proposal && createPortal(
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay/40 p-4" role="presentation" onMouseDown={event => { if (event.target === event.currentTarget && !busy) setMode('view') }}>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay p-4" role="presentation" data-proposal-rebase-backdrop
+      onMouseDown={event => { if (event.target === event.currentTarget && !busy) setMode('view') }}
+      onKeyDown={event => { if (event.key === 'Escape' && !busy) { event.stopPropagation(); setMode('view') } }}>
       <div role="dialog" aria-modal="true" aria-labelledby="proposal-rebase-title" className="proposals-dialog" data-proposal-rebase-dialog>
         <h3 id="proposal-rebase-title">{t('proposals.rebase.title')}</h3>
         <p className="proposals-dialog-sub">{t('proposals.rebase.body', { target: proposal.targetLabel })}</p>
@@ -171,7 +173,7 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
         {error && <p role="alert" className="mt-3 text-sm text-fw-danger">{error}</p>}
         <div className="proposals-actions justify-end">
           <button type="button" className="task-button" disabled={busy} onClick={() => setMode('view')}>{t('common.cancel')}</button>
-          <button type="button" className="task-button task-primary" data-proposal-rebase-confirm disabled={busy} onClick={() => void accept({ rebase: true })}>{busy ? t('proposals.action.applying') : t('proposals.rebase.confirm')}</button>
+          <button type="button" autoFocus className="task-button task-primary" data-proposal-rebase-confirm disabled={busy} onClick={() => void accept({ rebase: true })}>{busy ? t('proposals.action.applying') : t('proposals.rebase.confirm')}</button>
         </div>
       </div>
     </div>, document.body)
@@ -188,8 +190,8 @@ export default function ProposalDetailPanel({ id, onClose, onOpenSession, onOpen
     {loading && !detail ? <p role="status" className="text-sm text-fw-text-muted">{t('proposals.detail.loading')}</p>
       : loadError && !detail ? <p role="alert" className="text-sm text-fw-danger">{loadError}</p>
       : proposal && preview && <>
-        <h4 className="tasks-detail-title" data-proposal-rule>{proposal.rule}</h4>
-        <p className="text-sm text-fw-text-muted">{proposal.reason}</p>
+        <h4 className="tasks-detail-title" data-proposal-rule><ProposalText text={proposal.rule} /></h4>
+        <p className="text-sm text-fw-text-muted"><ProposalText text={proposal.reason} /></p>
         {notice && <p role="status" className="proposals-banner" data-tone={notice.tone} data-proposal-notice>{notice.text}</p>}
         {undecided && preview.state === 'rebase' && <p className="proposals-banner" data-tone="warning" data-proposal-preview="rebase">{t('proposals.preview.rebase')}</p>}
         {undecided && preview.state === 'stale' && <p className="proposals-banner" data-tone="danger" data-proposal-preview="stale">{t('proposals.preview.stale')}{preview.message ? <span className="mt-1 block text-xs opacity-80">{preview.message}</span> : null}</p>}
