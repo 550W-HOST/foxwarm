@@ -20,7 +20,7 @@ Lessons that would improve an Agent's memory or skills are proposed by a model a
 - Facts are grouped across the inheritance family; a proposal may target the shared Agent even when its facts came from one member.
 - Sessions filing proposals themselves (`ctl memory propose`) is deferred.
 
-**User decisions (2026-12-07)** amend v1:
+**User decisions (2026-12-07, q-f4e6fc0835)** amend v1:
 
 - The administrator WebUI gets a Proposals view covering everything `/proposals` and `/review` do, plus editing a proposal before accepting it and a per-Agent place to turn review on. Scoped identities see neither proposals nor actions.
 - Models get `ctl` access: list, show, accept, reject, fact promotion and `session review`, and the `review` flag of `session stop`. Changing review settings stays user-only (`proposals settings` has user ingress only).
