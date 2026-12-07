@@ -180,26 +180,6 @@ export default function SessionUiSettingsMenu({
               className="flex min-h-11 w-full items-center gap-3 rounded-md px-3 text-left text-sm text-fw-text hover:bg-fw-hover"><Icon size={16} />{label}</button>)}
           </div>}
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
-            <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.input')}</div>
-            <div className="flex gap-1">
-              {([
-                { value: 'modEnter' as const, label: `${modifierLabel}+Enter` },
-                { value: 'enter' as const, label: 'Enter' },
-              ]).map(option => (
-                <button
-                  key={option.value}
-                  type="button"
-                  onClick={() => onSendKeyModeChange(option.value)}
-                  className={`flex-1 rounded px-2 py-1 text-xs ${sendKeyMode === option.value ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}
-                  title={t('sessionMenu.sendKey', { key: option.label })}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
             <div className="space-y-1">
               <fieldset className="pb-2">
@@ -230,10 +210,14 @@ export default function SessionUiSettingsMenu({
                 <button type="button" role="switch" aria-checked={showTurnRail} onClick={() => writeShowTurnRail(!showTurnRail)} className={toggleRowClass}>
                   <span>{t('turnRail.show')}</span>{toggle(showTurnRail)}
                 </button>
+                {/* A sub-option of the turn scrollbar: indented under it, and hidden while the rail is off,
+                    like the Conversation-only switches above, because the range only applies to a shown rail. */}
                 {showTurnRail && (
-                  <button type="button" role="switch" aria-checked={turnRailRange === 'all'} onClick={() => writeTurnRailRange(turnRailRange === 'all' ? 'nearby' : 'all')} className={toggleRowClass}>
-                    <span>{t('turnRail.showAll')}</span>{toggle(turnRailRange === 'all')}
-                  </button>
+                  <div data-session-ui-turn-rail-range className="ml-3 border-l border-fw-border pl-1">
+                    <button type="button" role="switch" aria-checked={turnRailRange === 'all'} onClick={() => writeTurnRailRange(turnRailRange === 'all' ? 'nearby' : 'all')} className={toggleRowClass}>
+                      <span>{t('turnRail.showAll')}</span>{toggle(turnRailRange === 'all')}
+                    </button>
+                  </div>
                 )}
               </> : (
                 <button
@@ -253,7 +237,7 @@ export default function SessionUiSettingsMenu({
             </div>
           </div>
 
-          {/* Rarely needed: message metadata and the Session's debug snapshot; on a phone also usage. */}
+          {/* Rarely needed: message metadata, the send key and the Session's debug snapshot; on a phone also usage. */}
           <details data-session-ui-advanced className="px-4 py-3">
             <summary className="cursor-pointer select-none text-xs font-medium text-fw-text-muted hover:text-fw-text">{t('sessionMenu.advanced')}</summary>
             <div className="mt-2 space-y-1">
@@ -261,6 +245,27 @@ export default function SessionUiSettingsMenu({
               <button type="button" onClick={() => onShowUserMessageMetadataChange(!showUserMessageMetadata)} className={toggleRowClass}>
                 <span>{t('sessionMenu.showMetadata')}</span>{toggle(showUserMessageMetadata)}
               </button>
+              <fieldset data-session-ui-send-key className="pb-1">
+                <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.input')}</legend>
+                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.input')}>
+                  {([
+                    { value: 'modEnter' as const, label: `${modifierLabel}+Enter` },
+                    { value: 'enter' as const, label: 'Enter' },
+                  ]).map(option => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={sendKeyMode === option.value}
+                      onClick={() => onSendKeyModeChange(option.value)}
+                      className={`flex-1 rounded px-2 py-1 text-xs ${sendKeyMode === option.value ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}
+                      title={t('sessionMenu.sendKey', { key: option.label })}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>
               {onOpenDebugInfo && <button
                 type="button"
                 onClick={() => {
