@@ -46,6 +46,66 @@ internal static class TargetFileContent
     {
         RequirePath(path);
         var stat = await operations.StatAsync(path, token);
+        return await ReadKnownAsync(
+            stat,
+            (offset, count) => operations.ReadAsync(path, offset, count, token),
+            limit,
+            beforeMaterialize,
+            chunkSize,
+            requireRegular,
+            boundRequests
+        );
+    }
+
+    /// <summary>
+    /// Reads a whole file to edit it. A file shorter than one chunk is one read; a longer or
+    /// empty one, or a failed read, falls back to <see cref="ReadAsync"/>'s stat, so its result
+    /// and error text are what that stat-first read reports.
+    /// </summary>
+    internal static async Task<byte[]> ReadWholeAsync(
+        ITargetFileOperations operations,
+        string path,
+        CancellationToken token
+    )
+    {
+        RequirePath(path);
+        byte[] first;
+        try
+        {
+            first = await operations.ReadAsync(path, 0, ChunkBytes, token);
+        }
+        catch (Foxwarm.Nodes.NodeProviderException)
+        {
+            // The stat-first read's own failure (missing, not a regular file, denied), or the
+            // same read failure again.
+            return await ReadAsync(operations, path, int.MaxValue, token);
+        }
+        // Reached the end of a nonempty file. Empty data could also be a target that reads a
+        // directory as empty, which the stat-first read refuses.
+        if (first.Length is > 0 and < ChunkBytes)
+            return first;
+        var stat = await operations.StatAsync(path, token);
+        return await ReadKnownAsync(
+            stat,
+            (offset, count) =>
+                offset == 0 && count == ChunkBytes
+                    ? Task.FromResult(first)
+                    : operations.ReadAsync(path, offset, count, token),
+            int.MaxValue
+        );
+    }
+
+    /// <summary>The stat-first read with a stat the caller already holds.</summary>
+    internal static async Task<byte[]> ReadKnownAsync(
+        TargetFileStat stat,
+        Func<long, int, Task<byte[]>> readAt,
+        long limit,
+        Action<long>? beforeMaterialize = null,
+        int chunkSize = ChunkBytes,
+        bool requireRegular = false,
+        bool boundRequests = false
+    )
+    {
         if (stat.Kind == "directory" || requireRegular && stat.Kind != "file")
             throw new IOException("Source path is not a regular file.");
         if (stat.Size > limit || stat.Size > int.MaxValue)
@@ -58,7 +118,7 @@ internal static class TargetFileContent
             var requested = boundRequests
                 ? (int)Math.Min(chunkSize, limit + 1 - offset)
                 : chunkSize;
-            var chunk = await operations.ReadAsync(path, offset, requested, token);
+            var chunk = await readAt(offset, requested);
             if (chunk.Length > bytes.Length - offset)
                 throw new IOException("Source file changed or returned incomplete data.");
             chunk.CopyTo(bytes, offset);

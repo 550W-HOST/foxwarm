@@ -4,6 +4,9 @@ using Foxwarm.Nodes;
 
 namespace Foxwarm.Tools;
 
+// Target (Provider) file requests are each one adapter round trip, so a tool call asks each
+// question once: one stat answers existence, kind and size, and a file's first read also
+// supplies its image header and, up to the full-read limit, its whole content.
 public sealed partial class WorkspaceTools
 {
     private async Task<TargetFileStat?> TargetStatAsync(string path, CancellationToken token)
@@ -18,30 +21,11 @@ public sealed partial class WorkspaceTools
         }
     }
 
-    private async Task<bool> DirectoryExistsAsync(string path, CancellationToken token) =>
+    // A target path answers whether anything exists there from one stat.
+    private async Task<bool> PathExistsAsync(string path, CancellationToken token) =>
         targetFiles is null
-            ? Directory.Exists(path)
-            : (await TargetStatAsync(path, token))?.Kind == "directory";
-
-    private async Task<bool> FileExistsAsync(string path, CancellationToken token) =>
-        targetFiles is null
-            ? File.Exists(path)
-            : (await TargetStatAsync(path, token)) is { Kind: not "directory" };
-
-    private async Task<bool> RegularFileAsync(string path, CancellationToken token) =>
-        targetFiles is null
-            ? RegularFile(path)
-            : (await TargetStatAsync(path, token)) is { Kind: not "directory" };
-
-    private async Task<long> SizeAsync(string path, CancellationToken token) =>
-        targetFiles is null
-            ? new FileInfo(path).Length
-            : (await targetFiles.StatAsync(path, token)).Size;
-
-    private Task<string> ParentAsync(string path, CancellationToken token) =>
-        targetFiles is null
-            ? Task.FromResult(Path.GetDirectoryName(path)!)
-            : targetFiles.ParentAsync(path, token);
+            ? File.Exists(path) || Directory.Exists(path)
+            : await TargetStatAsync(path, token) is not null;
 
     private async Task MakeDirectoryAsync(string path, CancellationToken token)
     {
@@ -51,6 +35,11 @@ public sealed partial class WorkspaceTools
             await targetFiles.MakeDirectoryAsync(path, token);
     }
 
+    private Task<string> ParentAsync(string path, CancellationToken token) =>
+        targetFiles is null
+            ? Task.FromResult(Path.GetDirectoryName(path)!)
+            : targetFiles.ParentAsync(path, token);
+
     private async Task RemoveFileAsync(string path, CancellationToken token)
     {
         if (targetFiles is null)
@@ -59,34 +48,113 @@ public sealed partial class WorkspaceTools
             await targetFiles.RemoveAsync(path, token);
     }
 
-    private async Task<byte[]> ReadHeaderAsync(string path, CancellationToken token)
+    private async Task<JsonObject> ReadTargetAsync(
+        string path,
+        string display,
+        double? first,
+        double? last,
+        CancellationToken token
+    )
     {
-        var count = (int)
-            Math.Min(Foxwarm.Images.RasterImageMime.HeaderBytes, await SizeAsync(path, token));
-        if (targetFiles is not null)
-            return await targetFiles.ReadAsync(path, 0, count, token);
-        await using var stream = new FileStream(
-            path,
-            FileMode.Open,
-            FileAccess.Read,
-            FileShare.ReadWrite,
-            4096,
-            FileOptions.Asynchronous
+        var files = targetFiles!;
+        var stat = await TargetStatAsync(path, token);
+        if (stat is null)
+        {
+            if (Programmatic)
+                throw new FileNotFoundException("Regular file or directory not found.", path);
+            return Error("Regular file or directory not found.");
+        }
+        JsonObject result;
+        if (stat.Kind == "directory")
+        {
+            ScriptBudget?.Charge(32L * MaxBytes);
+            var entries = (await files.ReadDirectoryAsync(path, token))
+                .OrderBy(
+                    entry => entry.Name,
+                    StringComparer.Create(CultureInfo.GetCultureInfo("en-US"), false)
+                )
+                .ToArray();
+            result = new JsonObject
+            {
+                ["output"] = FileToolCore.FormatDirectory(display, first, last, entries),
+            };
+            ReportPaths((display, path));
+            return result;
+        }
+        var reader = new TargetReadPrefix(files, path, stat.Size);
+        var mime = Foxwarm.Images.RasterImageMime.Detect(
+            await reader.ReadAsync(
+                0,
+                (int)Math.Min(Foxwarm.Images.RasterImageMime.HeaderBytes, stat.Size),
+                token
+            )
         );
-        var header = new byte[count];
-        var read = await stream.ReadAtLeastAsync(
-            header,
-            count,
-            throwOnEndOfStream: false,
-            cancellationToken: token
-        );
-        return header[..read];
+        ScriptBudget?.Charge(mime is not null ? checked(12L * stat.Size) : 32L * MaxBytes);
+        JsonObject? data = null;
+        result = mime is not null
+            ? new JsonObject
+            {
+                ["output"] = "[Image loaded: " + display + "]",
+                ["mimeType"] = mime,
+                ["inlineData"] = new JsonObject
+                {
+                    ["mimeType"] = mime,
+                    ["data"] = Convert.ToBase64String(
+                        await TargetFileContent.ReadKnownAsync(
+                            stat,
+                            (offset, count) => reader.ReadAsync(offset, count, token),
+                            int.MaxValue
+                        )
+                    ),
+                },
+            }
+            : new JsonObject
+            {
+                ["output"] = await FileToolCore.ReadContent(
+                    path,
+                    display,
+                    stat.Size,
+                    first,
+                    last,
+                    (offset, count) => reader.ReadAsync(offset, count, token),
+                    Programmatic ? value => data = value : null
+                ),
+            };
+        if (data is not null)
+            foreach (var (key, value) in data)
+                result[key] = value?.DeepClone();
+        ReportPaths((display, path));
+        return result;
     }
 
-    private Task<byte[]> ReadBytesAsync(string path, CancellationToken token) =>
-        targetFiles is null
-            ? File.ReadAllBytesAsync(path, token)
-            : TargetFileContent.ReadAsync(targetFiles, path, int.MaxValue, token);
+    /// <summary>
+    /// Serves one read call's byte ranges from the file's first read where it can. That read
+    /// covers the whole file up to the full-read limit (otherwise its first 64 KiB) plus one byte
+    /// that shows whether it reached the end of the file. Other ranges go to the target.
+    /// </summary>
+    private sealed class TargetReadPrefix(ITargetFileOperations files, string path, long size)
+    {
+        private const int FullReadBytes = 1024 * 1024;
+        private const int PrefixBytes = 64 * 1024;
+        private readonly int requested = (int)
+            Math.Min(
+                (size <= FullReadBytes ? size : PrefixBytes) + 1,
+                TargetFileContent.ChunkBytes
+            );
+        private byte[]? prefix;
+
+        internal async Task<byte[]> ReadAsync(long offset, int count, CancellationToken token)
+        {
+            prefix ??= await files.ReadAsync(path, 0, requested, token);
+            var end = offset + count;
+            // A short first read reached the end of the file: every range is answered by it.
+            if (end <= prefix.Length || prefix.Length < requested)
+                return offset >= prefix.Length
+                    ? []
+                    : prefix[(int)offset..(int)Math.Min(end, prefix.Length)];
+            return await files.ReadAsync(path, offset, count, token);
+        }
+    }
 
     private async Task<JsonObject?> WriteTargetAsync(
         string path,
@@ -98,12 +166,15 @@ public sealed partial class WorkspaceTools
         CancellationToken token
     )
     {
-        var parent = await targetFiles!.ParentAsync(path, token);
+        // The parent is needed only to create it or to explain a missing one.
         if (createDirs)
-            await targetFiles.MakeDirectoryAsync(parent, token);
+            await targetFiles!.MakeDirectoryAsync(
+                await targetFiles.ParentAsync(path, token),
+                token
+            );
         try
         {
-            await targetFiles.WriteAsync(
+            await targetFiles!.WriteAsync(
                 path,
                 System.Text.Encoding.UTF8.GetBytes(content),
                 overwrite ? "w" : "wx",
@@ -120,6 +191,7 @@ public sealed partial class WorkspaceTools
         catch (NodeProviderException error)
             when (!createDirs && error.Code is "ENOENT" or "ENOTDIR")
         {
+            var parent = await targetFiles.ParentAsync(path, token);
             var stat = await TargetStatAsync(parent, token);
             if (stat is null)
                 return Error(
@@ -131,38 +203,5 @@ public sealed partial class WorkspaceTools
             throw;
         }
         return null;
-    }
-
-    private async Task<string> ReadFormattedAsync(
-        string path,
-        string display,
-        double? first,
-        double? last,
-        CancellationToken token,
-        Action<JsonObject>? data
-    )
-    {
-        if (targetFiles is null)
-            return await FileToolCore.Read(path, display, first, last, token, data);
-        var stat = await targetFiles.StatAsync(path, token);
-        if (stat.Kind == "directory")
-        {
-            var entries = (await targetFiles.ReadDirectoryAsync(path, token))
-                .OrderBy(
-                    entry => entry.Name,
-                    StringComparer.Create(CultureInfo.GetCultureInfo("en-US"), false)
-                )
-                .ToArray();
-            return FileToolCore.FormatDirectory(display, first, last, entries);
-        }
-        return await FileToolCore.ReadContent(
-            path,
-            display,
-            stat.Size,
-            first,
-            last,
-            (offset, count) => targetFiles.ReadAsync(path, offset, count, token),
-            data
-        );
     }
 }

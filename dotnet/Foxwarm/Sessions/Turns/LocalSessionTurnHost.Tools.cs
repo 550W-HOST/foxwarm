@@ -82,6 +82,7 @@ public sealed partial class LocalSessionTurnHost
                 }
             if (tools is SessionToolExecutor settling)
                 await settling.SettleApprovalsAsync(preparation, token).ConfigureAwait(false);
+            var parallel = Math.Min(4, end - start);
             async Task WorkAsync()
             {
                 while (true)
@@ -89,20 +90,22 @@ public sealed partial class LocalSessionTurnHost
                     var index = Interlocked.Increment(ref next);
                     if (index >= end)
                         return;
+                    // A member queued behind the parallel limit starts later than its
+                    // preparation: it discovers its Node again.
+                    var prepared = preparation[index - start];
+                    if (index - start >= parallel && prepared?.Resolution is not null)
+                        prepared = prepared with { Resolution = null };
                     results[index] = await ExecutePlannedToolAsync(
                             planned[index],
                             token,
-                            preparation[index - start],
+                            prepared,
                             index,
                             planned.Count
                         )
                         .ConfigureAwait(false);
                 }
             }
-            var workers = Enumerable
-                .Range(0, Math.Min(4, end - start))
-                .Select(_ => WorkAsync())
-                .ToArray();
+            var workers = Enumerable.Range(0, parallel).Select(_ => WorkAsync()).ToArray();
             await Task.WhenAll(workers).ConfigureAwait(false);
             for (var index = start; index < end; index++)
             {

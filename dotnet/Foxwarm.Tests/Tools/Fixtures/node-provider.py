@@ -31,6 +31,8 @@ if mode == "hang":
     time.sleep(20)
 if mode == "slow":
     time.sleep(0.4)
+if (root / "request-delay").exists():
+    time.sleep(float((root / "request-delay").read_text()))
 if mode == "exit":
     sys.stderr.write("private launcher diagnostic")
     sys.exit(7)
@@ -95,6 +97,9 @@ try:
                  {"id": "offline", "type": "fixture", "availability": "offline", "filesystem": "read"}]
         if (root / "exec-env").exists():
             nodes[0]["execEnv"] = True
+        if (root / "target-readonly").exists():
+            nodes[0]["filesystem"] = "read"
+            nodes[0]["exec"] = False
         if (root / "exec-stop").exists():
             nodes[0]["execStop"] = True
         if mode == "duplicate":

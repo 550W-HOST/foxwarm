@@ -51,7 +51,7 @@ public sealed partial class WorkspaceTools
                     var path = ResolvePatchPath(operation.Path, operation.Action == "add");
                     if (operation.Action == "add")
                     {
-                        if (await FileExistsAsync(path, ct) || await DirectoryExistsAsync(path, ct))
+                        if (await PathExistsAsync(path, ct))
                             throw new InvalidDataException(
                                 $"Cannot add file that already exists: {operation.Path}"
                             );
@@ -62,7 +62,7 @@ public sealed partial class WorkspaceTools
                     }
                     else if (operation.Action == "delete")
                     {
-                        if (targetFiles is null && !await RegularFileAsync(path, ct))
+                        if (targetFiles is null && !RegularFile(path))
                             throw new InvalidDataException($"Regular file not found: {path}");
                         if (targetFiles is not null && await TargetStatAsync(path, ct) is null)
                             throw new InvalidDataException(
@@ -150,11 +150,11 @@ public sealed partial class WorkspaceTools
 
     private async Task<string> ReadPatchFileAsync(string path, CancellationToken ct)
     {
-        if (targetFiles is null && !await RegularFileAsync(path, ct))
+        if (targetFiles is null && !RegularFile(path))
             throw new InvalidDataException($"Regular file not found: {path}");
         if (targetFiles is not null)
             return StrictUtf8.GetString(
-                await TargetFileContent.ReadAsync(targetFiles, path, int.MaxValue, ct)
+                await TargetFileContent.ReadWholeAsync(targetFiles, path, ct)
             );
         await using var stream = new FileStream(
             path,

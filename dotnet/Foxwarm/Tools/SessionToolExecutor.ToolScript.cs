@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.ToolScript;
 
@@ -156,6 +157,9 @@ internal sealed partial class SessionToolExecutor
                     effectiveDetach,
                     rootCallId
                 );
+                // The subcall's Node discovery here is the one its execution reuses.
+                var resolution = new ToolCallResolution();
+                using var calling = NodeProviderRegistry.EnterToolCall(resolution);
                 try
                 {
                     var resolved = await registry.ResolveAsync(
@@ -191,7 +195,8 @@ internal sealed partial class SessionToolExecutor
                         },
                         currentToken,
                         scriptDelivery: subCallDelivery,
-                        command: command
+                        command: command,
+                        resolution: resolution
                     );
                     if (execution.SessionMessages is { Count: > 0 } deliveries)
                         foreach (var delivery in deliveries.OfType<JsonObject>())

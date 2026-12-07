@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tools;
@@ -105,6 +106,8 @@ internal sealed partial class SessionToolExecutor(
                     ApprovalWorkingDirectory(resolved)
                 );
                 var record = await AwaitApprovalAsync(pending, token);
+                // The effect follows a wait of unbounded length: discover its Node again.
+                NodeProviderRegistry.ForgetToolCallResolution();
                 if (invocation.Value is { } current)
                     current.Approval = SessionManager.ApprovalMeta(record);
                 gate.Add(SessionManager.ApprovalOutcome(pending, record));
@@ -268,12 +271,16 @@ internal sealed partial class SessionToolExecutor(
                 return new(ToolFailure.Result(error.Message));
             }
         }
+        // Every member of the segment waits for its approvals, so none starts with the Node
+        // descriptor it resolved before that wait.
+        var waited = preparations.Any(prepared => prepared?.Pending is not null);
         var settled = await Task.WhenAll(preparations.Select(Settle));
         for (var index = 0; index < settled.Length; index++)
             preparations[index] = settled[index] is { } value
                 ? value with
                 {
                     Target = preparations[index]?.Target,
+                    Resolution = waited ? null : value.Resolution,
                 }
                 : null;
     }
@@ -389,6 +396,10 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         JsonObject? target = null;
+        // Preparation starts the call: its Node discovery is the one the execution reuses, unless
+        // the call waits first (see SettleApprovalsAsync and the turn host's segment workers).
+        var resolution = new ToolCallResolution();
+        using var calling = NodeProviderRegistry.EnterToolCall(resolution);
         try
         {
             var args =
@@ -404,7 +415,7 @@ internal sealed partial class SessionToolExecutor(
             try
             {
                 await AuthorizeAsync(resolved, token, target);
-                return null;
+                return new(null, Resolution: resolution);
             }
             catch (ToolApprovalRequiredException required)
             {
@@ -501,9 +512,15 @@ internal sealed partial class SessionToolExecutor(
         int? total = null,
         string? scriptDelivery = null,
         TurnToolPreparation? approved = null,
-        string? command = null
+        string? command = null,
+        ToolCallResolution? resolution = null
     )
     {
+        // One Provider Node discovery per call: a caller that already started the call (a
+        // ToolScript subcall, a prepared exec) passes the descriptors it resolved.
+        using var calling = NodeProviderRegistry.EnterToolCall(
+            resolution ?? approved?.Resolution ?? new()
+        );
         await sessions.WaitForIdentityMutationAsync(hosted.Id, token);
         hosted.Entry.RequireIdentityAuthority();
         var previous = invocation.Value;
@@ -1504,7 +1521,9 @@ internal sealed record TurnToolPreparation(
     PendingToolApproval? Pending = null,
     ToolApprovalGrant? Grant = null,
     JsonObject? Approval = null,
-    JsonObject? Target = null
+    JsonObject? Target = null,
+    // The Node descriptors preparation resolved, for an execution that starts without waiting.
+    ToolCallResolution? Resolution = null
 );
 
 internal sealed record TurnToolExecution(

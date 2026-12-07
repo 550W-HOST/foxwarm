@@ -218,10 +218,9 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
                 var first = Bound("startLine");
                 var last = Bound("endLine");
                 var path = ResolveReadWrite(pathText, read: true);
-                if (
-                    !await DirectoryExistsAsync(path, cancellationToken)
-                    && !await RegularFileAsync(path, cancellationToken)
-                )
+                if (targetFiles is not null)
+                    return await ReadTargetAsync(path, pathText, first, last, cancellationToken);
+                if (!Directory.Exists(path) && !RegularFile(path))
                 {
                     if (Programmatic)
                         throw new FileNotFoundException(
@@ -230,18 +229,16 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
                         );
                     return Error("Regular file or directory not found.");
                 }
-                var directory = await DirectoryExistsAsync(path, cancellationToken);
+                var directory = Directory.Exists(path);
                 var mime = directory
                     ? null
                     : Foxwarm.Images.RasterImageMime.Detect(
-                        await ReadHeaderAsync(path, cancellationToken)
+                        await ReadNativeHeaderAsync(path, cancellationToken)
                     );
                 JsonObject? data = null;
                 if (ScriptBudget is not null)
                     ScriptBudget.Charge(
-                        mime is not null
-                            ? checked(12L * await SizeAsync(path, cancellationToken))
-                            : 32L * MaxBytes
+                        mime is not null ? checked(12L * new FileInfo(path).Length) : 32L * MaxBytes
                     );
                 var result = mime is not null
                     ? new JsonObject
@@ -252,13 +249,13 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
                         {
                             ["mimeType"] = mime,
                             ["data"] = Convert.ToBase64String(
-                                await ReadBytesAsync(path, cancellationToken)
+                                await File.ReadAllBytesAsync(path, cancellationToken)
                             ),
                         },
                     }
                     : new JsonObject
                     {
-                        ["output"] = await ReadFormattedAsync(
+                        ["output"] = await FileToolCore.Read(
                             path,
                             pathText,
                             first,
@@ -405,6 +402,28 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
             return Paths.FilePath(path);
         TargetFileContent.RequirePath(path);
         return path;
+    }
+
+    private static async Task<byte[]> ReadNativeHeaderAsync(string path, CancellationToken token)
+    {
+        var count = (int)
+            Math.Min(Foxwarm.Images.RasterImageMime.HeaderBytes, new FileInfo(path).Length);
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite,
+            4096,
+            FileOptions.Asynchronous
+        );
+        var header = new byte[count];
+        var read = await stream.ReadAtLeastAsync(
+            header,
+            count,
+            throwOnEndOfStream: false,
+            cancellationToken: token
+        );
+        return header[..read];
     }
 
     internal static bool RegularFile(string path)
