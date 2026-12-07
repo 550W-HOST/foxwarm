@@ -158,16 +158,13 @@ export interface FunctionResponse {
   response: any
 }
 
-/** Shared semantic status for tool cards and non-card timeline summaries. */
-export const getToolResponseStatus = (resp: FunctionResponse): 'success' | 'error' => {
-  if (resp.response?.error !== undefined && resp.response?.error !== null) {
-    return 'error'
-  }
-  if (resp.name === 'edit') {
-    return resp.response?.output === 'File edited successfully' ? 'success' : 'error'
-  }
-  return 'success'
-}
+/**
+ * Shared semantic status for tool cards and non-card timeline summaries. A call failed exactly when
+ * its result carries a top-level `error`: the current string or the legacy `{type, message}` object.
+ * Success text is the tool's own receipt and is never compared.
+ */
+export const getToolResponseStatus = (resp: FunctionResponse): 'success' | 'error' =>
+  resp.response?.error !== undefined && resp.response?.error !== null ? 'error' : 'success'
 
 export interface OpenAIResponsesAnnotation {
   type?: string
