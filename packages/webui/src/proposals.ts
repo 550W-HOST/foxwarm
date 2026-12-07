@@ -208,11 +208,29 @@ let summaryRequests = 0
 let summaryStop: (() => void) | null = null
 const summaryListeners = new Set<() => void>()
 
+/** The summary as the client uses it, whatever the server or a proxy answered. */
+export function normalizeProposalSummary(value: unknown): ProposalSummary {
+  const raw = value && typeof value === 'object' ? value as Partial<Record<keyof ProposalSummary, unknown>> : {}
+  const openCount = typeof raw.openCount === 'number' && Number.isFinite(raw.openCount) && raw.openCount > 0 ? Math.floor(raw.openCount) : 0
+  const reviewing = Array.isArray(raw.reviewing) ? raw.reviewing.filter((id): id is string => typeof id === 'string') : []
+  return { openCount, reviewing }
+}
+
+/** A Session's latest review runs from its review route; anything malformed reads as none. */
+export function latestReviewRuns(value: unknown): ReviewRun[] {
+  const runs = value && typeof value === 'object' ? (value as { runs?: unknown }).runs : undefined
+  return Array.isArray(runs)
+    ? runs.filter((run): run is ReviewRun => !!run && typeof run === 'object' && typeof (run as ReviewRun).status === 'string')
+      .map(run => ({ ...run, proposalIds: Array.isArray(run.proposalIds) ? run.proposalIds.filter(id => typeof id === 'string') : [] }))
+    : []
+}
+
 /** Rereads the summary now; returns the number of the read it issued. */
 export function refreshProposalSummary(): number {
   const request = ++summaryRequests
-  proposalsApi.summary().then(next => {
+  proposalsApi.summary().then(value => {
     if (request <= summary.request) return
+    const next = normalizeProposalSummary(value)
     summary = { openCount: next.openCount, reviewing: next.reviewing, loaded: true, request }
     for (const listener of summaryListeners) listener()
   }).catch(() => {})

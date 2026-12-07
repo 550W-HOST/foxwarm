@@ -1,8 +1,9 @@
-import { createContext, useCallback, useEffect, useRef, useState } from 'react'
+import { Component, createContext, useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Lightbulb, X } from 'lucide-react'
 import { useI18n } from '../i18n/react'
 import {
   openProposals,
+  latestReviewRuns,
   ProposalRouteError,
   proposalsApi,
   refreshProposalSummary,
@@ -36,6 +37,19 @@ type Watch =
  * review runs and none was asked for here.
  */
 export default function SessionReviewBar({ sessionId }: { sessionId: string }) {
+  return <ReviewBarBoundary><ReviewBar sessionId={sessionId} /></ReviewBarBoundary>
+}
+
+// The bar is secondary to the conversation: if it ever fails to render, it disappears instead of
+// taking the Chat with it.
+class ReviewBarBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false }
+  static getDerivedStateFromError() { return { failed: true } }
+  componentDidCatch(error: unknown) { console.warn('Session review bar failed', error) }
+  render() { return this.state.failed ? null : this.props.children }
+}
+
+function ReviewBar({ sessionId }: { sessionId: string }) {
   const { t } = useI18n()
   const summary = useProposalSummary()
   const listed = summary.reviewing.includes(sessionId)
@@ -63,7 +77,8 @@ export default function SessionReviewBar({ sessionId }: { sessionId: string }) {
     if (watch.kind === 'idle') return
     setWatch({ kind: 'idle' })
     proposalsApi.review(sessionId).then(status => {
-      if (mounted.current && status.runs[0]) setNotice({ kind: 'finished', run: status.runs[0] })
+      const run = latestReviewRuns(status)[0]
+      if (mounted.current && run) setNotice({ kind: 'finished', run })
     }).catch(() => {})
   }, [listed, sessionId, trusted, watch.kind])
 
@@ -72,7 +87,7 @@ export default function SessionReviewBar({ sessionId }: { sessionId: string }) {
     try {
       if (enable) await proposalsApi.settings(agent, { review: true })
       const status = await proposalsApi.startReview(sessionId, range)
-      setWatch(status.running ? { kind: 'local', from: refreshProposalSummary() } : { kind: 'idle' })
+      setWatch(status?.running === true ? { kind: 'local', from: refreshProposalSummary() } : { kind: 'idle' })
     } catch (cause) {
       if (cause instanceof ProposalRouteError && cause.code === 'REVIEW_OFF') setNotice({ kind: 'off', agent, range })
       else if (cause instanceof ProposalRouteError && cause.code === 'REVIEW_NOTHING_NEW') setNotice({ kind: 'nothing' })
