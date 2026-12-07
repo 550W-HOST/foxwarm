@@ -4063,6 +4063,12 @@
           "help": "Short description of the server."
         },
         {
+          "name": "protocolVersion",
+          "type": "string|null",
+          "kind": "flag",
+          "help": "MCP protocol revision to request (for example, 2025-11-25). Bind a null value to restore SDK negotiation. Omit to keep the current setting."
+        },
+        {
           "name": "timeoutSeconds",
           "type": "number",
           "kind": "flag",

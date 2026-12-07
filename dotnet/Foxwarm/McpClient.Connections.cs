@@ -78,7 +78,7 @@ internal sealed partial class McpClient
     private static string ProcessSettings(JsonObject config)
     {
         var settings = new JsonObject();
-        foreach (var key in new[] { "command", "args", "env", "cwd", "stderr" })
+        foreach (var key in new[] { "command", "args", "env", "cwd", "stderr", "protocolVersion" })
             settings[key] = config[key]?.DeepClone();
         return settings.ToJsonText();
     }
@@ -508,6 +508,7 @@ internal sealed partial class McpClient
                 transport,
                 new McpClientOptions
                 {
+                    ProtocolVersion = SessionWait.Text(config["protocolVersion"]),
                     InitializationTimeout = TimeSpan.FromSeconds(60),
                     Capabilities = new()
                     {

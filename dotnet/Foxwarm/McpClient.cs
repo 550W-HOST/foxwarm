@@ -130,6 +130,7 @@ internal sealed partial class McpClient : IAsyncDisposable
                 "enable",
                 "transport",
                 "type",
+                "protocolVersion",
                 "timeoutSeconds",
                 "env",
                 "envJson",
@@ -266,6 +267,7 @@ internal sealed partial class McpClient : IAsyncDisposable
                         ),
                         ["hasToken"] = !string.IsNullOrEmpty(SessionWait.Text(config["token"])),
                         ["authentication"] = config["oauth"] is not null ? "oauth" : "static",
+                        ["protocolVersion"] = config["protocolVersion"]?.DeepClone(),
                         ["timeoutSeconds"] = config["timeoutSeconds"]?.DeepClone(),
                     };
                     foreach (var key in new[] { "description", "command", "cwd", "stderr" })

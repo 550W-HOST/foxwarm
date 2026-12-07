@@ -35,6 +35,50 @@ public sealed class OutboundMcpLifecycleTests
     }
 
     [Fact]
+    public async Task Protocol_pin_controls_the_HTTP_handshake_and_can_be_cleared_without_restart()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await OutboundSdkPeer.StartAsync(temp.Path);
+        await using var f = await OutboundMcpFixture.CreateAsync();
+        await f.ConfigureAsync(peer.Url + "/mcp");
+        var tools = f.Tools(f.First);
+        Task<JsonNode?> Ctl(string command, JsonObject? values = null) =>
+            tools.ExecuteAsync(
+                new JsonObject
+                {
+                    ["name"] = "ctl",
+                    ["args"] = new JsonObject { ["command"] = command, ["values"] = values },
+                },
+                default
+            );
+
+        const string version = "2025-11-25";
+        await Ctl("mcp set peer --protocol-version " + version);
+        await Ctl("mcp set peer --enable");
+        var list = await Ctl("mcp list");
+        Assert.Equal(version, list!["servers"]![0]!["protocolVersion"]!.GetValue<string>());
+        var pinned = Id(await f.CallAsync(f.First, "probe"));
+        var events = await peer.EventsAsync();
+        Assert.DoesNotContain(events, row => row["method"]?.GetValue<string>() == "server/discover");
+        var initialize = Assert.Single(events, row => row["kind"]!.GetValue<string>() == "initialize");
+        Assert.Equal(version, initialize["protocol"]!.GetValue<string>());
+
+        var rejected = await Ctl("mcp set peer --protocol-version 2099-01-01");
+        Assert.Contains("protocolVersion", rejected!.FailureMessage());
+        var stored = new McpConfiguration(f.Data).Get("peer");
+        Assert.Equal(version, stored["protocolVersion"]!.GetValue<string>());
+        Assert.Equal(pinned, Id(await f.CallAsync(f.First, "probe")));
+
+        await Ctl("mcp set peer --protocol-version @pin", new() { ["pin"] = null });
+        Assert.False(new McpConfiguration(f.Data).Get("peer").ContainsKey("protocolVersion"));
+        Assert.NotEqual(pinned, Id(await f.CallAsync(f.First, "probe")));
+        Assert.Contains(
+            await peer.EventsAsync(),
+            row => row["method"]?.GetValue<string>() == "server/discover"
+        );
+    }
+
+    [Fact]
     public async Task Official_stdio_reuses_process_for_discovery_calls_native_Monty_and_credential_only_changes()
     {
         await using var f = await OutboundMcpFixture.CreateAsync();
@@ -96,6 +140,14 @@ public sealed class OutboundMcpLifecycleTests
                 row["kind"]!.GetValue<string>() == "effect"
                 && row["tag"]?.GetValue<string>() == "timeout"
         );
+
+        await f.Mcp.ConfigureAsync(
+            new JsonObject { ["name"] = "peer", ["protocolVersion"] = "2025-11-25" },
+            default
+        );
+        Assert.Equal("stdio", Id(await f.CallAsync(f.First, "probe")));
+        var processes = (await FileEventsAsync(root)).Where(row => row["kind"]!.GetValue<string>() == "process");
+        Assert.Equal(2, processes.Count());
     }
 
     [Fact]

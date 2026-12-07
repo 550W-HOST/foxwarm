@@ -138,6 +138,10 @@ internal static class UnifiedToolDefinitions
           "type": "string",
           "description": "Short description of the server."
         },
+        "protocolVersion": {
+          "type": ["string", "null"],
+          "description": "MCP protocol revision to request (for example, 2025-11-25). Pass null to restore SDK negotiation. Omit to keep the current setting."
+        },
         "timeoutSeconds": {
           "type": "number",
           "minimum": 0,
