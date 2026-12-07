@@ -97,13 +97,18 @@ public sealed class ProposalAuthorityTests
             (await Tools(owner).ExecuteAsync(CtlCall(command), default))!.AsObject();
 
         internal Task Policy(string yaml) =>
-            F.Manager.Authorization.InstallAsync(Encoding.UTF8.GetBytes(yaml), CancellationToken.None);
+            F.Manager.Authorization.InstallAsync(
+                Encoding.UTF8.GetBytes(yaml),
+                CancellationToken.None
+            );
 
         public async ValueTask DisposeAsync() => await F.DisposeAsync();
     }
 
     private static string Text(JsonObject result) =>
-        result["error"] is JsonValue error ? error.GetValue<string>() + "\n" + result.ToJsonString() : result.ToJsonString();
+        result["error"] is JsonValue error
+            ? error.GetValue<string>() + "\n" + result.ToJsonString()
+            : result.ToJsonString();
 
     private static JsonArray TemplateRules(string template) =>
         JsonNode
@@ -344,10 +349,7 @@ public sealed class ProposalAuthorityTests
                 )
             ).Message;
         Assert.Contains("does not occur", await Refused(new ProposalEdit("- Missing.\n", "x")));
-        Assert.Contains(
-            "occurs 2 times",
-            await Refused(new ProposalEdit("- Rule", "- A rule"))
-        );
+        Assert.Contains("occurs 2 times", await Refused(new ProposalEdit("- Rule", "- A rule")));
         Assert.Contains(
             "overlap",
             await Refused(

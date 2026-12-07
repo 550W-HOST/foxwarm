@@ -1,10 +1,10 @@
 # Unit: Memory and skill proposals
 
-Files: `dotnet/Foxwarm/Proposals/ProposalModel.cs`, `dotnet/Foxwarm/Proposals/ProposalStore.cs`, `dotnet/Foxwarm/Proposals/ProposalValidation.cs`, `dotnet/Foxwarm/Proposals/ProposalService.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Runs.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Review.cs`, `dotnet/Foxwarm/Proposals/FactPromotion.cs`, `dotnet/Foxwarm/Proposals/ReviewPrompts.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Review.cs`, `dotnet/Foxwarm/MessageRouter.UserProposals.cs`
+Files: `dotnet/Foxwarm/Proposals/ProposalModel.cs`, `dotnet/Foxwarm/Proposals/ProposalStore.cs`, `dotnet/Foxwarm/Proposals/ProposalValidation.cs`, `dotnet/Foxwarm/Proposals/ProposalService.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Runs.cs`, `dotnet/Foxwarm/Proposals/ProposalService.Review.cs`, `dotnet/Foxwarm/Proposals/FactPromotion.cs`, `dotnet/Foxwarm/Proposals/ReviewPrompts.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Review.cs`, `dotnet/Foxwarm/MessageRouter.UserProposals.cs`, `dotnet/Foxwarm/Proposals/ProposalTools.cs`
 
-Secondary files: `dotnet/Foxwarm/Sessions/AgentCatalog.Metadata.cs`, `dotnet/Foxwarm/Tools/MemoryTools.cs`, `dotnet/Foxwarm/Tools/Ctl/CtlCommands.json`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Models/ModelRequestScope.cs`, `dotnet/Foxwarm/Vector/VectorRows.cs`
+Secondary files: `dotnet/Foxwarm/Sessions/AgentCatalog.Metadata.cs`, `dotnet/Foxwarm/Sessions/SessionManager.ApprovalPlan.cs`, `dotnet/Foxwarm/Tools/Authorization/OperationDeclarations.Capabilities.cs`, `dotnet/Foxwarm/Sessions/Compaction/ArchiveControlTools.cs`, `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`, `dotnet/Foxwarm/Tools/MemoryTools.cs`, `dotnet/Foxwarm/Tools/Ctl/CtlCommands.json`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Models/ModelRequestScope.cs`, `dotnet/Foxwarm/Vector/VectorRows.cs`
 
-`AgentCatalog.Metadata` stores the per-Agent `review` settings; `MemoryTools` supplies the shared path resolution and atomic writes; the registry declares the user-only `proposals` noun; the executor carries the review dispatch gate; `ModelRequestScope.Review` names review requests; `VectorRows.FactHash` is the fact identity both Vector and the fact ledger use.
+`AgentCatalog.Metadata` stores the per-Agent `review` settings; `MemoryTools` supplies the shared path resolution and atomic writes; the registry declares the `proposals` noun and `session review` for user and model ingress (`proposals settings` user-only); `ProposalTools` is the model front end (builtins `proposals` and `review_session`); `WebUIChannel.Proposals` is the administrator WebUI's route set ([WebUI Proposals](./webui-proposals.md)); `SessionManager.ApprovalPlan` lists a decision's own write or Task request in the call's approval plan; `ArchiveControlTools.StopAsync` carries the `review` flag of `stop_session`; the executor carries the review dispatch gate; `ModelRequestScope.Review` names review requests; `VectorRows.FactHash` is the fact identity both Vector and the fact ledger use.
 
 ## Purpose
 
@@ -19,6 +19,14 @@ Lessons that would improve an Agent's memory or skills are proposed by a model a
 - A `note` (a repository document, the Code Index, a global skill, Foxwarm itself, any file the administrator doesn't edit directly) is not applied. Accepting it hands it to a Session of the owning Agent, by default that Agent's main Session or one the administrator names, as a Task to judge and carry out. Only a Session working in that project can judge and execute such a change.
 - Facts are grouped across the inheritance family; a proposal may target the shared Agent even when its facts came from one member.
 - Sessions filing proposals themselves (`ctl memory propose`) is deferred.
+
+**User decisions (2026-12-07)** amend v1:
+
+- The administrator WebUI gets a Proposals view covering everything `/proposals` and `/review` do, plus editing a proposal before accepting it and a per-Agent place to turn review on. Scoped identities see neither proposals nor actions.
+- Models get `ctl` access: list, show, accept, reject, fact promotion and `session review`, and the `review` flag of `session stop`. Changing review settings stays user-only (`proposals settings` has user ingress only).
+- A Session never gets through a decision more than its own permission to edit the target file (see [Model access](#model-access)).
+- Sessions filing proposals themselves stays deferred.
+- The HTTP routes and the model path call the same `ProposalService` operations; there is no parallel mechanism.
 
 ## Store
 
@@ -35,15 +43,27 @@ Per Agent in Agent metadata, next to `defaultNode`, not inherited through `agent
 
 ## Decisions and apply path
 
-`ProposalService.AcceptAsync`:
+`ProposalService.AcceptAsync` and `RejectAsync` take a `ProposalDecider`: the label recorded in `decidedBy`, an optional authorization callback that runs before anything changes (the stale mark included), and the Task creator a note's handoff uses. `ProposalDecider.Administrator` (the commands' channel actor, `webui:administrator` for the WebUI) has no callback and creates the Task as the user; a Session's decider is built by `ProposalTools.Decider`.
 
 - Memory and skill targets resolve through `ProposalTargets`: an existing Agent's top-level `*.md` memory file through `MemoryTools.ResolvePath` (traversal and link rejection), the installation addition `00_SYSTEM.local.md` as Agent `framework`, or a file inside the Agent's own `skills/<name>/` with relative-path shape and no linked component. Global and inherited-from-elsewhere skills, the bundled framework prompt and anything else are notes.
 - The current file is read and every edit applied with exact-replacement semantics (`ProposalText.Apply`: each `oldText` occurs once in the current text, edits don't overlap). If the SHA-256 differs from the proposal's base but every edit still applies, the reply asks for `--rebase`; if an edit no longer applies, the proposal becomes `stale` and the file is untouched. A created skill file must not exist yet.
 - The write is `MemoryTools.WriteAtomic`. The edit reaches Sessions at their next snapshot rebuild, like any memory edit; there is no forced refresh ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)).
 - A note creates a user Task (`TaskService.ExecuteAsUserAsync`, which notifies its owner) for `--session-id` or `<agent>/main`. The Task description carries the subject, proposed rule, reason, details, evidence with its source Session, the administrator's note and the proposal ID. A missing Session asks for `--session-id`.
 - `/proposals reject <id> [reason]` records the reason; later producers see rejected proposals so the same lesson isn't proposed again.
+- **Edited acceptance** (WebUI only). `AcceptAsync` with `edits` (or `content` for a new skill file) applies the decider's version instead of the proposed one. `ValidateEdited` checks it with the producer's rules against the current file: each `oldText` occurs once, edits don't overlap, a memory file gains at most 800 characters, a new file is non-empty and at most 20,000 characters. A failure is the decider's to fix: the proposal is not marked stale. The base-hash confirmation doesn't apply because the replacements were written against the current file. The record keeps the proposed edits and adds `appliedEdits` or `appliedContent`; `Proposal.Edited` marks the difference.
+- `PreviewAsync` reports what accepting would do now without changing anything: `applies`, `rebase` (base changed, every edit applies), `stale` (with the reason), `note` or `decided`, with the current file text.
 
-Restricted WebUI identities can't run command heads, so only the administrator and authorized channel users decide.
+Restricted WebUI identities can't run command heads or reach the Proposals routes, so the administrator, authorized channel users and Sessions under their own authority decide.
+
+## Model access
+
+`ProposalTools` declares two builtins reached through `ctl` (static declarations, registered once with the other Main builtins, so declarations stay per registry, not per request; [D-request-prefix-stability](../overview.md#d-request-prefix-stability)): `proposals` (`action` list, show, accept, reject, facts) and `review_session`. `stop_session` takes `review: true` to cancel a running review instead of stopping the turn. Activity classifies list/show as reads, accept/reject/facts as config changes and `review_session` as a Session action.
+
+- **Family scope.** A Session sees only proposals filed under, or produced from, Agents of its Agent family (`ProposalService.Family`: `agent.inherit` in either direction, as fact promotion uses). `list --agent-name` outside the family is reported as not available; show, accept and reject of another family's proposal report it as not found.
+- **Decisions under the Session's own authority.** `ProposalTools.Requests` builds what the decision needs as the Session's own calls: each replacement of an Agent memory file as its `edit_memory` of that file (with `agentName`), a skill file or the framework addition as its master `edit` (`write` for a new file), and a note as its `task` create for the Session the note goes to. `AuthorizeAsync` gates each through `SessionManager.AuthorizeToolAsync`, the owner the ordinary memory and file tools use, so a `deny` refuses and an `ask` asks; the approval plan (`ProposalChecks`) lists them as checks of the `proposals` call, so one approval covers the call. A note's Task is created by `TaskService.ExecuteForToolAsync`, with the Session as creator. Reject needs the same authority as accept. The decision records `session:<id>`.
+- **Review and facts** still need `review.enabled` of the Agent (`facts` runs for the calling Session's Agent). Reviewing another Session first authorizes the caller's `view_session` of it.
+- **Policy.** Under default authorization (no policy) every Session sees and may call the commands; the decision is then bounded by its memory and file write rules. The `restricted-worker` template's final `deny-everything-else` rule hides `ctl proposals` and `ctl session review` from its help and refuses them, and its `no-memory-writes` rule would refuse a memory decision anyway.
+
 
 ## Review job and read-only gate
 
@@ -71,13 +91,19 @@ Per Agent with `review.enabled` and `review.facts: weekly`, `ProposalService` st
 
 ## Manual review
 
-`/review [msg#a-b | msg#n | B#id] [--session-id]` (`session review`, user ingress only) reviews a range of a Session's own history for lessons, on the Session's model and effort, as a review job of that Session. It needs `review.enabled` for the Session's Agent.
+`/review [msg#a-b | msg#n | B#id] [--session-id]` (`session review`; user and model ingress) reviews a range of a Session's own history for lessons, on the Session's model and effort, as a review job of that Session. It needs `review.enabled` for the Session's Agent.
 
 - Without a range it covers raw seqs after the Session's review watermark through the newest message; with nothing new it asks for a range. A block locator covers that block's raw range. Watermarks are Main-owned, keyed by canonical Session ID, and advance to the reviewed range's end when the reviewer answered.
 - The instruction names the range, the friction scores of active summary blocks overlapping it ([D-context-block-execution-friction](../threads/context-compaction.md#d-context-block-execution-friction)), skills loaded in its active raw rows (the compaction skill-load scan), open, stale and recently rejected proposals of the Agent family, and, when part of the range is already summarized, how to recall it.
 - Memory and skill targets are limited to the Session's inheritance chain plus the framework addition; evidence must be `msg#` or `B#` locators of this Session. At most 3 proposals.
-- `/stop --review` cancels a running review; an ordinary Stop doesn't.
+- `/stop --review` (and `ctl session stop <id> --review`) cancels a running review; an ordinary Stop doesn't.
+
+## WebUI status
+
+A review writes nothing to its Session, so the WebUI never reads review state from a Session row. `ProposalStore.Changed` (proposal filed or updated, run started or finished) and `ProposalService` (settings, run start and end) raise `ProposalService.Changed`; `WebUiRealtime` turns it into a data-free `proposals-changed` notice for list subscribers (administrator only), and clients reread `/api/proposals*` and `/api/sessions/{id}/review` (running flag from the run table, latest runs from `review_runs`, the produced proposals by `runId`). The routes are in [WebUI Proposals](./webui-proposals.md).
 
 ## Tests
+
+`ProposalAuthorityTests` drives `ctl proposals` and `ctl session review` as Session calls: family scope (list, show, accept, reject of another family), a `deny` of `edit_memory` refusing accept and reject, an `ask` rule asking before anything changes, a note's Task created by the Session (and refused by a Task deny), the recorded deciding Session, the rebase outcome, review and facts needing `review.enabled`, another Session's review needing `view_session`, `session stop --review`, default visibility and the `restricted-worker` template hiding and refusing the commands, and edit-then-accept revalidation with the edited record. `WebUiProposalRoutesTests` checks that a scoped identity reaches none of the routes and the administrator's list, detail with rebased context and evidence, rebase confirmation, edited acceptance, settings and review start. `packages/webui/test/mainHostProposals.e2e.mjs` is the browser path.
 
 `ProposalStoreTests` covers the hash check and `--rebase`, stale proposals, skill-file creation and containment, the note handoff Task, duplicate occurrences and rejection, per-Agent settings and validator errors. `FactPromotionTests` drives a scripted provider through a fact run (unfiltered declarations in every round, refused `exec` and memory writes with no effect, an admitted memory read, a recurrence repair, ledger states, empty fact-review history), the weekly cooldown and opt-in, per-key and installation run limits, and gate admission in direct and `ctl` form. `SessionReviewTests` runs `/review` after a normal turn and checks the unchanged Session (history, version, cache key), identical instructions and declarations, the normal request's input as the review request's prefix, the refused call, the filed proposal and the watermark.

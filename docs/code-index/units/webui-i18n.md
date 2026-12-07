@@ -57,6 +57,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `nodeSetup` | New nodes dialog (platforms and methods, Browser and Android steps, pending approvals), its reconnect mode for an existing Node and Node deletion |
 | `systemTimers` | System › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |
 | `systemWebhooks` | System › Webhooks: summary, verification and action labels, deliveries, inspector |
+| `proposals` | [Proposals](./webui-proposals.md): list, detail, decisions, review settings and runs, a Session's review bar, and the review actions of the Session menu and compaction cards |
 | `systemUsage` | System › Usage: periods, groupings, purposes, totals, charts, tables, text redaction statistics and failure reasons |
 | `systemActivity` | System › Activity: periods, kinds, outcomes, sources, initiators, approval and rule labels, scope chips, rows and details |
 | `tasks` | Tasks list, Board, filters, details, comments, owner changes, the New task dialog, and the Task status labels (`taskStatusLabel`) also shown by the status bar's task preview |

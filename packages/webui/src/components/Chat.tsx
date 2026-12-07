@@ -35,6 +35,8 @@ import { formatSessionHeaderSubtitle } from '../sessionHeader'
 import { useI18n } from '../i18n/react'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
+import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
+import { requestSessionReview } from '../proposals'
 import { SessionQuestionsContext, useSessionQuestions } from '../sessionQuestionsState'
 import { QuestionDock } from './QuestionCard'
 import {
@@ -210,6 +212,8 @@ type StreamingAsrSession = {
 const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
+  // Administrator only: a compaction card's review action goes to this Session's review bar.
+  const reviewBlock = useMemo(() => webUiIdentityMode ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode])
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
   const {
     messages: activeMessages, continuousMessages, continuousHistoryReady, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
@@ -1910,6 +1914,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   return (
     <SessionQuestionsContext.Provider value={sessionQuestions}>
+    <ReviewBlockContext.Provider value={reviewBlock}>
     <div ref={chatRootRef} data-chat-session-id={sessionId} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
       <ContentHeader
@@ -2010,6 +2015,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
           </>
         )}
       />
+
+      {!webUiIdentityMode && <SessionReviewBar sessionId={viewportSessionId} />}
 
       {connectionState !== 'connected' && (
         <div data-chat-connection-status className={`sticky top-0 z-20 px-4 py-2 text-sm ${
@@ -2259,6 +2266,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         />
       )}
     </div>
+    </ReviewBlockContext.Provider>
     </SessionQuestionsContext.Provider>
   )
 }, (prev, next) => (

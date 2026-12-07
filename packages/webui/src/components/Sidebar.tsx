@@ -1,4 +1,5 @@
-import { PanelLeftClose, PanelLeftOpen, Search, Network, ClipboardList, Server } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, Search, Network, ClipboardList, Server, Lightbulb } from 'lucide-react'
+import { ProposalCount } from './ProposalCount'
 import { SidebarNavRow, type SidebarNavEntry } from './SidebarNav'
 import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
 import { RunningTerminalCount } from './TerminalList'
@@ -16,7 +17,7 @@ interface SidebarProps {
   sessions: Session[]
   agents: AgentSummary[]
   currentSession: string
-  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
+  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
   currentSessionRecord?: Session
   onSelectSession: (sessionId: string) => void
   onKeepSession?: (sessionId: string) => void
@@ -30,6 +31,8 @@ interface SidebarProps {
   onSelectSetup: () => void
   onSelectLogs?: () => void
   onSelectTasks?: () => void
+  onSelectProposals?: () => void
+  openProposalCount?: number
   /** The Nodes menu: Code and terminals on each Node, approvals and running terminals. */
   nodesMenu: NodesMenuOptions
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
@@ -62,6 +65,8 @@ export default function Sidebar({
   onSelectSetup,
   onSelectLogs,
   onSelectTasks,
+  onSelectProposals,
+  openProposalCount = 0,
   nodesMenu,
   onCreateAgent,
   onCreateSession,
@@ -79,6 +84,7 @@ export default function Sidebar({
   const navEntries: SidebarNavEntry[] = [
     { key: 'system', icon: Network, label: t('sidebar.nav.system'), title: t('sidebar.nav.systemTitle'), active: currentView === 'agents', onClick: onSelectArchitecture },
     ...(onSelectTasks ? [{ key: 'tasks', icon: ClipboardList, label: t('sidebar.nav.tasks'), title: t('sidebar.nav.tasks'), active: currentView === 'tasks', onClick: onSelectTasks }] : []),
+    ...(onSelectProposals ? [{ key: 'proposals', icon: Lightbulb, label: t('sidebar.nav.proposals'), title: t('sidebar.nav.proposals'), active: currentView === 'proposals', onClick: onSelectProposals, trailing: <ProposalCount count={openProposalCount} /> }] : []),
     { key: 'search', icon: Search, label: t('sidebar.nav.search'), title: t('sidebar.nav.searchTitle'), active: activeTabType === 'search', onClick: onSelectSearch },
     {
       key: 'nodes', icon: Server, label: t('sidebar.nav.nodes'), title: t('sidebar.nav.nodes'), active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },

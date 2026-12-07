@@ -2,6 +2,8 @@ import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHi
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
 import type { TaskFocusRequest } from './components/TasksView'
+import type { ProposalFocusRequest } from './components/ProposalsView'
+import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
@@ -45,7 +47,7 @@ import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
 
-type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
+type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
 // systemSection carries a section route (#nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
 type RouteState = { view: 'tab'; tabId: string | null; systemSection?: SystemSection }
@@ -74,6 +76,7 @@ const SEARCH_TAB_ID = 'system:search'
 const HISTORY_TAB_PREFIX = 'history:'
 const LOGS_TAB_ID = 'system:logs'
 const TASKS_TAB_ID = 'system:tasks'
+const PROPOSALS_TAB_ID = 'system:proposals'
 const NODES_TAB_ID = 'system:nodes'
 const LAST_VISITED_SESSION_STORAGE_KEY = 'foxwarm_last_visited_session_v1'
 const LAST_ACTIVE_TAB_STORAGE_KEY = 'foxwarm_last_active_tab_v1'
@@ -96,6 +99,7 @@ let originalFaviconLinks: OriginalFaviconLink[] | null = null
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
 const TasksView = lazy(() => import('./components/TasksView'))
+const ProposalsView = lazy(() => import('./components/ProposalsView'))
 const SetupView = lazy(() => import('./components/SetupView'))
 const TerminalView = lazy(() => import('./components/TerminalView'))
 
@@ -469,7 +473,7 @@ function makeHistoryTab(): Extract<WorkbenchTab, { type: 'search' }> {
 }
 
 function isRestorableRouteTabId(tabId: string): boolean {
-  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID
+  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID || tabId === PROPOSALS_TAB_ID
 }
 
 function App() {
@@ -623,7 +627,9 @@ function App() {
         ? 'logs'
         : focusedActiveTab?.type === 'tasks'
           ? 'tasks'
-          : 'session'
+          : focusedActiveTab?.type === 'proposals'
+            ? 'proposals'
+            : 'session'
   const busyCount = boundedSessions.globalSummary?.busy ?? sessions.filter((session) => isSessionRuntimeActive(session)).length
 
   const fetchWebUiSettings = async () => {
@@ -1119,6 +1125,25 @@ function App() {
     openTasksTabRef.current()
   }, [])
 
+  const openProposalsTab = () => {
+    upsertTab({ id: PROPOSALS_TAB_ID, type: 'proposals', title: 'Proposals' }, { activate: true })
+    navigateToTab(PROPOSALS_TAB_ID)
+  }
+  const [proposalFocus, setProposalFocus] = useState<ProposalFocusRequest | null>(null)
+  const openProposalsTabRef = useRef(openProposalsTab)
+  openProposalsTabRef.current = openProposalsTab
+  // Review bars and other places ask for the view through an event, so Chat needs no new props.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<OpenProposalsDetail>).detail || {}
+      setProposalFocus(current => ({ ...detail, nonce: (current?.nonce || 0) + 1 }))
+      openProposalsTabRef.current()
+    }
+    window.addEventListener(OPEN_PROPOSALS_EVENT, open)
+    return () => window.removeEventListener(OPEN_PROPOSALS_EVENT, open)
+  }, [])
+  const openProposalCount = useOpenProposalCount()
+
   const openLogsTab = () => {
     upsertTab({ id: LOGS_TAB_ID, type: 'logs', title: 'Logs' }, { activate: true })
     navigateToTab(LOGS_TAB_ID)
@@ -1376,6 +1401,8 @@ function App() {
           ? { kind: 'terminal', terminalId: targetTab.terminalId!, title: targetTab.title }
           : targetTab.type === 'tasks'
             ? { kind: 'tasks' }
+          : targetTab.type === 'proposals'
+            ? { kind: 'proposals' }
           : targetTab.type === 'logs'
             ? { kind: 'logs' }
           : targetTab.type === 'search'
@@ -1658,6 +1685,11 @@ function App() {
       return
     }
 
+    if (route.tabId === PROPOSALS_TAB_ID) {
+      upsertTab({ id: PROPOSALS_TAB_ID, type: 'proposals', title: 'Proposals' }, { activate: true })
+      return
+    }
+
     if (route.tabId === LOGS_TAB_ID) {
       upsertTab({ id: LOGS_TAB_ID, type: 'logs', title: 'Logs' }, { activate: true })
       return
@@ -1755,6 +1787,8 @@ function App() {
     }
 
     if (tab.type === 'tasks') return <Suspense fallback={<LazyViewFallback label="Loading tasks…" />}><TasksView mobileHome={tab.id.startsWith('mobile:')} onBack={onBack} onOpenSession={openChatTab} focus={taskFocus} /></Suspense>
+
+    if (tab.type === 'proposals') return <Suspense fallback={<LazyViewFallback label="Loading proposals…" />}><ProposalsView onBack={onBack} onOpenSession={openChatTab} focus={proposalFocus} /></Suspense>
 
     if (tab.type === 'logs') return <Suspense fallback={<LazyViewFallback label="Loading logs…" />}><LogsView onBack={onBack} /></Suspense>
 
@@ -2259,6 +2293,8 @@ function App() {
           onSelectSetup={openSetupView}
           onSelectLogs={openLogsTab}
           onSelectTasks={openTasksTab}
+          onSelectProposals={openProposalsTab}
+          openProposalCount={openProposalCount}
           codePath={codePath}
           codeNodeId={codeNodeId}
           codeOpenInNewWindow={codeOpenInNewWindow}
@@ -2307,6 +2343,8 @@ function App() {
             onSelectSetup={openSetupView}
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
+            onSelectProposals={openProposalsTab}
+            openProposalCount={openProposalCount}
             nodesMenu={nodesMenuOptions}
             onCreateAgent={handleCreateAgent}
             onCreateSession={handleCreateSession}
@@ -2328,12 +2366,14 @@ function App() {
           currentSession={currentContextSessionId}
           onSelectSession={openChatTab}
           onSelectArchitecture={openAgentsView}
-          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : focusedActiveTab?.type === 'search' ? 'search' : undefined}
+          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : currentView === 'proposals' ? 'proposals' : focusedActiveTab?.type === 'search' ? 'search' : undefined}
           onSelectSearch={() => openSearchTab()}
           onSelectSetup={openSetupView}
           onSelectLogs={openLogsTab}
           setupActive={currentView === 'setup' || currentView === 'logs'}
           onSelectTasks={openTasksTab}
+          onSelectProposals={openProposalsTab}
+          openProposalCount={openProposalCount}
           onCreateSession={handleQuickCreateSession}
           onToggleCollapsed={() => setSidebarCollapsed(false)}
           unreadSessionIds={unreadSessionIds}

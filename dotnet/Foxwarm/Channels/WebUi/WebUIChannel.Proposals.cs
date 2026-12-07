@@ -88,7 +88,11 @@ internal sealed partial class WebUIChannel
             return null;
         var text =
             SessionWait.Text(body[key])
-            ?? throw new ProposalRouteError(400, "PROPOSAL_INVALID_ARGS", $"{key} must be a string.");
+            ?? throw new ProposalRouteError(
+                400,
+                "PROPOSAL_INVALID_ARGS",
+                $"{key} must be a string."
+            );
         text = text.Trim();
         return text.Length == 0 ? null : text;
     }
@@ -108,7 +112,11 @@ internal sealed partial class WebUIChannel
     private string ExistingAgent(string agent) =>
         sessions.AgentStore.Exists(agent)
             ? agent
-            : throw new ProposalRouteError(404, "AGENT_NOT_FOUND", $"Agent `{agent}` does not exist.");
+            : throw new ProposalRouteError(
+                404,
+                "AGENT_NOT_FOUND",
+                $"Agent `{agent}` does not exist."
+            );
 
     private static JsonObject ProposalRow(Proposal proposal)
     {
@@ -204,6 +212,26 @@ internal sealed partial class WebUIChannel
     [GeneratedRegex(@"^B#(\d+)$")]
     private static partial Regex ProposalBlockLocator();
 
+    // The first raw message a block summarizes, so a block opens where it starts. Null when the
+    // Archive has no such block.
+    private long? BlockStart(string? sessionId, long blockId)
+    {
+        if (sessionId is null)
+            return null;
+        try
+        {
+            return sessions
+                .ArchiveReader(sessionId)
+                .ReadEffectiveBlocksRange(blockId, blockId)
+                .FirstOrDefault()
+                ?.RawStartSeq;
+        }
+        catch (Exception error) when (error is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
+
     // Each evidence locator with where it can be opened: a message or block of the Session it
     // came from, or the Sessions and blocks a fact was recorded in.
     private JsonArray EvidenceRows(Proposal proposal)
@@ -217,7 +245,11 @@ internal sealed partial class WebUIChannel
             if (ProposalMessageLocator().Match(locator) is { Success: true } message)
                 row["seq"] = long.Parse(message.Groups[1].Value);
             else if (ProposalBlockLocator().Match(locator) is { Success: true } block)
-                row["blockId"] = long.Parse(block.Groups[1].Value);
+            {
+                var blockId = long.Parse(block.Groups[1].Value);
+                row["blockId"] = blockId;
+                row["seq"] = BlockStart(sessionId, blockId);
+            }
             else if (locator.StartsWith("fact:", StringComparison.Ordinal))
                 row["facts"] = new JsonArray(
                     sessions
@@ -228,6 +260,7 @@ internal sealed partial class WebUIChannel
                                 {
                                     ["sessionId"] = fact.SessionId,
                                     ["blockId"] = fact.BlockId,
+                                    ["seq"] = BlockStart(fact.SessionId, fact.BlockId),
                                     ["kind"] = fact.Kind,
                                     ["text"] = fact.Text,
                                 }
@@ -239,7 +272,9 @@ internal sealed partial class WebUIChannel
         foreach (var locator in proposal.Draft.Evidence)
             Add(locator, proposal.SourceSessionId, false);
         foreach (var occurrence in proposal.Occurrences ?? [])
-        foreach (var locator in (occurrence["evidence"] as JsonArray ?? []).Select(SessionWait.Text))
+        foreach (
+            var locator in (occurrence["evidence"] as JsonArray ?? []).Select(SessionWait.Text)
+        )
             if (locator is not null)
                 Add(locator, SessionWait.Text(occurrence["sessionId"]), true);
         return result;
@@ -260,7 +295,11 @@ internal sealed partial class WebUIChannel
             {
                 ["state"] = preview.State,
                 ["message"] = preview.Message,
-                ["edits"] = EditContexts(preview.Current, preview.Edits),
+                // A decided proposal shows its edits as proposed; the file now holds the result.
+                ["edits"] = EditContexts(
+                    preview.State == PreviewStates.Decided ? null : preview.Current,
+                    preview.Edits
+                ),
                 ["content"] = preview.Content,
             };
         }
@@ -276,16 +315,21 @@ internal sealed partial class WebUIChannel
         return detail;
     }
 
-    private string CanonicalSession(string id)
+    // The route's Session, decoded from the raw path as the other Session routes do (an ID
+    // contains a slash), then resolved to its canonical ID.
+    private string CanonicalSession(HttpRequest request)
     {
         try
         {
-            return SessionCatalog.Text(sessions.Catalog.Resolve(id)["sessionId"])
-                ?? throw new InvalidDataException("not found");
+            return CatalogRoute(request) ?? throw new InvalidDataException("not found");
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
-            throw new ProposalRouteError(404, "SESSION_NOT_FOUND", $"Session `{id}` not found.");
+            throw new ProposalRouteError(
+                404,
+                "SESSION_NOT_FOUND",
+                $"Session `{RouteIdentity(request)}` not found."
+            );
         }
     }
 
@@ -302,7 +346,9 @@ internal sealed partial class WebUIChannel
             ["review"] = service.Settings(agent).Enabled,
             ["running"] = service.IsRunning(sessionId),
             ["reviewedThrough"] = service.Store.ReviewedThrough(sessionId),
-            ["runs"] = new JsonArray(runs.Select(run => (JsonNode?)RunRow(run, produced)).ToArray()),
+            ["runs"] = new JsonArray(
+                runs.Select(run => (JsonNode?)RunRow(run, produced)).ToArray()
+            ),
         };
     }
 
@@ -566,7 +612,9 @@ internal sealed partial class WebUIChannel
                     return Results.Json(
                         new JsonObject
                         {
-                            ["cancelled"] = sessions.Proposals.Cancel(ProposalService.FactKey(agent)),
+                            ["cancelled"] = sessions.Proposals.Cancel(
+                                ProposalService.FactKey(agent)
+                            ),
                         }
                     );
                 }
@@ -579,11 +627,11 @@ internal sealed partial class WebUIChannel
 
         app.MapGet(
             "/api/sessions/{id}/review",
-            (string id) =>
+            (HttpRequest request) =>
             {
                 try
                 {
-                    return Results.Json(ReviewStatus(CanonicalSession(id)));
+                    return Results.Json(ReviewStatus(CanonicalSession(request)));
                 }
                 catch (Exception error)
                 {
@@ -594,11 +642,11 @@ internal sealed partial class WebUIChannel
 
         app.MapPost(
             "/api/sessions/{id}/review",
-            async (HttpContext context, string id) =>
+            async (HttpContext context) =>
             {
                 try
                 {
-                    var canonical = CanonicalSession(id);
+                    var canonical = CanonicalSession(context.Request);
                     var body = await ProposalBody(context);
                     var service = sessions.Proposals;
                     if (!service.Settings(SessionIdentity.Agent(canonical)).Enabled)
@@ -618,7 +666,7 @@ internal sealed partial class WebUIChannel
                         ?? throw new ProposalRouteError(
                             404,
                             "SESSION_NOT_FOUND",
-                            $"Session `{id}` not found."
+                            $"Session `{canonical}` not found."
                         );
                     string range;
                     try
@@ -643,11 +691,11 @@ internal sealed partial class WebUIChannel
 
         app.MapPost(
             "/api/sessions/{id}/review/cancel",
-            (string id) =>
+            (HttpRequest request) =>
             {
                 try
                 {
-                    var canonical = CanonicalSession(id);
+                    var canonical = CanonicalSession(request);
                     var cancelled = sessions.Proposals.Cancel(canonical);
                     var status = ReviewStatus(canonical);
                     status["cancelled"] = cancelled;

@@ -10,6 +10,8 @@ const zh: Translation<typeof en> = {
   'sidebar.nav.system': '系统',
   'sidebar.nav.systemTitle': '打开系统页',
   'sidebar.nav.tasks': '任务',
+  'sidebar.nav.proposals': '提案',
+  'sidebar.nav.proposalsOpen': '提案：{count} 个待处理',
   'sidebar.nav.search': '搜索',
   'sidebar.nav.searchTitle': '搜索历史',
   'sidebar.nav.nodes': '节点',

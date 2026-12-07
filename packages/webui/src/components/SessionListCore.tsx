@@ -2,7 +2,8 @@ import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
 import { API_BASE_PATH } from '../config'
-import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus } from 'lucide-react'
+import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestore, GitFork, Pencil, Trash2, ArrowUpFromDot, Search, X, CornerDownRight, ListTree, Clock3, Rows3, Pin, PinOff, Bell, BellRing, ChevronDown, Copy, SquarePlus, Lightbulb } from 'lucide-react'
+import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
 import MobilePageHeader from './MobilePageHeader'
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
@@ -1540,6 +1541,16 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         icon: <GitFork size={14} />,
         label: t('sessionList.menu.fork'),
         onSelect: () => { void forkSession(contextMenu.sessionId) },
+      },
+      {
+        key: 'review',
+        icon: <Lightbulb size={14} />,
+        label: t('proposals.review.sessionAction'),
+        onSelect: () => {
+          // The Session's review bar starts it and shows its progress.
+          requestSessionReview(contextMenu.sessionId)
+          onSelectSession(contextMenu.sessionId)
+        },
       },
       ...(onRequestSession ? [{
         key: 'create-child',

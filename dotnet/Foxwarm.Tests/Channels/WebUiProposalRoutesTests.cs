@@ -23,13 +23,13 @@ public sealed class WebUiProposalRoutesTests
         using var temp = new TempDirectory();
         var data = Path.Combine(temp.Path, "data");
         Directory.CreateDirectory(Path.Combine(data, "state"));
-        var app = ConfigurationYaml.Parse(
-            "access:\n  identities: " + Alice + "\n",
-            "app config"
-        );
+        var app = ConfigurationYaml.Parse("access:\n  identities: " + Alice + "\n", "app config");
         app["vector"] = false;
         app["dbWorkers"] = false;
-        await File.WriteAllTextAsync(Path.Combine(data, "state", "config.yaml"), app.ToJsonString());
+        await File.WriteAllTextAsync(
+            Path.Combine(data, "state", "config.yaml"),
+            app.ToJsonString()
+        );
         await File.WriteAllTextAsync(
             Path.Combine(data, "state", "models.yaml"),
             """
@@ -102,10 +102,19 @@ public sealed class WebUiProposalRoutesTests
             {
                 await http.GetAsync("/api/proposals"),
                 await http.GetAsync($"/api/proposals/{proposal.Id}"),
-                await http.PostAsJsonAsync($"/api/proposals/{proposal.Id}/accept", new { rebase = true }),
-                await http.PostAsJsonAsync($"/api/proposals/{proposal.Id}/reject", new { note = "no" }),
+                await http.PostAsJsonAsync(
+                    $"/api/proposals/{proposal.Id}/accept",
+                    new { rebase = true }
+                ),
+                await http.PostAsJsonAsync(
+                    $"/api/proposals/{proposal.Id}/reject",
+                    new { note = "no" }
+                ),
                 await http.GetAsync("/api/proposals/agents/main"),
-                await http.PutAsJsonAsync("/api/proposals/agents/main/settings", new { review = true }),
+                await http.PutAsJsonAsync(
+                    "/api/proposals/agents/main/settings",
+                    new { review = true }
+                ),
                 await http.PostAsync("/api/proposals/agents/main/facts", null),
                 await http.GetAsync("/api/sessions/chat/review"),
                 await http.PostAsJsonAsync("/api/sessions/chat/review", new { }),
@@ -125,25 +134,39 @@ public sealed class WebUiProposalRoutesTests
             // The target changed elsewhere: the detail shows the rebased context, and accepting
             // needs the second confirmation.
             await File.WriteAllTextAsync(memory, Base + "- Rule from elsewhere.\n");
-            var detail = (await http.GetFromJsonAsync<JsonObject>($"/api/proposals/{proposal.Id}"))!;
+            var detail = (
+                await http.GetFromJsonAsync<JsonObject>($"/api/proposals/{proposal.Id}")
+            )!;
             Assert.Equal("rebase", detail["preview"]!["state"]!.GetValue<string>());
             Assert.Equal(
                 "- Rule from elsewhere.\n",
                 detail["preview"]!["edits"]![0]!["after"]!.GetValue<string>()
             );
-            Assert.Equal(["main"], detail["reaches"]!.AsArray().Select(item => item!.GetValue<string>()));
+            Assert.Equal(
+                ["main"],
+                detail["reaches"]!.AsArray().Select(item => item!.GetValue<string>())
+            );
             Assert.Equal("main/chat", detail["evidence"]![0]!["sessionId"]!.GetValue<string>());
             Assert.Equal(1, detail["evidence"]![0]!["seq"]!.GetValue<int>());
-            var unconfirmed = await http.PostAsJsonAsync($"/api/proposals/{proposal.Id}/accept", new { });
+            var unconfirmed = await http.PostAsJsonAsync(
+                $"/api/proposals/{proposal.Id}/accept",
+                new { }
+            );
             Assert.Equal(
                 "needs-rebase",
-                (await unconfirmed.Content.ReadFromJsonAsync<JsonObject>())!["outcome"]!.GetValue<string>()
+                (await unconfirmed.Content.ReadFromJsonAsync<JsonObject>())![
+                    "outcome"
+                ]!.GetValue<string>()
             );
 
             // An edited version is revalidated before anything is written.
             var invalid = await http.PostAsJsonAsync(
                 $"/api/proposals/{proposal.Id}/accept",
-                new { rebase = true, edits = new[] { new { oldText = "- Missing.\n", newText = "x" } } }
+                new
+                {
+                    rebase = true,
+                    edits = new[] { new { oldText = "- Missing.\n", newText = "x" } },
+                }
             );
             Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
             Assert.Equal(Base + "- Rule from elsewhere.\n", await File.ReadAllTextAsync(memory));
@@ -153,7 +176,10 @@ public sealed class WebUiProposalRoutesTests
                 {
                     rebase = true,
                     note = "tightened",
-                    edits = new[] { new { oldText = "- Rule two.\n", newText = "- Rule two.\n- Rule 3.\n" } },
+                    edits = new[]
+                    {
+                        new { oldText = "- Rule two.\n", newText = "- Rule two.\n- Rule 3.\n" },
+                    },
                 }
             );
             var accepted = (await edited.Content.ReadFromJsonAsync<JsonObject>())!;
@@ -163,7 +189,10 @@ public sealed class WebUiProposalRoutesTests
                 "# Main\n\n- Rule one.\n- Rule two.\n- Rule 3.\n- Rule from elsewhere.\n",
                 await File.ReadAllTextAsync(memory)
             );
-            Assert.Equal("webui:administrator", manager.Proposals.Store.Get(proposal.Id)!.DecidedBy);
+            Assert.Equal(
+                "webui:administrator",
+                manager.Proposals.Store.Get(proposal.Id)!.DecidedBy
+            );
 
             // Settings, then a review of an empty Session that has nothing new.
             var off = await http.PostAsJsonAsync("/api/sessions/chat/review", new { });

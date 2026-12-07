@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Proposals in the administrator WebUI against an owned Main: turn review on for an Agent, review a
+// Session from its menu, then accept, accept after a rebase confirmation, edit then accept and
+// reject the proposals it produced; a second review is cancelled from the Session's review bar.
+// FOXWARM_PROPOSALS_SHOTS=<dir> also saves screenshots, in FOXWARM_PROPOSALS_LOCALE (en, zh-CN)
+// and FOXWARM_PROPOSALS_THEME (light, dark). All data is fictional.
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHostFixture, until } from './mainHostFixture.mjs'
+
+const shots = process.env.FOXWARM_PROPOSALS_SHOTS || ''
+const locale = process.env.FOXWARM_PROPOSALS_LOCALE || 'en'
+const theme = process.env.FOXWARM_PROPOSALS_THEME || 'light'
+const suffix = `${locale}${theme === 'dark' ? '-dark' : ''}`
+const fixture = await createHostFixture('proposals', {
+  onPage: page => {
+    void page.setViewport({ width: 1440, height: 900, deviceScaleFactor: 1 })
+    void page.evaluateOnNewDocument(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+    void page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: theme }])
+  },
+})
+const failures = [], reviews = []
+let holdReviews = false
+const textOf = item => (item.content || []).map(part => part.text || '').join('')
+const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
+const route = id => '/api/sessions/' + encodeURIComponent(id)
+const memory = agent => join(fixture.data, 'agents', agent, 'memory', 'MEMORY.md')
+const BASE_HARBOR = '# Harbor\n\n- Release notes live in docs/releases.\n- Ask before publishing a release.\n'
+const BASE_DOCS = '# Harbor docs\n\n- Write headings in sentence case.\n- Keep code samples under 30 lines.\n'
+const SESSION = 'harbor-docs/build'
+
+const proposals = [
+  { kind: 'memory', target: { agent: 'harbor', file: 'MEMORY.md' }, rule: 'Build the site with `make site` before previewing a page.', reason: 'Two previews showed stale pages until the site was rebuilt.',
+    edits: [{ oldText: '- Release notes live in docs/releases.\n', newText: '- Release notes live in docs/releases.\n- Build the site with `make site` before previewing a page.\n' }], evidence: ['msg#1-2'], confidence: 'high' },
+  { kind: 'memory', target: { agent: 'harbor-docs', file: 'MEMORY.md' }, rule: 'Split code samples longer than 30 lines.', reason: 'Long samples were cut off in the printed guide.',
+    edits: [{ oldText: '- Keep code samples under 30 lines.\n', newText: '- Keep code samples under 30 lines; split longer ones into steps.\n' }], evidence: ['msg#2'], confidence: 'medium' },
+  { kind: 'note', target: { agent: 'harbor', about: 'the release checklist' }, rule: 'Add a link check to the release checklist.', reason: 'A broken link shipped in the last release.',
+    details: 'Add "Run the link checker" before "Tag the release".', evidence: ['msg#1-2'], confidence: 'medium' },
+]
+
+const provider = createServer(async (request, response) => {
+  try {
+    let raw = ''; for await (const chunk of request) raw += chunk
+    const body = JSON.parse(raw), input = body.input.filter(item => item.role === 'user').map(textOf).join('\n')
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    const complete = output => { if (!response.writableEnded) { response.write('data: ' + JSON.stringify({ type: 'response.completed', response: { id: 'proposals-' + Date.now(), output, usage: { input_tokens: 90, output_tokens: 6 } } }) + '\n\n'); response.end() } }
+    if (input.includes('Review for lasting lessons.')) {
+      reviews.push(body)
+      // The second review waits until it is cancelled.
+      if (holdReviews) { request.on('close', () => response.end()); return }
+      await new Promise(done => setTimeout(done, shots ? 1500 : 300))
+      complete(final('```json\n' + JSON.stringify({ proposals }) + '\n```'))
+      return
+    }
+    complete(final('Done: ' + ([...input.matchAll(/PROP-TASK:([a-z]+)/g)].at(-1)?.[1] || 'none')))
+  } catch (error) { failures.push(String(error.stack || error)); if (!response.headersSent) response.writeHead(500); response.end() }
+})
+provider.listen(0, '127.0.0.1'); await once(provider, 'listening')
+
+let page
+const shot = async name => {
+  if (!shots) return
+  await mkdir(shots, { recursive: true })
+  await new Promise(done => setTimeout(done, 250))
+  await page.screenshot({ path: join(shots, `${name}-${suffix}.png`) })
+}
+const click = async selector => { await page.waitForSelector(selector, { visible: true }); await page.click(selector) }
+const textIn = selector => page.$eval(selector, node => node.textContent || '')
+const stored = async id => (await fixture.api('GET', '/api/proposals/' + id)).body.proposal
+const openDetail = async id => { await click(`[data-proposal-row="${id}"]`); await page.waitForSelector(`[data-proposal-detail="${id}"] [data-proposal-actions]`, { visible: true }) }
+const notice = id => until(async () => (await page.$(`[data-proposal-detail="${id}"] [data-proposal-notice]`)) !== null, id + ' decision notice')
+
+try {
+  await writeFile(fixture.modelPath, JSON.stringify({ default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:' + provider.address().port, apiKey: 'synthetic-proposals-provider', models: ['wire'] } } }))
+  await fixture.start()
+  assert.equal((await fixture.api('POST', '/api/agents', { agentId: 'harbor' })).status, 201)
+  assert.equal((await fixture.api('POST', '/api/agents', { agentId: 'harbor-docs', inheritAgent: 'harbor' })).status, 201)
+  for (const [agent, text] of [['harbor', BASE_HARBOR], ['harbor-docs', BASE_DOCS]]) {
+    await mkdir(join(fixture.data, 'agents', agent, 'memory'), { recursive: true }); await writeFile(memory(agent), text)
+  }
+  assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'harbor-docs', sessionId: 'build' })).status, 200)
+  const send = async key => {
+    assert.equal((await fixture.api('POST', route(SESSION) + '/message', { text: 'PROP-TASK:' + key + ' Preview the new install page.' })).status, 202)
+    await until(async () => {
+      const history = (await fixture.api('GET', route(SESSION) + '/history')).body
+      return !history.session.busy && history.messages.some(row => row.parts?.some(part => part.text === 'Done: ' + key))
+    }, key + ' turn')
+  }
+  await send('one')
+
+  page = await fixture.openApp()
+  // The navigation entry opens an empty view that says review is off and offers settings.
+  await click('[data-sidebar-nav="proposals"]')
+  await page.waitForSelector('[data-proposals-empty] [data-proposal-open-settings]', { visible: true })
+  await shot('01-empty-review-off')
+  await click('[data-proposal-open-settings]')
+  await page.waitForSelector('[data-proposal-agent-panel]', { visible: true })
+  await click('[data-proposal-agent-select]')
+  await page.waitForSelector('[data-select-list] [role="option"]', { visible: true })
+  await page.$$eval('[data-select-list] [role="option"]', options => options.find(option => option.textContent.trim() === 'harbor-docs').click())
+  await page.waitForSelector('[data-proposal-agent-panel="harbor-docs"] [data-proposal-review-off]', { visible: true })
+  await click('[data-proposal-agent-panel="harbor-docs"] [data-proposal-setting="review"]')
+  await until(async () => (await fixture.api('GET', '/api/proposals/agents/harbor-docs')).body.review === true, 'review on')
+  await page.waitForSelector('[data-proposal-agent-panel="harbor-docs"] [data-proposal-setting="review"][aria-checked="true"]')
+
+  // Review the Session from its menu; the review bar shows the run and then its proposals.
+  await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForSelector('[data-session-review="running"]', { visible: true })
+  await shot('02-review-running')
+  await page.waitForSelector('[data-session-review-show]', { visible: true, timeout: 30000 })
+  await shot('03-review-finished')
+  await click('[data-session-review-show]')
+  await page.waitForSelector('[data-proposal-run-filter]', { visible: true })
+  const open = (await fixture.api('GET', '/api/proposals?status=open')).body.proposals
+  assert.equal(open.length, 3, JSON.stringify(open))
+  const byRule = prefix => open.find(item => item.rule.startsWith(prefix)).id
+  const [build, split, note] = [byRule('Build the site'), byRule('Split code'), byRule('Add a link check')]
+  await click('[data-proposal-status="open"]')
+  await page.waitForSelector(`[data-proposal-group="harbor"] [data-proposal-row="${build}"]`)
+  await page.waitForSelector(`[data-proposal-group="harbor-docs"] [data-proposal-row="${split}"]`)
+  await openDetail(build)
+  assert.match(await textIn('[data-proposal-reaches]'), /harbor, harbor-docs/)
+  await page.waitForSelector(`[data-proposal-detail="${build}"] [data-proposal-evidence="msg#1-2"]`)
+  await shot('04-proposals-detail')
+
+  // The file changed elsewhere: accepting asks to confirm the change as it applies now.
+  await writeFile(memory('harbor-docs'), BASE_DOCS.replace('- Write headings in sentence case.\n', '- Write headings in sentence case.\n- Link every new page from the docs index.\n'))
+  await openDetail(split)
+  await page.waitForSelector(`[data-proposal-detail="${split}"] [data-proposal-preview="rebase"]`, { visible: true })
+  await click(`[data-proposal-detail="${split}"] [data-proposal-accept]`)
+  await page.waitForSelector('[data-proposal-rebase-dialog]', { visible: true })
+  assert.match(await textIn('[data-proposal-rebase-dialog]'), /Link every new page/)
+  await shot('05-rebase-confirmation')
+  await click('[data-proposal-rebase-confirm]')
+  await notice(split)
+  assert.equal((await stored(split)).status, 'accepted')
+  assert.equal(await readFile(memory('harbor-docs'), 'utf8'), '# Harbor docs\n\n- Write headings in sentence case.\n- Link every new page from the docs index.\n- Keep code samples under 30 lines; split longer ones into steps.\n')
+
+  // Edit then accept: a replacement that no longer matches is refused, then the edited text applies.
+  await openDetail(build)
+  await click(`[data-proposal-detail="${build}"] [data-proposal-edit]`)
+  const input = `[data-proposal-detail="${build}"] [data-proposal-edit-input="0"]`
+  await page.waitForSelector(input, { visible: true })
+  await page.$eval(input, node => { node.focus(); node.select() })
+  await page.keyboard.type('- Release notes live in docs/releases.\n- Run `make site` before previewing; the preview serves the last build.\n')
+  await shot('06-edit-then-accept')
+  await click(`[data-proposal-detail="${build}"] [data-proposal-edit-submit]`)
+  await notice(build)
+  const edited = await stored(build)
+  assert.equal(edited.status, 'accepted'); assert.equal(edited.edited, true)
+  assert.match(edited.appliedEdits[0].newText, /the preview serves the last build/)
+  assert.match(await readFile(memory('harbor'), 'utf8'), /- Run `make site` before previewing; the preview serves the last build\.\n- Ask before/)
+  await shot('07-edited-decision')
+
+  // Reject the note with a reason.
+  await openDetail(note)
+  await click(`[data-proposal-detail="${note}"] [data-proposal-reject]`)
+  await page.type(`[data-proposal-detail="${note}"] [data-proposal-reject-reason]`, 'The checklist already runs the link checker in CI.')
+  await click(`[data-proposal-detail="${note}"] [data-proposal-reject-confirm]`)
+  await notice(note)
+  const rejected = await stored(note)
+  assert.equal(rejected.status, 'rejected'); assert.equal(rejected.decisionNote, 'The checklist already runs the link checker in CI.')
+  assert.equal(rejected.decidedBy, 'webui:administrator')
+  await click(`[data-proposal-detail="${note}"] [data-proposal-close]`)
+  await page.waitForSelector('[data-proposals-empty]', { visible: true })
+
+  // A second review is cancelled from the Session's review bar.
+  holdReviews = true
+  const before = reviews.length
+  await send('two')
+  await page.click(`[data-session-id="${SESSION}"]`, { button: 'right' })
+  await click('[data-context-menu-key="review"]')
+  await page.waitForSelector('[data-session-review-cancel]', { visible: true })
+  await until(async () => reviews.length === before + 1, 'second review request')
+  await click('[data-session-review-cancel]')
+  await page.waitForSelector('[data-session-review-result="cancelled"]', { visible: true, timeout: 30000 })
+  const status = (await fixture.api('GET', route(SESSION) + '/review')).body
+  assert.equal(status.running, false); assert.equal(status.runs[0].status, 'cancelled')
+
+  // The Agent's settings show both runs.
+  await click('[data-sidebar-nav="proposals"]')
+  await click('[data-proposal-status="accepted"]')
+  await page.waitForSelector(`[data-proposal-row="${build}"]`, { visible: true })
+  await click('[data-proposal-settings-open]')
+  await page.waitForSelector('[data-proposal-agent-panel] [data-proposal-runs]', { visible: true })
+  assert.equal(await page.$$eval('[data-proposal-run]', rows => rows.length), 2)
+  await shot('08-agent-settings')
+  assert.deepEqual(failures, [])
+  console.log('proposals e2e passed' + (shots ? ' (screenshots: ' + suffix + ')' : ''))
+} catch (error) {
+  if (page && process.env.FOXWARM_E2E_SCREENSHOT_DIR) await page.screenshot({ path: join(process.env.FOXWARM_E2E_SCREENSHOT_DIR, 'proposals-failure.png') }).catch(() => {})
+  await fixture.retainDiagnostics()
+  console.error(failures)
+  throw error
+} finally {
+  await fixture.cleanup()
+  provider.close()
+}

@@ -638,7 +638,12 @@ internal sealed class ProposalStore : IDisposable
             using var reader = command.ExecuteReader();
             while (reader.Read())
                 result.Add(
-                    (reader.GetString(0), reader.GetInt64(1), reader.GetString(2), reader.GetString(3))
+                    (
+                        reader.GetString(0),
+                        reader.GetInt64(1),
+                        reader.GetString(2),
+                        reader.GetString(3)
+                    )
                 );
             return result;
         }

@@ -385,7 +385,8 @@ internal static class ProposalTools
             ["status"] = proposal.Status,
             ["kind"] = draft.Kind,
             ["target"] = ProposalValidator.Describe(draft.Kind, draft.Target),
-            ["rule"] = full || rule.Length <= RuleLimit ? draft.Rule : rule[..(RuleLimit - 3)] + "...",
+            ["rule"] =
+                full || rule.Length <= RuleLimit ? draft.Rule : rule[..(RuleLimit - 3)] + "...",
             ["source"] = proposal.Source == "facts" ? "fact promotion" : "review",
             ["sourceSessionId"] = proposal.SourceSessionId,
         };
@@ -415,7 +416,8 @@ internal static class ProposalTools
         if (args[key] is null)
             return null;
         var text =
-            SessionWait.Text(args[key]) ?? throw new InvalidDataException($"{key} must be a string.");
+            SessionWait.Text(args[key])
+            ?? throw new InvalidDataException($"{key} must be a string.");
         text = text.Trim();
         return text.Length == 0 ? null : text;
     }
