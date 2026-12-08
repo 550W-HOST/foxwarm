@@ -117,7 +117,7 @@ public sealed class ToolScriptTimerTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Shutdown_settles_timer_host_effects_and_shares_the_foreground_grace(
+    public async Task Shutdown_settles_timer_and_webhook_host_effects_within_one_foreground_grace(
         bool interrupt
     )
     {
@@ -141,30 +141,54 @@ public sealed class ToolScriptTimerTests
         }
 
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var effectCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timerCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var webhookCommitted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // create_session has committed the new authority, but its owner is not published yet.
         f.Manager.BeforeCreationPublication = async id =>
         {
-            Assert.Equal("accepted-effect", id);
-            effectCommitted.TrySetResult();
+            (id == "webhook-effect" ? webhookCommitted : timerCommitted).TrySetResult();
             await release.Task.WaitAsync(deadline + deadline);
         };
-        var code = "call_tool('create_session', {'agentName':'main', 'sessionName':'accepted-effect'})\n"
+        string CreateEffect(string id) =>
+            $"call_tool('create_session', {{'agentName':'main', 'sessionName':'{id}'}})\n"
             + (interrupt ? "import time\ntime.sleep(30)\n" : "") + "return 'done'";
+        var activity = f.Manager.Webhooks;
+        var webhookCancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var nested = JsonValue.Create(CreateEffect("webhook-effect"))!.ToJsonString();
+        var handler = new JsonObject { ["code"] = $"return call_tool('run_script', {{'code':{nested}}})" };
+        Assert.Equal(WebhookHandlerAdmission.Queued, activity.EnqueueHandler(
+            "hook", null, null, "first", f.Owner.Id,
+            async token =>
+            {
+                using var registration = token.Register(() => webhookCancelled.TrySetResult());
+                return await f.Manager.RunWebhookScriptAsync(f.Owner.Id, handler, "hook", token);
+            }
+        ));
+        await webhookCommitted.Task.WaitAsync(deadline);
+        var pendingStarted = false;
+        Assert.Equal(WebhookHandlerAdmission.Queued, activity.EnqueueHandler(
+            "hook", null, null, "pending", f.Owner.Id, _ =>
+            {
+                pendingStarted = true;
+                return Task.FromResult<JsonObject?>(null);
+            }
+        ));
         var receipt = await f.Manager.ExecuteTimerToolAsync(f.Owner, "create_timer", new JsonObject
         {
             ["cron"] = "* * * * * *",
             ["action"] = "toolscript",
-            ["script"] = new JsonObject { ["code"] = code, ["timeoutSecs"] = 60 },
+            ["script"] = new JsonObject { ["code"] = CreateEffect("timer-effect"), ["timeoutSecs"] = 60 },
         }, default);
         Assert.Null(receipt["error"]);
-        await effectCommitted.Task.WaitAsync(deadline);
+        await timerCommitted.Task.WaitAsync(deadline);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         var phases = MainPhaseTimeline.StartNow();
         var shutdown = f.Manager.ShutdownAsync(phases);
         try
         {
             await foreground.WaitAsync(deadline);
+            if (interrupt)
+                await webhookCancelled.Task.WaitAsync(deadline);
             Assert.False(shutdown.IsCompleted);
         }
         finally
@@ -172,12 +196,21 @@ public sealed class ToolScriptTimerTests
             release.TrySetResult();
         }
         await shutdown.WaitAsync(deadline);
-        Console.WriteLine($"Timer shutdown (interrupted={interrupt}): {phases.Format()}");
+        Console.WriteLine($"Delivery shutdown (interrupted={interrupt}): {phases.Format()}");
         Assert.True(clock.Elapsed < (interrupt ? deadline : SessionTurnRunner.ShutdownGrace));
         if (interrupt)
             Assert.True(clock.Elapsed >= SessionTurnRunner.ShutdownGrace - TimeSpan.FromMilliseconds(100));
         var rows = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(f.Data, "state", "timers.json")))!["timers"]!.AsArray();
-        Assert.NotNull(f.Manager.Find("accepted-effect"));
+        Assert.NotNull(f.Manager.Find("webhook-effect"));
+        Assert.NotNull(f.Manager.Find("timer-effect"));
+        var deliveries = activity.Status("hook")["deliveries"]!.AsArray();
+        Assert.Equal("failed", SessionWait.Text(deliveries[0]!["outcome"]));
+        Assert.False(pendingStarted);
+        var delivery = deliveries[1]!;
+        Assert.Equal(interrupt ? "interrupted" : "completed", SessionWait.Text(delivery["outcome"]));
+        Assert.Equal(202, delivery["status"]!.GetValue<int>());
+        var webhookRun = await f.Manager.ToolScript.Store.ReadAsync(delivery["runId"]!.GetValue<string>(), default);
+        Assert.Equal(interrupt ? "cancelled" : "completed", SessionWait.Text(webhookRun!["status"]));
         var timer = rows.Single(row => SessionWait.Text(row?["action"]) == "toolscript")!;
         var last = timer["recentRuns"]![0]!;
         Assert.Equal(interrupt ? "interrupted" : "completed", SessionWait.Text(last["outcome"]));

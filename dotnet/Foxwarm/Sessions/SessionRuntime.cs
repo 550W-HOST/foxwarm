@@ -189,8 +189,9 @@ internal sealed class SessionRuntime(SessionManager manager)
     internal Task<JsonObject?> RunWebhookScriptAsync(
         string id,
         JsonObject script,
-        string? webhookId = null
-    ) => manager.RunWebhookScriptAsync(id, script, webhookId);
+        string webhookId,
+        CancellationToken shutdown
+    ) => manager.RunWebhookScriptAsync(id, script, webhookId, shutdown);
 
     internal Task<JsonObject> ReadScriptRunAsync(
         string runId,

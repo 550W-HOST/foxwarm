@@ -18,7 +18,7 @@ internal sealed record ToolScriptContext(
     string? SourceNode = null
 )
 {
-    // An unattended timer owns this cancellation through nested VMs as well as host effects.
+    // The unattended delivery owns this cancellation through nested VMs and host effects.
     internal CancellationToken Shutdown { get; init; }
     internal string? ToolScriptRunId { get; set; }
     internal ToolScriptWaitScope WaitScope { get; init; } = new();

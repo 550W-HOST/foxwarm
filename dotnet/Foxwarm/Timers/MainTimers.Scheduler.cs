@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Timers;
 
@@ -502,18 +503,7 @@ internal sealed partial class MainTimers
             scripts = Task.WhenAll(scriptInvocations.Values);
             all = Task.WhenAll(clocks.Concat(deliveries));
         }
-        if (!scripts.IsCompleted)
-            scriptShutdown.CancelAfter(SessionTurnRunner.ShutdownGrace);
-        try
-        {
-            await scripts.WaitAsync(
-                SessionTurnRunner.ShutdownGrace + SessionTurnRunner.CancellationGrace
-            );
-        }
-        catch (TimeoutException error) when (!scripts.IsFaulted)
-        {
-            throw new SessionTurnDrainException(error);
-        }
+        await MainToolScript.DrainUnattendedAsync(scripts, scriptShutdown);
         await all;
         scriptShutdown.Dispose();
         await saveLane.WaitAsync();

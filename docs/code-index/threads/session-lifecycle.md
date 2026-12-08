@@ -51,7 +51,7 @@ The .NET console and optional Desktop share this composition through `MainHost`:
 
 The .NET runner's cancellation phase also reaches the exact owner's active foreground ToolScript VM, including pure native computation and work previously stopped with Stop or Run queued. This is shutdown-owned cancellation after the existing grace period, not ordinary Stop preemption. Started host effects still settle before their dependencies close.
 
-[2026-12-08] Start the grace for accepted ToolScript timer invocations alongside foreground turn drain. When it expires, shutdown cancels the timer's VM and host calls, including nested slices, without stopping the owner's model turn or other unattended work. Join each accepted delivery through its timer-store completion before closing dependencies. A timer still advancing after the foreground cancellation deadline follows the same Main-only forced-exit boundary. See [timer run history and scheduling](../units/tasks-timers.md#owner-bound-toolscript-timers).
+[2026-12-08] Foreground turns, accepted ToolScript timer slices and running webhook handlers drain concurrently. Closing webhook admission fails queued handlers. When the common grace expires, each scheduler cancels its running scripts' owner/source waits, VMs (including nested slices) and host calls. Join running deliveries through [timer persistence](../units/tasks-timers.md#owner-bound-toolscript-timers) or [webhook history publication](../units/host-runtime.md#d-host-inbound-webhooks) before closing dependencies. A script still advancing past the cancellation deadline follows the same Main-only forced-exit boundary.
 
 ## Context, archive, and recall
 

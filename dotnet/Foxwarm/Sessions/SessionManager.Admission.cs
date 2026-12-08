@@ -53,7 +53,7 @@ internal sealed partial class SessionManager
         string requestedId,
         CancellationToken cancellationToken = default,
         bool forDeletion = false,
-        bool acceptedTimer = false
+        bool acceptedScriptDelivery = false
     )
     {
         if (!cancellationToken.CanBeCanceled)
@@ -66,7 +66,7 @@ internal sealed partial class SessionManager
             IdentityMoveOperation? moving;
             lock (lifecycle)
             {
-                if (!accepting && !acceptedTimer)
+                if (!accepting && !acceptedScriptDelivery)
                     throw new HostShuttingDownException();
                 identityMoveClaims.TryGetValue(requestedId, out moving);
                 identities.TryGetValue(requestedId, out slot);
@@ -94,7 +94,7 @@ internal sealed partial class SessionManager
             bool start = false;
             lock (lifecycle)
             {
-                if (!accepting && !acceptedTimer)
+                if (!accepting && !acceptedScriptDelivery)
                     throw new HostShuttingDownException();
                 identityMoveClaims.TryGetValue(requestedId, out moving);
                 if (moving is null && canonical is not null)
@@ -128,7 +128,7 @@ internal sealed partial class SessionManager
             if (id is null)
                 return null;
             if (start)
-                _ = LoadOwnerAsync(id, slot!, acceptedTimer);
+                _ = LoadOwnerAsync(id, slot!, acceptedScriptDelivery);
             var admitted = await slot!.Owner.Task.WaitAsync(cancellationToken);
             await WaitForIdentityMutationAsync(admitted.Id, cancellationToken);
             admitted.Entry.RequireIdentityAuthority();
@@ -143,11 +143,11 @@ internal sealed partial class SessionManager
         await GetExistingAsync(id, cancellationToken)
         ?? throw new InvalidDataException($"Session `{id}` not found.");
 
-    private async Task LoadOwnerAsync(string id, IdentitySlot slot, bool acceptedTimer = false)
+    private async Task LoadOwnerAsync(string id, IdentitySlot slot, bool acceptedScriptDelivery = false)
     {
         try
         {
-            var token = acceptedTimer ? CancellationToken.None : admissionStop.Token;
+            var token = acceptedScriptDelivery ? CancellationToken.None : admissionStop.Token;
             token.ThrowIfCancellationRequested();
             if (BeforeAdmissionRead is { } before)
                 await before(id, token);
@@ -193,7 +193,7 @@ internal sealed partial class SessionManager
                 && SessionReplyExcerpt.FromHistory(snapshot.History) is { } excerpt
             )
                 Catalog.SetLastReplyExcerptIfNull(id, excerpt);
-            PublishOwner(owner, slot, acceptedTimer);
+            PublishOwner(owner, slot, acceptedScriptDelivery);
             if (servicesReady && !IsDeletionClaimed(owner.Id))
                 WaitTransition(owner.Id);
         }
@@ -301,13 +301,13 @@ internal sealed partial class SessionManager
             Foxwarm.Nodes.NodeProviderRegistry.ValidateId(node);
     }
 
-    private void PublishOwner(SessionOwner owner, IdentitySlot slot, bool acceptedTimer = false)
+    private void PublishOwner(SessionOwner owner, IdentitySlot slot, bool acceptedScriptDelivery = false)
     {
         lock (lifecycle)
         {
             if (!accepting)
                 owner.Registry.Runner.CloseAdmission();
-            if (!slot.Creating && !acceptedTimer)
+            if (!slot.Creating && !acceptedScriptDelivery)
                 admissionStop.Token.ThrowIfCancellationRequested();
             if (
                 !identities.TryGetValue(owner.Id, out var current)

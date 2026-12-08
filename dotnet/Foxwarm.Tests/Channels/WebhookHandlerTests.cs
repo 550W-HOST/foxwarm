@@ -40,6 +40,44 @@ public sealed class WebhookHandlerTests
         """;
 
     [Fact]
+    public async Task A_running_handler_can_finish_cold_owner_admission_after_its_lane_closes()
+    {
+        if (!Foxwarm.ToolScript.MontyWorker.IsSupported)
+            return;
+        using var temp = new TempDirectory();
+        var uri = new Uri("http://127.0.0.1:1");
+        var data = await WriteDataAsync(temp, uri, "bot: {enableWebUI: false}");
+        var config = new ModelConfiguration(HostPaths.ForDataRoot(data));
+        var options = new ResponsesClientOptions(uri, "wire", "local/wire", "", "", 713);
+        await using (var seed = new SessionManager(data, config.Paths.AgentsRoot, options, config.Models))
+        {
+            await seed.LoadMainHostAsync();
+            await seed.CreateNamedAsync("main", "cold", null, null);
+        }
+        await using var manager = new SessionManager(data, config.Paths.AgentsRoot, options, config.Models);
+        await manager.LoadMainHostAsync();
+        Assert.Null(manager.Find("cold"));
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var script = new JsonObject { ["code"] = "return True" };
+        Assert.Equal(WebhookHandlerAdmission.Queued, manager.Webhooks.EnqueueHandler(
+            "hook", null, null, null, "cold", async token =>
+            {
+                started.SetResult();
+                await resume.Task.WaitAsync(token);
+                return await manager.RunWebhookScriptAsync("cold", script, "hook", token);
+            }
+        ));
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        var shutdown = manager.ShutdownAsync();
+        resume.SetResult();
+        await shutdown.WaitAsync(TimeSpan.FromSeconds(8));
+        var result = Assert.Single(manager.Webhooks.Status("hook")["deliveries"]!.AsArray());
+        Assert.Equal("completed", SessionWait.Text(result!["outcome"]));
+        Assert.NotNull(manager.Find("cold"));
+    }
+
+    [Fact]
     public async Task Handlers_run_in_the_target_Session_and_passive_deliveries_wait_for_its_next_turn()
     {
         if (!Foxwarm.ToolScript.MontyWorker.IsSupported)
