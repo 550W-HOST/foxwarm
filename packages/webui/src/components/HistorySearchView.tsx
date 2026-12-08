@@ -149,10 +149,10 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
       const capability = status?.capabilities?.historySearch
       if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
       if (controller.signal.aborted) return
-      if (capability.platformProvided) {
-        setSearchHint(() => () => t(capability.available ? 'historySearch.hint.platform' : 'historySearch.hint.platformUnavailable'))
-      } else if (capability.available) {
+      if (capability.available) {
         setSearchHint(null)
+      } else if (capability.platformProvided) {
+        setSearchHint(() => () => t('historySearch.hint.temporarilyUnavailable'))
       } else {
         setSearchHint(capability.reason ? () => () => t('historySearch.hint.unavailableReason', { reason: capability.reason }) : () => () => t('historySearch.hint.unavailable'))
       }

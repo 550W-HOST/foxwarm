@@ -18,8 +18,7 @@ export default {
   'historySearch.factKind': 'Matched memory fact ({kind}): {text}',
 
   'historySearch.hint.checking': 'Checking search availability…',
-  'historySearch.hint.platform': 'The platform provides semantic search.',
-  'historySearch.hint.platformUnavailable': 'Platform search is temporarily unavailable. You can still open exact message references.',
+  'historySearch.hint.temporarilyUnavailable': 'Conversation search is temporarily unavailable. You can still open exact message references such as sessionId=… msg#123.',
   'historySearch.hint.unavailable': 'Conversation search is unavailable. You can still open exact message references such as sessionId=… msg#123.',
   'historySearch.hint.unavailableReason': '{reason} You can still open exact message references such as sessionId=… msg#123.',
   'historySearch.hint.unknown': 'Search availability could not be checked. You can still open exact message references.',

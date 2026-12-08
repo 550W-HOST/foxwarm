@@ -19,8 +19,7 @@ const zh: Translation<typeof en> = {
   'historySearch.factKind': '匹配的记忆事实（{kind}）：{text}',
 
   'historySearch.hint.checking': '正在检查搜索是否可用…',
-  'historySearch.hint.platform': '语义搜索由平台提供。',
-  'historySearch.hint.platformUnavailable': '平台提供的语义搜索暂时不可用。你仍然可以打开精确的消息引用。',
+  'historySearch.hint.temporarilyUnavailable': '对话搜索暂时不可用。你仍然可以打开精确的消息引用，例如 sessionId=… msg#123。',
   'historySearch.hint.unavailable': '对话搜索不可用。你仍然可以打开精确的消息引用，例如 sessionId=… msg#123。',
   'historySearch.hint.unavailableReason': '对话搜索不可用，但你仍然可以打开精确的消息引用，例如 sessionId=… msg#123。原因：{reason}',
   'historySearch.hint.unknown': '无法检查搜索是否可用。你仍然可以打开精确的消息引用。',
