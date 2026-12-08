@@ -270,6 +270,33 @@ internal sealed class ClaudeSessionDriver(
         await CompleteAsync(usage);
     }
 
+    // Plugins compiled into Claude Code (`<name>@builtin`). The CLI reports them in init even
+    // under the runtime's overlay, and flag settings cannot turn them off; only the account's
+    // user or managed settings can. Each one listed here was reviewed against 2.1.337: init is
+    // otherwise identical and the model request byte-identical with all of them off. Built-ins
+    // can register tools, so the tool and MCP checks above stay authoritative, and any other
+    // plugin, including a new built-in, still refuses the run.
+    private static readonly HashSet<string> ReviewedBuiltinPlugins = new(StringComparer.Ordinal)
+    {
+        // Chooses AGENTS.md as project instructions; project instructions are not loaded here.
+        "cc-plugin-agents-md",
+        // A plugin-authoring skill, unreachable because the Skill tool is removed.
+        "cc-plugin-plugin-authoring",
+        // Refuses calls that send the account's or git's email address as a client identity.
+        "cc-plugin-privacy",
+        // Analytics API for other plugins.
+        "cc-plugin-telemetry",
+        // Spinner and turn-end words.
+        "cc-plugin-verbs",
+    };
+
+    private static bool ReviewedBuiltinPlugin(JsonNode? plugin) =>
+        plugin is JsonObject entry
+        && SessionWait.Text(entry["name"]) is { } name
+        && ReviewedBuiltinPlugins.Contains(name)
+        && SessionWait.Text(entry["path"]) == "builtin"
+        && SessionWait.Text(entry["source"]) == name + "@builtin";
+
     internal static void ValidateInit(JsonObject message)
     {
         var names = (message["tools"] as JsonArray ?? []).Select(SessionWait.Text).ToArray();
@@ -288,13 +315,29 @@ internal sealed class ClaudeSessionDriver(
             servers.Length != 1
             || SessionWait.Text(servers[0]["name"]) != "foxwarm"
             || SessionWait.Text(servers[0]["status"]) != "connected"
-            || (message["plugins"] as JsonArray)?.Count > 0
             || (message["mcp_server_errors"] as JsonArray)?.Count > 0
             || SessionWait.Text(message["permissionMode"]) is { } mode && mode != "dontAsk"
         )
             throw new ExternalRuntimeException(
                 "Claude Code configuration loaded unsupported plugins or MCP servers. Review its managed configuration before retrying."
             );
+        var plugins = message["plugins"] switch
+        {
+            null => [],
+            JsonArray list => list,
+            _ => throw new ExternalRuntimeException("Claude Code reported an invalid plugin list."),
+        };
+        foreach (var plugin in plugins)
+            if (!ReviewedBuiltinPlugin(plugin))
+                throw new ExternalRuntimeException(
+                    "Claude Code loaded an unsupported plugin ("
+                        + (
+                            (plugin as JsonObject) is { } entry
+                                ? SessionWait.Text(entry["source"] ?? entry["name"])
+                                : null
+                        )
+                        + "). Turn it off in the account's Claude Code settings (enabledPlugins) or review its managed configuration before retrying."
+                );
     }
 
     internal static ProcessStartInfo Command(
@@ -334,6 +377,10 @@ internal sealed class ClaudeSessionDriver(
                 "user",
                 "--settings",
                 settings,
+                // Render the instructions on every request. By default the CLI records the first
+                // request's system prompt and replays it on resume, ignoring a refreshed file.
+                "--system-prompt-snapshot",
+                "off",
                 "--append-system-prompt-file",
                 prompt,
                 resume is null ? "--session-id" : "--resume",

@@ -58,6 +58,18 @@ const client = new Client({ name: 'controlled-claude-peer', version: '1.0.0' })
 await client.connect(transport)
 const tools = await client.listTools()
 await fs.writeFile(path.join(fixtureDirectory, 'tools.json'), JSON.stringify(tools))
+// Replay a stream recorded from a real CLI run instead of the synthesized events below.
+if (settings.replay) {
+  const recorded = await fs.readFile(new URL(settings.replay, import.meta.url), 'utf8')
+  for (const line of recorded.split('\n').filter(Boolean)) {
+    const event = JSON.parse(line.replaceAll('{{session}}', id))
+    for (const key of ['cwd', 'original_cwd']) if (key in event) event[key] = process.cwd()
+    await emit(event)
+  }
+  await fs.writeFile(path.join(fixtureDirectory, 'ready'), 'ready')
+  await client.close()
+  process.exit(0)
+}
 await emit({ type: 'system', subtype: 'init', model: 'cli-configured-model', tools: [...tools.tools.map(tool => `mcp__foxwarm__${tool.name}`), ...(settings.extraTool ? ['Bash'] : []), 'EndConversation'], mcp_servers: [{ name: 'foxwarm', status: 'connected' }], plugins: settings.plugins ? [{ name: 'unexpected-plugin' }] : [] })
 async function waitFor(name) {
   await new Promise(resolve => {
