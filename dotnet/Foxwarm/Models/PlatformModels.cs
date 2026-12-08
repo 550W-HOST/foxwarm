@@ -10,6 +10,8 @@ internal sealed record PlatformModels(HostModels Catalog, decimal DefaultBudget)
     {
         ["key"] = m.Key, ["label"] = m.ModelId.Length == 0 ? m.Key : m.ModelId,
         ["contextLimit"] = m.ContextLimit, ["pricing"] = m.Configuration["pricing"]!.DeepClone(),
+        ["webSearch"] = m.Configuration["webSearch"]?["enabled"]?.GetValue<bool>() == true,
+        ["imageGeneration"] = m.Configuration["imageGeneration"]?["enabled"]?.GetValue<bool>() == true,
     }).ToArray());
 
     // Inspect the tenant document before secret resolution. During rolling deployment keep its

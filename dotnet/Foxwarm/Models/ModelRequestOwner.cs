@@ -395,7 +395,7 @@ internal sealed class ModelRequestOwner(
                     {
                         if (settled) return;
                         settled = true;
-                        var usage = ResponsesCanonicalConverter.BuildUsage(raw);
+                        var usage = ResponsesCanonicalConverter.ResponseUsage(raw);
                         var priced = ModelUsageCost.Complete(leaf, new ChatResult(null, usage));
                         if (SessionWait.Number(priced?["cost"]) is { } cost) budget.Settle((decimal)cost);
                     } };

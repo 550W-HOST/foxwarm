@@ -145,8 +145,9 @@ public sealed class ResponsesEventAccumulator
         var eventNode = (JsonObject)input.DeepClone();
         var type = String(eventNode, "type");
         if (type is "response.completed" or "response.failed" or "response.incomplete"
-            && eventNode["response"]?["usage"] is JsonObject usage)
-            callbacks?.ReportPlatformUsage?.Invoke(usage);
+            && eventNode["response"] is JsonObject terminal
+            && (terminal["usage"] is JsonObject || terminal["tool_usage"] is JsonObject))
+            callbacks?.ReportPlatformUsage?.Invoke(terminal);
         var outputIndex = Int(eventNode, "output_index");
         var contentIndex = Int(eventNode, "content_index");
         var summaryIndex = Int(eventNode, "summary_index") ?? 0;

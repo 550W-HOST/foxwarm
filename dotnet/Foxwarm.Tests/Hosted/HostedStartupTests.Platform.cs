@@ -29,28 +29,38 @@ public sealed partial class HostedStartupTests
         var key = Path.Combine(temp.Path, "model-key");
         await File.WriteAllTextAsync(key, "platform-fixture-key");
         var clock = new BudgetClock(DateTimeOffset.UtcNow);
-        var prices = "{cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 6}";
+        var prices = "{cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 6, webSearchPerCall: 0.01, imageGeneration: {model: fixture-image, textInput: 5, cachedTextInput: 1.25, imageInput: 8, cachedImageInput: 2, imageOutput: 30}}";
+        const decimal expectedCost = .035121m; // Base .000026 + search .01 + 75 text inputs and 824 image outputs.
         await using var upstream = new ScriptedResponsesSequenceServer(8, async (i, stream, request) =>
         {
             Assert.Equal("Bearer platform-fixture-key", request.Headers["Authorization"]);
+            var tools = JsonNode.Parse(request.Body)!["tools"]!.AsArray();
+            Assert.Contains(tools, tool => (string?)tool?["type"] == "web_search");
+            Assert.Contains(tools, tool => (string?)tool?["type"] == "image_generation" && (string?)tool["model"] == "fixture-image");
             var output = new JsonArray(new JsonObject { ["type"] = "message", ["role"] = "assistant", ["content"] = new JsonArray(
                 new JsonObject { ["type"] = "output_text", ["text"] = "paid-answer-" + i }) });
             var response = new JsonObject { ["type"] = "response.completed", ["response"] = new JsonObject {
                 ["output"] = output, ["usage"] = new JsonObject { ["input_tokens"] = 8, ["output_tokens"] = 2,
                     ["input_tokens_details"] = new JsonObject { ["cached_tokens"] = 2, ["cache_write_tokens"] = 3,
                         ["cache_write_tokens_details"] = new JsonObject { ["ttl_30m_tokens"] = 2, ["ttl_12h_tokens"] = 1 } } } } };
+            response["response"]!["tool_usage"] = JsonNode.Parse("""
+                {"web_search":{"num_requests":1},"image_gen":{"input_tokens":75,"input_tokens_details":{"text_tokens":75,"image_tokens":0},
+                "output_tokens":824,"output_tokens_details":{"image_tokens":824,"text_tokens":0},"total_tokens":899}}
+                """);
             await LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes("data: " + response.ToJsonString() + "\n\n"));
         });
         var extra = $$"""
             egress: {allow: {hosted: [127.0.0.1]} }
             platformModels:
-              defaultWeeklyBudgetUsd: 0.000026
+              defaultWeeklyBudgetUsd: 0.035121
               default: chat
               providers:
                 shared:
                   providerType: openai-responses
                   apiKeyFile: {{key}}
                   baseUrl: {{upstream.BaseUri}}
+                  webSearch: true
+                  imageGeneration: {model: fixture-image}
                   models:
                     - {id: chat, pricing: {{prices}} }
                     - {id: other, pricing: {{prices}} }
@@ -73,6 +83,11 @@ public sealed partial class HostedStartupTests
             Assert.DoesNotContain("platform-fixture-key", status.ToJsonString());
             Assert.DoesNotContain(upstream.BaseUri.ToString(), status.ToJsonString());
             Assert.Equal(2, status["models"]!.AsArray().Count);
+            Assert.All(status["models"]!.AsArray(), model =>
+            {
+                Assert.True((bool)model!["webSearch"]! && (bool)model["imageGeneration"]!);
+                Assert.Equal("fixture-image", (string?)model["pricing"]!["imageGeneration"]!["model"]);
+            });
             var setup = (await client.GetFromJsonAsync<JsonNode>("api/setup/status"))!;
             Assert.False((bool)setup["oobe"]!);
             Assert.Empty((string)setup["models"]!["rawYaml"]!);
@@ -88,12 +103,15 @@ public sealed partial class HostedStartupTests
                     TimeSpan.FromSeconds(30), expected);
             }
             await Turn("Hello", "paid-answer-0");
-            Assert.Equal(.000026m, (decimal)(await Status())!["spentUsd"]!);
+            Assert.Equal(expectedCost, (decimal)(await Status())!["spentUsd"]!);
+            var history = (await client.GetFromJsonAsync<JsonNode>("api/sessions/budget/history"))!;
+            var reply = history["messages"]!.AsArray().Single(row => (string?)row?["role"] == "model");
+            Assert.Equal(expectedCost, (decimal)reply!["__meta"]!["usage"]!["cost"]!);
             var budget = ((MainHostRuntime)replica.Runtimes.Single()).Host.Sessions.Models.ConfigurationOwner!.PlatformBudget!;
             await budget.FlushAsync();
             await using var op = new PgDatabase(database.OperatorConnectionString, "platform-test");
             var store = new OperatorStore(op, HostedTestBackend.Kek, deployment: deployment);
-            Assert.Equal(.000026m, (decimal)(await store.ReadAsync(PostgresServer.Tenant, default))["platform"]!["spentUsd"]!);
+            Assert.Equal(expectedCost, (decimal)(await store.ReadAsync(PostgresServer.Tenant, default))["platform"]!["spentUsd"]!);
             await Turn("One more", "platform model budget is used up");
             Assert.Equal(1, upstream.RequestCount);
             clock.AdvanceWeek();
@@ -102,7 +120,7 @@ public sealed partial class HostedStartupTests
             Assert.Equal(0m, (decimal)status["spentUsd"]!);
             await Turn("New week", "paid-answer-1");
             Assert.Equal(2, upstream.RequestCount);
-            Assert.Equal(.000026m, (decimal)(await Status())!["spentUsd"]!);
+            Assert.Equal(expectedCost, (decimal)(await Status())!["spentUsd"]!);
         }
         finally
         {

@@ -42,9 +42,15 @@ internal static class PlatformModelCatalog
             foreach (var band in new[] { prices, prices["longContext"] as JsonObject })
                 if (band is not null && (!band.ContainsKey("cacheWrite") || !band.ContainsKey("cacheWrite12h")))
                     throw new InvalidDataException($"Platform model {leaf.Key} requires cacheWrite and cacheWrite12h in each pricing band.");
-            foreach (var feature in new[] { "imageGeneration", "webSearch" })
-                if (leaf.Configuration[feature]?["enabled"]?.GetValue<bool>() == true)
-                    throw new InvalidDataException($"Platform model {leaf.Key} cannot price {feature}.");
+            if (leaf.Configuration["webSearch"]?["enabled"]?.GetValue<bool>() == true && !prices.ContainsKey("webSearchPerCall"))
+                throw new InvalidDataException($"Platform model {leaf.Key} requires pricing.webSearchPerCall for webSearch.");
+            if (leaf.Configuration["imageGeneration"] is JsonObject image && image["enabled"]?.GetValue<bool>() == true)
+            {
+                if (ImageGenerationRequests.UsesImagesApi(image))
+                    throw new InvalidDataException($"Platform model {leaf.Key} requires the Responses imageGeneration tool.");
+                if (image["model"] is null || prices["imageGeneration"] is null)
+                    throw new InvalidDataException($"Platform model {leaf.Key} requires imageGeneration.model and its pricing.imageGeneration tariff.");
+            }
             if (leaf.Configuration["extraFields"]?["tools"] is JsonArray tools &&
                 tools.Any(tool => tool is not JsonObject t || HostModels.Text(t, "type") != "function"))
                 throw new InvalidDataException($"Platform model {leaf.Key} cannot price extraFields.tools with hosted tools.");

@@ -86,6 +86,11 @@ public sealed class PlatformModelTests
             (yaml.Replace("default: chat", "default: absent"), "platformModels.default"),
             (yaml.Replace("0.15", "-1"), "defaultWeeklyBudgetUsd"),
             (yaml.Replace("apiKeyFile:", "imageGeneration: true\n      apiKeyFile:"), "imageGeneration"),
+            (yaml.Replace("apiKeyFile:", "webSearch: true\n      apiKeyFile:"), "webSearchPerCall"),
+            (yaml.Replace("apiKeyFile:", "imageGeneration: {model: img}\n      apiKeyFile:"), "pricing.imageGeneration"),
+            (yaml.Replace("apiKeyFile:", "imageGeneration: {model: img}\n      apiKeyFile:").Replace("cacheWrite12h: 5", "cacheWrite12h: 5, imageGeneration: {model: other, textInput: 5, cachedTextInput: 1, imageInput: 8, cachedImageInput: 2, imageOutput: 30}"), "must match"),
+            (yaml.Replace("cacheWrite12h: 5", "cacheWrite12h: 5, imageGeneration: {model: img, textInput: 5}"), "cachedTextInput"),
+            (yaml.Replace("cacheWrite12h: 5", "cacheWrite12h: 5, webSearchPerCall: -0.1"), "webSearchPerCall"),
         }) Assert.Contains(error, Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(candidate)).Message);
     }
 
@@ -95,7 +100,8 @@ public sealed class PlatformModelTests
         using var temp = new TempDirectory();
         var key = Path.Combine(temp.Path, "platform-key");
         File.WriteAllText(key, "upstream-key");
-        var platform = DeploymentConfiguration.Parse(Definition(key).Replace("- {id: chat,", "- {id: other, pricing: {cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 4}}\n        - {id: chat," )).Platform!;
+        var platform = DeploymentConfiguration.Parse(Definition(key).Replace("- {id: chat,", "- {id: other, pricing: {cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 4}}\n        - {id: chat, webSearch: true,")
+            .Replace("cacheWrite12h: 5", "cacheWrite12h: 5, webSearchPerCall: 0.01")).Platform!;
         var catalog = HostModels.Parse(ConfigurationYaml.Parse("""
             providers:
               personal: {providerType: openai-responses, model: private}
@@ -103,7 +109,7 @@ public sealed class PlatformModelTests
               pool: {providerType: failover, targets: [alias,shared/other,personal]}
             """, "models"), new(), platform.Catalog);
         var now = DateTimeOffset.UtcNow;
-        catalog.PlatformBudget = new(now, .000002m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        catalog.PlatformBudget = new(now, .01m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
         var sent = new List<string>();
         using var http = new HttpClient(new PricingUpstream(sent));
         var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting(),
@@ -112,10 +118,10 @@ public sealed class PlatformModelTests
             (_, _) => Task.FromResult(""), null, null, null, null, default);
         await Request();
         Assert.Equal(["chat", "private"], sent);
-        Assert.Equal(.000002m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+        Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
         await Request();
         Assert.Equal(["chat", "private", "private"], sent);
-        Assert.Equal(.000002m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+        Assert.Equal(.01m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
     }
 
     private sealed class PricingUpstream(List<string> sent) : HttpMessageHandler
@@ -125,7 +131,7 @@ public sealed class PlatformModelTests
             var model = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!["model"]!;
             sent.Add(model);
             var response = model == "chat"
-                ? """{"type":"response.failed","response":{"usage":{"input_tokens":1,"output_tokens":0},"error":{"message":"fixture failure"}}}"""
+                ? """{"type":"response.failed","response":{"tool_usage":{"web_search":{"num_requests":1}},"error":{"message":"fixture failure"}}}"""
                 : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
             return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream") };
         }
