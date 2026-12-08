@@ -12,14 +12,29 @@ internal static class ModelUsageCost
             throw new InvalidDataException(
                 "pricing must be a complete cached/input/output object."
             );
-        foreach (var key in new[] { "cached", "input", "output" })
-            if (Nonnegative(prices[key]) is null)
-                throw new InvalidDataException(
-                    "pricing." + key + " must be a finite nonnegative number."
-                );
-        if (prices.Any(pair => pair.Key is not ("cached" or "input" or "output")))
-            throw new InvalidDataException("pricing only accepts cached, input and output.");
+        ValidateBand(prices, longBand: false);
+        if (prices.ContainsKey("longContext"))
+        {
+            if (prices["longContext"] is not JsonObject band || Count(band["aboveInputTokens"]) is null or <= 0)
+                throw new InvalidDataException("pricing.longContext requires a positive integer aboveInputTokens.");
+            ValidateBand(band, longBand: true);
+        }
         return (JsonObject)prices.DeepClone();
+    }
+
+    private static void ValidateBand(JsonObject prices, bool longBand)
+    {
+        var path = longBand ? "pricing.longContext." : "pricing.";
+        foreach (var key in new[] { "cached", "input", "output", "cacheWrite", "cacheWrite12h" })
+        {
+            if (key is "cacheWrite" or "cacheWrite12h" && !prices.ContainsKey(key)) continue;
+            if (Nonnegative(prices[key]) is null)
+                throw new InvalidDataException(path + key + " must be a finite nonnegative number.");
+        }
+        foreach (var (key, _) in prices)
+            if (key is not ("cached" or "input" or "output" or "cacheWrite" or "cacheWrite12h")
+                && key != (longBand ? "aboveInputTokens" : "longContext"))
+                throw new InvalidDataException(path + key + " is not a pricing field.");
     }
 
     // imageGeneration.pricing: text input, reference-image input and output rates of the image
@@ -103,20 +118,21 @@ internal static class ModelUsageCost
         usage.Remove("cost");
         if (model.Configuration["pricing"] is not JsonObject prices)
             return usage;
-        var cost = 0d;
-        foreach (
-            var (tokens, rate) in new[]
-            {
-                ("cachedTokens", "cached"),
-                ("inputTokens", "input"),
-                ("outputTokens", "output"),
-            }
-        )
-        {
-            if (Nonnegative(usage[tokens]) is not double count)
-                return usage;
-            cost += count / 1_000_000 * SessionWait.Number(prices[rate])!.Value;
-        }
+        if (Nonnegative(usage["cachedTokens"]) is not { } cached || Nonnegative(usage["inputTokens"]) is not { } input
+            || Nonnegative(usage["outputTokens"]) is not { } output) return usage;
+        if (prices["longContext"] is JsonObject band && cached + input > SessionWait.Number(band["aboveInputTokens"]))
+            prices = band;
+
+        // The historical uncached-input count includes writes. Reclassify only those for
+        // which the applicable band declares a separate price; totals and saved counts stay intact.
+        var writes = Nonnegative(prices["cacheWrite"]) is { } ? Count(usage["cacheWrite30mTokens"]) ?? 0 : 0;
+        var longWrites = Nonnegative(prices["cacheWrite12h"]) is { } ? Count(usage["cacheWrite12hTokens"]) ?? 0 : 0;
+        if (writes + longWrites > input) return usage;
+        var cost = cached / 1_000_000 * Nonnegative(prices["cached"])!.Value
+            + (input - writes - longWrites) / 1_000_000 * Nonnegative(prices["input"])!.Value
+            + output / 1_000_000 * Nonnegative(prices["output"])!.Value
+            + writes / 1_000_000 * (Nonnegative(prices["cacheWrite"]) ?? 0)
+            + longWrites / 1_000_000 * (Nonnegative(prices["cacheWrite12h"]) ?? 0);
         if (double.IsFinite(cost))
             usage["cost"] = cost;
         return usage;

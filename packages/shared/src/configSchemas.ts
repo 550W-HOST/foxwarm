@@ -198,15 +198,25 @@ const modelDefaultProperties = {
   imageInput: { type: 'boolean', default: true, description: 'Whether the model accepts image input. When false, images stay in the Session but each request to this model sends a short text placeholder instead.' },
 }
 
+const tokenRates = {
+  cached: { type: 'number', minimum: 0, description: 'USD per million cached input tokens.' },
+  input: { type: 'number', minimum: 0, description: 'USD per million uncached input tokens.' },
+  output: { type: 'number', minimum: 0, description: 'USD per million output tokens, including reasoning.' },
+  cacheWrite: { type: 'number', minimum: 0, description: 'USD per million 30-minute cache-write tokens. Defaults to the input rate.' },
+  cacheWrite12h: { type: 'number', minimum: 0, description: 'USD per million 12-hour cache-write tokens. Defaults to the input rate.' },
+}
+
 const pricing = {
   type: 'object',
   required: ['cached', 'input', 'output'],
   additionalProperties: false,
   description: 'Estimated USD prices per million tokens. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.',
   properties: {
-    cached: { type: 'number', minimum: 0, description: 'USD per million cached input tokens.' },
-    input: { type: 'number', minimum: 0, description: 'USD per million uncached input tokens.' },
-    output: { type: 'number', minimum: 0, description: 'USD per million output tokens, including reasoning.' },
+    ...tokenRates,
+    longContext: {
+      type: 'object', additionalProperties: false, required: ['aboveInputTokens', 'cached', 'input', 'output'],
+      properties: { aboveInputTokens: { type: 'integer', minimum: 1, description: 'Apply these rates to the whole request when total reported input exceeds this threshold.' }, ...tokenRates },
+    },
   },
 }
 

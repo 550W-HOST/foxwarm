@@ -668,6 +668,15 @@ public static class ResponsesCanonicalConverter
         };
         if (Number(usage["output_tokens_details"]?["reasoning_tokens"]) is { } reasoning)
             result["reasoningTokens"] = reasoning;
+        if (usage["input_tokens_details"] is JsonObject details)
+        {
+            if (Number(details["cache_write_tokens"]) is { } total) result["cacheWriteTokens"] = total;
+            if (details["cache_write_tokens_details"] is JsonObject writes)
+            {
+                if (Number(writes["ttl_30m_tokens"]) is { } shortTtl) result["cacheWrite30mTokens"] = shortTtl;
+                if (Number(writes["ttl_12h_tokens"]) is { } longTtl) result["cacheWrite12hTokens"] = longTtl;
+            }
+        }
         return result;
     }
 
