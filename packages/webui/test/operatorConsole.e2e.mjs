@@ -3,11 +3,18 @@ import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile } from 'node:fs/promises'
 import puppeteer from 'puppeteer-core'
+import { catalog } from './i18nCatalog.mjs'
 
 // Exercise the exact assets in the WebUI output. The managed operator/replica test
 // separately verifies routing, authentication, grants and transitions on real servers.
 const bearer = 'operator-browser-test',
   boot = 'general-replica-2/boot'
+// Expected console text comes from the catalogs: these tests check behavior and language choice, not copy.
+const en = await catalog('operator'),
+  zh = await catalog('operator', 'zh-CN'),
+  zhLanguage = await catalog('language', 'zh-CN')
+const textIs = (page, selector, text) => page.waitForFunction((s, t) => document.querySelector(s).textContent === t, {}, selector, text)
+const textHas = (page, selector, text) => page.waitForFunction((s, t) => document.querySelector(s).textContent.includes(t), {}, selector, text)
 
 async function serveConsole(req, res) {
   const files = {
@@ -232,18 +239,18 @@ test('operator console signs in, edits limits and journal, follows placement and
     assert.equal(await page.$eval('#tenantRows td:nth-child(3)', lineCount), 1)
     await page.click('#tenantRows button')
     assert.deepEqual(await page.$$eval('#domains li', (items) => items.map((item) => item.textContent)), [
-      'chat.example · Active', 'new.example · Pending',
+      `chat.example · ${en.text('operator.domain.active')}`, `new.example · ${en.text('operator.domain.pending')}`,
     ])
     assert.deepEqual(await page.$$eval('#providerStatus li', (items) => items.map((item) => item.textContent)), [
-      'pool: tenancy mismatch',
-      'child: parent Provider not granted',
+      `pool: ${en.text('operator.provider.tenancyMismatch')}`,
+      `child: ${en.text('operator.provider.parentNotGranted')}`,
       'future: new-diagnostic',
     ])
     assert.equal(await page.$eval('#retentionMode', (e) => e.value), 'unlimited')
     await page.select('#recording', 'true')
     await page.type('#limits label:first-child input', '4')
     await page.click('#save')
-    await page.waitForFunction(() => document.querySelector('#notice').textContent === 'Settings saved.')
+    await noticeIs(page, en.text('operator.settings.saved'))
     assert.match(requests.find((r) => r.method === 'PATCH').body, /"agentFileBytes":9223372036854775807/)
     assert.equal(op.recording, true)
     assert.equal(op.retention, null)
@@ -251,21 +258,21 @@ test('operator console signs in, edits limits and journal, follows placement and
     await page.type('#retention', '14')
     await page.click('#save')
     await page.waitForFunction(
-      () =>
-        document.querySelector('#notice').textContent === 'Settings saved.' &&
-        document.querySelector('#retention').value === '14',
+      (saved) => document.querySelector('#notice').textContent === saved && document.querySelector('#retention').value === '14',
+      {},
+      en.text('operator.settings.saved'),
     )
     assert.equal(op.retention, 14)
     await page.click('#stateAction')
-    await page.waitForFunction(() => document.querySelector('#stateAction').textContent === 'Resume tenant')
+    await textIs(page, '#stateAction', en.text('operator.state.resume'))
     await page.click('#stateAction')
-    await page.waitForFunction(() => document.querySelector('#stateAction').textContent === 'Suspend tenant')
+    await textIs(page, '#stateAction', en.text('operator.state.suspend'))
     await page.click('#moveTenant')
     await page.waitForFunction(() => document.querySelector('#notice').textContent.includes('No other eligible'))
     assert.equal(op.requestAction, null)
     op.acceptMove = true
     await page.click('#moveTenant')
-    await page.waitForFunction(() => document.querySelector('#leaseStatus').textContent.includes('Move requested'))
+    await textHas(page, '#leaseStatus', en.text('operator.placement.moveRequested'))
     assert.equal(await page.$eval('#releaseTenant', (e) => e.disabled), true)
     assert.deepEqual(JSON.parse(requests.findLast((r) => r.url.endsWith('/move')).body), {
       tenantId: 42,
@@ -276,9 +283,7 @@ test('operator console signs in, edits limits and journal, follows placement and
     await page.click('#refresh')
     await page.waitForFunction(() => !document.querySelector('#releaseTenant').disabled)
     await page.click('#releaseTenant')
-    await page.waitForFunction(() =>
-      document.querySelector('#leaseStatus').textContent.includes('Release requested'),
-    )
+    await textHas(page, '#leaseStatus', en.text('operator.placement.releaseRequested'))
     await page.click('#showReplicas')
     assert.equal(await page.$eval('#replicaRows tr td', (e) => e.textContent), boot)
     assert.equal(await page.$eval('#replicaRows tr td', lineCount), 1)
@@ -341,18 +346,21 @@ test('operator console creates a tenant, shows its setup token once, edits budge
     await page.$eval('#slug', (e) => (e.value = ''))
     await page.type('#slug', 'beta')
     assert.equal(await page.$eval('#slugAddressValue', (e) => e.textContent), 'https://beta.tenants.example/')
-    assert.equal(await page.$eval('#createDefaults', (e) => e.textContent), 'Weekly platform budget: $20.00. Provider grants: sandbox.')
+    assert.equal(
+      await page.$eval('#createDefaults', (e) => e.textContent),
+      `${en.text('operator.create.budget', { amount: '$20.00' })} ${en.text('operator.create.grants', { providers: 'sandbox' })}`,
+    )
     await screenshot(page, 'operator-create-en', false)
     await page.click('#createSubmit')
     await page.waitForFunction(() => document.querySelector('#tokenDialog').open)
     assert.deepEqual(JSON.parse(lastRequest(op, 'POST', '/operator/v1/tenants').body), { slug: 'beta' })
     assert.equal(await page.$eval('#createDialog', (e) => e.open), false)
-    assert.equal(await page.$eval('#tokenTitle', (e) => e.textContent), 'beta is ready')
+    assert.equal(await page.$eval('#tokenTitle', (e) => e.textContent), en.text('operator.token.createdTitle', { slug: 'beta' }))
     assert.equal(await page.$eval('#issuedUrl', (e) => e.value), 'https://beta.tenants.example/')
     assert.equal(await page.$eval('#issuedToken', (e) => e.value), 'fwsetup_created_beta')
-    assert.match(await page.$eval('#tokenNote', (e) => e.textContent), /expires in 24 hours and can’t be shown again/)
+    assert.equal(await page.$eval('#tokenNote', (e) => e.textContent), en.text('operator.token.note'))
     await page.click('#copyToken')
-    await page.waitForFunction(() => document.querySelector('#copyToken').textContent === 'Copied')
+    await textIs(page, '#copyToken', en.text('operator.token.copied'))
     await page.waitForFunction(() => document.querySelector('#name').textContent === 'beta')
     await screenshot(page, 'operator-token-en', false)
     await page.click('#tokenDone')
@@ -368,15 +376,15 @@ test('operator console creates a tenant, shows its setup token once, edits budge
     // Weekly budget: this period's spend and reset, a decimal budget, refused text.
     await page.click('#tenantRows button')
     await page.waitForFunction(() => document.querySelector('#name').textContent === 'alpha')
-    assert.match(await page.$eval('#platformUsage', (e) => e.textContent), /^\$3\.42 of \$20\.00 used this week\. Resets .+\.$/)
-    assert.equal(await page.$eval('#budget', (e) => e.placeholder), 'Default ($20.00)')
+    assert.match(await page.$eval('#platformUsage', (e) => e.textContent), en.pattern('operator.platform.usage', { spent: '$3.42', budget: '$20.00' }))
+    assert.equal(await page.$eval('#budget', (e) => e.placeholder), en.text('operator.platform.defaultBudget', { amount: '$20.00' }))
     await page.type('#budget', 'ten')
     await page.click('#save')
-    await noticeIs(page, 'Enter the weekly budget in US dollars, such as 20 or 7.50.')
+    await noticeIs(page, en.text('operator.error.budget'))
     await page.$eval('#budget', (e) => (e.value = ''))
     await page.type('#budget', '7.50')
     await page.click('#save')
-    await noticeIs(page, 'Settings saved.')
+    await noticeIs(page, en.text('operator.settings.saved'))
     const patch = lastRequest(op, 'PATCH', '/tenants/alpha').body
     assert.match(patch, /"platformWeeklyUsd":7\.50/)
     assert.match(patch, /"agentFileBytes":9223372036854775807/)
@@ -388,26 +396,26 @@ test('operator console creates a tenant, shows its setup token once, edits budge
     await page.$eval('#grants [data-provider="sandbox"] input[data-quota="nodes"]', (e) => (e.value = ''))
     await page.type('#grants [data-provider="sandbox"] input[data-quota="nodes"]', '3')
     await page.click('#grants [data-provider="sandbox"] button:not([type])')
-    await noticeIs(page, 'Grant saved.')
+    await noticeIs(page, en.text('operator.grants.saved'))
     assert.equal(lastRequest(op, 'PUT', '?providerId=sandbox').url, '/operator/v1/tenants/alpha/provider-grants?providerId=sandbox')
     assert.deepEqual(JSON.parse(lastRequest(op, 'PUT', '?providerId=sandbox').body), { nodes: 3, execs: 4, lifecycleActionsPerHour: 30 })
     await page.click('#addGrantSummary')
     await page.type('#grantProvider', 'gpu')
     await page.type('#grantQuotas input[data-quota="execs"]', '1')
     await page.click('#grantAdd')
-    await noticeIs(page, 'Grant saved.')
+    await noticeIs(page, en.text('operator.grants.saved'))
     assert.deepEqual(JSON.parse(lastRequest(op, 'PUT', '?providerId=gpu').body), { execs: 1 })
     await page.waitForSelector('#grants [data-provider="gpu"]')
     assert.equal(await page.$eval('#grants [data-provider="gpu"] input[data-quota="nodes"]', (e) => e.value), '10')
     await page.click('#grants [data-provider="gpu"] button[type="button"]')
-    await noticeIs(page, 'Grant removed.')
+    await noticeIs(page, en.text('operator.grants.removed'))
     assert.ok(lastRequest(op, 'DELETE', '?providerId=gpu'))
     assert.equal(await page.$('#grants [data-provider="gpu"]'), null)
 
     // A new setup token through rotation, shown once with the tenant address.
     await page.click('#rotate')
     await page.waitForFunction(() => document.querySelector('#tokenDialog').open)
-    assert.equal(await page.$eval('#tokenTitle', (e) => e.textContent), 'New setup token for alpha')
+    assert.equal(await page.$eval('#tokenTitle', (e) => e.textContent), en.text('operator.token.rotatedTitle', { slug: 'alpha' }))
     assert.equal(await page.$eval('#issuedUrl', (e) => e.value), 'https://alpha.tenants.example/')
     assert.equal(await page.$eval('#issuedToken', (e) => e.value), 'fwsetup_rotated_alpha_1')
     await page.keyboard.press('Escape')
@@ -415,7 +423,7 @@ test('operator console creates a tenant, shows its setup token once, edits budge
 
     // Deletion is confirmed by typing the slug.
     await page.click('#delete')
-    assert.equal(await page.$eval('#deleteTitle', (e) => e.textContent), 'Delete alpha?')
+    assert.equal(await page.$eval('#deleteTitle', (e) => e.textContent), en.text('operator.delete.dialogTitle', { slug: 'alpha' }))
     assert.equal(await page.$eval('#deleteSubmit', (e) => e.disabled), true)
     await page.type('#deleteConfirm', 'alph')
     assert.equal(await page.$eval('#deleteSubmit', (e) => e.disabled), true)
@@ -423,10 +431,10 @@ test('operator console creates a tenant, shows its setup token once, edits budge
     await page.type('#deleteConfirm', 'a')
     assert.equal(await page.$eval('#deleteSubmit', (e) => e.disabled), false)
     await page.click('#deleteSubmit')
-    await noticeIs(page, 'Deleting alpha.')
+    await noticeIs(page, en.text('operator.delete.started', { slug: 'alpha' }))
     assert.deepEqual(op.deleted, ['alpha'])
     assert.equal(lastRequest(op, 'DELETE', '/operator/v1/tenants/alpha').url, '/operator/v1/tenants/alpha')
-    assert.equal(await page.$eval('#identity', (e) => e.textContent), 'alpha.tenants.example · hosted · Deleting')
+    assert.equal(await page.$eval('#identity', (e) => e.textContent), `alpha.tenants.example · hosted · ${en.text('operator.state.deleting')}`)
     assert.equal(await page.$eval('#delete', (e) => e.disabled), true)
     assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
   } finally {
@@ -472,7 +480,7 @@ test('operator console follows the stored language, then the browser language, a
     await zhPage.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'en'] }))
     await zhPage.goto(origin)
     assert.equal(await zhPage.$eval('html', (e) => e.lang), 'zh-CN')
-    assert.equal(await zhPage.$eval('#signinTitle', (e) => e.textContent), '运营方登录')
+    assert.equal(await zhPage.$eval('#signinTitle', (e) => e.textContent), zh.text('operator.signin.title'))
     assert.equal(await zhPage.$eval('#language', (e) => e.value), 'auto')
     await zhPage.close()
 
@@ -487,14 +495,20 @@ test('operator console follows the stored language, then the browser language, a
     await page.select('#language', 'zh-CN')
     assert.equal(await page.$eval('html', (e) => e.lang), 'zh-CN')
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_locale_v1')), 'zh-CN')
-    assert.equal(await page.evaluate(() => document.title), 'Foxwarm · 运营方')
-    assert.equal(await page.$eval('#newTenant', (e) => e.textContent), '新建租户')
-    assert.equal(await page.$eval('#language', (e) => e.getAttribute('aria-label')), '语言')
-    assert.equal(await page.$eval('#stateAction', (e) => e.textContent), '暂停租户')
-    assert.equal(await page.$eval('#colSpend', (e) => e.textContent), '本周平台模型费用')
-    assert.match(await page.$eval('#platformUsage', (e) => e.textContent), /^本周已用 \$3\.42，预算 \$20\.00。.+重置。$/)
-    assert.equal(await page.$eval('#grants [data-provider="sandbox"] button[type="button"]', (e) => e.getAttribute('aria-label')), '移除 sandbox 授权')
-    assert.deepEqual(await page.$$eval('#domains li', (items) => items.map((item) => item.textContent)), ['chat.example · 已生效', 'new.example · 待验证'])
+    assert.equal(await page.evaluate(() => document.title), zh.text('operator.title'))
+    assert.equal(await page.$eval('#newTenant', (e) => e.textContent), zh.text('operator.create.open'))
+    assert.equal(await page.$eval('#language', (e) => e.getAttribute('aria-label')), zhLanguage.text('language.title'))
+    assert.equal(await page.$eval('#stateAction', (e) => e.textContent), zh.text('operator.state.suspend'))
+    assert.equal(await page.$eval('#colSpend', (e) => e.textContent), zh.text('operator.tenants.spend'))
+    assert.match(await page.$eval('#platformUsage', (e) => e.textContent), zh.pattern('operator.platform.usage', { spent: '$3.42', budget: '$20.00' }))
+    assert.equal(
+      await page.$eval('#grants [data-provider="sandbox"] button[type="button"]', (e) => e.getAttribute('aria-label')),
+      zh.text('operator.grants.removeLabel', { provider: 'sandbox' }),
+    )
+    assert.deepEqual(await page.$$eval('#domains li', (items) => items.map((item) => item.textContent)), [
+      `chat.example · ${zh.text('operator.domain.active')}`,
+      `new.example · ${zh.text('operator.domain.pending')}`,
+    ])
     assert.equal(await page.$eval('#budget', (e) => e.value), '12')
     assert.equal(await page.$eval('#grants [data-provider="sandbox"] input[data-quota="execs"]', (e) => e.value), '6')
     // No English left in the console's own text.
@@ -517,16 +531,16 @@ test('operator console follows the stored language, then the browser language, a
     await screenshot(page, 'operator-create-zh-CN', false)
     await page.click('#createSubmit')
     await page.waitForFunction(() => document.querySelector('#tokenDialog').open)
-    assert.equal(await page.$eval('#tokenNote', (e) => e.textContent), '请现在复制开通令牌。它在 24 小时后过期，之后无法再次显示。')
+    assert.equal(await page.$eval('#tokenNote', (e) => e.textContent), zh.text('operator.token.note'))
     await screenshot(page, 'operator-token-zh-CN', false)
     await page.click('#tokenDone')
 
     // The stored choice wins over the browser language after a reload; Follow browser removes it.
     await page.reload()
-    assert.equal(await page.$eval('#signinTitle', (e) => e.textContent), '运营方登录')
+    assert.equal(await page.$eval('#signinTitle', (e) => e.textContent), zh.text('operator.signin.title'))
     await page.select('#language', 'auto')
     assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_locale_v1')), null)
-    assert.equal(await page.$eval('#signinTitle', (e) => e.textContent), 'Operator sign-in')
+    assert.equal(await page.$eval('#signinTitle', (e) => e.textContent), en.text('operator.signin.title'))
     assert.equal(await page.$eval('html', (e) => e.lang), 'en')
   } finally {
     await browser?.close()
@@ -619,7 +633,7 @@ test('operator console works behind a same-origin cookie SSO gateway that still 
 
     // Mutation with both layers.
     await page.click('#stateAction')
-    await stateIs('Resume tenant')
+    await stateIs(en.text('operator.state.resume'))
     assert.equal(op.state, 'suspended')
 
     // An expired gateway session blocks reads and mutations. The redirect is not followed and
@@ -634,7 +648,7 @@ test('operator console works behind a same-origin cookie SSO gateway that still 
     await other.goto(origin)
     await other.close()
     await page.click('#stateAction')
-    await stateIs('Suspend tenant')
+    await stateIs(en.text('operator.state.suspend'))
     assert.equal(op.state, 'active')
     assert.equal(op.requests.at(-1).cookie, 'gw_session=gw-2')
 

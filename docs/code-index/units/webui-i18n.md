@@ -86,7 +86,7 @@ In extracted areas these stay as they are in every language: content from the mo
 1. Add `en/<area>.ts` (`export default { '<area>.<name>': 'English', ... } as const`) and include it in `en/index.ts`. Plurals are `{ one, other }` objects selected by `count`.
 2. Replace the area's visible strings, tooltips, `aria-label`s and frontend-authored alerts with `t('<area>.<name>', params)`. Components call `useI18n()` (also when they only show text from a helper that calls `t`), so a language switch re-renders them. Keep keys literal in the source, or in `as const` key maps, so the check finds them.
 3. Add `zh-CN/<area>.ts` typed `Translation<typeof en>` and include it in `zh-CN/index.ts`; follow and extend `glossary.md`.
-4. Run `npm run check:i18n`, `tsc`, the area's tests (in English, unchanged) and extend a Chinese rendering test.
+4. Run `npm run check:i18n`, `tsc`, the area's tests (in English, unchanged) and extend a Chinese rendering test. A browser test that checks which language shows takes its expected text from the catalogs (`test/i18nCatalog.mjs`: `text(key, params)` and `pattern(key, params)`), so copy edits don't break it.
 
 ## Open Questions
 

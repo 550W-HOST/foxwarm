@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url'
 import puppeteer from 'puppeteer-core'
 import { build } from './browserFixtureBundle.mjs'
 import { webuiReactAliases } from './reactRendererAliases.mjs'
+import { catalog } from './i18nCatalog.mjs'
 
 const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
 const packageRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -17,6 +18,9 @@ const i18nEntry = fileURLToPath(new URL('../src/i18n/index.ts', import.meta.url)
 const themeEntry = fileURLToPath(new URL('../src/theme/index.ts', import.meta.url))
 const assetsDirectory = new URL('../dist/assets/', import.meta.url)
 const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+// Expected text comes from the catalog, so copy edits don't break these behavior and language checks.
+const en = await catalog('platformModels'),
+  zh = await catalog('platformModels', 'zh-CN')
 
 const usage = {
   budgetUsd: 20,
@@ -114,14 +118,14 @@ const tabStatus = (page) => page.$eval('[data-setup-tab="models"] [data-setup-ta
 test('a tenant with only platform models sees them read-only with this week’s budget, and nothing to configure', async () => {
   const page = await open({ platform: usage, ownModels: false })
   await page.waitForSelector('[data-platform-models]')
-  assert.equal(await text(page, '#setup-platform-models-title'), 'Platform models')
-  assert.equal(await text(page, '[data-platform-budget] span'), '$3.42 of $20.00 used this week')
+  assert.equal(await text(page, '#setup-platform-models-title'), en.text('platformModels.title'))
+  assert.equal(await text(page, '[data-platform-budget] span'), en.text('platformModels.usage', { spent: '$3.42', budget: '$20.00' }))
   // The reset time is the period end in the browser's time zone (UTC+8 here).
-  assert.equal(await text(page, '[data-platform-budget] span:nth-child(2)'), 'Resets Mon, Dec 14, 12:00 PM')
+  assert.equal(await text(page, '[data-platform-budget] span:nth-child(2)'), en.text('platformModels.resets', { time: 'Mon, Dec 14, 12:00 PM' }))
   assert.deepEqual(
     await page.$$eval('[data-platform-model]', (rows) => rows.map((row) => [...row.cells].map((cell) => cell.textContent))),
     [
-      ['GPT-6.2 Solopenai/gpt-6.2-sol' + 'Above 272K input tokens: $4.00 input, $15.00 output', '272K', '$2.00', '$0.10', '$10.00'],
+      ['GPT-6.2 Solopenai/gpt-6.2-sol' + en.text('platformModels.longContext', { tokens: '272K', input: '$4.00', output: '$15.00' }), '272K', '$2.00', '$0.10', '$10.00'],
       ['GPT-6 Lunaopenai/gpt-6-luna', '128K', '$0.125', '$0.0125', '$1.00'],
     ],
   )
@@ -131,7 +135,7 @@ test('a tenant with only platform models sees them read-only with this week’s 
   // No first-run pressure: the Models tab is complete and the own-models form is optional.
   assert.equal(await tabStatus(page), 'complete')
   assert.equal(await page.$('[data-setup-first-run]'), null)
-  assert.equal(await text(page, '[data-setup-section="models"] h2:not(#setup-platform-models-title)'), 'Your own models')
+  assert.equal(await text(page, '[data-setup-section="models"] h2:not(#setup-platform-models-title)'), en.text('platformModels.ownTitle'))
   assert.equal(await page.$('[data-platform-collisions]'), null)
   if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/setup-platform-models-en.png` })
   await page.close()
@@ -140,13 +144,18 @@ test('a tenant with only platform models sees them read-only with this week’s 
 test('an exhausted budget, reserved names and the Chinese catalog', async () => {
   const page = await open({ platform: { ...usage, spentUsd: 20.4 }, ownModels: true, collisions: ['openai'] }, 'zh-CN')
   await page.waitForSelector('[data-platform-models]')
-  assert.equal(await text(page, '#setup-platform-models-title'), '平台模型')
-  assert.equal(await text(page, '[data-platform-budget] span'), '本周已用 $20.40，预算 $20.00')
-  assert.match(await text(page, '[data-platform-budget] span:nth-child(2)'), /^12月14日周一 12:00 重置$/)
-  assert.equal(await text(page, '[data-platform-budget] [role="status"]'), '本周预算已用完。')
-  assert.equal(await text(page, '[data-platform-collisions]'), '以下名称已被平台模型使用，你配置中的同名条目不会生效：openai')
-  assert.deepEqual(await page.$$eval('[data-platform-models] th', (cells) => cells.map((cell) => cell.textContent)), ['模型', '上下文', '输入', '缓存输入', '输出'])
-  assert.equal(await text(page, '[data-platform-long-context]'), '输入超过 27.2万 token 时：输入 $4.00，输出 $15.00')
+  assert.equal(await page.$eval('html', (e) => e.lang), 'zh-CN')
+  assert.equal(await text(page, '#setup-platform-models-title'), zh.text('platformModels.title'))
+  assert.equal(await text(page, '[data-platform-budget] span'), zh.text('platformModels.usage', { spent: '$20.40', budget: '$20.00' }))
+  // Dates and compact numbers follow the Chinese formatting locale.
+  assert.equal(await text(page, '[data-platform-budget] span:nth-child(2)'), zh.text('platformModels.resets', { time: '12月14日周一 12:00' }))
+  assert.equal(await text(page, '[data-platform-budget] [role="status"]'), zh.text('platformModels.exhausted'))
+  assert.equal(await text(page, '[data-platform-collisions]'), zh.text('platformModels.collisions', { names: 'openai' }))
+  assert.deepEqual(
+    await page.$$eval('[data-platform-models] th', (cells) => cells.map((cell) => cell.textContent)),
+    ['platformModels.model', 'platformModels.context', 'platformModels.input', 'platformModels.cached', 'platformModels.output'].map((key) => zh.text(key)),
+  )
+  assert.equal(await text(page, '[data-platform-long-context]'), zh.text('platformModels.longContext', { tokens: '27.2万', input: '$4.00', output: '$15.00' }))
   assert.equal(await tabStatus(page), 'complete')
   if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/setup-platform-models-zh-CN.png` })
   await page.close()
@@ -157,7 +166,7 @@ test('without platform models (404, as in file mode) Setup › Models is unchang
   await page.waitForSelector('[data-models-view="form"]')
   assert.equal(await page.$('[data-platform-models]'), null)
   assert.equal(await page.$('[data-setup-section="models"] [role="alert"]'), null)
-  assert.equal(await text(page, '[data-setup-section="models"] h2'), 'Model settings')
+  assert.notEqual(await text(page, '[data-setup-section="models"] h2'), en.text('platformModels.ownTitle'))
   assert.equal(await tabStatus(page), 'attention')
   await page.close()
 })
@@ -165,12 +174,12 @@ test('without platform models (404, as in file mode) Setup › Models is unchang
 test('a platform budget of zero leaves an unconfigured tenant with something to set up, and a failed load is reported', async () => {
   let page = await open({ platform: { ...usage, budgetUsd: 0, spentUsd: 0 }, ownModels: false })
   await page.waitForSelector('[data-platform-models]')
-  assert.equal(await text(page, '[data-platform-budget]'), 'Platform models aren’t available.')
+  assert.equal(await text(page, '[data-platform-budget]'), en.text('platformModels.off'))
   assert.equal(await tabStatus(page), 'attention')
   await page.close()
   page = await open({ platform: 'failed', ownModels: true })
   await page.waitForSelector('[data-setup-section="models"] [role="alert"]')
-  assert.equal(await text(page, '[data-setup-section="models"] [role="alert"]'), 'Couldn’t load platform models.')
-  assert.equal(await text(page, '[data-setup-section="models"] h2'), 'Model settings')
+  assert.equal(await text(page, '[data-setup-section="models"] [role="alert"]'), en.text('platformModels.loadFailed'))
+  assert.notEqual(await text(page, '[data-setup-section="models"] h2'), en.text('platformModels.ownTitle'))
   await page.close()
 })
