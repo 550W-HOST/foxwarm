@@ -864,7 +864,8 @@ internal sealed partial class SessionCompactor
             hosted.Id,
             modelId,
             token,
-            AgentMemory.Selection(live.AuthorityEnvelope)
+            AgentMemory.Selection(live.AuthorityEnvelope),
+            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope)
         );
     }
 }

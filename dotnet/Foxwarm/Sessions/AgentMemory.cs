@@ -14,9 +14,32 @@ internal sealed partial class AgentMemory(
     Action<string>? warning = null,
     // What the catalog may show of each skill for (Agent, Session), evaluated once per build;
     // null, or a null result, lists every skill as it is.
-    Func<string, string, Func<SkillInfo, SkillAccess>?>? skillAccess = null
+    Func<string, string, Func<SkillInfo, SkillAccess>?>? skillAccess = null,
+    // Whether the installation is in simple mode, read at each build (WebUiMode).
+    Func<bool>? simpleMode = null
 )
 {
+    internal const string SimpleModeFileName = "simple-mode.md";
+
+    // The bundled simple-mode section beside the framework template.
+    private string? SimpleModeSectionPath() =>
+        frameworkTemplatePath is not null
+        && Path.GetDirectoryName(frameworkTemplatePath) is { } directory
+        && File.Exists(Path.Combine(directory, SimpleModeFileName))
+            ? Path.Combine(directory, SimpleModeFileName)
+            : null;
+
+    /// <summary>
+    /// Whether a Session's prompt carries the simple-mode section: a top-level Session of the
+    /// default Agent while the installation is in simple mode. Children never do.
+    /// </summary>
+    internal bool SimpleModeApplies(string agentName, bool topLevel) =>
+        topLevel && agentName == WebUiMode.DefaultAgent && simpleMode?.Invoke() == true;
+
+    /// <summary>Whether a Session authority describes a top-level Session.</summary>
+    internal static bool TopLevel(System.Text.Json.Nodes.JsonObject envelope) =>
+        SessionWait.Text(envelope["parentSessionId"]) is null;
+
     // The framework prompt file that applies: a legacy copy still present at startup was edited
     // and keeps replacing the bundled base.
     private string? FrameworkSourcePath() =>
@@ -51,7 +74,8 @@ internal sealed partial class AgentMemory(
         string concreteModelId,
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? selection = null,
-        string? externalRuntime = null
+        string? externalRuntime = null,
+        bool topLevel = false
     )
     {
         var blocks = new StringBuilder();
@@ -79,6 +103,20 @@ internal sealed partial class AgentMemory(
                     frameworkPath,
                     ConditionalMemory.FilterConditionalMemorySource(
                         await File.ReadAllTextAsync(frameworkPath, cancellationToken),
+                        concreteModelId,
+                        runtime
+                    )
+                );
+            // Simple mode adds its framework section after the base, so the base block keeps
+            // its bytes; it changes only when the mode changes (D-request-prefix-stability).
+            if (SimpleModeApplies(agentName, topLevel) && SimpleModeSectionPath() is { } simplePath)
+                AppendBlock(
+                    blocks,
+                    "framework",
+                    "inherited",
+                    simplePath,
+                    ConditionalMemory.FilterConditionalMemorySource(
+                        await File.ReadAllTextAsync(simplePath, cancellationToken),
                         concreteModelId,
                         runtime
                     )

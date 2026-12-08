@@ -180,7 +180,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             skills,
             FrameworkPrompt.TemplatePath(hostPaths?.ResourceRoot ?? AppContext.BaseDirectory),
             models,
-            skillAccess: CatalogSkillAccess
+            skillAccess: CatalogSkillAccess,
+            simpleMode: () => WebUiMode.IsSimple(this.root)
         );
         executor = new LocalExecManager(
             this.root,

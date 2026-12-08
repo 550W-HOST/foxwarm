@@ -21,15 +21,28 @@ internal sealed partial class WebUIChannel
             "/api/webui/settings",
             async (HttpRequest request) =>
             {
+                var modeChanged = false;
+                JsonObject? saved = null;
                 await settingsGate.WaitAsync();
                 try
                 {
                     var body =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Settings must be an object.");
-                    if (body.Any(pair => pair.Key is not ("instanceName" or "tabIcon")))
+                    if (body.Any(pair => pair.Key is not ("instanceName" or "tabIcon" or "mode")))
                         throw new InvalidDataException("Unsupported settings fields.");
                     var settings = ReadSettings();
+                    if (body.ContainsKey("mode"))
+                    {
+                        // Simple mode is presentation: the administrator WebUI may switch it freely.
+                        var mode =
+                            WebUiMode.Parse(body["mode"])
+                            ?? throw new InvalidDataException("mode must be simple or full.");
+                        modeChanged = (WebUiMode.Parse(settings["mode"]) ?? WebUiMode.Full) != mode;
+                        settings["mode"] = mode;
+                        // A recorded choice answers the first-run question.
+                        settings.Remove("modeChoice");
+                    }
                     foreach (var key in new[] { "instanceName", "tabIcon" })
                     {
                         if (!body.ContainsKey(key))
@@ -65,13 +78,7 @@ internal sealed partial class WebUIChannel
                         sessions.DataRoot,
                         Path.Combine("state", "webui.json")
                     ).WritePayload(settings);
-                    return Results.Ok(
-                        new JsonObject
-                        {
-                            ["success"] = true,
-                            ["settings"] = JsonData.WebNode(Presented(settings)),
-                        }
-                    );
+                    saved = settings;
                 }
                 catch (Exception error)
                     when (error is InvalidDataException or System.Text.Json.JsonException)
@@ -82,6 +89,17 @@ internal sealed partial class WebUIChannel
                 {
                     settingsGate.Release();
                 }
+                // The simple-mode prompt section follows the mode: recently active topics rebuild
+                // their snapshot once now, the others at their next turn.
+                var refreshed = modeChanged ? await sessions.RefreshSimpleModeSnapshotsAsync() : [];
+                return Results.Ok(
+                    new JsonObject
+                    {
+                        ["success"] = true,
+                        ["settings"] = JsonData.WebNode(Presented(saved!)),
+                        ["refreshedSessions"] = refreshed.Length,
+                    }
+                );
             }
         );
         app.MapPost(
@@ -125,7 +143,8 @@ internal sealed partial class WebUIChannel
 
     /// <summary>
     /// Records the WebUI defaults of a new installation at its first models save: Enter sends
-    /// in browsers that never chose a send key. A failure leaves the previous default.
+    /// in browsers that never chose a send key, and the WebUI asks once whether to use simple
+    /// or full mode. A failure leaves the previous defaults.
     /// </summary>
     private async Task RecordFirstRunWebUiDefaultsAsync()
     {
@@ -134,6 +153,8 @@ internal sealed partial class WebUIChannel
         {
             var settings = ReadSettings();
             settings["sendKeyDefault"] = "enter";
+            if (WebUiMode.Parse(settings["mode"]) is null)
+                settings["modeChoice"] = WebUiMode.ChoicePending;
             new AtomicJsonFile(sessions.DataRoot, Path.Combine("state", "webui.json")).WritePayload(
                 settings
             );
@@ -153,12 +174,17 @@ internal sealed partial class WebUIChannel
 
     /// <summary>
     /// The settings as the WebUI reads them. Installations without the first-run record
-    /// keep Ctrl/Cmd+Enter; the default is presented, never written.
+    /// keep Ctrl/Cmd+Enter and full mode; these defaults are presented, never written.
     /// </summary>
     private static JsonObject Presented(JsonObject settings)
     {
         var presented = (JsonObject)settings.DeepClone();
         presented["sendKeyDefault"] ??= "modEnter";
+        presented["mode"] = WebUiMode.Parse(settings["mode"]) ?? WebUiMode.Full;
+        presented.Remove("modeChoice");
+        presented["modeChoicePending"] =
+            WebUiMode.Parse(settings["mode"]) is null
+            && SessionWait.Text(settings["modeChoice"]) == WebUiMode.ChoicePending;
         return presented;
     }
 
@@ -166,7 +192,7 @@ internal sealed partial class WebUIChannel
     {
         try
         {
-            var path = Path.Combine(sessions.DataRoot, "state", "webui.json");
+            var path = WebUiMode.SettingsPath(sessions.DataRoot);
             if (File.Exists(path) && JsonNode.Parse(File.ReadAllText(path)) is JsonObject settings)
             {
                 var result = new JsonObject
@@ -177,6 +203,10 @@ internal sealed partial class WebUIChannel
                 };
                 if (SessionWait.Text(settings["sendKeyDefault"]) is "enter" or "modEnter")
                     result["sendKeyDefault"] = SessionWait.Text(settings["sendKeyDefault"]);
+                if (WebUiMode.Parse(settings["mode"]) is { } mode)
+                    result["mode"] = mode;
+                if (SessionWait.Text(settings["modeChoice"]) == WebUiMode.ChoicePending)
+                    result["modeChoice"] = WebUiMode.ChoicePending;
                 return result;
             }
         }

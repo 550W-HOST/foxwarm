@@ -123,6 +123,9 @@ internal sealed class TaskService : IDisposable
 
     internal JsonObject Summaries(IReadOnlyList<string> ids) => store.Summaries(ids);
 
+    internal Dictionary<string, JsonObject> SessionTasks(IReadOnlyList<string> sessionIds) =>
+        store.SessionTasks(sessionIds);
+
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids) =>
         store.Statuses(ids);
 

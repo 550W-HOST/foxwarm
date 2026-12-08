@@ -669,7 +669,8 @@ internal sealed partial class SessionManager
                 session.Id,
                 externalModel ?? "",
                 selection: AgentMemory.Selection(snapshot.AuthorityEnvelope),
-                externalRuntime: ExternalRuntimeState.ConditionName(snapshot.AuthorityEnvelope)
+                externalRuntime: ExternalRuntimeState.ConditionName(snapshot.AuthorityEnvelope),
+                topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
             );
             await session.Entry.SaveLane.CommitMemorySnapshotAsync(externalMemory);
             return ExternalRuntimeState.ConditionName(snapshot.AuthorityEnvelope);
@@ -691,7 +692,8 @@ internal sealed partial class SessionManager
             session.Agent,
             session.Id,
             modelId,
-            selection: AgentMemory.Selection(snapshot.AuthorityEnvelope)
+            selection: AgentMemory.Selection(snapshot.AuthorityEnvelope),
+            topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
         );
         await session.Entry.SaveLane.CommitMemorySnapshotAsync(value);
         return modelId;
@@ -782,7 +784,8 @@ internal sealed partial class SessionManager
                         selection: selectedFiles,
                         externalRuntime: ExternalRuntimeState.IsExternalSelection(runtime)
                             ? runtime
-                            : null
+                            : null,
+                        topLevel: parentId is null
                     );
                 var store = MakeStore(id, agentName);
                 var hosted = MakeSession(id, agentName, store);

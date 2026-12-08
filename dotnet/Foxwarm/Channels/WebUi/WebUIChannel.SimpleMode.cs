@@ -1,0 +1,58 @@
+using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
+
+namespace Foxwarm.Channels.WebUi;
+
+internal sealed partial class WebUIChannel
+{
+    // Administrator-only reads behind the simple-mode page (not in the scoped-identity allowlist).
+    private void RegisterSimpleModeRoutes(WebApplication app)
+    {
+        // One Session's subtree: descendants with their state and Task for progress cards, and the
+        // open questions and pending approvals of the whole subtree for one dock.
+        app.MapGet(
+            "/api/sessions/{id}/subtree",
+            async (string id, HttpRequest request) =>
+            {
+                try
+                {
+                    SessionListQueries.Keys(request.Query.Keys, "limit");
+                    var view = await sessions.SubtreeViewAsync(
+                        RouteIdentity(request) ?? id,
+                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100)
+                    );
+                    foreach (
+                        var group in (view["requests"] as JsonArray ?? []).OfType<JsonObject>()
+                    )
+                        MarkDecidableApprovals(request, group);
+                    return Results.Ok(JsonData.WebNode(view));
+                }
+                catch (SessionListQueryException error)
+                {
+                    return Results.Json(
+                        new JsonObject { ["error"] = error.Message, ["code"] = error.Code },
+                        statusCode: error.Code == "SESSION_NOT_FOUND" ? 404 : 400
+                    );
+                }
+            }
+        );
+        // Simple-mode topics: the default Agent's top-level Sessions, most recent first.
+        app.MapGet(
+            "/api/session-list/topics",
+            (HttpRequest request) =>
+                ListResult(() =>
+                {
+                    SessionListQueries.Keys(request.Query.Keys, "limit");
+                    var limit = SessionListQueries.Limit(Query(request.Query, "limit"), 20, 50);
+                    return new JsonObject
+                    {
+                        ["version"] = 1,
+                        ["agent"] = WebUiMode.DefaultAgent,
+                        ["sessions"] = new JsonArray(
+                            sessions.TopicRows(limit).Select(row => (JsonNode?)row).ToArray()
+                        ),
+                    };
+                })
+        );
+    }
+}

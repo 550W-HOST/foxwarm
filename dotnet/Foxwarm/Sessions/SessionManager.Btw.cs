@@ -75,7 +75,8 @@ internal sealed partial class SessionManager
                         snapshot.Id,
                         leaf.Key,
                         token,
-                        AgentMemory.Selection(snapshot.AuthorityEnvelope)
+                        AgentMemory.Selection(snapshot.AuthorityEnvelope),
+                        topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
                     );
                 return clientOptions.Instructions.Length == 0
                     ? persistent

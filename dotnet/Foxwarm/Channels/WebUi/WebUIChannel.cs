@@ -257,6 +257,7 @@ internal sealed partial class WebUIChannel(
         RegisterFileRoutes(app);
         RegisterArtifactRoutes(app);
         RegisterQuestionRoutes(app);
+        RegisterSimpleModeRoutes(app);
         RegisterApprovalRoutes(app);
         app.MapPost(
             "/api/sessions/{id}/message",
