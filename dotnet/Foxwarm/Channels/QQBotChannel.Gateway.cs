@@ -24,6 +24,7 @@ internal sealed partial class QQBotChannel
 
     private Connection? socket;
     private string? sessionId;
+    private string? selfId;
     private double? lastSequence;
     private int reconnectAttempt;
     private static readonly int[] ReconnectDelays = [1000, 2000, 5000, 10000, 30000];
@@ -381,7 +382,11 @@ internal sealed partial class QQBotChannel
                     && Text((frame["d"] as JsonObject)?["session_id"])?.Trim()
                         is { Length: > 0 } value
                 )
+                {
                     sessionId = value;
+                    // The bot's own user ID; guild content mentions it as <@!id>.
+                    selfId = Scalar(frame["d"]?["user"]?["id"]) ?? selfId;
+                }
             if (Current(connection))
                 health.Recover(GatewayPath);
             return;

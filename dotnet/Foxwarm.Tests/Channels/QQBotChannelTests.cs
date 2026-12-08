@@ -228,6 +228,76 @@ public sealed class QQBotChannelTests
         Assert.Equal(sequences.Length - 1, sequences.Distinct().Count()); // exactly one expiration retry
     }
 
+    private static JsonObject Mention(string id, bool you = false, string? nickname = null) =>
+        new()
+        {
+            ["member_openid"] = id,
+            ["is_you"] = you,
+            ["member_nickname"] = nickname,
+        };
+
+    [Fact]
+    public async Task Bot_mentions_are_removed_before_command_detection_and_other_mentions_read_as_names()
+    {
+        await using var peer = await QQBotPeer.StartAsync();
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new() { ["qq"] = peer.Config() },
+            dependencies: peer.Dependencies
+        );
+        f.Manager.AttachChannel("qq:group:room", f.Owner);
+        await Start(f, peer);
+        // The /whoami reply.
+        int Diagnostics() => peer.Sent.Count(call => Text(call).Contains("Channel Target ID"));
+        // The current AT shape leads with the bot's token, repeated here, and has no entry
+        // for the bot in `mentions`.
+        peer.Push(
+            "GROUP_AT_MESSAGE_CREATE",
+            QQBotPeer.Message("at-command", "<@BOTID> <@BOTID>  /whoami")
+        );
+        await Until(() => Diagnostics() == 1);
+        // The old shape without a token still works.
+        peer.Push("GROUP_AT_MESSAGE_CREATE", QQBotPeer.Message("old-command", " /whoami"));
+        await Until(() => Diagnostics() == 2);
+        Assert.Empty(f.Owner.Entry.Snapshot().Queue);
+        // All-message shape: `is_you` marks the bot. Named members and @all read as names; an
+        // unnamed member and a mid-text bot mention keep their tokens.
+        var chat = QQBotPeer.Message(
+            "all-message",
+            "<@BOTID> hi <@CAROL>, <@all> and <@DAVE> ask <@BOTID>"
+        );
+        chat["mentions"] = new JsonArray(
+            Mention("BOTID", you: true),
+            Mention("CAROL", nickname: "Carol"),
+            Mention("DAVE")
+        );
+        peer.Push("GROUP_MESSAGE_CREATE", chat);
+        await Until(() => f.Owner.Entry.Snapshot().Queue.Count == 1);
+        Assert.Contains("hi @Carol, @all and <@DAVE> ask <@BOTID>", Queued(f.Owner));
+        Assert.DoesNotContain("<@BOTID> hi", Queued(f.Owner));
+        // A leading mention of another member is not the bot, even in an AT event.
+        var other = QQBotPeer.Message("at-other", "<@CAROL> please check");
+        other["mentions"] = new JsonArray(Mention("CAROL", nickname: "Carol"));
+        peer.Push("GROUP_AT_MESSAGE_CREATE", other);
+        await Until(() => f.Owner.Entry.Snapshot().Queue.Count == 2);
+        Assert.Contains("@Carol please check", Queued(f.Owner));
+        // Guild content mentions the READY user as <@!id>.
+        peer.Push(
+            "READY",
+            new JsonObject
+            {
+                ["session_id"] = "fixture-session",
+                ["user"] = new JsonObject { ["id"] = "SELFBOT" },
+            }
+        );
+        peer.Push("AT_MESSAGE_CREATE", QQBotPeer.Message("guild-command", "<@!SELFBOT> /whoami"));
+        await Until(() =>
+            peer.Sent.Any(call =>
+                call.Path == "/channels/guild-channel/messages"
+                && Text(call).Contains("Channel Target ID")
+            )
+        );
+    }
+
     [Fact]
     public async Task Scene_text_is_converted_Markdown_while_guild_text_typing_and_media_keep_their_bodies()
     {
