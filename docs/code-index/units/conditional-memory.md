@@ -18,7 +18,7 @@ The filtered text is prompt input; this unit does not write Session authority or
 ## Grammar
 
 - Wrappers occupy complete lines with optional surrounding spaces or tabs, outside fenced Markdown, and are not nested. The opening wrapper is `<foxwarm-if` followed by one or more ` name="value"` attributes, each separated by exactly one space, then `>`. The closing wrapper is `</foxwarm-if>`.
-- Supported attributes are `model-id` (matched against the concrete model identity) and `runtime` (`foxwarm` or `claude-code`). Each may appear once. A block is kept only when every attribute matches.
+- Supported attributes are `model-id` (matched against the concrete model identity) and `runtime` (`foxwarm`, `claude-code` or the configured name of an [ACP runtime](./session-acp-runtime.md)). Each may appear once. A block is kept only when every attribute matches.
 - An attribute value is a space-separated list of patterns. Only `*` is a wildcard; matching is case-sensitive and anchored. The value matches when at least one positive pattern matches (or there are no positive patterns) and no `!`-prefixed pattern matches. An empty value is the single empty pattern.
 - Unknown or repeated attributes, single quotes, irregular spacing, and malformed, orphaned, unclosed or nested markup remain literal text. A matching pair keeps only its body; a nonmatching pair removes wrapper and body.
 

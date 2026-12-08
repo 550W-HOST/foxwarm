@@ -18,7 +18,9 @@ public sealed partial class LocalSessionTurnHost
     {
         if ((call["args"] as JsonObject)?.ContainsKey("__cancelAllToolsThisTurn") == true)
             throw new InvalidDataException(
-                "Response-wide batch controls are not supported by the Claude Code runtime."
+                "Response-wide batch controls are not supported by the "
+                    + ExternalRuntimeState.DisplayName(entry.Snapshot().AuthorityEnvelope)
+                    + " runtime."
             );
         var model = new JsonObject
         {

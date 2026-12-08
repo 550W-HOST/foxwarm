@@ -568,13 +568,9 @@
         },
         {
           "name": "runtime",
-          "type": "enum",
-          "values": [
-            "foxwarm",
-            "claude-code"
-          ],
+          "type": "string",
           "kind": "flag",
-          "help": "Model loop for the new Session: foxwarm (default), or claude-code using the installed Claude Code configuration. The runtime can only be chosen at creation.",
+          "help": "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server. The runtime can only be chosen at creation.",
           "ingress": [
             "model"
           ]

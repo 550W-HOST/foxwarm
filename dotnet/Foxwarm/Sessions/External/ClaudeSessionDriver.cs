@@ -47,8 +47,11 @@ internal sealed class ClaudeSessionDriver(
             );
     }
 
-    protected override void PrepareCheckpoint() =>
+    protected override void PrepareCheckpoint()
+    {
+        base.PrepareCheckpoint();
         Checkpoint["transcript"] ??= TranscriptPath(Cwd, ExternalId);
+    }
 
     protected override JsonObject TextInput(string text) =>
         new() { ["type"] = "text", ["text"] = text };
@@ -211,7 +214,7 @@ internal sealed class ClaudeSessionDriver(
                     SessionWait.Text(content["type"]) == "thinking"
                     && SessionWait.Text(content["thinking"]) is { } thought
                 )
-                    parts.Add(new JsonObject { ["text"] = thought, ["thinking"] = true });
+                    parts.Add(new JsonObject { ["thinking"] = thought });
                 if (SessionWait.Text(content["type"]) == "tool_use")
                     await ObservationAsync(
                         "tool_use",

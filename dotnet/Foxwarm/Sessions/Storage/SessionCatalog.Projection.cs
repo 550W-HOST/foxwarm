@@ -228,7 +228,7 @@ internal sealed partial class SessionCatalog
         {
             result["runtime"] = Text(raw["runtime"]);
             var external = new JsonObject();
-            foreach (var key in new[] { "status", "model", "authMethod", "lastResult" })
+            foreach (var key in ExternalRuntimeState.PresentedKeys)
                 Copy(raw["externalRuntime"] as JsonObject, external, key);
             external["canContinue"] = ExternalRuntimeState.CanContinue(
                 raw,

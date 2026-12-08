@@ -36,6 +36,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.McpClient OutboundMcp => mcp;
     internal SessionRuntimeCredentialStore RuntimeCredentials { get; } = new();
     internal Uri? RuntimeMcpEndpoint { get; set; }
+
+    // Configured ACP runtimes of the active startup configuration.
+    internal IReadOnlyDictionary<string, AcpRuntimeConfiguration> AcpRuntimes =>
+        AcpRuntimeConfiguration.Capture(Models.ConfigurationOwner?.AppConfiguration);
     internal Foxwarm.Channels.ChannelRegistry ChannelRegistry { get; } = new();
     internal Foxwarm.Nodes.NodeConnectionHub Nodes { get; }
     internal Foxwarm.Nodes.NodeProviderRegistry NodeProviders { get; }
@@ -647,7 +651,12 @@ internal sealed partial class SessionManager : IAsyncDisposable
     {
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
         owner.Entry.ExternalTurn = (host, token) =>
-            new ClaudeSessionDriver(this, owner, host).RunAsync(token);
+            (
+                ExternalRuntimeState.Kind(owner.Entry.Snapshot().AuthorityEnvelope)
+                == ExternalRuntimeState.Acp
+                    ? new AcpSessionDriver(this, owner, host)
+                    : (ExternalSessionDriver)new ClaudeSessionDriver(this, owner, host)
+            ).RunAsync(token);
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);

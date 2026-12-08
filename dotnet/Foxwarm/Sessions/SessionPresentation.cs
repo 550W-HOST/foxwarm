@@ -146,15 +146,24 @@ internal static class SessionPresentation
         result["model"] = model;
         result["modelKey"] = model;
         result["defaultModelKey"] = null;
+        var runtimeName = SessionWait.Text(checkpoint?["runtimeName"]);
         result["modelSource"] = runtime;
-        result["modelLabel"] = model ?? "Managed by Claude Code";
+        result["modelLabel"] =
+            model
+            ?? "Managed by " + ExternalRuntimeState.SelectionDisplayName(runtimeName ?? runtime);
+        if (runtimeName is not null)
+            result["runtimeName"] = runtimeName;
         result["effort"] = null;
         result["effortDefault"] = null;
         result["effectiveEffort"] = null;
-        result["contextLimit"] = null;
+        // An ACP agent reports its context window; Claude Code does not.
+        result["contextLimit"] = SessionWait.Number(checkpoint?["lastResult"]?["contextSize"])
+            is { } size
+            ? size
+            : null;
         result["effortAllowed"] = new JsonArray();
         var external = new JsonObject();
-        foreach (var key in new[] { "status", "model", "authMethod", "lastResult", "canContinue" })
+        foreach (var key in ExternalRuntimeState.PresentedKeys.Append("canContinue"))
             SessionCatalog.Copy(checkpoint, external, key);
         result["externalRuntime"] = external;
     }

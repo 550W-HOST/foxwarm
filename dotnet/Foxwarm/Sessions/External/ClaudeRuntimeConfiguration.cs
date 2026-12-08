@@ -57,7 +57,7 @@ internal sealed record ClaudeRuntimeConfiguration(string Executable, TimeSpan Cr
         return null;
     }
 
-    private static bool CanExecute(string executable, string cwd)
+    internal static bool CanExecute(string executable, string cwd)
     {
         bool Candidate(string path)
         {

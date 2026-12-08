@@ -58,13 +58,16 @@ internal sealed partial class SessionManager
         RequireNewSecretNames(
             questions.OfType<JsonObject>().Select(SessionQuestions.SecretName).OfType<string>()
         );
-        var external = ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope);
+        var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
+        var external = ExternalRuntimeState.IsExternal(envelope);
         var after = OptionalString(args, "afterAsk") ?? (external ? "continue" : "wait");
         if (after is not ("wait" or "continue"))
             throw new InvalidDataException("afterAsk must be wait or continue.");
         if (external && after == "wait")
             throw new InvalidOperationException(
-                "Claude Code runtime supports only afterAsk=continue."
+                "The "
+                    + ExternalRuntimeState.DisplayName(envelope)
+                    + " runtime supports only afterAsk=continue."
             );
         var id = SessionQuestions.NewId();
         JsonObject? record = null;

@@ -287,10 +287,8 @@ internal static class AgentToolDefinitions
                 Parameters(
                     new JsonObject
                     {
-                        ["runtime"] = Choice(
-                            "Model loop for the new Session: foxwarm (default), or claude-code using the installed Claude Code configuration. Choose the runtime when creating the Session.",
-                            "foxwarm",
-                            "claude-code"
+                        ["runtime"] = String(
+                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server. Choose the runtime when creating the Session."
                         ),
                         ["agentName"] = String("Existing agent that will own the session."),
                         ["sessionName"] = String(
@@ -325,10 +323,8 @@ internal static class AgentToolDefinitions
                 Parameters(
                     new JsonObject
                     {
-                        ["runtime"] = Choice(
-                            "Model loop for the new Session: foxwarm (default), or claude-code using the installed Claude Code configuration.",
-                            "foxwarm",
-                            "claude-code"
+                        ["runtime"] = String(
+                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server."
                         ),
                         ["agentName"] = String(
                             "Existing Agent that will own the child. Omit to use this Session's Agent."

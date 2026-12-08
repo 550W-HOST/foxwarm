@@ -1,0 +1,526 @@
+using System.Text.Json.Nodes;
+
+namespace Foxwarm.Sessions;
+
+// One process per run: initialize, create or resume the recorded context, confirm that the agent
+// loaded this run's Foxwarm tools, then submit one prompt and observe updates until its result.
+// Everything specific to one agent comes from its profile.
+internal sealed class AcpSessionDriver(
+    SessionManager manager,
+    SessionOwner owner,
+    LocalSessionTurnHost host
+) : ExternalSessionDriver(manager, owner, host)
+{
+    internal const int ProtocolVersion = 1;
+    private static readonly TimeSpan SetupTimeout = TimeSpan.FromSeconds(60);
+
+    // How long the agent may take to fetch the Foxwarm tools after its context opens.
+    internal static TimeSpan ToolsTimeout { get; set; } = TimeSpan.FromSeconds(30);
+
+    // Replaces the profile budget in tests.
+    internal static int? ToolBudgetOverride { get; set; }
+
+    private readonly Dictionary<string, ToolCall> toolCalls = new(StringComparer.Ordinal);
+    private AcpRuntimeConfiguration config = null!;
+    private AcpConnection rpc = null!;
+    private string home = "";
+    private string? contextId;
+    private string? sessionId;
+    private long? contextUsed;
+    private long? contextSize;
+
+    private sealed class ToolCall
+    {
+        internal JsonObject Fields { get; } = new();
+        internal bool Foxwarm { get; set; }
+        internal bool Recorded { get; set; }
+    }
+
+    private AcpProfile Profile => config.Profile;
+
+    protected override string DisplayName => config?.Label ?? "ACP runtime";
+
+    protected override string RuntimeKind => ExternalRuntimeState.Acp;
+
+    protected override TimeSpan CredentialLifetime => config.CredentialLifetime;
+
+    protected override void Configure(JsonObject envelope)
+    {
+        var name =
+            ExternalRuntimeState.RuntimeName(envelope)
+            ?? throw new ExternalRuntimeException("ACP Session has no runtime name.");
+        config = Manager.AcpRuntimes.TryGetValue(name, out var configured)
+            ? configured
+            : throw new ExternalRuntimeException(
+                "ACP runtime "
+                    + name
+                    + " is not configured on the Main server. Restore acpRuntimes."
+                    + name
+                    + " and restart, then Continue; the input is kept."
+            );
+        home = config.HomeDirectory(Manager.DataRoot);
+        contextId = SessionWait.Text(envelope["externalRuntime"]?["contextId"]);
+    }
+
+    // The private directory is keyed by a Foxwarm context ID: the agent assigns its own session
+    // ID only after the directory is passed to session/new.
+    protected override string ContextDirectory(string externalId) =>
+        config.ContextDirectory(Manager.DataRoot, contextId ?? externalId);
+
+    protected override string? UnavailableReason(string cwd) =>
+        config.UnavailableReason(Manager, cwd);
+
+    protected override void PrepareCheckpoint() => Checkpoint["contextId"] ??= ExternalId;
+
+    protected override JsonObject TextInput(string text) =>
+        new() { ["type"] = "text", ["text"] = text };
+
+    protected override JsonObject ImageInput(JsonObject inline) =>
+        new()
+        {
+            ["type"] = "image",
+            ["mimeType"] = inline["mimeType"]?.DeepClone(),
+            ["data"] = inline["data"]?.DeepClone(),
+        };
+
+    protected override async Task ExecuteAsync(IReadOnlyList<JsonObject> input)
+    {
+        if (!OperatingSystem.IsLinux())
+            throw new PlatformNotSupportedException();
+        PrivateDirectory(AcpRuntimeConfiguration.RootDirectory(Manager.DataRoot, config.Name));
+        PrivateDirectory(home);
+        Profile.PrepareHome(home);
+        var process = StartProcess(
+            ExternalProcess.StartInfo(config.Executable, Cwd, Profile.Arguments(home))
+        );
+        rpc = new AcpConnection(process, DisplayName, Run.Cancellation.Token);
+        var initialized = await SetupAsync(
+            "initialize",
+            new JsonObject
+            {
+                ["protocolVersion"] = ProtocolVersion,
+                ["clientCapabilities"] = new JsonObject
+                {
+                    ["fs"] = new JsonObject { ["readTextFile"] = false, ["writeTextFile"] = false },
+                    ["terminal"] = false,
+                },
+                ["clientInfo"] = new JsonObject
+                {
+                    ["name"] = "foxwarm",
+                    ["version"] = ProductVersion.Value,
+                },
+            }
+        );
+        if (SessionWait.Number(initialized["protocolVersion"]) != ProtocolVersion)
+            throw new ExternalRuntimeException(
+                DisplayName + " does not support ACP protocol version 1."
+            );
+        if (SessionWait.Text(initialized["agentInfo"]?["version"]) is { Length: > 0 } version)
+            Checkpoint["agentVersion"] = version;
+        var parameters = new JsonObject
+        {
+            ["cwd"] = Cwd,
+            ["mcpServers"] = new JsonArray(
+                new JsonObject
+                {
+                    ["type"] = "http",
+                    ["name"] = "foxwarm",
+                    ["url"] = Manager.RuntimeMcpEndpoint!.AbsoluteUri,
+                    ["headers"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["name"] = "Authorization",
+                            ["value"] = "Bearer " + Run.Token,
+                        }
+                    ),
+                }
+            ),
+            ["_meta"] = Profile.SessionMeta(Instructions()),
+        };
+        JsonObject opened;
+        if (ResumeId is null)
+        {
+            opened = await SetupAsync("session/new", parameters, "start a new context");
+            sessionId = SessionWait.Text(opened["sessionId"]) is { Length: > 0 and <= 4096 } created
+                ? created
+                : throw new ExternalRuntimeException(DisplayName + " did not return a context ID.");
+            Checkpoint["sessionId"] = sessionId;
+        }
+        else
+        {
+            sessionId = ResumeId;
+            parameters["sessionId"] = sessionId;
+            opened = await SetupAsync(
+                "session/resume",
+                parameters,
+                "resume this Session's context"
+            );
+        }
+        ObserveConfiguration(opened);
+        await SaveCheckpointAsync();
+        await ToolsListedAsync();
+        var prompt = new JsonArray(input.Select(part => (JsonNode)part.DeepClone()).ToArray());
+        foreach (var block in prompt.OfType<JsonObject>())
+            if (SessionWait.Text(block["type"]) == "text")
+                block["text"] = Profile.EscapePrompt(SessionWait.Text(block["text"]) ?? "");
+        BeginDraft();
+        await MarkSubmittedAsync();
+        var id = await rpc.RequestAsync(
+            "session/prompt",
+            RedactInput(new JsonObject { ["sessionId"] = sessionId, ["prompt"] = prompt })
+        );
+        while (true)
+        {
+            var message =
+                await rpc.ReceiveAsync(Run.Cancellation.Token)
+                ?? throw new ExternalRuntimeException(
+                    DisplayName
+                        + " ended without a result. The input outcome is unknown and will not be replayed automatically."
+                );
+            if (AcpConnection.IsResponse(message, id))
+            {
+                await ObserveAsync(() => ResultAsync(message));
+                break;
+            }
+            await HandleAsync(message);
+        }
+        await rpc.CloseInputAsync();
+        if (!await process.ExitedWithinAsync(TimeSpan.FromSeconds(2)))
+            await process.StopAsync();
+    }
+
+    // A request whose failure is known to precede input submission.
+    private async Task<JsonObject> SetupAsync(
+        string method,
+        JsonObject parameters,
+        string? purpose = null
+    )
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Run.Cancellation.Token);
+        timeout.CancelAfter(SetupTimeout);
+        var id = await rpc.RequestAsync(method, parameters.DeepClone());
+        try
+        {
+            while (true)
+            {
+                var message =
+                    await rpc.ReceiveAsync(timeout.Token)
+                    ?? throw new ExternalRuntimeException(
+                        DisplayName + " exited before answering " + method + "."
+                    );
+                if (AcpConnection.IsResponse(message, id))
+                    return AcpConnection.Result(message);
+                await HandleAsync(message);
+            }
+        }
+        catch (OperationCanceledException) when (!Run.Cancellation.IsCancellationRequested)
+        {
+            throw new ExternalRuntimeException(
+                DisplayName + " did not answer " + method + " in time."
+            );
+        }
+        catch (AcpRequestException error) when (error.Code == -32000)
+        {
+            throw new ExternalRuntimeException(SignInRequired());
+        }
+        catch (AcpRequestException error) when (method == "session/resume")
+        {
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " could not resume this Session's context ("
+                    + error.Message
+                    + "). Clear this Session to start a new context; previous input will not be replayed."
+            );
+        }
+        catch (AcpRequestException error)
+        {
+            throw new ExternalRuntimeException(
+                DisplayName + " could not " + (purpose ?? method) + ": " + error.Message
+            );
+        }
+    }
+
+    private string SignInRequired() =>
+        Profile.LoginArguments(home) is { } arguments
+            ? DisplayName
+                + " requires sign-in. As the account that runs the Main server, run `"
+                + string.Join(" ", new[] { config.Executable }.Concat(arguments).Select(ShellWord))
+                + "` in a terminal, open the link it prints and paste the code back, then Continue."
+            : DisplayName
+                + " requires sign-in. Sign in as the account that runs the Main server, then Continue.";
+
+    private static string ShellWord(string word) =>
+        word.Length > 0 && word.All(c => char.IsAsciiLetterOrDigit(c) || "_./:=@%+-".Contains(c))
+            ? word
+            : "'" + word.Replace("'", "'\\''") + "'";
+
+    // The agent loads MCP tools without reporting failure, so confirm that this run's credential
+    // fetched the tool list and that the agent can declare all of it.
+    private async Task ToolsListedAsync()
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Run.Cancellation.Token);
+        timeout.CancelAfter(ToolsTimeout);
+        var listed = Run.ToolsListed;
+        try
+        {
+            while (!listed.IsCompleted)
+            {
+                var available = rpc.AvailableAsync(timeout.Token);
+                await Task.WhenAny(listed, available);
+                if (listed.IsCompleted)
+                    break;
+                if (!await available)
+                    throw new ExternalRuntimeException(
+                        DisplayName + " exited before loading the Foxwarm tools."
+                    );
+                if (await rpc.ReceiveAsync(timeout.Token) is { } message)
+                    await HandleAsync(message);
+            }
+        }
+        catch (OperationCanceledException) when (!Run.Cancellation.IsCancellationRequested)
+        {
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " did not load the Foxwarm tools. Check that it can reach the Main server's HTTP listener."
+            );
+        }
+        var bytes = await listed;
+        if ((ToolBudgetOverride ?? Profile.ToolBudgetBytes) is int budget && bytes > budget)
+            throw new ExternalRuntimeException(
+                "This Session's Foxwarm tool list is "
+                    + bytes
+                    + " bytes, over the "
+                    + budget
+                    + "-byte limit that "
+                    + DisplayName
+                    + " declares in full; the turn was not started. Reduce the MCP tools available to this Session, then Continue."
+            );
+    }
+
+    private async Task HandleAsync(JsonObject message)
+    {
+        var method = SessionWait.Text(message["method"]);
+        if (method is null)
+            return; // A late or unrelated reply.
+        var parameters = message["params"] as JsonObject ?? new JsonObject();
+        if (message.ContainsKey("id"))
+        {
+            if (method == "session/request_permission")
+            {
+                var reply = await ObservePermissionAsync(parameters);
+                await rpc.RespondAsync(message["id"], reply);
+            }
+            else
+                await rpc.RespondErrorAsync(message["id"], -32601, "Method not found");
+            return;
+        }
+        if (method == "session/update" && parameters["update"] is JsonObject update)
+            await ObserveAsync(() => UpdateAsync(update));
+    }
+
+    private async Task<JsonObject> ObservePermissionAsync(JsonObject parameters)
+    {
+        var toolCall = parameters["toolCall"] as JsonObject ?? new JsonObject();
+        if (SessionWait.Text(toolCall["toolCallId"]) is { } callId)
+            await ObserveAsync(() => ToolCallAsync(callId, toolCall));
+        // Foxwarm authorizes its own tools inside /runtime/mcp; every native tool is refused.
+        var allowed = Profile.IsFoxwarmTool(toolCall);
+        var options = (parameters["options"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
+        var choice = allowed
+            ? options.FirstOrDefault(o => SessionWait.Text(o["kind"]) == "allow_once")
+            : options.FirstOrDefault(o => SessionWait.Text(o["kind"]) == "reject_once")
+                ?? options.FirstOrDefault(o => SessionWait.Text(o["kind"]) == "reject_always");
+        return new JsonObject
+        {
+            ["outcome"] = choice is null
+                ? new JsonObject { ["outcome"] = "cancelled" }
+                : new JsonObject
+                {
+                    ["outcome"] = "selected",
+                    ["optionId"] = choice["optionId"]?.DeepClone(),
+                },
+        };
+    }
+
+    private async Task UpdateAsync(JsonObject update)
+    {
+        switch (SessionWait.Text(update["sessionUpdate"]))
+        {
+            case "agent_message_chunk":
+                if (ChunkText(update) is { } text)
+                {
+                    Text.Append(text);
+                    PublishDraft();
+                }
+                break;
+            case "agent_thought_chunk":
+                if (ChunkText(update) is { } thought)
+                {
+                    Reasoning.Append(thought);
+                    PublishDraft();
+                }
+                break;
+            case "tool_call":
+            case "tool_call_update":
+                if (SessionWait.Text(update["toolCallId"]) is { } callId)
+                    await ToolCallAsync(callId, update);
+                break;
+            case "usage_update":
+                contextUsed = (long?)SessionWait.Number(update["used"]) ?? contextUsed;
+                contextSize = (long?)SessionWait.Number(update["size"]) ?? contextSize;
+                break;
+            case "config_option_update":
+                ObserveConfiguration(update);
+                break;
+        }
+    }
+
+    private static string? ChunkText(JsonObject update) =>
+        update["content"] is JsonObject content && SessionWait.Text(content["type"]) == "text"
+            ? SessionWait.Text(content["text"])
+            : null;
+
+    private async Task ToolCallAsync(string callId, JsonObject update)
+    {
+        if (!toolCalls.TryGetValue(callId, out var call))
+        {
+            call = new ToolCall();
+            toolCalls[callId] = call;
+        }
+        foreach (var key in new[] { "name", "title", "kind", "status" })
+            if (update[key] is JsonValue value)
+                call.Fields[key] = value.DeepClone();
+        if (Profile.IsFoxwarmTool(call.Fields))
+        {
+            // Foxwarm writes the call and its result itself; the echo is only a text boundary.
+            if (!call.Foxwarm)
+                await CommitTextAsync();
+            call.Foxwarm = true;
+            return;
+        }
+        var status = SessionWait.Text(call.Fields["status"]);
+        if (status is not ("completed" or "failed") || call.Recorded)
+            return;
+        call.Recorded = true;
+        await CommitTextAsync();
+        var detail = (JsonObject)call.Fields.DeepClone();
+        detail["id"] = callId;
+        await ObservationAsync("native_tool", detail);
+        if (status == "completed")
+            await NativeToolExecutedAsync(call);
+    }
+
+    private async Task NativeToolExecutedAsync(ToolCall call)
+    {
+        try
+        {
+            await rpc.NotifyAsync("session/cancel", new JsonObject { ["sessionId"] = sessionId });
+        }
+        catch (IOException) { }
+        throw new ExternalRuntimeException(
+            DisplayName
+                + " ran its own tool "
+                + (SessionWait.Text(call.Fields["name"] ?? call.Fields["title"]) ?? "(unnamed)")
+                + " outside Foxwarm's authorization. The turn was stopped; check the agent's configuration before continuing."
+        );
+    }
+
+    private async Task CommitTextAsync()
+    {
+        var parts = new JsonArray();
+        if (Reasoning.Length > 0)
+            parts.Add(new JsonObject { ["thinking"] = Reasoning.ToString() });
+        if (!string.IsNullOrWhiteSpace(Text.ToString()))
+            parts.Add(new JsonObject { ["text"] = Text.ToString() });
+        if (parts.Count > 0)
+            await AssistantAsync(parts);
+        else
+            Text.Clear();
+    }
+
+    private void ObserveConfiguration(JsonObject source)
+    {
+        if (SessionWait.Text(source["models"]?["currentModelId"]) is { Length: > 0 } model)
+            Checkpoint["model"] = model;
+        foreach (var option in (source["configOptions"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            var value = SessionWait.Text(option["currentValue"]);
+            if (value is not { Length: > 0 })
+                continue;
+            switch (SessionWait.Text(option["category"]) ?? SessionWait.Text(option["id"]))
+            {
+                case "model":
+                    Checkpoint["model"] = value;
+                    break;
+                case "thought_level":
+                    Checkpoint["thoughtLevel"] = value;
+                    break;
+            }
+        }
+    }
+
+    private async Task ResultAsync(JsonObject reply)
+    {
+        JsonObject result;
+        try
+        {
+            result = AcpConnection.Result(reply);
+        }
+        catch (AcpRequestException error) when (error.Code == -32000)
+        {
+            throw new ExternalRuntimeException(
+                SignInRequired()
+                    + " The input outcome is unknown and will not be replayed automatically."
+            );
+        }
+        catch (AcpRequestException error)
+        {
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " reported an error: "
+                    + error.Message
+                    + ". The input outcome is unknown and will not be replayed automatically."
+            );
+        }
+        // A native tool that never reached a final status may have run.
+        if (toolCalls.Values.FirstOrDefault(c => !c.Foxwarm && !c.Recorded) is { } open)
+        {
+            open.Recorded = true;
+            await ObservationAsync("native_tool", (JsonObject)open.Fields.DeepClone());
+            await NativeToolExecutedAsync(open);
+        }
+        var stopReason = SessionWait.Text(result["stopReason"]) ?? "end_turn";
+        var usage = result["usage"] as JsonObject;
+        if (Profile.FailedTurn(stopReason, usage, Text.ToString()) is { } failure)
+        {
+            var remaining = Profile.WithoutFailure(Text.ToString());
+            Text.Clear().Append(remaining);
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " reported a failed turn: "
+                    + failure
+                    + ". Its input and tool outcomes will not be replayed automatically."
+            );
+        }
+        if (stopReason == "cancelled")
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " cancelled the turn. The input outcome is unknown and will not be replayed automatically."
+            );
+        // Fence admission before result publication and process termination.
+        Manager.RuntimeCredentials.Retire(Run);
+        await CommitTextAsync();
+        var lastResult = new JsonObject
+        {
+            ["source"] = ExternalRuntimeState.Acp,
+            ["stopReason"] = stopReason,
+        };
+        if (usage is not null)
+            lastResult["usage"] = usage.DeepClone();
+        if (contextUsed is not null)
+            lastResult["contextUsed"] = contextUsed;
+        if (contextSize is not null)
+            lastResult["contextSize"] = contextSize;
+        await CompleteAsync(lastResult);
+    }
+}

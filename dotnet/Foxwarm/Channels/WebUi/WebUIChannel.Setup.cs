@@ -48,6 +48,23 @@ internal sealed partial class WebUIChannel
                                     ["available"] = claudeUnavailable is null,
                                     ["reason"] = claudeUnavailable,
                                 },
+                                // Configured ACP runtimes, offered as creation choices by name.
+                                ["acpRuntimes"] = new JsonArray(
+                                    sessions
+                                        .AcpRuntimes.Values.Select(runtime =>
+                                        {
+                                            var reason = runtime.UnavailableReason(sessions);
+                                            return (JsonNode)
+                                                new JsonObject
+                                                {
+                                                    ["name"] = runtime.Name,
+                                                    ["label"] = runtime.Label,
+                                                    ["available"] = reason is null,
+                                                    ["reason"] = reason,
+                                                };
+                                        })
+                                        .ToArray()
+                                ),
                                 ["managedChannels"] = configuration.ManagedChannels is not null,
                                 ["externalChannelMessage"] =
                                     "External channels are not running in this host.",

@@ -24,7 +24,7 @@ Callers: `SessionListQueries`, `WebUIChannel` session/list/architecture routes, 
 
 The bounded metadata projection includes the optional boolean `llmFailed` fact for cold presentation; it adds no query index, restart selection or hot-owner requirement.
 
-For [Claude Code Sessions](./session-claude-runtime.md), the projection also retains bounded runtime/status/model/usage and Continue capability, excluding the Main-local cwd/transcript checkpoint paths. The latest-user/input frontiers provide Continue capability without scanning history in metadata callbacks.
+For external Sessions ([Claude Code](./session-claude-runtime.md) and [ACP](./session-acp-runtime.md)), the projection also retains bounded runtime/status/model/usage, the ACP runtime name and agent version, and Continue capability, excluding Main-local paths and external IDs. The latest-user/input frontiers provide Continue capability without scanning history in metadata callbacks.
 
 Queries are read-only SQL operations with maintained count/index boundaries. `PublishAuthority` is the publication edge: it overlays current Main-owned fields, rejects stale catalog membership unless insertion is explicitly allowed, writes one projection transaction, and raises its change event afterward. A newer JSON authority can coexist with an older projection until a later publication succeeds.
 

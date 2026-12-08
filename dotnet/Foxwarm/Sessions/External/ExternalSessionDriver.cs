@@ -65,8 +65,8 @@ internal abstract class ExternalSessionDriver(
     // Runtime-specific resume preconditions, checked after the private directories exist.
     protected virtual void ValidateResume() { }
 
-    // Runtime-specific checkpoint fields set before the run starts.
-    protected virtual void PrepareCheckpoint() { }
+    // Checkpoint fields set before the run starts. By default the context ID is chosen by Foxwarm.
+    protected virtual void PrepareCheckpoint() => Checkpoint["sessionId"] = ExternalId;
 
     protected abstract JsonObject TextInput(string text);
 
@@ -112,7 +112,6 @@ internal abstract class ExternalSessionDriver(
         PrivateDirectory(Cwd);
         if (ResumeId is not null)
             ValidateResume();
-        Checkpoint["sessionId"] = ExternalId;
         Checkpoint["cwd"] = Cwd;
         PrepareCheckpoint();
         var inputParts = await InputAsync(token);
@@ -185,9 +184,7 @@ internal abstract class ExternalSessionDriver(
                 {
                     var partial = new JsonArray();
                     if (Reasoning.Length > 0)
-                        partial.Add(
-                            new JsonObject { ["text"] = Reasoning.ToString(), ["thinking"] = true }
-                        );
+                        partial.Add(new JsonObject { ["thinking"] = Reasoning.ToString() });
                     if (Text.Length > 0)
                         partial.Add(new JsonObject { ["text"] = Text.ToString() });
                     await AssistantAsync(partial, incomplete: true);

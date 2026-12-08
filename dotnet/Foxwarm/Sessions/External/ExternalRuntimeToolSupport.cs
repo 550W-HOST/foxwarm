@@ -55,13 +55,14 @@ internal static class ExternalRuntimeToolSupport
 
     internal static void Require(SessionOwner owner, SessionManager sessions, ResolvedTool resolved)
     {
+        var runtime = ExternalRuntimeState.DisplayName(owner.Entry.Snapshot().AuthorityEnvelope);
         if (!Visible(resolved.Source, resolved.Name))
             throw new InvalidOperationException(
-                "This control is not supported by the Claude Code runtime: " + resolved.Name
+                "This control is not supported by the " + runtime + " runtime: " + resolved.Name
             );
         if (resolved.Args.ContainsKey("__cancelAllToolsThisTurn"))
             throw new InvalidDataException(
-                "Response-wide batch controls are not supported by the Claude Code runtime."
+                "Response-wide batch controls are not supported by the " + runtime + " runtime."
             );
         if (resolved.Source != "builtin")
             return;
@@ -72,7 +73,7 @@ internal static class ExternalRuntimeToolSupport
             && after != "continue"
         )
             throw new InvalidOperationException(
-                "Claude Code runtime supports only currentSessionTurnAction=continue."
+                "The " + runtime + " runtime supports only currentSessionTurnAction=continue."
             );
         if (
             resolved.Name == "ask_user"
@@ -80,7 +81,7 @@ internal static class ExternalRuntimeToolSupport
             && afterAsk != "continue"
         )
             throw new InvalidOperationException(
-                "Claude Code runtime supports only afterAsk=continue."
+                "The " + runtime + " runtime supports only afterAsk=continue."
             );
         bool IsSelf(JsonNode? input, bool specialReferences = false)
         {
@@ -107,7 +108,9 @@ internal static class ExternalRuntimeToolSupport
             && IsSelf(args["sessionId"], resolved.Name == "stop_session")
         )
             throw new InvalidOperationException(
-                "Current-Session lifecycle controls are not supported from the Claude Code runtime."
+                "Current-Session lifecycle controls are not supported from the "
+                    + runtime
+                    + " runtime."
             );
         if (
             resolved.Name == "session"
@@ -116,7 +119,9 @@ internal static class ExternalRuntimeToolSupport
             && IsSelf(args["sessionId"])
         )
             throw new InvalidOperationException(
-                "Current-Session identity controls are not supported from the Claude Code runtime."
+                "Current-Session identity controls are not supported from the "
+                    + runtime
+                    + " runtime."
             );
         if (
             resolved.Name == "create_agent"
@@ -126,7 +131,9 @@ internal static class ExternalRuntimeToolSupport
             && IsSelf(args["sourceSessionId"])
         )
             throw new InvalidOperationException(
-                "Current-Session Agent conversion is not supported from the Claude Code runtime."
+                "Current-Session Agent conversion is not supported from the "
+                    + runtime
+                    + " runtime."
             );
     }
 }

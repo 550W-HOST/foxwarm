@@ -285,7 +285,7 @@ internal sealed partial class SessionManager
                         settings,
                         forceModel,
                         suggestedModel,
-                        ignoreSuggested: ExternalRuntimeState.IsExternalKind(runtime)
+                        ignoreSuggested: ExternalRuntimeState.IsExternalSelection(runtime)
                     );
                     var created = await CreateNamedAsync(
                         agentName,

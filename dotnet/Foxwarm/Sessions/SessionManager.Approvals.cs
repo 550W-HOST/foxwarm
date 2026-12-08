@@ -80,6 +80,15 @@ internal sealed partial class SessionManager
         var timeout =
             options.TimeoutSeconds
             ?? (unattended ? SessionApprovals.UnattendedTimeoutSeconds : null);
+        // An ACP agent abandons a tool call after its own timeout; expire the approval first.
+        if (
+            AcpRuntimeConfiguration.ApprovalLimitSeconds(
+                this,
+                owner.Entry.Snapshot().AuthorityEnvelope
+            )
+            is long limit
+        )
+            timeout = Math.Min(timeout ?? limit, limit);
         var id = SessionApprovals.NewId();
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var record = new JsonObject

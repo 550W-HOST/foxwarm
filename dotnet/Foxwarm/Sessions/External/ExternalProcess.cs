@@ -79,6 +79,20 @@ internal sealed class ExternalProcess : IAsyncDisposable
 
     internal Task StopAsync() => StopAsync(process);
 
+    // Waits for the root to exit on its own, for example after its input is closed.
+    internal async Task<bool> ExitedWithinAsync(TimeSpan timeout)
+    {
+        try
+        {
+            await rootExit.WaitAsync(timeout);
+            return true;
+        }
+        catch (TimeoutException)
+        {
+            return false;
+        }
+    }
+
     private static async Task DrainExitedProcessAsync(Process process)
     {
         // Root lifetime is independent of EOF: an owned descendant may retain both pipes.

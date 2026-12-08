@@ -345,7 +345,15 @@ internal sealed partial class SessionManager
                 || ExternalRuntimeState.IsExternal(parent.Entry.Snapshot().AuthorityEnvelope)
             )
         )
-            throw new InvalidDataException("Claude Code Session forks are not supported.");
+            throw new InvalidDataException(
+                ExternalRuntimeState.SelectionDisplayName(
+                    runtime != "foxwarm"
+                        ? runtime
+                        : ExternalRuntimeState.ConditionName(
+                            parent.Entry.Snapshot().AuthorityEnvelope
+                        )
+                ) + " Session forks are not supported."
+            );
         targetAgent = SessionCreationDefaults.ChildAgent(targetAgent, parent.Agent);
         if (!userInitiated)
             agents.RequireSessionTarget(parent.Agent, targetAgent);
@@ -397,7 +405,7 @@ internal sealed partial class SessionManager
                     parentEnvelope,
                     forceModel,
                     model,
-                    ignoreSuggested: ExternalRuntimeState.IsExternalKind(runtime)
+                    ignoreSuggested: ExternalRuntimeState.IsExternalSelection(runtime)
                 );
                 child = await CreateNamedLockedAsync(
                     targetAgent,
@@ -431,7 +439,7 @@ internal sealed partial class SessionManager
                         + SessionBoundary.Completion(
                             parentId,
                             taskId,
-                            ExternalRuntimeState.IsExternalKind(runtime)
+                            ExternalRuntimeState.IsExternalSelection(runtime)
                         );
                     await child.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
                     {
@@ -707,10 +715,22 @@ internal sealed partial class SessionManager
     )
     {
         runtime = ExternalRuntimeState.ValidateSelection(JsonValue.Create(runtime), present: true);
-        if (ExternalRuntimeState.IsExternalKind(runtime) && forceModel is not null)
+        if (ExternalRuntimeState.IsExternalSelection(runtime) && forceModel is not null)
+        {
+            var name = ExternalRuntimeState.SelectionDisplayName(runtime);
             throw new InvalidDataException(
-                "forceModel is not supported for Claude Code Sessions; Claude Code manages its model."
+                "forceModel is not supported for "
+                    + name
+                    + " Sessions; "
+                    + name
+                    + " manages its model."
             );
+        }
+        if (
+            ExternalRuntimeState.SelectionKind(runtime) == ExternalRuntimeState.Acp
+            && !AcpRuntimes.ContainsKey(runtime)
+        )
+            throw new InvalidDataException(AcpRuntimeConfiguration.UnknownSelection(AcpRuntimes));
         using var membership = BeginAgentAdmission(agentName);
         if (!accepting)
             throw new HostShuttingDownException();
@@ -736,7 +756,7 @@ internal sealed partial class SessionManager
             async () =>
             {
                 var (model, effort) =
-                    ExternalRuntimeState.IsExternalKind(runtime)
+                    ExternalRuntimeState.IsExternalSelection(runtime)
                         ? (null, null)
                         : ValidateModelSettings(
                             inherited,
@@ -746,12 +766,12 @@ internal sealed partial class SessionManager
                 if (timerCreation)
                     model = inherited?.Model;
                 var selectedModel =
-                    ExternalRuntimeState.IsExternalKind(runtime) || models.All.Count == 0
+                    ExternalRuntimeState.IsExternalSelection(runtime) || models.All.Count == 0
                         ? null
                         : models.Resolve(model);
                 var snapshotModel =
                     selectedModel is null || selectedModel.IsVirtual ? null : selectedModel.Key;
-                if (ExternalRuntimeState.IsExternalKind(runtime))
+                if (ExternalRuntimeState.IsExternalSelection(runtime))
                     snapshotModel = "";
                 var snapshotText = snapshotModel is null
                     ? ""
@@ -760,7 +780,9 @@ internal sealed partial class SessionManager
                         id,
                         snapshotModel,
                         selection: selectedFiles,
-                        externalRuntime: ExternalRuntimeState.IsExternalKind(runtime) ? runtime : null
+                        externalRuntime: ExternalRuntimeState.IsExternalSelection(runtime)
+                            ? runtime
+                            : null
                     );
                 var store = MakeStore(id, agentName);
                 var hosted = MakeSession(id, agentName, store);
@@ -770,13 +792,14 @@ internal sealed partial class SessionManager
                 {
                     state.Meta["lastMessageTime"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     state.AuthorityEnvelope["agent"] = agentName;
-                    if (ExternalRuntimeState.IsExternalKind(runtime))
+                    if (ExternalRuntimeState.IsExternalSelection(runtime))
                     {
-                        state.AuthorityEnvelope["runtime"] = runtime;
-                        state.AuthorityEnvelope["externalRuntime"] = new JsonObject
-                        {
-                            ["status"] = "new",
-                        };
+                        var kind = ExternalRuntimeState.SelectionKind(runtime);
+                        state.AuthorityEnvelope["runtime"] = kind;
+                        state.AuthorityEnvelope["externalRuntime"] =
+                            ExternalRuntimeState.NewCheckpoint(
+                                kind == ExternalRuntimeState.Acp ? runtime : null
+                            );
                     }
                     if (parentId is not null)
                         state.AuthorityEnvelope["parentSessionId"] = parentId;

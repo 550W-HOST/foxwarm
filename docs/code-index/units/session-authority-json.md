@@ -9,7 +9,7 @@ Secondary files: `dotnet/Foxwarm.NodePrimitives/AtomicJsonFile.cs`
 
 Defines and durably writes the active per-Session JSON authority. `SessionAuthorityDocument` validates the supported semantic shape before any write; the shared [`AtomicJsonFile`](./dotnet-node-primitives.md#durable-state-files) performs temp-file write, file fsync, rename, and directory-sync classification.
 
-[Claude Code Sessions](./session-claude-runtime.md) use version 2 with a validated external checkpoint; Foxwarm authority remains version 1. Normalization preserves the supported version/runtime combination rather than coercing an external Session into the provider loop. The external unit owns its checkpoint and compatibility rationale.
+[Claude Code](./session-claude-runtime.md) and [ACP](./session-acp-runtime.md) Sessions use version 2 with a validated external checkpoint; Foxwarm authority remains version 1. Normalization preserves the supported version/runtime combination rather than coercing an external Session into the provider loop. The external unit owns its checkpoint and compatibility rationale.
 
 ## Stable symbols and callers
 
