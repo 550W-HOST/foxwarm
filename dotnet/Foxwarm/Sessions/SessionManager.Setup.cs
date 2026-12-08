@@ -29,7 +29,7 @@ internal sealed partial class SessionManager
             await AppendOwnedRowsAsync(
                 owner,
                 [
-                    SystemRow(SessionBoundary.FirstRunOpening(owner.Id, ExecutionPlacement(owner))),
+                    SystemRow(SessionBoundary.FirstRunOpening(owner.Id, owner.Entry.WithState(SessionBoundary.Placement))),
                     new JsonObject
                     {
                         ["role"] = "model",

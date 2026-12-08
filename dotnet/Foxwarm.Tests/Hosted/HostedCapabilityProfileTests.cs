@@ -148,6 +148,32 @@ public sealed class HostedCapabilityProfileTests
     private const string NoNode =
         "This Session has no Node. Select one with `ctl node select <node-id>`; `ctl node list` shows the available Nodes.";
 
+    [Theory]
+    [InlineData(false, "(none)")]
+    [InlineData(true, "master")]
+    public async Task Opening_and_selection_markers_record_the_presented_node(bool masterNode, string initialNode)
+    {
+        await using var f = await Fixture.Create(masterNode ? RuntimeCapabilities.File : RuntimeCapabilities.Hosted);
+        var owner = f.Owner;
+        await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Hello"));
+        await owner.Registry.HostFor(owner.Id).AppendQueuedInputsAsync(owner.Entry.State.Queue.ToArray());
+
+        string Marker(int index) => (string)owner.Entry.Snapshot().History[index].ToJson()["parts"]![0]!["system"]!;
+        var opening = $"<foxwarm-system kind=\"session\" currentSessionId=\"{owner.Id}\" currentNode=\"{initialNode}\" />";
+        Assert.Equal(opening, Marker(0));
+
+        async Task Adopt() => await owner.Entry.SaveLane.AdoptEffectiveSelectionAsync(
+            new("local/wire", f.Manager.CurrentNode(owner), "none"), failover: false);
+        await Adopt();
+        await f.Manager.SelectNodeAsync(owner, Fixture.Provider + "/target");
+        await Adopt();
+        Assert.Contains($"oldNode=\"{initialNode}\" newNode=\"fixture/target\"", Marker(1));
+        await f.Manager.ClearNodeSelectionAsync(owner);
+        await Adopt();
+        Assert.Contains($"oldNode=\"fixture/target\" newNode=\"{initialNode}\"", Marker(2));
+        Assert.Equal(opening, Marker(0));
+    }
+
     [Fact]
     public async Task Node_list_omits_master_and_a_master_target_fails_before_any_effect()
     {

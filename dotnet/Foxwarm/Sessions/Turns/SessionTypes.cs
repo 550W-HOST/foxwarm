@@ -127,6 +127,8 @@ public sealed class SessionState
     public long NextMessageSeq { get; internal set; } = 1;
     public long HistoryVersion { get; internal set; }
     public JsonObject AuthorityEnvelope { get; } = new();
+    // Runtime capability used when recording placement in model-facing history, not tenant data.
+    internal bool MasterNode { get; init; } = true;
 
     public SessionState(string id) => Id = id;
 

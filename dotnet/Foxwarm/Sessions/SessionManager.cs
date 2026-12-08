@@ -993,7 +993,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             ),
             migrateGoal: MigrateGoalSnapshotAsync,
             parentSessionResolver: _ => hosted.Metadata().ParentSessionId
-        );
+        ) { MasterNode = Capabilities.MasterNode };
         if (secrets is { } owner)
             // Canonical append runs under the Session state gate: use the last built
             // matcher there. Queue admission (outside the gate) refreshes it.

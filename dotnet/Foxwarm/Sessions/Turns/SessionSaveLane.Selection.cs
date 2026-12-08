@@ -37,7 +37,7 @@ public sealed partial class SessionSaveLane
                         var previous = EffectiveRequestSelection.Read(
                             state.Meta["lastEffectiveRequest"]
                         );
-                        var notice = selection.Notice(previous, failover);
+                        var notice = selection.Notice(previous, failover, state.MasterNode);
                         var change = messageEffort
                             ? MessageEffort.Change(state.History, selection, previous)
                             : null;

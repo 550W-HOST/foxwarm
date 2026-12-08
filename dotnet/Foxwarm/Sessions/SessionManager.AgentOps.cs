@@ -427,7 +427,7 @@ internal sealed partial class SessionManager
                             parentId,
                             child.Id,
                             inherited: false,
-                            ExecutionPlacement(child)
+                            child.Entry.WithState(SessionBoundary.Placement)
                         )
                         + "\nYou are a child session (new, empty context). "
                         + SessionBoundary.Completion(

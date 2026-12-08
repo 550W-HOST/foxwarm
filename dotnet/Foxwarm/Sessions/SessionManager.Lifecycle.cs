@@ -277,10 +277,7 @@ internal sealed partial class SessionManager
                                 parent.Id,
                                 id,
                                 inherited: true,
-                                (
-                                    ResolveExecutionNode(envelope),
-                                    SessionWait.Text(envelope["cwd"])
-                                )
+                                SessionBoundary.Placement(envelope, Capabilities.MasterNode)
                             )
                         )
                     );
@@ -386,7 +383,7 @@ internal sealed partial class SessionManager
                         SessionBoundary.UserChildCreated(
                             parentSessionId,
                             child.Id,
-                            ExecutionPlacement(child)
+                            child.Entry.WithState(SessionBoundary.Placement)
                         )
                     ),
                     SystemRow(SessionBoundary.UserChildNotice(parentSessionId)),

@@ -149,6 +149,8 @@ public sealed class SessionRegistry
 
     public LocalSessionTurnHost HostFor(string sessionId) => hosts.For(GetRequired(sessionId));
 
+    internal bool MasterNode { get; init; } = true;
+
     public Func<string, Task>? TriggerOverride { get; set; }
     internal Func<Exception, bool, Task>? OnTurnFailure { get; set; }
     public Func<SessionEntry, Task>? OnTurnStarting { get; set; }
@@ -191,7 +193,7 @@ public sealed class SessionRegistry
 
     public SessionEntry Add(string sessionId, SessionSnapshot? snapshot = null)
     {
-        var state = new SessionState(sessionId) { HistoryRedaction = HistoryRedaction };
+        var state = new SessionState(sessionId) { HistoryRedaction = HistoryRedaction, MasterNode = MasterNode };
         if (snapshot is not null)
             Restore(state, snapshot);
         var entry = new SessionEntry(state, Store, migrateGoal);

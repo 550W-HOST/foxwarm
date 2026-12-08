@@ -42,7 +42,7 @@ internal sealed record EffectiveRequestSelection(
         return value;
     }
 
-    internal JsonObject? Notice(EffectiveRequestSelection? previous, bool failover)
+    internal JsonObject? Notice(EffectiveRequestSelection? previous, bool failover, bool masterNode)
     {
         var modelChanged = previous is not null && previous.ModelId != ModelId;
         var nodeChanged = previous is not null && previous.NodeId != NodeId;
@@ -70,8 +70,8 @@ internal sealed record EffectiveRequestSelection(
         }
         if (nodeChanged)
         {
-            attrs["oldNode"] = previous!.NodeId;
-            attrs["newNode"] = NodeId;
+            attrs["oldNode"] = SessionBoundary.NodeLabel(previous!.NodeId, masterNode);
+            attrs["newNode"] = SessionBoundary.NodeLabel(NodeId, masterNode);
         }
         if (missingChanged)
         {
