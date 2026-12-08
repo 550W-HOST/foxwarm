@@ -62,7 +62,7 @@ Npgsql is pinned to 10.0.4. Npgsql 11 requires `Microsoft.Extensions.*` 11, whic
 
 ### D-hosted-tenant-tables
 
-**User decision U5(a) (shared schema, `tenant_id`, RLS), with derived rules.** Every table in the schema is either one of the cluster tables or a tenant table. The cluster tables are `tenants`, `replicas`, `tenant_leases`, `schema_migrations`, `schema_info`, `tenant_hostnames`, `tenant_wakeups`, `provider_grants`, `operator_documents`, `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges` and `operator_blob_gc` ([cluster tables](#d-hosted-cluster-tables)).
+**User decision U5(a) (shared schema, `tenant_id`, RLS), with derived rules.** Every table in the schema is either one of the cluster tables or a tenant table. The cluster tables are `tenants`, `replicas`, `tenant_leases`, `schema_migrations`, `schema_info`, `tenant_hostnames`, `tenant_wakeups`, `provider_grants`, `operator_documents`, `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges`, `operator_blob_gc` and `tenant_platform_spend` ([platform spend](./hosted-platform-models.md), [cluster tables](#d-hosted-cluster-tables)).
 
 **A tenant table has:**
 - a non-null `tenant_id integer` defaulting to `current_setting('foxwarm.tenant')`;

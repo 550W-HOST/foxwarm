@@ -60,6 +60,14 @@ internal sealed record TenantLimits
 
     internal int DbStatements { get; init; } = 8;
 
+    internal decimal? PlatformWeeklyUsd { get; init; }
+
+    internal static decimal ReadUsd(JsonNode? value, string field) =>
+        value is JsonValue number && number.GetValueKind() == JsonValueKind.Number
+            && decimal.TryParse(number.ToJsonString(), System.Globalization.NumberStyles.Float,
+                System.Globalization.CultureInfo.InvariantCulture, out var usd) && usd >= 0
+            ? usd : throw new InvalidDataException($"{field} must be a nonnegative USD amount.");
+
     internal static TenantLimits Defaults { get; } = new();
 
     /// <summary>
@@ -112,7 +120,7 @@ internal sealed record TenantLimits
     internal static void RequireKnown(JsonObject column)
     {
         foreach (var (key, _) in column)
-            if (!Keys.ContainsKey(key))
+            if (key != "platformWeeklyUsd" && !Keys.ContainsKey(key))
                 throw new InvalidDataException($"Unknown tenant limit: {key}.");
         Parse(column);
     }
@@ -125,6 +133,11 @@ internal sealed record TenantLimits
             return limits;
         foreach (var (key, value) in column)
         {
+            if (key == "platformWeeklyUsd")
+            {
+                limits = limits with { PlatformWeeklyUsd = ReadUsd(value, "limits.platformWeeklyUsd") };
+                continue;
+            }
             if (!Keys.TryGetValue(key, out var entry))
                 continue;
             long whole = 0;

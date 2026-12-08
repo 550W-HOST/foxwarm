@@ -50,6 +50,7 @@ public sealed class ResponsesStreamCallbacks
     public Action<ResponsesStreamProgress>? OnProgress { get; init; }
     public Action<int, JsonObject>? OnOutputItemDone { get; init; }
     public Action? OnResponseCompleted { get; init; }
+    internal Action<JsonObject>? ReportPlatformUsage { get; init; }
     public Action? OnMeaningfulProgress { get; init; }
     public Action? OnImageGenerationActivity { get; init; }
     public Action<JsonObject>? OnSafetyBuffering { get; init; }
@@ -143,6 +144,9 @@ public sealed class ResponsesEventAccumulator
     {
         var eventNode = (JsonObject)input.DeepClone();
         var type = String(eventNode, "type");
+        if (type is "response.completed" or "response.failed" or "response.incomplete"
+            && eventNode["response"]?["usage"] is JsonObject usage)
+            callbacks?.ReportPlatformUsage?.Invoke(usage);
         var outputIndex = Int(eventNode, "output_index");
         var contentIndex = Int(eventNode, "content_index");
         var summaryIndex = Int(eventNode, "summary_index") ?? 0;

@@ -187,14 +187,15 @@ internal static class HostedEntry
         CancellationToken token = default,
         Runtimes.TenantServer? server = null,
         TenantProfile profile = TenantProfile.Hosted,
-        Foxwarm.Timers.RuntimeSchedule? schedule = null
+        Foxwarm.Timers.RuntimeSchedule? schedule = null,
+        TimeProvider? clock = null
     )
     {
         // The runtime owns the tenant context from here; a build that fails releases it. A
         // release that fails too is reported, so the owner treats the stop as unconfirmed.
         try
         {
-            return await BuildRuntimeCoreAsync(tenant, storage, bootstrap, deployment, server, profile, schedule, token)
+            return await BuildRuntimeCoreAsync(tenant, storage, bootstrap, deployment, server, profile, schedule, clock ?? TimeProvider.System, token)
                 .ConfigureAwait(false);
         }
         catch (Exception error)
@@ -222,6 +223,7 @@ internal static class HostedEntry
         Runtimes.TenantServer? server,
         TenantProfile profile,
         Foxwarm.Timers.RuntimeSchedule? schedule,
+        TimeProvider clock,
         CancellationToken token
     )
     {
@@ -251,6 +253,9 @@ internal static class HostedEntry
                     ? bootstrap.OperatorAgentsRoot(tenant.Database.TenantId)
                     : Path.Combine(scratch, "agents"),
             };
+            if (deployment.Platform is { } platform)
+                tenant.PlatformBudget = await PlatformSpend.OpenAsync(tenant.Database,
+                    limits.PlatformWeeklyUsd ?? platform.DefaultBudget, clock, token);
             configuration = new ModelConfiguration(
                 paths,
                 new ConfigurationSources(
@@ -270,8 +275,11 @@ internal static class HostedEntry
                     OperatorCeiling = new OperatorCeilingDocuments(tenant.Database, profile),
                     // The paths the tenant's config document may hold.
                     Profile = profile,
+                    Platform = deployment.Platform,
+                    PlatformBudget = tenant.PlatformBudget,
                 }
             );
+            if (deployment.Platform is not null) await configuration.SeedAppAsync(token);
         }
         catch (Exception error)
             when (error is TenantKeysLockedException or HostedBootstrapException or InvalidDataException)

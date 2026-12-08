@@ -59,7 +59,7 @@ internal static class SecretConfigurationChanges
         var before = new HashSet<Route>();
         foreach (var app in apps.OfType<JsonObject>())
         {
-            Include(before, () => ModelRoutes(models, app));
+            Include(before, () => ModelRoutes(models, app, configuration.Platform));
             Include(before, () => AppRoutes(app));
         }
         var after = new HashSet<Route>();
@@ -67,10 +67,10 @@ internal static class SecretConfigurationChanges
         {
             if (target == "models")
                 foreach (var app in apps.OfType<JsonObject>())
-                    after.UnionWith(ModelRoutes(candidate, app));
+                    after.UnionWith(ModelRoutes(candidate, app, configuration.Platform));
             else
             {
-                after.UnionWith(ModelRoutes(models, candidate));
+                after.UnionWith(ModelRoutes(models, candidate, configuration.Platform));
                 after.UnionWith(AppRoutes(candidate));
             }
         }
@@ -166,14 +166,19 @@ internal static class SecretConfigurationChanges
     // family) receive the effective API key (its own, or the inherited llm key) and the merged
     // extra headers. Text redaction sends its key to the detector endpoint, resolved field by
     // field from defaults, provider and model.
-    private static HashSet<Route> ModelRoutes(JsonObject? models, JsonObject app)
+    private static HashSet<Route> ModelRoutes(JsonObject? models, JsonObject app, PlatformModels? platform)
     {
         var routes = new HashSet<Route>();
         if (models is null)
             return routes;
-        foreach (var (_, leaf) in HostModels.Parse(models, app).Entries)
+        if (platform is not null)
         {
-            if (leaf.IsVirtual)
+            models = models.DeepClone().AsObject();
+            platform.RemoveCollisions(models, install: false);
+        }
+        foreach (var (_, leaf) in HostModels.Parse(models, app, platform?.Catalog).Entries)
+        {
+            if (leaf.IsVirtual || leaf.IsPlatform)
                 continue;
             if (leaf.BaseUrl is { } url)
             {

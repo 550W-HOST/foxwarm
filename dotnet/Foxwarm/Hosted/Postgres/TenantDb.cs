@@ -676,6 +676,7 @@ internal sealed class PgTx
             int number => new NpgsqlParameter<int> { TypedValue = number },
             long number => new NpgsqlParameter<long> { TypedValue = number },
             double number => new NpgsqlParameter<double> { TypedValue = number },
+            decimal amount => new NpgsqlParameter<decimal> { TypedValue = amount },
             bool flag => new NpgsqlParameter<bool> { TypedValue = flag },
             byte[] bytes => new NpgsqlParameter<byte[]> { TypedValue = bytes },
             Guid id => new NpgsqlParameter<Guid> { TypedValue = id },

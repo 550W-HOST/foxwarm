@@ -23,6 +23,8 @@ internal sealed record ConfigurationSources(
 
     /// <summary>The tenant's profile, which selects the paths its <c>config</c> document may hold.</summary>
     internal TenantProfile Profile { get; init; }
+    internal PlatformModels? Platform { get; init; }
+    internal PlatformBudget? PlatformBudget { get; init; }
 }
 
 internal sealed partial class ModelConfiguration
@@ -34,6 +36,8 @@ internal sealed partial class ModelConfiguration
     private readonly SemaphoreSlim mutation = new(1);
     private readonly SemaphoreSlim appPersistence = new(1);
     private readonly JsonObject app;
+    internal PlatformModels? Platform { get; }
+    internal PlatformBudget? PlatformBudget { get; }
     private HostModels? catalog;
     private string? cachedRaw;
     private long cachedSecretGeneration;
@@ -205,6 +209,8 @@ internal sealed partial class ModelConfiguration
     internal ModelConfiguration(HostPaths paths, ConfigurationSources? sources)
     {
         deployment = sources?.Deployment;
+        Platform = sources?.Platform;
+        PlatformBudget = sources?.PlatformBudget;
         credentials = sources?.Credentials;
         OperatorCeiling = sources?.OperatorCeiling;
         profile = sources?.Profile ?? TenantProfile.Hosted;
@@ -299,12 +305,13 @@ internal sealed partial class ModelConfiguration
         return next;
     }
 
-    private HostModels Validate(string raw)
+    private HostModels Validate(string raw, bool install = false)
     {
-        var (root, resolvedApp, missing) = ResolveModelSecrets(
-            ConfigurationYaml.Parse(raw, "models config")
-        );
-        var next = HostModels.Parse(root, resolvedApp);
+        var document = ConfigurationYaml.Parse(raw, "models config");
+        Platform?.RemoveCollisions(document, install);
+        var (root, resolvedApp, missing) = ResolveModelSecrets(document);
+        var next = HostModels.Parse(root, resolvedApp, Platform?.Catalog);
+        next.PlatformBudget = PlatformBudget;
         next.MissingSecrets = missing;
         return next;
     }
@@ -417,7 +424,7 @@ internal sealed partial class ModelConfiguration
             : "";
 
     // Whether a models configuration has been installed; before that, Setup is the first run.
-    internal bool ModelsInstalled => Documents.Exists(ConfigDocumentName.Models);
+    internal bool ModelsInstalled => Platform is not null || Documents.Exists(ConfigDocumentName.Models);
 
     // The installed models document as text, or null before the first save.
     private string? ReadInstalledModelsText() =>
@@ -452,7 +459,7 @@ internal sealed partial class ModelConfiguration
     internal string? ReadCurrentModelsRaw() =>
         ReadInstalledModelsText() ?? TemplateText();
 
-    private string? TemplateText() => File.Exists(TemplatePath) ? File.ReadAllText(TemplatePath, Encoding.UTF8) : null;
+    private string? TemplateText() => Platform is not null ? "providers: {}" : File.Exists(TemplatePath) ? File.ReadAllText(TemplatePath, Encoding.UTF8) : null;
 
     internal JsonObject Diagnostics()
     {
@@ -536,7 +543,7 @@ internal sealed partial class ModelConfiguration
                 }
             );
         }
-        return new JsonObject
+        var diagnostics = new JsonObject
         {
             ["path"] = ActivePath,
             ["templatePath"] = TemplatePath,
@@ -547,8 +554,11 @@ internal sealed partial class ModelConfiguration
             ["providers"] = drafts,
             ["hasPlaceholderSecrets"] = placeholder.Count > 0,
             ["placeholderProviders"] = placeholder,
-            ["oobe"] = !exists,
+            ["oobe"] = !exists && Platform is null,
         };
+        if (Platform is not null)
+            diagnostics["platformNameCollisions"] = Strings(Platform.RemoveCollisions(parsed, install: false));
+        return diagnostics;
     }
 
     internal string SafeAppError(Exception error) =>

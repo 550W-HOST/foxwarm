@@ -28,6 +28,32 @@ public sealed class ClusterSchemaTests
     }
 
     [Fact]
+    public async Task PlatformSpendIsScopedFencedAndIdempotentAcrossPeriods()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var id = await db.TenantIdAsync();
+        var epoch = await db.TakeLeaseAsync(id);
+        await RunAsync(db.OperatorConnectionString, "INSERT INTO tenants(name) VALUES('sibling')");
+        var app = db.AppConnectionString;
+        var bind = $"SELECT set_config('foxwarm.tenant','{id}',true),set_config('foxwarm.epoch','{epoch}',true);";
+        string Add(string offset, decimal cost, Guid batch) => bind +
+            $"SELECT foxwarm_add_platform_spend(created_at+interval '{offset}',{cost.ToString(System.Globalization.CultureInfo.InvariantCulture)},'{batch}') FROM tenants WHERE tenant_id={id}";
+        const string projection = "SELECT spent_usd FROM tenant_platform_spend WHERE tenant_id=";
+        var first = Add("0 hours", .25m, Guid.NewGuid());
+        await RunAsync(app, first);
+        await RunAsync(app, first);
+        Assert.Equal(.25m, await RunAsync(db.OperatorConnectionString, projection + id));
+        Assert.Equal(1L, await RunAsync(app, $"SET foxwarm.tenant='{id}'; SELECT count(*) FROM foxwarm_platform_spend()"));
+        Assert.Equal("42501", (await RefusedAsync(app, projection + id)).SqlState);
+        Assert.Equal("42501", (await RefusedAsync(app, "UPDATE tenant_platform_spend SET spent_usd=0")).SqlState);
+        await RunAsync(app, Add("168 hours", .125m, Guid.NewGuid()));
+        await RunAsync(app, first);
+        Assert.Equal(.125m, await RunAsync(db.OperatorConnectionString, projection + id));
+        await db.TakeLeaseAsync(id, "successor");
+        Assert.Equal("FW001", (await RefusedAsync(app, first)).SqlState);
+    }
+
+    [Fact]
     public async Task TheRuntimeRoleOnlyReadsClusterTablesAndTheOperatorRoleWritesThem()
     {
         var server = await PostgresServer.SharedAsync();

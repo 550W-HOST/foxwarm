@@ -53,6 +53,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
     }
 
     internal TenantDb Database { get; }
+    internal Foxwarm.Models.PlatformBudget? PlatformBudget { get; set; }
 
     /// <summary>
     /// Stops the journal (its writer loop and retention) and disposes the S3 client. The
@@ -68,6 +69,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
             await StopDekRotationAsync().ConfigureAwait(false);
             if (journal is not null)
                 await journal.DisposeAsync().ConfigureAwait(false);
+            if (PlatformBudget is not null) await PlatformBudget.CloseAsync().ConfigureAwait(false);
         }
         finally
         {

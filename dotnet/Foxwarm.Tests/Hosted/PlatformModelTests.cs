@@ -1,0 +1,161 @@
+using System.Text;
+using System.Text.Json.Nodes;
+using Foxwarm.Hosted;
+using Foxwarm.Models;
+using Foxwarm.Storage;
+using Foxwarm.Sessions;
+
+namespace Foxwarm.Tests.Hosted;
+
+public sealed class PlatformModelTests
+{
+    private static string Definition(string keyFile) => $$"""
+        health: {port: 3000}
+        blobs: {backend: postgres}
+        platformModels:
+          defaultWeeklyBudgetUsd: 0.15
+          default: chat
+          providers:
+            shared:
+              providerType: openai-responses
+              baseUrl: https://upstream.example/v1
+              apiKeyFile: {{keyFile}}
+              models:
+                - {id: chat, pricing: {cached: 1, input: 2, output: 3, cacheWrite: 2.5, cacheWrite12h: 5} }
+        """;
+
+    [Fact]
+    public async Task InstallsUseTheOperatorLeafWithoutInheritingTenantSettingsOrPublishingItsConnection()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "mounted-key");
+        await File.WriteAllTextAsync(key, "deployment-test-token");
+        var deployment = DeploymentConfiguration.Parse(Definition(key));
+        var paths = HostPaths.ForDataRoot(temp.Path);
+        var docs = new FileConfigDocuments(paths);
+        var sources = new ConfigurationSources(docs, deployment.Root, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path)) { Platform = deployment.Platform };
+        var config = new ModelConfiguration(paths, sources);
+        var initial = await config.CaptureAsync();
+        Assert.Equal("shared/chat", initial.DefaultKey);
+        Assert.Empty((string)config.Diagnostics()["rawYaml"]!);
+        Assert.False((bool)config.Diagnostics()["oobe"]!);
+        var candidate = """
+            default: mixed
+            defaults: {contextLimit: 1234, maxOutput: 123}
+            providers:
+              mine: {providerType: openai-responses, baseUrl: 'https://mine.example', model: own}
+              shortcut: shared/chat
+              mixed: {providerType: failover, targets: [shortcut,mine]}
+            """;
+        await config.SaveAsync(new() { ["yaml"] = candidate });
+        var catalog = config.Capture();
+        Assert.Equal("mixed", catalog.DefaultKey);
+        Assert.Equal(["shared/chat", "mine/own"], catalog.Resolve("mixed").Targets);
+        var leaf = catalog.Resolve("shortcut");
+        Assert.True(leaf.IsPlatform);
+        Assert.Equal("deployment-test-token", leaf.Token);
+        Assert.Equal(200000, leaf.ContextLimit);
+        Assert.False(catalog.Resolve("mine").IsPlatform);
+        Assert.Equal(1234, catalog.Resolve("mine").ContextLimit);
+        Assert.Equal(candidate, (string?)config.Diagnostics()["rawYaml"]);
+        Assert.DoesNotContain("upstream.example", config.Diagnostics().ToJsonString());
+        foreach (var name in new[] { "shared", "shared/chat" })
+        {
+            var collision = "providers:\n  " + name + ": {providerType: openai, apiKey: own-key, model: other}\n";
+            var error = await Assert.ThrowsAsync<InvalidDataException>(() => config.SaveAsync(new() { ["yaml"] = collision }));
+            Assert.Contains(name, error.Message);
+            await docs.ReplaceAsync(ConfigDocumentName.Models, Encoding.UTF8.GetBytes(collision), default);
+            Assert.Equal("deployment-test-token", config.Capture().Resolve("shared/chat").Token);
+            Assert.Contains(name, config.Diagnostics()["platformNameCollisions"]!.AsArray().Select(n => (string?)n));
+        }
+    }
+
+    [Fact]
+    public void DeploymentRefusesUnpricedLeavesInvalidDefaultsAndInlineOrMissingKeys()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "key");
+        var yaml = Definition(key);
+        Assert.Contains(key, Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(yaml)).Message);
+        File.WriteAllText(key, "platform-key");
+        foreach (var (candidate, error) in new[] {
+            (yaml.Replace("apiKeyFile:", "apiKey:"), "apiKeyFile"),
+            (yaml.Replace(", pricing: {cached: 1, input: 2, output: 3, cacheWrite: 2.5, cacheWrite12h: 5}", ""), "pricing"),
+            (yaml.Replace(", cacheWrite12h: 5", ""), "shared/chat requires cacheWrite"),
+            (yaml.Replace("input: 2, ", ""), "pricing.input"),
+            (yaml.Replace("default: chat", "default: absent"), "platformModels.default"),
+            (yaml.Replace("0.15", "-1"), "defaultWeeklyBudgetUsd"),
+            (yaml.Replace("apiKeyFile:", "imageGeneration: true\n      apiKeyFile:"), "imageGeneration"),
+        }) Assert.Contains(error, Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(candidate)).Message);
+    }
+
+    [Fact]
+    public async Task FailoverSkipsOtherPlatformTargetsAfterOneRefusalAndChargesReportedFailureUsage()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "platform-key");
+        File.WriteAllText(key, "upstream-key");
+        var platform = DeploymentConfiguration.Parse(Definition(key).Replace("- {id: chat,", "- {id: other, pricing: {cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 4}}\n        - {id: chat," )).Platform!;
+        var catalog = HostModels.Parse(ConfigurationYaml.Parse("""
+            providers:
+              personal: {providerType: openai-responses, model: private}
+              alias: shared/chat
+              pool: {providerType: failover, targets: [alias,shared/other,personal]}
+            """, "models"), new(), platform.Catalog);
+        var now = DateTimeOffset.UtcNow;
+        catalog.PlatformBudget = new(now, .000002m, now, 0, (_, _, _) => Task.CompletedTask, TimeProvider.System);
+        var sent = new List<string>();
+        using var http = new HttpClient(new PricingUpstream(sent));
+        var owner = TestModelOwners.Create(http, new(new Uri("http://localhost"), "", "", "", "", 100), new ModelRouting(),
+            delay: (_, _) => Task.CompletedTask);
+        Task<ChatResult> Request() => owner.RequestAsync("a", catalog, "pool", null, "a", "turn", [],
+            (_, _) => Task.FromResult(""), null, null, null, null, default);
+        await Request();
+        Assert.Equal(["chat", "private"], sent);
+        Assert.Equal(.000002m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+        await Request();
+        Assert.Equal(["chat", "private", "private"], sent);
+        Assert.Equal(.000002m, (decimal)catalog.PlatformBudget.Status()["spentUsd"]!);
+    }
+
+    private sealed class PricingUpstream(List<string> sent) : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var model = (string)JsonNode.Parse(await request.Content!.ReadAsStringAsync(token))!["model"]!;
+            sent.Add(model);
+            var response = model == "chat"
+                ? """{"type":"response.failed","response":{"usage":{"input_tokens":1,"output_tokens":0},"error":{"message":"fixture failure"}}}"""
+                : """{"type":"response.completed","response":{"usage":{"input_tokens":100,"output_tokens":1},"output":[]}}""";
+            return new(System.Net.HttpStatusCode.OK) { Content = new StringContent("data: " + response + "\n\n", Encoding.UTF8, "text/event-stream") };
+        }
+    }
+
+    [Fact]
+    public async Task AdmissionWaitsForPendingSettlementAndRetriesTheSameBatchAfterAnUncertainWrite()
+    {
+        var created = DateTimeOffset.UtcNow;
+        var writes = new List<Guid>();
+        var applying = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var budget = new PlatformBudget(created, 1, created, 0, async (_, cost, id) =>
+        {
+            Assert.Equal(.25m, cost);
+            writes.Add(id);
+            applying.TrySetResult();
+            await release.Task;
+            if (writes.Count == 1) throw new IOException("Lost commit reply");
+        }, TimeProvider.System);
+        budget.Settle(.25m);
+        await applying.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        var admission = budget.AdmitAsync(default);
+        Assert.False(admission.IsCompleted);
+        release.SetResult();
+        await admission.WaitAsync(TimeSpan.FromSeconds(6));
+        Assert.Equal(2, writes.Count);
+        Assert.Equal(writes[0], writes[1]);
+        Assert.Equal(.25m, (decimal)budget.Status()["spentUsd"]!);
+        Assert.Equal(created, PlatformBudget.Period(created, created.AddDays(7).AddTicks(-1)));
+        Assert.Equal(created.AddDays(14), PlatformBudget.Period(created, created.AddDays(14)));
+    }
+}

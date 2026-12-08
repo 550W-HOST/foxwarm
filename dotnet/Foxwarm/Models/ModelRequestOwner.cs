@@ -386,6 +386,20 @@ internal sealed class ModelRequestOwner(
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
+                if (leaf.IsPlatform && catalog.PlatformBudget is { } budget)
+                {
+                    // Observe terminal wire usage before conversion, local validation and cancellation:
+                    // even a failed or empty response can have billed tokens. One debit per attempt.
+                    var settled = false;
+                    options = options with { ReportPlatformUsage = raw =>
+                    {
+                        if (settled) return;
+                        settled = true;
+                        var usage = ResponsesCanonicalConverter.BuildUsage(raw);
+                        var priced = ModelUsageCost.Complete(leaf, new ChatResult(null, usage));
+                        if (SessionWait.Number(priced?["cost"]) is { } cost) budget.Settle((decimal)cost);
+                    } };
+                }
                 options = options with
                 {
                     MessageThread = thread,
@@ -752,6 +766,9 @@ internal sealed class ModelRequestOwner(
                 var succeeded = false;
                 try
                 {
+                    if (leaf.IsPlatform)
+                        await (catalog.PlatformBudget ?? throw new ModelPreparationException("Platform model budget is unavailable."))
+                            .AdmitAsync(cancellationToken).ConfigureAwait(false);
                     requestStarted ??= Stopwatch.GetTimestamp();
                     result = await service.ChatAsync(sessionId, prepared, cancellationToken);
                     if (!result.ConfirmedSteeringParent)
@@ -781,6 +798,10 @@ internal sealed class ModelRequestOwner(
                         error.Retryable,
                         false
                     );
+                }
+                catch (ModelAttemptFailure error) when (error.Kind == "platform-budget")
+                {
+                    failure = error;
                 }
                 catch (Exception) when (!attemptPrepared)
                 {
@@ -894,6 +915,8 @@ internal sealed class ModelRequestOwner(
                 if (failure.PolicyRefusal)
                 {
                     refused.Add(leaf.Key);
+                    if (failure.Kind == "platform-budget" && request is not null)
+                        refused.UnionWith(request.Targets.Where(target => catalog.Resolve(target).IsPlatform));
                     // The redaction requirement as this leaf settled it, not as it stood
                     // before selection: an alternative must satisfy both conditions.
                     var requireRedaction = redactionRequired == true;

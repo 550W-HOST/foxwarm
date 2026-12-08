@@ -26,6 +26,9 @@ internal sealed record DeploymentConfiguration(
 )
 {
     internal const string Variable = "FOXWARM_DEPLOYMENT_CONFIG";
+    internal PlatformModels? Platform { get; init; }
+    internal JsonObject DefaultLimits { get; init; } = new();
+    internal JsonObject DefaultGrants { get; init; } = new();
 
     /// <summary>The placeholder of a <c>url</c> template: one tenant's slug.</summary>
     internal const string SlugPlaceholder = "{slug}";
@@ -115,13 +118,27 @@ internal sealed record DeploymentConfiguration(
             AppConfigurationRules.Validate(validated);
             var address = IPAddress.Parse(HttpServerSettings.ListenAddress(root["bot"]?["httpHost"]));
             var port = HttpServerSettings.ListenPort(root["bot"]?["httpPort"]);
-            return new(
+            // Keep the deployment catalog out of app configuration, including the mounted key paths.
+            var platform = root.Remove("platformModels", out var catalog) ? PlatformModelCatalog.Read(catalog) : null;
+            var deployment = new DeploymentConfiguration(
                 root,
                 new IPEndPoint(address, port),
                 RequiredHealthPort(root),
                 BlobSettings.Parse(root["blobs"]),
                 Foxwarm.Net.EgressRules.Parse(root["egress"])
-            );
+            ) { Platform = platform };
+            if (root["operator"] is JsonObject op && op.TryGetPropertyValue("tenantDefaults", out var rawDefaults))
+            {
+                if (rawDefaults is not JsonObject groups || groups.Any(p => p.Key is not ("limits" or "grants") || p.Value is not JsonObject))
+                    throw new InvalidDataException("operator.tenantDefaults accepts limits and grants objects.");
+                var limits = groups["limits"]?.AsObject() ?? new();
+                var grants = groups["grants"]?.AsObject() ?? new();
+                Limits.TenantLimits.RequireKnown(limits);
+                var validator = new Providers.ProviderGrants(deployment);
+                foreach (var (id, quotas) in grants) validator.Validate(id, TenantProfile.Hosted, quotas, default);
+                deployment = deployment with { DefaultLimits = limits, DefaultGrants = grants };
+            }
+            return deployment;
         }
         catch (InvalidDataException error)
         {

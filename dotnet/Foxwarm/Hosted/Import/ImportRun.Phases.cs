@@ -531,7 +531,7 @@ internal sealed partial class ImportRun
                     openTextRedaction: key => Hosted.OpenTextRedaction(key)
                 ),
                 Hosted.Credentials
-            ) { Profile = options.Profile }
+            ) { Profile = options.Profile, Platform = options.Platform }
         );
         long count = 0;
         // The app document first: the first models installation seeds a missing one from the

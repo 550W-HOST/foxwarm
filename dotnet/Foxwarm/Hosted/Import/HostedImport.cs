@@ -35,6 +35,7 @@ internal sealed record HostedImportOptions(
     /// will use. Null is PostgreSQL. The draft deployment configuration records it.
     /// </summary>
     internal Foxwarm.Hosted.Blobs.BlobSettings? Blobs { get; init; }
+    internal Models.PlatformModels? Platform { get; init; }
 
     /// <summary>
     /// Test-only: imports an installation that has no <c>keys/secrets.key</c> under a newly

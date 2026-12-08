@@ -43,7 +43,8 @@ public sealed partial class HostedStartupTests
         Action<IStorageContext>? built = null,
         string? fileStores = null,
         string deploymentExtra = "",
-        string role = ReplicaRoles.General
+        string role = ReplicaRoles.General,
+        TimeProvider? clock = null
     )
     {
         const string slug = PostgresServer.Tenant;
@@ -67,7 +68,7 @@ public sealed partial class HostedStartupTests
                 {
                     Role = role,
                     AgentsVolume = role == ReplicaRoles.MasterHost ? Directory.CreateDirectory(files.Agents).FullName : null,
-                }, deployment.ForTenant(slug), token, context.Server, context.Activation.Grant.Profile);
+                }, deployment.ForTenant(slug), token, context.Server, context.Activation.Grant.Profile, clock: clock);
                 runtimes.Add(runtime);
                 return runtime;
             }, _ => { }, code => throw new InvalidOperationException($"Unexpected escalation {code}"),

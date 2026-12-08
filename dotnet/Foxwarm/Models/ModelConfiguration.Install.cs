@@ -90,7 +90,7 @@ internal sealed partial class ModelConfiguration
                 using (gate.Enter())
                 {
                     resolvedWhileLocked = false;
-                    next = Validate(raw);
+                    next = Validate(raw, install: true);
                     whileLocked = resolvedWhileLocked;
                 }
                 // First-run Setup ends with this save, so it must not install an unfinished key.
@@ -204,7 +204,7 @@ internal sealed partial class ModelConfiguration
 
     // First-run Setup gives a new installation its initial app settings. An existing
     // config.yaml is never edited, and installations that pre-create models.yaml skip this.
-    private async Task<bool> SeedAppAsync(CancellationToken token)
+    internal async Task<bool> SeedAppAsync(CancellationToken token)
     {
         if (Documents.Exists(ConfigDocumentName.Config) || !File.Exists(AppTemplatePath))
             return false;

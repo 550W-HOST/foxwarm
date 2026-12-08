@@ -57,6 +57,7 @@ internal static class AppConfigurationSplit
         "mesh",
         "egress",
         "operator",
+        "platformModels",
     ];
 
     /// <summary>

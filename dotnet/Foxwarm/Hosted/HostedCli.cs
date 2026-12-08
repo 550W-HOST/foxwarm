@@ -247,7 +247,8 @@ internal static class HostedCli
         report ??= agentsOnly ? $"foxwarm-agents-import-{Guid.NewGuid():N}.json" : $"foxwarm-import-{tenant}-{DateTimeOffset.UtcNow:yyyyMMdd'T'HHmmss'Z'}.json";
         // The blobs go where the replicas will read them: the deployment configuration's
         // `blobs` block, or PostgreSQL without one.
-        var blobs = deployment is null ? null : DeploymentConfiguration.Load(deployment).Blobs;
+        var targetDeployment = deployment is null ? null : DeploymentConfiguration.Load(deployment);
+        var blobs = targetDeployment?.Blobs;
         await using var app = new PgDatabase(bootstrap.RequireDatabaseUrl(), "foxwarm-import");
         await using var owner = new PgDatabase(bootstrap.RequireMigrateDatabaseUrl(), "foxwarm-import-owner");
         if (agentsOnly)
@@ -256,7 +257,7 @@ internal static class HostedCli
             return await Import.HostedImport.AbandonAsync(app, owner, tenant, profile, bootstrap.AgentsVolume, report, output);
         var (kek, _) = bootstrap.RequireKeks();
         return await Import.HostedImport.RunAsync(
-            new Import.HostedImportOptions(dataRoot!, tenant, journal, dryRun, report) { Blobs = blobs, AgentsDirectory = agentsDirectory, Profile = profile, AgentsVolume = bootstrap.AgentsVolume },
+            new Import.HostedImportOptions(dataRoot!, tenant, journal, dryRun, report) { Blobs = blobs, Platform = targetDeployment?.Platform, AgentsDirectory = agentsDirectory, Profile = profile, AgentsVolume = bootstrap.AgentsVolume },
             new Import.ImportDatabases(app, owner, kek),
             output
         );

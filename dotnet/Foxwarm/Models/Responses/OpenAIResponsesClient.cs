@@ -49,6 +49,7 @@ public sealed record ResponsesClientOptions(
     internal Func<JsonObject, bool, Task<JsonObject>>? CommitAssistantSegment { get; init; }
     internal string? ProviderPromptCacheKey { get; init; }
     internal Func<JsonNode, Task>? AttemptPrepared { get; init; }
+    internal Action<JsonObject>? ReportPlatformUsage { get; init; }
     internal JsonObject? WebSearch { get; init; }
     internal JsonObject? ImageGeneration { get; init; }
     internal bool ImageGenerationOnly { get; init; }

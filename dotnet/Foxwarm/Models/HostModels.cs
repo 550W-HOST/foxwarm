@@ -29,6 +29,7 @@ internal sealed record ConcreteHostModel(
         HostModels.DefaultRetryIntervalsMs;
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
     internal bool IsVirtual => ProviderType is "session-hash" or "failover";
+    internal bool IsPlatform { get; init; }
     internal Uri BaseUri =>
         new(
             BaseUrl ?? throw new InvalidDataException("Selected model has no base URL."),
@@ -78,6 +79,7 @@ internal sealed partial class HostModels
     private readonly string defaultKey = "";
     private readonly ModelConfiguration? owner;
     internal ModelConfiguration? ConfigurationOwner => owner;
+    internal PlatformBudget? PlatformBudget { get; set; }
     internal TextRedactionKnownLabels KnownLabels { get; private init; } =
         TextRedactionKnownLabels.Default;
     private IReadOnlyList<int> defaultRetryIntervals = DefaultRetryIntervalsMs;
@@ -93,7 +95,7 @@ internal sealed partial class HostModels
 
     internal void RequireSecrets(ConcreteHostModel leaf)
     {
-        if (MissingSecrets.TryGetValue(leaf.ProviderKey, out var names) && names.Count > 0)
+        if (!leaf.IsPlatform && MissingSecrets.TryGetValue(leaf.ProviderKey, out var names) && names.Count > 0)
             throw new ModelPreparationException(
                 Foxwarm
                     .Secrets.SecretUnavailableException.For(
@@ -253,7 +255,7 @@ internal sealed partial class HostModels
         );
     }
 
-    internal static HostModels Parse(JsonObject root, JsonObject app)
+    internal static HostModels Parse(JsonObject root, JsonObject app, HostModels? platform = null)
     {
         Foxwarm.Secrets.SecretReferences.Validate(
             root,
@@ -265,8 +267,11 @@ internal sealed partial class HostModels
             throw new InvalidDataException(
                 "Expected root providers (preferred) or legacy models object in models config."
             );
-        var models = new Dictionary<string, ConcreteHostModel>(StringComparer.Ordinal);
+        // Platform leaves were resolved at deployment startup with no tenant app, defaults or secrets.
+        var models = platform is null ? new Dictionary<string, ConcreteHostModel>(StringComparer.Ordinal)
+            : platform.Entries.ToDictionary(p => p.Key, p => p.Value with { IsPlatform = true }, StringComparer.Ordinal);
         var display = new List<string>();
+        var platformProviders = platform?.Options.Select(leaf => leaf.ProviderKey).ToHashSet(StringComparer.Ordinal);
         var virtuals = new List<(string Key, JsonObject Config)>();
         var aliases = new List<(string Key, string Target)>();
         var llm = app["llm"] as JsonObject ?? new JsonObject();
@@ -344,7 +349,7 @@ internal sealed partial class HostModels
                 models[key] = leaf;
                 // The bare provider key of a single-model provider stays a lookup alias; the
                 // provider-qualified key is the one listed and reported.
-                if (members.Length == 1)
+                if (members.Length == 1 && platform?.Contains(providerKey) != true && platformProviders?.Contains(providerKey) != true)
                     models[providerKey] = leaf;
                 display.Add(key);
             }
@@ -445,14 +450,14 @@ internal sealed partial class HostModels
         var compatibility = ModelHistoryCompatibility.Build(models);
         foreach (var key in models.Keys.ToArray())
             models[key] = models[key] with { HistoryCompatibility = compatibility };
-        var ordered = source
+        var ordered = (platform?.displayKeys ?? []).Concat(source
             .SelectMany(provider =>
                 display.Where(key =>
                     (aliasKeys.Contains(key) ? key : models[key].ProviderKey) == provider.Key
                 )
-            )
+            ))
             .ToArray();
-        var requested = SessionWait.Text(root["default"]);
+        var requested = platform is null ? SessionWait.Text(root["default"]) : Text(root, "default") ?? platform.DefaultKey;
         var selected =
             requested is not null && aliasKeys.Contains(requested) ? requested
             : requested is not null && models.TryGetValue(requested, out var named) ? named.Key

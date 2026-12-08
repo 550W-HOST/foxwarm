@@ -35,6 +35,9 @@ internal sealed class ModelAttemptFailure(
     /// </summary>
     internal bool PolicyRefusal { get; private init; }
 
+    internal static ModelAttemptFailure PlatformRefusal(string message) =>
+        new(message, "platform-budget", false, false) { PolicyRefusal = true };
+
     internal static ModelAttemptFailure Refused(Exception denied, string? prefix = null) =>
         new((prefix is null ? "" : prefix + " ") + denied.Message, "request-error", false, false, null, denied)
         {

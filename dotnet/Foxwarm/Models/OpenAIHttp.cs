@@ -47,6 +47,7 @@ internal static class OpenAIHttp
             OnSseBlock = block => options.Diagnostics?.Block(block),
             OnOutputItemDone = output?.OnOutputItemDone,
             OnResponseCompleted = output?.OnResponseCompleted,
+            ReportPlatformUsage = options.ReportPlatformUsage,
             OnMeaningfulProgress = watchdog.Progress,
             OnImageGenerationActivity = watchdog.ExtendedActivity,
             OnSafetyBuffering = _ => watchdog.ExtendedActivity(),
