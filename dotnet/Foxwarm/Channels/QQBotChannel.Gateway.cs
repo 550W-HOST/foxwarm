@@ -56,6 +56,7 @@ internal sealed partial class QQBotChannel
             old = socket;
             socket = null;
             latest.Clear();
+            markdownDenied = false;
             recent.Clear();
             passive.Clear();
             chains.Clear();

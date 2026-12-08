@@ -1,6 +1,6 @@
 # Unit: Official QQ Bot gateway and media
 
-Files: `dotnet/Foxwarm/Channels/QQBotChannel.cs`, `dotnet/Foxwarm/Channels/QQBotChannel.Gateway.cs`, `dotnet/Foxwarm/Channels/QQBotChannel.Inbound.cs`, `dotnet/Foxwarm/Channels/QQBotChannel.Delivery.cs`, `dotnet/Foxwarm/Channels/QQBotMedia.cs`, `dotnet/Foxwarm/Channels/QQBotRaster.cs`, `dotnet/Foxwarm/Channels/QQBotUpload.cs`
+Files: `dotnet/Foxwarm/Channels/QQBotChannel.cs`, `dotnet/Foxwarm/Channels/QQBotChannel.Gateway.cs`, `dotnet/Foxwarm/Channels/QQBotChannel.Inbound.cs`, `dotnet/Foxwarm/Channels/QQBotChannel.Delivery.cs`, `dotnet/Foxwarm/Channels/QQBotMarkdown.cs`, `dotnet/Foxwarm/Channels/QQBotMedia.cs`, `dotnet/Foxwarm/Channels/QQBotRaster.cs`, `dotnet/Foxwarm/Channels/QQBotUpload.cs`
 
 Secondary/integration files: `dotnet/Foxwarm/Channels/ManagedChannels.cs`, `dotnet/Foxwarm/Channels/ExternalChannelContext.cs`, `dotnet/Foxwarm/Channels/ChannelRegistry.cs`, `dotnet/Foxwarm/MessageRouter.External.cs`, `dotnet/Foxwarm/Sessions/SessionManager.ChannelFilePaths.cs`, `dotnet/Foxwarm/Sessions/SessionManager.ChannelTurns.cs`, `dotnet/Foxwarm/Tools/FileToolWrite.cs`
 
@@ -19,6 +19,7 @@ The canonical behavioral reference and decisions are [the QQ unit](./dotnet-qqbo
 | `GatewayLoopAsync` / `HandleFrameAsync` | Connection ownership, complete fragmented binary/text input, identify/resume, dispatch sequence, READY state and gateway control. |
 | `RouteInboundAsync` / `DispatchAsync` | Actual C2C/group/guild/DM identity, business dedup, group policy and current-trigger-only Router dispatch. |
 | `SendTextAsync` / `SendFinalAsync` / `EnqueueReplyAsync` | Caller-specific passive selection, per-ID serialization, success quota and structured-expiration fallback. |
+| `SendSceneTextAsync` / `QQBotMarkdown.Convert` | C2C/group text as converted Markdown with the plain-text fallback of [D-qqbot-markdown-replies](#d-qqbot-markdown-replies). |
 | `AllocateSequence` | One process-lifetime random-seeded nonzero uint32 sequence shared by all QQ instances/text/media/typing, wrapping to one. |
 | `QQBotMedia.Preview` / `MaterializeAsync` | URL-free metadata and deferred current-media acquisition after original Router authorization. |
 | `QQBotRaster.Probe` / `OfficialImage` | Stream/path-based supported-raster metadata and strict coherently sized uncompressed BMP fallback. |
@@ -46,7 +47,7 @@ The generic ephemeral message hook is used only by QQ. Router captures authoriza
 
 Inbound assets require allowlisted HTTPS hosts, no userinfo/abnormal port and per-hop redirect validation. Downloads stream into an owned temporary spool with bounded timeout/count/per-file/total and controlled errors/cleanup. Defaults and hard caps: 20 MiB safe inline raster, 50 MiB generic default, 200 MiB generic hard/total default, eight/default and sixteen/maximum attachments. Main saves by shared atomic path copy. Raster blobs become canonical references before durable queue/history; original saved bytes and animations are not rewritten. Non-raster/oversized images and direct video/voice remain generic files. Voice uses an allowed WAV helper or valid primary fallback with bounded ASR reference; nested/ambient/guild/DM media stays outside this materializer.
 
-Automatic typing/progress/intermediate/final text resolves each attached conversation's latest ID. Explicit request replies retain their own ingress ID. Generic direct text is proactive; file delivery separately prefers latest context. Generic presentation turn IDs are transient and contain no QQ identity. C2C typing needs a latest ID and does not spend passive quota. Successful passive text/media alone spends the four-success/three-minute per-ID quota. Structured code 40034005 permits one proactive final attempt with the same sequence; arbitrary HTTP/auth/rate/network/permission errors do not infer expiration. Media fallback reuses the just-uploaded `file_info` without re-upload. Automatic final failures are diagnostic-only.
+C2C/group text, including automatic, direct and request-level replies, is sent as Markdown under [D-qqbot-markdown-replies](#d-qqbot-markdown-replies); guild/DM text stays plain. Automatic typing/progress/intermediate/final text resolves each attached conversation's latest ID. Explicit request replies retain their own ingress ID. Generic direct text is proactive; file delivery separately prefers latest context. Generic presentation turn IDs are transient and contain no QQ identity. C2C typing needs a latest ID and does not spend passive quota. Successful passive text/media alone spends the four-success/three-minute per-ID quota. Structured code 40034005 permits one proactive final attempt with the same sequence; arbitrary HTTP/auth/rate/network/permission errors do not infer expiration. Media fallback reuses the just-uploaded `file_info` without re-upload. Automatic final failures are diagnostic-only.
 
 Local outbound files require regular safe prepared sources and have a separate 100 MiB hard cap. Actual JPEG/PNG/GIF/WebP bytes or strict BMP fallback within the image threshold use image type; hints alone cannot classify bytes. Under 5 MiB uses bounded direct Base64 `/files` with `srv_send_msg:false`; at/above uses streamed MD5/SHA1 and the exact first 10,002,432-byte MD5 prefix, prepare, ordered presigned part PUTs, part-finish and completion. Prepare/direct/completion responses, part indexes/ranges and opaque tokens are bounded. HTTPS COS sends have no credential forwarding, redirects or upload retry/cross-flow fallback. Generation checks fence reads, every request stage and final delivery. Caption, ordering and partial effects remain the existing caller's transport outcomes.
 
@@ -82,6 +83,35 @@ operations for that ID remain proactive. No other API failure, generic HTTP
 failure, network/auth/rate-limit failure, or proactive failure triggers a
 fallback loop or retry; an automatic text final delivery logs and completes
 rather than making the runner send another error through the same passive context.
+
+### D-qqbot-markdown-replies
+
+**User decision (2026-12-08): QQ Bot replies are sent as Markdown and fall back to plain text when the bot may not send Markdown.** The subset mapping, the content-rejection handling and the absence of a configuration option are engineering choices made under that decision.
+
+Every C2C and group text message is sent as `msg_type` 2 with `markdown.content` and no `content`. Foxwarm text is Markdown-authored on every path (model replies, `send_to_channel`, question text, command replies), so there is no per-caller switch. Guild and DM text keep the channel API's plain `content`: custom Markdown there needs a separate platform grant. Typing (`msg_type` 6) and media (`msg_type` 7, caption as plain `content`) are unchanged. Text is not split, as before; the platform documents no Markdown-specific length limit.
+
+`QQBotMarkdown.Convert` maps model Markdown to the subset in QQ's Markdown documentation:
+
+| Construct | Handling |
+| --- | --- |
+| Headings 1-2, bold/italic/underline-bold/strikethrough, HTTP(S) links and autolinks, ordered/unordered lists, blockquotes | Kept. |
+| Headings 3-6 | A bold line; the documentation shows two levels. |
+| Nested lists | Re-indented to four spaces per level, which QQ requires; a list or fenced block that follows text gets a blank line, which QQ requires for lists. A flush-left line after a list starts a new paragraph instead of lazily continuing the last item. |
+| Tables | Not rendered by QQ: each row becomes a list item `- **first cell** · Header: value · ...`; escaped pipes and `<br>` in cells are resolved. |
+| Images | Become a link (or an autolink without alt text), so QQ does not fetch and re-host arbitrary model-chosen URLs. Non-HTTP image targets become their alt text. |
+| Links with a non-HTTP target | Become `text (target)`. |
+| Thematic breaks | `***` after a blank line, so `---` cannot underline the previous line as a heading. |
+| Fenced code | Kept verbatim with a backtick fence long enough for its content; an unclosed fence is closed. Inline code is kept and its content is never rewritten. |
+| A line-leading `#` that is not a heading (`#123`) | Prefixed with U+200B, which QQ's own documentation uses for layout, so it cannot render as a heading. |
+
+The QQ documentation does not list code blocks or inline code; they are kept because other QQ adapters send them and replacing them would lose structure. Their rendering is a live check, not a documented guarantee.
+
+A structured API code (`code` or `err_code`) is a definite rejection, so resending cannot duplicate a delivered message. Two code sets trigger exactly one plain-text resend of the original text with a fresh `msg_seq` and the same passive selection:
+
+- **Permission** (50056 Markdown not allowed, 304036/40034127 no Markdown template permission, 11253 API privilege not granted): once the plain resend succeeds, the instance remembers in process memory that it may not send Markdown and sends later text as plain text directly. Requiring the plain success keeps a code shared with unrelated failures (11253) from turning Markdown off. The memory clears when the instance stops, so Setup reload, a configuration save, an explicit restart or a Main restart retries Markdown, for example after the bot gains the permission.
+- **Invalid content** (50055, 40034011, 40034124): the message is resent as plain text and the Main server log records the codes; Markdown stays on. Losing a committed reply over a formatting problem is worse than delivering it unformatted, and the log line keeps a converter gap visible without a status error that the next successful send would clear anyway.
+
+HTTP failures without a code, network errors, cancellation and all other codes (including length 40054007) are not resent and keep their existing meaning. The 40034005 passive-expiry fallback applies inside each attempt as before. No configuration option is added: the fallback covers bots without the permission, and an operator has no other need to suppress Markdown.
 
 ### D-qqbot-inbound-media-boundary
 
@@ -192,6 +222,6 @@ within the local cap.
 
 ## Verification and limits
 
-`QQBotChannelTests` exercises the actual Router and managed transport over owned gateway/API and asset peers: original authorization for current media, guest admission, latest passive context, shared sequence and quota, and expiry fallback. `QQBotMediaTests` verifies the exact streamed-upload boundary, ordered part requests and wire hashes, and rejection of unsafe asset URLs before fetch.
+`QQBotChannelTests` exercises the actual Router and managed transport over owned gateway/API and asset peers: original authorization for current media, guest admission, latest passive context, shared sequence and quota, expiry fallback, the Markdown body for C2C/group with unchanged guild/DM, typing and media bodies, the permission fallback and its memory until restart, invalid-content resend, and no resend for ambiguous or unrelated failures. `QQBotMarkdownTests` covers the subset mapping. `QQBotMediaTests` verifies the exact streamed-upload boundary, ordered part requests and wire hashes, and rejection of unsafe asset URLs before fetch.
 
-No real QQ account, entitlement, vendor network or delivery-to-person is qualified. Main TUI, remaining administration commands and the final default entry/service/production-container switch remain later work.
+No real QQ account, entitlement, vendor network or delivery-to-person is qualified; Markdown rendering on real clients, in particular code, intraword underscores and the converted forms, needs a live check. Main TUI, remaining administration commands and the final default entry/service/production-container switch remain later work.

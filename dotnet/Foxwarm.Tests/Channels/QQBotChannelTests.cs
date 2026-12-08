@@ -24,6 +24,40 @@ public sealed class QQBotChannelTests
                 )
         );
 
+    // The visible text of a sent message: Markdown content or plain content.
+    private static string Text(ProtocolCall call) =>
+        SessionWait.Text(call.Body["markdown"]?["content"])
+        ?? SessionWait.Text(call.Body["content"])
+        ?? "";
+
+    private static IResult? Reject(ProtocolCall call, string type, long code) =>
+        call.Path.EndsWith("/messages") && call.Body["msg_type"]?.ToString() == type
+            ? Results.Json(
+                new
+                {
+                    message = "rejected",
+                    code,
+                    err_code = code,
+                },
+                statusCode: 400
+            )
+            : null;
+
+    private static async Task<(ExternalChannelFixture F, RegisteredChannel Adapter)> Connected(
+        QQBotPeer peer
+    )
+    {
+        var f = await ExternalChannelFixture.CreateAsync(
+            new() { ["qq"] = peer.Config() },
+            dependencies: peer.Dependencies
+        );
+        f.Manager.AttachChannel("qq:c2c:alice", f.Owner);
+        await Start(f, peer);
+        peer.Push("C2C_MESSAGE_CREATE", QQBotPeer.Message("inbound", "first"));
+        await Until(() => f.Owner.Entry.Snapshot().Queue.Count == 1);
+        return (f, f.Manager.ChannelRegistry.Get("qq")!);
+    }
+
     internal static async Task Start(ExternalChannelFixture f, QQBotPeer peer)
     {
         await f.Manager.ManagedChannels!.ReloadAsync();
@@ -101,11 +135,7 @@ public sealed class QQBotChannelTests
                 attachments: QQBotPeer.Attachment()
             )
         );
-        await Until(() =>
-            peer.Sent.Any(call =>
-                (SessionWait.Text(call.Body["content"]) ?? "").Contains("Unauthorized")
-            )
-        );
+        await Until(() => peer.Sent.Any(call => Text(call).Contains("Unauthorized")));
         Assert.Single(peer.Calls, call => call.Path == "/asset");
     }
 
@@ -143,7 +173,7 @@ public sealed class QQBotChannelTests
             4,
             peer.Sent.Count(call =>
                 SessionWait.Text(call.Body["msg_id"]) == "inbound"
-                && call.Body["msg_type"]?.ToString() == "0"
+                && call.Body["msg_type"]?.ToString() == "2"
             )
         );
         Assert.Null(peer.Sent.Last().Body["msg_id"]);
@@ -196,5 +226,156 @@ public sealed class QQBotChannelTests
         var sequences = peer.Sent.Select(call => call.Body["msg_seq"]!.GetValue<uint>()).ToArray();
         Assert.All(sequences, sequence => Assert.InRange(sequence, 1u, uint.MaxValue));
         Assert.Equal(sequences.Length - 1, sequences.Distinct().Count()); // exactly one expiration retry
+    }
+
+    [Fact]
+    public async Task Scene_text_is_converted_Markdown_while_guild_text_typing_and_media_keep_their_bodies()
+    {
+        await using var peer = await QQBotPeer.StartAsync();
+        var (f, adapter) = await Connected(peer);
+        await using var _ = f;
+        const string reply = "### Result\n| Name | Age |\n|---|---|\n| Alice | 30 |";
+        await adapter.Send("c2c:alice", reply, new(TurnFinal: true), default);
+        var sent = peer.Sent.Last().Body;
+        Assert.Equal("2", sent["msg_type"]!.ToString());
+        Assert.Equal(
+            "**Result**\n\n- **Alice** · Age: 30",
+            SessionWait.Text(sent["markdown"]!["content"])
+        );
+        Assert.Null(sent["content"]);
+        Assert.Null(sent["keyboard"]);
+        Assert.Equal("inbound", SessionWait.Text(sent["msg_id"]));
+        Assert.NotNull(sent["msg_seq"]);
+        await adapter.Send("group:room", "**group**", new(), default);
+        Assert.Equal("/v2/groups/room/messages", peer.Sent.Last().Path);
+        Assert.Equal("2", peer.Sent.Last().Body["msg_type"]!.ToString());
+        Assert.Null(peer.Sent.Last().Body["msg_id"]);
+        // Guild and DM use the channel API: unchanged plain content, no Markdown.
+        await adapter.Send("guild:chan", "**guild**", new(), default);
+        await adapter.Send("dm:guild", "**dm**", new(), default);
+        foreach (var call in peer.Sent.TakeLast(2))
+        {
+            Assert.Null(call.Body["msg_type"]);
+            Assert.Null(call.Body["markdown"]);
+            Assert.StartsWith("**", SessionWait.Text(call.Body["content"]));
+        }
+        await adapter.Typing!("c2c:alice", default);
+        var typing = peer.Sent.Last().Body;
+        Assert.Equal("6", typing["msg_type"]!.ToString());
+        Assert.Null(typing["markdown"]);
+        var file = Path.Combine(f.Work, "file.bin");
+        await File.WriteAllTextAsync(file, "test payload");
+        await adapter.SendFile!(
+            "c2c:alice",
+            new(file, "file.bin", null, false),
+            "**caption**",
+            default
+        );
+        var media = peer.Sent.Last().Body;
+        Assert.Equal("7", media["msg_type"]!.ToString());
+        Assert.Equal("**caption**", SessionWait.Text(media["content"]));
+        Assert.Null(media["markdown"]);
+    }
+
+    [Fact]
+    public async Task Markdown_permission_rejection_resends_plain_text_and_is_remembered_until_restart()
+    {
+        await using var peer = await QQBotPeer.StartAsync();
+        var (f, adapter) = await Connected(peer);
+        await using var _ = f;
+        peer.Respond = call => Task.FromResult(Reject(call, "2", 50056));
+        var before = peer.Sent.Count();
+        await adapter.Send("c2c:alice", "**first**", new(TurnFinal: true), default);
+        var attempts = peer.Sent.Skip(before).ToArray();
+        Assert.Equal(2, attempts.Length);
+        Assert.Equal("2", attempts[0].Body["msg_type"]!.ToString());
+        Assert.Equal("0", attempts[1].Body["msg_type"]!.ToString());
+        Assert.Equal("**first**", SessionWait.Text(attempts[1].Body["content"]));
+        Assert.Null(attempts[1].Body["markdown"]);
+        Assert.Equal("inbound", SessionWait.Text(attempts[1].Body["msg_id"]));
+        Assert.NotEqual(
+            attempts[0].Body["msg_seq"]!.ToString(),
+            attempts[1].Body["msg_seq"]!.ToString()
+        );
+        // Later messages of this instance go straight to plain text.
+        before = peer.Sent.Count();
+        await adapter.Send("group:room", "**second**", new(), default);
+        var later = Assert.Single(peer.Sent.Skip(before));
+        Assert.Equal("0", later.Body["msg_type"]!.ToString());
+        // The resend kept the passive source message; the later direct send is proactive.
+        Assert.Equal(
+            1,
+            peer.Sent.Count(call =>
+                SessionWait.Text(call.Body["msg_id"]) == "inbound"
+                && call.Body["msg_type"]?.ToString() == "0"
+            )
+        );
+        // A restart (here: reload) forgets the outcome and tries Markdown again.
+        await f.Manager.ManagedChannels!.ReloadAsync();
+        peer.Respond = null;
+        before = peer.Sent.Count();
+        await f.Manager.ChannelRegistry.Get("qq")!.Send("group:room", "**third**", new(), default);
+        Assert.Equal("2", Assert.Single(peer.Sent.Skip(before)).Body["msg_type"]!.ToString());
+    }
+
+    [Fact]
+    public async Task A_permission_code_is_not_remembered_when_plain_text_fails_too()
+    {
+        await using var peer = await QQBotPeer.StartAsync();
+        var (f, adapter) = await Connected(peer);
+        await using var _ = f;
+        peer.Respond = call =>
+            Task.FromResult(Reject(call, "2", 11253) ?? Reject(call, "0", 11253));
+        var error = await Assert.ThrowsAsync<QQBotApiException>(() =>
+            adapter.Send("group:room", "**text**", new(), default)
+        );
+        Assert.Equal(11253L, error.Code);
+        peer.Respond = null;
+        var before = peer.Sent.Count();
+        await adapter.Send("group:room", "**again**", new(), default);
+        Assert.Equal("2", Assert.Single(peer.Sent.Skip(before)).Body["msg_type"]!.ToString());
+    }
+
+    [Fact]
+    public async Task Invalid_content_resends_that_message_as_plain_text_without_turning_Markdown_off()
+    {
+        await using var peer = await QQBotPeer.StartAsync();
+        var (f, adapter) = await Connected(peer);
+        await using var _ = f;
+        peer.Respond = call =>
+            Task.FromResult(Text(call) == "bad" ? Reject(call, "2", 40034011) : null);
+        var before = peer.Sent.Count();
+        await adapter.Send("group:room", "bad", new(), default);
+        var attempts = peer.Sent.Skip(before).ToArray();
+        Assert.Equal(
+            new[] { "2", "0" },
+            attempts.Select(call => call.Body["msg_type"]!.ToString())
+        );
+        before = peer.Sent.Count();
+        await adapter.Send("group:room", "good", new(), default);
+        Assert.Equal("2", Assert.Single(peer.Sent.Skip(before)).Body["msg_type"]!.ToString());
+    }
+
+    [Theory]
+    [InlineData(500, null)]
+    [InlineData(400, 40054007L)]
+    public async Task Ambiguous_or_unrelated_failures_are_never_resent(int status, long? code)
+    {
+        await using var peer = await QQBotPeer.StartAsync();
+        var (f, adapter) = await Connected(peer);
+        await using var _ = f;
+        peer.Respond = call =>
+            Task.FromResult<IResult?>(
+                call.Path.EndsWith("/messages")
+                    ? code is { } value
+                        ? Results.Json(new { err_code = value }, statusCode: status)
+                        : Results.StatusCode(status)
+                    : null
+            );
+        var before = peer.Sent.Count();
+        await Assert.ThrowsAsync<QQBotApiException>(() =>
+            adapter.Send("group:room", "**text**", new(), default)
+        );
+        Assert.Equal("2", Assert.Single(peer.Sent.Skip(before)).Body["msg_type"]!.ToString());
     }
 }

@@ -18,6 +18,9 @@ internal sealed partial class QQBotChannel
     private readonly Dictionary<string, ReplyChain> chains = new(StringComparer.Ordinal);
     private readonly QQBotMedia media;
 
+    // Set after the platform refused this bot Markdown; cleared when the instance stops.
+    private volatile bool markdownDenied;
+
     private static void BoundInsert<T>(
         OrderedDictionary<string, T> map,
         string key,
@@ -97,23 +100,17 @@ internal sealed partial class QQBotChannel
                     : null
             );
         var expected = Interlocked.Read(ref generation);
-        async Task Send()
-        {
-            var body = new JsonObject { ["content"] = text };
-            if (target.Kind is "c2c" or "group")
-            {
-                body["msg_type"] = 0;
-                body["msg_seq"] = AllocateSequence();
-            }
-            await SendFinalAsync(
-                MessagePath(target),
-                body,
-                messageId,
-                expected,
-                token,
-                target.Kind is "c2c" or "group"
-            );
-        }
+        Task Send() =>
+            target.Kind is "c2c" or "group"
+                ? SendSceneTextAsync(MessagePath(target), text, messageId, expected, token)
+                : SendFinalAsync(
+                    MessagePath(target),
+                    new JsonObject { ["content"] = text },
+                    messageId,
+                    expected,
+                    token,
+                    false
+                );
         try
         {
             await EnqueueReplyAsync(
@@ -126,6 +123,83 @@ internal sealed partial class QQBotChannel
         {
             // Tracking has already reported a channel-level failure.
             health.Log(error);
+        }
+    }
+
+    // QQ API codes for a Markdown message this bot may not send. Single-chat and group custom
+    // Markdown is open to every bot, but a bot can still lack the entitlement.
+    private static readonly long[] MarkdownPermissionCodes = [50056, 304036, 40034127, 11253];
+
+    // QQ API codes for Markdown content or parameters the platform rejected.
+    private static readonly long[] MarkdownContentCodes = [50055, 40034011, 40034124];
+
+    private static JsonObject PlainBody(string text) =>
+        new()
+        {
+            ["msg_type"] = 0,
+            ["content"] = text,
+            ["msg_seq"] = AllocateSequence(),
+        };
+
+    // C2C/group text goes as Markdown (msg_type 2). A definite platform rejection of the Markdown
+    // (a structured permission or content code) resends the original text as plain text. Network
+    // errors, missing codes and other codes keep their existing meaning and are never resent.
+    private async Task SendSceneTextAsync(
+        string path,
+        string text,
+        string? messageId,
+        long expected,
+        CancellationToken token
+    )
+    {
+        var markdown = markdownDenied ? "" : QQBotMarkdown.Convert(text);
+        if (markdown.Trim().Length == 0)
+        {
+            await SendFinalAsync(path, PlainBody(text), messageId, expected, token);
+            return;
+        }
+        QQBotApiException rejected;
+        try
+        {
+            await SendFinalAsync(
+                path,
+                new JsonObject
+                {
+                    ["msg_type"] = 2,
+                    ["markdown"] = new JsonObject { ["content"] = markdown },
+                    ["msg_seq"] = AllocateSequence(),
+                },
+                messageId,
+                expected,
+                token
+            );
+            return;
+        }
+        catch (QQBotApiException error)
+            when (error.HasCode(MarkdownPermissionCodes) || error.HasCode(MarkdownContentCodes))
+        {
+            rejected = error;
+        }
+        var permission = rejected.HasCode(MarkdownPermissionCodes);
+        if (!permission)
+            health.Log(
+                new ChannelProblem(
+                    $"QQ Bot rejected converted Markdown content (code {string.Join("/", rejected.Codes)}); resending this message as plain text."
+                )
+            );
+        RequireCurrent(expected);
+        // The rejected request had its own sequence; the resend takes a fresh one.
+        await SendFinalAsync(path, PlainBody(text), messageId, expected, token);
+        // Remember a permission rejection only once plain text went through, so an unrelated
+        // failure that shares a code cannot turn Markdown off.
+        if (permission && Current(expected) && !markdownDenied)
+        {
+            markdownDenied = true;
+            health.Log(
+                new ChannelProblem(
+                    $"QQ Bot may not send Markdown (code {string.Join("/", rejected.Codes)}); this channel sends plain text until it restarts."
+                )
+            );
         }
     }
 
