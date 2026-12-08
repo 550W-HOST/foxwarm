@@ -37,6 +37,7 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 **Directly requested (2026-11-04).** Framework prompt updates must reach existing installations; installation instructions must survive them.
 
 - The bundled `templates/agents/00_SYSTEM.md` is the live base, read at snapshot build and never copied into the installation.
+- [2026-12-09] While the WebUI mode is simple, the default Agent's top-level Sessions also get the bundled `templates/agents/simple-mode.md` right after the base, as part of the stable snapshot ([D-webui-simple-mode](../units/webui-simple-mode.md#d-webui-simple-mode)).
 - Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after the base for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
 

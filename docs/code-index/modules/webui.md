@@ -18,6 +18,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-session-list](../units/webui-session-list.md) — hierarchy, search, order, pinning, and drag behavior.
 - [webui-sidebar-navigation](../units/webui-sidebar-navigation.md) — the Sidebar navigation row, the Nodes menu and the rail entries.
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.
+- [webui-simple-mode](../units/webui-simple-mode.md) — one-conversation mode: mode setting and first-run choice, topics, progress cards with read-only views, the topic's subtree dock and the behaviour prompt section.
 - [webui-session-question-hint](../units/webui-session-question-hint.md) — floating hint that leads back to the scrolled-away `Needs your answer` section.
 - [webui-nodes](../units/webui-nodes.md) — System's Nodes section: Node directory, status, Session placement and onboarding.
 - [webui-system-view](../units/webui-system-view.md) — System page: Agents, Sessions and Nodes sections, navigation and saved-layout normalization.
