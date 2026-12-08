@@ -25,7 +25,12 @@ export async function openPromptMemory(page, hosted) {
   }), 'the memory file workbench')
   await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('MEMORY.md')), { timeout: 60_000 })
   await frame.waitForSelector('.editor-instance .view-lines', { visible: true })
-  await frame.waitForFunction(() => [...document.querySelectorAll('.explorer-folders-view .monaco-list-row')].some(row => row.textContent.includes('MEMORY.md')))
+  // Open-file ends by focusing the item in Explorer. Its editor and tree row are visible
+  // earlier; typing then can race that last focus change.
+  await frame.waitForFunction(() => {
+    const list = document.activeElement
+    return list?.closest('.explorer-folders-view') && [...list.querySelectorAll('.monaco-list-row.focused')].some(row => row.textContent.includes('MEMORY.md'))
+  })
   return frame
 }
 
@@ -110,7 +115,7 @@ export async function checkHostedAgentFiles(page, api, env) {
         await turn('memory-existing', 'read'); await turn('memory-new', 'new')
         const reads = observations.filter(row => row.key === 'read')
         assert(reads.every(row => row.prompt === before), 'existing Session keeps the exact prompt prefix')
-        assert(reads.some(row => JSON.stringify(row.receipt || '').includes(marker)), 'ctl memory read observes the saved bytes')
+        assert(reads.some(row => JSON.stringify(row.receipt || '').includes(marker)), 'ctl memory read returned: ' + JSON.stringify(reads.map(row => row.receipt)))
         assert(observations.find(row => row.key === 'new').prompt.includes(marker), 'new Session builds its prompt from the edit')
       }
       if (screenshots) await page.screenshot({ path: join(screenshots, `agent-files-${locale}.png`) })
