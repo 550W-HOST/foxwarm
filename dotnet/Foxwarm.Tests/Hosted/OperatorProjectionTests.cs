@@ -10,6 +10,64 @@ namespace Foxwarm.Tests.Hosted;
 public sealed class OperatorProjectionTests
 {
     [Fact]
+    public async Task SlugOnlyProvisioningAppliesWholeDefaultGroupsAndProjectsTheCurrentBudget()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        using var root = new TempDirectory();
+        var key = Path.Combine(root.Path, "model-key");
+        await File.WriteAllTextAsync(key, "test-upstream-token");
+        var deployment = Foxwarm.Hosted.DeploymentConfiguration.Parse($$$"""
+            url: https://{slug}.example.test:8443/app
+            health: {port: 3000}
+            blobs: {backend: postgres}
+            operator:
+              url: https://ops.example.test
+              port: 8080
+              tenantDefaults:
+                limits: {busyTurns: 2, platformWeeklyUsd: 0.75}
+                grants: {pool: {nodes: 2, execs: 4}}
+            nodeProviders: {pool: {type: executable, tenancy: per-tenant, command: echo} }
+            platformModels:
+              default: shared/chat
+              defaultWeeklyBudgetUsd: 1.25
+              providers:
+                shared:
+                  apiKeyFile: {{{key}}}
+                  models: [{id: chat, pricing: {cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 4}}]
+            """);
+        var store = new OperatorStore(db.OpenApp(db.OperatorConnectionString), HostedTestBackend.Kek, deployment: deployment);
+        var token = await OperatorStore.IssueAsync(db.OpenOwner(), default);
+        async Task<(int Status, JsonNode? Json)> Call(string method, string path, string? body = null)
+        {
+            var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            ctx.Request.Method = method;
+            ctx.Request.Host = new("ops.example.test");
+            ctx.Request.Headers.Authorization = "Bearer " + token;
+            ctx.Request.Path = OperatorServer.Path + path;
+            if (body is not null) ctx.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+            ctx.Response.Body = new MemoryStream();
+            await OperatorServer.Dispatch(ctx, store, OperatorListener.From(deployment));
+            ctx.Response.Body.Position = 0;
+            return (ctx.Response.StatusCode, await JsonNode.ParseAsync(ctx.Response.Body));
+        }
+        var defaults = (await Call("GET", "/defaults")).Json!;
+        Assert.Equal(1.25m, (decimal)defaults["defaultWeeklyBudgetUsd"]!);
+        Assert.Equal("https://{slug}.example.test:8443/app", (string?)defaults["tenantUrl"]);
+        var (status, receipt) = await Call("POST", "/tenants", """{"slug":"sample"}""");
+        Assert.Equal(201, status);
+        Assert.Equal("https://sample.example.test:8443/app", (string?)receipt!["url"]);
+        var sample = (await Call("GET", "/tenants/sample")).Json!;
+        Assert.Equal(.75m, (decimal)sample["platform"]!["budgetUsd"]!);
+        Assert.Equal(4, (int)(await store.ReadGrantsAsync("sample", default))["pool"]!["execs"]!);
+        Assert.Equal(200, (await Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":0}}""")).Status);
+        Assert.Equal(0m, (decimal)(await store.ReadAsync("sample", default))["platform"]!["budgetUsd"]!);
+        Assert.Equal(400, (await Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":-0.5}}""")).Status);
+        Assert.Equal(201, (await Call("POST", "/tenants", """{"slug":"custom","limits":{},"grants":{}}""")).Status);
+        Assert.Empty((await store.ReadGrantsAsync("custom", default)).AsObject());
+        Assert.Equal(1.25m, (decimal)(await store.ReadAsync("custom", default))["platform"]!["budgetUsd"]!);
+    }
+
+    [Fact]
     public async Task GrantReadReturnsOnlyNumericQuotaFieldsAndDoesNotEchoMalformedValues()
     {
         await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();

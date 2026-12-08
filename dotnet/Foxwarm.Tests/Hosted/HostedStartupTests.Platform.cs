@@ -1,0 +1,114 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using Foxwarm.Hosted;
+using Foxwarm.Hosted.Operator;
+using Foxwarm.Hosted.Postgres;
+using Foxwarm.Models;
+using Foxwarm.Storage;
+using Foxwarm.Tests.Models;
+
+namespace Foxwarm.Tests.Hosted;
+
+public sealed partial class HostedStartupTests
+{
+    private sealed class BudgetClock(DateTimeOffset now) : TimeProvider
+    {
+        private long ticks = now.UtcTicks;
+        internal void AdvanceWeek() => Interlocked.Add(ref ticks, PlatformBudget.Week.Ticks);
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref ticks), TimeSpan.Zero);
+    }
+
+    [Fact]
+    public async Task PlatformChatWithoutModelsDocumentExhaustsAndResetsItsWeeklyBudget()
+    {
+        await using var database = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        using var temp = new TempDirectory();
+        var files = HostedFiles.Create(temp.Path);
+        var key = Path.Combine(temp.Path, "model-key");
+        await File.WriteAllTextAsync(key, "platform-fixture-key");
+        var clock = new BudgetClock(DateTimeOffset.UtcNow);
+        var prices = "{cached: 1, input: 2, output: 3, cacheWrite: 3, cacheWrite12h: 6}";
+        await using var upstream = new ScriptedResponsesSequenceServer(8, async (i, stream, request) =>
+        {
+            Assert.Equal("Bearer platform-fixture-key", request.Headers["Authorization"]);
+            var output = new JsonArray(new JsonObject { ["type"] = "message", ["role"] = "assistant", ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "output_text", ["text"] = "paid-answer-" + i }) });
+            var response = new JsonObject { ["type"] = "response.completed", ["response"] = new JsonObject {
+                ["output"] = output, ["usage"] = new JsonObject { ["input_tokens"] = 8, ["output_tokens"] = 2,
+                    ["input_tokens_details"] = new JsonObject { ["cached_tokens"] = 2, ["cache_write_tokens"] = 3,
+                        ["cache_write_tokens_details"] = new JsonObject { ["ttl_30m_tokens"] = 2, ["ttl_12h_tokens"] = 1 } } } } };
+            await LoopbackResponsesServer.WriteResponseAsync(stream, 200, "text/event-stream", Encoding.UTF8.GetBytes("data: " + response.ToJsonString() + "\n\n"));
+        });
+        var extra = $$"""
+            egress: {allow: {hosted: [127.0.0.1]} }
+            platformModels:
+              defaultWeeklyBudgetUsd: 0.000026
+              default: chat
+              providers:
+                shared:
+                  providerType: openai-responses
+                  apiKeyFile: {{key}}
+                  baseUrl: {{upstream.BaseUri}}
+                  models:
+                    - {id: chat, pricing: {{prices}} }
+                    - {id: other, pricing: {{prices}} }
+            """;
+        var deployment = DeploymentConfiguration.Parse("health: {port: 3081}\nblobs: {backend: postgres}\n" + extra);
+        IStorageContext? storage = null;
+        var replica = await StartHostedAsync(database, files, s => storage = s, deploymentExtra: extra, clock: clock);
+        try
+        {
+            await replica.Activation.WaitAsync(TimeSpan.FromSeconds(60));
+            using var client = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{replica.PublicPort}") };
+            client.DefaultRequestHeaders.Host = PostgresServer.Tenant + ".test";
+            Assert.False((await client.GetAsync("api/platform-usage")).IsSuccessStatusCode);
+            client.DefaultRequestHeaders.Authorization = new("Bearer", storage!.Credentials.Read(InstanceCredentialName.HttpToken));
+            Task<JsonNode?> Status() => client.GetFromJsonAsync<JsonNode>("api/platform-usage");
+            var status = (await Status())!;
+            var initialStart = status["periodStart"]!.GetValue<DateTimeOffset>();
+            var initialEnd = status["periodEnd"]!.GetValue<DateTimeOffset>();
+            Assert.Equal(PlatformBudget.Week, initialEnd - initialStart);
+            Assert.DoesNotContain("platform-fixture-key", status.ToJsonString());
+            Assert.DoesNotContain(upstream.BaseUri.ToString(), status.ToJsonString());
+            Assert.Equal(2, status["models"]!.AsArray().Count);
+            var setup = (await client.GetFromJsonAsync<JsonNode>("api/setup/status"))!;
+            Assert.False((bool)setup["oobe"]!);
+            Assert.Empty((string)setup["models"]!["rawYaml"]!);
+            Assert.Empty(setup["models"]!["providers"]!.AsArray());
+            Assert.Null(await database.ScalarAsync("SELECT text FROM config_documents WHERE name='models'"));
+            Assert.NotNull(await database.ScalarAsync("SELECT text FROM config_documents WHERE name='config'"));
+            (await client.PostAsJsonAsync("api/setup/config", new { yaml = "sessionAutoTitle: false" })).EnsureSuccessStatusCode();
+            (await client.PostAsJsonAsync("api/sessions", new { agentId = "main", sessionId = "budget" })).EnsureSuccessStatusCode();
+            async Task Turn(string text, string expected)
+            {
+                (await client.PostAsJsonAsync("api/sessions/budget/message", new { text })).EnsureSuccessStatusCode();
+                await WaitUntilAsync(() => client.GetStringAsync("api/sessions/budget/history").GetAwaiter().GetResult().Contains(expected),
+                    TimeSpan.FromSeconds(30), expected);
+            }
+            await Turn("Hello", "paid-answer-0");
+            Assert.Equal(.000026m, (decimal)(await Status())!["spentUsd"]!);
+            var budget = ((MainHostRuntime)replica.Runtimes.Single()).Host.Sessions.Models.ConfigurationOwner!.PlatformBudget!;
+            await budget.FlushAsync();
+            await using var op = new PgDatabase(database.OperatorConnectionString, "platform-test");
+            var store = new OperatorStore(op, HostedTestBackend.Kek, deployment: deployment);
+            Assert.Equal(.000026m, (decimal)(await store.ReadAsync(PostgresServer.Tenant, default))["platform"]!["spentUsd"]!);
+            await Turn("One more", "platform model budget is used up");
+            Assert.Equal(1, upstream.RequestCount);
+            clock.AdvanceWeek();
+            status = (await Status())!;
+            Assert.Equal(initialEnd, status["periodStart"]!.GetValue<DateTimeOffset>());
+            Assert.Equal(0m, (decimal)status["spentUsd"]!);
+            await Turn("New week", "paid-answer-1");
+            Assert.Equal(2, upstream.RequestCount);
+            Assert.Equal(.000026m, (decimal)(await Status())!["spentUsd"]!);
+        }
+        finally
+        {
+            replica.Stop.Cancel();
+            await replica.Run.WaitAsync(TimeSpan.FromSeconds(60));
+        }
+        Assert.Equal(HostedExit.Stopped, await replica.Run);
+    }
+}

@@ -50,11 +50,19 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
         return await Scalar(tx, "SELECT 1 FROM operator_credentials WHERE id=$1 AND hash=$2 AND revoked_at IS NULL", ct, hash[..24], hash) is int;
     }, token);
 
-    internal Task<JsonObject> CreateAsync(string slug, string profile, string hostname, CancellationToken token) =>
+    internal Task<JsonObject> CreateAsync(string slug, string profile, string hostname, CancellationToken token,
+        JsonObject? limits = null, JsonObject? grants = null, Providers.ProviderGrants? validator = null) =>
         database.ClusterAsync(async (tx, ct) =>
         {
             await RequireCurrentReplicas(tx, ct);
-            var id = (int)(await Scalar(tx, "INSERT INTO tenants(name,profile,pinned_role,credential_version) VALUES ($1,$2,$3,1) RETURNING tenant_id", ct, slug, profile, Pin(profile)))!;
+            limits ??= new();
+            Limits.TenantLimits.RequireKnown(limits);
+            var id = (int)(await Scalar(tx, "INSERT INTO tenants(name,profile,pinned_role,credential_version,limits) VALUES ($1,$2,$3,1,$4::jsonb) RETURNING tenant_id", ct, slug, profile, Pin(profile), limits.ToJsonString()))!;
+            foreach (var (provider, raw) in grants ?? new JsonObject())
+            {
+                var quotas = validator!.Validate(provider, TenantProfiles.Parse(profile), raw, ct);
+                await tx.ExecuteAsync("INSERT INTO provider_grants(tenant_id,provider_id,quotas) VALUES($1,$2,$3::jsonb)", ct, id, provider, Quotas(quotas).ToJsonString());
+            }
             var setup = await IssueSetupAsync(tx, id, 1, ct);
             await tx.ExecuteAsync("INSERT INTO tenant_leases(tenant_id,epoch,state) VALUES ($1,1,'active')", ct, id);
             var keyId = InstanceKeys.NewKeyId();
@@ -66,21 +74,23 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
             }
             finally { CryptographicOperations.ZeroMemory(key); }
             await tx.ExecuteAsync("INSERT INTO tenant_hostnames(tenant_id,hostname,kind) VALUES ($1,$2,'primary')", ct, id, hostname);
-            return new JsonObject { ["slug"] = slug, ["setupToken"] = setup };
+            return new JsonObject { ["slug"] = slug, ["primaryHostname"] = hostname, ["setupToken"] = setup };
         }, token);
 
     private const string TenantJson = $$"""
         SELECT jsonb_build_object('slug',name,'profile',profile,'state',state,'limits',limits,'journal',settings->'journal','dekRotation',foxwarm_dek_status(t.tenant_id,t.dek_request),
             'primaryHostname',(SELECT hostname FROM tenant_hostnames h WHERE h.tenant_id=t.tenant_id AND kind='primary'),
-            'customDomains',{{DomainsSummary}},
-            'ceiling',(SELECT text FROM operator_documents d WHERE d.tenant_id=t.tenant_id AND d.name='ceiling')) || CASE WHEN t.state='deleting' AND coalesce((SELECT d.objects_pending FROM operator_deletions d WHERE d.tenant_id=t.tenant_id), $1) THEN '{"objectsPending":true}'::jsonb ELSE '{}'::jsonb END AS item FROM tenants t
+            'customDomains',{{DomainsSummary}},'platform',CASE WHEN $2::numeric IS NOT NULL THEN jsonb_build_object(
+              'budgetUsd',coalesce((limits->>'platformWeeklyUsd')::numeric,$2),'spentUsd',coalesce((SELECT spent_usd FROM tenant_platform_spend s WHERE s.tenant_id=t.tenant_id AND s.period_start=p.start_at),0),
+              'periodStart',p.start_at,'periodEnd',p.start_at+interval '168 hours') END,
+            'ceiling',(SELECT text FROM operator_documents d WHERE d.tenant_id=t.tenant_id AND d.name='ceiling')) || CASE WHEN t.state='deleting' AND coalesce((SELECT d.objects_pending FROM operator_deletions d WHERE d.tenant_id=t.tenant_id), $1) THEN '{"objectsPending":true}'::jsonb ELSE '{}'::jsonb END AS item FROM tenants t CROSS JOIN LATERAL (SELECT date_bin(interval '168 hours',statement_timestamp(),t.created_at) AS start_at) p
         """;
 
     internal Task<JsonNode> ReadAsync(string? slug, CancellationToken token) => database.ClusterAsync(async (tx, ct) =>
     {
         var text = slug is null
-            ? await Scalar(tx, "SELECT coalesce(jsonb_agg(item ORDER BY item->>'slug'), '[]')::text FROM (" + TenantJson + ") rows", ct, deletionS3 is not null)
-            : await Scalar(tx, "SELECT item::text FROM (" + TenantJson + " WHERE name=$2) rows", ct, deletionS3 is not null, slug);
+            ? await Scalar(tx, "SELECT coalesce(jsonb_agg(item ORDER BY item->>'slug'), '[]')::text FROM (" + TenantJson + ") rows", ct, deletionS3 is not null, deployment?.Platform?.DefaultBudget)
+            : await Scalar(tx, "SELECT item::text FROM (" + TenantJson + " WHERE name=$3) rows", ct, deletionS3 is not null, deployment?.Platform?.DefaultBudget, slug);
         return JsonNode.Parse(text as string ?? throw Missing())!;
     }, token);
 

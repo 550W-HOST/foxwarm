@@ -25,7 +25,7 @@ internal sealed record OperatorListener(Uri Origin, IPEndPoint Endpoint, Deploym
 
     internal static OperatorListener ReadSettings(DeploymentConfiguration deployment)
     {
-        if (deployment.Root["operator"] is not JsonObject settings || settings.Any(x => x.Key is not ("url" or "port"))
+        if (deployment.Root["operator"] is not JsonObject settings || settings.Any(x => x.Key is not ("url" or "port" or "tenantDefaults"))
             || settings["url"] is not JsonValue origin || !origin.TryGetValue<string>(out var text)
             || !Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("https" or "http")
             || uri.AbsolutePath != "/" || uri.UserInfo != "" || uri.Query != "" || uri.Fragment != ""
@@ -122,7 +122,7 @@ internal static class OperatorServer
         var grantRoute = segments is ["tenants", _, "provider-grants"] && request.Method is "GET" or "PUT" or "DELETE";
         var domainRoute = (request.Method, segments) is ("GET" or "POST", ["tenants", _, "domains"])
             or ("POST", ["tenants", _, "domains", _, "verify"]) or ("DELETE", ["tenants", _, "domains", _]);
-        if (!domainRoute && !grantRoute && (request.Method, segments) is not ("GET", ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
+        if (!domainRoute && !grantRoute && (request.Method, segments) is not ("GET", ["defaults"] or ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
             and not ("POST", ["replicas", "drain"] or ["tenants"] or ["tenants", _, "rotate" or "rotate-dek" or "collect-blobs" or "suspend" or "resume" or "move" or "release"]) and not ("DELETE", ["tenants", _]) and not ("PATCH", ["tenants", _]) and not ("PUT", ["profiles", _, "ceiling"]))
         {
             response.StatusCode = 404;
@@ -180,6 +180,11 @@ internal static class OperatorServer
                     response.StatusCode = StatusCodes.Status202Accepted;
                     break;
                 case ("GET", ["placement"]): result = await store.PlacementAsync(ct); break;
+                case ("GET", ["defaults"]):
+                    result = new JsonObject { ["tenantUrl"] = listener.Deployment.Root["url"]?.DeepClone(),
+                        ["limits"] = listener.Deployment.DefaultLimits.DeepClone(), ["grants"] = listener.Deployment.DefaultGrants.DeepClone(),
+                        ["defaultWeeklyBudgetUsd"] = listener.Deployment.Platform?.DefaultBudget };
+                    break;
                 case ("GET", ["tenants"]): result = await store.ReadAsync(null, ct); break;
                 case ("GET", ["tenants", var slug]): result = await store.ReadAsync(slug, ct); break;
                 case ("DELETE", ["tenants", var slug]):
@@ -200,12 +205,19 @@ internal static class OperatorServer
                 case ("POST", ["tenants", var slug, "rotate"]): result = await store.RotateAsync(slug, ct); break;
                 case ("POST", ["tenants"]):
                     var create = await Body(request, ct);
-                    if (create.Count != 3) throw new OperatorProblem(400, "Supply slug, profile and primaryHostname.");
+                    if (create.Any(p => p.Key is not ("slug" or "profile" or "primaryHostname" or "limits" or "grants")))
+                        throw new OperatorProblem(400, "Unknown tenant creation field.");
                     var name = Text(create["slug"], "slug");
                     if (!TenantSlugs.IsValid(name)) throw new OperatorProblem(400, "Tenant slug must be " + TenantSlugs.Rule + ".");
-                    var hostname = Text(create["primaryHostname"], "primaryHostname");
-                    hostname = listener.CheckHostname(name, hostname);
-                    result = await store.CreateAsync(name, Profile(Text(create["profile"], "profile")), hostname, ct);
+                    var url = listener.Deployment.TenantOrigin(name);
+                    var hostname = listener.CheckHostname(name, create.ContainsKey("primaryHostname")
+                        ? Text(create["primaryHostname"], "primaryHostname") : new Uri(url).IdnHost);
+                    var createProfile = create.ContainsKey("profile") ? Profile(Text(create["profile"], "profile")) : "hosted";
+                    JsonObject Group(string field, JsonObject fallback) => create.TryGetPropertyValue(field, out var supplied)
+                        ? supplied as JsonObject ?? throw new OperatorProblem(400, $"{field} must be an object.") : fallback;
+                    result = await store.CreateAsync(name, createProfile, hostname, ct, Group("limits", listener.Deployment.DefaultLimits),
+                        Group("grants", listener.Deployment.DefaultGrants), new Providers.ProviderGrants(listener.Deployment));
+                    result["url"] = url;
                     response.StatusCode = 201;
                     break;
                 case ("PATCH", ["tenants", var slug]):
