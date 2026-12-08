@@ -104,7 +104,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Platform models (hosted, provided by the operator) | 平台模型 | Proposed |
 | Weekly budget / reset | 每周预算 / 重置 | Proposed |
 | Provider grant / quota | Provider 授权 / 配额 | Proposed |
-| Journal (hosted model interaction records) | 交互记录 | Proposed |
+| Journal (hosted model request records) | 模型请求记录 | Coordinator decision |
 | Hot / busy Sessions (operator console) | 已加载会话 / 运行中会话 | Proposed |
 
 ## Style
