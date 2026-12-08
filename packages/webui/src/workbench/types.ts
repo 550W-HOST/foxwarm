@@ -1,3 +1,5 @@
+import type { CodeFolderTarget } from '../../../shared/src/codeFileTarget'
+
 export type WorkbenchTabBase = {
   id: string
   title: string
@@ -6,7 +8,7 @@ export type WorkbenchTabBase = {
 export type WorkbenchTab =
   | (WorkbenchTabBase & { type: 'chat'; sessionId: string; preview?: boolean })
   | (WorkbenchTabBase & { type: 'terminal'; terminalId?: string; nodeId?: string; cwd?: string; createMode?: 'new' | 'reuse' })
-  | (WorkbenchTabBase & { type: 'vscode'; nodeId: string; path: string })
+  | (WorkbenchTabBase & { type: 'vscode' } & CodeFolderTarget)
   /** The System page (Agents, Sessions, Nodes, Timers, Webhooks, Usage); its ID and type predate the page's name. */
   | (WorkbenchTabBase & { type: 'agents'; section?: 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity' })
   | (WorkbenchTabBase & {

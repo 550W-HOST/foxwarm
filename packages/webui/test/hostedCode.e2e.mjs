@@ -12,7 +12,8 @@ import { access, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promise
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
-import { until } from './mainHostFixture.mjs'
+import { createHostFixture, until } from './mainHostFixture.mjs'
+import { checkHostedAgentFiles, openPromptMemory, showAgentPrompt } from './codeAgentFiles.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
 const repo = resolve(new URL('../../..', import.meta.url).pathname)
@@ -26,7 +27,22 @@ if (missing && process.env.FOXWARM_HOSTED_CODE_E2E_REQUIRED) throw new Error(mis
 const skip = missing
 const node = 'sandbox/svc'
 
-test('hosted Node Code tab saves a file and runs a terminal without master', { skip, timeout: 300_000 }, async () => {
+test('file-mode Prompt opens the memory file in the master workspace', { skip: !assets }, async () => {
+  const fixture = await createHostFixture('prompt-files')
+  try {
+    await writeFile(fixture.modelPath, JSON.stringify({ default: 'mock/wire', providers: { mock: { providerType: 'openai-responses', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:1', models: ['wire'] } } }))
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1440, height: 1000 })
+    await showAgentPrompt(page)
+    const file = join(fixture.work, 'memory/MEMORY.md')
+    const read = page.waitForResponse(res => new URL(res.url()).pathname.endsWith('/fs/read-file') && new URL(res.url()).searchParams.get('path') === file)
+    await openPromptMemory(page, false)
+    assert((await read).ok())
+  } finally { await fixture.cleanup() }
+})
+
+test('hosted Code opens Agent files and Node files and runs a Node terminal without master', { skip, timeout: 300_000 }, async () => {
   const root = await mkdtemp(join(process.env.TMPDIR || '/tmp', 'fw-hosted-code-'))
   const work = join(root, 'provider', 'work')
   await mkdir(work, { recursive: true })
@@ -43,7 +59,7 @@ test('hosted Node Code tab saves a file and runs a terminal without master', { s
     await env.setup()
     // The tenant answers on the public entry and on each replica's own address, so the browser
     // can be pinned to the replica that doesn't own it.
-    await env.sql(`WITH t AS (INSERT INTO tenants(name) VALUES ('${env.tenant}') RETURNING tenant_id)
+    await env.sql(`WITH t AS (INSERT INTO tenants(name,limits) VALUES ('${env.tenant}', '{"agentFileBytes":65536}') RETURNING tenant_id)
       INSERT INTO tenant_leases(tenant_id) SELECT tenant_id FROM t;
       INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'127.0.0.1','primary' FROM tenants WHERE name='${env.tenant}';
       INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,h,'custom' FROM tenants, unnest(ARRAY['127.0.0.11','127.0.0.12']) h WHERE name='${env.tenant}';
@@ -66,7 +82,7 @@ test('hosted Node Code tab saves a file and runs a terminal without master', { s
     browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'], userDataDir: join(root, 'browser') })
     const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 1000 })
     const errors = []; page.on('pageerror', error => errors.push(error.message))
-    page.on('dialog', dialog => { errors.push('dialog: ' + dialog.message()); void dialog.dismiss() })
+    page.on('dialog', dialog => { errors.push('dialog: ' + dialog.message()); console.error(errors.at(-1)); void dialog.dismiss() })
     await page.goto(origin, { waitUntil: 'networkidle0' })
     await page.waitForSelector('input[type="password"]'); await page.type('input[type="password"]', token); await page.click('button[type="submit"]')
     await waitForWebUiReady(page)
@@ -132,6 +148,7 @@ test('hosted Node Code tab saves a file and runs a terminal without master', { s
     assert.equal((await api('POST', '/api/terminals', { nodeId: 'master', cwd: '/' })).status, 400)
     assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
     await page.screenshot({ path: join(process.env.FOXWARM_TEST_ARTIFACT_DIR || root, 'hosted-code.png') }).catch(() => {})
+    await checkHostedAgentFiles(page, api, env)
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ result: 'passed', owner, edge, node, terminal: terminal.id, workspaceEntries: Object.keys(stored.workspaces) }))
   } finally {

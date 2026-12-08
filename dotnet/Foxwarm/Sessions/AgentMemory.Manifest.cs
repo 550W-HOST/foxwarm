@@ -198,6 +198,7 @@ internal sealed partial class SessionManager
         new()
         {
             ["installation"] = memory.InstallationPromptSource(),
+            ["agentFiles"] = AgentStore is not null,
         };
 
     /// <summary>
@@ -257,6 +258,7 @@ internal sealed partial class SessionManager
                     ["expandedRules"] = expandedRules,
                     ["ruleCount"] = expandedRules.Count,
                     ["defaultNode"] = agents.DefaultNode(name),
+                    ["startingNode"] = StartingNode(agents.EffectiveDefaultNode(name) ?? "master", explicitPlacement: false),
                     ["defaultCwd"] = agents.DefaultCwd(name),
                     ["inheritable"] = agents.Inheritable(name),
                     ["restricted"] = RestrictedLayer(name, rawRules),

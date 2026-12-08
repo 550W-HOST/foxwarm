@@ -1,3 +1,4 @@
+import { AGENT_FILES_DOCUMENT } from './codeFileTarget';
 import { isCoreNodeId } from './nodeIdentity';
 
 /** URI authority of a persisted workspace kept by Main, not on a Node (no master Node). */
@@ -30,5 +31,5 @@ export function codeWorkspaceDocumentName(uri: WorkspaceUriLike): string | undef
   if (segments.length !== 1) return undefined;
   let name: string;
   try { name = decodeURIComponent(segments[0]); } catch { return undefined; }
-  return codeWorkspaceNode(name) ? name : undefined;
+  return name === AGENT_FILES_DOCUMENT || codeWorkspaceNode(name) ? name : undefined;
 }

@@ -21,6 +21,9 @@ internal sealed class CodeWorkspaceDocument(IStateDocument document)
     /// <summary>A workspace entry's text limit: workspaces are small settings documents.</summary>
     internal const int MaxEntryBytes = 1024 * 1024;
 
+    internal const string AgentFilesKey = "@agent";
+    internal const string AgentFilesName = "agent-files.code-workspace";
+
     private const string Prefix = "node-";
     private const string Suffix = ".code-workspace";
     private readonly object gate = new();
@@ -28,7 +31,7 @@ internal sealed class CodeWorkspaceDocument(IStateDocument document)
     internal sealed record Entry(string Text, long CTime, long MTime);
 
     internal static string Name(string nodeId) =>
-        Prefix + Uri.EscapeDataString(nodeId) + Suffix;
+        nodeId == AgentFilesKey ? AgentFilesName : Prefix + Uri.EscapeDataString(nodeId) + Suffix;
 
     /// <summary>
     /// The entry's URI. Its path segment is the escaped name, which the Foxwarm URI readers
@@ -37,9 +40,10 @@ internal sealed class CodeWorkspaceDocument(IStateDocument document)
     internal static string WorkspaceUri(string nodeId) =>
         "foxwarm://" + Authority + "/" + Uri.EscapeDataString(Name(nodeId));
 
-    /// <summary>The Node of an entry name, or null when the name isn't exactly one.</summary>
-    internal static string? NodeOf(string? name)
+    /// <summary>The document key for an exact workspace filename, or null for an unknown name.</summary>
+    internal static string? KeyOf(string? name)
     {
+        if (name == AgentFilesName) return AgentFilesKey;
         if (
             name is null
             || !name.StartsWith(Prefix, StringComparison.Ordinal)

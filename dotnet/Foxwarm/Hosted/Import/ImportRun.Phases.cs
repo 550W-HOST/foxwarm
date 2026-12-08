@@ -310,7 +310,7 @@ internal sealed partial class ImportRun
         var entries = new Dictionary<string, Foxwarm.Code.CodeWorkspaceDocument.Entry>(StringComparer.Ordinal);
         foreach (var file in source.Files("state/vscode-web", recurse: false))
         {
-            if (Foxwarm.Code.CodeWorkspaceDocument.NodeOf(Path.GetFileName(file)) is not { } nodeId)
+            if (Foxwarm.Code.CodeWorkspaceDocument.KeyOf(Path.GetFileName(file)) is not { } nodeId)
                 continue;
             if (source.ReadText(file) is not { } text)
                 continue;

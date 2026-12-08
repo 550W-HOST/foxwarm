@@ -304,7 +304,7 @@
     const initialFolder = startupQuery.get('initialFolderUri');
     if (window.parent === window && !root && initialFolder && !startupQuery.has('openFilePath') && !startupQuery.has('openCommitPath')) {
       const uri = new URL(initialFolder);
-      void executeStartupCommand('foxwarm-fs.handleOpenRequest', { kind: 'addFolder', nodeId: startupQuery.get('nodeId') || decodeURIComponent(uri.host.slice(5)), path: decodeURIComponent(uri.pathname) }).catch(error => console.error('Failed to open initial folder', error));
+      void executeStartupCommand('foxwarm-fs.handleOpenRequest', { kind: 'addFolder', ...(startupQuery.has('agentFiles') ? { agentFiles: true } : { nodeId: startupQuery.get('nodeId') || decodeURIComponent(uri.host.slice(5)) }), path: decodeURIComponent(uri.pathname) }).catch(error => console.error('Failed to open initial folder', error));
     }
     const openFilePath = startupQuery.get('openFilePath');
     if (openFilePath) {
@@ -314,7 +314,7 @@
       };
       void executeStartupCommand('foxwarm-fs.handleOpenRequest', {
         kind: 'openFile',
-        nodeId: startupQuery.get('openFileNodeId') || 'master',
+        ...(startupQuery.has('agentFiles') ? { agentFiles: true } : { nodeId: startupQuery.get('openFileNodeId') || 'master' }),
         path: openFilePath,
         cwd: startupQuery.get('openFileCwd') || undefined,
         startLine: parseLine('startLine'),

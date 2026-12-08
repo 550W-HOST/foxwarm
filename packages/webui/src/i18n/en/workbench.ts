@@ -1,5 +1,6 @@
 // The workbench (WorkbenchTabs.tsx, WorkbenchTabHeader.tsx, useWorkbenchTabMenu.tsx, CreateTabButton.tsx, WorkbenchPane.tsx, WorkbenchContentHost.tsx, WorkbenchTabErrorBoundary.tsx, WorkbenchStatusBar.tsx): tabs, panes, the create-tab menu, the status bar and the Node targets they offer.
 export default {
+  'workbench.agentFiles': 'Code · Agent files',
   'workbench.nodeTarget.local': '{name} · local',
   'workbench.nodeTarget.localUnavailable': '{name} · local · {reason}',
   'workbench.nodeTarget.online': '{name} · online',

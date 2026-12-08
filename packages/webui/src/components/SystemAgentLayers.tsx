@@ -10,11 +10,17 @@ import { agentRulesYamlModelUri } from '../yamlConfigSchemas'
 import type { AgentMemoryFile, AgentRegistryEntry } from './SystemAgents'
 import { t as translate } from '../i18n/core'
 import { useI18n } from '../i18n/react'
+import type { CodeFolderTarget } from '../../../shared/src/codeFileTarget'
 
-export type OpenInCode = (workspace: string, filePath?: string) => void
+export type OpenInCode = (workspace: CodeFolderTarget, filePath?: string) => void
 
 /** The installation's prompt additions file, from `GET /api/agents` `prompt.installation`. */
 export type InstallationPrompt = { path: string; exists: boolean } | null
+
+export function installationLocation(path: string, agentFiles: boolean): { workspace: CodeFolderTarget; path: string } {
+  return agentFiles ? { workspace: { agentFiles: true, path: '/' }, path: '/00_SYSTEM.local.md' }
+    : { workspace: { nodeId: 'master', path: path.replace(/[\\/][^\\/]*$/, '') }, path }
+}
 
 /** Names in running text: "a", "a and b", "a, b and c" (in English). */
 export const joinNames = (names: string[]) => names.length > 1 ? translate('systemAgents.names.last', { names: names.slice(0, -1).join(translate('systemAgents.names.separator')), last: names.at(-1)! }) : names[0] || ''
@@ -73,7 +79,7 @@ function LayerRow({ index, title, subtitle, badge, children, actions, name }: { 
   )
 }
 
-function FileLinks({ manifest, onOpen }: { manifest?: { memoryRoot: string; files: AgentMemoryFile[] } | { error: string }; onOpen: OpenInCode }) {
+function FileLinks({ manifest, onOpen }: { manifest?: { memoryRoot: string; files: AgentMemoryFile[] } | { error: string }; onOpen: (root: string, file: AgentMemoryFile) => void }) {
   const { t } = useI18n()
   if (!manifest) return <div className="text-xs text-fw-text-muted">{t('common.loading')}</div>
   if ('error' in manifest) return <div className="text-xs text-fw-danger">{manifest.error}</div>
@@ -81,7 +87,7 @@ function FileLinks({ manifest, onOpen }: { manifest?: { memoryRoot: string; file
   return (
     <div className="flex flex-wrap gap-1.5">
       {manifest.files.map(file => (
-        <button key={file.path} type="button" data-prompt-file={file.path} onClick={() => onOpen(manifest.memoryRoot, file.absolutePath)} title={t('systemAgents.prompt.openFile', { file: file.path })} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-fw-border bg-fw-surface px-2 py-1 font-mono text-[11px] text-fw-text-strong hover:border-fw-accent-border hover:text-fw-accent">
+        <button key={file.path} type="button" data-prompt-file={file.path} onClick={() => onOpen(manifest.memoryRoot, file)} title={t('systemAgents.prompt.openFile', { file: file.path })} className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-fw-border bg-fw-surface px-2 py-1 font-mono text-[11px] text-fw-text-strong hover:border-fw-accent-border hover:text-fw-accent">
           <FileText className="h-3 w-3 shrink-0 text-fw-text-muted" /><span className="truncate">{file.path}</span>
         </button>
       ))}
@@ -113,9 +119,10 @@ export function FrameworkPromptDialog({ agentId, onClose }: { agentId: string; o
 }
 
 /** The order an Agent's system prompt is built in. Files open in Code. */
-export function PromptLayers({ agent, installation, onOpen, onCreateInstallation, onShowAgent }: {
+export function PromptLayers({ agent, installation, agentFiles, onOpen, onCreateInstallation, onShowAgent }: {
   agent: AgentRegistryEntry
   installation: InstallationPrompt
+  agentFiles: boolean
   onOpen: OpenInCode
   onCreateInstallation: () => Promise<void>
   onShowAgent: (agentId: string) => void
@@ -127,7 +134,15 @@ export function PromptLayers({ agent, installation, onOpen, onCreateInstallation
   const [frameworkOpen, setFrameworkOpen] = useState(false)
   const [creating, setCreating] = useState(false)
   const [error, setError] = useState('')
-  const installationDir = installation ? installation.path.replace(/[\\/][^\\/]*$/, '') : ''
+  const openInstallation = () => {
+    if (!installation) return
+    const target = installationLocation(installation.path, agentFiles)
+    onOpen(target.workspace, target.path)
+  }
+  const openMemory = (id: string, memoryRoot: string, file?: AgentMemoryFile) => {
+    if (agentFiles) onOpen({ agentFiles: true, path: `/${id}` }, `/${id}/memory${file ? '/' + file.path : ''}`)
+    else onOpen({ nodeId: 'master', path: memoryRoot }, file?.absolutePath)
+  }
   const create = async () => {
     setCreating(true); setError('')
     try { await onCreateInstallation() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setCreating(false) }
@@ -141,7 +156,7 @@ export function PromptLayers({ agent, installation, onOpen, onCreateInstallation
         <LayerRow name="installation" index={++index} title={t('systemAgents.prompt.installation')} badge={pill(t('systemAgents.prompt.everyAgent'), 'neutral')}
           subtitle={<span className="font-mono text-[11px]">agents/00_SYSTEM.local.md</span>}
           actions={installation ? installation.exists
-            ? <button type="button" data-prompt-installation-open className={linkButton} onClick={() => onOpen(installationDir, installation.path)}><ExternalLink className="h-3.5 w-3.5" />{t('systemAgents.prompt.openInCode')}</button>
+            ? <button type="button" data-prompt-installation-open className={linkButton} onClick={openInstallation}><ExternalLink className="h-3.5 w-3.5" />{t('systemAgents.prompt.openInCode')}</button>
             : <button type="button" data-prompt-installation-create disabled={creating} className={linkButton} onClick={() => { void create() }}><ExternalLink className="h-3.5 w-3.5" />{creating ? t('systemAgents.prompt.creating') : t('systemAgents.prompt.createInCode')}</button>
             : null}>
           {installation && !installation.exists ? <div className="text-xs text-fw-text-muted">{t('systemAgents.prompt.notCreated')}</div> : null}
@@ -153,14 +168,14 @@ export function PromptLayers({ agent, installation, onOpen, onCreateInstallation
             <LayerRow key={id} name={`memory:${id}`} index={++index}
               title={<>{rich('systemAgents.prompt.memoryOf', { agent: <button type="button" className="text-fw-accent hover:underline" onClick={() => onShowAgent(id)}>{id}</button> })}</>}
               badge={pill(t('systemAgents.prompt.inherited'), 'neutral')}
-              actions={manifest && 'memoryRoot' in manifest ? <button type="button" className={linkButton} onClick={() => onOpen(manifest.memoryRoot)}><FolderOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.folder')}</button> : null}>
-              <FileLinks manifest={manifest} onOpen={onOpen} />
+              actions={manifest && 'memoryRoot' in manifest ? <button type="button" className={linkButton} onClick={() => openMemory(id, manifest.memoryRoot)}><FolderOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.folder')}</button> : null}>
+              <FileLinks manifest={manifest} onOpen={(root, file) => openMemory(id, root, file)} />
             </LayerRow>
           )
         })}
         <LayerRow name={`memory:${agent.id}`} index={++index} title={<>{t('systemAgents.prompt.memoryOf', { agent: agent.id })}</>} badge={pill(t('systemAgents.prompt.thisAgent'), 'accent')}
-          actions={<button type="button" className={linkButton} onClick={() => onOpen(agent.memoryRoot)}><FolderOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.folder')}</button>}>
-          <FileLinks manifest={manifests[agent.id]} onOpen={onOpen} />
+          actions={<button type="button" className={linkButton} onClick={() => openMemory(agent.id, agent.memoryRoot)}><FolderOpen className="h-3.5 w-3.5" />{t('systemAgents.prompt.folder')}</button>}>
+          <FileLinks manifest={manifests[agent.id]} onOpen={(root, file) => openMemory(agent.id, root, file)} />
         </LayerRow>
       </ol>
       {frameworkOpen ? <FrameworkPromptDialog agentId={agent.id} onClose={() => setFrameworkOpen(false)} /> : null}

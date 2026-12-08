@@ -1,3 +1,5 @@
+import { codeFileUri, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
+import { t } from './i18n/core'
 import { isCoreNodeId } from '../../shared/src/nodeIdentity'
 export function codeTabId(nodeId: string): string {
   return `vscode-web:${nodeId}`
@@ -7,6 +9,10 @@ export const CODE_WORKSPACE_PATH_STORAGE_KEY = 'foxwarm_code_workspace_path_v1'
 export const CODE_WORKSPACE_NODE_STORAGE_KEY = 'foxwarm_code_workspace_node_v1'
 export const CODE_BRIDGE_CHANNEL = 'foxwarm-code-bridge'
 export const CODE_BRIDGE_VERSION = 1
+
+export function codeTitle(target: CodeFolderTarget): string {
+  return target.agentFiles ? t('workbench.agentFiles') : `Code · ${target.nodeId}`
+}
 
 export interface CodeTarget {
   nodeId: string
@@ -19,11 +25,12 @@ export interface CodeCommitTarget extends CodeTarget {
 
 export type CodeOpenRequest =
   | { kind: 'openManagedRoot'; nodeId: 'master'; path: string; root: 'app' | 'data' }
-  | { kind: 'addFolder'; nodeId: string; path: string }
-  | { kind: 'openFile'; nodeId: string; path: string; cwd?: string; startLine?: number; endLine?: number }
+  | ({ kind: 'addFolder' } & CodeFolderTarget)
+  | ({ kind: 'openFile'; cwd?: string; startLine?: number; endLine?: number } & CodeFolderTarget)
   | ({ kind: 'openCommit' } & CodeCommitTarget)
 
-export type CodeFileTarget = Extract<CodeOpenRequest, { kind: 'openFile' }>
+export type CodeFileRequest = Extract<CodeOpenRequest, { kind: 'openFile' }>
+export type CodeFileTarget = CodeFileRequest & CodeTarget
 
 export function getVscodeWebPath(apiBasePath: string): string {
   const normalizedApiBase = apiBasePath.replace(/\/+$/, '')
@@ -151,23 +158,24 @@ export function resolveSessionCodeTarget(nodeId: unknown, cwd: unknown): CodeTar
   return { nodeId: normalizedNodeId, path: normalizeCodePath(cwd) || '/' }
 }
 
-export function makeCodeWorkspaceUri(target: CodeTarget): string {
+export function makeCodeWorkspaceUri(target: CodeFolderTarget): string {
+  if (target.agentFiles) return codeFileUri(target)
   const path = normalizeCodePath(target.path)
   if (!isCoreNodeId(target.nodeId) || !path) {
     throw new Error('Code workspace target must use a valid node and an absolute path')
   }
-  const encodedPath = path.split('/').map((segment) => encodeURIComponent(segment)).join('/')
-  return `foxwarm://node+${encodeURIComponent(target.nodeId)}${encodedPath || '/'}`
+  return codeFileUri({ ...target, path })
 }
 
-export function makeVscodeWebUrl(apiBasePath: string, origin: string, target?: CodeTarget, options: { embedded?: boolean; nodeId?: string; openFile?: CodeFileTarget; openCommit?: CodeCommitTarget } = {}): URL {
+export function makeVscodeWebUrl(apiBasePath: string, origin: string, target?: CodeFolderTarget, options: { embedded?: boolean; nodeId?: string; openFile?: CodeFileRequest; openCommit?: CodeCommitTarget } = {}): URL {
   const url = new URL(getVscodeWebPath(apiBasePath), origin)
-  url.searchParams.set('nodeId', options.nodeId || options.openCommit?.nodeId || options.openFile?.nodeId || target?.nodeId || 'master')
+  if (target?.agentFiles) url.searchParams.set('agentFiles', 'true')
+  else url.searchParams.set('nodeId', options.nodeId || options.openCommit?.nodeId || options.openFile?.nodeId || target?.nodeId || 'master')
   if (options.embedded) url.searchParams.set('embedded', 'true')
   if (target && !options.openCommit) url.searchParams.set('initialFolderUri', makeCodeWorkspaceUri(target))
   if (options.openFile) {
     url.searchParams.set('openFilePath', options.openFile.path)
-    url.searchParams.set('openFileNodeId', options.openFile.nodeId)
+    if (!options.openFile.agentFiles) url.searchParams.set('openFileNodeId', options.openFile.nodeId)
     if (options.openFile.cwd) url.searchParams.set('openFileCwd', options.openFile.cwd)
     if (options.openFile.startLine !== undefined) url.searchParams.set('startLine', String(options.openFile.startLine))
     if (options.openFile.endLine !== undefined) url.searchParams.set('endLine', String(options.openFile.endLine))

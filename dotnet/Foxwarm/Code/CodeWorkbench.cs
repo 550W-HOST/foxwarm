@@ -27,6 +27,7 @@ internal sealed partial class CodeWorkbench
     private readonly Foxwarm.Nodes.NodeProviderRegistry nodes;
     // The per-Node workspaces of a runtime without master; null where they are master files.
     private readonly CodeWorkspaceDocument? workspaces;
+    private readonly IAgentStore? agentStore;
     private readonly object workspaceGate = new();
     private readonly string capabilityRoute =
         "webview/" + Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
@@ -42,6 +43,7 @@ internal sealed partial class CodeWorkbench
     {
         this.hasPty = hasPty;
         nodes = sessions.NodeProviders;
+        agentStore = sessions.AgentStore;
         workspaces = nodes.MasterNode
             ? null
             : new CodeWorkspaceDocument(
@@ -312,7 +314,12 @@ internal sealed partial class CodeWorkbench
     {
         var address = publicAddress;
         var origin = address.Origin;
-        var persistentWorkspace =
+        var agentWorkspace = context.Request.Query.ContainsKey("agentFiles");
+        if (agentWorkspace && context.Request.Query.ContainsKey("nodeId"))
+            throw new CodeServiceException("InvalidPath", "Choose one Code workspace.");
+        if (agentWorkspace && agentStore is null)
+            throw new CodeServiceException("UnsupportedOperation", "No Agent store is available.");
+        var persistentWorkspace = agentWorkspace ||
             context.Request.Query.ContainsKey("nodeId")
             || context.Request.Query["embedded"] == "true";
         var folder =
@@ -324,16 +331,23 @@ internal sealed partial class CodeWorkbench
                 "InvalidPath",
                 "folderUri must use the foxwarm:// scheme."
             );
-        var nodeId = context.Request.Query["nodeId"].FirstOrDefault() ?? FolderNode(folder);
-        Foxwarm.Nodes.NodeProviderRegistry.ValidateId(nodeId);
-        RequireNode(nodeId);
-        if (FolderNode(folder) != nodeId)
-            folder = "foxwarm://node+" + Uri.EscapeDataString(nodeId) + "/";
+        var nodeId = agentWorkspace ? CodeWorkspaceDocument.AgentFilesKey : context.Request.Query["nodeId"].FirstOrDefault() ?? FolderNode(folder);
+        if (agentWorkspace)
+        {
+            if (!folder.StartsWith("foxwarm://agent-files/", StringComparison.Ordinal)) folder = "foxwarm://agent-files/";
+        }
+        else
+        {
+            Foxwarm.Nodes.NodeProviderRegistry.ValidateId(nodeId);
+            RequireNode(nodeId);
+            if (FolderNode(folder) != nodeId)
+                folder = "foxwarm://node+" + Uri.EscapeDataString(nodeId) + "/";
+        }
         var route = address.Prefix.ToUriComponent() + RoutePath;
         var baseUrl = origin + route + "/static";
         var extensions = new JsonArray();
         foreach (
-            var name in hasPty
+            var name in hasPty && !agentWorkspace
                 ? new[] { "foxwarm-fs", "foxwarm-scm", "foxwarm-webui", "foxwarm-terminal" }
                 : new[] { "foxwarm-fs", "foxwarm-scm", "foxwarm-webui" }
         )
@@ -376,7 +390,7 @@ internal sealed partial class CodeWorkbench
             .Replace("@@WEBVIEWROUTE@@", JsonValue.Create(capabilityRoute)!.ToHtmlJson())
             .Replace("@@CALLBACK@@", JsonValue.Create(route + "/callback")!.ToHtmlJson())
             .Replace("@@HASYAML@@", HasYaml ? "true" : "false")
-            .Replace("@@HASPTY@@", hasPty ? "true" : "false");
+            .Replace("@@HASPTY@@", hasPty && !agentWorkspace ? "true" : "false");
     }
 
     private static (string? Color, bool Dark) InitialThemeFromCookie(HttpContext context)

@@ -76,6 +76,20 @@ public sealed class HostedCodeWorkspaceTests
     }
 
     [Fact]
+    public async Task Agent_files_launch_when_the_tenant_has_no_Nodes()
+    {
+        await using var f = await StoreFixture.Create(store: true, extraApp: new() { ["nodeProviders"] = new JsonObject() });
+        Assert.Empty(await f.Manager.NodeSummariesAsync());
+        var folder = "foxwarm://agent-files/main";
+        var html = Bootstrap(Workbench(f), "?agentFiles=true&initialFolderUri=" + Q(folder));
+        Assert.Contains("\"authority\":\"workspace\",\"path\":\"/agent-files.code-workspace\"", html);
+        var document = new CodeWorkspaceDocument(f.Storage!.Documents.Open(StateDocumentName.CodeWorkspaces));
+        var workspace = JsonNode.Parse(document.Read(CodeWorkspaceDocument.AgentFilesKey)!.Text)!;
+        Assert.Equal(folder, (string?)workspace["folders"]![0]!["uri"]);
+        Assert.Null(document.Read("master"));
+    }
+
+    [Fact]
     public async Task Concurrent_entry_writes_keep_every_Node_and_advance_their_times()
     {
         await using var f = await StoreFixture.Create(store: true);
@@ -100,9 +114,10 @@ public sealed class HostedCodeWorkspaceTests
     public void Entry_names_are_the_file_names_of_file_mode_and_nothing_else()
     {
         Assert.Equal("node-sandbox%2Fbox.code-workspace", CodeWorkspaceDocument.Name("sandbox/box"));
-        Assert.Equal("sandbox/box", CodeWorkspaceDocument.NodeOf("node-sandbox%2Fbox.code-workspace"));
-        Assert.Equal("worker", CodeWorkspaceDocument.NodeOf("node-worker.code-workspace"));
+        Assert.Equal("sandbox/box", CodeWorkspaceDocument.KeyOf("node-sandbox%2Fbox.code-workspace"));
+        Assert.Equal(CodeWorkspaceDocument.AgentFilesKey, CodeWorkspaceDocument.KeyOf(CodeWorkspaceDocument.AgentFilesName));
+        Assert.Equal("worker", CodeWorkspaceDocument.KeyOf("node-worker.code-workspace"));
         foreach (var name in new[] { "foxwarm.code-workspace", "node-.code-workspace", "node-a/b.code-workspace", "node-sandbox%2fbox.code-workspace", "node-..%2F..%2Fx.code-workspace", "node-worker.code-workspace.migrated", "../node-worker.code-workspace" })
-            Assert.Null(CodeWorkspaceDocument.NodeOf(name));
+            Assert.Null(CodeWorkspaceDocument.KeyOf(name));
     }
 }

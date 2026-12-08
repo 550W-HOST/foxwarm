@@ -19,6 +19,8 @@ public sealed partial class HostedExportTests
         var workspaces = Path.Combine(fixture.DataRoot, "state", "vscode-web");
         Directory.CreateDirectory(workspaces);
         const string remote = "{\n  // Code keeps comments.\n  \"folders\": [{\"uri\": \"foxwarm://node+sandbox%2Fbox/work\"}]\n}\n";
+        const string agents = "{\"folders\":[{\"uri\":\"foxwarm://agent-files/main\"}]}";
+        await File.WriteAllTextAsync(Path.Combine(workspaces, "agent-files.code-workspace"), agents);
         const string resident = "{\"folders\":[],\"settings\":{\"files.autoSave\":\"off\"}}";
         await File.WriteAllTextAsync(Path.Combine(workspaces, "node-sandbox%2Fbox.code-workspace"), remote);
         await File.WriteAllTextAsync(Path.Combine(workspaces, "node-worker.code-workspace"), resident);
@@ -35,7 +37,8 @@ public sealed partial class HostedExportTests
         var tenant = new TenantDb(db.OpenApp(), await db.TenantIdAsync(slug), 0);
         var document = new CodeWorkspaceDocument(new PgStateDocuments(tenant).Open(StateDocumentName.CodeWorkspaces));
         var entries = document.All();
-        Assert.Equal(["sandbox/box", "worker"], entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(["@agent", "sandbox/box", "worker"], entries.Keys.Order(StringComparer.Ordinal));
+        Assert.Equal(agents, entries["@agent"].Text);
         Assert.Equal(remote, entries["sandbox/box"].Text);
         Assert.Equal(resident, entries["worker"].Text);
 
@@ -57,7 +60,8 @@ public sealed partial class HostedExportTests
         Assert.Equal(remote, await File.ReadAllTextAsync(Path.Combine(exported, "node-sandbox%2Fbox.code-workspace")));
         Assert.Equal(resident, await File.ReadAllTextAsync(Path.Combine(exported, "node-worker.code-workspace")));
         Assert.Equal(edited, await File.ReadAllTextAsync(Path.Combine(exported, "node-sandbox%2Fnew.code-workspace")));
-        Assert.Equal(3, Directory.GetFiles(exported).Length);
+        Assert.Equal(agents, await File.ReadAllTextAsync(Path.Combine(exported, "agent-files.code-workspace")));
+        Assert.Equal(4, Directory.GetFiles(exported).Length);
         Assert.False(File.Exists(Path.Combine(root, "state", "code-workspaces.json")));
     }
 }

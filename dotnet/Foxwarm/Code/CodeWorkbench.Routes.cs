@@ -1,4 +1,5 @@
 using System.Net;
+using Foxwarm.Sessions;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http.Features;
@@ -154,7 +155,13 @@ internal sealed partial class CodeWorkbench
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
         catch (Exception error) when (!context.Response.HasStarted)
         {
-            var mapped = (CodeServiceException)CodeServiceException.FileError(error);
+            var mapped = error switch
+            {
+                AgentFileConflictException => new CodeServiceException("FileExists", error.Message),
+                AgentStoreQuotaException => new CodeServiceException("PayloadTooLarge", error.Message),
+                AgentFilePathException or AgentFilePathTooLongException => new CodeServiceException("InvalidPath", error.Message),
+                _ => (CodeServiceException)CodeServiceException.FileError(error),
+            };
             context.Response.StatusCode = mapped.Status;
             await context.Response.WriteAsJsonAsync(
                 new JsonObject
@@ -211,8 +218,16 @@ internal sealed partial class CodeWorkbench
             );
     }
 
-    // A persisted workspace of a runtime without master (`foxwarm://workspace/<name>`), named by
-    // the `codeWorkspace` query. Only stat, read and write reach it.
+    private CodeAgentFiles? AgentTarget(HttpContext context)
+    {
+        if (!context.Request.Query.TryGetValue("agentFiles", out var paths)) return null;
+        if (context.Request.Query.ContainsKey(WorkspaceQuery) || context.Request.Query.ContainsKey("nodeId"))
+            throw new CodeServiceException("InvalidPath", "Choose one Code filesystem.");
+        if (agentStore is null) throw new CodeServiceException("UnsupportedOperation", "No Agent store is available.");
+        return CodeAgentFiles.Resolve(agentStore, paths.Count == 1 ? paths[0] : null);
+    }
+
+    // A persisted workspace document, separate from both Agent files and Node paths.
     private const string WorkspaceQuery = "codeWorkspace";
 
     private static void RefuseWorkspaceOperation(HttpContext context)
@@ -234,7 +249,7 @@ internal sealed partial class CodeWorkbench
                 "Code workspaces are files on master in this installation."
             );
         var nodeId =
-            names.Count == 1 ? CodeWorkspaceDocument.NodeOf(names[0]) : null;
+            names.Count == 1 ? CodeWorkspaceDocument.KeyOf(names[0]) : null;
         if (nodeId is null)
             throw new CodeServiceException("FileNotFound", "Code workspace not found.");
         RequireNode(nodeId);
@@ -358,6 +373,13 @@ internal sealed partial class CodeWorkbench
             context,
             async () =>
             {
+                if (code?.AgentTarget(context) is { } file)
+                {
+                    context.Response.ContentType = "application/octet-stream";
+                    context.Response.Headers.CacheControl = "no-store";
+                    await context.Response.Body.WriteAsync(await file.ReadAsync(context.RequestAborted), context.RequestAborted);
+                    return;
+                }
                 if (code?.ReadWorkspace(context) is { } workspace)
                 {
                     context.Response.ContentType = "application/octet-stream";
@@ -415,7 +437,7 @@ internal sealed partial class CodeWorkbench
                     async () =>
                         await Json(
                             context,
-                            WorkspaceTarget(context) is var (document, nodeId)
+                            AgentTarget(context) is { } file ? file.Stat() : WorkspaceTarget(context) is var (document, nodeId)
                                 ? CodeWorkspaceDocument.Stat(
                                     document.Read(nodeId)
                                         ?? throw new CodeServiceException(
@@ -440,7 +462,7 @@ internal sealed partial class CodeWorkbench
                     async () =>
                         await Json(
                             context,
-                            await Fs(
+                            AgentTarget(context) is { } file ? file.List() : await Fs(
                                 context,
                                 "read-directory",
                                 new JsonObject { ["path"] = Target(context) },
@@ -462,6 +484,11 @@ internal sealed partial class CodeWorkbench
                         var overwrite = CodeFileService.Bool(
                             JsonValue.Create(context.Request.Query["overwrite"].FirstOrDefault())
                         );
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.WriteAsync(context, create, overwrite));
+                            return;
+                        }
                         if (WorkspaceTarget(context) is var (document, nodeId))
                         {
                             await Json(
@@ -530,6 +557,11 @@ internal sealed partial class CodeWorkbench
                     async () =>
                     {
                         var body = await Body(context);
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.MutateAsync("create-directory", body, context.RequestAborted));
+                            return;
+                        }
                         var path = Target(context, body);
                         await Json(
                             context,
@@ -552,6 +584,11 @@ internal sealed partial class CodeWorkbench
                     async () =>
                     {
                         var body = await Body(context);
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.MutateAsync("delete", body, context.RequestAborted));
+                            return;
+                        }
                         var path = Target(context, body);
                         var recursive = CodeFileService.Bool(body["recursive"]);
                         await Json(
@@ -575,6 +612,11 @@ internal sealed partial class CodeWorkbench
                     async () =>
                     {
                         var body = await Body(context);
+                        if (AgentTarget(context) is { } file)
+                        {
+                            await Json(context, await file.MutateAsync("rename", body, context.RequestAborted));
+                            return;
+                        }
                         var oldPath = CodeFileService.PathValue(Text(body, "oldPath"));
                         var newPath = CodeFileService.PathValue(Text(body, "newPath"));
                         var overwrite = CodeFileService.Bool(body["overwrite"]);

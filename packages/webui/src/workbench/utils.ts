@@ -1,4 +1,4 @@
-import { codeTabId } from '../vscodeWeb'
+import { codeTabId, codeTitle } from '../vscodeWeb'
 import { isCoreNodeId } from '../../../shared/src/nodeIdentity'
 import type { WorkbenchLayoutNode, WorkbenchPaneNode, WorkbenchPersistedState, WorkbenchSplitNode, WorkbenchTab } from './types'
 
@@ -339,7 +339,7 @@ export function sanitizeTabsById(tabsById: Record<string, WorkbenchTab>, root: W
       return [[tabId, { id: sanitizedTab.id, type: 'agents', title: 'System', ...(section ? { section } : {}) } as WorkbenchTab]]
     }
     if (sanitizedTab.type === 'vscode') {
-      return [[tabId, { ...sanitizedTab, title: `Code · ${sanitizedTab.nodeId}` } as WorkbenchTab]]
+      return [[tabId, { ...sanitizedTab, title: codeTitle(sanitizedTab) } as WorkbenchTab]]
     }
     if (sanitizedTab.type === 'search') {
       const query = typeof sanitizedTab.searchSubmittedQuery === 'string' ? sanitizedTab.searchSubmittedQuery.trim() : ''
@@ -391,7 +391,7 @@ function migrateLegacyNodesTabs(state: WorkbenchPersistedState): WorkbenchPersis
 export function normalizePersistedWorkbenchState(persisted: WorkbenchPersistedState): WorkbenchPersistedState {
   let state = migrateLegacyNodesTabs(persisted)
   for (const [id, tab] of Object.entries(state.tabsById)) {
-    if (tab.type !== 'vscode') continue
+    if (tab.type !== 'vscode' || tab.agentFiles) continue
     const nodeId = isCoreNodeId(tab.nodeId) ? tab.nodeId : 'master'
     const nextId = codeTabId(nodeId)
     const tabsById = { ...state.tabsById }

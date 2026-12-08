@@ -33,6 +33,7 @@ export type AgentRegistryEntry = {
   inheritable: boolean
   restricted: boolean
   isolationMigration: { migratedAt: number | null; automatic: boolean; node: string | null; failClosed?: string } | null
+  startingNode?: string | null
   defaultNode: string | null
   defaultCwd: string | null
   sessionCount: number
@@ -218,6 +219,7 @@ export type SystemAgentsProps = {
   sessions: Session[]
   nodes: WebUiNodeTarget[]
   installDefaultNode: string | null
+  agentFiles: boolean
   installationPrompt: InstallationPrompt
   selectedId: string | null
   onSelect: (agentId: string) => void
@@ -253,7 +255,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fw-text-muted">
               <span>{agent.inherit ? rich('systemAgents.inspector.memoryFrom', { agent: <span className="text-fw-text-strong">{agent.inherit}</span> }) : t('systemAgents.inspector.ownMemory')}</span>
               {agent.createdBy ? <span>{rich('systemAgents.inspector.createdBy', { agent: <span className="text-fw-text-strong">{agent.createdBy}</span> })}</span> : null}
-              <span>{rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
+              <span>{agent.startingNode === null ? t('composer.node.none') : rich('systemAgents.inspector.startsOn', { node: <span className="text-fw-text-strong">{agent.startingNode || agent.defaultNode || props.installDefaultNode || 'master'}</span> })}</span>
             </div>
           </div>
           <button type="button" data-agent-new-session onClick={() => props.onCreateSession(agent.id)} className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-fw-text-strong px-2.5 py-1.5 text-xs font-medium text-fw-surface hover:bg-fw-text"><Plus className="h-3.5 w-3.5" />{t('systemAgents.newSession')}</button>
@@ -291,7 +293,7 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
               </p>
             </section>
           </div>
-        ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
+        ) : tab === 'prompt' ? <PromptLayers agent={agent} installation={props.installationPrompt} agentFiles={props.agentFiles} onOpen={props.onOpenInCode} onCreateInstallation={props.onCreateInstallationPrompt} onShowAgent={showAgent} />
           : tab === 'rules' ? <RuleLayers agent={agent} agents={props.agents} onSave={rules => props.onSave(agent.id, { rules })} onShowAgent={showAgent} onOpenSetupAuthorization={props.onOpenSetupAuthorization} />
           : <AgentSettingsPanel agent={agent} agents={props.agents} nodes={props.nodes} installDefaultNode={props.installDefaultNode} onSave={props.onSave} onDelete={props.onDelete} />}
       </div>

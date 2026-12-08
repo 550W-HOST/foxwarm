@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { codeWorkspaceDocumentName } from '../../../shared/src/codeWorkspace';
-import { parseFoxwarmUri } from './foxwarmUri';
+import { codeWorkspaceKey } from '../../../shared/src/codeFileTarget';
+import { fileTarget } from './foxwarmUri';
 import {
   normalizeConfigFilesResponse,
   normalizeWorkspaceRootsResponse,
@@ -121,13 +122,13 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
   async rename(oldUri: vscode.Uri, newUri: vscode.Uri, options: { readonly overwrite: boolean }): Promise<void> {
     FoxwarmFileSystemProvider.refuseWorkspace(oldUri);
     FoxwarmFileSystemProvider.refuseWorkspace(newUri);
-    const oldTarget = parseFoxwarmUri(oldUri);
-    const newTarget = parseFoxwarmUri(newUri);
-    if (oldTarget.nodeId !== newTarget.nodeId || oldTarget.namespace !== newTarget.namespace) {
+    const oldTarget = fileTarget(oldUri);
+    const newTarget = fileTarget(newUri);
+    if (codeWorkspaceKey(oldTarget) !== codeWorkspaceKey(newTarget)) {
       throw vscode.FileSystemError.NoPermissions(newUri);
     }
 
-    const response = await fetch(`${this.apiBase}/rename`, {
+    const response = await fetch(`${this.apiBase}/rename${oldTarget.agentFiles ? `?${queryString({ agentFiles: oldTarget.realPath })}` : ''}`, {
       method: 'POST',
       credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
@@ -188,8 +189,8 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
   private async fetch(uri: vscode.Uri, operation: string, init?: RequestInit & { query?: Record<string, string | number | boolean | undefined> }): Promise<Response> {
     const workspace = codeWorkspaceDocumentName(uri);
     const location = workspace ? { codeWorkspace: workspace } : (() => {
-      const target = parseFoxwarmUri(uri);
-      return { nodeId: target.nodeId, path: target.realPath };
+      const target = fileTarget(uri);
+      return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
     })();
     const query = queryString({ ...location, ...init?.query });
     const response = await fetch(`${this.apiBase}/${operation}?${query}`, {

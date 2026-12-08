@@ -144,7 +144,7 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
         return values;
     });
 
-    // Each Node's workspace becomes the file a file-mode runtime opens for it, byte for byte.
+    // Preserve Node and Agent files workspaces by their distinct file names, byte for byte.
     private void WriteCodeWorkspaces(string? text, CancellationToken ct)
     {
         var directory = Path.Combine(State, "vscode-web");
@@ -152,7 +152,7 @@ internal sealed partial class ExportRun(PostgresStorageContext source, string ro
         {
             ct.ThrowIfCancellationRequested();
             var name = Foxwarm.Code.CodeWorkspaceDocument.Name(nodeId);
-            if (Foxwarm.Code.CodeWorkspaceDocument.NodeOf(name) != nodeId)
+            if (Foxwarm.Code.CodeWorkspaceDocument.KeyOf(name) != nodeId)
                 throw new InvalidDataException("Invalid stored Code workspace Node.");
             Directory.CreateDirectory(directory);
             new AtomicJsonFile(directory, name).WriteTextPayload(entry.Text, ct);

@@ -1,7 +1,8 @@
+import { AGENT_FILES_DOCUMENT, codeFileUri, codeWorkspaceKey, type CodeFileOwner } from '../../../shared/src/codeFileTarget';
 import { codeWorkspaceDocumentName, codeWorkspaceNode } from '../../../shared/src/codeWorkspace';
 import * as vscode from 'vscode';
 import { FoxwarmFileSystemProvider } from './provider';
-import { buildFoxwarmNodeUriString, parseFoxwarmUri } from './foxwarmUri';
+import { buildFoxwarmNodeUriString, fileTarget, parseFoxwarmUri } from './foxwarmUri';
 import { normalizeFoxwarmOpenRequest, type FoxwarmOpenRequest, type NormalizedFoxwarmOpenRequest } from './openRequest';
 import { registerFoxwarmConfigSchemas } from './configSchemas';
 import {
@@ -19,21 +20,22 @@ export {
 } from './configSchemas';
 export { isExactWorkspaceRoot, normalizeConfigFilesResponse, normalizeWorkspaceRootsResponse } from './workspaceRoots';
 
-function getCurrentNodeId(): string {
+function currentOwner(): CodeFileOwner {
   const workspaceFile = vscode.workspace.workspaceFile;
   if (workspaceFile?.scheme === 'foxwarm') {
     const document = codeWorkspaceDocumentName(workspaceFile);
+    if (document === AGENT_FILES_DOCUMENT) return { agentFiles: true };
     const nodeId = codeWorkspaceNode(document ?? parseFoxwarmUri(workspaceFile).realPath);
-    if (nodeId) return nodeId;
+    if (nodeId) return { nodeId };
   }
   const folder = vscode.workspace.workspaceFolders?.[0];
   if (!folder) {
-    return 'master';
+    return { nodeId: 'master' };
   }
   try {
-    return parseFoxwarmUri(folder.uri).nodeId;
+    return fileTarget(folder.uri);
   } catch {
-    return 'master';
+    return { nodeId: 'master' };
   }
 }
 
@@ -43,7 +45,7 @@ function getCurrentPath(): string {
     return '/';
   }
   try {
-    return parseFoxwarmUri(folder.uri).realPath;
+    return fileTarget(folder.uri).realPath;
   } catch {
     return '/';
   }
@@ -75,14 +77,14 @@ function containsPath(root: string, path: string): boolean {
 async function addFoxwarmFolder(request: FoxwarmOpenRequest, name?: string): Promise<{ status: 'added' | 'existing'; uri: string }> {
   const normalized = normalizeFoxwarmOpenRequest(request);
   if (normalized.kind !== 'addFolder') throw new Error('Expected an addFolder request.');
-  const uri = vscode.Uri.parse(buildFoxwarmNodeUriString(normalized.nodeId, normalized.path));
+  const uri = vscode.Uri.parse(codeFileUri(normalized));
   const folders = await loadedWorkspaceFolders();
   const targetOf = (folder: vscode.WorkspaceFolder) => {
-    try { return parseFoxwarmUri(folder.uri); } catch { return undefined; }
+    try { return fileTarget(folder.uri); } catch { return undefined; }
   };
   const covering = folders.find(folder => {
     const target = targetOf(folder);
-    return target?.nodeId === normalized.nodeId && containsPath(target.realPath, normalized.path);
+    return target && codeWorkspaceKey(target) === codeWorkspaceKey(normalized) && containsPath(target.realPath, normalized.path);
   });
   const relabel = covering && name && targetOf(covering)?.realPath === normalized.path && covering.name !== name;
   if (covering && !relabel) {
@@ -91,10 +93,10 @@ async function addFoxwarmFolder(request: FoxwarmOpenRequest, name?: string): Pro
   }
   const retained = folders.filter(folder => {
     const target = targetOf(folder);
-    return target?.nodeId !== normalized.nodeId || !containsPath(normalized.path, target.realPath);
+    return !target || codeWorkspaceKey(target) !== codeWorkspaceKey(normalized) || !containsPath(normalized.path, target.realPath);
   }).map(folder => ({ uri: folder.uri, name: folder.name }));
   const insertAt = folders.findIndex(folder => !retained.some(item => item.uri === folder.uri));
-  retained.splice(insertAt < 0 ? retained.length : insertAt, 0, { uri, name: name || normalized.path.split('/').filter(Boolean).pop() || '/' });
+  retained.splice(insertAt < 0 ? retained.length : insertAt, 0, { uri, name: name || normalized.path.split('/').filter(Boolean).pop() || (normalized.agentFiles ? 'agents' : '/') });
   let listener: vscode.Disposable | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const changed = new Promise<void>((resolve, reject) => {
@@ -136,7 +138,7 @@ async function openManagedWorkspaceRoot(
     throw new Error(`${target.name} is not a directory: ${target.path}`);
   }
 
-  if (getCurrentNodeId() !== 'master') {
+  if (currentOwner().nodeId !== 'master') {
     await vscode.commands.executeCommand('foxwarm.routeCodeRequest', { kind: 'openManagedRoot', nodeId: 'master', path: target.path, root: kind });
     return { status: 'added', uri: uri.toString(true) };
   }
@@ -144,23 +146,24 @@ async function openManagedWorkspaceRoot(
 }
 
 async function openFoxwarmFolder(): Promise<void> {
+  const owner = currentOwner();
   const value = await vscode.window.showInputBox({
     title: 'Open Foxwarm Folder',
-    prompt: 'Absolute path on the current Foxwarm node.',
+    prompt: owner.agentFiles ? undefined : 'Absolute path on the current Foxwarm node.',
     value: getCurrentPath(),
     validateInput: (input) => input.startsWith('/') ? undefined : 'Use an absolute path, for example /app.',
   });
   if (!value) {
     return;
   }
-  await addFoxwarmFolder({ kind: 'addFolder', nodeId: getCurrentNodeId(), path: value });
+  await addFoxwarmFolder({ kind: 'addFolder', ...owner, path: value });
 }
 
 async function addExplorerFolderToWorkspace(uri: vscode.Uri): Promise<void> {
-  const target = parseFoxwarmUri(uri);
+  const target = fileTarget(uri);
   const stat = await vscode.workspace.fs.stat(uri);
   if ((stat.type & vscode.FileType.Directory) === 0) throw new Error(`${target.realPath} is not a directory.`);
-  await addFoxwarmFolder({ kind: 'addFolder', nodeId: target.nodeId, path: target.realPath });
+  await addFoxwarmFolder({ kind: 'addFolder', ...target, path: target.realPath });
 }
 
 // A file request that names a directory shows it in Explorer. An uncovered directory joins the
@@ -168,16 +171,16 @@ async function addExplorerFolderToWorkspace(uri: vscode.Uri): Promise<void> {
 async function revealFoxwarmDirectory(
   request: Extract<NormalizedFoxwarmOpenRequest, { kind: 'openFile' }>,
 ): Promise<{ status: 'revealed'; uri: string }> {
-  const uri = vscode.Uri.parse(buildFoxwarmNodeUriString(request.nodeId, request.path));
+  const uri = vscode.Uri.parse(codeFileUri(request));
   const covered = (await loadedWorkspaceFolders()).some(folder => {
     try {
-      const root = parseFoxwarmUri(folder.uri);
-      return root.nodeId === request.nodeId && containsPath(root.realPath, request.path);
+      const root = fileTarget(folder.uri);
+      return codeWorkspaceKey(root) === codeWorkspaceKey(request) && containsPath(root.realPath, request.path);
     } catch { return false; }
   });
   if (!covered) {
     const path = request.cwd && containsPath(request.cwd, request.path) ? request.cwd : request.path;
-    await addFoxwarmFolder({ kind: 'addFolder', nodeId: request.nodeId, path });
+    await addFoxwarmFolder({ ...request, kind: 'addFolder', path });
   }
   await revealWorkspaceRoot(uri);
   return { status: 'revealed', uri: uri.toString(true) };
@@ -189,20 +192,20 @@ async function openFoxwarmFile(
 ): Promise<{ status: 'opened' | 'revealed'; uri: string }> {
   const normalized = normalizeFoxwarmOpenRequest(request);
   if (normalized.kind !== 'openFile') throw new Error('Expected an openFile request.');
-  const uri = vscode.Uri.parse(buildFoxwarmNodeUriString(normalized.nodeId, normalized.path));
+  const uri = vscode.Uri.parse(codeFileUri(normalized));
   const stat = await vscode.workspace.fs.stat(uri);
   if ((stat.type & vscode.FileType.Directory) !== 0) return revealFoxwarmDirectory(normalized);
 
   const covered = vscode.workspace.workspaceFolders?.some(folder => {
     try {
-      const root = parseFoxwarmUri(folder.uri);
-      return root.nodeId === normalized.nodeId && containsPath(root.realPath, normalized.path);
+      const root = fileTarget(folder.uri);
+      return codeWorkspaceKey(root) === codeWorkspaceKey(normalized) && containsPath(root.realPath, normalized.path);
     } catch { return false; }
   });
   if (!covered) {
     const path = normalized.cwd && containsPath(normalized.cwd, normalized.path)
       ? normalized.cwd : normalized.path.slice(0, normalized.path.lastIndexOf('/')) || '/';
-    await addFoxwarmFolder({ kind: 'addFolder', nodeId: normalized.nodeId, path });
+    await addFoxwarmFolder({ ...normalized, kind: 'addFolder', path });
   }
 
   const existing = vscode.workspace.textDocuments.find((document) => document.uri.toString(true) === uri.toString(true));

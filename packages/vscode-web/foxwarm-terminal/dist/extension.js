@@ -48,6 +48,9 @@ function isCoreNodeId(value) {
   return typeof value === "string" && value.length <= MAX_CORE_NODE_ID_LENGTH && (/^[A-Za-z0-9._:-]{1,128}$/.test(value) || /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value));
 }
 
+// ../../shared/src/codeFileTarget.ts
+var AGENT_FILES_DOCUMENT = "agent-files.code-workspace";
+
 // ../../shared/src/codeWorkspace.ts
 var CODE_WORKSPACE_AUTHORITY = "workspace";
 function codeWorkspaceNode(path) {
@@ -70,7 +73,7 @@ function codeWorkspaceDocumentName(uri) {
   } catch {
     return void 0;
   }
-  return codeWorkspaceNode(name) ? name : void 0;
+  return name === AGENT_FILES_DOCUMENT || codeWorkspaceNode(name) ? name : void 0;
 }
 
 // src/foxwarmUri.ts

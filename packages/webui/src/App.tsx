@@ -1,4 +1,5 @@
 import { t } from './i18n'
+import { useI18n } from './i18n/react'
 import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
@@ -30,7 +31,8 @@ import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import type { SystemSection } from './components/SystemView'
 import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
-import { codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileTarget, type CodeTarget, type CodeOpenRequest } from './vscodeWeb'
+import { codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
+import { codeTitle, codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary } from './agentCreation'
 import { defaultNodeTarget, getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
@@ -440,8 +442,8 @@ function makeTerminalTabFromRecord(record: TerminalRegistryRecord): WorkbenchTab
   }
 }
 
-function makeVscodeWebTab(target: CodeTarget): WorkbenchTab {
-  return { id: codeTabId(target.nodeId), type: 'vscode', title: `Code · ${target.nodeId}`, nodeId: target.nodeId, path: target.path }
+function makeVscodeWebTab(target: CodeFolderTarget): WorkbenchTab {
+  return { id: codeTabId(codeWorkspaceKey(target)), type: 'vscode', title: codeTitle(target), path: target.path, ...(target.agentFiles ? { agentFiles: true } : { nodeId: target.nodeId }) }
 }
 
 function makeAgentsTab(section?: SystemSection): WorkbenchTab {
@@ -474,6 +476,7 @@ function isRestorableRouteTabId(tabId: string): boolean {
 }
 
 function App() {
+  const { locale } = useI18n()
   const initialRoute = getHashState()
 
   const [agents, setAgents] = useState<AgentSummary[]>([])
@@ -569,10 +572,10 @@ function App() {
   const focusedActiveTab = focusedActiveTabId ? (tabsById[focusedActiveTabId] || null) : null
   for (const tab of allTabs) {
     if (tab.type !== 'vscode') continue
-    let frame = codeFrames.get(tab.nodeId)
+    let frame = codeFrames.get(codeWorkspaceKey(tab))
     if (!frame) {
       frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, tab, { embedded: true }).toString())
-      codeFrames.set(tab.nodeId, frame)
+      codeFrames.set(codeWorkspaceKey(tab), frame)
     }
     const pane = findPaneContainingTab(root, tab.id)
     if (pane && (isMobile || !pane.collapsed) && pane.activeTabId === tab.id
@@ -849,13 +852,17 @@ function App() {
         }
         return
       }
+      if (tab.type === 'vscode' && tab.agentFiles && tab.title !== codeTitle(tab)) {
+        updateTab(tab.id, current => ({ ...current, title: codeTitle(tab) }))
+        return
+      }
       if (tab.type !== 'search') return
       const nextTitle = tab.searchSubmittedQuery?.trim() || 'History'
       if (tab.title !== nextTitle) {
         updateTab(tab.id, (current) => current.type === 'search' ? { ...current, title: nextTitle } : current)
       }
     })
-  }, [allTabs, sessions])
+  }, [allTabs, sessions, locale])
 
   // Tabs are views of terminals: the registry refreshes their titles, but neither adds a tab
   // for every running terminal nor removes a tab whose terminal ended (the view shows that).
@@ -1002,12 +1009,12 @@ function App() {
     writeCodeOpenInNewWindowPreference(localStorage, enabled)
   }
 
-  const requestEmbeddedCode = (target: CodeTarget, request: CodeOpenRequest): Promise<unknown> => {
+  const requestEmbeddedCode = (target: CodeFolderTarget, request: CodeOpenRequest): Promise<unknown> => {
     if (!codeMaster && target.nodeId === 'master') return Promise.reject(new Error(t('chat.codeLaunch.chooseNode')))
-    let frame = codeFrames.get(target.nodeId)
+    let frame = codeFrames.get(codeWorkspaceKey(target))
     if (!frame) {
       frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, request.kind === 'openCommit' ? undefined : target, { embedded: true, nodeId: target.nodeId }).toString())
-      codeFrames.set(target.nodeId, frame)
+      codeFrames.set(codeWorkspaceKey(target), frame)
     }
     const tab = makeVscodeWebTab(target)
     upsertTab(tab, { activate: true })
@@ -1020,7 +1027,7 @@ function App() {
     codeFrames.delete(nodeId)
   }
 
-  const openCode = (target: CodeTarget, forceNewWindow = false) => {
+  const openCode = (target: CodeFolderTarget, forceNewWindow = false) => {
     if (!codeMaster && target.nodeId === 'master') return
     if (codeOpenInNewWindow || forceNewWindow) {
       window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target).toString(), '_blank', 'noopener,noreferrer')
@@ -1032,9 +1039,9 @@ function App() {
     })
   }
 
-  const openCodeFile = (request: CodeFileTarget, workspaceTarget: CodeTarget) => {
-    const cwd = workspaceTarget.nodeId === request.nodeId ? workspaceTarget.path : undefined
-    const target = { nodeId: request.nodeId, path: cwd && (request.path === cwd || request.path.startsWith(cwd.replace(/\/$/, '') + '/')) ? cwd : request.path.slice(0, request.path.lastIndexOf('/')) || '/' }
+  const openCodeFile = (request: CodeFileRequest, workspaceTarget: CodeFolderTarget) => {
+    const cwd = codeWorkspaceKey(workspaceTarget) === codeWorkspaceKey(request) ? workspaceTarget.path : undefined
+    const target: CodeFolderTarget = { ...request, path: cwd && (request.path === cwd || request.path.startsWith(cwd.replace(/\/$/, '') + '/')) ? cwd : request.path.slice(0, request.path.lastIndexOf('/')) || '/' }
     const openFile = { ...request, cwd }
     if (codeOpenInNewWindow) {
       window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target, { openFile }).toString(), '_blank', 'noopener,noreferrer')
@@ -1351,7 +1358,7 @@ function App() {
       && stateBeforeClose.focusedPaneId === paneBeforeClose.id
 
     if (targetTab?.type === 'vscode') {
-      closeCodeFrame(targetTab.nodeId)
+      closeCodeFrame(codeWorkspaceKey(targetTab))
     }
 
     if (currentRouteTabIdRef.current === tabId) {
@@ -1429,7 +1436,7 @@ function App() {
       && stateBeforeMove.focusedPaneId === paneBeforeMove.id
 
     if (targetTab.type === 'vscode') {
-      closeCodeFrame(targetTab.nodeId)
+      closeCodeFrame(codeWorkspaceKey(targetTab))
     }
     if (currentRouteTabIdRef.current === tabId) {
       closingRouteTabIdsRef.current.add(tabId)
@@ -1822,9 +1829,8 @@ function App() {
             onOpenSetupAuthorization={() => openSetupView({ tab: 'authorization' })}
             nodeLaunch={nodeLaunch}
             nodePendingApprovals={isMobile ? undefined : nodePendingApprovals}
-            onOpenAgentMemory={!codeMaster ? undefined : (memoryRoot: string, filePath?: string) => {
-              const workspace = { nodeId: 'master', path: memoryRoot }
-              if (filePath) openCodeFile({ kind: 'openFile', nodeId: 'master', path: filePath }, workspace)
+            onOpenAgentMemory={(workspace, filePath) => {
+              if (filePath) openCodeFile({ ...workspace, kind: 'openFile', path: filePath }, workspace)
               else openCode(workspace)
             }}
           />
@@ -1852,7 +1858,7 @@ function App() {
     }
 
     if (tab.type === 'vscode') {
-      return <VscodeWebFrameHost frame={codeFrames.get(tab.nodeId)!} nodeId={tab.nodeId} />
+      return <VscodeWebFrameHost frame={codeFrames.get(codeWorkspaceKey(tab))!} nodeId={tab.nodeId} title={codeTitle(tab)} />
     }
 
     return (
@@ -2180,8 +2186,8 @@ function App() {
       && (!isMobile || (!showSessionList && pane.id === mobilePaneId))
     // History already retains hidden views; Code starts lazily then keeps its frame.
     // Ordinary tabs retain their existing semantic hide/unmount policy.
-    if (!visible && tab.type !== 'search' && !(tab.type === 'vscode' && codeFrames.get(tab.nodeId)?.started)) return null
-    if (tab.type === 'vscode' && !codeFrames.get(tab.nodeId)?.started) return null
+    if (!visible && tab.type !== 'search' && !(tab.type === 'vscode' && codeFrames.get(codeWorkspaceKey(tab))?.started)) return null
+    if (tab.type === 'vscode' && !codeFrames.get(codeWorkspaceKey(tab))?.started) return null
     const props = getPaneProps(pane.id, getPaneCollapseDirection(root, pane.id))!
     return <WorkbenchContentHost key={tab.id} {...props} tab={tab} visible={visible}
       navigationPending={pendingChatNavigation?.paneId === pane.id ? pendingChatNavigation : null}

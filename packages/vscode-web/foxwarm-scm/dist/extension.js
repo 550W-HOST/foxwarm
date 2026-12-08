@@ -380,7 +380,7 @@ function queryString2(params) {
   return search.toString();
 }
 function getFoxwarmWorkspaces() {
-  return (vscode2.workspace.workspaceFolders || []).filter((folder) => folder.uri.scheme === "foxwarm").map((folder) => {
+  return (vscode2.workspace.workspaceFolders || []).filter((folder) => folder.uri.scheme === "foxwarm" && folder.uri.authority !== "agent-files").map((folder) => {
     const target = parseFoxwarmUri(folder.uri);
     return { nodeId: target.nodeId, realPath: target.realPath, uri: folder.uri };
   }).sort((left, right) => right.realPath.length - left.realPath.length);

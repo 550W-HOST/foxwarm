@@ -2,6 +2,7 @@ import type en from '../en/workbench'
 import type { Translation } from '../types'
 
 const zh: Translation<typeof en> = {
+  'workbench.agentFiles': 'Code · Agent 文件',
   'workbench.nodeTarget.local': '{name} · 本机',
   'workbench.nodeTarget.localUnavailable': '{name} · 本机 · {reason}',
   'workbench.nodeTarget.online': '{name} · 在线',

@@ -1,0 +1,132 @@
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { join } from 'node:path'
+import { catalog } from './i18nCatalog.mjs'
+import { responsesSystemPrompt } from './ctlModelCalls.mjs'
+import { until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+
+export async function showAgentPrompt(page) {
+  await page.click('[data-sidebar-nav="system"]')
+  await page.waitForSelector('[data-system-tab="agents"]', { visible: true })
+  await page.click('[data-system-tab="agents"]')
+  await page.waitForSelector('[data-architecture-agent-id="main"]', { visible: true })
+  await page.click('[data-architecture-agent-id="main"]')
+  await page.click('[data-agent-tab="prompt"]')
+  await page.waitForSelector('[data-prompt-file="MEMORY.md"]', { visible: true })
+}
+
+export async function openPromptMemory(page, hosted) {
+  await page.click('[data-prompt-file="MEMORY.md"]')
+  const frame = await until(() => page.frames().find(frame => {
+    const url = new URL(frame.url() || 'about:blank')
+    return url.pathname.endsWith('/vscode-web/') && (hosted ? url.searchParams.has('agentFiles') : url.searchParams.get('nodeId') === 'master')
+  }), 'the memory file workbench')
+  await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('MEMORY.md')), { timeout: 60_000 })
+  await frame.waitForSelector('.editor-instance .view-lines', { visible: true })
+  await frame.waitForFunction(() => [...document.querySelectorAll('.explorer-folders-view .monaco-list-row')].some(row => row.textContent.includes('MEMORY.md')))
+  return frame
+}
+
+export async function checkHostedAgentFiles(page, api, env) {
+  const marker = 'Remember the blue notebook.'
+  // The authenticated filesystem protocol preserves bytes and store path spelling. Browser
+  // writes and Agent tools share the tenant limit, including through the non-owner front.
+  await page.evaluate(async () => {
+    const fs = async (operation, path, method = 'GET', data, expected = 200) => {
+      const query = new URLSearchParams({ agentFiles: path, create: '1', overwrite: '0' })
+      const response = await fetch(`api/vscode-web/fs/${operation}?${query}`, {
+        method, ...(data === undefined ? {} : data instanceof Uint8Array ? { body: data }
+          : { body: JSON.stringify(data), headers: { 'Content-Type': 'application/json' } }),
+      })
+      if (response.status !== expected) throw new Error(`${operation} ${path}: ${response.status}: ${await response.text()}`)
+      return response
+    }
+    await fs('create-directory', '/main/docs', 'POST', {})
+    await fs('create-directory', '/main/docs/notes', 'POST', {})
+    await fs('write-file', '/main/docs/notes/%2F #.bin', 'PUT', Uint8Array.of(0, 128, 255))
+    await fs('rename', '/main/docs/notes/%2F #.bin', 'POST', { newPath: '/main/docs/notes/file.bin' })
+    await fs('rename', '/main/docs/notes', 'POST', { newPath: '/main/docs/archive' })
+    const read = await fs('read-file', '/main/docs/archive/file.bin')
+    if (String(new Uint8Array(await read.arrayBuffer())) !== '0,128,255') throw new Error('The renamed file changed.')
+    await fs('write-file', '/main/docs/too-large', 'PUT', new Uint8Array(65537), 413)
+    await fs('stat', '/main/docs/too-large', 'GET', undefined, 404)
+    await fs('write-file', '/main/docs/../outside', 'PUT', Uint8Array.of(0), 400)
+    await fs('delete', '/main', 'POST', { recursive: true }, 403)
+    await fs('delete', '/main/docs/archive', 'POST', { recursive: true })
+    const listing = await (await fs('read-directory', '/main/docs')).json()
+    if (listing.entries.length) throw new Error('The deleted tree remains.')
+  })
+  const observations = []
+  const model = createServer(async (req, res) => {
+    let raw = ''; for await (const chunk of req) raw += chunk
+    const body = JSON.parse(raw)
+    const last = body.input?.filter(row => row.role === 'user').at(-1)
+    const key = /memory-check:(before|read|new)/.exec(JSON.stringify(last))?.[1]
+    const receipt = body.input?.find(row => row.type === 'function_call_output' && row.call_id === 'read-memory')
+    const read = body.tools?.length && key === 'read' && !receipt
+    if (key && body.tools?.length) observations.push({ key, prompt: responsesSystemPrompt(body), receipt })
+    const output = read
+      ? [{ type: 'function_call', call_id: 'read-memory', name: 'ctl', arguments: JSON.stringify({ command: 'memory read MEMORY.md' }) }]
+      : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'done-' + key }] }]
+    res.writeHead(200, { 'content-type': 'text/event-stream' })
+    res.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output } }) + '\n\n')
+  })
+  model.listen(0, '127.0.0.1'); await once(model, 'listening')
+  try {
+    const models = { default: 'mock/wire', providers: { mock: { providerType: 'openai-responses', apiKey: 'fixture', baseUrl: 'http://127.0.0.1:' + model.address().port, models: ['wire'] } } }
+    assert.equal((await api('POST', '/api/setup/models', { yaml: JSON.stringify(models) })).status, 200)
+    const turn = async (id, key) => {
+      if (key !== 'read') assert.equal((await api('POST', '/api/sessions', { agentId: 'main', sessionId: id })).status, 200)
+      assert.equal((await api('POST', `/api/sessions/${id}/message`, { text: 'memory-check:' + key })).status, 202)
+      await until(async () => {
+        const h = (await api('GET', `/api/sessions/${id}/history`)).body
+        return !h.session?.busy && h.messages?.some(row => row.parts?.some(part => part.text === 'done-' + key))
+      }, 'model turn ' + key)
+    }
+    await turn('memory-existing', 'before')
+    const before = observations.find(row => row.key === 'before').prompt
+    assert(before && !before.includes(marker))
+    for (const locale of ['en', 'zh-CN']) {
+      if (locale === 'zh-CN') {
+        await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+        await page.reload(); await waitForWebUiReady(page)
+      }
+      await showAgentPrompt(page)
+      assert.equal(await page.evaluate(() => document.documentElement.lang), locale)
+      const composer = await catalog('composer', locale)
+      assert((await page.$eval('[data-system-section="agents"]', e => e.textContent)).includes(composer.text('composer.node.none')))
+      const screenshots = process.env.FOXWARM_TEST_ARTIFACT_DIR
+      if (screenshots) await page.screenshot({ path: join(screenshots, `agent-prompt-${locale}.png`) })
+      const frame = await openPromptMemory(page, true)
+      if (locale === 'en') {
+        await frame.click('.editor-instance .view-lines')
+        await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
+        await page.keyboard.press('Enter'); await page.keyboard.type(marker)
+        const saved = page.waitForResponse(res => res.request().method() === 'PUT' && new URL(res.url()).searchParams.get('agentFiles') === '/main/memory/MEMORY.md')
+        await page.keyboard.down('Control'); await page.keyboard.press('S'); await page.keyboard.up('Control')
+        assert((await saved).ok())
+        await turn('memory-existing', 'read'); await turn('memory-new', 'new')
+        const reads = observations.filter(row => row.key === 'read')
+        assert(reads.every(row => row.prompt === before), 'existing Session keeps the exact prompt prefix')
+        assert(reads.some(row => JSON.stringify(row.receipt || '').includes(marker)), 'ctl memory read observes the saved bytes')
+        assert(observations.find(row => row.key === 'new').prompt.includes(marker), 'new Session builds its prompt from the edit')
+      }
+      if (screenshots) await page.screenshot({ path: join(screenshots, `agent-files-${locale}.png`) })
+    }
+    const stored = JSON.parse((await env.sql("SELECT text FROM state_documents WHERE name='code-workspaces'"))[0][0])
+    assert(JSON.parse(stored.workspaces['@agent'].text).folders.some(folder => folder.uri === 'foxwarm://agent-files/main'))
+    await showAgentPrompt(page)
+    const creation = page.waitForResponse(res => res.request().method() === 'PUT' && new URL(res.url()).searchParams.get('agentFiles') === '/00_SYSTEM.local.md')
+    await page.click('[data-prompt-installation-create]')
+    const created = await creation
+    assert(created.ok(), await created.text())
+    const frame = page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.has('agentFiles'))
+    await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('00_SYSTEM.local.md'))).catch(async error => {
+      console.error('Installation file open:', await frame.evaluate(() => document.querySelector('.monaco-workbench')?.innerText.slice(-2000)))
+      throw error
+    })
+    assert.equal((await api('GET', '/api/agents')).body.prompt.installation.exists, true)
+  } finally { model.closeAllConnections(); await new Promise(done => model.close(done)) }
+}

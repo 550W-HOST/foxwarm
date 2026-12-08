@@ -53,6 +53,19 @@ function isCoreNodeId(value) {
   return typeof value === "string" && value.length <= MAX_CORE_NODE_ID_LENGTH && (/^[A-Za-z0-9._:-]{1,128}$/.test(value) || /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value));
 }
 
+// ../../shared/src/codeFileTarget.ts
+var AGENT_FILES_WORKSPACE = "@agent";
+var AGENT_FILES_AUTHORITY = "agent-files";
+var AGENT_FILES_DOCUMENT = "agent-files.code-workspace";
+function codeWorkspaceKey(owner) {
+  return owner.agentFiles ? AGENT_FILES_WORKSPACE : owner.nodeId;
+}
+function codeFileUri(target) {
+  if (!target.path.startsWith("/") || !target.agentFiles && !isCoreNodeId(target.nodeId)) throw new Error("Invalid Code file target.");
+  const authority = target.agentFiles ? AGENT_FILES_AUTHORITY : `node+${encodeURIComponent(target.nodeId)}`;
+  return `foxwarm://${authority}${target.path.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 // ../../shared/src/codeWorkspace.ts
 var CODE_WORKSPACE_AUTHORITY = "workspace";
 function codeWorkspaceNode(path) {
@@ -75,7 +88,7 @@ function codeWorkspaceDocumentName(uri) {
   } catch {
     return void 0;
   }
-  return codeWorkspaceNode(name) ? name : void 0;
+  return name === AGENT_FILES_DOCUMENT || codeWorkspaceNode(name) ? name : void 0;
 }
 
 // src/extension.ts
@@ -127,6 +140,10 @@ function parseFoxwarmUri(uri) {
     realPath
   };
 }
+function fileTarget(uri) {
+  if (uri.scheme === "foxwarm" && uri.authority === AGENT_FILES_AUTHORITY) return { agentFiles: true, realPath: uri.path };
+  return parseFoxwarmUri(uri);
+}
 function buildFoxwarmNodeUriString(nodeId, realPath) {
   if (!isCoreNodeId(nodeId)) {
     throw new Error("nodeId must be a valid Core Node ID.");
@@ -140,11 +157,11 @@ function buildFoxwarmNodeUriString(nodeId, realPath) {
 }
 
 // src/openRequest.ts
-function normalizeFoxwarmAbsolutePath(value) {
+function normalizeFoxwarmAbsolutePath(value, preserveSpacing = false) {
   if (typeof value !== "string") {
     throw new Error("Foxwarm path must be a string.");
   }
-  const trimmed = value.trim();
+  const trimmed = preserveSpacing ? value : value.trim();
   if (!trimmed.startsWith("/") || trimmed.includes("\0")) {
     throw new Error("Foxwarm path must be an absolute POSIX path.");
   }
@@ -171,13 +188,13 @@ function normalizeFoxwarmOpenRequest(value) {
     throw new Error("Invalid Foxwarm open request.");
   }
   const request = value;
-  if (typeof request.nodeId !== "string" || !isCoreNodeId(request.nodeId)) {
+  if (request.agentFiles === true ? request.nodeId !== void 0 : !isCoreNodeId(request.nodeId)) {
     throw new Error("Foxwarm node id is invalid.");
   }
-  const nodeId = request.nodeId;
-  const path = normalizeFoxwarmAbsolutePath(request.path);
+  const owner = request.agentFiles === true ? { agentFiles: true } : { nodeId: request.nodeId };
+  const path = normalizeFoxwarmAbsolutePath(request.path, owner.agentFiles);
   if (request.kind === "addFolder") {
-    return { kind: "addFolder", nodeId, path };
+    return { kind: "addFolder", ...owner, path };
   }
   if (request.kind === "openFile") {
     const startLine = normalizeLine(request.startLine, "startLine");
@@ -191,9 +208,9 @@ function normalizeFoxwarmOpenRequest(value) {
     }
     return {
       kind: "openFile",
-      nodeId,
+      ...owner,
       path,
-      ...request.cwd !== void 0 ? { cwd: normalizeFoxwarmAbsolutePath(request.cwd) } : {},
+      ...request.cwd !== void 0 ? { cwd: normalizeFoxwarmAbsolutePath(request.cwd, owner.agentFiles) } : {},
       ...startLine !== void 0 ? { startLine } : {},
       ...startColumn !== void 0 ? { startColumn } : {},
       ...endLine !== void 0 ? { endLine } : {}
@@ -375,12 +392,12 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
   async rename(oldUri, newUri, options) {
     _FoxwarmFileSystemProvider.refuseWorkspace(oldUri);
     _FoxwarmFileSystemProvider.refuseWorkspace(newUri);
-    const oldTarget = parseFoxwarmUri(oldUri);
-    const newTarget = parseFoxwarmUri(newUri);
-    if (oldTarget.nodeId !== newTarget.nodeId || oldTarget.namespace !== newTarget.namespace) {
+    const oldTarget = fileTarget(oldUri);
+    const newTarget = fileTarget(newUri);
+    if (codeWorkspaceKey(oldTarget) !== codeWorkspaceKey(newTarget)) {
       throw vscode.FileSystemError.NoPermissions(newUri);
     }
-    const response = await fetch(`${this.apiBase}/rename`, {
+    const response = await fetch(`${this.apiBase}/rename${oldTarget.agentFiles ? `?${queryString({ agentFiles: oldTarget.realPath })}` : ""}`, {
       method: "POST",
       credentials: "include",
       headers: { "Content-Type": "application/json" },
@@ -433,8 +450,8 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
   async fetch(uri, operation, init) {
     const workspace2 = codeWorkspaceDocumentName(uri);
     const location = workspace2 ? { codeWorkspace: workspace2 } : (() => {
-      const target = parseFoxwarmUri(uri);
-      return { nodeId: target.nodeId, path: target.realPath };
+      const target = fileTarget(uri);
+      return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
     })();
     const query = queryString({ ...location, ...init?.query });
     const response = await fetch(`${this.apiBase}/${operation}?${query}`, {
@@ -1054,15 +1071,26 @@ var modelDefaultProperties = {
   providerImageOutputFormat: { enum: ["webp", "jpeg"], description: "Format used for optimized input images: webp, or jpeg with PNG for transparent images." },
   imageInput: { type: "boolean", default: true, description: "Whether the model accepts image input. When false, images stay in the Session but each request to this model sends a short text placeholder instead." }
 };
+var tokenRates = {
+  cached: { type: "number", minimum: 0, description: "USD per million cached input tokens." },
+  input: { type: "number", minimum: 0, description: "USD per million uncached input tokens." },
+  output: { type: "number", minimum: 0, description: "USD per million output tokens, including reasoning." },
+  cacheWrite: { type: "number", minimum: 0, description: "USD per million 30-minute cache-write tokens. Defaults to the input rate." },
+  cacheWrite12h: { type: "number", minimum: 0, description: "USD per million 12-hour cache-write tokens. Defaults to the input rate." }
+};
 var pricing = {
   type: "object",
   required: ["cached", "input", "output"],
   additionalProperties: false,
   description: "Estimated USD prices per million tokens. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.",
   properties: {
-    cached: { type: "number", minimum: 0, description: "USD per million cached input tokens." },
-    input: { type: "number", minimum: 0, description: "USD per million uncached input tokens." },
-    output: { type: "number", minimum: 0, description: "USD per million output tokens, including reasoning." }
+    ...tokenRates,
+    longContext: {
+      type: "object",
+      additionalProperties: false,
+      required: ["aboveInputTokens", "cached", "input", "output"],
+      properties: { aboveInputTokens: { type: "integer", minimum: 1, description: "Apply these rates to the whole request when total reported input exceeds this threshold." }, ...tokenRates }
+    }
   }
 };
 var modelOverrideProperties = {
@@ -1667,21 +1695,22 @@ async function registerFoxwarmConfigSchemas(files, extensions2 = vscode2.extensi
 }
 
 // src/extension.ts
-function getCurrentNodeId() {
+function currentOwner() {
   const workspaceFile = vscode3.workspace.workspaceFile;
   if (workspaceFile?.scheme === "foxwarm") {
     const document = codeWorkspaceDocumentName(workspaceFile);
+    if (document === AGENT_FILES_DOCUMENT) return { agentFiles: true };
     const nodeId = codeWorkspaceNode(document ?? parseFoxwarmUri(workspaceFile).realPath);
-    if (nodeId) return nodeId;
+    if (nodeId) return { nodeId };
   }
   const folder = vscode3.workspace.workspaceFolders?.[0];
   if (!folder) {
-    return "master";
+    return { nodeId: "master" };
   }
   try {
-    return parseFoxwarmUri(folder.uri).nodeId;
+    return fileTarget(folder.uri);
   } catch {
-    return "master";
+    return { nodeId: "master" };
   }
 }
 function getCurrentPath() {
@@ -1690,7 +1719,7 @@ function getCurrentPath() {
     return "/";
   }
   try {
-    return parseFoxwarmUri(folder.uri).realPath;
+    return fileTarget(folder.uri).realPath;
   } catch {
     return "/";
   }
@@ -1716,18 +1745,18 @@ function containsPath(root, path) {
 async function addFoxwarmFolder(request, name) {
   const normalized = normalizeFoxwarmOpenRequest(request);
   if (normalized.kind !== "addFolder") throw new Error("Expected an addFolder request.");
-  const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(normalized.nodeId, normalized.path));
+  const uri = vscode3.Uri.parse(codeFileUri(normalized));
   const folders = await loadedWorkspaceFolders();
   const targetOf = (folder) => {
     try {
-      return parseFoxwarmUri(folder.uri);
+      return fileTarget(folder.uri);
     } catch {
       return void 0;
     }
   };
   const covering = folders.find((folder) => {
     const target = targetOf(folder);
-    return target?.nodeId === normalized.nodeId && containsPath(target.realPath, normalized.path);
+    return target && codeWorkspaceKey(target) === codeWorkspaceKey(normalized) && containsPath(target.realPath, normalized.path);
   });
   const relabel = covering && name && targetOf(covering)?.realPath === normalized.path && covering.name !== name;
   if (covering && !relabel) {
@@ -1736,10 +1765,10 @@ async function addFoxwarmFolder(request, name) {
   }
   const retained = folders.filter((folder) => {
     const target = targetOf(folder);
-    return target?.nodeId !== normalized.nodeId || !containsPath(normalized.path, target.realPath);
+    return !target || codeWorkspaceKey(target) !== codeWorkspaceKey(normalized) || !containsPath(normalized.path, target.realPath);
   }).map((folder) => ({ uri: folder.uri, name: folder.name }));
   const insertAt = folders.findIndex((folder) => !retained.some((item) => item.uri === folder.uri));
-  retained.splice(insertAt < 0 ? retained.length : insertAt, 0, { uri, name: name || normalized.path.split("/").filter(Boolean).pop() || "/" });
+  retained.splice(insertAt < 0 ? retained.length : insertAt, 0, { uri, name: name || normalized.path.split("/").filter(Boolean).pop() || (normalized.agentFiles ? "agents" : "/") });
   let listener;
   let timer;
   const changed = new Promise((resolve, reject) => {
@@ -1776,43 +1805,44 @@ async function openManagedWorkspaceRoot(kind, provider) {
   if ((stat.type & vscode3.FileType.Directory) === 0) {
     throw new Error(`${target.name} is not a directory: ${target.path}`);
   }
-  if (getCurrentNodeId() !== "master") {
+  if (currentOwner().nodeId !== "master") {
     await vscode3.commands.executeCommand("foxwarm.routeCodeRequest", { kind: "openManagedRoot", nodeId: "master", path: target.path, root: kind });
     return { status: "added", uri: uri.toString(true) };
   }
   return addFoxwarmFolder({ kind: "addFolder", nodeId: "master", path: target.path }, target.name);
 }
 async function openFoxwarmFolder() {
+  const owner = currentOwner();
   const value = await vscode3.window.showInputBox({
     title: "Open Foxwarm Folder",
-    prompt: "Absolute path on the current Foxwarm node.",
+    prompt: owner.agentFiles ? void 0 : "Absolute path on the current Foxwarm node.",
     value: getCurrentPath(),
     validateInput: (input) => input.startsWith("/") ? void 0 : "Use an absolute path, for example /app."
   });
   if (!value) {
     return;
   }
-  await addFoxwarmFolder({ kind: "addFolder", nodeId: getCurrentNodeId(), path: value });
+  await addFoxwarmFolder({ kind: "addFolder", ...owner, path: value });
 }
 async function addExplorerFolderToWorkspace(uri) {
-  const target = parseFoxwarmUri(uri);
+  const target = fileTarget(uri);
   const stat = await vscode3.workspace.fs.stat(uri);
   if ((stat.type & vscode3.FileType.Directory) === 0) throw new Error(`${target.realPath} is not a directory.`);
-  await addFoxwarmFolder({ kind: "addFolder", nodeId: target.nodeId, path: target.realPath });
+  await addFoxwarmFolder({ kind: "addFolder", ...target, path: target.realPath });
 }
 async function revealFoxwarmDirectory(request) {
-  const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(request.nodeId, request.path));
+  const uri = vscode3.Uri.parse(codeFileUri(request));
   const covered = (await loadedWorkspaceFolders()).some((folder) => {
     try {
-      const root = parseFoxwarmUri(folder.uri);
-      return root.nodeId === request.nodeId && containsPath(root.realPath, request.path);
+      const root = fileTarget(folder.uri);
+      return codeWorkspaceKey(root) === codeWorkspaceKey(request) && containsPath(root.realPath, request.path);
     } catch {
       return false;
     }
   });
   if (!covered) {
     const path = request.cwd && containsPath(request.cwd, request.path) ? request.cwd : request.path;
-    await addFoxwarmFolder({ kind: "addFolder", nodeId: request.nodeId, path });
+    await addFoxwarmFolder({ ...request, kind: "addFolder", path });
   }
   await revealWorkspaceRoot(uri);
   return { status: "revealed", uri: uri.toString(true) };
@@ -1820,20 +1850,20 @@ async function revealFoxwarmDirectory(request) {
 async function openFoxwarmFile(request, provider) {
   const normalized = normalizeFoxwarmOpenRequest(request);
   if (normalized.kind !== "openFile") throw new Error("Expected an openFile request.");
-  const uri = vscode3.Uri.parse(buildFoxwarmNodeUriString(normalized.nodeId, normalized.path));
+  const uri = vscode3.Uri.parse(codeFileUri(normalized));
   const stat = await vscode3.workspace.fs.stat(uri);
   if ((stat.type & vscode3.FileType.Directory) !== 0) return revealFoxwarmDirectory(normalized);
   const covered = vscode3.workspace.workspaceFolders?.some((folder) => {
     try {
-      const root = parseFoxwarmUri(folder.uri);
-      return root.nodeId === normalized.nodeId && containsPath(root.realPath, normalized.path);
+      const root = fileTarget(folder.uri);
+      return codeWorkspaceKey(root) === codeWorkspaceKey(normalized) && containsPath(root.realPath, normalized.path);
     } catch {
       return false;
     }
   });
   if (!covered) {
     const path = normalized.cwd && containsPath(normalized.cwd, normalized.path) ? normalized.cwd : normalized.path.slice(0, normalized.path.lastIndexOf("/")) || "/";
-    await addFoxwarmFolder({ kind: "addFolder", nodeId: normalized.nodeId, path });
+    await addFoxwarmFolder({ ...normalized, kind: "addFolder", path });
   }
   const existing = vscode3.workspace.textDocuments.find((document2) => document2.uri.toString(true) === uri.toString(true));
   if (!existing?.isDirty) provider.notifyExternalChange(uri);

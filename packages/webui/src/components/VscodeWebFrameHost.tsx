@@ -95,14 +95,14 @@ export function useCodeFrames(open: (request: CodeOpenRequest) => void) {
   return frames
 }
 
-export default function VscodeWebFrameHost({ frame, nodeId }: { frame: CodeFrame; nodeId: string }) {
+export default function VscodeWebFrameHost({ frame, nodeId, title }: { frame: CodeFrame; nodeId?: string; title: string }) {
   const { active } = useDndContext()
   const { effectiveMode } = useTheme()
   return (
     <iframe
       ref={frame.iframeRef}
       src={frame.src}
-      title={`Code · ${nodeId}`}
+      title={title}
       allow="clipboard-read; clipboard-write"
       className="relative h-full w-full border-0 bg-fw-canvas"
       style={{ zIndex: 35, colorScheme: effectiveMode, pointerEvents: active ? 'none' : undefined }}

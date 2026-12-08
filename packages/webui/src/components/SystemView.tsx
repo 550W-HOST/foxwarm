@@ -13,7 +13,7 @@ import SystemActivity from './SystemActivity'
 import type { ActivityFilters } from '../activity'
 import type { UsagePeriod } from '../usageOverview'
 import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type AgentTab } from './SystemAgents'
-import type { InstallationPrompt } from './SystemAgentLayers'
+import { installationLocation, type InstallationPrompt, type OpenInCode } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { renderMetaBadge } from './SystemShared'
 import { buildAgentCreationBody, type AgentSettingsChanges } from '../agentCreation'
@@ -67,7 +67,7 @@ interface SystemViewProps {
   onCreateAgent?: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
   onCreateSession?: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code') => Promise<void>
   onAgentsChanged?: () => void | Promise<void>
-  onOpenAgentMemory?: (memoryRoot: string, filePath?: string) => void
+  onOpenAgentMemory?: OpenInCode
   /** Opens Setup on its Authorization tab. */
   onOpenSetupAuthorization?: () => void
   /** Opens the Agents section with this Agent's settings; a new nonce repeats the request. */
@@ -145,6 +145,7 @@ export default function SystemView({
   // An Agent request applies once; a remount doesn't replay it.
   const pendingAgentRequest = agentRequest && agentRequest.nonce !== agentSelectionMemory.request ? agentRequest : null
   const [selectedRegistryAgentId, setSelectedRegistryAgentId] = useState<string | null>(pendingAgentRequest?.agent || agentSelectionMemory.agent || 'main')
+  const [agentFiles, setAgentFiles] = useState(false)
   const [installationPrompt, setInstallationPrompt] = useState<InstallationPrompt>(null)
   const [agentTab, setAgentTab] = useState<AgentTab>(pendingAgentRequest ? 'settings' : agentSelectionMemory.tab)
   // Opening a file in Code replaces this tab's content; coming back restores the inspected Agent.
@@ -256,6 +257,7 @@ export default function SystemView({
       if (!response.ok) throw new Error(payload.error || t('common.requestFailed', { status: response.status }))
       const nextAgents = Array.isArray(payload.agents) ? payload.agents as AgentRegistryEntry[] : []
       setAgentRegistry(nextAgents)
+      setAgentFiles(payload.prompt?.agentFiles === true)
       setInstallationPrompt(payload.prompt?.installation || null)
       setSelectedRegistryAgentId(previous => previous && nextAgents.some(agent => agent.id === previous) ? previous : nextAgents.find(agent => agent.id === 'main')?.id || nextAgents[0]?.id || null)
       setAgentRegistryError('')
@@ -443,10 +445,9 @@ export default function SystemView({
     await loadAgentRegistry(); await onAgentsChanged?.()
   }
 
-  const openAgentMemory = (memoryRoot: string, filePath?: string) => {
-    if (onOpenAgentMemory) { onOpenAgentMemory(memoryRoot, filePath); return }
-    const workspace = { nodeId: 'master', path: memoryRoot }
-    window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, workspace, filePath ? { openFile: { kind: 'openFile', nodeId: 'master', path: filePath } } : undefined).toString(), '_blank', 'noopener,noreferrer')
+  const openAgentMemory: OpenInCode = (workspace, filePath) => {
+    if (onOpenAgentMemory) { onOpenAgentMemory(workspace, filePath); return }
+    window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, workspace, filePath ? { openFile: { ...workspace, kind: 'openFile', cwd: workspace.agentFiles ? workspace.path : undefined, path: filePath } } : undefined).toString(), '_blank', 'noopener,noreferrer')
   }
 
   const saveRegistryAgent = async (agentId: string, changes: AgentRegistryChanges) => {
@@ -491,7 +492,8 @@ export default function SystemView({
   // Creates the empty installation additions file through Code's file route, then opens it.
   const createInstallationPrompt = async () => {
     if (!installationPrompt) return
-    const params = new URLSearchParams({ nodeId: 'master', path: installationPrompt.path, create: 'true', overwrite: 'false' })
+    const target = installationLocation(installationPrompt.path, agentFiles)
+    const params = new URLSearchParams({ ...(target.workspace.agentFiles ? { agentFiles: target.path } : { nodeId: 'master', path: target.path }), create: 'true', overwrite: 'false' })
     const response = await fetch(`${API_BASE_PATH}/vscode-web/fs/write-file?${params}`, { method: 'PUT', body: new Uint8Array() })
     if (!response.ok) {
       const payload = await response.json().catch(() => ({}))
@@ -499,7 +501,7 @@ export default function SystemView({
       if (payload.code !== 'FileExists') throw new Error(payload.message || payload.error || t('system.agents.error.createFile', { status: response.status }))
     }
     await loadAgentRegistry()
-    openAgentMemory(installationPrompt.path.replace(/[\\/][^\\/]*$/, ''), installationPrompt.path)
+    openAgentMemory(target.workspace, target.path)
   }
   const tabClass = (active: boolean, kind = 'foxwarm-system-tab', touch = false) => `${kind} shrink-0 whitespace-nowrap rounded-md font-medium ${touch ? 'min-h-9 px-3.5 text-[13px]' : 'px-3 py-1 text-xs'} ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`
 
@@ -624,6 +626,7 @@ export default function SystemView({
         sessions={sessions}
         nodes={displayNodes}
         installDefaultNode={agentDefaultNode}
+        agentFiles={agentFiles}
         installationPrompt={installationPrompt}
         selectedId={selectedRegistryAgentId}
         onSelect={setSelectedRegistryAgentId}
