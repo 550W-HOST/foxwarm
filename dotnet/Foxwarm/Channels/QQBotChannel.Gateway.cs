@@ -58,6 +58,7 @@ internal sealed partial class QQBotChannel
             socket = null;
             latest.Clear();
             markdownDenied = false;
+            keyboardDenied = false;
             recent.Clear();
             passive.Clear();
             chains.Clear();
@@ -407,6 +408,8 @@ internal sealed partial class QQBotChannel
             && frame["d"] is JsonObject body
         )
             await RouteInboundAsync(type, body);
+        else if (type == "INTERACTION_CREATE" && frame["d"] is JsonObject interaction)
+            _ = ObserveAsync(InteractionAsync(interaction));
     }
 
     // Terminal closes and the closes that reject this bot's credentials, protocol use or intents.

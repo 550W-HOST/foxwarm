@@ -81,8 +81,17 @@ internal sealed partial class SessionManager
             throw new InvalidOperationException(
                 "The Session is stopping; the question was not asked."
             );
-        // External channels have no answer card; they receive the question as plain text.
-        BroadcastTransientText(owner, SessionQuestions.ChannelText(record));
+        // External channels have no answer card; they receive the question as text, and a channel
+        // that renders buttons may add the options of a single-select question.
+        BroadcastPrompt(
+            owner,
+            new(
+                "question",
+                id,
+                SessionQuestions.ChannelText(record),
+                SessionQuestions.ChannelChoices(record)
+            )
+        );
         return new(
             new JsonObject
             {

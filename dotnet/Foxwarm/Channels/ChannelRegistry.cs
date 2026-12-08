@@ -29,6 +29,73 @@ internal sealed record ChannelSendOptions(
     bool TurnSuspended = false
 );
 
+// One choice of a pending question or approval that a channel may offer as a button.
+// A message choice (a question option) stands for the user sending Label, or Number when the
+// platform cannot carry the label, as an ordinary message: the same input with the same
+// authorization as typing it. A callback choice (an approval decision) comes back through
+// MessageRouter.HandleExternalPressAsync with ChannelPress.Data(record, Id); Confirm is the
+// confirmation a channel should ask for before sending it.
+internal sealed record ChannelChoice(
+    string Id,
+    int Number,
+    string Label,
+    bool Primary,
+    bool Callback = false,
+    string? Confirm = null
+);
+
+// The data a callback button carries: the prompt's record and the choice. The Session is never
+// encoded; a press resolves through the current binding of the conversation it came from.
+internal static class ChannelPress
+{
+    private const string Prefix = "fw1:";
+
+    internal static string Data(string recordId, string choiceId) =>
+        Prefix + recordId + ":" + choiceId;
+
+    internal static bool TryParse(string? data, out string recordId, out string choiceId)
+    {
+        recordId = "";
+        choiceId = "";
+        if (data is null || !data.StartsWith(Prefix, StringComparison.Ordinal))
+            return false;
+        var rest = data[Prefix.Length..];
+        var colon = rest.IndexOf(':');
+        if (colon <= 0 || colon == rest.Length - 1)
+            return false;
+        recordId = rest[..colon];
+        choiceId = rest[(colon + 1)..];
+        return true;
+    }
+}
+
+internal enum ChannelPressStatus
+{
+    // The press decided the request.
+    Applied,
+
+    // The request is no longer pending, does not exist in the bound Session, or the press is not one of ours.
+    Stale,
+
+    // The sender may not decide.
+    NotAllowed,
+
+    // The server is stopping or the Session is unavailable.
+    Unavailable,
+}
+
+// The outcome of a press and, when the channel should answer in the conversation, the reply.
+internal sealed record ChannelPressResult(ChannelPressStatus Status, string? Reply = null);
+
+// A pending question or approval offered to a channel. Text is what every channel sends; Choices
+// are what a channel that renders buttons may add, empty when only text applies.
+internal sealed record ChannelPrompt(
+    string Kind,
+    string RecordId,
+    string Text,
+    IReadOnlyList<ChannelChoice> Choices
+);
+
 internal sealed record RegisteredChannel(
     string Type,
     Func<string, string, ChannelSendOptions, CancellationToken, Task> Send,
@@ -40,7 +107,9 @@ internal sealed record RegisteredChannel(
     // The conversation a requested conversation part delivers to (the flag: a file delivery),
     // computed by the function the transport's delivery uses; null when the transport can't
     // establish it before delivery. Absent: the transport delivers to the ID verbatim.
-    Func<string, bool, string?>? Conversation = null
+    Func<string, bool, string?>? Conversation = null,
+    // Sends a prompt with its choices. Absent: the prompt's text goes through Send.
+    Func<string, ChannelPrompt, CancellationToken, Task>? SendPrompt = null
 );
 
 // One transport registry. Persisted attachments and managed transport lifetimes have their own owners.

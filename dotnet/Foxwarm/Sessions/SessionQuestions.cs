@@ -558,6 +558,33 @@ internal static class SessionQuestions
         return builder.ToString();
     }
 
+    // The options a channel may offer as buttons: only for one waited, single-select question
+    // with options. Other question sets are answered by a reply, so their prompt is text alone.
+    internal static IReadOnlyList<Foxwarm.Channels.ChannelChoice> ChannelChoices(JsonObject record)
+    {
+        if (
+            SessionWait.Text(record["afterAsk"]) != "wait"
+            || record["questions"] is not JsonArray { Count: 1 } questions
+            || questions[0] is not JsonObject question
+            || SecretName(question) is not null
+            || question["multiSelect"]?.GetValue<bool>() == true
+            || question["options"] is not JsonArray options
+        )
+            return [];
+        return options
+            .OfType<JsonObject>()
+            .Select(
+                (option, index) =>
+                    new Foxwarm.Channels.ChannelChoice(
+                        (index + 1).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                        index + 1,
+                        SessionWait.Text(option["label"]) ?? "",
+                        option["recommended"]?.GetValue<bool>() == true
+                    )
+            )
+            .ToArray();
+    }
+
     /// <summary>Plain-text rendering for external channels, which have no answer card.</summary>
     internal static string ChannelText(JsonObject record)
     {

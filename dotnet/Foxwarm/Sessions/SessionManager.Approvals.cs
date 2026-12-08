@@ -202,8 +202,12 @@ internal sealed partial class SessionManager
                 "This Session is stopping. The call was not started."
             );
         }
-        // External channels cannot decide; they only learn that the WebUI has a request.
-        BroadcastTransientText(owner, ChannelApprovalText(required, record));
+        // External channels learn that the WebUI has a request; a channel that renders buttons
+        // may offer the decision, and MessageRouter.HandleExternalPressAsync decides who may.
+        BroadcastPrompt(
+            owner,
+            new("approval", id, ChannelApprovalText(required, record), ApprovalChoices)
+        );
         return new(
             id,
             required.Checks.Select(check => check.Fingerprint).ToHashSet(StringComparer.Ordinal),
@@ -213,6 +217,12 @@ internal sealed partial class SessionManager
             required.Stage
         );
     }
+
+    private static readonly Foxwarm.Channels.ChannelChoice[] ApprovalChoices =
+    [
+        new("approve", 1, "Approve", true, Callback: true, Confirm: "Approve this tool call?"),
+        new("reject", 2, "Reject", false, Callback: true),
+    ];
 
     // The one-line channel notice of a pending approval.
     internal static string ChannelApprovalText(

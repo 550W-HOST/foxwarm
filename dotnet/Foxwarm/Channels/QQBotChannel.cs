@@ -87,7 +87,8 @@ internal sealed partial class QQBotChannel : IManagedChannel
             SendAsync,
             SendFileAsync,
             TypingAsync,
-            Conversation: (conversation, _) => Parse(conversation) is var (kind, id) ? kind + ":" + id : null
+            Conversation: (conversation, _) => Parse(conversation) is var (kind, id) ? kind + ":" + id : null,
+            SendPrompt: SendPromptAsync
         );
     }
 
@@ -224,7 +225,8 @@ internal sealed partial class QQBotChannel : IManagedChannel
         JsonObject? body = null,
         CancellationToken token = default,
         int? maxBytes = null,
-        long? expected = null
+        long? expected = null,
+        HttpMethod? method = null
     )
     {
         for (var attempt = 0; ; attempt++)
@@ -235,7 +237,7 @@ internal sealed partial class QQBotChannel : IManagedChannel
             if (expected is { } fence)
                 RequireCurrent(fence);
             using var request = new HttpRequestMessage(
-                body is null ? HttpMethod.Get : HttpMethod.Post,
+                method ?? (body is null ? HttpMethod.Get : HttpMethod.Post),
                 ApiBase + path
             );
             request.Headers.Authorization = new AuthenticationHeaderValue("QQBot", credential);
