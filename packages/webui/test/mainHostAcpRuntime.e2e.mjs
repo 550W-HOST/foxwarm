@@ -20,6 +20,15 @@ try {
   const unknown = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'unknown', runtime: 'missing' })
   assert.equal(unknown.status, 400, JSON.stringify(unknown.body))
   assert.match(JSON.stringify(unknown.body), /configured: down, peer/)
+  // Claude Code is the built-in ACP runtime; without its adapter it is unavailable but creatable.
+  assert.equal(status.capabilities.claudeCode.available, false)
+  assert.match(status.capabilities.claudeCode.reason, /claudeCode\.adapter/)
+  const claude = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'claude', runtime: 'claude-code' })
+  assert.equal(claude.status, 200, JSON.stringify(claude.body))
+  const claudeRecord = (await fixture.api('GET', '/api/sessions')).body.sessions.find(session => session.id === 'claude')
+  assert.equal(claudeRecord.runtime, 'acp')
+  assert.equal(claudeRecord.runtimeName, 'claude-code')
+  assert.equal(claudeRecord.modelLabel, 'Managed by Claude Code')
 
   const page = await fixture.openApp()
   await (await page.waitForSelector(NEW_SESSION_DIALOG_TRIGGER)).click()

@@ -1,14 +1,14 @@
 import { t } from './i18n/core'
 
-/** Persisted model loop of a Session. An `acp` Session also reports its configured `runtimeName`. */
-export type SessionRuntimeKind = 'foxwarm' | 'claude-code' | 'acp'
+/** Persisted model loop of a Session. An `acp` Session also reports its `runtimeName`: `claude-code` or a configured ACP runtime. */
+export type SessionRuntimeKind = 'foxwarm' | 'acp'
 
 /** Creation choice: `foxwarm`, `claude-code` or the name of a configured ACP runtime. */
 export type SessionRuntimeSelection = string
 
 export type RuntimeChoice = { value: SessionRuntimeSelection; label: string; available: boolean }
 
-export const isExternalRuntime = (runtime: string | null | undefined) => runtime === 'claude-code' || runtime === 'acp'
+export const isExternalRuntime = (runtime: string | null | undefined) => runtime === 'acp'
 
 /** External runtimes offered by `/api/setup/status`, Claude Code first. */
 export function runtimeChoices(capabilities: unknown): RuntimeChoice[] {
@@ -25,9 +25,16 @@ export function runtimeChoices(capabilities: unknown): RuntimeChoice[] {
 
 /** Product label of an external Session, or null for a Foxwarm Session. */
 export function externalRuntimeLabel(session: { runtime?: string | null; runtimeName?: string | null } | null | undefined): string | null {
-  if (session?.runtime === 'claude-code') return 'Claude Code'
-  if (session?.runtime === 'acp') return session.runtimeName || 'ACP'
-  return null
+  if (session?.runtime !== 'acp') return null
+  return session.runtimeName === 'claude-code' ? 'Claude Code' : session.runtimeName || 'ACP'
+}
+
+export type ExternalRunResult = { cost?: { amount?: unknown; currency?: unknown }; total_cost_usd?: unknown }
+
+/** The agent's USD cost estimate for its context, as of its last completed run. */
+export function externalCostEstimate(result: ExternalRunResult | null | undefined): number | undefined {
+  const amount = result?.cost?.currency === 'USD' ? result.cost.amount : result?.total_cost_usd
+  return typeof amount === 'number' && Number.isFinite(amount) ? amount : undefined
 }
 
 export type AgentSummary = {

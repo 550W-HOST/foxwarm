@@ -1,4 +1,4 @@
-import type { SessionRuntimeKind } from '../agentCreation'
+import type { ExternalRunResult, SessionRuntimeKind } from '../agentCreation'
 import { isKnownCommand } from '../commandIngress'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { applyToolCallActivity, type ToolCallActivity, type ToolCallActivityEvent } from '../toolCallActivity'
@@ -55,7 +55,7 @@ type ChatSessionRecord = {
   runtime?: SessionRuntimeKind
   /** Configured ACP runtime name of an `acp` Session. */
   runtimeName?: string
-  externalRuntime?: { status?: string; model?: string; canContinue?: boolean; lastResult?: { total_cost_usd?: number } }
+  externalRuntime?: { status?: string; model?: string; canContinue?: boolean; lastResult?: ExternalRunResult }
   displayName?: string | null
   archived?: boolean
   currentNode?: string

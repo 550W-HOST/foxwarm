@@ -7,7 +7,7 @@ async function loadTypeScriptModule(relativePath) {
   return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
 }
 
-const { buildSessionCreationBody, externalRuntimeLabel, isExternalRuntime, runtimeChoices } = await loadTypeScriptModule('../src/agentCreation.ts')
+const { buildSessionCreationBody, externalCostEstimate, externalRuntimeLabel, isExternalRuntime, runtimeChoices } = await loadTypeScriptModule('../src/agentCreation.ts')
 
 test('runtime choices list Claude Code, then configured ACP runtimes by name', () => {
   assert.deepEqual(runtimeChoices({
@@ -26,12 +26,19 @@ test('runtime choices list Claude Code, then configured ACP runtimes by name', (
 })
 
 test('external Sessions are labelled by runtime and ACP runtime name', () => {
-  assert.equal(externalRuntimeLabel({ runtime: 'claude-code' }), 'Claude Code')
+  assert.equal(externalRuntimeLabel({ runtime: 'acp', runtimeName: 'claude-code' }), 'Claude Code')
   assert.equal(externalRuntimeLabel({ runtime: 'acp', runtimeName: 'agy' }), 'agy')
   assert.equal(externalRuntimeLabel({ runtime: 'foxwarm' }), null)
   assert.equal(externalRuntimeLabel(undefined), null)
   assert.equal(isExternalRuntime('acp'), true)
   assert.equal(isExternalRuntime('foxwarm'), false)
+})
+
+test('the cost estimate reads the agent cost, or the cost of a run before the ACP runtime', () => {
+  assert.equal(externalCostEstimate({ cost: { amount: 0.25, currency: 'USD' } }), 0.25)
+  assert.equal(externalCostEstimate({ cost: { amount: 3, currency: 'EUR' } }), undefined)
+  assert.equal(externalCostEstimate({ total_cost_usd: 1.25 }), 1.25)
+  assert.equal(externalCostEstimate(undefined), undefined)
 })
 
 test('creation sends an ACP runtime name as the runtime selection', () => {

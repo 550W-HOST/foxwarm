@@ -1,4 +1,4 @@
-import { externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
+import { externalCostEstimate, externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { getLastSessionFailure } from '../sessionNotices'
 import { CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
@@ -2198,7 +2198,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
         externalRuntimeLabel={externalRuntimeLabel(sessionRecord)}
-        externalCostEstimate={sessionRecord?.externalRuntime?.lastResult?.total_cost_usd}
+        externalCostEstimate={externalCostEstimate(sessionRecord?.externalRuntime?.lastResult)}
         webUiIdentityMode={webUiIdentityMode}
         currentNode={sessionRecord?.currentNode}
         onChangeNode={updateSessionNode}
