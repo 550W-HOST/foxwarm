@@ -898,6 +898,43 @@ internal sealed class TaskStore : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// The open or active Tasks a Session owns, under any of its identities, with their creator.
+    /// </summary>
+    internal IReadOnlyList<JsonObject> OpenOwnedTasks(string ownerSessionId)
+    {
+        var result = new List<JsonObject>();
+        if (!File.Exists(path))
+            return result;
+        var references = References(ownerSessionId).Distinct(StringComparer.Ordinal).ToArray();
+        if (references.Length == 0)
+            return result;
+        lock (gate)
+        {
+            var db = Open();
+            using var cmd = db.CreateCommand();
+            var names = references.Select((_, index) => "$o" + index).ToArray();
+            cmd.CommandText =
+                $"SELECT id,title,createdByKind,createdBySessionId FROM tasks WHERE status IN ('open','active') AND ownerSessionId IN ({string.Join(",", names)}) ORDER BY createdAt,id";
+            for (var index = 0; index < references.Length; index++)
+                Add(cmd, names[index], references[index]);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                result.Add(
+                    new JsonObject
+                    {
+                        ["id"] = reader.GetString(0),
+                        ["title"] = reader.GetString(1),
+                        ["createdByKind"] = reader.GetString(2),
+                        ["createdBySessionId"] = reader.IsDBNull(3)
+                            ? null
+                            : Canonical(reader.GetString(3)),
+                    }
+                );
+        }
+        return result;
+    }
+
     // Status only, for surfaces that must not expose Task content. Unknown IDs are absent.
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids)
     {

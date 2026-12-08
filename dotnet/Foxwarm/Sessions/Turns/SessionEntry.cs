@@ -65,6 +65,9 @@ public sealed class SessionEntry
     /// <summary>Who started the current turn: the latest committed input that names a starter.</summary>
     internal ToolEffectInitiator? ActivityInitiator { get; set; }
     internal Func<Task>? TurnStopped { get; set; }
+
+    /// <summary>Runs after a turn's release committed the <c>llm-failed</c> state.</summary>
+    internal Func<Task>? TurnFailed { get; set; }
     internal Func<JsonObject, Task>? AssistantCommitted { get; set; }
     internal Func<Foxwarm.Models.ModelRetryEvent, bool, bool, Task>? RetryPresented { get; set; }
     internal Func<IDisposable>? MutationAdmission { get; set; }

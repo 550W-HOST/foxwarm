@@ -639,6 +639,34 @@ internal sealed partial class SessionManager : IAsyncDisposable
         TopologyChanged?.Invoke();
     }
 
+    // Detached: the owner's processor is still finishing its turn, and the delivery commits to
+    // the creators' Sessions.
+    private void NotifyTaskOwnerInterrupted(SessionOwner owner, bool failed)
+    {
+        if (!Accepting || IsDeletionClaimed(owner.Id))
+            return;
+        var error = failed ? owner.Entry.LastBackgroundProcessorFailure?.Message : null;
+        var pending = Task.Run(() => Tasks.NotifyOwnerInterruptedAsync(owner.Id, failed, error));
+        lock (taskOwnerNotifications)
+            taskOwnerNotifications.Add(pending);
+        _ = pending.ContinueWith(
+            done =>
+            {
+                lock (taskOwnerNotifications)
+                    taskOwnerNotifications.Remove(done);
+            },
+            TaskScheduler.Default
+        );
+    }
+
+    private readonly HashSet<Task> taskOwnerNotifications = [];
+
+    private Task DrainTaskOwnerNotificationsAsync()
+    {
+        lock (taskOwnerNotifications)
+            return Task.WhenAll(taskOwnerNotifications.ToArray());
+    }
+
     private void WaitTransition(string id)
     {
         if (!IsDeletionClaimed(id))
@@ -656,7 +684,16 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);
-        owner.Entry.TurnStopped = () => ChannelStoppedAsync(owner);
+        owner.Entry.TurnStopped = async () =>
+        {
+            await ChannelStoppedAsync(owner);
+            NotifyTaskOwnerInterrupted(owner, failed: false);
+        };
+        owner.Entry.TurnFailed = () =>
+        {
+            NotifyTaskOwnerInterrupted(owner, failed: true);
+            return Task.CompletedTask;
+        };
         owner.Entry.AssistantCommitted = message => ChannelAssistantCommittedAsync(owner, message);
         owner.Entry.RetryPresented = (retry, initial, same) =>
             ChannelRetryAsync(owner, retry, initial, same);
@@ -881,6 +918,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             )
         );
         await Task.WhenAll(current.Select(session => session.DrainForegroundAsync()));
+        // Deliveries are best-effort: one that meets the closed host only logs.
+        await DrainTaskOwnerNotificationsAsync();
         phases?.Mark("turnDrain");
         await DrainCopyTransfersAsync();
         await waitTimeouts.DrainAsync();

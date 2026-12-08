@@ -610,6 +610,7 @@ public sealed partial class LocalSessionTurnHost
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var beforeBusy = false;
         var beforeLlmFailed = false;
+        var markedLlmFailed = false;
         long? beforeBusyStartedAt = null;
         object? beforeToken = null;
         List<QueueItem>? beforeQueue = null;
@@ -620,7 +621,10 @@ public sealed partial class LocalSessionTurnHost
             beforeBusy = state.Busy;
             beforeLlmFailed = state.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (llmFailed && !state.Stopping && !entry.ShutdownCancellationRequested)
+            {
                 state.Meta["llmFailed"] = true;
+                markedLlmFailed = true;
+            }
             beforeBusyStartedAt = state.BusyStartedAt;
             beforeToken = state.RequestToken;
             if (releaseHeld && !state.Stopping && state.Queue.Any(item => item.Held))
@@ -663,6 +667,8 @@ public sealed partial class LocalSessionTurnHost
         }
         releaseForeground?.Invoke();
         entry.InvokeCommitted(entry.Snapshot());
+        if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
+            await turnFailed().ConfigureAwait(false);
     }
 
     // Undoes an uncommitted release: each released item that is still queued becomes held again.
