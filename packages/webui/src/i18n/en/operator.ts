@@ -164,6 +164,7 @@ export default {
 
   'operator.delete.title': 'Delete tenant',
   'operator.delete.hint': 'Permanently removes the tenant and all its data.',
+  'operator.delete.suspendFirst': 'Suspend the tenant before deleting it.',
   'operator.delete.open': 'Delete tenant…',
   'operator.delete.dialogTitle': 'Delete {slug}?',
   'operator.delete.warning': 'This permanently removes the tenant, its Sessions, files and settings. It can’t be undone.',

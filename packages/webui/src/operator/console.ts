@@ -134,7 +134,6 @@ const staticText: Array<[string, PlainKey]> = [
   ['accessHint', 'operator.access.hint'],
   ['rotate', 'operator.access.rotate'],
   ['deleteHeading', 'operator.delete.title'],
-  ['deleteHint', 'operator.delete.hint'],
   ['delete', 'operator.delete.open'],
   ['createTitle', 'operator.create.title'],
   ['slugLabel', 'operator.create.slug'],
@@ -399,7 +398,9 @@ function showTenant(tenant: Tenant | null | undefined, fill = true) {
   $<HTMLFieldSetElement>('fields').disabled = input('save').disabled = deleting
   $('grantsSection').hidden = deleting
   input('rotate').disabled = !active
-  input('delete').disabled = deleting
+  // The operator deletes only suspended tenants; an active one must be suspended first.
+  input('delete').disabled = tenant.state !== 'suspended'
+  $('deleteHint').textContent = text(active ? 'operator.delete.suspendFirst' : 'operator.delete.hint')
   renderGrants(false)
   if (!fill) return
   for (const [key, field] of limitInputs) field.value = String(tenant.limits?.[key] ?? '')

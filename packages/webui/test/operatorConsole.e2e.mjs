@@ -117,6 +117,11 @@ function operatorFixture() {
       return
     }
     if ((match = /^tenants\/([a-z0-9-]+)$/.exec(path)) && req.method === 'DELETE') {
+      if (match[1] === 'alpha' && op.state === 'active') {
+        res.writeHead(409)
+        res.end('{"error":"Suspend the tenant before deleting it."}')
+        return
+      }
       op.deleted.push(match[1])
       res.writeHead(202)
       res.end('{}')
@@ -421,7 +426,13 @@ test('operator console creates a tenant, shows its setup token once, edits budge
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('#tokenDialog').open && !document.querySelector('#issuedToken').value)
 
-    // Deletion is confirmed by typing the slug.
+    // Deletion is offered once the tenant is suspended, and confirmed by typing the slug.
+    assert.equal(await page.$eval('#delete', (e) => e.disabled), true)
+    assert.equal(await page.$eval('#deleteHint', (e) => e.textContent), en.text('operator.delete.suspendFirst'))
+    await page.click('#stateAction')
+    await page.waitForFunction(() => !document.querySelector('#delete').disabled)
+    assert.equal(op.state, 'suspended')
+    assert.equal(await page.$eval('#deleteHint', (e) => e.textContent), en.text('operator.delete.hint'))
     await page.click('#delete')
     assert.equal(await page.$eval('#deleteTitle', (e) => e.textContent), en.text('operator.delete.dialogTitle', { slug: 'alpha' }))
     assert.equal(await page.$eval('#deleteSubmit', (e) => e.disabled), true)
@@ -499,6 +510,8 @@ test('operator console follows the stored language, then the browser language, a
     assert.equal(await page.$eval('#newTenant', (e) => e.textContent), zh.text('operator.create.open'))
     assert.equal(await page.$eval('#language', (e) => e.getAttribute('aria-label')), zhLanguage.text('language.title'))
     assert.equal(await page.$eval('#stateAction', (e) => e.textContent), zh.text('operator.state.suspend'))
+    assert.equal(await page.$eval('#deleteHint', (e) => e.textContent), zh.text('operator.delete.suspendFirst'))
+    assert.equal(await page.$eval('#delete', (e) => e.disabled), true)
     assert.equal(await page.$eval('#colSpend', (e) => e.textContent), zh.text('operator.tenants.spend'))
     assert.match(await page.$eval('#platformUsage', (e) => e.textContent), zh.pattern('operator.platform.usage', { spent: '$3.42', budget: '$20.00' }))
     assert.equal(

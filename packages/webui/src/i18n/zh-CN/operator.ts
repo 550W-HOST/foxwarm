@@ -165,6 +165,7 @@ const zh: Translation<typeof en> = {
 
   'operator.delete.title': '删除租户',
   'operator.delete.hint': '永久删除该租户及其全部数据。',
+  'operator.delete.suspendFirst': '请先暂停租户，再删除。',
   'operator.delete.open': '删除租户…',
   'operator.delete.dialogTitle': '删除 {slug}？',
   'operator.delete.warning': '这会永久删除该租户及其会话、文件和设置，无法撤销。',
