@@ -118,6 +118,22 @@ export async function checkHostedAgentFiles(page, api, env) {
     const stored = JSON.parse((await env.sql("SELECT text FROM state_documents WHERE name='code-workspaces'"))[0][0])
     assert(JSON.parse(stored.workspaces['@agent'].text).folders.some(folder => folder.uri === 'foxwarm://agent-files/main'))
     await showAgentPrompt(page)
+    // The owner can refuse one of Code's parallel Explorer/editor reads before dispatch.
+    // Exercise recovery in the already-open workbench without replaying the create request.
+    const installationRead = req => {
+      const url = new URL(req.url())
+      return url.pathname.endsWith('/fs/read-file') && url.searchParams.get('agentFiles') === '/00_SYSTEM.local.md'
+    }
+    let refused = false
+    await page.setRequestInterception(true)
+    const rejectFirstRead = req => {
+      if (!refused && installationRead(req)) {
+        refused = true
+        return req.respond({ status: 429, headers: { 'Retry-After': '1' }, contentType: 'application/json', body: JSON.stringify({ error: 'Too many requests.' }) })
+      }
+      return req.continue()
+    }
+    page.on('request', rejectFirstRead)
     const creation = page.waitForResponse(res => res.request().method() === 'PUT' && new URL(res.url()).searchParams.get('agentFiles') === '/00_SYSTEM.local.md')
     await page.click('[data-prompt-installation-create]')
     const created = await creation
@@ -127,6 +143,9 @@ export async function checkHostedAgentFiles(page, api, env) {
       console.error('Installation file open:', await frame.evaluate(() => document.querySelector('.monaco-workbench')?.innerText.slice(-2000)))
       throw error
     })
+    assert(refused, 'exercised an admission refusal on the installation file read')
+    await page.setRequestInterception(false)
+    page.off('request', rejectFirstRead)
     assert.equal((await api('GET', '/api/agents')).body.prompt.installation.exists, true)
   } finally { model.closeAllConnections(); await new Promise(done => model.close(done)) }
 }

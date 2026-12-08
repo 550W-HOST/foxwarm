@@ -34,6 +34,23 @@ function queryString(params: Record<string, string | number | boolean | undefine
   return search.toString();
 }
 
+// An Explorer refresh and several editor opens can consume the hosted tenant's request burst.
+// Retry only reads, after the owner's delay; sustained pressure still reaches the caller.
+async function fetchRead(url: string): Promise<Response> {
+  let remainingSeconds = 5;
+  for (;;) {
+    const response = await fetch(url, { credentials: 'include' });
+    if (response.status !== 429) return response;
+    const retryAfter = response.headers.get('Retry-After');
+    if (!retryAfter || !/^\d+$/.test(retryAfter)) return response;
+    const seconds = Number(retryAfter);
+    if (seconds < 1 || seconds > remainingSeconds) return response;
+    remainingSeconds -= seconds;
+    await response.body?.cancel();
+    await new Promise(resolve => setTimeout(resolve, seconds * 1000));
+  }
+}
+
 function mapFileSystemError(uri: vscode.Uri, status: number, code?: string, message?: string): vscode.FileSystemError {
   // Keep the VS Code error code, but do not replace an actionable backend cause
   // with only a resource URI (which is all an open-request alert can display).
@@ -159,7 +176,7 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
   }
 
   private async getWorkspaceMetadata(): Promise<unknown> {
-    const response = await fetch(`${this.apiBase}/workspace-roots`, { credentials: 'include' });
+    const response = await fetchRead(`${this.apiBase}/workspace-roots`);
     if (!response.ok) {
       let message = `Foxwarm workspace root request failed (${response.status}).`;
       try {
@@ -193,10 +210,8 @@ export class FoxwarmFileSystemProvider implements vscode.FileSystemProvider {
       return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
     })();
     const query = queryString({ ...location, ...init?.query });
-    const response = await fetch(`${this.apiBase}/${operation}?${query}`, {
-      ...init,
-      credentials: 'include',
-    });
+    const url = `${this.apiBase}/${operation}?${query}`;
+    const response = init ? await fetch(url, { ...init, credentials: 'include' }) : await fetchRead(url);
     await this.ensureOk(uri, response);
     return response;
   }

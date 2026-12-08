@@ -316,6 +316,20 @@ function queryString(params) {
   }
   return search.toString();
 }
+async function fetchRead(url) {
+  let remainingSeconds = 5;
+  for (; ; ) {
+    const response = await fetch(url, { credentials: "include" });
+    if (response.status !== 429) return response;
+    const retryAfter = response.headers.get("Retry-After");
+    if (!retryAfter || !/^\d+$/.test(retryAfter)) return response;
+    const seconds = Number(retryAfter);
+    if (seconds < 1 || seconds > remainingSeconds) return response;
+    remainingSeconds -= seconds;
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1e3));
+  }
+}
 function mapFileSystemError(uri, status, code, message) {
   const detail = message ? `${message}
 
@@ -424,7 +438,7 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
     return normalizeConfigFilesResponse(await this.getWorkspaceMetadata());
   }
   async getWorkspaceMetadata() {
-    const response = await fetch(`${this.apiBase}/workspace-roots`, { credentials: "include" });
+    const response = await fetchRead(`${this.apiBase}/workspace-roots`);
     if (!response.ok) {
       let message = `Foxwarm workspace root request failed (${response.status}).`;
       try {
@@ -454,10 +468,8 @@ var FoxwarmFileSystemProvider = class _FoxwarmFileSystemProvider {
       return target.agentFiles ? { agentFiles: target.realPath } : { nodeId: target.nodeId, path: target.realPath };
     })();
     const query = queryString({ ...location, ...init?.query });
-    const response = await fetch(`${this.apiBase}/${operation}?${query}`, {
-      ...init,
-      credentials: "include"
-    });
+    const url = `${this.apiBase}/${operation}?${query}`;
+    const response = init ? await fetch(url, { ...init, credentials: "include" }) : await fetchRead(url);
     await this.ensureOk(uri, response);
     return response;
   }
@@ -1082,9 +1094,24 @@ var pricing = {
   type: "object",
   required: ["cached", "input", "output"],
   additionalProperties: false,
-  description: "Estimated USD prices per million tokens. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.",
+  description: "Estimated USD rates for one concrete model. Token rates are per million tokens; web search is per billable call. Set cached, input and output. Price changes apply to new requests.",
   properties: {
     ...tokenRates,
+    webSearchPerCall: { type: "number", minimum: 0, description: "USD per billable web search request." },
+    imageGeneration: {
+      type: "object",
+      additionalProperties: false,
+      required: ["model", "textInput", "cachedTextInput", "imageInput", "cachedImageInput", "imageOutput"],
+      description: "Responses image tool prices in USD per million tokens, for the named imageGeneration.model.",
+      properties: {
+        model: { type: "string", minLength: 1 },
+        textInput: { type: "number", minimum: 0 },
+        cachedTextInput: { type: "number", minimum: 0 },
+        imageInput: { type: "number", minimum: 0 },
+        cachedImageInput: { type: "number", minimum: 0 },
+        imageOutput: { type: "number", minimum: 0 }
+      }
+    },
     longContext: {
       type: "object",
       additionalProperties: false,

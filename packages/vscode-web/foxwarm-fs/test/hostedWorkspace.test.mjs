@@ -31,6 +31,7 @@ vm.runInNewContext(bundle.outputFiles[0].text, {
   module,
   exports: module.exports,
   URLSearchParams,
+  setTimeout,
   require: (name) => {
     assert.equal(name, 'vscode');
     return {
@@ -40,7 +41,7 @@ vm.runInNewContext(bundle.outputFiles[0].text, {
   },
   fetch: async (url, init) => {
     requests.push({ url, init });
-    return response;
+    return typeof response === 'function' ? response(url, init) : response;
   },
 });
 const { FoxwarmFileSystemProvider } = module.exports;
@@ -79,4 +80,31 @@ test('a persisted workspace without master is stat, read and written by name onl
     () => provider.rename(uri, workspace, { overwrite: true }),
   ]) await assert.rejects(operation, (error) => error.code === 'NoPermissions');
   assert.equal(requests.length, 0);
+});
+
+test('parallel file reads respect tenant admission backoff without replaying writes', async () => {
+  const reads = new Map();
+  const first = { ...uri, authority: 'agent-files', path: '/main/memory/MEMORY.md' };
+  const second = { ...first, path: '/00_SYSTEM.local.md' };
+  const refusal = () => new Response(JSON.stringify({ error: 'Tenant rate exceeded' }), { status: 429, headers: { 'Retry-After': '1' } });
+  let writes = 0;
+  response = (url, init) => {
+    if (init.method === 'PUT') { writes++; return refusal(); }
+    const path = new URL(url).searchParams.get('agentFiles');
+    const firstAttempt = reads.get(path);
+    if (firstAttempt === undefined) {
+      reads.set(path, performance.now());
+      return refusal();
+    }
+    assert(performance.now() - firstAttempt >= 990, 'waited for Retry-After before reading again');
+    return new Response(path);
+  };
+  const files = await Promise.all([provider.readFile(first), provider.readFile(second)]);
+  assert.deepEqual(files.map(bytes => new TextDecoder().decode(bytes)), [first.path, second.path]);
+  await assert.rejects(() => provider.writeFile(first, new Uint8Array(), { create: true, overwrite: true }), /Tenant rate exceeded/);
+  assert.equal(writes, 1);
+  requests.length = 0;
+  response = new Response(JSON.stringify({ error: 'Still busy' }), { status: 429, headers: { 'Retry-After': '60' } });
+  await assert.rejects(() => provider.readFile(first), /Still busy/);
+  assert.equal(requests.length, 1, 'surface long-lived pressure without retrying early');
 });
