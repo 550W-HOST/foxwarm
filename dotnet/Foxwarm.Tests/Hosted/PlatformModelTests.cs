@@ -95,6 +95,38 @@ public sealed class PlatformModelTests
     }
 
     [Fact]
+    public void ProviderToolShorthandEnablesAndPricesBothToolsOnEveryPlatformLeaf()
+    {
+        using var temp = new TempDirectory();
+        var key = Path.Combine(temp.Path, "key");
+        File.WriteAllText(key, "test-key");
+        var fragment = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Hosted", "Fixtures", "platform-model-tools.yaml"));
+        // Replace only the mount path so the same check can exercise a deployment fragment offline.
+        var yaml = "health: {port: 3000}\nblobs: {backend: postgres}\n" + System.Text.RegularExpressions.Regex.Replace(
+            fragment, @"(?m)^(\s*apiKeyFile:)[^\r\n]*", m => m.Groups[1].Value + " " + JsonValue.Create(key)!.ToJsonString());
+        var catalog = DeploymentConfiguration.Parse(yaml).Platform!.Catalog;
+        Assert.Equal(new[] { "gpt-6-luna", "gpt-6.1-terra", "gpt-6.2-astra", "gpt-6.2-sol" },
+            catalog.Options.Select(leaf => leaf.ModelId).Order(StringComparer.Ordinal));
+        var reported = JsonNode.Parse("""
+            {"tool_usage":{"web_search":{"num_requests":1},"image_gen":{"input_tokens_details":{"text_tokens":75,"image_tokens":0},"output_tokens":824}}}
+            """)!.AsObject();
+        foreach (var leaf in catalog.Options)
+        {
+            Assert.True((bool)leaf.Configuration["webSearch"]!["enabled"]!);
+            Assert.True((bool)leaf.Configuration["imageGeneration"]!["enabled"]!);
+            var options = ConfiguredModelRequests.Plan(leaf, new(new Uri("https://example.invalid"), "", "", "", "", 100), "none", "", "session", "turn");
+            var tools = ResponsesRequestPlan.Build([], options)["tools"]!.AsArray();
+            Assert.Contains(tools, t => (string?)t?["type"] == "web_search");
+            Assert.Contains(tools, t => (string?)t?["type"] == "image_generation" && (string?)t["model"] == "gpt-image-2.6-flare");
+            var cost = ModelUsageCost.Complete(leaf, new ChatResult(null, ResponsesCanonicalConverter.ResponseUsage(reported)));
+            Assert.Equal(.035095, (double)cost!["cost"]!, 12);
+        }
+        var mismatch = yaml.Replace("imageGeneration: {model: gpt-image-2.6-flare}", "imageGeneration: {model: GPT-image-2.6-flare}");
+        Assert.Contains("pricing.imageGeneration.model must match imageGeneration.model",
+            Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(mismatch)).Message);
+    }
+
+    [Fact]
     public async Task FailoverSkipsOtherPlatformTargetsAfterOneRefusalAndChargesReportedFailureUsage()
     {
         using var temp = new TempDirectory();
