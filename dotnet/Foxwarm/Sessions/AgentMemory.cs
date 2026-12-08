@@ -51,11 +51,11 @@ internal sealed partial class AgentMemory(
         string concreteModelId,
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? selection = null,
-        bool externalRuntime = false
+        string? externalRuntime = null
     )
     {
         var blocks = new StringBuilder();
-        var runtime = externalRuntime ? ClaudeRuntimeState.Kind : ConditionalMemory.FoxwarmRuntime;
+        var runtime = externalRuntime ?? ConditionalMemory.FoxwarmRuntime;
         if (selection is not null)
             await AppendSelectedAsync(
                 blocks,
@@ -181,7 +181,7 @@ internal sealed partial class AgentMemory(
         }
         var directory = $"--- DIRECTORIES ---\n- agent_folder: {agents.AgentDirectory(agentName)}";
         var bodyText = blocks.ToString().Trim();
-        if (externalRuntime)
+        if (externalRuntime is not null)
             return bodyText.Length == 0 ? directory : bodyText + "\n\n" + directory;
         var snapshot = ConditionalMemory.BuildCurrentModelSnapshot(
             concreteModelId,

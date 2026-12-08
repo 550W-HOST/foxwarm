@@ -568,7 +568,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
             if (
                 (
-                    !ClaudeRuntimeState.IsExternal(envelope)
+                    !ExternalRuntimeState.IsExternal(envelope)
                     || SessionWait.Text(envelope["externalRuntime"]?["status"]) == "complete"
                 ) && owner.Registry.HasRunnableWork(owner.Entry)
             )
@@ -770,7 +770,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         };
         registry.OnTurnCompleted = (_, result) =>
         {
-            if (ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
+            if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
                 return Task.CompletedTask;
             // Detached; never delays continuation maintenance or the next turn.
             StartAutoTitle(hosted);
@@ -783,15 +783,15 @@ internal sealed partial class SessionManager : IAsyncDisposable
             await FinishChannelTurnAsync(hosted, error, interrupted, suspended);
         };
         registry.OnBeforeContinuation = (_, result, consume, token) =>
-            ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+            ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
                 : hosted.Compactor.BeforeContinuationAsync(result, consume, token);
         registry.OnSafePoint = _ =>
-            ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+            ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
                 : hosted.Compactor.SafePointAsync();
         registry.OnRetrySafePoint = _ =>
-            ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+            ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
                 : hosted.Compactor.SafePointAsync(propagateFailure: true);
         registry.OnChildReportMissing = (_, parent, reply) =>

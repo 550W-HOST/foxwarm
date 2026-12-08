@@ -169,7 +169,7 @@ internal sealed partial class SessionManager
             SessionCatalog.Flag(row["archived"]),
             SessionCatalog.Flag(row["pinned"]),
             SessionCatalog.Number(row["sidebarOrder"]),
-            T(row["runtime"]) == ClaudeRuntimeState.Kind
+            ExternalRuntimeState.IsExternalKind(T(row["runtime"]))
                 ? T(row["externalRuntime"]?["model"])
                 : T(row["model"]),
             T(row["effort"]),

@@ -3,7 +3,7 @@ using Foxwarm.Tools;
 
 namespace Foxwarm.Sessions;
 
-internal static class ClaudeRuntimeToolSupport
+internal static class ExternalRuntimeToolSupport
 {
     private static readonly HashSet<string> unavailable = new(StringComparer.Ordinal)
     {

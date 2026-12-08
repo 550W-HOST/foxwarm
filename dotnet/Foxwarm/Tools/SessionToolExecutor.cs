@@ -26,7 +26,7 @@ internal sealed partial class SessionToolExecutor(
         invocation.Value?.Files
         ?? (workspace is WorkspaceTools ? sessions.IdentityWorkspace(hosted) : null);
 
-    internal ClaudeRuntimeRun? ExternalRun { get; set; }
+    internal ExternalRuntimeRun? ExternalRun { get; set; }
 
     // A dispatch gate for detached read-only work (proposal reviews): calls whose resolved
     // capability it doesn't admit, and calls that would ask for approval, get its fixed
@@ -42,7 +42,7 @@ internal sealed partial class SessionToolExecutor(
         void RequireRuntime()
         {
             if (
-                ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+                ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 && !unattended
             )
             {
@@ -50,7 +50,7 @@ internal sealed partial class SessionToolExecutor(
                     ExternalRun
                     ?? throw new InvalidOperationException("No current external runtime run.")
                 ).Require();
-                ClaudeRuntimeToolSupport.Require(hosted, sessions, resolved);
+                ExternalRuntimeToolSupport.Require(hosted, sessions, resolved);
             }
         }
         RequireRuntime();
@@ -195,7 +195,7 @@ internal sealed partial class SessionToolExecutor(
         new(
             unattended ? unattendedOrigin
                 : Programmatic ? "script"
-                : ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+                : ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                     ? "runtime"
                 : "turn",
             invocation.Value?.CallId,

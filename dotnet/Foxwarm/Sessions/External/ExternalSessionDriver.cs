@@ -1,0 +1,420 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json.Nodes;
+using Foxwarm.Models;
+using Foxwarm.Tools;
+
+namespace Foxwarm.Sessions;
+
+// One trusted Main-local external CLI run for one committed input. The Session processor owns
+// its lifetime. This base owns the protocol-independent run: checkpoint preflight, the private
+// context directory, input after the committed frontier and Continue text, the exact-run
+// credential and its tool callback, frontier recording before submission, partial text and the
+// interrupted/restored checkpoint on failure, lane joins and canonical assistant/observation
+// rows. A protocol driver supplies only process launch and the wire mapping.
+internal abstract class ExternalSessionDriver(
+    SessionManager manager,
+    SessionOwner owner,
+    LocalSessionTurnHost host
+)
+{
+    // Continue is new explicit input, never a replay of a possibly accepted message.
+    internal const string ContinueText =
+        "Continue from the existing conversation. The prior input may already have been processed; do not repeat completed tool effects.";
+
+    private readonly HashSet<string> observed = new(StringComparer.Ordinal);
+    private bool inputMayBeAccepted;
+    private CancellationTokenRegistration processStop;
+    private string? stream;
+
+    protected SessionManager Manager => manager;
+    protected SessionOwner Owner => owner;
+    protected LocalSessionTurnHost Host => host;
+    protected StringBuilder Text { get; } = new();
+    protected StringBuilder Reasoning { get; } = new();
+    protected JsonObject Checkpoint { get; set; } = new();
+    protected JsonObject? LastAssistant { get; private set; }
+    protected SessionSnapshot Snapshot { get; private set; } = null!;
+    protected ExternalRuntimeRun Run { get; private set; } = null!;
+    protected ExternalProcess? Process { get; private set; }
+
+    // The recorded external context, or null when this run starts a new one.
+    protected string? ResumeId { get; private set; }
+
+    // The external context ID for a resumed context, or a fresh UUID a driver may use.
+    protected string ExternalId { get; private set; } = "";
+
+    protected string Cwd { get; private set; } = "";
+
+    // Product name for errors and observations, for example "Claude Code".
+    protected abstract string DisplayName { get; }
+
+    // Persisted runtime kind, used for row metadata and the usage source label.
+    protected abstract string RuntimeKind { get; }
+
+    protected abstract TimeSpan CredentialLifetime { get; }
+
+    // Capture configuration before any checkpoint mutation; throw when it is missing or invalid.
+    protected abstract void Configure(JsonObject envelope);
+
+    protected abstract string ContextDirectory(string externalId);
+
+    // Local launch prerequisites only. Never runs the CLI or reads its account.
+    protected abstract string? UnavailableReason(string cwd);
+
+    // Runtime-specific resume preconditions, checked after the private directories exist.
+    protected virtual void ValidateResume() { }
+
+    // Runtime-specific checkpoint fields set before the run starts.
+    protected virtual void PrepareCheckpoint() { }
+
+    protected abstract JsonObject TextInput(string text);
+
+    protected abstract JsonObject ImageInput(JsonObject inline);
+
+    // Launch, submit and observe until a successful result. Throwing leaves the base to settle
+    // the run: a failure before MarkSubmittedAsync restores the previous checkpoint, a later
+    // one marks it interrupted.
+    protected abstract Task ExecuteAsync(IReadOnlyList<JsonObject> input);
+
+    // Removes per-run files after the process and admitted tool work have drained.
+    protected virtual void Cleanup() { }
+
+    internal async Task<ChatResult> RunAsync(CancellationToken token)
+    {
+        if (!OperatingSystem.IsLinux())
+            throw new PlatformNotSupportedException(
+                DisplayName + " Session hosting currently requires Linux."
+            );
+        Snapshot = owner.Entry.Snapshot();
+        Configure(Snapshot.AuthorityEnvelope);
+        Checkpoint = (JsonObject)(
+            Snapshot.AuthorityEnvelope["externalRuntime"]?.DeepClone()
+            ?? new JsonObject { ["status"] = "new" }
+        );
+        var previousCheckpoint = (JsonObject)Checkpoint.DeepClone();
+        ResumeId = SessionWait.Text(Checkpoint["sessionId"]);
+        ExternalId = ResumeId ?? Guid.NewGuid().ToString();
+        Cwd = ContextDirectory(ExternalId);
+        if (UnavailableReason(Cwd) is { } unavailable)
+            throw new ExternalRuntimeException(unavailable);
+        if (ResumeId is not null && SessionWait.Text(Checkpoint["cwd"]) != Cwd)
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " context does not use this Main server's private runtime directory. Clear this Session to start a new private context; previous input will not be replayed."
+            );
+        if (ResumeId is not null && !Directory.Exists(Cwd))
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " private working directory is unavailable. Restore it or Clear this Session; previous input will not be replayed."
+            );
+        PrivateDirectory(Path.GetDirectoryName(Cwd)!);
+        PrivateDirectory(Cwd);
+        if (ResumeId is not null)
+            ValidateResume();
+        Checkpoint["sessionId"] = ExternalId;
+        Checkpoint["cwd"] = Cwd;
+        PrepareCheckpoint();
+        var inputParts = await InputAsync(token);
+        Checkpoint["submittedThroughSeq"] ??= 0;
+        Checkpoint["status"] = "running";
+        await SaveCheckpointAsync();
+        ExternalRuntimeRun? run = null;
+        run = manager.RuntimeCredentials.Issue(
+            owner,
+            CredentialLifetime,
+            () =>
+                manager.Accepting
+                && manager.Find(owner.Id) == owner
+                && owner.Entry.HasProcessor
+                && owner.Entry.WithState(s => s.Busy && !s.Stopping)
+                && !owner.Registry.Runner.Closing
+                && ReferenceEquals(host.RuntimeTools.ExternalRun, run)
+        );
+        Run = run;
+        host.RuntimeTools.ExternalRun = run;
+        ToolAuthorizationUnavailableException? policyFailure = null;
+        run.Definitions = () => manager.RuntimeModelDefinitions(owner);
+        run.Call = async (name, args, requestToken) =>
+        {
+            await run.Lane.WaitAsync(requestToken);
+            try
+            {
+                run.Require();
+                return await host.ExecuteRuntimeToolAsync(
+                    new JsonObject
+                    {
+                        ["id"] = "runtime-" + Guid.NewGuid().ToString("N"),
+                        ["name"] = name,
+                        ["args"] = args.DeepClone(),
+                    },
+                    requestToken
+                );
+            }
+            catch (ToolAuthorizationUnavailableException error)
+            {
+                policyFailure = error;
+                manager.RuntimeCredentials.Retire(run);
+                throw;
+            }
+            finally
+            {
+                run.Lane.Release();
+            }
+        };
+        using var cancellation = token.Register(run.Revoke);
+        using var identityCancellation = owner.Entry.IdentityLossToken.Register(run.Revoke);
+        using var renewalStop = new CancellationTokenSource();
+        var renewal = RenewAsync(run, CredentialLifetime, renewalStop.Token);
+        try
+        {
+            run.Require();
+            await ExecuteAsync(inputParts);
+            return new ChatResult(LastAssistant) { Terminal = false };
+        }
+        catch
+        {
+            manager.RuntimeCredentials.Retire(run);
+            if (Process is not null)
+                await Process.StopAsync();
+            // Join admitted tool effects before publishing interruption or releasing the processor.
+            await run.Lane.WaitAsync();
+            try
+            {
+                if (Text.Length > 0 || Reasoning.Length > 0)
+                {
+                    var partial = new JsonArray();
+                    if (Reasoning.Length > 0)
+                        partial.Add(
+                            new JsonObject { ["text"] = Reasoning.ToString(), ["thinking"] = true }
+                        );
+                    if (Text.Length > 0)
+                        partial.Add(new JsonObject { ["text"] = Text.ToString() });
+                    await AssistantAsync(partial, incomplete: true);
+                }
+                if (inputMayBeAccepted)
+                    Checkpoint["status"] = "interrupted";
+                else
+                    Checkpoint = previousCheckpoint;
+                await SaveCheckpointAsync();
+            }
+            finally
+            {
+                run.Lane.Release();
+            }
+            if (policyFailure is not null)
+                System
+                    .Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(policyFailure)
+                    .Throw();
+            token.ThrowIfCancellationRequested();
+            throw;
+        }
+        finally
+        {
+            manager.RuntimeCredentials.Retire(run);
+            owner.ClearDraft();
+            renewalStop.Cancel();
+            await renewal;
+            processStop.Dispose();
+            if (Process is not null)
+                await Process.DisposeAsync();
+            await run.Lane.WaitAsync();
+            try
+            {
+                host.RuntimeTools.ExternalRun = null;
+                run.Call = null;
+                run.Definitions = null;
+            }
+            finally
+            {
+                run.Lane.Release();
+            }
+            // No credential survives the run; the CLI's own account and transcript are not touched.
+            Cleanup();
+        }
+    }
+
+    private async Task<List<JsonObject>> InputAsync(CancellationToken token)
+    {
+        var frontier = SessionWait.Number(Checkpoint["submittedThroughSeq"]) ?? 0;
+        var messages = Snapshot
+            .History.Materialize()
+            .Where(row =>
+                (SessionWait.Number(row["__meta"]?["seq"]) ?? 0) > frontier
+                && SessionWait.Text(row["role"]) == "user"
+            )
+            .ToArray();
+        var inputParts = new List<JsonObject>();
+        if (messages.Length > 0)
+        {
+            var hydrated = await manager.Images.HydrateAsync(messages, "anthropic", token: token);
+            foreach (var row in hydrated)
+            foreach (var part in (row["parts"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                if (SessionWait.Text(part["text"] ?? part["system"]) is { } value)
+                    inputParts.Add(TextInput(value));
+                if (part["inlineData"] is JsonObject inline)
+                    inputParts.Add(ImageInput(inline));
+            }
+        }
+        if (inputParts.Count == 0)
+        {
+            if (!ExternalRuntimeState.Interrupted(Snapshot.AuthorityEnvelope))
+                throw new ExternalRuntimeException("No unsubmitted input is available.");
+            inputParts.Add(TextInput(ContinueText));
+        }
+        return inputParts;
+    }
+
+    // The committed instruction snapshot, after the same secret stage as model requests.
+    protected string Instructions() =>
+        Foxwarm.Secrets.SecretRequestStage.Text(
+            manager.Secrets,
+            SessionWait.Text(Snapshot.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "",
+            "model-request",
+            owner.Id
+        );
+
+    protected JsonNode RedactInput(JsonNode input) =>
+        manager.Secrets?.Redact(input, "model-request", owner.Id) ?? input;
+
+    protected ExternalProcess StartProcess(ProcessStartInfo start)
+    {
+        var process = ExternalProcess.Start(start, DisplayName);
+        Process = process;
+        Run.ChildAlive = () => !process.HasExited;
+        processStop = Run.Cancellation.Token.Register(process.Interrupt);
+        return process;
+    }
+
+    // Records the input frontier before the input is written: from here its outcome is unknown.
+    protected async Task MarkSubmittedAsync()
+    {
+        Checkpoint["submittedThroughSeq"] = Snapshot.NextMessageSeq - 1;
+        await SaveCheckpointAsync();
+        inputMayBeAccepted = true;
+    }
+
+    protected Task SaveCheckpointAsync() =>
+        host.AppendHistoryMessageStrictAsync(null, externalRuntime: Checkpoint);
+
+    // Runs one observation inside the run lane, after tool calls admitted before it.
+    protected async Task ObserveAsync(Func<Task> observe)
+    {
+        await Run.Lane.WaitAsync(Run.Cancellation.Token);
+        try
+        {
+            Run.RequireObservation();
+            await observe();
+        }
+        finally
+        {
+            Run.Lane.Release();
+        }
+    }
+
+    protected void BeginDraft() => stream = owner.BeginDraft(externalRuntime: true);
+
+    protected void PublishDraft()
+    {
+        if (owner.DraftSnapshot().Count == 0)
+            BeginDraft();
+        owner.PublishDraftProgress(new(Reasoning.ToString(), Text.ToString(), []));
+    }
+
+    // False when this ID was already observed in this run, so a repeated record is ignored.
+    protected bool FirstObservation(string? id) => id is null || observed.Add(id);
+
+    protected async Task AssistantAsync(JsonArray parts, bool incomplete = false)
+    {
+        var row = new JsonObject
+        {
+            ["role"] = "model",
+            ["parts"] = parts,
+            ["__meta"] = new JsonObject
+            {
+                ["runtime"] = RuntimeKind,
+                ["runtimeStreamId"] = stream,
+                ["runtimePartial"] = incomplete,
+            },
+        };
+        LastAssistant = (await host.AppendHistoryMessageStrictAsync(row))[^1];
+        if (owner.Entry.AssistantCommitted is { } present)
+            await present(LastAssistant);
+        Text.Clear();
+        Reasoning.Clear();
+    }
+
+    // A model-invisible row recording runtime activity that is not a Foxwarm tool effect.
+    protected async Task ObservationAsync(string kind, JsonObject detail)
+    {
+        await host.AppendHistoryMessageStrictAsync(
+            new JsonObject
+            {
+                ["role"] = "model",
+                ["modelVisible"] = false,
+                ["parts"] = new JsonArray(new JsonObject { ["text"] = DisplayName + " " + kind }),
+                ["__meta"] = new JsonObject
+                {
+                    ["runtimeObservation"] = kind,
+                    ["detail"] = detail.DeepClone(),
+                },
+            }
+        );
+    }
+
+    // Publishes a successful result: assistant controls first, then the complete checkpoint.
+    protected async Task CompleteAsync(JsonObject lastResult)
+    {
+        await host.FinalizeAssistantControlsAsync(LastAssistant);
+        Checkpoint["lastResult"] = lastResult;
+        Checkpoint["status"] = "complete";
+        await SaveCheckpointAsync();
+    }
+
+    [System.Runtime.Versioning.SupportedOSPlatform("linux")]
+    protected static void PrivateDirectory(string path)
+    {
+        var mode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+        Directory.CreateDirectory(path, mode);
+        File.SetUnixFileMode(path, mode);
+    }
+
+    protected static async Task PrivateFileAsync(string path, string value)
+    {
+        if (!OperatingSystem.IsLinux())
+            throw new PlatformNotSupportedException();
+        await using var file = new FileStream(
+            path,
+            new FileStreamOptions
+            {
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
+            }
+        );
+        await file.WriteAsync(Encoding.UTF8.GetBytes(value));
+    }
+
+    private static async Task RenewAsync(
+        ExternalRuntimeRun run,
+        TimeSpan lifetime,
+        CancellationToken token
+    )
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(lifetime / 3, token);
+                if (!run.Renew())
+                {
+                    if (run.ChildAlive?.Invoke() != false)
+                        run.Revoke();
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+    }
+}

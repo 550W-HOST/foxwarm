@@ -52,7 +52,7 @@ internal static class SessionRuntimeState
         JsonObject? compaction = null
     )
     {
-        if (meta.Runtime == ClaudeRuntimeState.Kind && meta.Busy && foreground is null)
+        if (ExternalRuntimeState.IsExternalKind(meta.Runtime) && meta.Busy && foreground is null)
             foreground = new JsonObject
             {
                 ["state"] = "requesting-model",
@@ -77,7 +77,7 @@ internal static class SessionRuntimeState
             meta.LlmFailed
         );
         if (
-            meta.Runtime == ClaudeRuntimeState.Kind
+            ExternalRuntimeState.IsExternalKind(meta.Runtime)
             && !meta.Busy
             && SessionWait.Text(meta.ExternalRuntime?["status"]) == "interrupted"
         )

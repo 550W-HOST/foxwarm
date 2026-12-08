@@ -125,7 +125,7 @@ public sealed partial class LocalSessionTurnHost
                 control.BeginTurn();
             if (
                 entry.ExternalTurn is { } external
-                && entry.WithState(state => ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope))
+                && entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
             )
                 return await external(this, registered.Token).ConfigureAwait(false);
             for (var iteration = 0; iteration < maxToolIterations; iteration++)
@@ -877,7 +877,7 @@ public sealed partial class LocalSessionTurnHost
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
-        if (ClaudeRuntimeState.IsExternal(stagedEnvelope))
+        if (ExternalRuntimeState.IsExternal(stagedEnvelope))
         {
             var latestUser =
                 SessionWait.Number(state.AuthorityEnvelope["externalRuntime"]?["lastUserSeq"]) ?? 0;
@@ -959,7 +959,7 @@ public sealed partial class LocalSessionTurnHost
                 live.Meta["messageCount"] = live.History.Count;
                 if (startsForeground)
                     live.Meta.Remove("llmFailed");
-                if (ClaudeRuntimeState.IsExternal(stagedEnvelope))
+                if (ExternalRuntimeState.IsExternal(stagedEnvelope))
                     live.AuthorityEnvelope["externalRuntime"] = stagedEnvelope[
                         "externalRuntime"
                     ]!.DeepClone();

@@ -73,7 +73,7 @@ internal sealed partial class SessionOwner
     public async Task<JsonObject> UpdateSettingsAsync(JsonObject patch, bool child)
     {
         if (!child)
-            ClaudeRuntimeState.RequireFoxwarm(this, "Model changes");
+            ExternalRuntimeState.RequireFoxwarm(this, "Model changes");
         var allowed = child
             ? new[] { "model", "clear", "childEffortDefault" }
             : ["model", "clear", "effort"];

@@ -838,7 +838,7 @@ internal sealed partial class SessionManager
         new(
             ModelDefinitions(owner)
                 .OfType<JsonObject>()
-                .Select(definition => (JsonNode)ClaudeRuntimeToolSupport.Project(definition))
+                .Select(definition => (JsonNode)ExternalRuntimeToolSupport.Project(definition))
                 .ToArray()
         );
 

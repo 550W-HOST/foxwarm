@@ -105,7 +105,7 @@ public sealed partial class SessionSaveLane
             var cache = Guid.NewGuid().ToString();
             envelope["nextBlockId"] = nextBlock;
             envelope["promptCacheKey"] = cache;
-            if (ClaudeRuntimeState.IsExternal(envelope))
+            if (ExternalRuntimeState.IsExternal(envelope))
                 envelope["externalRuntime"] = new JsonObject { ["status"] = "new" };
             var meta = (JsonObject)snapshot.Meta.DeepClone();
             meta["messageCount"] = 0;
@@ -138,7 +138,7 @@ public sealed partial class SessionSaveLane
                 state.BusyStartedAt = null;
                 state.Stopping = false;
                 state.AuthorityEnvelope["promptCacheKey"] = cache;
-                if (ClaudeRuntimeState.IsExternal(envelope))
+                if (ExternalRuntimeState.IsExternal(envelope))
                     state.AuthorityEnvelope["externalRuntime"] = envelope[
                         "externalRuntime"
                     ]!.DeepClone();

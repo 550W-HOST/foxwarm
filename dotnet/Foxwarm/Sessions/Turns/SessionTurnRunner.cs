@@ -171,8 +171,8 @@ public sealed class SessionTurnRunner
                             "Session is waiting and cannot be continued manually."
                         );
                     if (
-                        ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
-                            ? !ClaudeRuntimeState.CanContinue(
+                        ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
+                            ? !ExternalRuntimeState.CanContinue(
                                 state.AuthorityEnvelope,
                                 state.Queue.Any(Deliverable)
                             )
@@ -201,7 +201,7 @@ public sealed class SessionTurnRunner
             var retryPending =
                 retry
                 && !entry.WithState(state =>
-                    ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                    ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                     && state.Queue.Any(Deliverable)
                 );
             while (true)
@@ -318,7 +318,7 @@ public sealed class SessionTurnRunner
                     if (
                         closing
                         && entry.WithState(state =>
-                            ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                            ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                         )
                     )
                     {
@@ -330,7 +330,7 @@ public sealed class SessionTurnRunner
                     failed =
                         error is Foxwarm.Models.ModelPreparationException
                         || entry.WithState(state =>
-                            ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                            ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                         );
                     llmFailed =
                         error
@@ -470,7 +470,7 @@ public sealed class SessionTurnRunner
         {
             return (IReadOnlyList<QueueItem>)
                 (
-                    ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                    ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                         ? state.Queue.Where(Deliverable).Take(1)
                         : state.Queue.Where(Deliverable)
                 ).ToArray();

@@ -58,7 +58,7 @@ internal sealed partial class SessionManager
         RequireNewSecretNames(
             questions.OfType<JsonObject>().Select(SessionQuestions.SecretName).OfType<string>()
         );
-        var external = ClaudeRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope);
+        var external = ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope);
         var after = OptionalString(args, "afterAsk") ?? (external ? "continue" : "wait");
         if (after is not ("wait" or "continue"))
             throw new InvalidDataException("afterAsk must be wait or continue.");

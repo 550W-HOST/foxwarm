@@ -101,7 +101,7 @@ internal sealed partial class SessionManager
             owner.Agent,
             owner.Id,
             CurrentNode(owner),
-            owner.Entry.WithState(state => ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope))
+            owner.Entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
         );
 
     // Main-owned presentation routes use catalog facts and never hydrate the Session.
@@ -126,7 +126,7 @@ internal sealed partial class SessionManager
         JsonObject? fixedArgs = null
     )
     {
-        if (context.ExternalRuntime && !ClaudeRuntimeToolSupport.Visible(source, name))
+        if (context.ExternalRuntime && !ExternalRuntimeToolSupport.Visible(source, name))
             return false;
         if (context.Layers is null)
             return false;
@@ -305,7 +305,7 @@ internal sealed partial class SessionManager
         IReadOnlySet<string> knownArgs
     )
     {
-        if (context.ExternalRuntime && !ClaudeRuntimeToolSupport.Visible("builtin", "node"))
+        if (context.ExternalRuntime && !ExternalRuntimeToolSupport.Visible("builtin", "node"))
             return false;
         return VisibleRequest(
             context,
@@ -335,7 +335,7 @@ internal sealed partial class SessionManager
         var tools = names.Where(name => ToolVisible(context, "node", name, node: id)).ToArray();
         // The other copy endpoint is the caller's choice, so only this Node's facts can hide it.
         var transfer = TransferTools.Any(name =>
-                (!context.ExternalRuntime || ClaudeRuntimeToolSupport.Visible("builtin", name))
+                (!context.ExternalRuntime || ExternalRuntimeToolSupport.Visible("builtin", name))
                 && VisibleRequest(
                     context,
                     "builtin",

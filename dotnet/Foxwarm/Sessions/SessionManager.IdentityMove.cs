@@ -321,7 +321,7 @@ internal sealed partial class SessionManager
                 throw new InvalidDataException("Target Session ID is already reserved.");
             archiveIdentities.ValidateRename(old, target);
             deletionChannels.ValidateIdentityAuthority();
-            if (ClaudeRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
+            if (ExternalRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope))
             {
                 RuntimeCredentials.Revoke(owner);
                 if (owner.Processing || owner.Metadata().Busy)

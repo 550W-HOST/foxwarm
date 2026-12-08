@@ -3,12 +3,25 @@ using System.Text.Json.Nodes;
 namespace Foxwarm.Sessions;
 
 // Runtime selection is creation-only. Version 2 uses the existing old-reader refusal gate.
-internal static class ClaudeRuntimeState
+// An external runtime replaces only the model loop of an ordinary Main-owned Session.
+internal static class ExternalRuntimeState
 {
-    internal const string Kind = "claude-code";
+    internal const string ClaudeCode = "claude-code";
+
+    internal static bool IsExternalKind(string? runtime) => runtime == ClaudeCode;
 
     internal static bool IsExternal(JsonObject envelope) =>
-        SessionWait.Text(envelope["runtime"]) == Kind;
+        IsExternalKind(SessionWait.Text(envelope["runtime"]));
+
+    // The persisted runtime kind of an external Session, or null for a Foxwarm Session.
+    internal static string? Kind(JsonObject envelope) =>
+        IsExternal(envelope) ? SessionWait.Text(envelope["runtime"]) : null;
+
+    // The `runtime` value that conditional memory blocks match for this Session.
+    internal static string? ConditionName(JsonObject envelope) => Kind(envelope);
+
+    // Product name used in runtime errors and model-invisible observations.
+    internal static string DisplayName(string? runtime) => "Claude Code";
 
     internal static string ValidateSelection(JsonNode? value, bool present = false)
     {
@@ -17,7 +30,7 @@ internal static class ClaudeRuntimeState
                 ? throw new InvalidDataException("runtime must be foxwarm or claude-code.")
                 : "foxwarm";
         var name = SessionWait.Text(value);
-        return name is "foxwarm" or Kind
+        return name is "foxwarm" or ClaudeCode
             ? name
             : throw new InvalidDataException("runtime must be foxwarm or claude-code.");
     }
@@ -44,12 +57,12 @@ internal static class ClaudeRuntimeState
     {
         var runtime = ValidateSelection(root["runtime"], root.ContainsKey("runtime"));
         var version = SessionWait.Number(root["sessionStateVersion"]);
-        if (version != (runtime == Kind ? 2 : 1))
+        if (version != (runtime == ClaudeCode ? 2 : 1))
             throw SessionAuthorityErrors.Unsupported(
                 "Session authority runtime/version combination is unsupported.",
                 "sessionStateVersion"
             );
-        if (runtime != Kind)
+        if (runtime != ClaudeCode)
         {
             if (root.ContainsKey("externalRuntime"))
                 throw SessionAuthorityErrors.Invalid(

@@ -24,16 +24,16 @@ public sealed partial class LocalSessionTurnHost
         {
             ["role"] = "model",
             ["parts"] = new JsonArray(new JsonObject { ["functionCall"] = call.DeepClone() }),
-            ["__meta"] = new JsonObject { ["runtime"] = ClaudeRuntimeState.Kind },
+            ["__meta"] = new JsonObject
+            {
+                ["runtime"] = ExternalRuntimeState.Kind(entry.Snapshot().AuthorityEnvelope),
+            },
         };
         var assistant = await AppendHistoryMessageStrictAsync(model).ConfigureAwait(false);
         RuntimeTools.BeginBatch(assistant[^1]);
         try
         {
-            var parts = await ExecuteToolBatchAsync(
-                    ToolCallControls.Plan([call]),
-                    token
-                )
+            var parts = await ExecuteToolBatchAsync(ToolCallControls.Plan([call]), token)
                 .ConfigureAwait(false);
             var parent = ParentSessionId();
             if (

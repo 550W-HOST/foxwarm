@@ -212,7 +212,7 @@ internal sealed partial class SessionManager
         string? expiredApprovals = null
     )
     {
-        if (ClaudeRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
+        if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
         {
             var envelope = (JsonObject)snapshot.AuthorityEnvelope.DeepClone();
             if (SessionWait.Text(envelope["externalRuntime"]?["status"]) != "new")

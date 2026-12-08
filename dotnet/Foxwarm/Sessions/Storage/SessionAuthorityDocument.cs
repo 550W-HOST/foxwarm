@@ -306,7 +306,7 @@ public sealed class SessionAuthorityDocument
                 "Only sessionStateVersion 1 is supported.",
                 "sessionStateVersion"
             );
-        ClaudeRuntimeState.ValidateAuthority(root);
+        ExternalRuntimeState.ValidateAuthority(root);
         if (
             root["persistentMemorySnapshot"] is not JsonValue memory
             || !memory.TryGetValue<string>(out _)

@@ -65,7 +65,7 @@ internal sealed partial class SessionManager
         CancellationToken cancellationToken
     )
     {
-        ClaudeRuntimeState.RequireFoxwarm(owner, "Review");
+        ExternalRuntimeState.RequireFoxwarm(owner, "Review");
         using var lifetime = TrackCreation();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,

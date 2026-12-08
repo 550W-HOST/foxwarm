@@ -52,7 +52,7 @@ internal sealed partial class SessionManager
         bool childMode = false
     )
     {
-        ClaudeRuntimeState.RequireFoxwarm(parent, "Fork");
+        ExternalRuntimeState.RequireFoxwarm(parent, "Fork");
         suffix ??= "fork";
         ValidateForkSuffix(suffix);
         using var operation = TrackCreation();
@@ -108,7 +108,7 @@ internal sealed partial class SessionManager
         string? scriptRootCallId = null
     )
     {
-        ClaudeRuntimeState.RequireFoxwarm(parent, "Fork");
+        ExternalRuntimeState.RequireFoxwarm(parent, "Fork");
         using var membership = BeginAgentAdmission(parent.Agent);
         if (!Accepting)
             throw new HostShuttingDownException();

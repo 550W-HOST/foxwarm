@@ -277,7 +277,7 @@ internal sealed partial class SessionManager
                         );
                     RequireCreationParent(source.Agent, OptionalString(args, "parentSessionId"));
                     var settings = source.Entry.Snapshot().AuthorityEnvelope;
-                    var runtime = ClaudeRuntimeState.ValidateSelection(
+                    var runtime = ExternalRuntimeState.ValidateSelection(
                         args["runtime"],
                         args.ContainsKey("runtime")
                     );
@@ -285,7 +285,7 @@ internal sealed partial class SessionManager
                         settings,
                         forceModel,
                         suggestedModel,
-                        ignoreSuggested: runtime == ClaudeRuntimeState.Kind
+                        ignoreSuggested: ExternalRuntimeState.IsExternalKind(runtime)
                     );
                     var created = await CreateNamedAsync(
                         agentName,
@@ -355,7 +355,7 @@ internal sealed partial class SessionManager
                             fork,
                             taskId,
                             initialNode,
-                            runtime: ClaudeRuntimeState.ValidateSelection(
+                            runtime: ExternalRuntimeState.ValidateSelection(
                                 args["runtime"],
                                 args.ContainsKey("runtime")
                             ),

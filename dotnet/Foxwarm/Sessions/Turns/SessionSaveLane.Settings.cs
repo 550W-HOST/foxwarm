@@ -13,7 +13,7 @@ public sealed partial class SessionSaveLane
             {
                 var snapshot = state.Snapshot();
                 if (
-                    ClaudeRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
+                    ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope)
                     && patch.Any(p => p.Key is "model" or "effort" or "compactThresholdTokens")
                 )
                     throw new InvalidOperationException(

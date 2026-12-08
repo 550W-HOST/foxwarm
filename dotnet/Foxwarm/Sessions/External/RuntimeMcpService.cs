@@ -110,9 +110,11 @@ internal sealed class RuntimeMcpService(SessionRuntimeCredentialStore credential
                                 )
                                 .ToArray()
                         );
+                        var listed = new JsonObject { ["tools"] = declarations }.ToJsonText();
+                        run.ObserveToolsListed(System.Text.Encoding.UTF8.GetByteCount(listed));
                         return ValueTask.FromResult(
                             JsonData.Deserialize<ListToolsResult>(
-                                new JsonObject { ["tools"] = declarations }.ToJsonText(),
+                                listed,
                                 McpJsonUtilities.DefaultOptions
                             )!
                         );

@@ -63,5 +63,5 @@ internal static class SessionCreationDefaults
 
     // A creation's runtime: the selected one, else foxwarm.
     internal static string Runtime(JsonNode? value, bool present) =>
-        ClaudeRuntimeState.ValidateSelection(value, present);
+        ExternalRuntimeState.ValidateSelection(value, present);
 }
