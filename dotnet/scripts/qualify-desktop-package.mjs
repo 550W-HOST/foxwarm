@@ -258,8 +258,14 @@ try {
   await until(async () => (await readFile(join(data, 'state/models.yaml'), 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === models,
     'first-run Models saved')
   assert.equal((await api('GET', '/api/setup/status')).body.oobe, false)
-  // The save's welcome Session replaces the first-run surface.
-  await page.waitForFunction(() => location.hash === '#tab/' + encodeURIComponent('chat:main')
+  // The mode choice follows the save and creates the welcome Session; full mode opens it in
+  // place of the first-run surface.
+  await page.waitForSelector('[data-mode-choice]', { timeout: 30_000 })
+  assert.deepEqual((await api('GET', '/api/sessions')).body.sessions, [])
+  await page.click('[data-mode-option="full"]')
+  await page.click('[data-mode-choice-continue]')
+  await page.waitForFunction(() => !document.querySelector('[data-mode-choice]')
+    && location.hash === '#tab/' + encodeURIComponent('chat:main')
     && document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main'
     && document.querySelector('.foxwarm-chat-messages [data-chat-message-anchor-key]'), { timeout: 30_000 })
   assert.equal(await page.$('[data-first-run-surface]'), null)
