@@ -62,14 +62,19 @@ internal static class FirstRunWelcome
         };
     }
 
-    internal static async Task<string> TextAsync(string resourceRoot, string language)
+    /// <summary>The welcome text; simple mode has its own plain welcome in both languages.</summary>
+    internal static async Task<string> TextAsync(
+        string resourceRoot,
+        string language,
+        bool simple = false
+    )
     {
         var path = Path.Combine(
             resourceRoot,
             "templates",
             "main",
             "welcome",
-            (language == Chinese ? Chinese : English) + ".md"
+            (simple ? "simple-" : "") + (language == Chinese ? Chinese : English) + ".md"
         );
         return (await File.ReadAllTextAsync(path, Encoding.UTF8)).Trim();
     }

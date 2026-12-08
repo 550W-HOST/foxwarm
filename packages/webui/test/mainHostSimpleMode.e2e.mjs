@@ -9,8 +9,8 @@ import { functionCall, responsesHistory, responsesSystemPrompt } from './ctlMode
 
 // Simple mode on a real Main with a scripted Responses provider: the first-run choice, switching
 // modes both ways, topics, progress cards through their states with a read-only view, and a
-// child's question and approval answered from the topic's dock. Screenshots go to
-// SIMPLE_MODE_SCREENSHOT_DIR when it is set.
+// child's question and approval answered from the topic's dock, and finished work collapsing.
+// Screenshots go to SIMPLE_MODE_SCREENSHOT_DIR when it is set.
 
 const SIMPLE_SECTION = '--- SIMPLE MODE ---'
 const shots = process.env.SIMPLE_MODE_SCREENSHOT_DIR
@@ -91,19 +91,24 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     await page.keyboard.sendCharacter(modelsYaml(baseUrl).replaceAll('\n', '\r\n'))
     await clickSaveModels(page)
 
-    // After the first save: the choice, with Simple preselected, over the opened welcome.
+    // After the first save: the choice, with Simple preselected. The choice creates the first topic.
     await page.waitForSelector('[data-mode-choice]', { timeout: 15_000 })
+    assert.deepEqual((await fixture.api('GET', '/api/session-list/topics')).body.sessions, [])
     assert.equal(await page.$eval('[data-mode-option="simple"]', element => element.getAttribute('aria-checked')), 'true')
     assert.equal((await fixture.api('GET', '/api/webui/settings')).body.settings.modeChoicePending, true)
     await shot(page, 'en-first-run-choice')
     await setLocale(page, 'zh-CN')
     await page.waitForSelector('[data-mode-choice]')
     await shot(page, 'zh-CN-first-run-choice')
-    await setLocale(page, null)
-    await page.waitForSelector('[data-mode-choice]')
 
+    // Chosen in Chinese: the first topic opens with the simple welcome in Chinese.
     await page.click('[data-mode-choice-continue]')
     await page.waitForSelector('[data-simple-app] .foxwarm-chat-root[data-chat-surface="simple"]', { timeout: 15_000 })
+    await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.textContent.includes('你好，我是 Foxwarm'), { timeout: 15_000 })
+    assert.match(await page.$eval('.foxwarm-chat-messages', element => element.textContent), /新话题/)
+    await shot(page, 'zh-CN-simple-welcome')
+    await setLocale(page, null)
+    await page.waitForSelector('[data-simple-app] .foxwarm-chat-root[data-chat-surface="simple"]')
     assert.equal(await page.$('[data-mode-choice]'), null)
     assert.equal((await settingsFile(fixture)).mode, 'simple')
     assert.equal((await fixture.api('GET', '/api/webui/settings')).body.settings.modeChoicePending, false)
@@ -138,6 +143,36 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     await page.reload({ waitUntil: 'networkidle0' })
     await page.waitForSelector('[data-simple-app]')
     assert.equal(await page.$('[data-mode-choice]'), null)
+  } finally {
+    await fixture.cleanup()
+    await provider.stop()
+  }
+})
+
+test('a pending choice without a models save creates the first topic with the simple welcome', async () => {
+  // Hosted tenants with platform models never save models; they record the pending choice.
+  const provider = mockProvider(), baseUrl = await provider.start()
+  const fixture = await createHostFixture('simple-no-save')
+  try {
+    await writeFile(fixture.modelPath, modelsYaml(baseUrl))
+    await writeFile(join(fixture.data, 'state/webui.json'), JSON.stringify({ modeChoice: 'pending' }))
+    await fixture.start()
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1280, height: 800 })
+    await page.waitForSelector('[data-mode-choice]', { timeout: 15_000 })
+    assert.deepEqual((await fixture.api('GET', '/api/session-list/topics')).body.sessions, [])
+    await page.click('[data-mode-choice-continue]')
+    await page.waitForSelector('[data-simple-app] .foxwarm-chat-root[data-chat-surface="simple"]', { timeout: 15_000 })
+    await page.waitForFunction(() => document.querySelector('.foxwarm-chat-messages')?.textContent.includes("Just tell me what you need"), { timeout: 15_000 })
+    assert.equal(await page.$eval('.foxwarm-chat-root', element => element.dataset.chatSessionId), 'main')
+    assert.deepEqual((await fixture.api('GET', '/api/session-list/topics')).body.sessions.map(row => row.id), ['main'])
+    await shot(page, 'en-simple-welcome')
+    await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true })
+    await sleep(400)
+    await shot(page, 'en-simple-welcome-mobile')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
   } finally {
     await fixture.cleanup()
     await provider.stop()
@@ -219,11 +254,38 @@ test('topics, progress cards and one dock for the whole topic', async () => {
 
     // One dock holds the child's question and the other child's approval, each labelled.
     await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item]').length === 2, { timeout: 15_000 })
+    // The approval comes first and reads as a plain request; the technical details are collapsed.
+    const plainApproval = () => page.$eval('[data-question-dock] [data-approval-form]', form => ({
+      presentation: form.dataset.approvalPresentation,
+      lead: form.querySelector('[data-approval-lead]')?.textContent,
+      summary: form.querySelector('[data-approval-plain-summary]')?.textContent,
+      expanded: form.querySelector('[data-approval-details]')?.getAttribute('aria-expanded'),
+      details: form.querySelector('[data-approval-details-body]')?.textContent ?? null,
+      note: form.querySelector('label')?.childNodes[0]?.textContent,
+      decisions: [...form.querySelectorAll('[data-approval-decision]')].map(button => button.textContent),
+      owner: !!document.querySelector('[data-question-dock] [data-dock-item-owner]'),
+      tab: document.querySelector('[data-question-dock] [data-dock-item="approval"]')?.textContent,
+    }))
+    assert.deepEqual(await plainApproval(), {
+      presentation: 'simple', lead: '“Clean up old drafts” needs your approval', summary: 'Remove old drafts', expanded: 'false', details: null,
+      note: 'Note (optional)', decisions: ['Reject', 'Approve'], owner: false, tab: '● 1. Clean up old drafts: Remove old drafts',
+    })
+    await shot(page, 'en-simple-approval-collapsed')
+    await page.click('[data-question-dock] [data-approval-details]')
+    const expanded = await plainApproval()
+    assert.equal(expanded.expanded, 'true')
+    assert.match(expanded.details, /exec/)
+    assert.match(expanded.details, /confirm-exec/)
+    await shot(page, 'en-simple-approval-expanded')
+    await page.click('[data-question-dock] [data-approval-details]')
     await shot(page, 'en-simple-page-cards-dock')
     if (shots) {
       await setLocale(page, 'zh-CN')
       await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item]').length === 2, { timeout: 15_000 })
-      await shot(page, 'zh-CN-simple-page-cards-dock')
+      assert.equal((await plainApproval()).lead, '“Clean up old drafts”需要你的审批')
+      await shot(page, 'zh-CN-simple-approval-collapsed')
+      await page.click('[data-question-dock] [data-approval-details]')
+      await shot(page, 'zh-CN-simple-approval-expanded')
       await setLocale(page, null)
       await page.waitForFunction(() => document.querySelectorAll('[data-question-dock] [data-dock-item]').length === 2, { timeout: 15_000 })
     }
@@ -268,7 +330,6 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     await cardState(page, colour, 'done')
     // Approve the other child's command from the same dock.
     await page.waitForSelector(`[data-question-dock] [data-approval-form]`)
-    assert.match(await page.$eval('[data-dock-item-owner]', element => element.textContent), /Clean up old drafts needs your approval/)
     await page.click('[data-question-dock] [data-approval-decision="approve"]')
     await said(cleanup, 'DONE-approve')
     await cardState(page, cleanup, 'done')
@@ -276,6 +337,36 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     provider.release()
     await cardState(page, research, 'done')
     assert.deepEqual(provider.failures, [])
+
+    // Everything finished after the user's last message, so every card still shows.
+    assert.equal(await page.$('[data-progress-finished]'), null)
+    // A failed card leaves the strip once it has been opened.
+    await page.click(`[data-progress-card="${translate}"]`)
+    await page.waitForSelector(`[data-child-view="${translate}"]`)
+    await page.click('[data-child-view-close]')
+    await page.waitForFunction(id => !document.querySelector(`[data-progress-card="${CSS.escape(id)}"]`) && document.querySelector('[data-progress-finished]')?.dataset.progressFinished === '1', { timeout: 15_000 }, translate)
+    // A later user message collapses the rest of the finished work into the chip.
+    await send(topic, 'SM-TASK:topic-later Thanks')
+    await said(topic, 'DONE-topic-later')
+    await page.waitForFunction(() => document.querySelector('[data-progress-finished]')?.dataset.progressFinished === '7' && !document.querySelector('[data-progress-card]'), { timeout: 15_000 })
+    await shot(page, 'en-finished-chip')
+    // The chip expands the full list in place.
+    await page.click('[data-progress-finished]')
+    await page.waitForFunction(() => document.querySelectorAll('[data-progress-card]').length === 7 && document.querySelector('[data-progress-finished]').getAttribute('aria-expanded') === 'true')
+    await shot(page, 'en-finished-chip-expanded')
+    // New background work shows beside the chip.
+    const extra = await child(topic, 'extra', 'Sort the photos')
+    await send(extra, 'SM-TASK:extra Sort')
+    await cardState(page, extra, 'done')
+    await page.click('[data-progress-finished]')
+    await page.waitForFunction(id => [...document.querySelectorAll('[data-progress-card]')].map(card => card.dataset.progressCard).join() === id, { timeout: 15_000 }, extra)
+    if (shots) {
+      await setLocale(page, 'zh-CN')
+      await page.waitForSelector('[data-progress-finished]', { timeout: 15_000 })
+      await shot(page, 'zh-CN-finished-chip')
+      await setLocale(page, null)
+      await page.waitForSelector('[data-progress-finished]', { timeout: 15_000 })
+    }
 
     // A new topic, then the earlier one from the menu.
     await page.click('[data-simple-new-topic]')
@@ -296,6 +387,7 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     await setLocale(page, 'zh-CN')
     await page.waitForSelector('[data-progress-cards]', { timeout: 15_000 })
     await shot(page, 'zh-CN-simple-page')
+    await page.click('[data-progress-finished]')
     await page.click(`[data-progress-card="${translate}"]`)
     await page.waitForSelector(`[data-child-view="${translate}"]`)
     await shot(page, 'zh-CN-child-view')
@@ -307,6 +399,7 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     await page.keyboard.press('Escape')
     await sleep(400)
     await shot(page, 'zh-CN-simple-page-mobile')
+    if (!await page.$(`[data-progress-card="${research}"]`)) await page.click('[data-progress-finished]')
     await page.click(`[data-progress-card="${research}"]`)
     await page.waitForSelector(`[data-child-view="${research}"]`)
     await shot(page, 'zh-CN-child-view-mobile')

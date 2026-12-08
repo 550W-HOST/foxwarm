@@ -187,6 +187,8 @@ interface ChatProps {
   surface?: 'workbench' | 'simple' | 'readonly'
   /** Replaces the question dock above the input (simple mode's topic dock and progress cards). */
   aboveInput?: ReactNode
+  /** Receives the time of the latest message the user wrote among the loaded history. */
+  onLatestUserInput?: (timestamp: number) => void
   onBack?: () => void
   onNewSession?: () => Promise<void>
   onOpenTerminal?: () => void
@@ -217,7 +219,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -234,6 +236,16 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     pendingControl, controlFeedback, loading, retryEarlierHistory, sendMessage: handleSend, sendSessionCommand, changeQueuedMessage, mergeConfirmedSettings,
   } = useChatConversationSync(sessionId, webUiIdentityMode, historyMode, initialContinuousAnchorSeq)
   const messages = historyMode === 'continuous' ? continuousMessages : activeMessages
+  useEffect(() => {
+    if (!onLatestUserInput) return
+    let latest = 0
+    for (const message of activeMessages) {
+      const meta = message.__meta
+      // Input someone typed or answered, not runtime notices delivered as user rows.
+      if (message.role === 'user' && (meta?.sender || meta?.clientMessageId || meta?.questionAnswer) && typeof meta?.timestamp === 'number') latest = Math.max(latest, meta.timestamp)
+    }
+    if (latest) onLatestUserInput(latest)
+  }, [activeMessages, onLatestUserInput])
   const [continuousWindowKey, setContinuousWindowKey] = useState<string | null>(null)
   const [continuousProtectedRange, setContinuousProtectedRange] = useState<ProtectedHistoryRange | null>(null)
   // The window belongs to one Session and history mode; a change mounts the newest items in
@@ -2303,6 +2315,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   && prev.webUiIdentityMode === next.webUiIdentityMode
   && prev.surface === next.surface
   && prev.aboveInput === next.aboveInput
+  && prev.onLatestUserInput === next.onLatestUserInput
   && prev.showInterAgentMessages === next.showInterAgentMessages
   && prev.showCommentary === next.showCommentary
   && prev.onShowInterAgentMessagesChange === next.onShowInterAgentMessagesChange

@@ -62,6 +62,37 @@ export function buildApprovalDecisionBody(decision: ApprovalDecisionBody['decisi
   return note.trim() ? { decision, note: note.trim() } : { decision }
 }
 
+export type ApprovalActionKind = 'command' | 'files' | 'external' | 'other'
+
+/** What kind of action a request asks for, for readers who don't know the tools. */
+export function approvalActionKind(tool: ToolApprovalRecord['tool']): ApprovalActionKind {
+  const name = (tool.invocationName && tool.invocationName !== 'ctl' && tool.invocationName !== 'call_tool' ? tool.invocationName : tool.name).toLowerCase()
+  if (tool.source === 'mcp' || /(^|_)(web|fetch|http|search|browse)/.test(name)) return 'external'
+  if (/^(exec|run_script|continue_script|terminal|shell)/.test(name)) return 'command'
+  if (/^(write|edit|apply_patch|delete|remove|move|rename|copy|mkdir|upload)/.test(name)) return 'files'
+  return 'other'
+}
+
+/** The request's own model-written `summary` argument, when the tool has one. */
+export function approvalModelSummary(record: Pick<ToolApprovalRecord, 'args'>): string | null {
+  const args = record.args
+  if (!args || typeof args !== 'object' || Array.isArray(args)) return null
+  const summary = (args as Record<string, unknown>).summary
+  return typeof summary === 'string' && summary.trim() ? summary.trim() : null
+}
+
+const ACTION_KEYS = {
+  command: 'approvals.plain.command',
+  files: 'approvals.plain.files',
+  external: 'approvals.plain.external',
+  other: 'approvals.plain.other',
+} as const
+
+/** A request in plain words: its own summary, otherwise the kind of action. */
+export function approvalPlainSummary(record: Pick<ToolApprovalRecord, 'args' | 'tool'>): string {
+  return approvalModelSummary(record) || t(ACTION_KEYS[approvalActionKind(record.tool)])
+}
+
 /** Tool identity as an approver reads it: MCP tools carry their server. */
 export function approvalToolLabel(tool: ToolApprovalRecord['tool']): string {
   // Front ends (ctl, the former call_tool) show the capability they run.

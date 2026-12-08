@@ -9,7 +9,8 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' } }
 
-const { progressState, orderProgressCards, parseTopicSubtree, chooseTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { progressState, orderProgressCards, partitionProgressCards, parseTopicSubtree, chooseTopic } = await loadTypeScriptModule('../src/simpleTopic.ts')
+const { approvalActionKind, approvalModelSummary } = await loadTypeScriptModule('../src/sessionApprovals.ts')
 const { parseWebUiModeSettings } = await loadTypeScriptModule('../src/webUiMode.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
@@ -43,6 +44,46 @@ test('cards needing attention come first, newest first within a state', () => {
     { id: 'done-new', ...idle, lastMessageTime: 9 },
   ])
   assert.deepEqual(cards.map(card => card.session.id), ['waiting', 'failed', 'running', 'done-new', 'done-old'])
+})
+
+test('finished work collapses once the user has written since, failures until opened', () => {
+  const done = (id, at) => ({ id, ...idle, lastMessageTime: at })
+  const failed = (id, at) => ({ id, runtimeState: { state: 'llm-failed' }, lastMessageTime: at })
+  const stopped = (id, at) => ({ id, ...idle, task: { taskId: 't', title: 'x', status: 'active' }, lastMessageTime: at })
+  const running = { id: 'run', runtimeState: { state: 'requesting-model' }, lastMessageTime: 10 }
+  const sessions = [done('old', 50), done('new', 150), failed('f-old', 60), failed('f-new', 160), stopped('s-new', 170), running]
+  const ids = part => part.map(card => card.session.id).sort()
+
+  // Nothing known about the user's messages: everything shows.
+  let result = partitionProgressCards(sessions, { since: 0, opened: {} })
+  assert.deepEqual(ids(result.finished), [])
+
+  // After a user message at 100: earlier done and failed work collapses; running work never does.
+  result = partitionProgressCards(sessions, { since: 100, opened: {} })
+  assert.deepEqual(ids(result.shown), ['f-new', 'new', 'run', 's-new'])
+  assert.deepEqual(ids(result.finished), ['f-old', 'old'])
+
+  // An opened failure collapses; a failure after the opening shows again; the open card stays.
+  result = partitionProgressCards(sessions, { since: 100, opened: { 'f-new': 160, 's-new': 120 } })
+  assert.deepEqual(ids(result.shown), ['new', 'run', 's-new'])
+  result = partitionProgressCards(sessions, { since: 100, opened: { 'f-new': 160 } }, 'f-new')
+  assert.ok(ids(result.shown).includes('f-new'))
+  result = partitionProgressCards(sessions, { since: 100, opened: {} }, 'old')
+  assert.ok(ids(result.shown).includes('old'))
+})
+
+test('a simple approval leads with the request summary or the kind of action', () => {
+  assert.equal(approvalModelSummary({ args: { command: 'rm -r drafts', summary: ' Remove old drafts ' } }), 'Remove old drafts')
+  assert.equal(approvalModelSummary({ args: { command: 'ls' } }), null)
+  assert.equal(approvalModelSummary({ args: ['summary'] }), null)
+  assert.equal(approvalActionKind({ name: 'exec' }), 'command')
+  assert.equal(approvalActionKind({ name: 'run_script' }), 'command')
+  assert.equal(approvalActionKind({ name: 'write' }), 'files')
+  assert.equal(approvalActionKind({ name: 'apply_patch' }), 'files')
+  assert.equal(approvalActionKind({ name: 'call_tool', invocationName: 'edit' }), 'files')
+  assert.equal(approvalActionKind({ name: 'list_issues', source: 'mcp', server: 'github' }), 'external')
+  assert.equal(approvalActionKind({ name: 'web_fetch' }), 'external')
+  assert.equal(approvalActionKind({ name: 'send_to_session' }), 'other')
 })
 
 test('subtree responses parse defensively', () => {

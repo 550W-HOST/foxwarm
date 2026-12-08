@@ -68,6 +68,60 @@ export function orderProgressCards(sessions: readonly SubtreeSession[]): Array<{
     .sort((a, b) => ORDER[a.state] - ORDER[b.state] || (b.session.lastMessageTime ?? 0) - (a.session.lastMessageTime ?? 0) || a.session.id.localeCompare(b.session.id))
 }
 
+/**
+ * What the user has already seen of a topic's background work, kept in this browser: the time
+ * of their latest message in the topic and the failed or stopped cards they opened (with the
+ * card's last activity at that moment, so a later failure shows again).
+ */
+export interface CardMemory { since: number; opened: Record<string, number> }
+
+export const SIMPLE_CARDS_STORAGE_KEY = 'foxwarm_simple_cards_v1'
+const MAX_REMEMBERED_TOPICS = 50
+
+function readCardStore(): Record<string, CardMemory> {
+  try {
+    const value = JSON.parse(localStorage.getItem(SIMPLE_CARDS_STORAGE_KEY) || '{}')
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  } catch { return {} }
+}
+
+export function loadCardMemory(topicId: string): CardMemory {
+  const raw = readCardStore()[topicId]
+  const since = typeof raw?.since === 'number' ? raw.since : 0
+  const opened = raw?.opened && typeof raw.opened === 'object' ? Object.fromEntries(Object.entries(raw.opened).filter(([, at]) => typeof at === 'number')) as Record<string, number> : {}
+  return { since, opened }
+}
+
+export function storeCardMemory(topicId: string, memory: CardMemory) {
+  try {
+    const store = readCardStore()
+    delete store[topicId]
+    const entries = [...Object.entries(store), [topicId, memory] as const].slice(-MAX_REMEMBERED_TOPICS)
+    localStorage.setItem(SIMPLE_CARDS_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)))
+  } catch { /* storage unavailable */ }
+}
+
+/**
+ * Splits the cards into the strip and the collapsed finished list. Running and waiting work is
+ * always shown. Done work is shown when it finished after the user's latest message. Failed or
+ * stopped work is shown until the user opened that card once or wrote again after it ended.
+ * The card whose view is open stays where it is.
+ */
+export function partitionProgressCards(sessions: readonly SubtreeSession[], memory: CardMemory, selectedId?: string | null) {
+  const shown: Array<{ session: SubtreeSession; state: ProgressState }> = []
+  const finished: Array<{ session: SubtreeSession; state: ProgressState }> = []
+  for (const card of orderProgressCards(sessions)) {
+    const { session, state } = card
+    // Without any known user message everything is recent.
+    const recent = memory.since === 0 || (session.lastMessageTime ?? 0) > memory.since
+    const keep = state === 'running' || state === 'waiting' || session.id === selectedId
+      || (state === 'done' && recent)
+      || ((state === 'failed' || state === 'stopped') && recent && !(memory.opened[session.id] !== undefined && memory.opened[session.id] >= (session.lastMessageTime ?? 0)))
+    ;(keep ? shown : finished).push(card)
+  }
+  return { shown, finished }
+}
+
 export function parseTopicSubtree(value: unknown): TopicSubtree {
   const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {}
   const sessions = Array.isArray(raw.sessions) ? raw.sessions.filter((row): row is SubtreeSession => !!row && typeof row === 'object' && typeof (row as SubtreeSession).id === 'string') : []

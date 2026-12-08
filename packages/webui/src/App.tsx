@@ -41,7 +41,7 @@ import { useNodePendingApprovals } from './components/NodeOnboardingModal'
 import type { SystemNodeLaunch } from './components/SystemNodes'
 import { parseTerminalRegistry, requestTerminalKill, terminalKillConfirmation, type TerminalRegistryRecord } from './terminalRegistry'
 import { reloadInstallationChatDefaults, useChatPreferences } from './chatPreferences'
-import { reloadWebUiMode } from './webUiMode'
+import { reloadWebUiMode, useWebUiMode } from './webUiMode'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
@@ -700,12 +700,18 @@ function App() {
 
   const setupOobeRef = useRef(false)
   // A first-run save receipt names the welcome Session; it opens once status confirms that setup is done.
-  const firstRunReceiptRef = useRef<{ sessionId: string | null } | null>(null)
+  const firstRunReceiptRef = useRef<{ sessionId: string | null; deferred: boolean } | null>(null)
   const [welcomeSessionId, setWelcomeSessionId] = useState<string | null>(null)
-  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown }) => {
+  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown; modeChoicePending?: unknown }) => {
     if (!setupOobeRef.current || !('firstSessionId' in receipt)) return
-    firstRunReceiptRef.current = { sessionId: typeof receipt.firstSessionId === 'string' && receipt.firstSessionId ? receipt.firstSessionId : null }
+    firstRunReceiptRef.current = {
+      sessionId: typeof receipt.firstSessionId === 'string' && receipt.firstSessionId ? receipt.firstSessionId : null,
+      deferred: receipt.modeChoicePending === true,
+    }
   }, [])
+  // A pending mode choice creates the welcome topic; full mode opens it like a first-run receipt.
+  const choiceSessionId = useWebUiMode().firstSessionId
+  useEffect(() => { if (choiceSessionId) setWelcomeSessionId(choiceSessionId) }, [choiceSessionId])
   // A first-run save without a welcome Session in its receipt: if `main` exists anyway, place
   // it next to Setup so closing Setup lands in a conversation instead of an empty pane.
   const openFirstRunSession = async () => {
@@ -734,9 +740,12 @@ function App() {
         // The first save records the pending mode choice, which the page root then shows.
         void reloadWebUiMode()
         const welcome = firstRunReceiptRef.current?.sessionId
+        const deferred = firstRunReceiptRef.current?.deferred
         firstRunReceiptRef.current = null
         if (welcome) setWelcomeSessionId(welcome)
-        else {
+        else if (deferred) {
+          // The mode choice now covers the page and creates the welcome topic.
+        } else {
           // No welcome was created: ordinary Setup takes over, still on Models.
           setFocusModelsRequest((current) => current + 1)
           void openFirstRunSession()

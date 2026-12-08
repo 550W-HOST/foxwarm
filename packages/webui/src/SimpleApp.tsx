@@ -13,7 +13,7 @@ import { useI18n } from './i18n/react'
 import { API_BASE_PATH } from './config'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
-import { chooseTopic, createTopic, fetchTopics, loadStoredTopic, progressState, storeTopic, type SubtreeSession } from './simpleTopic'
+import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
 import { useTopicSubtree } from './useTopicSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
 
@@ -45,6 +45,22 @@ export default function SimpleApp() {
   const [setupNonce, setSetupNonce] = useState(0)
   const [branding, setBranding] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   const { subtree, reload } = useTopicSubtree(topicId)
+  const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
+  useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
+  const updateCardMemory = useCallback((change: (memory: CardMemory) => CardMemory) => {
+    if (!topicId) return
+    setCardMemory(current => {
+      const next = change(current)
+      if (next !== current) storeCardMemory(topicId, next)
+      return next
+    })
+  }, [topicId])
+  const noteUserInput = useCallback((at: number) => updateCardMemory(memory => at > memory.since ? { ...memory, since: at } : memory), [updateCardMemory])
+  const openCard = useCallback((session: SubtreeSession) => {
+    setOpenChild(session)
+    const state = progressState(session)
+    if (state === 'failed' || state === 'stopped') updateCardMemory(memory => ({ ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? 0 } }))
+  }, [updateCardMemory])
 
   const openTopic = useCallback((sessionId: string) => {
     setTopicId(sessionId)
@@ -107,8 +123,8 @@ export default function SimpleApp() {
   const setupRequest = useMemo(() => ({ tab: 'models' as const, nonce: setupNonce }), [setupNonce])
 
   const aboveInput = useMemo(() => (
-    <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={session => setOpenChild(session)} openChildId={child?.id ?? null} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
-  ), [subtree, reload, child?.id, isMobile, preferences.sendKeyMode])
+    <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
+  ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
 
   return (
     <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col overflow-hidden bg-fw-canvas">
@@ -126,7 +142,7 @@ export default function SimpleApp() {
       <main className="min-h-0 flex-1">
         {topicId ? (
           <WebUiImageSessionContext.Provider value={topicId}>
-            <Chat key={topicId} sessionId={topicId} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput}
+            <Chat key={topicId} sessionId={topicId} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
               sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
               showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={preferences.fullWidth}
               onOpenModelSettings={() => setSetupNonce(value => value + 1)} />

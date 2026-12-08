@@ -5,7 +5,7 @@ import { useSessionQuestionsContext } from '../sessionQuestionsState'
 import { submitQuestionAnswer, type QuestionAnswerBody } from '../sessionQuestions'
 import { submitApprovalDecision, type ApprovalDecisionBody } from '../sessionApprovals'
 import { clearQuestionAnswerDraft } from '../questionAnswerDrafts'
-import type { SubtreeSession, TopicSubtree } from '../simpleTopic'
+import type { CardMemory, SubtreeSession, TopicSubtree } from '../simpleTopic'
 import type { SendKeyMode } from '../chatPreferences'
 import { useI18n } from '../i18n/react'
 
@@ -45,11 +45,12 @@ export function topicDockItems(own: DockItem[], subtree: TopicSubtree | null, un
  * Above simple mode's input: the background work cards, then one dock for the questions and
  * approvals of the topic and all its background work.
  */
-export default function SimpleTopicPanel({ subtree, onChanged, onOpenChild, openChildId, isMobile, sendKeyMode }: {
+export default function SimpleTopicPanel({ subtree, onChanged, onOpenChild, openChildId, cardMemory, isMobile, sendKeyMode }: {
   subtree: TopicSubtree | null
   onChanged: () => void
   onOpenChild: (session: SubtreeSession) => void
   openChildId: string | null
+  cardMemory?: CardMemory
   isMobile: boolean
   sendKeyMode: SendKeyMode
 }) {
@@ -59,7 +60,7 @@ export default function SimpleTopicPanel({ subtree, onChanged, onOpenChild, open
   const items = useMemo(() => topicDockItems(ownDockItems(questions), subtree, untitled, onChanged), [questions, subtree, untitled, onChanged])
   return (
     <>
-      <ProgressCards sessions={subtree?.sessions ?? []} selectedId={openChildId} onOpen={onOpenChild} />
+      <ProgressCards sessions={subtree?.sessions ?? []} selectedId={openChildId} memory={cardMemory} onOpen={onOpenChild} />
       <QuestionDockView items={items} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} simple />
     </>
   )

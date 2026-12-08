@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import { API_BASE_PATH } from './config'
+import { getLocale } from './i18n/core'
+import { storeTopic } from './simpleTopic'
 
 /**
  * The installation's WebUI mode (`mode` in the WebUI settings document). Simple mode shows one
@@ -16,6 +18,8 @@ export interface WebUiModeState {
   choicePending: boolean
   /** The standalone root can switch modes; popups, embedded and scoped roots cannot. */
   switchable: boolean
+  /** The first topic the first-run choice created, for the chosen layout to open. */
+  firstSessionId?: string
 }
 
 export function parseWebUiModeSettings(value: unknown): Pick<WebUiModeState, 'mode' | 'choicePending'> {
@@ -62,16 +66,21 @@ export function enableWebUiModeSwitch() {
   if (!state.switchable) publish({ switchable: true })
 }
 
-/** Records the installation's mode; the root switches layout when the server accepts it. */
+/**
+ * Records the installation's mode; the root switches layout when the server accepts it. The
+ * first-run choice also creates the first topic, welcomed in the page's language.
+ */
 export async function saveWebUiMode(mode: WebUiModeName): Promise<void> {
   const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ mode }),
+    body: JSON.stringify({ mode, locale: getLocale() }),
   })
   const data = await response.json().catch(() => ({}))
   if (!response.ok) throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${response.status}`)
-  publish({ loaded: true, ...parseWebUiModeSettings(data?.settings) })
+  const firstSessionId = typeof data?.firstSessionId === 'string' && data.firstSessionId ? data.firstSessionId : undefined
+  if (firstSessionId && mode === 'simple') storeTopic(firstSessionId)
+  publish({ loaded: true, ...parseWebUiModeSettings(data?.settings), firstSessionId })
 }
 
 export function useWebUiMode(): WebUiModeState {

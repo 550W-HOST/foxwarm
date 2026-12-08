@@ -22,6 +22,8 @@ internal sealed partial class WebUIChannel
             async (HttpRequest request) =>
             {
                 var modeChanged = false;
+                var answeredChoice = false;
+                string? locale = null;
                 JsonObject? saved = null;
                 await settingsGate.WaitAsync();
                 try
@@ -29,8 +31,19 @@ internal sealed partial class WebUIChannel
                     var body =
                         await JsonNode.ParseAsync(request.Body) as JsonObject
                         ?? throw new InvalidDataException("Settings must be an object.");
-                    if (body.Any(pair => pair.Key is not ("instanceName" or "tabIcon" or "mode")))
+                    if (
+                        body.Any(pair =>
+                            pair.Key is not ("instanceName" or "tabIcon" or "mode" or "locale")
+                        )
+                    )
                         throw new InvalidDataException("Unsupported settings fields.");
+                    // The client locale only selects the first topic's welcome language.
+                    if (body.ContainsKey("locale"))
+                    {
+                        if (!body.ContainsKey("mode") || body["locale"] is not JsonValue)
+                            throw new InvalidDataException("locale goes only with mode.");
+                        locale = SessionWait.Text(body["locale"]);
+                    }
                     var settings = ReadSettings();
                     if (body.ContainsKey("mode"))
                     {
@@ -40,7 +53,10 @@ internal sealed partial class WebUIChannel
                             ?? throw new InvalidDataException("mode must be simple or full.");
                         modeChanged = (WebUiMode.Parse(settings["mode"]) ?? WebUiMode.Full) != mode;
                         settings["mode"] = mode;
-                        // A recorded choice answers the first-run question.
+                        // A recorded choice answers the first-run question, which creates the
+                        // first topic in the chosen mode.
+                        answeredChoice =
+                            SessionWait.Text(settings["modeChoice"]) == WebUiMode.ChoicePending;
                         settings.Remove("modeChoice");
                     }
                     foreach (var key in new[] { "instanceName", "tabIcon" })
@@ -92,14 +108,21 @@ internal sealed partial class WebUIChannel
                 // The simple-mode prompt section follows the mode: recently active topics rebuild
                 // their snapshot once now, the others at their next turn.
                 var refreshed = modeChanged ? await sessions.RefreshSimpleModeSnapshotsAsync() : [];
-                return Results.Ok(
-                    new JsonObject
-                    {
-                        ["success"] = true,
-                        ["settings"] = JsonData.WebNode(Presented(saved!)),
-                        ["refreshedSessions"] = refreshed.Length,
-                    }
-                );
+                var receipt = new JsonObject
+                {
+                    ["success"] = true,
+                    ["settings"] = JsonData.WebNode(Presented(saved!)),
+                    ["refreshedSessions"] = refreshed.Length,
+                };
+                // Only on an installation without Sessions; whether models were saved through
+                // Setup first doesn't matter (hosted tenants use platform models).
+                if (answeredChoice)
+                    receipt["firstSessionId"] = await EnsureFirstRunSessionAsync(
+                        locale,
+                        request.Headers.AcceptLanguage.ToString(),
+                        SessionWait.Text(saved!["mode"]) == WebUiMode.Simple
+                    );
+                return Results.Ok(receipt);
             }
         );
         app.MapPost(
@@ -144,20 +167,23 @@ internal sealed partial class WebUIChannel
     /// <summary>
     /// Records the WebUI defaults of a new installation at its first models save: Enter sends
     /// in browsers that never chose a send key, and the WebUI asks once whether to use simple
-    /// or full mode. A failure leaves the previous defaults.
+    /// or full mode. A failure leaves the previous defaults. Returns whether the mode choice
+    /// is now pending, in which case the choice creates the first topic.
     /// </summary>
-    private async Task RecordFirstRunWebUiDefaultsAsync()
+    private async Task<bool> RecordFirstRunWebUiDefaultsAsync()
     {
         await settingsGate.WaitAsync();
         try
         {
             var settings = ReadSettings();
             settings["sendKeyDefault"] = "enter";
-            if (WebUiMode.Parse(settings["mode"]) is null)
+            var pending = WebUiMode.Parse(settings["mode"]) is null;
+            if (pending)
                 settings["modeChoice"] = WebUiMode.ChoicePending;
             new AtomicJsonFile(sessions.DataRoot, Path.Combine("state", "webui.json")).WritePayload(
                 settings
             );
+            return pending;
         }
         catch (Exception error)
         {
@@ -165,6 +191,7 @@ internal sealed partial class WebUIChannel
                 "First-run WebUI defaults were not saved: " + MainLog.SafeFailure(error),
                 failure: true
             );
+            return false;
         }
         finally
         {

@@ -157,11 +157,16 @@ internal sealed partial class WebUIChannel
                     installation["payload"] = WebUiContract.Models(sessions.Models);
                     if (firstRun)
                     {
-                        installation["firstSessionId"] = await EnsureFirstRunSessionAsync(
-                            locale,
-                            request.Headers.AcceptLanguage.ToString()
-                        );
-                        await RecordFirstRunWebUiDefaultsAsync();
+                        // With the mode choice pending, the choice creates the first topic and
+                        // its welcome; otherwise the welcome is created now, as before.
+                        var choicePending = await RecordFirstRunWebUiDefaultsAsync();
+                        installation["modeChoicePending"] = choicePending;
+                        installation["firstSessionId"] = choicePending
+                            ? null
+                            : await EnsureFirstRunSessionAsync(
+                                locale,
+                                request.Headers.AcceptLanguage.ToString()
+                            );
                     }
                     return Results.Ok(JsonData.WebNode(installation));
                 }
@@ -290,12 +295,17 @@ internal sealed partial class WebUIChannel
 
     // A model configuration is already installed; a failed welcome must not report the
     // save as failed. The installation keeps working without the default Session.
-    private async Task<string?> EnsureFirstRunSessionAsync(string? locale, string? acceptLanguage)
+    private async Task<string?> EnsureFirstRunSessionAsync(
+        string? locale,
+        string? acceptLanguage,
+        bool simple = false
+    )
     {
         try
         {
             return await sessions.EnsureFirstRunSessionAsync(
-                FirstRunWelcome.Language(locale, acceptLanguage)
+                FirstRunWelcome.Language(locale, acceptLanguage),
+                simple
             );
         }
         catch (Exception error)

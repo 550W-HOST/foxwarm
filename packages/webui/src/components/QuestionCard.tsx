@@ -23,7 +23,7 @@ import { questionContentSummary } from '../questionContent'
 import QuestionContent from './QuestionContent'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
-import { approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
+import { approvalPlainSummary, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
@@ -380,8 +380,9 @@ export type DockItem = ({ kind: 'approval'; record: ToolApprovalRecord } | { kin
 
 const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => `${item.sessionId}\n${item.id}`
 
-const dockItemTitle = (item: DockItem): string => item.kind === 'approval'
-  ? [approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
+// Simple mode names an approval by what it does, never by the tool.
+const dockItemTitle = (item: DockItem, simple = false): string => item.kind === 'approval'
+  ? simple ? approvalPlainSummary(item.record) : [approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
   : item.record.questions[0]?.question || ''
 
 function dockHeading(approvals: number, questions: number): string {
@@ -451,7 +452,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
       <button type="button" aria-expanded={isExpanded} onClick={() => setExpanded(!isExpanded)} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
         <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, items.length - approvals)}</span>
-        {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {current.ownerLabel ? `${current.ownerLabel}: ` : ''}{dockItemTitle(current)}</span>}
+        {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {current.ownerLabel ? `${current.ownerLabel}: ` : ''}{dockItemTitle(current, simple)}</span>}
         {waitingAny && <span className="ml-auto shrink-0 text-xs font-medium text-fw-warning">{isMobile ? t('questions.waiting') : waitingLabel}</span>}
         <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
@@ -462,19 +463,20 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
               {items.map((item, index) => (
                 <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => setSelectedKey(dockItemKey(item))}
                   className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${dockItemKey(item) === currentKey ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
-                  title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item)}` : dockItemTitle(item)}>
-                  {item.waiting ? '● ' : ''}{index + 1}. {item.ownerLabel ? `${item.ownerLabel}: ` : ''}{item.kind === 'approval' ? approvalToolLabel(item.record.tool) : dockItemTitle(item)}
+                  title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item, simple)}` : dockItemTitle(item, simple)}>
+                  {item.waiting ? '● ' : ''}{index + 1}. {item.ownerLabel ? `${item.ownerLabel}: ` : ''}{item.kind === 'approval' && !simple ? approvalToolLabel(item.record.tool) : dockItemTitle(item, simple)}
                 </button>
               ))}
             </div>
           )}
-          {current.ownerLabel && (
+          {current.ownerLabel && !(simple && current.kind === 'approval') && (
             <div data-dock-item-owner className="mb-1.5 min-w-0 truncate text-xs font-medium text-fw-text-muted" title={current.ownerLabel}>
               {current.kind === 'approval' ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('questions.dock.questionFrom', { name: current.ownerLabel })}
             </div>
           )}
           {current.kind === 'approval' ? (
-            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={body => current.decide ? current.decide(body) : Promise.resolve()} />
+            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={body => current.decide ? current.decide(body) : Promise.resolve()}
+              simple={simple} lead={simple ? current.ownerLabel ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('simple.dock.approvalNeeded') : undefined} />
           ) : (
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}

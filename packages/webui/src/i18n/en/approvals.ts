@@ -47,6 +47,12 @@ export default {
   'approvals.notePlaceholder': 'Optional note for the agent',
   'approvals.reject': 'Reject',
   'approvals.approve': 'Approve',
+  'approvals.plain.command': 'Run a command',
+  'approvals.plain.files': 'Change files',
+  'approvals.plain.external': 'Call an external service',
+  'approvals.plain.other': 'Take an action',
+  'approvals.plain.details': 'Details',
+  'approvals.plain.note': 'Note (optional)',
   'approvals.sending': 'Sending…',
   'approvals.review': 'Review',
 } as const
