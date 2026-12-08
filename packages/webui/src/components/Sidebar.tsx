@@ -10,7 +10,7 @@ import InstanceBrand, { type InstanceBranding } from './InstanceBrand'
 import GlobalUiSettingsMenu from './GlobalUiSettingsMenu'
 import { useState } from 'react'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
-import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
+import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import { useI18n } from '../i18n/react'
 
 interface SidebarProps {
@@ -36,7 +36,7 @@ interface SidebarProps {
   /** The Nodes menu: Code and terminals on each Node, approvals and running terminals. */
   nodesMenu: NodesMenuOptions
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code', parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
   onToggleCollapsed: () => void
   isPeek?: boolean
   idleNotificationModes: Record<string, SessionIdleNotificationMode>

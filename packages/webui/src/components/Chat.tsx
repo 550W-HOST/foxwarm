@@ -1,3 +1,4 @@
+import { externalRuntimeLabel, isExternalRuntime } from '../agentCreation'
 import { getLastSessionFailure } from '../sessionNotices'
 import { CONTINUOUS_HISTORY_WINDOW_SIZE, type HistoryMode } from '../continuousHistory'
 import { useContentBeforeResize } from '../contentResize'
@@ -1895,7 +1896,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
   }, [modelOptions, sessionRecord?.modelKey])
 
-  const turnIncomplete = useMemo(() => sessionRecord?.runtime === 'claude-code' ? sessionRecord.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
+  const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
   // Session-owned questions drive the answer dock and the timeline cards.
   const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions)
@@ -2196,6 +2197,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         compactModelSelector={compactModelSelector}
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
+        externalRuntimeLabel={externalRuntimeLabel(sessionRecord)}
         externalCostEstimate={sessionRecord?.externalRuntime?.lastResult?.total_cost_usd}
         webUiIdentityMode={webUiIdentityMode}
         currentNode={sessionRecord?.currentNode}

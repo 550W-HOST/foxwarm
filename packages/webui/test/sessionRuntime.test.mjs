@@ -1,0 +1,40 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { build } from 'esbuild'
+
+async function loadTypeScriptModule(relativePath) {
+  const result = await build({ entryPoints: [new URL(relativePath, import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
+  return import(`data:text/javascript;base64,${Buffer.from(result.outputFiles[0].text).toString('base64')}`)
+}
+
+const { buildSessionCreationBody, externalRuntimeLabel, isExternalRuntime, runtimeChoices } = await loadTypeScriptModule('../src/agentCreation.ts')
+
+test('runtime choices list Claude Code, then configured ACP runtimes by name', () => {
+  assert.deepEqual(runtimeChoices({
+    claudeCode: { available: false, reason: 'missing' },
+    acpRuntimes: [
+      { name: 'agy', label: 'Antigravity', available: true, reason: null },
+      { name: 'other', available: false, reason: 'missing launcher' },
+      { label: 'nameless' },
+    ],
+  }), [
+    { value: 'claude-code', label: 'Claude Code', available: false },
+    { value: 'agy', label: 'Antigravity', available: true },
+    { value: 'other', label: 'other', available: false },
+  ])
+  assert.deepEqual(runtimeChoices(null), [{ value: 'claude-code', label: 'Claude Code', available: false }])
+})
+
+test('external Sessions are labelled by runtime and ACP runtime name', () => {
+  assert.equal(externalRuntimeLabel({ runtime: 'claude-code' }), 'Claude Code')
+  assert.equal(externalRuntimeLabel({ runtime: 'acp', runtimeName: 'agy' }), 'agy')
+  assert.equal(externalRuntimeLabel({ runtime: 'foxwarm' }), null)
+  assert.equal(externalRuntimeLabel(undefined), null)
+  assert.equal(isExternalRuntime('acp'), true)
+  assert.equal(isExternalRuntime('foxwarm'), false)
+})
+
+test('creation sends an ACP runtime name as the runtime selection', () => {
+  assert.deepEqual(buildSessionCreationBody('main', ' s ', 'agy'), { agentId: 'main', runtime: 'agy', sessionId: 's' })
+  assert.deepEqual(buildSessionCreationBody('main', ''), { agentId: 'main' })
+})

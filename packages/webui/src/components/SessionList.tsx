@@ -9,7 +9,7 @@ import type { SessionIdleNotificationMode } from '../sessionIdleNotifications'
 import CreateTabButton from './CreateTabButton'
 import CodeLaunchButton from './CodeLaunchButton'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
-import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
+import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
 import { useI18n } from '../i18n/react'
@@ -44,7 +44,7 @@ interface SessionListProps {
   onCreateTerminalTab: (options?: { nodeId?: string; path?: string }) => void
   terminalList?: TerminalListOptions
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code', parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
   unreadSessionIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void

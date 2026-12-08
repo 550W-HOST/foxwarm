@@ -1,6 +1,34 @@
 import { t } from './i18n/core'
 
-export type SessionRuntimeKind = 'foxwarm' | 'claude-code'
+/** Persisted model loop of a Session. An `acp` Session also reports its configured `runtimeName`. */
+export type SessionRuntimeKind = 'foxwarm' | 'claude-code' | 'acp'
+
+/** Creation choice: `foxwarm`, `claude-code` or the name of a configured ACP runtime. */
+export type SessionRuntimeSelection = string
+
+export type RuntimeChoice = { value: SessionRuntimeSelection; label: string; available: boolean }
+
+export const isExternalRuntime = (runtime: string | null | undefined) => runtime === 'claude-code' || runtime === 'acp'
+
+/** External runtimes offered by `/api/setup/status`, Claude Code first. */
+export function runtimeChoices(capabilities: unknown): RuntimeChoice[] {
+  const source = capabilities && typeof capabilities === 'object' ? capabilities as Record<string, unknown> : {}
+  const claude = source.claudeCode as { available?: unknown } | undefined
+  const choices: RuntimeChoice[] = [{ value: 'claude-code', label: 'Claude Code', available: claude?.available === true }]
+  for (const entry of Array.isArray(source.acpRuntimes) ? source.acpRuntimes : []) {
+    const runtime = entry as { name?: unknown; label?: unknown; available?: unknown }
+    if (typeof runtime.name !== 'string' || !runtime.name) continue
+    choices.push({ value: runtime.name, label: typeof runtime.label === 'string' && runtime.label ? runtime.label : runtime.name, available: runtime.available === true })
+  }
+  return choices
+}
+
+/** Product label of an external Session, or null for a Foxwarm Session. */
+export function externalRuntimeLabel(session: { runtime?: string | null; runtimeName?: string | null } | null | undefined): string | null {
+  if (session?.runtime === 'claude-code') return 'Claude Code'
+  if (session?.runtime === 'acp') return session.runtimeName || 'ACP'
+  return null
+}
 
 export type AgentSummary = {
   id: string
@@ -51,8 +79,8 @@ export function validateSessionId(sessionId: string): string | null {
   return null
 }
 
-export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeKind = 'foxwarm', parentSessionId?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeKind; parentSessionId?: string } {
-  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeKind; parentSessionId?: string } = { agentId }
+export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } {
+  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } = { agentId }
   if (runtime !== 'foxwarm') body.runtime = runtime
   const trimmed = sessionId.trim()
   if (trimmed) body.sessionId = trimmed

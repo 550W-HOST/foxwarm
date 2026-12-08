@@ -1,3 +1,4 @@
+import type { SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
@@ -47,7 +48,9 @@ export interface Session {
   runningExecs?: number
   /** Plain-text first line of the latest committed model reply, from the Main catalog. */
   lastReplyExcerpt?: string | null
-  runtime?: 'foxwarm' | 'claude-code'
+  runtime?: SessionRuntimeKind
+  /** Configured ACP runtime name of an `acp` Session. */
+  runtimeName?: string
   displayName?: string
   archived?: boolean
   pinned?: boolean

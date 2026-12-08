@@ -1,3 +1,4 @@
+import type { SessionRuntimeKind } from '../agentCreation'
 import { isKnownCommand } from '../commandIngress'
 import { isHeldDelivery, type SendDelivery } from '../sendDelivery'
 import { applyToolCallActivity, type ToolCallActivity, type ToolCallActivityEvent } from '../toolCallActivity'
@@ -51,7 +52,9 @@ type ChatSessionRecord = {
   runtimeState?: SessionRuntimeState
   /** Background commands still tracked for this Session. */
   runningExecs?: number
-  runtime?: 'foxwarm' | 'claude-code'
+  runtime?: SessionRuntimeKind
+  /** Configured ACP runtime name of an `acp` Session. */
+  runtimeName?: string
   externalRuntime?: { status?: string; model?: string; canContinue?: boolean; lastResult?: { total_cost_usd?: number } }
   displayName?: string | null
   archived?: boolean

@@ -1,3 +1,4 @@
+import { externalRuntimeLabel } from '../agentCreation'
 import { Fragment, type ReactNode } from 'react'
 import { Archive, GitBranch, MessageCircleQuestion, Server, ShieldAlert } from 'lucide-react'
 import type { Session } from './SessionListCore'
@@ -206,7 +207,7 @@ export default function SessionRowContent({
       <div className="flex flex-1 min-w-0 items-center gap-1.5 py-1 pr-2 min-h-10" style={{ paddingLeft }}>
         {leading}
         <span className={"min-w-0 flex-1 truncate text-sm font-medium text-fw-text-strong"} title={`${title} · ${session.id}`} {...hook('data-session-title')}>
-          {title}{session.runtime === 'claude-code' && <span className="ml-1 text-xs font-normal text-fw-text-muted">Claude Code</span>}
+          {title}{externalRuntimeLabel(session) && <span className="ml-1 text-xs font-normal text-fw-text-muted">{externalRuntimeLabel(session)}</span>}
           {mobileList && formatRelativeTime(session.lastMessageTime) && <span className="mt-0.5 block truncate text-xs font-normal text-fw-text-muted">{session.agent ? `${session.agent} · ` : ''}{formatRelativeTime(session.lastMessageTime)}</span>}
         </span>
         {agentTagBadge}
@@ -329,7 +330,7 @@ export default function SessionRowContent({
             <span className="inline-flex w-4 shrink-0 items-center justify-center">{childrenToggle('title')}</span>
           )}
           <span className="min-w-0 flex-1 truncate" title={`${title} · ${displayId}`} {...hook('data-session-title')}>
-            {title}{session.runtime === 'claude-code' && <span className="ml-1 text-xs font-normal text-fw-text-muted">Claude Code</span>}
+            {title}{externalRuntimeLabel(session) && <span className="ml-1 text-xs font-normal text-fw-text-muted">{externalRuntimeLabel(session)}</span>}
             {unread && (
               <span className="ml-1.5 inline-flex items-center align-middle">
                 <span className="h-2 w-2 rounded-full bg-fw-accent" aria-hidden="true" />

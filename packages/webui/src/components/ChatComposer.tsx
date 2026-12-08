@@ -1,4 +1,5 @@
 import { formatUsdCostCompact } from '../usageCost'
+import { isExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -60,7 +61,9 @@ export type ModelOption = {
 interface ChatComposerProps {
   compactModelSelector?: boolean
   sessionId: string
-  sessionRuntime?: 'foxwarm' | 'claude-code'
+  sessionRuntime?: SessionRuntimeKind
+  /** Product label of an external runtime, for example Claude Code. */
+  externalRuntimeLabel?: string | null
   externalCostEstimate?: number
   webUiIdentityMode?: boolean
   currentNode?: string
@@ -747,6 +750,7 @@ function ModelSelector({
 
 const ChatComposer = memo(function ChatComposer({
   sessionRuntime,
+  externalRuntimeLabel,
   externalCostEstimate,
   compactModelSelector,
   sessionId,
@@ -1092,7 +1096,7 @@ const ChatComposer = memo(function ChatComposer({
     return file ? [{ ref: segment.ref, file }] : []
   }), [attachmentSegments, sessionId])
   const hasMissingAttachments = availableAttachments.length !== attachmentSegments.length
-  const showImageInputHint = sessionRuntime !== 'claude-code'
+  const showImageInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
@@ -1684,8 +1688,8 @@ const ChatComposer = memo(function ChatComposer({
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && sessionRuntime === 'claude-code' && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.claudeCode.title')}>Claude Code · {currentModelKey || t('composer.claudeCode.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.claudeCode.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
-            {!webUiIdentityMode && sessionRuntime !== 'claude-code' && <ModelSelector
+            {!webUiIdentityMode && isExternalRuntime(sessionRuntime) && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name: externalRuntimeLabel || '' })}>{externalRuntimeLabel} · {currentModelKey || t('composer.externalRuntime.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.externalRuntime.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
+            {!webUiIdentityMode && !isExternalRuntime(sessionRuntime) && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}
               currentModelKey={currentModelKey}

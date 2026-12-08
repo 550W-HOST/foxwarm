@@ -16,7 +16,7 @@ import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type 
 import type { InstallationPrompt } from './SystemAgentLayers'
 import { SessionFilterBar, SessionInspector, SystemSessionsList } from './SystemSessions'
 import { renderMetaBadge } from './SystemShared'
-import { buildAgentCreationBody, type AgentSettingsChanges } from '../agentCreation'
+import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
 import { missingNodeTarget } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
@@ -65,7 +65,7 @@ interface SystemViewProps {
   section?: SystemSection
   onSectionChange?: (section: SystemSection) => void
   onCreateAgent?: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession?: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code') => Promise<void>
+  onCreateSession?: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection) => Promise<void>
   onAgentsChanged?: () => void | Promise<void>
   onOpenAgentMemory?: (memoryRoot: string, filePath?: string) => void
   /** Opens Setup on its Authorization tab. */
@@ -432,7 +432,7 @@ export default function SystemView({
     await loadAgentRegistry(); setSelectedRegistryAgentId(agentId); await onAgentsChanged?.()
   }
 
-  const createSessionFromRegistry = async (agentId: string, sessionId?: string, runtime: 'foxwarm' | 'claude-code' = 'foxwarm') => {
+  const createSessionFromRegistry = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm') => {
     if (onCreateSession) await onCreateSession(agentId, sessionId, runtime)
     else {
       const response = await fetch(`${API_BASE_PATH}/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agentId, sessionId: sessionId || undefined, runtime }) })
