@@ -3,51 +3,56 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>Foxwarm · Operator</title>
+    <title>Foxwarm</title>
     <link rel="stylesheet" href="./operator/console.css" />
     <script type="module" src="./operator/console.js"></script>
   </head>
+  <!-- Text comes from the operator catalogs (src/i18n/*/operator.ts) through console.js. -->
   <body>
     <header>
-      <strong class="brand"><span aria-hidden="true">F</span> Foxwarm</strong><span class="wordmark">Operator</span
-      ><button id="signout" hidden>Sign out</button>
+      <strong class="brand"><span aria-hidden="true">F</span> Foxwarm</strong><span class="wordmark" id="wordmark"></span
+      ><select id="language">
+        <option value="auto" id="languageAuto"></option>
+        <option value="en" lang="en">English</option>
+        <option value="zh-CN" lang="zh-CN">简体中文</option></select
+      ><button id="signout" hidden></button>
     </header>
     <main>
       <section id="signin">
-        <p class="eyebrow">Deployment administration</p>
-        <h1>Operator sign-in</h1>
+        <p class="eyebrow" id="signinEyebrow"></p>
+        <h1 id="signinTitle"></h1>
         <form id="access">
-          <label for="token">Operator access token</label
+          <label for="token" id="tokenLabel"></label
           ><input id="token" type="password" required autocomplete="off" spellcheck="false" /><button
             class="primary"
-          >
-            Sign in
-          </button>
+            id="signinSubmit"
+          ></button>
         </form>
       </section>
       <p id="notice" role="status" aria-live="polite"></p>
       <section id="workspace" hidden>
         <div class="heading">
           <div>
-            <p class="eyebrow">Deployment</p>
-            <h1>Overview</h1>
+            <p class="eyebrow" id="overviewEyebrow"></p>
+            <h1 id="overviewTitle"></h1>
           </div>
-          <button id="refresh">Refresh</button>
+          <div class="actions"><button id="newTenant" class="primary"></button><button id="refresh"></button></div>
         </div>
-        <nav aria-label="Overview">
-          <button id="showTenants" aria-pressed="true">Tenants</button
-          ><button id="showReplicas" aria-pressed="false">Replicas</button>
+        <nav id="overviewNav">
+          <button id="showTenants" aria-pressed="true"></button
+          ><button id="showReplicas" aria-pressed="false"></button>
         </nav>
         <section id="tenants" aria-labelledby="showTenants">
           <div class="scroll">
             <table>
               <thead>
                 <tr>
-                  <th>Tenant</th>
-                  <th>State</th>
-                  <th>Owner</th>
-                  <th>Hot Sessions</th>
-                  <th>Busy Sessions</th>
+                  <th id="colTenant"></th>
+                  <th id="colState"></th>
+                  <th id="colOwner"></th>
+                  <th id="colHot"></th>
+                  <th id="colBusy"></th>
+                  <th id="colSpend"></th>
                 </tr>
               </thead>
               <tbody id="tenantRows"></tbody>
@@ -59,13 +64,13 @@
             <table>
               <thead>
                 <tr>
-                  <th>Replica</th>
-                  <th>Role</th>
-                  <th>Version</th>
-                  <th>Draining</th>
-                  <th>Last heartbeat</th>
-                  <th>Held leases</th>
-                  <th>Action</th>
+                  <th id="colReplica"></th>
+                  <th id="colRole"></th>
+                  <th id="colVersion"></th>
+                  <th id="colDraining"></th>
+                  <th id="colHeartbeat"></th>
+                  <th id="colLeases"></th>
+                  <th id="colAction"></th>
                 </tr>
               </thead>
               <tbody id="replicaRows"></tbody>
@@ -75,56 +80,128 @@
         <section id="detail" hidden>
           <div class="heading">
             <div>
-              <p class="eyebrow">Tenant settings</p>
+              <p class="eyebrow" id="detailEyebrow"></p>
               <h2 id="name"></h2>
               <p class="muted" id="identity"></p>
             </div>
             <button id="stateAction"></button>
           </div>
           <section id="domainsSection" hidden>
-            <h3>Custom domains</h3>
+            <h3 id="domainsHeading"></h3>
             <ul id="domains"></ul>
           </section>
           <div id="providerStatus" class="muted"></div>
-          <section id="placementActions" aria-labelledby="placementHeading">
-            <h3 id="placementHeading">Placement</h3>
-            <p id="leaseStatus"></p>
-            <div class="placement-buttons">
-              <button id="moveTenant">Move tenant</button><button id="releaseTenant">Release lease</button>
-            </div>
-          </section>
           <form id="settings">
             <fieldset id="fields">
-              <legend>Limits</legend>
-              <p class="muted">Leave a limit blank to use its default.</p>
+              <div id="platformFields" hidden>
+                <h3 id="platformHeading"></h3>
+                <p id="platformUsage"></p>
+                <div class="grid">
+                  <label
+                    ><span id="budgetLabel"></span
+                    ><input id="budget" inputmode="decimal" autocomplete="off"
+                  /></label>
+                </div>
+                <p class="muted" id="budgetHint"></p>
+              </div>
+              <h3 id="limitsHeading"></h3>
+              <p class="muted" id="limitsHint"></p>
               <div id="limits" class="grid"></div>
               <details>
-                <summary>More limits</summary>
+                <summary id="moreLimitsSummary"></summary>
                 <div id="moreLimits" class="grid"></div>
               </details>
-              <h3>Journal</h3>
+              <h3 id="journalHeading"></h3>
               <div class="grid">
                 <label
-                  >Recording<select id="recording">
-                    <option value="">Deployment default</option>
-                    <option value="true">On</option>
-                    <option value="false">Off</option>
-                  </select></label
+                  ><span id="recordingLabel"></span
+                  ><select id="recording">
+                    <option value="" id="recordingDefault"></option>
+                    <option value="true" id="recordingOn"></option>
+                    <option value="false" id="recordingOff"></option></select></label
                 ><label
-                  >Retention<select id="retentionMode">
-                    <option value="default">Deployment default</option>
-                    <option value="days">Keep for a set number of days</option>
-                    <option value="unlimited">Keep indefinitely</option>
-                  </select></label
+                  ><span id="retentionLabel"></span
+                  ><select id="retentionMode">
+                    <option value="default" id="retentionDefault"></option>
+                    <option value="days" id="retentionDays"></option>
+                    <option value="unlimited" id="retentionUnlimited"></option></select></label
                 ><label id="daysLabel" hidden
-                  >Number of days<input type="number" min="1" step="1" id="retention"
+                  ><span id="daysText"></span><input type="number" min="1" step="1" id="retention"
                 /></label>
               </div>
             </fieldset>
-            <button class="primary" id="save">Save settings</button>
+            <button class="primary" id="save"></button>
           </form>
+          <section id="grantsSection" class="band" aria-labelledby="grantsHeading">
+            <h3 id="grantsHeading"></h3>
+            <p class="muted" id="grantsHint"></p>
+            <div id="grants"></div>
+            <details id="addGrant">
+              <summary id="addGrantSummary"></summary>
+              <form id="grantForm" class="grant">
+                <label><span id="grantProviderLabel"></span><input id="grantProvider" autocomplete="off" spellcheck="false" required /></label>
+                <div id="grantQuotas" class="quotas"></div>
+                <button id="grantAdd"></button>
+              </form>
+            </details>
+          </section>
+          <section id="placementActions" class="band" aria-labelledby="placementHeading">
+            <h3 id="placementHeading"></h3>
+            <p id="leaseStatus"></p>
+            <div class="row-buttons">
+              <button id="moveTenant"></button><button id="releaseTenant"></button>
+            </div>
+          </section>
+          <section id="accessSection" class="band" aria-labelledby="accessHeading">
+            <h3 id="accessHeading"></h3>
+            <p class="muted" id="accessHint"></p>
+            <button id="rotate"></button>
+          </section>
+          <section id="deleteSection" class="band" aria-labelledby="deleteHeading">
+            <h3 id="deleteHeading"></h3>
+            <p class="muted" id="deleteHint"></p>
+            <button id="delete" class="danger"></button>
+          </section>
         </section>
       </section>
     </main>
+    <dialog id="createDialog" aria-labelledby="createTitle">
+      <form id="createForm">
+        <h2 id="createTitle"></h2>
+        <label
+          ><span id="slugLabel"></span
+          ><input id="slug" autocomplete="off" spellcheck="false" autocapitalize="none" maxlength="63" required
+        /></label>
+        <p class="muted" id="slugHint"></p>
+        <p id="slugAddress" hidden><span id="slugAddressLabel"></span><strong id="slugAddressValue"></strong></p>
+        <p class="muted" id="createDefaults"></p>
+        <div class="row-buttons">
+          <button class="primary" id="createSubmit"></button><button type="button" id="createCancel"></button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="tokenDialog" aria-labelledby="tokenTitle">
+      <h2 id="tokenTitle"></h2>
+      <label
+        ><span id="issuedUrlLabel"></span
+        ><span class="copy"><input id="issuedUrl" readonly /><button type="button" id="copyUrl"></button></span
+      ></label>
+      <label
+        ><span id="issuedTokenLabel"></span
+        ><span class="copy"><input id="issuedToken" readonly spellcheck="false" /><button type="button" id="copyToken"></button></span
+      ></label>
+      <p class="warning" id="tokenNote"></p>
+      <div class="row-buttons"><button class="primary" id="tokenDone"></button></div>
+    </dialog>
+    <dialog id="deleteDialog" aria-labelledby="deleteTitle">
+      <form id="deleteForm">
+        <h2 id="deleteTitle"></h2>
+        <p id="deleteWarning"></p>
+        <label><span id="deleteConfirmLabel"></span><input id="deleteConfirm" autocomplete="off" spellcheck="false" autocapitalize="none" /></label>
+        <div class="row-buttons">
+          <button class="danger" id="deleteSubmit" disabled></button><button type="button" id="deleteCancel"></button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

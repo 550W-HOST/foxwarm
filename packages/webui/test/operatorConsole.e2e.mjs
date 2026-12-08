@@ -34,6 +34,18 @@ function operatorFixture() {
     recording: false,
     retention: null,
     limits: '{"agentFileBytes":9223372036854775807}',
+    // Platform models, tenant defaults, grants and the tenants this run created.
+    platform: { budgetUsd: 20, spentUsd: 3.42, periodStart: '2026-12-07T04:00:00Z', periodEnd: '2026-12-14T04:00:00Z' },
+    defaults: {
+      tenantUrl: 'https://{slug}.tenants.example/',
+      limits: {},
+      grants: { sandbox: { nodes: 2, execs: 4, lifecycleActionsPerHour: 30 } },
+      defaultWeeklyBudgetUsd: 20,
+    },
+    grants: { alpha: { sandbox: { nodes: 2, execs: 4, lifecycleActionsPerHour: 30 } } },
+    created: [],
+    deleted: [],
+    rotations: 0,
   }
   op.handle = async (req, res) => {
     if (await serveConsole(req, res)) return
@@ -58,10 +70,49 @@ function operatorFixture() {
     }
     const path = req.url.slice('/operator/v1/'.length)
     res.setHeader('content-type', 'application/json')
-    if (path === 'tenants') {
-      res.end(
-        `[{"slug":"alpha","state":"${op.state}","profile":"hosted","customDomains":[{"hostname":"chat.example","status":"active"},{"hostname":"new.example","status":"pending"}],"limits":${op.limits},"journal":{"enabled":${op.recording},"retentionDays":${op.retention}}}]`,
+    if (path === 'tenants' && req.method === 'GET') {
+      const others = op.created.map((slug) =>
+        JSON.stringify({ slug, state: op.deleted.includes(slug) ? 'deleting' : 'active', profile: 'hosted', primaryHostname: `${slug}.tenants.example`, limits: {}, journal: {}, platform: op.platform && { ...op.platform, spentUsd: 0 } }),
       )
+      res.end(
+        `[{"slug":"alpha","state":"${op.deleted.includes('alpha') ? 'deleting' : op.state}","profile":"hosted","primaryHostname":"alpha.tenants.example","customDomains":[{"hostname":"chat.example","status":"active"},{"hostname":"new.example","status":"pending"}],"limits":${op.limits},"journal":{"enabled":${op.recording},"retentionDays":${op.retention}},"platform":${JSON.stringify(op.platform)}}${others.map((item) => ',' + item).join('')}]`,
+      )
+      return
+    }
+    if (path === 'defaults' && op.defaults) {
+      res.end(JSON.stringify(op.defaults))
+      return
+    }
+    if (path === 'tenants' && req.method === 'POST') {
+      const { slug } = JSON.parse(body)
+      op.created.push(slug)
+      op.grants[slug] = structuredClone(op.defaults?.grants ?? {})
+      res.writeHead(201)
+      res.end(JSON.stringify({ slug, primaryHostname: `${slug}.tenants.example`, url: `https://${slug}.tenants.example/`, setupToken: `fwsetup_created_${slug}` }))
+      return
+    }
+    let match = /^tenants\/([a-z0-9-]+)\/provider-grants(?:\?providerId=([^&]+))?$/.exec(path)
+    if (match) {
+      const grants = (op.grants[match[1]] ??= {})
+      if (req.method === 'PUT') {
+        const quotas = { nodes: 10, execs: 8, lifecycleActionsPerHour: 60, ...JSON.parse(body) }
+        const changed = JSON.stringify(grants[match[2]]) !== JSON.stringify(quotas)
+        grants[decodeURIComponent(match[2])] = quotas
+        res.end(JSON.stringify({ slug: match[1], providerId: match[2], changed }))
+      } else if (req.method === 'DELETE') {
+        delete grants[decodeURIComponent(match[2])]
+        res.end(JSON.stringify({ slug: match[1], providerId: match[2], changed: true }))
+      } else res.end(JSON.stringify(grants))
+      return
+    }
+    if ((match = /^tenants\/([a-z0-9-]+)\/rotate$/.exec(path)) && req.method === 'POST') {
+      res.end(JSON.stringify({ setupToken: `fwsetup_rotated_${match[1]}_${++op.rotations}` }))
+      return
+    }
+    if ((match = /^tenants\/([a-z0-9-]+)$/.exec(path)) && req.method === 'DELETE') {
+      op.deleted.push(match[1])
+      res.writeHead(202)
+      res.end('{}')
       return
     }
     if (path === 'placement') {
@@ -248,6 +299,235 @@ test('operator console signs in, edits limits and journal, follows placement and
     assert.equal(await page.$eval('#token', (e) => e.value), '')
     await page.reload()
     assert.equal(await page.$eval('#signin', (e) => e.hidden), false)
+  } finally {
+    await browser?.close()
+    await close(server)
+  }
+})
+
+const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+async function screenshot(page, name, fullPage = true) {
+  if (screenshotDir) await page.screenshot({ path: `${screenshotDir}/${name}.png`, fullPage })
+}
+const noticeIs = (page, text) => page.waitForFunction((t) => document.querySelector('#notice').textContent === t, {}, text)
+const lastRequest = (op, method, suffix) => op.requests.findLast((r) => r.method === method && r.url.endsWith(suffix))
+
+async function signIn(page, origin) {
+  await page.goto(origin)
+  await page.type('#token', bearer)
+  await page.click('#access button')
+  await page.waitForSelector('#tenantRows button', { visible: true })
+}
+
+test('operator console creates a tenant, shows its setup token once, edits budget and grants, rotates and deletes', async () => {
+  const op = operatorFixture()
+  const { server, origin } = await listen(op.handle)
+  let browser
+  try {
+    browser = await launch()
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1100, height: 900 })
+    page.on('dialog', (dialog) => dialog.accept())
+    await signIn(page, origin)
+    assert.equal(await page.$eval('#colSpend', (e) => e.hidden), false)
+    assert.equal(await page.$eval('#tenantRows tr td:nth-child(6)', (e) => e.textContent), '$3.42 / $20.00')
+
+    // New tenant: the slug, the address the deployment template gives it, and the defaults.
+    await page.click('#newTenant')
+    assert.equal(await page.$eval('#createDialog', (e) => e.open), true)
+    await page.type('#slug', 'Beta')
+    assert.equal(await page.$eval('#createSubmit', (e) => e.disabled), true)
+    assert.equal(await page.$eval('#slugAddress', (e) => e.hidden), true)
+    await page.$eval('#slug', (e) => (e.value = ''))
+    await page.type('#slug', 'beta')
+    assert.equal(await page.$eval('#slugAddressValue', (e) => e.textContent), 'https://beta.tenants.example/')
+    assert.equal(await page.$eval('#createDefaults', (e) => e.textContent), 'Weekly platform budget: $20.00. Provider grants: sandbox.')
+    await screenshot(page, 'operator-create-en', false)
+    await page.click('#createSubmit')
+    await page.waitForFunction(() => document.querySelector('#tokenDialog').open)
+    assert.deepEqual(JSON.parse(lastRequest(op, 'POST', '/operator/v1/tenants').body), { slug: 'beta' })
+    assert.equal(await page.$eval('#createDialog', (e) => e.open), false)
+    assert.equal(await page.$eval('#tokenTitle', (e) => e.textContent), 'beta is ready')
+    assert.equal(await page.$eval('#issuedUrl', (e) => e.value), 'https://beta.tenants.example/')
+    assert.equal(await page.$eval('#issuedToken', (e) => e.value), 'fwsetup_created_beta')
+    assert.match(await page.$eval('#tokenNote', (e) => e.textContent), /expires in 24 hours and can’t be shown again/)
+    await page.click('#copyToken')
+    await page.waitForFunction(() => document.querySelector('#copyToken').textContent === 'Copied')
+    await page.waitForFunction(() => document.querySelector('#name').textContent === 'beta')
+    await screenshot(page, 'operator-token-en', false)
+    await page.click('#tokenDone')
+    assert.equal(await page.$eval('#tokenDialog', (e) => e.open), false)
+    // Shown once: nothing in the page keeps the token after the dialog closes.
+    assert.equal(
+      await page.evaluate(() => document.body.innerHTML.includes('fwsetup_') || [...document.querySelectorAll('input')].some((e) => e.value.includes('fwsetup_'))),
+      false,
+    )
+    assert.equal(await page.$$eval('#tenantRows button', (items) => items.map((e) => e.textContent).join()), 'alpha,beta')
+    assert.deepEqual(await page.$$eval('#grants [data-provider]', (rows) => rows.map((r) => r.dataset.provider)), ['sandbox'])
+
+    // Weekly budget: this period's spend and reset, a decimal budget, refused text.
+    await page.click('#tenantRows button')
+    await page.waitForFunction(() => document.querySelector('#name').textContent === 'alpha')
+    assert.match(await page.$eval('#platformUsage', (e) => e.textContent), /^\$3\.42 of \$20\.00 used this week\. Resets .+\.$/)
+    assert.equal(await page.$eval('#budget', (e) => e.placeholder), 'Default ($20.00)')
+    await page.type('#budget', 'ten')
+    await page.click('#save')
+    await noticeIs(page, 'Enter the weekly budget in US dollars, such as 20 or 7.50.')
+    await page.$eval('#budget', (e) => (e.value = ''))
+    await page.type('#budget', '7.50')
+    await page.click('#save')
+    await noticeIs(page, 'Settings saved.')
+    const patch = lastRequest(op, 'PATCH', '/tenants/alpha').body
+    assert.match(patch, /"platformWeeklyUsd":7\.50/)
+    assert.match(patch, /"agentFileBytes":9223372036854775807/)
+    assert.equal(await page.$eval('#budget', (e) => e.value), '7.50')
+    await screenshot(page, 'operator-detail-en')
+
+    // Sandbox grant quotas through the grants API: edit, add with defaults left blank, remove.
+    await page.waitForSelector('#grants [data-provider="sandbox"] input')
+    await page.$eval('#grants [data-provider="sandbox"] input[data-quota="nodes"]', (e) => (e.value = ''))
+    await page.type('#grants [data-provider="sandbox"] input[data-quota="nodes"]', '3')
+    await page.click('#grants [data-provider="sandbox"] button:not([type])')
+    await noticeIs(page, 'Grant saved.')
+    assert.equal(lastRequest(op, 'PUT', '?providerId=sandbox').url, '/operator/v1/tenants/alpha/provider-grants?providerId=sandbox')
+    assert.deepEqual(JSON.parse(lastRequest(op, 'PUT', '?providerId=sandbox').body), { nodes: 3, execs: 4, lifecycleActionsPerHour: 30 })
+    await page.click('#addGrantSummary')
+    await page.type('#grantProvider', 'gpu')
+    await page.type('#grantQuotas input[data-quota="execs"]', '1')
+    await page.click('#grantAdd')
+    await noticeIs(page, 'Grant saved.')
+    assert.deepEqual(JSON.parse(lastRequest(op, 'PUT', '?providerId=gpu').body), { execs: 1 })
+    await page.waitForSelector('#grants [data-provider="gpu"]')
+    assert.equal(await page.$eval('#grants [data-provider="gpu"] input[data-quota="nodes"]', (e) => e.value), '10')
+    await page.click('#grants [data-provider="gpu"] button[type="button"]')
+    await noticeIs(page, 'Grant removed.')
+    assert.ok(lastRequest(op, 'DELETE', '?providerId=gpu'))
+    assert.equal(await page.$('#grants [data-provider="gpu"]'), null)
+
+    // A new setup token through rotation, shown once with the tenant address.
+    await page.click('#rotate')
+    await page.waitForFunction(() => document.querySelector('#tokenDialog').open)
+    assert.equal(await page.$eval('#tokenTitle', (e) => e.textContent), 'New setup token for alpha')
+    assert.equal(await page.$eval('#issuedUrl', (e) => e.value), 'https://alpha.tenants.example/')
+    assert.equal(await page.$eval('#issuedToken', (e) => e.value), 'fwsetup_rotated_alpha_1')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('#tokenDialog').open && !document.querySelector('#issuedToken').value)
+
+    // Deletion is confirmed by typing the slug.
+    await page.click('#delete')
+    assert.equal(await page.$eval('#deleteTitle', (e) => e.textContent), 'Delete alpha?')
+    assert.equal(await page.$eval('#deleteSubmit', (e) => e.disabled), true)
+    await page.type('#deleteConfirm', 'alph')
+    assert.equal(await page.$eval('#deleteSubmit', (e) => e.disabled), true)
+    assert.equal(op.deleted.length, 0)
+    await page.type('#deleteConfirm', 'a')
+    assert.equal(await page.$eval('#deleteSubmit', (e) => e.disabled), false)
+    await page.click('#deleteSubmit')
+    await noticeIs(page, 'Deleting alpha.')
+    assert.deepEqual(op.deleted, ['alpha'])
+    assert.equal(lastRequest(op, 'DELETE', '/operator/v1/tenants/alpha').url, '/operator/v1/tenants/alpha')
+    assert.equal(await page.$eval('#identity', (e) => e.textContent), 'alpha.tenants.example · hosted · Deleting')
+    assert.equal(await page.$eval('#delete', (e) => e.disabled), true)
+    assert.equal(await page.evaluate(() => localStorage.length + sessionStorage.length), 0)
+  } finally {
+    await browser?.close()
+    await close(server)
+  }
+})
+
+test('operator console without published defaults or platform models shows the returned address and no budget', async () => {
+  const op = operatorFixture()
+  op.defaults = null
+  op.platform = null
+  const { server, origin } = await listen(op.handle)
+  let browser
+  try {
+    browser = await launch()
+    const page = await browser.newPage()
+    await signIn(page, origin)
+    assert.equal(await page.$eval('#colSpend', (e) => e.hidden), true)
+    await page.click('#tenantRows button')
+    assert.equal(await page.$eval('#platformFields', (e) => e.hidden), true)
+    await page.click('#newTenant')
+    await page.type('#slug', 'gamma')
+    assert.equal(await page.$eval('#slugAddress', (e) => e.hidden), true)
+    assert.equal(await page.$eval('#createDefaults', (e) => e.textContent), '')
+    await page.click('#createSubmit')
+    await page.waitForFunction(() => document.querySelector('#tokenDialog').open)
+    assert.equal(await page.$eval('#issuedUrl', (e) => e.value), 'https://gamma.tenants.example/')
+  } finally {
+    await browser?.close()
+    await close(server)
+  }
+})
+
+test('operator console follows the stored language, then the browser language, and switches live', async () => {
+  const op = operatorFixture()
+  const { server, origin } = await listen(op.handle)
+  let browser
+  try {
+    browser = await launch()
+    // A Chinese browser with no stored choice.
+    const zhPage = await browser.newPage()
+    await zhPage.evaluateOnNewDocument(() => Object.defineProperty(navigator, 'languages', { get: () => ['zh-CN', 'en'] }))
+    await zhPage.goto(origin)
+    assert.equal(await zhPage.$eval('html', (e) => e.lang), 'zh-CN')
+    assert.equal(await zhPage.$eval('#signinTitle', (e) => e.textContent), '运营方登录')
+    assert.equal(await zhPage.$eval('#language', (e) => e.value), 'auto')
+    await zhPage.close()
+
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1100, height: 900 })
+    await signIn(page, origin)
+    await page.click('#tenantRows button')
+    await page.waitForSelector('#grants [data-provider="sandbox"]')
+    // Unsaved edits survive a switch; every text, label and aria label follows it.
+    await page.type('#budget', '12')
+    await page.$eval('#grants [data-provider="sandbox"] input[data-quota="execs"]', (e) => (e.value = '6'))
+    await page.select('#language', 'zh-CN')
+    assert.equal(await page.$eval('html', (e) => e.lang), 'zh-CN')
+    assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_locale_v1')), 'zh-CN')
+    assert.equal(await page.evaluate(() => document.title), 'Foxwarm · 运营方')
+    assert.equal(await page.$eval('#newTenant', (e) => e.textContent), '新建租户')
+    assert.equal(await page.$eval('#language', (e) => e.getAttribute('aria-label')), '语言')
+    assert.equal(await page.$eval('#stateAction', (e) => e.textContent), '暂停租户')
+    assert.equal(await page.$eval('#colSpend', (e) => e.textContent), '本周平台模型费用')
+    assert.match(await page.$eval('#platformUsage', (e) => e.textContent), /^本周已用 \$3\.42，预算 \$20\.00。.+重置。$/)
+    assert.equal(await page.$eval('#grants [data-provider="sandbox"] button[type="button"]', (e) => e.getAttribute('aria-label')), '移除 sandbox 授权')
+    assert.deepEqual(await page.$$eval('#domains li', (items) => items.map((item) => item.textContent)), ['chat.example · 已生效', 'new.example · 待验证'])
+    assert.equal(await page.$eval('#budget', (e) => e.value), '12')
+    assert.equal(await page.$eval('#grants [data-provider="sandbox"] input[data-quota="execs"]', (e) => e.value), '6')
+    // No English left in the console's own text.
+    const english = await page.evaluate(() => {
+      const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+      const found = []
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const element = node.parentElement
+        if (!element || element.closest('[hidden], #tenantRows button, #tenantRows td:nth-child(3), #name, #identity, #domains, #providerStatus, #leaseStatus, #grants strong, .brand, option[lang], dialog:not([open])')) continue
+        if (/[A-Za-z]{3,}/.test(node.textContent.replace(/Foxwarm|Provider|ToolScript|WebSocket|Agent|Blob|MCP|Webhook|CLI|sandbox|hosted|alpha|ID/g, ''))) found.push(node.textContent)
+      }
+      return found
+    })
+    assert.deepEqual(english, [])
+    await page.$eval('#budget', (e) => (e.value = ''))
+    await page.$eval('#grants [data-provider="sandbox"] input[data-quota="execs"]', (e) => (e.value = '4'))
+    await screenshot(page, 'operator-detail-zh-CN')
+    await page.click('#newTenant')
+    await page.type('#slug', 'beta')
+    await screenshot(page, 'operator-create-zh-CN', false)
+    await page.click('#createSubmit')
+    await page.waitForFunction(() => document.querySelector('#tokenDialog').open)
+    assert.equal(await page.$eval('#tokenNote', (e) => e.textContent), '请现在复制开通令牌。它在 24 小时后过期，之后无法再次显示。')
+    await screenshot(page, 'operator-token-zh-CN', false)
+    await page.click('#tokenDone')
+
+    // The stored choice wins over the browser language after a reload; Follow browser removes it.
+    await page.reload()
+    assert.equal(await page.$eval('#signinTitle', (e) => e.textContent), '运营方登录')
+    await page.select('#language', 'auto')
+    assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_locale_v1')), null)
+    assert.equal(await page.$eval('#signinTitle', (e) => e.textContent), 'Operator sign-in')
+    assert.equal(await page.$eval('html', (e) => e.lang), 'en')
   } finally {
     await browser?.close()
     await close(server)

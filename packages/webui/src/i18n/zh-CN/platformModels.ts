@@ -1,0 +1,24 @@
+import type en from '../en/platformModels'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'platformModels.title': '平台模型',
+  'platformModels.subtitle': '可直接使用，无需 API 密钥。',
+  'platformModels.usage': '本周已用 {spent}，预算 {budget}',
+  'platformModels.resets': '{time} 重置',
+  'platformModels.exhausted': '本周预算已用完。',
+  'platformModels.off': '平台模型当前不可用。',
+  'platformModels.model': '模型',
+  'platformModels.context': '上下文',
+  'platformModels.input': '输入',
+  'platformModels.cached': '缓存输入',
+  'platformModels.output': '输出',
+  'platformModels.longContext': '输入超过 {tokens} token 时：输入 {input}，输出 {output}',
+  'platformModels.prices': '价格单位：美元 / 百万 token。',
+  'platformModels.loadFailed': '无法加载平台模型。',
+  'platformModels.ownTitle': '你自己的模型',
+  'platformModels.ownSubtitle': '使用你自己的 API 密钥添加服务。这些模型不计入每周预算。',
+  'platformModels.collisions': '以下名称已被平台模型使用，你配置中的同名条目不会生效：{names}',
+}
+
+export default zh

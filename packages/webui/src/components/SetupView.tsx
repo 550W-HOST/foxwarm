@@ -19,6 +19,9 @@ import SecretsPanel from './SecretsPanel'
 import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings, { type WebUiBrandingSettingsValue } from './WebUiBrandingSettings'
+import PlatformModelsSection from './PlatformModelsSection'
+import { loadPlatformUsage, type PlatformUsage } from '../platformUsage'
+import { useI18n } from '../i18n/react'
 
 type SetupStatus = {
   oobe: boolean
@@ -32,6 +35,8 @@ type SetupStatus = {
     providers?: unknown[]
     hasPlaceholderSecrets: boolean
     placeholderProviders: string[]
+    /** Hosted: names in the tenant's file that platform models reserve. */
+    platformNameCollisions?: string[]
   }
   config: {
     appConfigPath: string
@@ -139,6 +144,7 @@ function normalizeWeixinQrPayload(value: string): { imageSrc: string | null; raw
 
 export default function SetupView({ mobileHome = false, forced = false, onClose, onSetupChanged, onModelsSaved, showBrand = true, focusModelsRequest = 0, tabRequest, onFocusModelsRequestHandled, webUiSettings, onInstanceNameChange, onTabIconChange }: SetupViewProps) {
   const tabHeader = useWorkbenchTabHeader()
+  const { t } = useI18n()
   // First-run Setup exists to add a model, so it starts on Models; ordinary Setup starts on Appearance.
   const [activeTab, setActiveTab] = useState<SetupTab>(forced ? 'models' : 'appearance')
   // MCP loads on first open and then stays mounted, keeping an open form across tab switches.
@@ -164,6 +170,10 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const modelsViewRef = useRef<ModelsView>('form')
   modelsViewRef.current = modelsView
   const [status, setStatus] = useState<SetupStatus | null>(null)
+  // Hosted platform models: undefined until loaded, null where the deployment has none.
+  const [platform, setPlatform] = useState<PlatformUsage | null | undefined>(undefined)
+  const [platformFailed, setPlatformFailed] = useState(false)
+  const platformGenerationRef = useRef(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   // Authorization, MCP and Secrets load their own data; the Setup Refresh action reloads them too.
@@ -206,6 +216,9 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const modelsReading = useMemo(() => readModelSetupForm(rawModelsYaml), [rawModelsYaml])
 
   const modelConfigured = !!status?.models.exists
+  // A tenant with usable platform models and no file of its own has nothing to configure.
+  const modelsReady = !!status && (status.models.exists ? !status.models.hasPlaceholderSecrets : !!platform && platform.budgetUsd > 0)
+  const platformCollisions = status?.models.platformNameCollisions ?? []
   const channelRows = useMemo(() => status?.channels || [], [status])
   const configTabStatus = useMemo(() => {
     const enabledChannels = channelRows.filter((channel) => channel.enabled)
@@ -255,6 +268,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     }
     setLoading(true)
     setError(null)
+    if (!forced) void loadPlatform()
     try {
       const res = await fetch(`${API_BASE_PATH}/setup/status`)
       const data = await res.json().catch(() => ({}))
@@ -277,6 +291,18 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       if (loadGeneration === loadGenerationRef.current) setError(err instanceof Error ? err.message : String(err))
     } finally {
       if (loadGeneration === loadGenerationRef.current) setLoading(false)
+    }
+  }
+
+  const loadPlatform = async () => {
+    const generation = ++platformGenerationRef.current
+    try {
+      const usage = await loadPlatformUsage()
+      if (generation !== platformGenerationRef.current) return
+      setPlatform(usage)
+      setPlatformFailed(false)
+    } catch {
+      if (generation === platformGenerationRef.current) setPlatformFailed(true)
     }
   }
 
@@ -499,10 +525,11 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     <div className={modelsView === 'yaml' && !forced ? 'foxwarm-setup-editor-section' : 'flex flex-col'}>
       <div className={`flex shrink-0 flex-wrap items-start gap-3 ${forced ? 'justify-end' : 'justify-between'}`}>
         {!forced && <div className="min-w-0">
-          <h2 className="text-base font-semibold text-fw-text-strong">Model settings</h2>
+          <h2 className="text-base font-semibold text-fw-text-strong">{platform ? t('platformModels.ownTitle') : 'Model settings'}</h2>
           <p className="mt-1 text-sm text-fw-text">{modelsView === 'form'
-            ? 'Connect the service that runs your models.'
+            ? platform ? t('platformModels.ownSubtitle') : 'Connect the service that runs your models.'
             : 'Configure model providers, routing, and your default model in YAML.'}</p>
+          {platformCollisions.length > 0 && <p data-platform-collisions role="note" className="mt-2 text-sm text-fw-warning">{t('platformModels.collisions', { names: platformCollisions.join(', ') })}</p>}
         </div>}
         <div role="group" aria-label="Model settings view" className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
           {(['form', 'yaml'] as const).map((view) => (
@@ -668,12 +695,12 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
                 >
                   <Bot className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Models</span>
-                  {status && (status.models.exists && !status.models.hasPlaceholderSecrets ? (
+                  {status && (modelsReady ? (
                     <CheckCircle2 data-setup-tab-status="complete" className="h-4 w-4 shrink-0 text-fw-success dark:text-fw-success" aria-hidden="true" />
                   ) : (
                     <XCircle data-setup-tab-status="attention" className="h-4 w-4 shrink-0 text-fw-warning dark:text-fw-warning" aria-hidden="true" />
                   ))}
-                  {status && <span className="sr-only">{status.models.exists && !status.models.hasPlaceholderSecrets ? 'Configured' : 'Needs attention'}</span>}
+                  {status && <span className="sr-only">{modelsReady ? 'Configured' : 'Needs attention'}</span>}
                 </button>
                 <button
                   ref={configTabRef}
@@ -773,6 +800,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
             </section>
 
             <section ref={modelsSectionRef} id="setup-panel-models" role="tabpanel" aria-labelledby="setup-tab-models" data-setup-section="models" hidden={activeTab !== 'models'} className={`${activeTab === 'models' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto scroll-mt-4 p-4 md:p-5`}>
+              {platform && <PlatformModelsSection usage={platform} />}
+              {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
               {modelsBody}
             </section>
 

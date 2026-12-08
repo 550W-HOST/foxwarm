@@ -1,0 +1,21 @@
+// Setup › Models for a hosted tenant with platform models: the read-only list, this week's budget,
+// the heading of the tenant's own models and reserved-name diagnostics.
+export default {
+  'platformModels.title': 'Platform models',
+  'platformModels.subtitle': 'Ready to use. No API key needed.',
+  'platformModels.usage': '{spent} of {budget} used this week',
+  'platformModels.resets': 'Resets {time}',
+  'platformModels.exhausted': 'This week’s budget is used up.',
+  'platformModels.off': 'Platform models aren’t available.',
+  'platformModels.model': 'Model',
+  'platformModels.context': 'Context',
+  'platformModels.input': 'Input',
+  'platformModels.cached': 'Cached input',
+  'platformModels.output': 'Output',
+  'platformModels.longContext': 'Above {tokens} input tokens: {input} input, {output} output',
+  'platformModels.prices': 'Prices in USD per million tokens.',
+  'platformModels.loadFailed': 'Couldn’t load platform models.',
+  'platformModels.ownTitle': 'Your own models',
+  'platformModels.ownSubtitle': 'Add a service with your own API key. These models don’t count toward the weekly budget.',
+  'platformModels.collisions': 'Platform models use these names, so your entries with the same names are ignored: {names}',
+} as const

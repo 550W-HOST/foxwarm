@@ -1,6 +1,6 @@
 # Unit: webui-i18n
 
-Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/src/i18n/locale.ts, packages/webui/src/i18n/bootText.ts
+Files: packages/webui/src/i18n/core.ts, packages/webui/src/i18n/react.ts, packages/webui/src/i18n/format.ts, packages/webui/src/i18n/types.ts, packages/webui/src/i18n/index.ts, packages/webui/src/i18n/en/index.ts, packages/webui/src/i18n/zh-CN/index.ts, packages/webui/src/i18n/glossary.md, packages/webui/src/components/LanguageSettings.tsx, packages/webui/scripts/check-i18n.mjs, packages/webui/src/i18n/locale.ts, packages/webui/src/i18n/bootText.ts, packages/webui/src/operator/text.ts
 Secondary files: packages/webui/src/i18n/en, packages/webui/src/i18n/zh-CN, packages/webui/src/main.tsx, packages/webui/src/components/SetupView.tsx, packages/webui/src/usageCost.ts, packages/webui/src/runtimeStatus.ts, packages/webui/src/activity.ts, packages/webui/src/usageOverview.ts, packages/webui/src/systemTimers.ts, packages/webui/src/systemWebhooks.ts, packages/webui/src/textRedaction.ts, packages/webui/src/agentCreation.ts, packages/webui/src/boot.ts, packages/webui/src/components/dragAccessibility.ts
 
 ## Purpose
@@ -15,6 +15,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `initializeLocale()` | core.ts | Resolves the language, loads its catalog and sets `<html lang>` before `main.tsx` renders; follows `storage` events and `languagechange`. |
 | `setLocalePreference(choice)` / `getLocalePreference()` / `getLocale()` / `subscribeLocale(listener)` | core.ts | The stored choice (`auto`, `en`, `zh-CN`), the active language and change notification. |
 | `resolveLocale(choice, languages)` / `localeForLanguage(language)` / `currentLocale()` | locale.ts (re-exported by core.ts) | The resolution rules below, without any catalog; `currentLocale()` reads the stored choice and the browser language now. |
+| `text(key, params?)` / `setConsolePreference(choice)` | operator/text.ts | The operator console's `t` over the `operator` and `language` areas, and its stored language choice. |
 | `bootText(key, params?)` | bootText.ts | Startup and recovery screen text from the `boot` area alone, for the inline boot script and the reload confirmation. |
 | `useDragAccessibility()` | components/dragAccessibility.ts | dnd-kit's screen reader instructions and drag announcements from the catalog, for the workbench `DndContext`s. |
 | `LOCALE_NAMES` | core.ts | Each language named in its own language. |
@@ -71,6 +72,8 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `sequence` | The Session sequence view |
 | `workbench` | Tabs, panes, the tab menu, the terminal create menu, the workbench status bar, drag announcements and the Node target labels |
 | `sessionSelector`, `editor` | The Session picker used in forms; the shared code editor |
+| `operator` | The hosted operator console (`src/operator`, a standalone page on the operator origin). It bundles only this area and `language`, resolves the language with `locale.ts` and has its own language selector; see [the console](./hosted-operator.md#console). |
+| `platformModels` | Hosted Setup › Models: the platform models section, budget and reset, the own-models heading and reserved-name diagnostics |
 | `login` | Standalone sign-in, setup-token errors and the one-time access token. The generated page embeds only this area in both languages; with JavaScript disabled it shows both no-script messages. |
 | `previews` | System › Nodes › Ports, preview grants, and the preview-enter page |
 | `boot` | The startup and recovery screen and the reload confirmation |

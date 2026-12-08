@@ -99,6 +99,13 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Setup token (hosted, issued by the operator) | 开通令牌 | Coordinator decision |
 | Operator (the hosted service's operator) | 运营方 | Coordinator decision |
 | Port / Preview (Node HTTP previews) | 端口 / 预览 | Coordinator decision |
+| Tenant / slug (hosted) | 租户 / 租户标识 | Proposed |
+| Replica / lease / drain (hosted placement) | 副本 / 租约 / 排空 | Proposed |
+| Platform models (hosted, provided by the operator) | 平台模型 | Proposed |
+| Weekly budget / reset | 每周预算 / 重置 | Proposed |
+| Provider grant / quota | Provider 授权 / 配额 | Proposed |
+| Journal (hosted model interaction records) | 交互记录 | Proposed |
+| Hot / busy Sessions (operator console) | 已加载会话 / 运行中会话 | Proposed |
 
 ## Style
 

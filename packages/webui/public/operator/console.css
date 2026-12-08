@@ -7,6 +7,8 @@
   --edge: #ced6cc;
   --accent: #27593d;
   --on: #fff;
+  --danger: #a8321f;
+  --warn: #9a6512;
   font:
     16px/1.5 system-ui,
     sans-serif;
@@ -22,6 +24,8 @@
     --edge: #435146;
     --accent: #a9d3ac;
     --on: #102519;
+    --danger: #f0a090;
+    --warn: #e6bc6e;
   }
 }
 * {
@@ -65,9 +69,20 @@ header {
   border-left: 1px solid var(--edge);
   padding-left: 1rem;
 }
-#signout,
+#language {
+  margin-left: auto;
+  width: auto;
+  padding: 0.3rem 0.45rem;
+  font-size: 0.9rem;
+}
 .heading > button {
   margin-left: auto;
+}
+.actions,
+.row-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
 }
 .heading {
   justify-content: space-between;
@@ -248,19 +263,85 @@ summary {
   white-space: nowrap;
 }
 
-#placementActions {
+section.band {
   border: 0;
   border-top: 1px solid var(--edge);
-  border-bottom: 1px solid var(--edge);
   border-radius: 0;
-  padding: 1rem 0;
+  padding: 1rem 0 0;
+  margin: 1.5rem 0 0;
 }
 #leaseStatus {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.placement-buttons {
+button.danger {
+  background: var(--danger);
+  border-color: var(--danger);
+  color: var(--on);
+}
+#delete.danger {
+  background: var(--panel);
+  color: var(--danger);
+}
+#platformUsage {
+  font-weight: 550;
+}
+#platformFields .grid {
+  grid-template-columns: minmax(0, 18rem);
+}
+.quotas {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 0.6rem 1rem;
+}
+.grant {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.85rem 0;
+  border-bottom: 1px solid var(--edge);
+}
+.grant .row-buttons button,
+.row-buttons button {
+  margin-top: 0;
+}
+#grantForm {
+  border: 0;
+}
+dialog {
+  width: min(34rem, calc(100vw - 2rem));
+  border: 1px solid var(--edge);
+  border-radius: 0.65rem;
+  background: var(--panel);
+  color: var(--ink);
+  padding: clamp(1rem, 3vw, 1.6rem);
+}
+dialog::backdrop {
+  background: rgb(0 0 0 / 0.45);
+}
+dialog label {
+  margin: 0.9rem 0 0.3rem;
+}
+dialog .row-buttons {
+  margin-top: 1.2rem;
+}
+.copy {
   display: flex;
-  flex-wrap: wrap;
   gap: 0.5rem;
+}
+.copy input {
+  font-family: ui-monospace, monospace;
+  font-size: 0.85rem;
+}
+.copy button {
+  flex: none;
+}
+#slugAddress {
+  overflow-wrap: anywhere;
+}
+:lang(en) #slugAddressValue {
+  margin-left: 0.3em;
+}
+.warning {
+  border-left: 3px solid var(--warn);
+  padding-left: 0.75rem;
 }
