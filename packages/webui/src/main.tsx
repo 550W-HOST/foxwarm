@@ -35,6 +35,8 @@ window.addEventListener('pageshow', syncViewportHeight)
 
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search)
+// The standalone page's mode root signals boot readiness itself, once the chosen app has mounted.
+const modeRoot = !popupTarget && !embeddedTarget
 const content = popupTarget
   ? <PopupWebUiApp target={popupTarget} />
   : embeddedTarget?.kind === 'sidebar'
@@ -72,7 +74,7 @@ function AuthenticatedWebUiRoot() {
   useEffect(() => { if (failed) markBootReady() }, [failed])
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href="login.html">Sign in again</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}<BootReadySignal />{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <>{auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}{(auth.role === 'webui' || !modeRoot) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { API_BASE_PATH } from './config'
+import { BootReadySignal } from './components/FoxLoaders'
 import { enableWebUiModeSwitch, loadWebUiMode, useWebUiMode } from './webUiMode'
 
 const App = lazy(() => import('./App'))
@@ -8,14 +9,33 @@ const ModeChoiceScreen = lazy(() => import('./components/ModeChoiceScreen'))
 
 const Shell = () => <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
 
+/** Reports once that the content of its Suspense boundary has committed. */
+function Mounted({ onMount }: { onMount: () => void }) {
+  useEffect(() => { onMount() }, [onMount])
+  return null
+}
+
 /**
  * The standalone administrator page: the workbench in full mode, the single conversation in
  * simple mode, and the first-run mode choice over either while it is pending. First-run Setup
  * always uses the workbench's own surface.
+ *
+ * The entry splash stays until the chosen app has mounted, and the choice screen too while it is
+ * pending, so a hidden splash still means the application is there (App installs its test hooks
+ * in its own effects, which run before the signal's).
  */
+function useStableCallback(callback: () => void) {
+  const [stable] = useState(() => callback)
+  return stable
+}
+
 export default function WebUiModeRoot() {
   const mode = useWebUiMode()
   const [setupPending, setSetupPending] = useState<boolean | null>(null)
+  const [appMounted, setAppMounted] = useState(false)
+  const [choiceMounted, setChoiceMounted] = useState(false)
+  const appReady = useStableCallback(() => setAppMounted(true))
+  const choiceReady = useStableCallback(() => setChoiceMounted(true))
 
   useEffect(() => {
     enableWebUiModeSwitch()
@@ -37,9 +57,11 @@ export default function WebUiModeRoot() {
     <>
       <Suspense fallback={<Shell />}>
         {simple ? <SimpleApp /> : <App />}
+        <Mounted onMount={appReady} />
       </Suspense>
       {/* Its own boundary: loading the screen must not hide the page under it. */}
-      {mode.choicePending && <Suspense fallback={null}><ModeChoiceScreen /></Suspense>}
+      {mode.choicePending && <Suspense fallback={null}><ModeChoiceScreen /><Mounted onMount={choiceReady} /></Suspense>}
+      {appMounted && (!mode.choicePending || choiceMounted) && <BootReadySignal />}
     </>
   )
 }

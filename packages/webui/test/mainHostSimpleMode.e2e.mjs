@@ -5,6 +5,7 @@ import { once } from 'node:events'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { clickSaveModels, createHostFixture, openModelsYaml, sleep, until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { functionCall, responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
 
 // Simple mode on a real Main with a scripted Responses provider: the first-run choice, switching
@@ -82,6 +83,9 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     assert.equal((await fixture.api('GET', '/api/webui/settings')).body.settings.mode, 'full')
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 800 })
+    // Readiness means the workbench has mounted; it shows the first-run surface once its own
+    // Setup status arrives (an accepted limit of the first-run surface).
+    assert.equal(await page.evaluate(() => typeof window.foxwarmTest?.switchToSession), 'function', 'the workbench is mounted at readiness')
     await page.waitForSelector('[data-first-run-surface] [data-setup-first-run]')
     assert.equal(await page.$('[data-mode-choice]'), null, 'the choice follows the existing first-run step')
     await openModelsYaml(page)
@@ -139,9 +143,10 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     await page.click('[data-switch-simple-mode]')
     await page.waitForSelector('[data-simple-app]', { timeout: 15_000 })
     assert.equal((await settingsFile(fixture)).mode, 'simple')
-    // The choice is not offered again, also after a reload.
-    await page.reload({ waitUntil: 'networkidle0' })
-    await page.waitForSelector('[data-simple-app]')
+    // The choice is not offered again, also after a reload; simple mode is mounted at readiness.
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await waitForWebUiReady(page)
+    assert.ok(await page.$('[data-simple-app]'), 'simple mode mounted at readiness')
     assert.equal(await page.$('[data-mode-choice]'), null)
   } finally {
     await fixture.cleanup()
@@ -159,7 +164,8 @@ test('a pending choice without a models save creates the first topic with the si
     await fixture.start()
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 800 })
-    await page.waitForSelector('[data-mode-choice]', { timeout: 15_000 })
+    // At readiness both the workbench under the choice and the choice itself are mounted.
+    assert.deepEqual(await page.evaluate(() => ({ choice: !!document.querySelector('[data-mode-choice]'), app: typeof window.foxwarmTest?.switchToSession })), { choice: true, app: 'function' })
     assert.deepEqual((await fixture.api('GET', '/api/session-list/topics')).body.sessions, [])
     await page.click('[data-mode-choice-continue]')
     await page.waitForSelector('[data-simple-app] .foxwarm-chat-root[data-chat-surface="simple"]', { timeout: 15_000 })
@@ -206,6 +212,7 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     assert(!provider.requests.find(item => item.key === 'topic-before').prompt.includes(SIMPLE_SECTION), 'full mode adds no section')
     const page = await fixture.openApp()
     await page.setViewport({ width: 1280, height: 800 })
+    assert.equal(await page.evaluate(() => typeof window.foxwarmTest?.switchToSession), 'function', 'the workbench is mounted at readiness')
     await page.waitForSelector('[data-tab-id], .foxwarm-sidebar-frame, .foxwarm-sidebar-panel')
     assert.equal(await page.$('[data-mode-choice]'), null)
     assert.equal(await page.$('[data-simple-app]'), null)
