@@ -66,6 +66,8 @@ interface ChatComposerProps {
   externalRuntimeLabel?: string | null
   externalCostEstimate?: number
   webUiIdentityMode?: boolean
+  /** Simple mode: no model, Node or delivery choices, and plain copy. */
+  simple?: boolean
   currentNode?: string
   onChangeNode?: (nodeId: string, signal: AbortSignal) => Promise<void>
   sessionMissing: boolean
@@ -755,6 +757,7 @@ const ChatComposer = memo(function ChatComposer({
   compactModelSelector,
   sessionId,
   webUiIdentityMode = false,
+  simple = false,
   currentNode,
   onChangeNode,
   sessionMissing,
@@ -1643,7 +1646,7 @@ const ChatComposer = memo(function ChatComposer({
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
             : answersQuestion ? t('composer.placeholder.answer')
-            : mobileUi ? '' : t(webUiIdentityMode ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
+            : mobileUi ? '' : t(webUiIdentityMode || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
             commitDraft(nextDraft)
             setDismissedSlashQuery(null)
@@ -1688,8 +1691,8 @@ const ChatComposer = memo(function ChatComposer({
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && isExternalRuntime(sessionRuntime) && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name: externalRuntimeLabel || '' })}>{externalRuntimeLabel} · {currentModelKey || t('composer.externalRuntime.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.externalRuntime.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
-            {!webUiIdentityMode && !isExternalRuntime(sessionRuntime) && <ModelSelector
+            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name: externalRuntimeLabel || '' })}>{externalRuntimeLabel} · {currentModelKey || t('composer.externalRuntime.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.externalRuntime.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
+            {!webUiIdentityMode && !simple && !isExternalRuntime(sessionRuntime) && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}
               currentModelKey={currentModelKey}
@@ -1717,7 +1720,7 @@ const ChatComposer = memo(function ChatComposer({
               onRefreshModels={onRefreshModels}
               onOpenModelSettings={onOpenModelSettings}
             />}
-            {!webUiIdentityMode && onChangeNode && <NodePicker
+            {!webUiIdentityMode && !simple && onChangeNode && <NodePicker
               key={sessionId}
               sessionId={sessionId}
               currentNode={currentNode}

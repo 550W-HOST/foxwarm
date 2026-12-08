@@ -17,13 +17,13 @@ import {
   type QuestionItem,
   type QuestionRecord,
 } from '../sessionQuestions'
-import { useSessionQuestionsContext } from '../sessionQuestionsState'
+import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessionQuestionsState'
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
 import { questionContentSummary } from '../questionContent'
 import QuestionContent from './QuestionContent'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
-import { approvalToolLabel, type ToolApprovalRecord } from '../sessionApprovals'
+import { approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
 import type { SendKeyMode } from '../chatPreferences'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
@@ -336,9 +336,10 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
   const asked = Array.isArray(args?.questions) ? (args!.questions as QuestionItem[]).filter(item => item && typeof item.question === 'string') : []
   const waiting = !!record && questions?.waitingIds.has(record.id)
   const tone = !record || record.status !== 'open' ? 'resolved' : waiting ? 'waiting' : 'open'
+  const answerable = tone !== 'resolved' && !questions?.readOnly
   return (
-    <div data-ask-user-card={record?.id || call.id} data-question-status={record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${tone !== 'resolved' ? 'cursor-pointer' : ''}`}
-      onClick={tone !== 'resolved' && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
+    <div data-ask-user-card={record?.id || call.id} data-question-status={record?.status || (error ? 'error' : 'pending')} className={`${cardClass(tone)} ${answerable ? 'cursor-pointer' : ''}`}
+      onClick={answerable && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
       <header className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
         <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : tone === 'open' ? 'text-fw-accent' : ''}`} />
         <span>{t('questions.forYou', { count: asked.length })}</span>
@@ -350,10 +351,10 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
       ) : record?.status === 'open' && questions ? (
         <>
           <QuestionPreview questions={record.questions} />
-          <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)}
+          {!questions.readOnly && <button type="button" data-question-answer-open={record.id} onClick={() => questions.requestDock(record.id)}
             className="mt-2 inline-flex items-center gap-1 rounded-md border border-fw-border bg-fw-surface px-2.5 py-1 text-sm text-fw-text-strong hover:bg-fw-hover">
             {t('questions.answerBelow')}
-          </button>
+          </button>}
         </>
       ) : record ? (
         <QuestionOutcome record={record} />
@@ -364,7 +365,20 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
   )
 }
 
-type DockItem = { kind: 'approval'; id: string; record: ToolApprovalRecord } | { kind: 'question'; id: string; record: QuestionRecord }
+/**
+ * One pending approval or open question in a dock. Items of another Session (a background task
+ * of the current topic) name it in `ownerLabel`; answers always go to `sessionId`, its owner.
+ */
+export type DockItem = ({ kind: 'approval'; record: ToolApprovalRecord } | { kind: 'question'; record: QuestionRecord }) & {
+  id: string
+  sessionId: string
+  waiting: boolean
+  ownerLabel?: string
+  submit?: (body: QuestionAnswerBody) => Promise<void>
+  decide?: (body: ApprovalDecisionBody) => Promise<void>
+}
+
+const dockItemKey = (item: Pick<DockItem, 'sessionId' | 'id'>) => `${item.sessionId}\n${item.id}`
 
 const dockItemTitle = (item: DockItem): string => item.kind === 'approval'
   ? [approvalToolLabel(item.record.tool), item.record.summary].filter(Boolean).join(' · ')
@@ -376,68 +390,95 @@ function dockHeading(approvals: number, questions: number): string {
   return t('questions.dock.requests', { count: approvals + questions })
 }
 
+/** The current Session's own dock items from its question state: approvals first, waited questions next. */
+export function ownDockItems(questions: SessionQuestionsState | null): DockItem[] {
+  if (!questions) return []
+  return [
+    ...questions.approvals.map(record => ({ kind: 'approval' as const, id: record.id, record, sessionId: questions.sessionId, waiting: true, decide: (body: ApprovalDecisionBody) => questions.decide(record.id, body) })),
+    ...[...questions.open]
+      .sort((a, b) => Number(questions.waitingIds.has(b.id)) - Number(questions.waitingIds.has(a.id)))
+      .map(record => ({ kind: 'question' as const, id: record.id, record, sessionId: questions.sessionId, waiting: questions.waitingIds.has(record.id), submit: (body: QuestionAnswerBody) => questions.submit(record.id, body) })),
+  ]
+}
+
 /**
  * Pinned dock above the composer, driven by Session state: pending tool approvals, which the
  * agent always waits on, then open questions answerable in place.
  */
 export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { isMobile?: boolean; sendKeyMode?: SendKeyMode }) {
+  const questions = useSessionQuestionsContext()
+  return <QuestionDockView items={ownDockItems(questions)} resetKey={questions?.sessionId} isMobile={isMobile} sendKeyMode={sendKeyMode} />
+}
+
+/**
+ * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
+ * Session's question state) expands it on that item.
+ */
+export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false }: {
+  items: DockItem[]
+  /** Simple mode's plain copy. */
+  simple?: boolean
+  /** A change (another Session) collapses the dock back to its default. */
+  resetKey?: string
+  isMobile?: boolean
+  sendKeyMode?: SendKeyMode
+}) {
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
-  const open = questions?.open || []
-  const approvals = questions?.approvals || []
-  const waitingAny = approvals.length > 0 || open.some(record => questions?.waitingIds.has(record.id))
+  const approvals = items.filter(item => item.kind === 'approval').length
+  const waitingAny = items.some(item => item.waiting)
   const [expanded, setExpanded] = useState<boolean | null>(null)
-  const [selectedId, setSelectedId] = useState<string | null>(null)
-  const sessionId = questions?.sessionId
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [focusToken, setFocusToken] = useState(0)
-  useEffect(() => { setExpanded(null); setSelectedId(null) }, [sessionId])
+  useEffect(() => { setExpanded(null); setSelectedKey(null) }, [resetKey])
   const request = questions?.dockRequest
+  const requestKey = request && questions ? dockItemKey({ sessionId: questions.sessionId, id: request.questionId }) : null
   useEffect(() => {
-    if (!request) return
+    if (!request || !requestKey) return
     setExpanded(true)
-    setSelectedId(request.questionId)
+    setSelectedKey(requestKey)
     setFocusToken(request.nonce)
-  }, [request])
-  if (!questions || open.length + approvals.length === 0) return null
-  const ordered: DockItem[] = [
-    ...approvals.map(record => ({ kind: 'approval' as const, id: record.id, record })),
-    ...[...open]
-      .sort((a, b) => Number(questions.waitingIds.has(b.id)) - Number(questions.waitingIds.has(a.id)))
-      .map(record => ({ kind: 'question' as const, id: record.id, record })),
-  ]
-  const current = ordered.find(item => item.id === selectedId) || ordered[0]
+  }, [request, requestKey])
+  if (items.length === 0) return null
+  const current = items.find(item => dockItemKey(item) === selectedKey) || items[0]
+  const currentKey = dockItemKey(current)
   const isExpanded = expanded ?? waitingAny
-  const isWaiting = (item: DockItem) => item.kind === 'approval' || questions.waitingIds.has(item.id)
-  const Icon = approvals.length ? ShieldAlert : MessageCircleQuestion
-  const waitingLabel = approvals.length ? t('approvals.status.pending') : t('questions.waitingForAnswer')
+  const Icon = approvals ? ShieldAlert : MessageCircleQuestion
+  const waitingLabel = approvals ? t('approvals.status.pending') : t('questions.waitingForAnswer')
+  const itemFocus = currentKey === requestKey ? focusToken : 0
   return (
     <div data-question-dock data-question-dock-expanded={isExpanded ? 'true' : 'false'} className={`mb-2 min-w-0 rounded-lg border shadow-sm ${waitingAny ? 'border-fw-warning-border bg-fw-surface' : 'border-fw-accent-border bg-fw-surface'}`}>
       <button type="button" aria-expanded={isExpanded} onClick={() => setExpanded(!isExpanded)} className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left text-sm">
         <Icon size={16} aria-hidden="true" className={`shrink-0 ${waitingAny ? 'text-fw-warning' : 'text-fw-accent'}`} />
-        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals.length, open.length)}</span>
-        {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {dockItemTitle(current)}</span>}
+        <span className="shrink-0 font-medium text-fw-text-strong">{dockHeading(approvals, items.length - approvals)}</span>
+        {!isExpanded && <span className="min-w-0 truncate text-fw-text-muted">· {current.ownerLabel ? `${current.ownerLabel}: ` : ''}{dockItemTitle(current)}</span>}
         {waitingAny && <span className="ml-auto shrink-0 text-xs font-medium text-fw-warning">{isMobile ? t('questions.waiting') : waitingLabel}</span>}
         <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
         <div className="max-h-[min(55vh,28rem)] overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
-          {ordered.length > 1 && (
+          {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
-              {ordered.map((item, index) => (
-                <button key={item.id} type="button" role="tab" aria-selected={item.id === current.id} data-dock-item={item.kind} onClick={() => setSelectedId(item.id)}
-                  className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${item.id === current.id ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
-                  title={dockItemTitle(item)}>
-                  {isWaiting(item) ? '● ' : ''}{index + 1}. {item.kind === 'approval' ? approvalToolLabel(item.record.tool) : dockItemTitle(item)}
+              {items.map((item, index) => (
+                <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => setSelectedKey(dockItemKey(item))}
+                  className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${dockItemKey(item) === currentKey ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
+                  title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item)}` : dockItemTitle(item)}>
+                  {item.waiting ? '● ' : ''}{index + 1}. {item.ownerLabel ? `${item.ownerLabel}: ` : ''}{item.kind === 'approval' ? approvalToolLabel(item.record.tool) : dockItemTitle(item)}
                 </button>
               ))}
             </div>
           )}
+          {current.ownerLabel && (
+            <div data-dock-item-owner className="mb-1.5 min-w-0 truncate text-xs font-medium text-fw-text-muted" title={current.ownerLabel}>
+              {current.kind === 'approval' ? t('questions.dock.approvalFrom', { name: current.ownerLabel }) : t('questions.dock.questionFrom', { name: current.ownerLabel })}
+            </div>
+          )}
           {current.kind === 'approval' ? (
-            <ApprovalDecisionForm key={current.id} record={current.record} sessionId={questions.sessionId} focusToken={current.id === request?.questionId ? focusToken : 0} onDecide={body => questions.decide(current.id, body)} />
+            <ApprovalDecisionForm key={currentKey} record={current.record} sessionId={current.sessionId} focusToken={itemFocus} onDecide={body => current.decide ? current.decide(body) : Promise.resolve()} />
           ) : (
             <>
-              {!isWaiting(current) && <div className="mb-1 text-xs text-fw-text-muted">{t('questions.agentKeepsWorking')}</div>}
-              <QuestionAnswerForm key={current.id} sessionId={questions.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={current.id === request?.questionId ? focusToken : 0} onSubmit={body => questions.submit(current.id, body)} />
+              {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
+              <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={body => current.submit ? current.submit(body) : Promise.resolve()} />
             </>
           )}
         </div>

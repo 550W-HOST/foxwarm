@@ -1,0 +1,124 @@
+import { API_BASE_PATH } from './config'
+import { getSessionRuntimeStateName, type SessionRuntimeState } from './sessionRuntimeState'
+import type { SessionQuestionsProjection, QuestionRecord } from './sessionQuestions'
+import type { ToolApprovalRecord } from './sessionApprovals'
+
+/**
+ * Simple mode: a topic is a top-level Session of the default Agent. Its descendants are the
+ * background work shown as progress cards, and their open questions and approvals share the
+ * topic's dock.
+ */
+export type ProgressState = 'running' | 'waiting' | 'done' | 'failed' | 'stopped'
+
+export interface SubtreeTask { taskId: string; title: string; status: 'open' | 'active' | 'completed' | 'cancelled' | string }
+
+export interface SubtreeSession {
+  id: string
+  parentSessionId?: string | null
+  displayName?: string | null
+  lastMessageTime?: number
+  busy?: boolean
+  queueLength?: number
+  runtimeState?: SessionRuntimeState
+  questions?: SessionQuestionsProjection
+  task?: SubtreeTask
+}
+
+export interface SubtreeRequests {
+  sessionId: string
+  displayName?: string | null
+  parentSessionId?: string | null
+  waitingQuestionIds?: string[]
+  questions: QuestionRecord[]
+  approvals: ToolApprovalRecord[]
+}
+
+export interface TopicSubtree {
+  sessionId: string
+  root: SubtreeSession | null
+  sessions: SubtreeSession[]
+  total: number
+  truncated: boolean
+  requests: SubtreeRequests[]
+}
+
+export interface TopicSummary { id: string; displayName?: string | null; lastMessageTime?: number }
+
+/**
+ * A background Session's card state. Failures come first, then anything that waits on the user,
+ * then any activity. An idle Session is done when it has no Task or its Task completed; an idle
+ * Session whose Task was cancelled or never completed has stopped.
+ */
+export function progressState(session: SubtreeSession): ProgressState {
+  const runtime = session.runtimeState
+  const state = getSessionRuntimeStateName(session)
+  if (state === 'llm-failed' || runtime?.retry?.final) return 'failed'
+  if ((session.questions?.open ?? 0) > 0 || runtime?.tool?.approval?.status === 'pending' || (state === 'waiting' && runtime?.waiting?.waitingFor === 'question')) return 'waiting'
+  if (state !== 'idle' || session.busy || (runtime?.queueLength ?? session.queueLength ?? 0) > 0 || runtime?.processing || runtime?.compaction) return 'running'
+  if (!session.task) return 'done'
+  return session.task.status === 'completed' ? 'done' : 'stopped'
+}
+
+const ORDER: Record<ProgressState, number> = { waiting: 0, failed: 1, running: 2, stopped: 3, done: 4 }
+
+/** Cards needing attention first, then running ones, then finished ones; newest first within each. */
+export function orderProgressCards(sessions: readonly SubtreeSession[]): Array<{ session: SubtreeSession; state: ProgressState }> {
+  return sessions
+    .map(session => ({ session, state: progressState(session) }))
+    .sort((a, b) => ORDER[a.state] - ORDER[b.state] || (b.session.lastMessageTime ?? 0) - (a.session.lastMessageTime ?? 0) || a.session.id.localeCompare(b.session.id))
+}
+
+export function parseTopicSubtree(value: unknown): TopicSubtree {
+  const raw = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  const sessions = Array.isArray(raw.sessions) ? raw.sessions.filter((row): row is SubtreeSession => !!row && typeof row === 'object' && typeof (row as SubtreeSession).id === 'string') : []
+  const requests = Array.isArray(raw.requests) ? raw.requests.filter((group): group is SubtreeRequests => !!group && typeof group === 'object' && typeof (group as SubtreeRequests).sessionId === 'string').map(group => ({
+    ...group,
+    questions: Array.isArray(group.questions) ? group.questions : [],
+    approvals: Array.isArray(group.approvals) ? group.approvals : [],
+  })) : []
+  return {
+    sessionId: typeof raw.sessionId === 'string' ? raw.sessionId : '',
+    root: raw.root && typeof raw.root === 'object' ? raw.root as SubtreeSession : null,
+    sessions,
+    total: typeof raw.total === 'number' ? raw.total : sessions.length,
+    truncated: raw.truncated === true,
+    requests,
+  }
+}
+
+export async function fetchTopicSubtree(sessionId: string, signal?: AbortSignal): Promise<TopicSubtree> {
+  const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/subtree`, { signal })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  return parseTopicSubtree(await response.json())
+}
+
+export async function fetchTopics(limit = 20, signal?: AbortSignal): Promise<TopicSummary[]> {
+  const response = await fetch(`${API_BASE_PATH}/session-list/topics?limit=${limit}`, { signal })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const data = await response.json().catch(() => ({}))
+  return Array.isArray(data?.sessions) ? data.sessions.filter((row: unknown): row is TopicSummary => !!row && typeof (row as TopicSummary).id === 'string') : []
+}
+
+/** A new topic: a new top-level Session of the default Agent. */
+export async function createTopic(): Promise<string> {
+  const response = await fetch(`${API_BASE_PATH}/sessions`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || typeof data?.sessionId !== 'string') throw new Error(typeof data?.error === 'string' ? data.error : `HTTP ${response.status}`)
+  return data.sessionId
+}
+
+export const SIMPLE_TOPIC_STORAGE_KEY = 'foxwarm_simple_topic_v1'
+
+export function loadStoredTopic(): string | null {
+  try { return localStorage.getItem(SIMPLE_TOPIC_STORAGE_KEY) } catch { return null }
+}
+
+export function storeTopic(sessionId: string) {
+  try { localStorage.setItem(SIMPLE_TOPIC_STORAGE_KEY, sessionId) } catch { /* storage unavailable */ }
+}
+
+/** The topic to open: the remembered one while it is still a topic, otherwise the newest. */
+export function chooseTopic(topics: readonly TopicSummary[], remembered: string | null): string | null {
+  if (remembered && topics.some(topic => topic.id === remembered)) return remembered
+  return topics[0]?.id ?? null
+}

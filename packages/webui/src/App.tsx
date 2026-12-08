@@ -41,6 +41,7 @@ import { useNodePendingApprovals } from './components/NodeOnboardingModal'
 import type { SystemNodeLaunch } from './components/SystemNodes'
 import { parseTerminalRegistry, requestTerminalKill, terminalKillConfirmation, type TerminalRegistryRecord } from './terminalRegistry'
 import { reloadInstallationChatDefaults, useChatPreferences } from './chatPreferences'
+import { reloadWebUiMode } from './webUiMode'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
@@ -730,6 +731,8 @@ function App() {
       setSetupOobe(isOobe)
       if (completedFirstRun) {
         void reloadInstallationChatDefaults()
+        // The first save records the pending mode choice, which the page root then shows.
+        void reloadWebUiMode()
         const welcome = firstRunReceiptRef.current?.sessionId
         firstRunReceiptRef.current = null
         if (welcome) setWelcomeSessionId(welcome)

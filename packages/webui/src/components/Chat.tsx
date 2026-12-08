@@ -180,6 +180,13 @@ interface ChatProps {
   canonicalSessionId?: string
   sessionDisplayName?: string
   webUiIdentityMode?: boolean
+  /**
+   * `simple`: the simple-mode page, which supplies its own header and the content above the
+   * input. `readonly`: a view of another conversation without composer, header or controls.
+   */
+  surface?: 'workbench' | 'simple' | 'readonly'
+  /** Replaces the question dock above the input (simple mode's topic dock and progress cards). */
+  aboveInput?: ReactNode
   onBack?: () => void
   onNewSession?: () => Promise<void>
   onOpenTerminal?: () => void
@@ -210,11 +217,15 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
+  const readOnly = surface === 'readonly'
+  const workbench = surface === 'workbench'
+  // Controls that act on the Session: none for a scoped identity or a read-only view.
+  const noControls = webUiIdentityMode || readOnly
   // Administrator only: a compaction card's review action goes to this Session's review bar.
-  const reviewBlock = useMemo(() => webUiIdentityMode ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode])
+  const reviewBlock = useMemo(() => webUiIdentityMode || !workbench ? null : (blockId: number) => requestSessionReview(viewportSessionId, `B#${blockId}`), [viewportSessionId, webUiIdentityMode, workbench])
   const initialContinuousAnchorSeq = useMemo(() => getChatViewportAnchorSeq(getStoredChatViewportState(viewportSessionId, 'continuous')), [viewportSessionId])
   const {
     messages: activeMessages, continuousMessages, continuousHistoryReady, archivePage, loadArchivePage, queuedMessages, queueFooterCount, pendingSend, sessionRecord, sessionMissing, sessionBusy, sessionQueueLength,
@@ -1890,7 +1901,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   // Conversation draws the context usage label below the turn scrollbar, in the column the
   // rail reserves on desktop (the rail leaves its slot free), once active history is complete.
-  const showConversationUsage = showTurnRail && !isMobile && isFullHistoryLoaded
+  const showConversationUsage = workbench && showTurnRail && !isMobile && isFullHistoryLoaded
   const contextLimit = useMemo(() => {
     const currentModelKey = sessionRecord?.modelKey
     return modelOptions.find(option => option.key === currentModelKey)?.contextLimit ?? null
@@ -1900,6 +1911,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   // Session-owned questions drive the answer dock and the timeline cards.
   const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions)
+  // A read-only view shows questions and approvals but answers them only from the topic's dock.
+  const readOnlyQuestions = useMemo(() => readOnly && sessionQuestions ? { ...sessionQuestions, readOnly: true as const } : null, [readOnly, sessionQuestions])
   // A question set that asks for a secret is answered only in the dock, never by a message.
   const waitedQuestions = sessionQuestions.open.filter(record => sessionQuestions.waitingIds.has(record.id))
   const waitingOnQuestion = sessionRecord?.runtimeState?.state === 'waiting' && sessionRecord.runtimeState.waiting?.waitingFor === 'question'
@@ -1910,15 +1923,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     disabled={!!pendingControl || !!sessionRecord?.runtimeState?.stopping}
     alignment={alignment}
     isMobile={isMobile}
-    onRunQueued={webUiIdentityMode ? undefined : handleRunQueued}
+    onRunQueued={noControls ? undefined : handleRunQueued}
   />
 
   return (
-    <SessionQuestionsContext.Provider value={sessionQuestions}>
+    <SessionQuestionsContext.Provider value={readOnlyQuestions ?? sessionQuestions}>
     <ReviewBlockContext.Provider value={reviewBlock}>
-    <div ref={chatRootRef} data-chat-session-id={sessionId} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
+    <div ref={chatRootRef} data-chat-session-id={sessionId} data-chat-surface={workbench ? undefined : surface} style={readOnly ? { ['--chat-composer-offset' as string]: '3rem' } : undefined} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
-      <ContentHeader
+      {workbench && <ContentHeader
         icon={<MessageSquareText className="h-5 w-5" />}
         title={sessionDisplayName || sessionRecord?.displayName || sessionId}
         compact={mobileUi}
@@ -2015,9 +2028,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             />
           </>
         )}
-      />
+      />}
 
-      {!webUiIdentityMode && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} />}
+      {!webUiIdentityMode && workbench && <SessionReviewBar key={viewportSessionId} sessionId={viewportSessionId} />}
 
       {connectionState !== 'connected' && (
         <div data-chat-connection-status className={`sticky top-0 z-20 px-4 py-2 text-sm ${
@@ -2126,7 +2139,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
             <HistoryCommit revision={historyRevision} beforeCommit={captureHistoryCommit}>
             <div ref={committedTimelineRef} data-chat-timeline="committed" className="min-w-0 max-w-full">
               <ThreadCardHeightContext.Provider value={cardHeightContext}>
-                <OpenModelSettingsContext.Provider value={webUiIdentityMode ? null : onOpenModelSettings ?? null}>
+                <OpenModelSettingsContext.Provider value={noControls ? null : onOpenModelSettings ?? null}>
                 <ToolCallActivityContext.Provider value={!displayingLatest ? NO_RUNNING_TOOL_CALLS : toolCallActivity?.runningCallIds ?? (sessionRecord?.runtimeState?.perCallToolActivity ? NO_RUNNING_TOOL_CALLS : undefined)}>
                 <ToolScriptProgressContext.Provider value={toolScriptProgress}>
                 <SentVersionContext.Provider value={sentVersion}>
@@ -2150,14 +2163,14 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               pendingControl={pendingControl}
               controlFeedback={controlFeedback}
               failure={getLastSessionFailure(messages)}
-              onCancelCompaction={webUiIdentityMode ? undefined : handleCancelCompaction}
+              onCancelCompaction={noControls ? undefined : handleCancelCompaction}
               isMobile={isMobile}
-              onContinue={webUiIdentityMode ? undefined : handleContinue}
-              backgroundControl={!webUiIdentityMode && (sessionRecord?.runningExecs ?? 0) > 0 ? <RunningCommands sessionId={sessionId} count={sessionRecord!.runningExecs!} /> : undefined}
+              onContinue={noControls ? undefined : handleContinue}
+              backgroundControl={!webUiIdentityMode && workbench && (sessionRecord?.runningExecs ?? 0) > 0 ? <RunningCommands sessionId={sessionId} count={sessionRecord!.runningExecs!} /> : undefined}
             />}
             {displayingLatest && queuedMessages.length > 0 && (
               <div className="foxwarm-queued-preview min-w-0 max-w-full" data-queued-preview="true" aria-label={t('chat.queued.label')}>
-                <ThreadCardHeightContext.Provider value={cardHeightContext}><QueuedMessageActionsContext.Provider value={webUiIdentityMode ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} messages={queuedMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} renderMessageFooter={queueFooterCount > 0 ? renderQueuedFooter : undefined} /></QueuedMessageActionsContext.Provider></ThreadCardHeightContext.Provider>
+                <ThreadCardHeightContext.Provider value={cardHeightContext}><QueuedMessageActionsContext.Provider value={noControls ? null : handleQueuedMessageAction}><ChatTimeline sessionId={sessionId} messages={queuedMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={false} showTimeDividers={false} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} renderMessageFooter={queueFooterCount > 0 ? renderQueuedFooter : undefined} /></QueuedMessageActionsContext.Provider></ThreadCardHeightContext.Provider>
               </div>
             )}
             <div aria-hidden="true" data-chat-composer-spacer style={{ height: 'calc(var(--chat-composer-offset, 224px) - 2.5rem)' }} />
@@ -2193,7 +2206,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         )}
       </div>
 
-      <ChatComposer
+      {!readOnly && <ChatComposer
+        simple={surface === 'simple'}
         compactModelSelector={compactModelSelector}
         sessionId={sessionId}
         sessionRuntime={sessionRecord?.runtime}
@@ -2236,11 +2250,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         sendKeyMode={sendKeyMode}
         onHeightChange={handleComposerHeightChange}
         onSend={handleSend}
-        sendDeliveryChoices={!webUiIdentityMode}
+        sendDeliveryChoices={!webUiIdentityMode && workbench}
         onCreateStreamingTranscriber={handleCreateStreamingTranscriber}
-        aboveInput={<QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
+        aboveInput={aboveInput ?? <QuestionDock isMobile={isMobile} sendKeyMode={sendKeyMode} />}
         answersQuestion={waitingOnQuestion}
-      />
+      />}
 
       {!webUiIdentityMode && showDebugInfo && (
         <SessionDebugModal
@@ -2287,6 +2301,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   && prev.timelineView === next.timelineView
   && prev.showUsageBadge === next.showUsageBadge
   && prev.webUiIdentityMode === next.webUiIdentityMode
+  && prev.surface === next.surface
+  && prev.aboveInput === next.aboveInput
   && prev.showInterAgentMessages === next.showInterAgentMessages
   && prev.showCommentary === next.showCommentary
   && prev.onShowInterAgentMessagesChange === next.onShowInterAgentMessagesChange

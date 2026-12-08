@@ -14,7 +14,7 @@ import { API_BASE_PATH } from './config'
 import { BootReadySignal, markBootReady } from './components/FoxLoaders'
 import { initializeLocale } from './i18n'
 
-const App = lazy(() => import('./App'))
+const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
 const PopupWebUiApp = lazy(() => import('./PopupWebUiApp'))
 const EmbeddedSidebarApp = lazy(() => import('./EmbeddedWebUiApp').then(module => ({ default: module.EmbeddedSidebarApp })))
@@ -45,7 +45,7 @@ const content = popupTarget
       ? <EmbeddedAgentsApp target={embeddedTarget} />
       : embeddedTarget?.kind === 'setup'
         ? <EmbeddedSetupApp target={embeddedTarget} />
-    : <App />
+    : <WebUiModeRoot />
 
 type AuthSession = { role: 'webui'; identityId: string; sessionIds: string[] } | { role: 'admin' }
 
