@@ -267,7 +267,7 @@ internal sealed class ResponsesAttempt : IDisposable
             throw ModelAttemptFailure.Empty();
         return new ChatResult(
             assistant,
-            ResponsesCanonicalConverter.BuildUsage(response["usage"] as JsonObject)
+            ResponsesCanonicalConverter.ResponseUsage(response)
         )
         {
             CommittedSegments = committed.ToArray(),

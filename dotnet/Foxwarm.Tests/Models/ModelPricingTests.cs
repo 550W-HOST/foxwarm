@@ -37,8 +37,46 @@ public sealed class ModelPricingTests
 
     private static double Cost(JsonObject usage, JsonObject prices)
     {
-        var catalog = HostModels.Parse(new() { ["providers"] = new JsonObject { ["p"] = new JsonObject { ["pricing"] = prices.DeepClone() } } }, new());
+        var leaf = new JsonObject { ["pricing"] = prices.DeepClone() };
+        if (prices["imageGeneration"] is JsonObject tariff)
+            leaf["imageGeneration"] = new JsonObject { ["model"] = tariff["model"]?.DeepClone() };
+        var catalog = HostModels.Parse(new() { ["providers"] = new JsonObject { ["p"] = leaf } }, new());
         return (double)ModelUsageCost.Complete(catalog.Resolve("p"), new ChatResult(null, usage))!["cost"]!;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReportedToolUsageAddsSearchAndImageCostsOutsideBothTextBands(bool cachedDetails)
+    {
+        var response = JsonNode.Parse("""
+            {"usage":{"input_tokens":8745,"input_tokens_details":{"cache_write_tokens":4453,
+             "cache_write_tokens_details":{"ttl_30m_tokens":4453,"ttl_12h_tokens":0},"cached_tokens":0},"output_tokens":63},
+             "tool_usage":{"web_search":{"num_requests":1},"image_gen":{"input_tokens":75,
+             "input_tokens_details":{"text_tokens":75,"image_tokens":0},"output_tokens":824,
+             "output_tokens_details":{"image_tokens":824,"text_tokens":0},"total_tokens":899}}}
+            """)!.AsObject();
+        var prices = Prices.DeepClone().AsObject();
+        prices["webSearchPerCall"] = .01;
+        prices["imageGeneration"] = JsonNode.Parse("""
+            {"model":"image","textInput":5,"cachedTextInput":1.25,"imageInput":8,"cachedImageInput":2,"imageOutput":30}
+            """);
+        var image = response["tool_usage"]!["image_gen"]!;
+        if (cachedDetails)
+        {
+            image["input_tokens_details"]!["text_tokens"] = 65;
+            image["input_tokens_details"]!["image_tokens"] = 10;
+            image["cached_tokens"] = 9;
+            image["cached_tokens_details"] = new JsonObject { ["cached_text_tokens"] = 3, ["cached_image_tokens"] = 6 };
+        }
+        else image["cached_tokens"] = 9; // Without the breakdown there is no basis for a modality discount.
+        var imageCost = (824 * 30 + (cachedDetails ? 62 * 5 + 3 * 1.25 + 4 * 8 + 6 * 2 : 75 * 5)) / 1e6;
+        var usage = ResponsesCanonicalConverter.ResponseUsage(response)!;
+        Assert.Equal(1, (long)usage["webSearchRequests"]!);
+        Assert.Equal(824, (long)usage["imageGenerationTokens"]!["imageOutput"]!);
+        Assert.Equal(((8745 - 4453) * 4 + 4453 * 5 + 63 * 6) / 1e6 + .01 + imageCost, Cost(usage, prices), 12);
+        response.Remove("usage");
+        Assert.Equal(.01 + imageCost, Cost(ResponsesCanonicalConverter.ResponseUsage(response)!, prices), 12);
     }
 
     [Theory]

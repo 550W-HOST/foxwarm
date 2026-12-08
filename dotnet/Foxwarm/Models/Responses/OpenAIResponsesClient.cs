@@ -645,7 +645,7 @@ public static class ResponsesCanonicalConverter
             ["modelId"] = concreteModelId,
             ["llmRequestTiming"] = BuildTiming(completedAt, durationMs),
         };
-        if (BuildUsage(response["usage"] as JsonObject) is { } usage)
+        if (ResponseUsage(response) is { } usage)
             meta["usage"] = usage;
         return new JsonObject
         {
@@ -653,6 +653,34 @@ public static class ResponsesCanonicalConverter
             ["parts"] = parts,
             ["__meta"] = meta,
         };
+    }
+
+    internal static JsonObject? ResponseUsage(JsonObject response)
+    {
+        var usage = BuildUsage(response["usage"] as JsonObject);
+        if (response["tool_usage"] is not JsonObject tools) return usage;
+
+        // Hosted tool usage is separate from the conversation model's tokens. A failed
+        // response can report it even without reporting base model usage.
+        usage ??= new JsonObject { ["inputTokens"] = 0, ["cachedTokens"] = 0, ["outputTokens"] = 0 };
+        if (Number(tools["web_search"]?["num_requests"]) is { } calls) usage["webSearchRequests"] = calls;
+        if (tools["image_gen"] is JsonObject image)
+        {
+            var counts = new JsonObject();
+            void Copy(JsonNode? field, string name)
+            {
+                if (Number(field) is { } count) counts[name] = count;
+            }
+            Copy(image["input_tokens_details"]?["text_tokens"], "textInput");
+            Copy(image["input_tokens_details"]?["image_tokens"], "imageInput");
+            Copy(image["cached_tokens"], "cachedInput");
+            Copy(image["cached_tokens_details"]?["cached_text_tokens"], "cachedTextInput");
+            Copy(image["cached_tokens_details"]?["cached_image_tokens"], "cachedImageInput");
+            Copy(image["output_tokens_details"]?["image_tokens"] ?? image["output_tokens"], "imageOutput");
+            Copy(image["output_tokens_details"]?["text_tokens"], "textOutput");
+            usage["imageGenerationTokens"] = counts;
+        }
+        return usage;
     }
 
     internal static JsonObject? BuildUsage(JsonObject? usage)

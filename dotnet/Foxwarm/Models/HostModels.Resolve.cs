@@ -211,6 +211,9 @@ internal sealed partial class HostModels
         );
         config["webSearch"] = Feature(provider, model, "webSearch", image: false);
         config["imageGeneration"] = Feature(provider, model, "imageGeneration", image: true);
+        if (config["pricing"]?["imageGeneration"] is JsonObject tariff &&
+            SessionWait.Text(config["imageGeneration"]?["model"]) != SessionWait.Text(tariff["model"]))
+            throw new InvalidDataException($"{key}: pricing.imageGeneration.model must match imageGeneration.model.");
         return new ConcreteHostModel(
             key,
             providerKey,
@@ -554,8 +557,8 @@ internal sealed partial class HostModels
     {
         if (SessionWait.Text(result["api"]) != "images")
         {
-            // Only the Images API call has image-model tokens to price; elsewhere the
-            // conversation model's own pricing governs, so image pricing would be ignored.
+            // The Responses tool is priced by the conversation leaf's pricing.imageGeneration;
+            // this feature-local tariff belongs to the dedicated Images API backend.
             if (result.ContainsKey("pricing"))
                 throw new InvalidDataException(
                     "imageGeneration.pricing requires imageGeneration.api images."

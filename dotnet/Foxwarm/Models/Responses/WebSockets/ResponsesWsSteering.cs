@@ -61,7 +61,7 @@ internal sealed class ResponsesWsSteering(
             || request.NeedsSafePoint(
                 new ChatResult(
                     null,
-                    ResponsesCanonicalConverter.BuildUsage(parent["usage"] as JsonObject)
+                    ResponsesCanonicalConverter.ResponseUsage(parent)
                 )
             );
 

@@ -13,6 +13,18 @@ internal static class ModelUsageCost
                 "pricing must be a complete cached/input/output object."
             );
         ValidateBand(prices, longBand: false);
+        if (prices.ContainsKey("webSearchPerCall") && Nonnegative(prices["webSearchPerCall"]) is null)
+            throw new InvalidDataException("pricing.webSearchPerCall must be a finite nonnegative USD amount per call.");
+        if (prices.ContainsKey("imageGeneration"))
+        {
+            if (prices["imageGeneration"] is not JsonObject image || string.IsNullOrWhiteSpace(SessionWait.Text(image["model"])))
+                throw new InvalidDataException("pricing.imageGeneration requires the image model name and its rates.");
+            foreach (var rate in HostedImageRates)
+                if (Nonnegative(image[rate]) is null)
+                    throw new InvalidDataException($"pricing.imageGeneration.{rate} must be a finite nonnegative number.");
+            if (image.Any(p => p.Key != "model" && !HostedImageRates.Contains(p.Key)))
+                throw new InvalidDataException("Unknown pricing.imageGeneration field.");
+        }
         if (prices.ContainsKey("longContext"))
         {
             if (prices["longContext"] is not JsonObject band || Count(band["aboveInputTokens"]) is null or <= 0)
@@ -33,7 +45,8 @@ internal static class ModelUsageCost
         }
         foreach (var (key, _) in prices)
             if (key is not ("cached" or "input" or "output" or "cacheWrite" or "cacheWrite12h")
-                && key != (longBand ? "aboveInputTokens" : "longContext"))
+                && key != (longBand ? "aboveInputTokens" : "longContext")
+                && (longBand || key is not ("webSearchPerCall" or "imageGeneration")))
                 throw new InvalidDataException(path + key + " is not a pricing field.");
     }
 
@@ -58,6 +71,7 @@ internal static class ModelUsageCost
     }
 
     private static readonly string[] ImageRates = ["input", "imageInput", "output"];
+    private static readonly string[] HostedImageRates = ["textInput", "cachedTextInput", "imageInput", "cachedImageInput", "imageOutput"];
 
     /// <summary>
     /// USD for one Images API response from its reported usage, or null when the counts cannot
@@ -118,6 +132,19 @@ internal static class ModelUsageCost
         usage.Remove("cost");
         if (model.Configuration["pricing"] is not JsonObject prices)
             return usage;
+        // Tool charges don't change with the conversation model's context band.
+        var toolCost = (Count(usage["webSearchRequests"]) ?? 0) * (Nonnegative(prices["webSearchPerCall"]) ?? 0);
+        if (prices["imageGeneration"] is JsonObject tariff && usage["imageGenerationTokens"] is JsonObject image)
+        {
+            var text = Count(image["textInput"]) ?? 0;
+            var images = Count(image["imageInput"]) ?? 0;
+            var cachedText = Math.Min(text, Count(image["cachedTextInput"]) ?? 0);
+            var cachedImages = Math.Min(images, Count(image["cachedImageInput"]) ?? 0);
+            double Rate(string field) => Nonnegative(tariff[field])!.Value;
+            toolCost += ((text - cachedText) * Rate("textInput") + cachedText * Rate("cachedTextInput")
+                + (images - cachedImages) * Rate("imageInput") + cachedImages * Rate("cachedImageInput")
+                + (Count(image["imageOutput"]) ?? 0) * Rate("imageOutput")) / 1_000_000;
+        }
         if (Nonnegative(usage["cachedTokens"]) is not { } cached || Nonnegative(usage["inputTokens"]) is not { } input
             || Nonnegative(usage["outputTokens"]) is not { } output) return usage;
         if (prices["longContext"] is JsonObject band && cached + input > SessionWait.Number(band["aboveInputTokens"]))
@@ -132,7 +159,7 @@ internal static class ModelUsageCost
             + (input - writes - longWrites) / 1_000_000 * Nonnegative(prices["input"])!.Value
             + output / 1_000_000 * Nonnegative(prices["output"])!.Value
             + writes / 1_000_000 * (Nonnegative(prices["cacheWrite"]) ?? 0)
-            + longWrites / 1_000_000 * (Nonnegative(prices["cacheWrite12h"]) ?? 0);
+            + longWrites / 1_000_000 * (Nonnegative(prices["cacheWrite12h"]) ?? 0) + toolCost;
         if (double.IsFinite(cost))
             usage["cost"] = cost;
         return usage;

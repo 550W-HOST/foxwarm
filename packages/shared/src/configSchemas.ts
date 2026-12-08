@@ -210,9 +210,20 @@ const pricing = {
   type: 'object',
   required: ['cached', 'input', 'output'],
   additionalProperties: false,
-  description: 'Estimated USD prices per million tokens. Set all three rates on each model object, or on a concrete provider with no models. Saved usage costs are not recalculated after prices change.',
+  description: 'Estimated USD rates for one concrete model. Token rates are per million tokens; web search is per billable call. Set cached, input and output. Price changes apply to new requests.',
   properties: {
     ...tokenRates,
+    webSearchPerCall: { type: 'number', minimum: 0, description: 'USD per billable web search request.' },
+    imageGeneration: {
+      type: 'object', additionalProperties: false,
+      required: ['model', 'textInput', 'cachedTextInput', 'imageInput', 'cachedImageInput', 'imageOutput'],
+      description: 'Responses image tool prices in USD per million tokens, for the named imageGeneration.model.',
+      properties: {
+        model: { type: 'string', minLength: 1 }, textInput: { type: 'number', minimum: 0 },
+        cachedTextInput: { type: 'number', minimum: 0 }, imageInput: { type: 'number', minimum: 0 },
+        cachedImageInput: { type: 'number', minimum: 0 }, imageOutput: { type: 'number', minimum: 0 },
+      },
+    },
     longContext: {
       type: 'object', additionalProperties: false, required: ['aboveInputTokens', 'cached', 'input', 'output'],
       properties: { aboveInputTokens: { type: 'integer', minimum: 1, description: 'Apply these rates to the whole request when total reported input exceeds this threshold.' }, ...tokenRates },
