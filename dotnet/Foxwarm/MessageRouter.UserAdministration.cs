@@ -344,7 +344,10 @@ internal sealed partial class MessageRouter
         var current = await command.CurrentAsync();
         var reply = "📋 **Nodes**\n\n";
         if (current is not null)
-            reply += $"💡 Current node: `{manager.CurrentNode(current)}`\n\n";
+        {
+            var node = current.Entry.WithState(state => current.PresentedNode(state.AuthorityEnvelope));
+            reply += node is null ? "💡 Current node: none\n\n" : $"💡 Current node: `{node}`\n\n";
+        }
         foreach (var node in (await manager.NodeSummariesAsync()).OfType<JsonObject>())
             reply += NodeRow(node) + "\n";
         await command.Reply(reply + "\n" + NodePairList());

@@ -149,6 +149,24 @@ public sealed class HostedCapabilityProfileTests
         "This Session has no Node. Select one with `ctl node select <node-id>`; `ctl node list` shows the available Nodes.";
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Slash_node_list_reports_the_current_Node_and_available_rows(bool masterNode)
+    {
+        await using var f = await Fixture.Create(masterNode ? RuntimeCapabilities.File : RuntimeCapabilities.Hosted);
+        var router = new MessageRouter(new SessionRuntime(f.Manager));
+        string reply = "";
+        var source = new Foxwarm.Channels.ExternalChannelContext("webui", "webui", f.Owner.Id, null, null,
+            text => { reply = text; return Task.CompletedTask; });
+        Assert.True(await router.HandleExternalCommandAsync(source, "/node", "list", f.Owner.Id));
+        Assert.Contains(masterNode ? "Current node: `master`\n" : "Current node: none\n", reply);
+        Assert.Equal(masterNode, reply.Contains("- `master` [", StringComparison.Ordinal));
+        await f.Manager.SelectNodeAsync(f.Owner, Fixture.Provider + "/target");
+        Assert.True(await router.HandleExternalCommandAsync(source, "/node", "list", f.Owner.Id));
+        Assert.Contains("Current node: `fixture/target`\n", reply);
+    }
+
+    [Theory]
     [InlineData(false, "(none)")]
     [InlineData(true, "master")]
     public async Task Opening_and_selection_markers_record_the_presented_node(bool masterNode, string initialNode)
