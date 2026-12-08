@@ -21,7 +21,8 @@ public sealed partial class HostedStartupTests
         var files = HostedFiles.Create(temp.Path);
         await using var peer = await EgressFixture.StartAsync();
         IStorageContext? storage = null;
-        var replica = await StartHostedAsync(database, files, built => storage = built);
+        var replica = await StartHostedAsync(database, files, built => storage = built,
+            deploymentExtra: $"platformVector: {{baseUrl: 'http://127.0.0.1:{peer.Port}/v1'}}\n");
         await replica.Activation.WaitAsync(TimeSpan.FromSeconds(60));
         // The test's own client reaches the replica on loopback; only the replica is guarded.
         using var client = new HttpClient(new HttpClientHandler { UseProxy = false })

@@ -424,17 +424,14 @@ internal sealed partial class SessionManager : IAsyncDisposable
         Usage = new UsageOverview(this, Journal);
         archiveWriter = Storage.Archive.AcquireWriter();
         Activity = new ActivityIndex(this);
-        // Only a file installation opts into the legacy implicit Ollama embedding endpoint.
+        var vectorFactory = Storage as Foxwarm.Vector.IVectorOwnerFactory;
+        var app = models.ConfigurationOwner?.AppConfiguration;
         Vector = new(
             this.root,
-            Foxwarm.Vector.VectorConfiguration.Capture(
-                Storage.Archive is SqliteArchiveStore || Storage is Foxwarm.Vector.IVectorOwnerFactory
-                    ? models.ConfigurationOwner?.AppConfiguration
-                    : null,
-                allowLegacyOllama: Storage.Archive is SqliteArchiveStore
-            ),
+            vectorFactory?.CaptureConfiguration(app)
+                ?? Foxwarm.Vector.VectorConfiguration.Capture(Storage.Archive is SqliteArchiveStore ? app : null),
             admissionStop.Token,
-            Storage as Foxwarm.Vector.IVectorOwnerFactory,
+            vectorFactory,
             Capabilities.Egress
         );
         if (secrets is { } embeddingSecrets)

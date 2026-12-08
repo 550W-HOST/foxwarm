@@ -148,8 +148,14 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
     void readHistory('/setup/status', controller.signal).then(status => {
       const capability = status?.capabilities?.historySearch
       if (typeof capability?.available !== 'boolean') throw new Error('Search status missing')
-      if (!controller.signal.aborted) setSearchHint(capability.available ? null
-        : capability.reason ? () => () => t('historySearch.hint.unavailableReason', { reason: capability.reason }) : () => () => t('historySearch.hint.unavailable'))
+      if (controller.signal.aborted) return
+      if (capability.platformProvided) {
+        setSearchHint(() => () => t(capability.available ? 'historySearch.hint.platform' : 'historySearch.hint.platformUnavailable'))
+      } else if (capability.available) {
+        setSearchHint(null)
+      } else {
+        setSearchHint(capability.reason ? () => () => t('historySearch.hint.unavailableReason', { reason: capability.reason }) : () => () => t('historySearch.hint.unavailable'))
+      }
     }).catch(() => {
       if (!controller.signal.aborted) setSearchHint(() => () => t('historySearch.hint.unknown'))
     })

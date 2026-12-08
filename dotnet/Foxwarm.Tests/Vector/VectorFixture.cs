@@ -20,6 +20,7 @@ internal sealed class VectorEmbeddingPeer : IAsyncDisposable
     private readonly WebApplication app;
     internal readonly ConcurrentQueue<(string Path, string Model, string Input)> Requests = new();
     internal Func<string, Task>? BeforeResponse { get; set; }
+    internal string? ExpectedAuthorization { get; set; }
     internal bool Fail { get; set; }
     internal string BaseUrl => app.Urls.Single() + "/v1";
 
@@ -36,6 +37,8 @@ internal sealed class VectorEmbeddingPeer : IAsyncDisposable
             "/v1/embeddings",
             async (HttpContext context) =>
             {
+                if (context.Request.Headers.Authorization.FirstOrDefault() != peer.ExpectedAuthorization)
+                    return Results.Unauthorized();
                 var body = (await context.Request.ReadFromJsonAsync<JsonObject>())!;
                 var input = body["input"]!.GetValue<string>();
                 peer.Requests.Enqueue(

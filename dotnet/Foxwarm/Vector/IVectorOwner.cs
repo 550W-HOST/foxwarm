@@ -19,5 +19,6 @@ internal interface IVectorOwner : IAsyncDisposable
 
 internal interface IVectorOwnerFactory
 {
+    VectorConfiguration CaptureConfiguration(JsonObject? app);
     IVectorOwner OpenVector(VectorConfiguration config, Net.EgressPolicy egress, Func<string, string>? redact);
 }

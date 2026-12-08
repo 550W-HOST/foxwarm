@@ -41,6 +41,7 @@ internal sealed partial class WebUIChannel
                             {
                                 ["historySearch"] = new JsonObject
                                 {
+                                    ["platformProvided"] = sessions.Vector.Configuration.Source == "platform",
                                     ["available"] =
                                         sessions.Vector.Configuration.Enabled
                                         && sessions.Vector.Ready,

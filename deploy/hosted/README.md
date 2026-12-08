@@ -129,7 +129,9 @@ A 404 for the tenant does not certify permanent erasure: a PUT accepted earlier 
 
 ## Deployment configuration
 
-The mounted YAML holds only deployment settings: `url`, `bot.httpHost`, `bot.httpPort`, `bot.enableWebUI`, `health.port`, `mesh.port`, `blobs` (required: `backend: s3` with its connection, or `backend: postgres`), `asrService`, `nodeProviders`, `journal.retentionDays` and `egress`. Everything else is a tenant setting, stored in the database and edited through Setup in the WebUI. A replica refuses a tenant setting in this file, naming it. The file is read at start, so a change takes effect through a rolling restart. The keys and the split are described in [hosted configuration](../../docs/code-index/units/hosted-config.md).
+The mounted YAML holds deployment settings such as `url`, `bot.httpHost`, `bot.httpPort`, `bot.enableWebUI`, `health.port`, `mesh.port`, `blobs` (required: `backend: s3` with its connection, or `backend: postgres`), `asrService`, `nodeProviders`, `journal.retentionDays`, `egress`, `platformModels` and `platformVector`. Tenant settings are stored in the database and edited through Setup in the WebUI. A replica refuses a tenant setting in this file, naming it. The file is read at start, so a change takes effect through a rolling restart. The keys and the split are described in [hosted configuration](../../docs/code-index/units/hosted-config.md).
+
+To provide semantic history and memory search, set `platformVector.baseUrl` to an OpenAI-compatible base URL serving `qwen3-embedding:0.6b` with 1024 dimensions. If the server requires authentication, set `platformVector.apiKeyFile` to the absolute path of its mounted bearer key. A tenant without its own `vector` setting indexes its existing Archive on its next activation. These requests use deployment egress and do not consume the tenant's model budget. A private embedding service does not need an `egress.allow.hosted` exception; if a deployment deny rule covers it, use `egress.allow.operator` for its host.
 
 ### Outbound connections
 

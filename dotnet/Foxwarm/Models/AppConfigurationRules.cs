@@ -330,7 +330,7 @@ internal static class AppConfigurationRules
             );
     }
 
-    private static void Boolean(JsonNode? value, string label, bool present)
+    internal static void Boolean(JsonNode? value, string label, bool present)
     {
         if (!present)
             return;
@@ -351,7 +351,7 @@ internal static class AppConfigurationRules
             throw new InvalidDataException(label + " must be an exact non-empty string.");
     }
 
-    private static void HttpUrl(JsonNode? value, string label)
+    internal static void HttpUrl(JsonNode? value, string label)
     {
         var text = Text(value)?.Trim();
         if (

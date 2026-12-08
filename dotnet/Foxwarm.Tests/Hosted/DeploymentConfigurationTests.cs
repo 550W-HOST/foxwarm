@@ -127,6 +127,7 @@ public sealed class DeploymentConfigurationTests
                 ("health: {port: 1}\n", "health"),
                 ("bot: {httpHost: 0.0.0.0}\n", "bot.httpHost"),
                 ("asrService: {}\n", "asrService"),
+                ("platformVector: {}\n", "platformVector"),
             }
         )
             Assert.Contains(
@@ -136,6 +137,18 @@ public sealed class DeploymentConfigurationTests
                 ).Message
             );
     }
+    [Theory]
+    [InlineData("{}", "baseUrl")]
+    [InlineData("{baseUrl: 'file:///tmp/model'}", "baseUrl")]
+    [InlineData("{baseUrl: 'http://embed/v1', apiKey: inline}", "apiKey")]
+    [InlineData("{baseUrl: 'http://embed/v1', apiKeyFile: relative}", "apiKeyFile")]
+    public void Invalid_platform_vector_settings_refuse_startup(string config, string field)
+    {
+        var error = Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(
+            "health: {port: 3081}\nblobs: {backend: postgres}\nplatformVector: " + config));
+        Assert.Contains("platformVector." + field, error.Message);
+    }
+
     private const string S3 =
         "blobs:\n  backend: s3\n  s3:\n    endpoint: http://versitygw:7070\n    region: us-east-1\n"
         + "    bucket: foxwarm-blobs\n    pathStyle: true\n"

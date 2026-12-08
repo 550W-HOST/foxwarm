@@ -58,6 +58,7 @@ internal static class AppConfigurationSplit
         "egress",
         "operator",
         "platformModels",
+        "platformVector",
     ];
 
     /// <summary>

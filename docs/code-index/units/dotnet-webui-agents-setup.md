@@ -12,7 +12,7 @@ Agent routes delegate catalog/AgentMemory/SessionManager Agent operations. Trust
 
 `GET /api/setup/status` waits asynchronously for the configuration gate and hosted document reads. Its config and channel projections use the same parsed app document; live capabilities and channel state are evaluated per request. The status includes `capabilities.claudeCode: {available, reason}` for the shared New Session selector. This is a local launcher check from active startup configuration, not account or model health; the [Claude runtime unit](./session-claude-runtime.md#launcher-availability) owns its prerequisite, creation and retry semantics.
 
-The same status response includes `capabilities.historySearch: {available, reason}` using the active Vector service's enabled/ready state, without probing its embedding endpoint. The [History viewer](./webui-history-search.md) uses it for an input-area hint while exact Archive message references retain their independent path.
+The same status response includes `capabilities.historySearch: {available, reason, platformProvided}` using the active Vector service's enabled/ready state and configuration source, without exposing or probing its embedding endpoint. The [History viewer](./webui-history-search.md) uses it for an input-area hint while exact Archive message references retain their independent path.
 
 ## Contract and side effects
 

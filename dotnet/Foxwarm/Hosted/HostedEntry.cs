@@ -239,6 +239,7 @@ internal static class HostedEntry
             // The tenant's limits and settings (journal switch, retention) from its row.
             (limits, settings) = await TenantPolicy.ReadAsync(tenant.Database, token).ConfigureAwait(false);
             tenant.ApplyJournalSettings(settings);
+            tenant.PlatformVector = deployment.PlatformVector;
             tenant.AgentStoreLimits = () => limits.AgentStore;
             var (current, previous) = bootstrap.RequireKeks();
             var keys = new HostedKeyRing(tenant.Database, current, previous);

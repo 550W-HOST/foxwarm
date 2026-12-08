@@ -178,10 +178,13 @@ public sealed class HostedVectorTests
         var (database, db) = await PgArchiveRowsTests.OpenAsync();
         await using var _ = database;
         await using var tenant = new PostgresStorageContext(db, fixture.Temp.Path);
-        await using var disabled = new VectorService(tenant.ScratchRoot, VectorConfiguration.Capture(null), factory: tenant, egress: EgressPolicy.Hosted());
+        tenant.PlatformVector = PlatformVectorSettings.Read(new JsonObject { ["baseUrl"] = fixture.Peer.BaseUrl });
+        await using var disabled = new VectorService(tenant.ScratchRoot, tenant.CaptureConfiguration(new() { ["vector"] = false }), factory: tenant, egress: EgressPolicy.Hosted());
         await disabled.StartAsync();
         Assert.Equal("VECTOR_DISABLED", (await Assert.ThrowsAsync<VectorUnavailableException>(() => disabled.SearchAsync("test", 1))).Code);
-        await using var enabled = Open(tenant, fixture, EgressPolicy.Hosted());
+        // Even the exact same endpoint in tenant YAML cannot select the deployment client.
+        var own = tenant.CaptureConfiguration(new() { ["vector"] = new JsonObject { ["baseUrl"] = fixture.Peer.BaseUrl } });
+        await using var enabled = new VectorService(tenant.ScratchRoot, own, factory: tenant, egress: EgressPolicy.Hosted());
         Assert.Equal("VECTOR_UNAVAILABLE", (await Assert.ThrowsAsync<VectorUnavailableException>(() => enabled.SearchAsync("test", 1))).Code);
         await enabled.StartAsync(); await enabled.WaitForStartupAsync();
         Assert.Equal("VECTOR_OPERATION_FAILED", (await Assert.ThrowsAsync<VectorUnavailableException>(() => enabled.SearchAsync("test", 1))).Code);

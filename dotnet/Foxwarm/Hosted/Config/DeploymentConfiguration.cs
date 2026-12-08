@@ -27,6 +27,7 @@ internal sealed record DeploymentConfiguration(
 {
     internal const string Variable = "FOXWARM_DEPLOYMENT_CONFIG";
     internal PlatformModels? Platform { get; init; }
+    internal PlatformVectorSettings? PlatformVector { get; init; }
     internal JsonObject DefaultLimits { get; init; } = new();
     internal JsonObject DefaultGrants { get; init; } = new();
 
@@ -120,13 +121,14 @@ internal sealed record DeploymentConfiguration(
             var port = HttpServerSettings.ListenPort(root["bot"]?["httpPort"]);
             // Keep the deployment catalog out of app configuration, including the mounted key paths.
             var platform = root.Remove("platformModels", out var catalog) ? PlatformModelCatalog.Read(catalog) : null;
+            var platformVector = root.Remove("platformVector", out var vector) ? PlatformVectorSettings.Read(vector) : null;
             var deployment = new DeploymentConfiguration(
                 root,
                 new IPEndPoint(address, port),
                 RequiredHealthPort(root),
                 BlobSettings.Parse(root["blobs"]),
                 Foxwarm.Net.EgressRules.Parse(root["egress"])
-            ) { Platform = platform };
+            ) { Platform = platform, PlatformVector = platformVector };
             if (root["operator"] is JsonObject op && op.TryGetPropertyValue("tenantDefaults", out var rawDefaults))
             {
                 if (rawDefaults is not JsonObject groups || groups.Any(p => p.Key is not ("limits" or "grants") || p.Value is not JsonObject))
