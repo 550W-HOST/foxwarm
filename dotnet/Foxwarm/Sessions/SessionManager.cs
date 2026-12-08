@@ -651,12 +651,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     {
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
         owner.Entry.ExternalTurn = (host, token) =>
-            (
-                ExternalRuntimeState.Kind(owner.Entry.Snapshot().AuthorityEnvelope)
-                == ExternalRuntimeState.Acp
-                    ? new AcpSessionDriver(this, owner, host)
-                    : (ExternalSessionDriver)new ClaudeSessionDriver(this, owner, host)
-            ).RunAsync(token);
+            new AcpSessionDriver(this, owner, host).RunAsync(token);
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);

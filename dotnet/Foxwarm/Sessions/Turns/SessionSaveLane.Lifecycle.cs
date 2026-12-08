@@ -107,7 +107,7 @@ public sealed partial class SessionSaveLane
             envelope["promptCacheKey"] = cache;
             if (ExternalRuntimeState.IsExternal(envelope))
                 envelope["externalRuntime"] = ExternalRuntimeState.NewCheckpoint(
-                    ExternalRuntimeState.RuntimeName(envelope)
+                    ExternalRuntimeState.RuntimeName(envelope)!
                 );
             var meta = (JsonObject)snapshot.Meta.DeepClone();
             meta["messageCount"] = 0;

@@ -111,6 +111,7 @@ internal sealed partial class SessionCatalog
 
     internal static JsonObject Project(JsonObject raw)
     {
+        raw = ExternalRuntimeState.Current(raw);
         var id = Text(raw["id"]);
         if (string.IsNullOrEmpty(id))
             throw new InvalidDataException("Invalid Session catalog ID.");

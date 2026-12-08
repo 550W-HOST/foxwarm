@@ -77,6 +77,9 @@ internal abstract class ExternalSessionDriver(
     // one marks it interrupted.
     protected abstract Task ExecuteAsync(IReadOnlyList<JsonObject> input);
 
+    // Runtime-specific admission of a Foxwarm tool call: a reason refuses it without effect.
+    protected virtual string? ToolCallRefusal() => null;
+
     // Removes per-run files after the process and admitted tool work have drained.
     protected virtual void Cleanup() { }
 
@@ -140,6 +143,8 @@ internal abstract class ExternalSessionDriver(
             try
             {
                 run.Require();
+                if (ToolCallRefusal() is { } refusal)
+                    return McpInboundCatalog.Error(refusal);
                 return await host.ExecuteRuntimeToolAsync(
                     new JsonObject
                     {

@@ -9,7 +9,10 @@ using SdkClient = ModelContextProtocol.Client.McpClient;
 namespace Foxwarm.Tests;
 
 // A Main server with one configured ACP runtime whose launcher relays its stdio to this process.
-// Tests play the agent through AcpPeerConnection: every run is one accepted connection.
+// Tests play the agent through AcpPeerConnection: every run is one accepted connection. With
+// `claude`, the launcher is the built-in Claude Code runtime's adapter instead, and the process
+// environment points Claude Code's configuration directory into the fixture; tests that use it
+// belong to one test class so they never run concurrently.
 internal sealed class AcpRuntimeFixture : IAsyncDisposable
 {
     internal const string RuntimeName = "peer";
@@ -27,17 +30,32 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
     private readonly List<AcpPeerConnection> accepted = [];
     private string socketPath = "";
     private Task? accepting;
+    private bool claude;
+    private string? previousConfig;
+    private string? previousExecutable;
+
+    internal string ClaudeConfig => Path.Combine(Temp.Path, "claude-config");
 
     internal string Launcher => Path.Combine(Temp.Path, "acp-peer");
 
     internal static async Task<AcpRuntimeFixture> CreateAsync(
         bool configure = true,
-        bool startHttpServer = true
+        bool startHttpServer = true,
+        bool claude = false,
+        JsonObject? claudeCode = null
     )
     {
-        var f = new AcpRuntimeFixture();
+        var f = new AcpRuntimeFixture { claude = claude };
         try
         {
+            if (claude)
+            {
+                f.previousConfig = Environment.GetEnvironmentVariable("CLAUDE_CONFIG_DIR");
+                f.previousExecutable = Environment.GetEnvironmentVariable("CLAUDE_CODE_EXECUTABLE");
+                Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", f.ClaudeConfig);
+                // The runtime must not pass a replacement CLI to the adapter.
+                Environment.SetEnvironmentVariable("CLAUDE_CODE_EXECUTABLE", "/nonexistent/claude");
+            }
             var root =
                 Environment.GetEnvironmentVariable("FOXWARM_REPO_ROOT")
                 ?? throw new InvalidOperationException(
@@ -65,7 +83,15 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
                 UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
             );
             var app = InboundMcpFixture.App();
-            if (configure)
+            if (claude)
+                app["claudeCode"] =
+                    claudeCode
+                    ?? new JsonObject
+                    {
+                        ["adapter"] = f.Launcher,
+                        ["credentialLifetimeSeconds"] = 1,
+                    };
+            if (configure && !claude)
                 app["acpRuntimes"] = new JsonObject
                 {
                     [RuntimeName] = new JsonObject
@@ -93,7 +119,7 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
                     "external",
                     null,
                     null,
-                    runtime: RuntimeName
+                    runtime: claude ? ExternalRuntimeState.ClaudeCode : RuntimeName
                 );
                 f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
             }
@@ -154,6 +180,14 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
         }
     }
 
+    // Runs one queued input that fails before starting the agent.
+    internal async Task RunUnstartedAsync(string text)
+    {
+        await Owner.Registry.Ingress.EnqueueAsync(Owner.Id, QueueItem.UserText(text));
+        await Owner.Registry.Runner.ProcessQueueAsync(Owner.Id).WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.False(connections.Reader.TryRead(out _));
+    }
+
     private async Task PlayAsync(Func<AcpPeerConnection, Task> agent)
     {
         AcpPeerConnection? connection = null;
@@ -194,6 +228,11 @@ internal sealed class AcpRuntimeFixture : IAsyncDisposable
             await Main.DisposeAsync();
         if (File.Exists(socketPath))
             File.Delete(socketPath);
+        if (claude)
+        {
+            Environment.SetEnvironmentVariable("CLAUDE_CONFIG_DIR", previousConfig);
+            Environment.SetEnvironmentVariable("CLAUDE_CODE_EXECUTABLE", previousExecutable);
+        }
         Temp.Dispose();
     }
 }
@@ -457,10 +496,11 @@ internal sealed class AcpPeerConnection : IAsyncDisposable
     // Plays initialize and session/new or session/resume and loads the tools. Returns the
     // context request and the connected MCP client.
     internal async Task<(JsonObject Session, SdkClient Mcp)> OpenAsync(
-        string sessionId = "peer-session-1"
+        string sessionId = "peer-session-1",
+        string version = "9.9.9"
     )
     {
-        await RespondAsync(await NextAsync("initialize"), Initialized());
+        await RespondAsync(await NextAsync("initialize"), Initialized(version));
         var session = await inbox.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
         Assert.Contains(
             session["method"]!.GetValue<string>(),
@@ -474,6 +514,54 @@ internal sealed class AcpPeerConnection : IAsyncDisposable
         );
         return (session, mcp);
     }
+
+    // Claude Code's init report, forwarded by the adapter as an extension notification.
+    internal Task ClaudeInitAsync(string sessionId, JsonObject? init = null) =>
+        SendAsync(
+            new JsonObject
+            {
+                ["jsonrpc"] = "2.0",
+                ["method"] = "_claude/sdkMessage",
+                ["params"] = new JsonObject
+                {
+                    ["sessionId"] = sessionId,
+                    ["message"] = init ?? ClaudeInit(),
+                },
+            }
+        );
+
+    internal static JsonObject ClaudeInit() =>
+        new()
+        {
+            ["type"] = "system",
+            ["subtype"] = "init",
+            ["tools"] = new JsonArray("mcp__foxwarm__ctl", "mcp__foxwarm__read"),
+            ["mcp_servers"] = new JsonArray(
+                new JsonObject
+                {
+                    ["name"] = "foxwarm",
+                    ["status"] = "connected",
+                    ["source"] = "dynamic",
+                }
+            ),
+            ["model"] = "claude-account-model",
+            ["permissionMode"] = "default",
+            ["apiKeySource"] = "none",
+            ["claude_code_version"] = "2.1.337",
+            ["plugins"] = new JsonArray(),
+        };
+
+    // A model text chunk as the Claude adapter streams it, keyed by the API message ID.
+    internal Task MessageAsync(string sessionId, string text, string messageId) =>
+        UpdateAsync(
+            sessionId,
+            new JsonObject
+            {
+                ["sessionUpdate"] = "agent_message_chunk",
+                ["content"] = new JsonObject { ["type"] = "text", ["text"] = text },
+                ["messageId"] = messageId,
+            }
+        );
 
     internal static JsonObject EndTurn(bool usage = true)
     {

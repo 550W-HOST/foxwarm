@@ -33,6 +33,8 @@ const manualGroups = new Map([
   ['packages/webui/test/mainHostFirefoxNode.e2e.mjs', 'manual-smoke'],
   // Needs a real agy release; qualifies the Antigravity ACP profile against a scripted model gateway.
   ['packages/webui/test/mainHostAcpAgy.e2e.mjs', 'manual-smoke'],
+  // Needs the pinned claude-agent-acp release; qualifies the Claude Code ACP profile against a scripted model gateway.
+  ['packages/webui/test/mainHostAcpClaude.e2e.mjs', 'manual-smoke'],
   // Needs a real Docker or Podman engine and a locally built image; see the container adapter README.
   ['packages/webui/test/mainHostProviderContainer.e2e.mjs', 'manual-smoke'],
   ['scripts/native-aot/pty-native-probe.c', 'manual-smoke'],

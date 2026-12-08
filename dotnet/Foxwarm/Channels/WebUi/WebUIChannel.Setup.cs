@@ -19,8 +19,8 @@ internal sealed partial class WebUIChannel
                 try
                 {
                     var models = configuration.Diagnostics();
-                    var claudeUnavailable = Sessions
-                        .ClaudeRuntimeConfiguration.Capture(configuration.AppConfiguration)
+                    var runtimes = sessions.AcpRuntimes;
+                    var claudeUnavailable = runtimes[Sessions.ExternalRuntimeState.ClaudeCode]
                         .UnavailableReason(sessions);
                     return Results.Ok(
                         new JsonObject
@@ -49,9 +49,13 @@ internal sealed partial class WebUIChannel
                                     ["reason"] = claudeUnavailable,
                                 },
                                 // Configured ACP runtimes, offered as creation choices by name.
+                                // The built-in Claude Code runtime is reported above.
                                 ["acpRuntimes"] = new JsonArray(
-                                    sessions
-                                        .AcpRuntimes.Values.Select(runtime =>
+                                    runtimes
+                                        .Values.Where(runtime =>
+                                            runtime.Name != Sessions.ExternalRuntimeState.ClaudeCode
+                                        )
+                                        .Select(runtime =>
                                         {
                                             var reason = runtime.UnavailableReason(sessions);
                                             return (JsonNode)

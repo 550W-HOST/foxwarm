@@ -23,11 +23,16 @@ internal sealed class AcpSessionDriver(
     private readonly Dictionary<string, ToolCall> toolCalls = new(StringComparer.Ordinal);
     private AcpRuntimeConfiguration config = null!;
     private AcpConnection rpc = null!;
-    private string home = "";
+    private string? home;
     private string? contextId;
+    private bool toolSurfaceReported;
+    private bool toolCallBeforeReport;
+    private int echoStart = -1;
+    private string? lastMessageId;
     private string? sessionId;
     private long? contextUsed;
     private long? contextSize;
+    private JsonObject? cost;
 
     private sealed class ToolCall
     {
@@ -70,7 +75,23 @@ internal sealed class AcpSessionDriver(
     protected override string? UnavailableReason(string cwd) =>
         config.UnavailableReason(Manager, cwd);
 
+    protected override void ValidateResume()
+    {
+        if (Profile.ResumeUnavailable(Cwd, ResumeId!) is { } reason)
+            throw new ExternalRuntimeException(reason);
+    }
+
     protected override void PrepareCheckpoint() => Checkpoint["contextId"] ??= ExternalId;
+
+    // A Foxwarm tool call is admitted only after the agent reported an accepted tool surface.
+    // A refused call also fails the turn at the next update.
+    protected override string? ToolCallRefusal()
+    {
+        if (!Profile.RequiresToolSurfaceReport || toolSurfaceReported)
+            return null;
+        toolCallBeforeReport = true;
+        return DisplayName + " called a Foxwarm tool before reporting its tool configuration.";
+    }
 
     protected override JsonObject TextInput(string text) =>
         new() { ["type"] = "text", ["text"] = text };
@@ -87,12 +108,16 @@ internal sealed class AcpSessionDriver(
     {
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException();
-        PrivateDirectory(AcpRuntimeConfiguration.RootDirectory(Manager.DataRoot, config.Name));
-        PrivateDirectory(home);
-        Profile.PrepareHome(home);
-        var process = StartProcess(
-            ExternalProcess.StartInfo(config.Executable, Cwd, Profile.Arguments(home))
-        );
+        if (home is not null)
+        {
+            PrivateDirectory(AcpRuntimeConfiguration.RootDirectory(Manager.DataRoot, config.Name));
+            PrivateDirectory(home);
+            Profile.PrepareHome(home);
+        }
+        var start = ExternalProcess.StartInfo(config.Executable, Cwd, Profile.Arguments(home));
+        foreach (var name in Profile.ClearedEnvironment)
+            start.Environment.Remove(name);
+        var process = StartProcess(start);
         rpc = new AcpConnection(process, DisplayName, Run.Cancellation.Token);
         var initialized = await SetupAsync(
             "initialize",
@@ -115,7 +140,19 @@ internal sealed class AcpSessionDriver(
             throw new ExternalRuntimeException(
                 DisplayName + " does not support ACP protocol version 1."
             );
-        if (SessionWait.Text(initialized["agentInfo"]?["version"]) is { Length: > 0 } version)
+        var version = SessionWait.Text(initialized["agentInfo"]?["version"]);
+        if (Profile.QualifiedVersion is { } qualified && version != qualified)
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " adapter "
+                    + (version ?? "(unknown version)")
+                    + " isn't the release this Foxwarm version supports ("
+                    + qualified
+                    + "). Install it on the Main server with `"
+                    + Profile.InstallCommand
+                    + "`, then Continue; the input is kept."
+            );
+        if (version is { Length: > 0 })
             Checkpoint["agentVersion"] = version;
         var parameters = new JsonObject
         {
@@ -137,6 +174,8 @@ internal sealed class AcpSessionDriver(
             ),
             ["_meta"] = Profile.SessionMeta(Instructions()),
         };
+        if (Profile.SessionConfigOptions is { } options)
+            parameters["configOptions"] = options;
         JsonObject opened;
         if (ResumeId is null)
         {
@@ -316,6 +355,13 @@ internal sealed class AcpSessionDriver(
         }
         if (method == "session/update" && parameters["update"] is JsonObject update)
             await ObserveAsync(() => UpdateAsync(update));
+        else
+            await ObserveAsync(() =>
+            {
+                if (Profile.ObserveNotification(method, parameters, Checkpoint))
+                    toolSurfaceReported = true;
+                return Task.CompletedTask;
+            });
     }
 
     private async Task<JsonObject> ObservePermissionAsync(JsonObject parameters)
@@ -324,7 +370,7 @@ internal sealed class AcpSessionDriver(
         if (SessionWait.Text(toolCall["toolCallId"]) is { } callId)
             await ObserveAsync(() => ToolCallAsync(callId, toolCall));
         // Foxwarm authorizes its own tools inside /runtime/mcp; every native tool is refused.
-        var allowed = Profile.IsFoxwarmTool(toolCall);
+        var allowed = Profile.IsFoxwarmTool(Profile.ToolName(toolCall));
         var options = (parameters["options"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var choice = allowed
             ? options.FirstOrDefault(o => SessionWait.Text(o["kind"]) == "allow_once")
@@ -342,13 +388,35 @@ internal sealed class AcpSessionDriver(
         };
     }
 
+    // Refuses model output that precedes the agent's required report of its tool surface.
+    private void RequireToolSurface()
+    {
+        if (toolCallBeforeReport || Profile.RequiresToolSurfaceReport && !toolSurfaceReported)
+            throw new ExternalRuntimeException(
+                DisplayName
+                    + " did not report its tool configuration before the model responded. The input outcome is unknown and will not be replayed automatically."
+            );
+    }
+
     private async Task UpdateAsync(JsonObject update)
     {
-        switch (SessionWait.Text(update["sessionUpdate"]))
+        Profile.ObserveUpdate(update, Checkpoint);
+        var kind = SessionWait.Text(update["sessionUpdate"]);
+        if (kind is "agent_message_chunk" or "agent_thought_chunk" or "tool_call")
+            RequireToolSurface();
+        switch (kind)
         {
             case "agent_message_chunk":
+                if (Profile.IsAgentNotice(update))
+                    break;
                 if (ChunkText(update) is { } text)
                 {
+                    // Remember where a message that may echo a request error starts, so a
+                    // failed request can remove it from the partial text.
+                    var messageId = SessionWait.Text(update["messageId"]);
+                    if (Text.Length == 0 || messageId != lastMessageId)
+                        echoStart = Profile.MayEchoError(update) ? Text.Length : -1;
+                    lastMessageId = messageId;
                     Text.Append(text);
                     PublishDraft();
                 }
@@ -368,6 +436,9 @@ internal sealed class AcpSessionDriver(
             case "usage_update":
                 contextUsed = (long?)SessionWait.Number(update["used"]) ?? contextUsed;
                 contextSize = (long?)SessionWait.Number(update["size"]) ?? contextSize;
+                // The agent's own cost estimate for the context, as it last reported it.
+                if (update["cost"] is JsonObject reported)
+                    cost = (JsonObject)reported.DeepClone();
                 break;
             case "config_option_update":
                 ObserveConfiguration(update);
@@ -387,10 +458,12 @@ internal sealed class AcpSessionDriver(
             call = new ToolCall();
             toolCalls[callId] = call;
         }
-        foreach (var key in new[] { "name", "title", "kind", "status" })
+        foreach (var key in new[] { "title", "kind", "status" })
             if (update[key] is JsonValue value)
                 call.Fields[key] = value.DeepClone();
-        if (Profile.IsFoxwarmTool(call.Fields))
+        if (Profile.ToolName(update) is { } toolName)
+            call.Fields["name"] = toolName;
+        if (Profile.IsFoxwarmTool(SessionWait.Text(call.Fields["name"])))
         {
             // Foxwarm writes the call and its result itself; the echo is only a text boundary.
             if (!call.Foxwarm)
@@ -436,10 +509,14 @@ internal sealed class AcpSessionDriver(
             await AssistantAsync(parts);
         else
             Text.Clear();
+        echoStart = -1;
+        lastMessageId = null;
     }
 
     private void ObserveConfiguration(JsonObject source)
     {
+        if (!Profile.ConfigurationNamesModel)
+            return;
         if (SessionWait.Text(source["models"]?["currentModelId"]) is { Length: > 0 } model)
             Checkpoint["model"] = model;
         foreach (var option in (source["configOptions"] as JsonArray ?? []).OfType<JsonObject>())
@@ -461,6 +538,9 @@ internal sealed class AcpSessionDriver(
 
     private async Task ResultAsync(JsonObject reply)
     {
+        // The agent may stream a request error as a message before failing the request.
+        if (reply["error"] is not null && echoStart >= 0 && echoStart <= Text.Length)
+            Text.Length = echoStart;
         JsonObject result;
         try
         {
@@ -521,6 +601,8 @@ internal sealed class AcpSessionDriver(
             lastResult["contextUsed"] = contextUsed;
         if (contextSize is not null)
             lastResult["contextSize"] = contextSize;
+        if (cost is not null)
+            lastResult["cost"] = cost;
         await CompleteAsync(lastResult);
     }
 }

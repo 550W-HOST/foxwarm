@@ -118,9 +118,9 @@ try {
   const first = await turn('one', [
     { call: { name: 'read_file', args: { Path: outside } } },
     { call: { name: 'manage_task', args: { Action: 'list' } } },
-    { call: { name: 'mcp_foxwarm_write', args: { filePath: effect, content: 'AGY-EFFECT', toolSummary: summary } } },
-    { call: { name: 'mcp_foxwarm_edit', args: { filePath: effect, edits: [{ oldText: 'AGY-EFFECT', newText: 'AGY-EDITED' }], toolSummary: summary } } },
-    { call: { name: 'mcp_foxwarm_ctl', args: { command: 'tool search @query --limit 1', values: { query: 'write' }, toolSummary: summary } } },
+    { call: { name: 'mcp_foxwarm_write', args: { filePath: effect, content: 'AGY-EFFECT' } } },
+    { call: { name: 'mcp_foxwarm_edit', args: { filePath: effect, edits: [{ oldText: 'AGY-EFFECT', newText: 'AGY-EDITED' }] } } },
+    { call: { name: 'mcp_foxwarm_ctl', args: { command: 'tool search @query --limit 1', values: { query: 'write' }, summary } } },
     { text: 'AGY-DONE-one' },
   ])
   // Declared tools: Foxwarm's, plus agy controls that the guard hook denies. No natives, no lazy MCP.
@@ -142,7 +142,7 @@ try {
 
   // A new process resumes the context with a new credential and still declares the tools.
   const second = await turn('two', [
-    { call: { name: 'mcp_foxwarm_read', args: { filePath: effect, toolSummary: summary } } },
+    { call: { name: 'mcp_foxwarm_read', args: { filePath: effect } } },
     { text: 'AGY-DONE-two' },
   ])
   assert(JSON.stringify(responsesOf(second.requests)).includes('AGY-EDITED'), 'resumed read')

@@ -103,11 +103,11 @@ internal sealed class AntigravityProfile : AcpProfile
     // agy abandons an MCP tools/call after three minutes and closes its connection.
     internal override TimeSpan? ToolCallTimeout => TimeSpan.FromMinutes(3);
 
-    internal override IReadOnlyList<string> Arguments(string home) =>
+    internal override IReadOnlyList<string> Arguments(string? home) =>
         [
             "acp",
             "--gemini-dir",
-            home,
+            home!,
             // Relative to the gemini directory; agy rejects an absolute value.
             "--app-data-dir",
             AppDataDirectory,
@@ -137,14 +137,10 @@ internal sealed class AntigravityProfile : AcpProfile
         };
 
     // agy adds the tool name to tool calls as a non-standard `name` field.
-    internal override bool IsFoxwarmTool(JsonObject toolCall) =>
-        SessionWait.Text(toolCall["name"]) is { } name
+    internal override bool IsFoxwarmTool(string? name) =>
+        name is not null
         && name.StartsWith(ToolPrefix, StringComparison.Ordinal)
         && name.Length > ToolPrefix.Length;
-
-    // A leading slash would expand a built-in command; a zero-width space prevents that.
-    internal override string EscapePrompt(string text) =>
-        text.StartsWith('/') ? "\u200B" + text : text;
 
     // A model or executor failure arrives as text starting with a warning sign and ends the turn
     // normally, but without usage. Successful turns always report usage.
@@ -180,7 +176,7 @@ internal sealed class AntigravityProfile : AcpProfile
     }
 
     // `--login` prints a Google link, waits for the pasted code, then exits.
-    internal override IReadOnlyList<string> LoginArguments(string home) =>
+    internal override IReadOnlyList<string> LoginArguments(string? home) =>
         [.. Arguments(home), "--login"];
 
     private static void WriteIfChanged(string path, string content)

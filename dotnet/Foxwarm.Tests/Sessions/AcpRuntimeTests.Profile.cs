@@ -68,9 +68,10 @@ public sealed partial class AcpRuntimeTests
     public void Antigravity_profile_classifies_tools_failures_and_commands()
     {
         var profile = new AntigravityProfile();
-        Assert.True(profile.IsFoxwarmTool(new JsonObject { ["name"] = "mcp_foxwarm_ctl" }));
-        Assert.False(profile.IsFoxwarmTool(new JsonObject { ["name"] = "read_file" }));
-        Assert.False(profile.IsFoxwarmTool(new JsonObject { ["title"] = "Run mcp_foxwarm_ctl" }));
+        bool Foxwarm(JsonObject call) => profile.IsFoxwarmTool(profile.ToolName(call));
+        Assert.True(Foxwarm(new JsonObject { ["name"] = "mcp_foxwarm_ctl" }));
+        Assert.False(Foxwarm(new JsonObject { ["name"] = "read_file" }));
+        Assert.False(Foxwarm(new JsonObject { ["title"] = "Run mcp_foxwarm_ctl" }));
         Assert.Equal("\u200B/learn", profile.EscapePrompt("/learn"));
         Assert.Equal("say /learn", profile.EscapePrompt("say /learn"));
         var usage = new JsonObject { ["totalTokens"] = 1 };
@@ -105,7 +106,8 @@ public sealed partial class AcpRuntimeTests
         Assert.Equal("Antigravity", agy.Label);
         Assert.Equal("agy", agy.Executable);
         Assert.Equal(TimeSpan.FromHours(1), agy.CredentialLifetime);
-        Assert.Empty(AcpRuntimeConfiguration.Capture(new JsonObject()));
+        // Only the built-in Claude Code runtime exists without configuration.
+        Assert.Equal(["claude-code"], AcpRuntimeConfiguration.Capture(new JsonObject()).Keys);
         foreach (
             var invalid in new JsonObject[]
             {
@@ -173,7 +175,7 @@ public sealed partial class AcpRuntimeTests
             var invalid in new[]
             {
                 new JsonObject { ["status"] = "new" },
-                new JsonObject { ["status"] = "new", ["runtimeName"] = "claude-code" },
+                new JsonObject { ["status"] = "new", ["runtimeName"] = "Bad Name" },
                 new JsonObject
                 {
                     ["status"] = "new",

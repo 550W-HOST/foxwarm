@@ -6,7 +6,7 @@ Integration files: packages/webui/src/index.css
 
 ## Purpose
 
-For external Sessions ([Claude Code](./session-claude-runtime.md), [ACP](./session-acp-runtime.md)), the composer replaces the Foxwarm model/effort picker with the runtime label, the observed model and, for Claude Code, the labeled CLI cost estimate. Business-tool Node selection remains separate from the trusted Main-local driver.
+For external Sessions ([Claude Code](./session-claude-runtime.md), [ACP](./session-acp-runtime.md)), the composer replaces the Foxwarm model/effort picker with the runtime label, the observed model and, when the agent reports one, its labeled USD cost estimate (`externalCostEstimate`). Business-tool Node selection remains separate from the trusted Main-local driver.
 
 A rich chat composer component for the web UI that handles ordered ordinary text, pasted-text blocks, and inline image/file attachment segments, plus slash-command autocomplete, audio transcription, model selection, and message submission with versioned draft persistence.
 

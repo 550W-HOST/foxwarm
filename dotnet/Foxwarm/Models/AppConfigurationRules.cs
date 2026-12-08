@@ -26,7 +26,6 @@ internal static class AppConfigurationRules
         Llm(app["llm"]);
         Tree(app["agentTree"], app.ContainsKey("agentTree"), "agentTree");
         Tree(app["nodeTree"], app.ContainsKey("nodeTree"), "nodeTree");
-        _ = Foxwarm.Sessions.ClaudeRuntimeConfiguration.Capture(app);
         _ = Foxwarm.Sessions.AcpRuntimeConfiguration.Capture(app);
         NodeProviders(app["nodeProviders"], app.ContainsKey("nodeProviders"));
         SessionWorkers(app["sessionWorkers"], app.ContainsKey("sessionWorkers"));

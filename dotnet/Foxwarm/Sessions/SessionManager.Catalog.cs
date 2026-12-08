@@ -151,6 +151,7 @@ internal sealed partial class SessionManager
 
     private static SessionMetadata Metadata(JsonObject row)
     {
+        row = ExternalRuntimeState.Current(row);
         static long N(JsonNode? node) => (long)(SessionCatalog.Number(node) ?? 0);
         static string? T(JsonNode? node) => SessionCatalog.Text(node);
         return new(

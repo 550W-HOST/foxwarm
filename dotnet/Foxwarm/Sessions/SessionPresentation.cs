@@ -156,7 +156,7 @@ internal static class SessionPresentation
         result["effort"] = null;
         result["effortDefault"] = null;
         result["effectiveEffort"] = null;
-        // An ACP agent reports its context window; Claude Code does not.
+        // The context window, when the agent reports one.
         result["contextLimit"] = SessionWait.Number(checkpoint?["lastResult"]?["contextSize"])
             is { } size
             ? size

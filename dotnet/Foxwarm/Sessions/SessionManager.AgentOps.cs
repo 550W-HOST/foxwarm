@@ -797,9 +797,7 @@ internal sealed partial class SessionManager
                         var kind = ExternalRuntimeState.SelectionKind(runtime);
                         state.AuthorityEnvelope["runtime"] = kind;
                         state.AuthorityEnvelope["externalRuntime"] =
-                            ExternalRuntimeState.NewCheckpoint(
-                                kind == ExternalRuntimeState.Acp ? runtime : null
-                            );
+                            ExternalRuntimeState.NewCheckpoint(runtime);
                     }
                     if (parentId is not null)
                         state.AuthorityEnvelope["parentSessionId"] = parentId;
