@@ -383,7 +383,8 @@ internal sealed class TenantLease
         ImportKind kind = ImportKind.Full,
         string? agentPlan = null,
         TenantProfile profile = TenantProfile.Hosted,
-        byte[]? sourceFingerprint = null
+        byte[]? sourceFingerprint = null,
+        Operator.TenantProvisioning? provisioning = null
     )
     {
         if (kind == ImportKind.Full && sourceFingerprint is not { Length: 32 })
@@ -404,7 +405,7 @@ internal sealed class TenantLease
             if (kind != ImportKind.Full)
                 return null;
             await using var create = new NpgsqlCommand(
-                "WITH created AS (INSERT INTO tenants (name, state, profile, pinned_role) VALUES ($1, 'importing', $2, CASE WHEN $2 = 'operator' THEN 'master-host' END)"
+                "WITH created AS (INSERT INTO tenants (name, state, profile, pinned_role, limits) VALUES ($1, 'importing', $2, CASE WHEN $2 = 'operator' THEN 'master-host' END, $3::jsonb)"
                     + " ON CONFLICT (name) DO NOTHING RETURNING tenant_id)"
                     + " INSERT INTO tenant_leases (tenant_id) SELECT tenant_id FROM created RETURNING tenant_id",
                 connection,
@@ -412,10 +413,17 @@ internal sealed class TenantLease
             );
             create.Parameters.Add(new NpgsqlParameter<string> { TypedValue = Tenant });
             create.Parameters.Add(new NpgsqlParameter<string> { TypedValue = TenantProfiles.Name(profile) });
+            create.Parameters.Add(new NpgsqlParameter<string> { TypedValue = provisioning?.Limits.ToJsonString() ?? "{}" });
             try
             {
-                if (await create.ExecuteScalarAsync(token).ConfigureAwait(false) is null)
+                if (await create.ExecuteScalarAsync(token).ConfigureAwait(false) is not int id)
                     return null;
+                if (provisioning is not null)
+                    await provisioning.BindAsync(new PgTx(connection, transaction, id), id, token);
+            }
+            catch (PostgresException error) when (error.SqlState == "23505" && error.ConstraintName == "tenant_hostnames_pkey")
+            {
+                throw new LeaseRefusedException($"The primary hostname '{provisioning!.Hostname}' is already assigned to a tenant.");
             }
             catch (PostgresException error) when (error.SqlState == "23505" && error.ConstraintName == "tenants_one_operator")
             {

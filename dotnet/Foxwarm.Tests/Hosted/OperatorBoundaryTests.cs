@@ -160,7 +160,7 @@ public sealed class OperatorBoundaryTests
         await using var op = new PgDatabase(db.OperatorConnectionString, "operator-test");
         var store = new OperatorStore(op, kek);
         var setup = (string)
-            (await store.CreateAsync("alpha", "hosted", "alpha.test", default))["setupToken"]!;
+            (await store.CreateAsync("alpha", "hosted", new("alpha.test"), default))["setupToken"]!;
         Assert.True(
             await db.ScalarAsync(
                 "SELECT proisstrict FROM pg_proc WHERE oid='foxwarm_redeem_setup'::regproc"
@@ -280,7 +280,7 @@ public sealed class OperatorBoundaryTests
         Task<JsonObject> Issue() =>
             rotate
                 ? store.RotateAsync(PostgresServer.Tenant, default)
-                : store.CreateAsync("fresh", "hosted", "fresh.test", default);
+                : store.CreateAsync("fresh", "hosted", new("fresh.test"), default);
         Assert.Equal(409, (await Assert.ThrowsAsync<OperatorProblem>(Issue)).Status);
         await db.ExecuteOwnerAsync("UPDATE replicas SET heartbeat_at=now()-interval '1 hour'");
         Assert.Equal(409, (await Assert.ThrowsAsync<OperatorProblem>(Issue)).Status);
@@ -408,7 +408,7 @@ public sealed class OperatorBoundaryTests
         );
         var store = new OperatorStore(op, KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(file)));
         var setup = (string)
-            (await store.CreateAsync("alpha", "hosted", "alpha.test", default))["setupToken"]!;
+            (await store.CreateAsync("alpha", "hosted", new("alpha.test"), default))["setupToken"]!;
         var replica = await harness.StartAsync(
             "general",
             new Dictionary<string, string> { ["FOXWARM_KEK_FILE"] = file },

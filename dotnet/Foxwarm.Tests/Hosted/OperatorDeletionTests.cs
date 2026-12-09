@@ -52,9 +52,9 @@ public sealed class OperatorDeletionTests
     {
         await using var f = await Fixture.Create();
         var store = f.Store;
-        await store.CreateAsync("offline", "hosted", "offline.test", default);
+        await store.CreateAsync("offline", "hosted", new("offline.test"), default);
         await store.SuspendAsync("offline", default);
-        await store.CreateAsync("online", "hosted", "online.test", default);
+        await store.CreateAsync("online", "hosted", new("online.test"), default);
         await f.Db.RegisterBootsAsync("standby");
         await f.Db.ExecuteOwnerAsync(
             "UPDATE replicas SET binary_level=1200 WHERE replica_id='standby'"
@@ -101,7 +101,7 @@ public sealed class OperatorDeletionTests
     {
         await using var f = await Fixture.Create();
         var store = f.Store;
-        await store.CreateAsync("offline", "hosted", "offline.test", default);
+        await store.CreateAsync("offline", "hosted", new("offline.test"), default);
         await store.SuspendAsync("offline", default);
         var id = await f.Db.TenantIdAsync();
         var epoch = await f.Db.TakeLeaseAsync(id, "old");
@@ -167,7 +167,7 @@ public sealed class OperatorDeletionTests
     {
         await using var f = await Fixture.Create();
         var store = f.Store;
-        await store.CreateAsync("keyed", "hosted", "keyed.test", default);
+        await store.CreateAsync("keyed", "hosted", new("keyed.test"), default);
         var id = await f.Db.TenantIdAsync("keyed");
         await store.SuspendAsync("keyed", default);
         await store.DeleteAsync("keyed", default);
@@ -408,7 +408,7 @@ public sealed class OperatorDeletionTests
     {
         await using var f = await Fixture.Create();
         var store = f.Store;
-        await store.CreateAsync("dos", "hosted", "dos.test", default);
+        await store.CreateAsync("dos", "hosted", new("dos.test"), default);
         var id = await f.Db.TenantIdAsync("dos");
         var epoch = await f.Db.TakeLeaseAsync(id);
         var db = new TenantDb(f.Db.OpenApp(), id, epoch);

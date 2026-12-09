@@ -166,7 +166,7 @@ public sealed class HostedImportS3Tests : IAsyncLifetime
         using var material = new TempDirectory();
         await using var op = new Foxwarm.Hosted.Postgres.PgDatabase(database.OperatorConnectionString,"operator-test");
         var key=Foxwarm.Hosted.Postgres.KeyEncryptionKey.From(Foxwarm.Secrets.InstanceKeys.OpenOrCreate(Path.Combine(material.Path,"kek")));
-        await new Foxwarm.Hosted.Operator.OperatorStore(op,key).CreateAsync("provisioned","hosted","provisioned.test",default);
+        await new Foxwarm.Hosted.Operator.OperatorStore(op,key).CreateAsync("provisioned","hosted",new("provisioned.test"),default);
         const string slug="provisioned";
         var id=await database.TenantIdAsync(slug);
         var epoch=await database.TakeLeaseAsync(id);

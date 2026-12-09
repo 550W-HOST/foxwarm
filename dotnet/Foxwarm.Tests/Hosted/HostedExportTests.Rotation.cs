@@ -21,7 +21,7 @@ public sealed class HostedExportRotationTests
         const string slug = "native";
         var kek = HostedTestBackend.Kek;
         var op = new OperatorStore(db.OpenApp(db.OperatorConnectionString), kek);
-        await op.CreateAsync(slug, "hosted", "native.example.test", default);
+        await op.CreateAsync(slug, "hosted", new("native.example.test"), default);
         var id = await db.TenantIdAsync(slug);
         var before = Path.Combine(temp.Path, "before");
         var after = Path.Combine(temp.Path, "after");

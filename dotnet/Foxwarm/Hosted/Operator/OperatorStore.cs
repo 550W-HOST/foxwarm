@@ -6,6 +6,19 @@ using Foxwarm.Secrets;
 
 namespace Foxwarm.Hosted.Operator;
 
+internal sealed record TenantProvisioning(string Hostname)
+{
+    internal JsonObject Limits { get; init; } = new();
+    internal JsonObject Grants { get; init; } = new();
+
+    internal async Task BindAsync(PgTx tx, int id, CancellationToken token)
+    {
+        await tx.ExecuteAsync("INSERT INTO tenant_hostnames(tenant_id,hostname,kind) VALUES ($1,$2,'primary')", token, id, Hostname);
+        foreach (var (provider, quotas) in Grants)
+            await tx.ExecuteAsync("INSERT INTO provider_grants(tenant_id,provider_id,quotas) VALUES($1,$2,$3::jsonb)", token, id, provider, quotas!.ToJsonString());
+    }
+}
+
 internal sealed class OperatorProblem(int status, string message) : Exception(message)
 {
     internal int Status { get; } = status;
@@ -50,19 +63,12 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
         return await Scalar(tx, "SELECT 1 FROM operator_credentials WHERE id=$1 AND hash=$2 AND revoked_at IS NULL", ct, hash[..24], hash) is int;
     }, token);
 
-    internal Task<JsonObject> CreateAsync(string slug, string profile, string hostname, CancellationToken token,
-        JsonObject? limits = null, JsonObject? grants = null, Providers.ProviderGrants? validator = null) =>
+    internal Task<JsonObject> CreateAsync(string slug, string profile, TenantProvisioning settings, CancellationToken token) =>
         database.ClusterAsync(async (tx, ct) =>
         {
             await RequireCurrentReplicas(tx, ct);
-            limits ??= new();
-            Limits.TenantLimits.RequireKnown(limits);
-            var id = (int)(await Scalar(tx, "INSERT INTO tenants(name,profile,pinned_role,credential_version,limits) VALUES ($1,$2,$3,1,$4::jsonb) RETURNING tenant_id", ct, slug, profile, Pin(profile), limits.ToJsonString()))!;
-            foreach (var (provider, raw) in grants ?? new JsonObject())
-            {
-                var quotas = validator!.Validate(provider, TenantProfiles.Parse(profile), raw, ct);
-                await tx.ExecuteAsync("INSERT INTO provider_grants(tenant_id,provider_id,quotas) VALUES($1,$2,$3::jsonb)", ct, id, provider, Quotas(quotas).ToJsonString());
-            }
+            var id = (int)(await Scalar(tx, "INSERT INTO tenants(name,profile,pinned_role,credential_version,limits) VALUES ($1,$2,$3,1,$4::jsonb) RETURNING tenant_id", ct, slug, profile, Pin(profile), settings.Limits.ToJsonString()))!;
+            await settings.BindAsync(tx, id, ct);
             var setup = await IssueSetupAsync(tx, id, 1, ct);
             await tx.ExecuteAsync("INSERT INTO tenant_leases(tenant_id,epoch,state) VALUES ($1,1,'active')", ct, id);
             var keyId = InstanceKeys.NewKeyId();
@@ -73,8 +79,7 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
                 await tx.ExecuteAsync("SELECT foxwarm_provision_key($1,$2,$3,$4,$5)", ct, id, keyId, kek.KeyId, nonce, wrapped);
             }
             finally { CryptographicOperations.ZeroMemory(key); }
-            await tx.ExecuteAsync("INSERT INTO tenant_hostnames(tenant_id,hostname,kind) VALUES ($1,$2,'primary')", ct, id, hostname);
-            return new JsonObject { ["slug"] = slug, ["primaryHostname"] = hostname, ["setupToken"] = setup };
+            return new JsonObject { ["slug"] = slug, ["primaryHostname"] = settings.Hostname, ["setupToken"] = setup };
         }, token);
 
     private const string TenantJson = $$"""

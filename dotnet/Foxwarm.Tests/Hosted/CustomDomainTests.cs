@@ -79,8 +79,8 @@ public sealed class CustomDomainTests
         var store = new OperatorStore(op, KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(Path.Combine(root.Path, "kek"))), dnsResolver: dns);
         var listener = Listener();
         async Task<int> Status(Func<Task> work) => (await Assert.ThrowsAsync<OperatorProblem>(work)).Status;
-        await store.CreateAsync("alpha", "hosted", "alpha.tenants.test", default);
-        await store.CreateAsync("beta", "hosted", "beta.tenants.test", default);
+        await store.CreateAsync("alpha", "hosted", new("alpha.tenants.test"), default);
+        await store.CreateAsync("beta", "hosted", new("beta.tenants.test"), default);
         foreach (var name in new[] { "OPS.example.", "ALPHA.tenants.test", "new.tenants.test", "tenants.test" })
             Assert.Equal(400, await Status(() => store.AddDomainAsync(listener, "alpha", name, default)));
         var pending = await store.AddDomainAsync(listener, "alpha", "BrAnD.example.", default);

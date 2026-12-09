@@ -61,7 +61,7 @@ public sealed class OperatorPlacementActionTests
         const string slug = "atlas",
             boot = "general-a/boot",
             other = "general-b/boot";
-        await store.CreateAsync(slug, "hosted", slug + ".test", default);
+        await store.CreateAsync(slug, "hosted", new(slug + ".test"), default);
         var registry = new ReplicaRegistry(db.OpenApp());
         Task Register(string name, int port) =>
             registry.RegisterAsync(

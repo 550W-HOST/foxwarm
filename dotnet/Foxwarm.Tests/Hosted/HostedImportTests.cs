@@ -1,5 +1,7 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Hosted;
 using Foxwarm.Hosted.Import;
+using Foxwarm.Secrets;
 using Foxwarm.Hosted.Postgres;
 using Foxwarm.Storage;
 using Xunit;
@@ -44,6 +46,25 @@ public sealed partial class HostedImportTests(ITestOutputHelper output)
         );
         var parsed = (JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(report))!;
         return new Imported(exit, parsed, report, stdout.ToString());
+    }
+
+    [Theory]
+    [InlineData(false, "URL template")]
+    [InlineData(true, "already assigned")]
+    public async Task Operator_import_refuses_an_unavailable_primary_hostname(bool template, string reason)
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        await db.ExecuteOwnerAsync("INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'new.test','custom' FROM tenants");
+        var config = Path.Combine(temp.Path, "deployment.yaml");
+        await File.WriteAllTextAsync(config, "health: {port: 3002}\nblobs: {backend: postgres}\noperator: {url: 'https://ops.test', port: 3003}\n"
+            + (template ? "url: 'https://{slug}.test'\n" : ""));
+        var output = new StringWriter();
+        var exit = await HostedCli.RunAsync(["hosted", "import", "--data-root", fixture.DataRoot, "--tenant", "new", "--report", Path.Combine(Reports, "refused.json"),
+            "--deployment-config", config], output, output, new System.Collections.Hashtable { ["FOXWARM_DATABASE_URL"] = db.AppConnectionString,
+                ["FOXWARM_MIGRATE_DATABASE_URL"] = db.OwnerConnectionString, ["FOXWARM_KEK_FILE"] = InstanceKeys.DefaultPath(fixture.DataRoot) });
+        Assert.Equal(HostedImport.Refused, exit);
+        Assert.Contains(reason, output.ToString());
+        Assert.Null(await db.ScalarAsync("SELECT tenant_id FROM tenants WHERE name='new'"));
     }
 
     [Fact]

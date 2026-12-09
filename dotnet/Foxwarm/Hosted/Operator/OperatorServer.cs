@@ -44,12 +44,26 @@ internal sealed record OperatorListener(Uri Origin, IPEndPoint Endpoint, Deploym
         && value.UserInfo.Length == 0 && value.Scheme == Origin.Scheme && value.Port == Origin.Port
         && CanonicalHost(value.IdnHost) == Host;
 
+    internal TenantProvisioning Provision(string slug, string profile, CancellationToken token,
+        string? hostname = null, JsonObject? limits = null, JsonObject? grants = null)
+    {
+        if (!TenantSlugs.IsValid(slug)) throw new OperatorProblem(400, "Tenant slug must be " + TenantSlugs.Rule + ".");
+        var primary = CheckHostname(slug, hostname);
+        limits ??= Deployment.DefaultLimits;
+        TenantLimits.RequireKnown(limits);
+        var validator = new Providers.ProviderGrants(Deployment);
+        var quotas = new JsonObject();
+        foreach (var (id, raw) in grants ?? Deployment.DefaultGrants)
+            quotas[id] = OperatorStore.Quotas(validator.Validate(id, TenantProfiles.Parse(profile), raw, token));
+        return new(primary) { Limits = limits, Grants = quotas };
+    }
 
-    internal string CheckHostname(string slug, string hostname)
+    internal string CheckHostname(string slug, string? hostname)
     {
         var expected = CanonicalHost(new Uri(Deployment.TenantOrigin(slug)).IdnHost);
-        var name = CanonicalHost(hostname);
-        if (name != expected || name == Host)
+        var name = hostname is null ? expected : CanonicalHost(hostname);
+        if (name == Host) throw new OperatorProblem(400, "The operator hostname cannot be assigned to a tenant.");
+        if (name != expected)
             throw new OperatorProblem(400, $"The primary hostname must be the tenant's subdomain, {expected}.");
         return name;
     }
@@ -208,16 +222,13 @@ internal static class OperatorServer
                     if (create.Any(p => p.Key is not ("slug" or "profile" or "primaryHostname" or "limits" or "grants")))
                         throw new OperatorProblem(400, "Unknown tenant creation field.");
                     var name = Text(create["slug"], "slug");
-                    if (!TenantSlugs.IsValid(name)) throw new OperatorProblem(400, "Tenant slug must be " + TenantSlugs.Rule + ".");
-                    var url = listener.Deployment.TenantOrigin(name);
-                    var hostname = listener.CheckHostname(name, create.ContainsKey("primaryHostname")
-                        ? Text(create["primaryHostname"], "primaryHostname") : new Uri(url).IdnHost);
+                    var hostname = create.ContainsKey("primaryHostname") ? Text(create["primaryHostname"], "primaryHostname") : null;
                     var createProfile = create.ContainsKey("profile") ? Profile(Text(create["profile"], "profile")) : "hosted";
-                    JsonObject Group(string field, JsonObject fallback) => create.TryGetPropertyValue(field, out var supplied)
-                        ? supplied as JsonObject ?? throw new OperatorProblem(400, $"{field} must be an object.") : fallback;
-                    result = await store.CreateAsync(name, createProfile, hostname, ct, Group("limits", listener.Deployment.DefaultLimits),
-                        Group("grants", listener.Deployment.DefaultGrants), new Providers.ProviderGrants(listener.Deployment));
-                    result["url"] = url;
+                    JsonObject? Group(string field) => create.TryGetPropertyValue(field, out var supplied)
+                        ? supplied as JsonObject ?? throw new OperatorProblem(400, $"{field} must be an object.") : null;
+                    var provisioning = listener.Provision(name, createProfile, ct, hostname, Group("limits"), Group("grants"));
+                    result = await store.CreateAsync(name, createProfile, provisioning, ct);
+                    result["url"] = listener.Deployment.TenantOrigin(name);
                     response.StatusCode = 201;
                     break;
                 case ("PATCH", ["tenants", var slug]):

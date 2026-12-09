@@ -35,6 +35,7 @@ internal sealed record HostedImportOptions(
     /// will use. Null is PostgreSQL. The draft deployment configuration records it.
     /// </summary>
     internal Foxwarm.Hosted.Blobs.BlobSettings? Blobs { get; init; }
+    internal Operator.TenantProvisioning? Provisioning { get; init; }
     internal Models.PlatformModels? Platform { get; init; }
 
     /// <summary>
@@ -230,7 +231,7 @@ internal sealed partial class ImportRun : IAsyncDisposable
         var target = await InspectTargetAsync().ConfigureAwait(false);
         var fileBytes = target.Id is { } id && options.Profile == TenantProfile.Hosted && report.Refusals.Count == 0
             ? (await TenantPolicy.ReadAsync(new TenantDb(databases.App, id, 0), stop)).Limits.AgentStore.FileBytes
-            : AgentStoreLimits.Default.FileBytes;
+            : Limits.TenantLimits.Parse(options.Provisioning?.Limits).AgentStore.FileBytes;
         var plan = report.Phase("plan", () => Plan(fileBytes), items => items.Count);
         report.Root["plan"] = plan;
         if (report.Refusals.Count == 0 && target.Id is { } existing)
@@ -278,7 +279,7 @@ internal sealed partial class ImportRun : IAsyncDisposable
             Token = token;
             await WriteAsync();
             await VerifyAsync();
-        }, stop, profile: options.Profile, publish: () => physicalFolders?.Publish(), writesAgentBlobs: agentFolders?.WritesBlobs == true, sourceFingerprint: sourceFingerprint);
+        }, stop, profile: options.Profile, publish: () => physicalFolders?.Publish(), writesAgentBlobs: agentFolders?.WritesBlobs == true, sourceFingerprint: sourceFingerprint, provisioning: options.Provisioning);
 
     // ---- Preflight (design §8.1 step 1) ----
 
@@ -490,6 +491,12 @@ internal sealed partial class ImportRun : IAsyncDisposable
         if (id is null)
         {
             report.Root["tenant"]!["existed"] = false;
+            if (options.Provisioning is { } settings)
+            {
+                report.Root["tenant"]!["primaryHostname"] = settings.Hostname;
+                if (probe.Read(tx => tx.Scalar("SELECT 1 FROM tenant_hostnames WHERE hostname=$1", settings.Hostname)) is not null)
+                    report.Refuse($"The primary hostname '{settings.Hostname}' is already assigned to a tenant.");
+            }
             return default;
         }
         report.Root["tenant"]!["existed"] = true;

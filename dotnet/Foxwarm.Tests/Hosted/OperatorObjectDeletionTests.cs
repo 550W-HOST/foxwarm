@@ -112,7 +112,7 @@ public sealed class OperatorObjectDeletionTests
             KeyEncryptionKey.From(InstanceKeys.OpenOrCreate(Path.Combine(root.Path, "kek"))),
             settings
         );
-        await store.CreateAsync("alpha", "hosted", "alpha.test", default);
+        await store.CreateAsync("alpha", "hosted", new("alpha.test"), default);
         var id = await db.TenantIdAsync("alpha");
         var identity = (string)
             (await db.ScalarAsync("SELECT object_identity FROM tenants WHERE tenant_id=$1", id))!;
@@ -287,7 +287,7 @@ public sealed class OperatorObjectDeletionTests
                 ).S3Objects
                     ?? []
             );
-            await store.CreateAsync("alpha", "hosted", "alpha.test", default);
+            await store.CreateAsync("alpha", "hosted", new("alpha.test"), default);
             Assert.NotEqual(
                 identity,
                 await db.ScalarAsync("SELECT object_identity FROM tenants WHERE name='alpha'")

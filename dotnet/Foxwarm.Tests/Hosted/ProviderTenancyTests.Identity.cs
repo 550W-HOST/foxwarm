@@ -53,7 +53,7 @@ public sealed partial class ProviderTenancyTests
 
         async Task<int> CreateAndUse(bool original)
         {
-            await store.CreateAsync(slug, "hosted", "reused.test", default);
+            await store.CreateAsync(slug, "hosted", new("reused.test"), default);
             int id = await db.TenantIdAsync(slug);
             await db.ExecuteOwnerAsync("INSERT INTO provider_grants(tenant_id,provider_id) SELECT tenant_id,'shared' FROM tenants WHERE name='reused'");
             long epoch = await db.TakeLeaseAsync(id);

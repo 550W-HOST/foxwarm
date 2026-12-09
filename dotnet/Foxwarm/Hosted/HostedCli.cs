@@ -256,8 +256,21 @@ internal static class HostedCli
         if (abandon)
             return await Import.HostedImport.AbandonAsync(app, owner, tenant, profile, bootstrap.AgentsVolume, report, output);
         var (kek, _) = bootstrap.RequireKeks();
+        Operator.TenantProvisioning? provisioning = null;
+        if (targetDeployment?.Root.ContainsKey("operator") == true)
+        {
+            try
+            {
+                var listener = Operator.OperatorListener.From(targetDeployment);
+                provisioning = listener.Provision(tenant, TenantProfiles.Name(profile), default);
+            }
+            catch (Operator.OperatorProblem problem)
+            {
+                throw new HostedBootstrapException(problem.Message);
+            }
+        }
         return await Import.HostedImport.RunAsync(
-            new Import.HostedImportOptions(dataRoot!, tenant, journal, dryRun, report) { Blobs = blobs, Platform = targetDeployment?.Platform, AgentsDirectory = agentsDirectory, Profile = profile, AgentsVolume = bootstrap.AgentsVolume },
+            new Import.HostedImportOptions(dataRoot!, tenant, journal, dryRun, report) { Blobs = blobs, Platform = targetDeployment?.Platform, Provisioning = provisioning, AgentsDirectory = agentsDirectory, Profile = profile, AgentsVolume = bootstrap.AgentsVolume },
             new Import.ImportDatabases(app, owner, kek),
             output
         );

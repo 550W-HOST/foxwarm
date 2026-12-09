@@ -7,8 +7,25 @@ using Foxwarm.Secrets;
 namespace Foxwarm.Tests.Hosted;
 
 [Trait("Backend", "postgres")]
-public sealed class OperatorProjectionTests
+public sealed partial class OperatorProjectionTests
 {
+    private sealed class Api(OperatorStore store, OperatorListener listener, string token)
+    {
+        internal async Task<(int Status, JsonNode? Json)> Call(string method, string path, string? body = null)
+        {
+            var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
+            ctx.Request.Method = method;
+            ctx.Request.Host = new(listener.Origin.Authority);
+            ctx.Request.Headers.Authorization = "Bearer " + token;
+            ctx.Request.Path = OperatorServer.Path + path;
+            if (body is not null) ctx.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
+            ctx.Response.Body = new MemoryStream();
+            await OperatorServer.Dispatch(ctx, store, listener);
+            ctx.Response.Body.Position = 0;
+            return (ctx.Response.StatusCode, await JsonNode.ParseAsync(ctx.Response.Body));
+        }
+    }
+
     [Fact]
     public async Task SlugOnlyProvisioningAppliesWholeDefaultGroupsAndProjectsTheCurrentBudget()
     {
@@ -37,32 +54,20 @@ public sealed class OperatorProjectionTests
             """);
         var store = new OperatorStore(db.OpenApp(db.OperatorConnectionString), HostedTestBackend.Kek, deployment: deployment);
         var token = await OperatorStore.IssueAsync(db.OpenOwner(), default);
-        async Task<(int Status, JsonNode? Json)> Call(string method, string path, string? body = null)
-        {
-            var ctx = new Microsoft.AspNetCore.Http.DefaultHttpContext();
-            ctx.Request.Method = method;
-            ctx.Request.Host = new("ops.example.test");
-            ctx.Request.Headers.Authorization = "Bearer " + token;
-            ctx.Request.Path = OperatorServer.Path + path;
-            if (body is not null) ctx.Request.Body = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(body));
-            ctx.Response.Body = new MemoryStream();
-            await OperatorServer.Dispatch(ctx, store, OperatorListener.From(deployment));
-            ctx.Response.Body.Position = 0;
-            return (ctx.Response.StatusCode, await JsonNode.ParseAsync(ctx.Response.Body));
-        }
-        var defaults = (await Call("GET", "/defaults")).Json!;
+        var api = new Api(store, OperatorListener.From(deployment), token);
+        var defaults = (await api.Call("GET", "/defaults")).Json!;
         Assert.Equal(1.25m, (decimal)defaults["defaultWeeklyBudgetUsd"]!);
         Assert.Equal("https://{slug}.example.test:8443/app", (string?)defaults["tenantUrl"]);
-        var (status, receipt) = await Call("POST", "/tenants", """{"slug":"sample"}""");
+        var (status, receipt) = await api.Call("POST", "/tenants", """{"slug":"sample"}""");
         Assert.Equal(201, status);
         Assert.Equal("https://sample.example.test:8443/app", (string?)receipt!["url"]);
-        var sample = (await Call("GET", "/tenants/sample")).Json!;
+        var sample = (await api.Call("GET", "/tenants/sample")).Json!;
         Assert.Equal(.75m, (decimal)sample["platform"]!["budgetUsd"]!);
         Assert.Equal(4, (int)(await store.ReadGrantsAsync("sample", default))["pool"]!["execs"]!);
-        Assert.Equal(200, (await Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":0}}""")).Status);
+        Assert.Equal(200, (await api.Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":0}}""")).Status);
         Assert.Equal(0m, (decimal)(await store.ReadAsync("sample", default))["platform"]!["budgetUsd"]!);
-        Assert.Equal(400, (await Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":-0.5}}""")).Status);
-        Assert.Equal(201, (await Call("POST", "/tenants", """{"slug":"custom","limits":{},"grants":{}}""")).Status);
+        Assert.Equal(400, (await api.Call("PATCH", "/tenants/sample", """{"limits":{"platformWeeklyUsd":-0.5}}""")).Status);
+        Assert.Equal(201, (await api.Call("POST", "/tenants", """{"slug":"custom","limits":{},"grants":{}}""")).Status);
         Assert.Empty((await store.ReadGrantsAsync("custom", default)).AsObject());
         Assert.Equal(1.25m, (decimal)(await store.ReadAsync("custom", default))["platform"]!["budgetUsd"]!);
     }
@@ -113,7 +118,7 @@ public sealed class OperatorProjectionTests
             boot = "same-boot";
         async Task<LeaseGrant> Create()
         {
-            await store.CreateAsync(slug, "hosted", slug + ".test", default);
+            await store.CreateAsync(slug, "hosted", new(slug + ".test"), default);
             var id = await db.TenantIdAsync(slug);
             return new LeaseGrant(id, slug, boot, await db.TakeLeaseAsync(id, boot));
         }

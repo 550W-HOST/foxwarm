@@ -204,13 +204,13 @@ To rotate the key-encryption key, mount the new key as `FOXWARM_KEK_FILE` and th
 
 ## Moving a file-mode installation
 
-Stop the file-mode Main, then run `hosted import` with the replicas' database URL, the migration URL and the key-encryption key, from the image or a Foxwarm build:
+Stop the file-mode Main, then run `hosted import` with the replicas' database URL, the migration URL and the key-encryption key, from the image or a Foxwarm build. For a new operator-managed tenant, supply the operator's `{slug}` URL template, `operator` settings (including any `tenantDefaults`), Provider and platform declarations, and the blob destination and credentials the importer writes with. If the operator and replicas mount different files, prepare an import configuration with these settings. In the Compose example the URL template is in `deployment.operator.yaml`; keep the replica's blob credentials for the import.
 
 ```sh
-foxwarm hosted import --data-root /path/to/foxwarm-data --deployment-config deployment.yaml --report import.json
+foxwarm hosted import --data-root /path/to/foxwarm-data --tenant example --deployment-config deployment.import.yaml --report import.json
 ```
 
-The source directory isn't changed. The import verifies what it copied and writes an owner-only report, including the settings it moved to a draft deployment configuration and the settings hosted mode doesn't have. Agent folders from the configured `paths.agentsDir` (by default `agents/`) are imported and verified file by file. If the source used a separate Agents volume or its stored path lies outside the offline copy, stage the volume and pass `--agents-dir <path>`. Old file-mode attachments under `.temp/channel-files/` are excluded. The imported tenant keeps its sign-in token and secrets. Details are in [hosted import](../../docs/code-index/units/hosted-import.md).
+The source directory isn't changed. The import verifies what it copied and writes an owner-only report, including the settings it moved to a draft deployment configuration and the settings hosted mode doesn't have. Agent folders from the configured `paths.agentsDir` (by default `agents/`) are imported and verified file by file. If the source used a separate Agents volume or its stored path lies outside the offline copy, stage the volume and pass `--agents-dir <path>`. Old file-mode attachments under `.temp/channel-files/` are excluded. The imported tenant keeps its existing sign-in token, if any, and secrets. Once the new tenant is active, issue a setup token in the operator console to give the owner access at the primary hostname. Issuing it replaces the previous HTTP credential. Details are in [hosted import](../../docs/code-index/units/hosted-import.md).
 
 A full import moves an installation. Do not import copies of one installation into several tenants. Replacing `keys/secrets.key` changes how the importer identifies the source but leaves its existing inbound credentials in place. If the source was rekeyed or duplicated, re-enroll its Nodes and rotate its webhook and MCP credentials before the tenant accepts third-party traffic.
 

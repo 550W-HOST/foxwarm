@@ -7,7 +7,7 @@ namespace Foxwarm.Hosted.Operator;
 
 internal sealed partial class OperatorStore
 {
-    private static JsonObject Quotas(ProviderQuotas quotas) =>
+    internal static JsonObject Quotas(ProviderQuotas quotas) =>
         new()
         {
             ["nodes"] = quotas.Nodes,

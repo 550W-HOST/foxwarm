@@ -80,7 +80,7 @@ public sealed partial class ProviderTenancyTests
         deployment.Root["nodeProviders"] = definitions;
         var store = new OperatorStore(op, key, deployment: deployment);
         const string slug = "control";
-        await store.CreateAsync(slug, "operator", "control.test", default);
+        await store.CreateAsync(slug, "operator", new("control.test"), default);
         int id = await db.TenantIdAsync(slug);
         long epoch = await db.TakeLeaseAsync(id);
         var app = db.OpenApp();
