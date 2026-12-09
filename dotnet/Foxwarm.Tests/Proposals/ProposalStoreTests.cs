@@ -5,6 +5,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class ProposalStoreTests
 {
     private static ExternalChannelContext Source(List<string> replies) =>

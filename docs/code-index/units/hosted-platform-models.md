@@ -16,6 +16,8 @@ The tenant parser starts with independently resolved platform leaves, then resol
 
 ## Admission, settlement and persistence
 
+Detached Session reviews and weekly fact promotion use the same model request owner, concrete-leaf admission and settlement as a turn ([review jobs](./proposals.md#review-job-and-read-only-gate)).
+
 [Platform-provided semantic search](./hosted-vector.md#d-hosted-platform-vector) is a separate deployment service outside model admission and settlement.
 
 `ModelRequestOwner` checks the resolved physical leaf before every request. Session turns, compaction and its planner use the Session request owner; the advisor runs a forked Session turn. Titles, BTW requests and ToolScript one-shots construct request owners using the same captured runtime catalog. A policy refusal skips all platform leaves for the rest of the request and can move immediately to an eligible tenant-owned failover target. A transient Setup list/test probe uses only the submitted tenant connection. Embeddings don't use this catalog.

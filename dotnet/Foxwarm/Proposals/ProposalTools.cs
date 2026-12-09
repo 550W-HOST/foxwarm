@@ -150,10 +150,28 @@ internal static class ProposalTools
             // @agent can only edit the caller's own folder. A framework or other
             // Agent's skill has no corresponding Session file write in this profile.
             if (file.Agent != owner.Agent)
-                throw new InvalidDataException("This target is outside the Session's Agent folder.");
-            return [(draft.Creates ? "file-create" : "file-edit", new(name, "node", name,
-                new JsonObject { ["filePath"] = AgentFolderPaths.Variable + "/" + file.Path },
-                ExecutionNode: AgentStorePaths.Endpoint) { AgentFolder = true })];
+                throw new InvalidDataException(
+                    "This target is outside the Session's Agent folder."
+                );
+            return
+            [
+                (
+                    draft.Creates ? "file-create" : "file-edit",
+                    new(
+                        name,
+                        "node",
+                        name,
+                        new JsonObject
+                        {
+                            ["filePath"] = AgentFolderPaths.Variable + "/" + file.Path,
+                        },
+                        ExecutionNode: AgentStorePaths.Endpoint
+                    )
+                    {
+                        AgentFolder = true,
+                    }
+                ),
+            ];
         }
         return
         [
@@ -173,7 +191,9 @@ internal static class ProposalTools
     // Master paths in the requests are absolute; the caller's Agent directory resolves them
     // the same way in the approval plan and at the decision.
     internal static WorkspaceTools RequestFiles(SessionManager manager, SessionOwner owner) =>
-        manager.AgentStore is null ? manager.AgentFileWorkspace(owner) : manager.AgentFolderWorkspace(owner);
+        manager.AgentStore is null
+            ? manager.AgentFileWorkspace(owner)
+            : manager.AgentFolderWorkspace(owner);
 
     private static async Task AuthorizeAsync(
         SessionManager manager,

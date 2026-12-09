@@ -51,6 +51,7 @@ internal sealed class RuntimeWakeups(SessionManager sessions, TenantDb database)
         }, token: token).ConfigureAwait(false);
         Earlier(wait);
         Earlier(Journal?.NextRetention);
+        Earlier(sessions.Proposals.NextFactPromotion());
         if (sessions.ManagedChannels?.ConfiguredPoller == true)
             Earlier(DateTimeOffset.UtcNow);
         return due;

@@ -37,6 +37,7 @@ internal sealed partial class SessionManager
 
     internal async Task StopWakeupProducersAsync()
     {
+        Proposals.CancelRuns();
         timers.StopFuture();
         waitTimeouts.Stop();
         waitLiveness.Stop();

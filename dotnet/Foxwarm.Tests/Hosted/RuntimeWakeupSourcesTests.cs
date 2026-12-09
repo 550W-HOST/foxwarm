@@ -22,6 +22,13 @@ public sealed class RuntimeWakeupSourcesTests
         var sources = new RuntimeWakeups(sessions, tenantDb);
         Assert.Null(await sources.NextDueAsync(default));
 
+        await sessions.Proposals.SetSettingsAsync("main", true, "weekly");
+        var run = sessions.Proposals.Store.StartRun("facts", "main", null);
+        sessions.Proposals.Store.FinishRun(run.Id, "done", "No new facts.", 0);
+        Assert.Equal(DateTimeOffset.FromUnixTimeMilliseconds(run.StartedAt).AddDays(7), (await sources.NextDueAsync(default))!.DueAt);
+        await sessions.Proposals.SetSettingsAsync("main", true, "off");
+        Assert.Null(await sources.NextDueAsync(default));
+
         var owner = await sessions.CreateNamedAsync("main", "waiting", null, null);
         var declared = await sessions.DeclareWaitAsync(owner, new JsonObject { ["wakeIfNoActivityAfterSeconds"] = 3600 });
         Assert.NotNull(declared);

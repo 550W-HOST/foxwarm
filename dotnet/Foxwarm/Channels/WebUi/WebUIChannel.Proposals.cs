@@ -33,6 +33,8 @@ internal sealed partial class WebUIChannel
                 new JsonObject { ["code"] = route.Code, ["error"] = route.Message },
                 statusCode: route.Status
             ),
+            AgentFileConflictException => Results.Json(new JsonObject { ["code"] = "PROPOSAL_FILE_CHANGED", ["error"] = error.Message }, statusCode: 409),
+            AgentStoreQuotaException => Results.Json(new JsonObject { ["code"] = "AGENT_STORE_LIMIT", ["error"] = error.Message }, statusCode: 413),
             JsonException => Results.Json(
                 new JsonObject
                 {

@@ -7,6 +7,8 @@ Tests: `dotnet/Foxwarm.Tests/Hosted/PgArchiveRowsTests.cs`, `dotnet/Foxwarm.Test
 
 PostgreSQL implementation of the [Archive](./storage-context.md#archive) and the [identity ledger](./storage-context.md#identity-ledger) for a hosted tenant. Rows, lineage and identity semantics are those of the file implementation ([message store](./archive-message-store.md), [branches and blocks](./archive-branch-lineage.md), [identity moves](./archive-identity-and-moves.md)); this unit records only what the database representation changes. Every write goes through `TenantDb` and its [write fence](./hosted-database.md#d-hosted-write-fence).
 
+`IArchiveStore.ReadFactBlocks` selects the tenant’s level-1 memory fact blocks by Agent and time window for [fact promotion](./proposals.md#fact-promotion).
+
 ## Contracts
 
 ### D-hosted-archive-tables

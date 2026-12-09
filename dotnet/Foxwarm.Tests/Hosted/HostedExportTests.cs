@@ -43,6 +43,18 @@ public sealed partial class HostedExportTests
         var sourceKey = InstanceKeys.Read(InstanceKeys.DefaultPath(fixture.DataRoot));
         var root = Path.Combine(temp.Path, "standalone");
         const string slug = "offboard";
+        string proposalId;
+        using (var proposals = new Foxwarm.Proposals.ProposalStore(fixture.DataRoot))
+        {
+            var run = proposals.StartRun("review", "main", fixture.SessionId);
+            var (proposal, _) = proposals.File(new("note", new("main", About: "docs"), "Update the guide", "Reviewed",
+                [], null, null, ["msg#1"]), "review", "main", fixture.SessionId, run.Id);
+            proposalId = proposal.Id;
+            proposals.FinishRun(run.Id, "done", "One proposal", 1);
+            proposals.SetReviewedThrough(fixture.SessionId, 1);
+            proposals.Ledger([new(fixture.SessionId,"main",1,"hash","fact","text",null,"both",1)]);
+            proposals.MarkFacts(["hash"], "promoted", proposalId);
+        }
         {
             var server = await PostgresServer.SharedAsync();
             await using var db = await server.CreateDatabaseAsync();
@@ -53,6 +65,8 @@ public sealed partial class HostedExportTests
             var tenantDb = new TenantDb(db.OpenApp(), tenantId, 0);
             using var hostedCatalog = new PgSessionCatalog(tenantDb);
             Assert.Equal("Imported reply.", (string?)hostedCatalog.Get(fixture.SessionId)?["lastReplyExcerpt"]);
+            using (var proposals = new Foxwarm.Proposals.ProposalStore(new PgProposalDatabase(tenantDb)))
+                Assert.Equal(proposalId, Assert.Single(proposals.ByRuns([proposals.LastRun("review", "main")!.Id])).Id);
             var hostedConfig = new PgConfigDocuments(tenantDb);
             var bytes = await hostedConfig.ReadAsync(ConfigDocumentName.Config, default);
             var app = ConfigurationYaml.Parse(ConfigDocumentText.Decode(bytes!), "hosted config");
@@ -68,6 +82,13 @@ public sealed partial class HostedExportTests
             Assert.DoesNotContain(ImportFixture.SecretValue, stdout.ToString());
             Assert.Equal("suspended", await db.ScalarAsync("SELECT state FROM tenants WHERE name=$1", slug));
             File.Delete(kek.FilePath);
+        }
+        using (var proposals = new Foxwarm.Proposals.ProposalStore(root))
+        {
+            Assert.Equal("Update the guide", proposals.Get(proposalId)!.Draft.Rule);
+            Assert.Equal(1L, proposals.ReviewedThrough(fixture.SessionId));
+            Assert.Equal(("promoted", proposalId), Assert.Single(proposals.FactStatesOf("hash")));
+            Assert.Equal("done", proposals.LastRun("review", "main")!.Status);
         }
         using (var exportedCatalog = new SessionCatalog(root))
             Assert.Equal("Imported reply.", (string?)exportedCatalog.Get(fixture.SessionId)?["lastReplyExcerpt"]);

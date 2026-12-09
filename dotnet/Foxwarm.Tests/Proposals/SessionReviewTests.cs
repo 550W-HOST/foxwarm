@@ -5,6 +5,7 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class SessionReviewTests
 {
     private static JsonObject Call(string id, string name, JsonObject args) =>

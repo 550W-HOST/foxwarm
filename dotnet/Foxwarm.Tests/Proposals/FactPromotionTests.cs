@@ -4,10 +4,10 @@ using Foxwarm.Proposals;
 using Foxwarm.Sessions;
 using Foxwarm.Tools;
 using Foxwarm.Vector;
-using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Tests;
 
+[Trait("Backend", "neutral")]
 public sealed class FactPromotionTests
 {
     private const string Recurring =
@@ -37,42 +37,39 @@ public sealed class FactPromotionTests
         params (string Kind, string Text, string By)[] facts
     )
     {
-        using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = f.Manager.ArchiveDatabase,
-                Pooling = false,
-            }.ToString()
+        var memory = new JsonArray(
+            facts
+                .Select(fact =>
+                    (JsonNode?)
+                        new JsonObject
+                        {
+                            ["kind"] = fact.Kind,
+                            ["text"] = fact.Text,
+                            ["attributedTo"] = fact.By,
+                        }
+                )
+                .ToArray()
         );
-        connection.Open();
-        using var create = connection.CreateCommand();
-        create.CommandText =
-            "CREATE TABLE IF NOT EXISTS archive_blocks (session_id TEXT NOT NULL, agent TEXT NOT NULL DEFAULT 'main', id INTEGER NOT NULL, level INTEGER NOT NULL, source_kind TEXT NOT NULL, source_start INTEGER NOT NULL, source_end INTEGER NOT NULL, source_block_ids_json TEXT, raw_start_seq INTEGER NOT NULL, raw_end_seq INTEGER NOT NULL, raw_start_timestamp INTEGER, raw_end_timestamp INTEGER, summary TEXT NOT NULL, memory_facts_json TEXT, created_at INTEGER NOT NULL, friction_score INTEGER, PRIMARY KEY (session_id, id)); PRAGMA busy_timeout=5000;";
-        create.ExecuteNonQuery();
-        using var insert = connection.CreateCommand();
-        insert.CommandText =
-            "INSERT INTO archive_blocks(session_id,agent,id,level,source_kind,source_start,source_end,raw_start_seq,raw_end_seq,summary,memory_facts_json,created_at) VALUES($s,$agent,$id,1,'message',1,4,1,4,'Summary.',$facts,$at)";
-        insert.Parameters.AddWithValue("$s", session);
-        insert.Parameters.AddWithValue("$agent", SessionIdentity.Agent(session));
-        insert.Parameters.AddWithValue("$id", block);
-        insert.Parameters.AddWithValue(
-            "$facts",
-            new JsonArray(
-                facts
-                    .Select(fact =>
-                        (JsonNode?)
-                            new JsonObject
-                            {
-                                ["kind"] = fact.Kind,
-                                ["text"] = fact.Text,
-                                ["attributedTo"] = fact.By,
-                            }
-                    )
-                    .ToArray()
-            ).ToJsonString()
-        );
-        insert.Parameters.AddWithValue("$at", DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
-        insert.ExecuteNonQuery();
+        f.Manager.Storage.Archive.ForSession(session)
+            .WriteBlocks([
+                new(
+                    session,
+                    SessionIdentity.Agent(session),
+                    block,
+                    1,
+                    "message",
+                    1,
+                    4,
+                    null,
+                    1,
+                    4,
+                    null,
+                    null,
+                    "Summary.",
+                    memory,
+                    DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                ),
+            ]);
     }
 
     private static JsonObject Call(string id, string name, JsonObject args) =>

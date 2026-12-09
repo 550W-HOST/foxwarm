@@ -7,18 +7,31 @@ using Foxwarm.Tools;
 namespace Foxwarm.Proposals;
 
 // The file a memory or skill proposal names, resolved inside its Agent's directories.
-internal sealed record ResolvedProposalFile(string Path, bool Exists, IAgentStore? Store = null, string? Agent = null)
+internal sealed record ResolvedProposalFile(
+    string Path,
+    bool Exists,
+    IAgentStore? Store = null,
+    string? Agent = null
+)
 {
     internal async Task<(string Text, long Generation)> ReadAsync(CancellationToken token)
     {
-        if (Store is null) return (await MemoryTools.ReadText(Path, token), 0);
+        if (Store is null)
+            return (await MemoryTools.ReadText(Path, token), 0);
         var content = await Store.ReadAsync(Agent, Path, token);
         return (MemoryTools.DecodeText(content.Bytes), content.Generation);
     }
 
-    internal Task WriteAsync(string text, long generation, CancellationToken token) => Store is null
-        ? MemoryTools.WriteAtomic(Path, text, token)
-        : Store.WriteAsync(Agent, Path, System.Text.Encoding.UTF8.GetBytes(text), generation, token);
+    internal Task WriteAsync(string text, long generation, CancellationToken token) =>
+        Store is null
+            ? MemoryTools.WriteAtomic(Path, text, token)
+            : Store.WriteAsync(
+                Agent,
+                Path,
+                System.Text.Encoding.UTF8.GetBytes(text),
+                generation,
+                token
+            );
 }
 
 // Resolves proposal targets with the memory tools' and skills' containment rules. Only an
@@ -50,9 +63,11 @@ internal sealed class ProposalTargets(SessionManager manager)
             throw new InvalidDataException($"Agent `{target.Agent}` does not exist.");
         ResolvedProposalFile Stored(IAgentStore store, string? agent, string path)
         {
-            if (AgentFilePaths.Problem(path) is { } problem) throw new InvalidDataException(problem);
+            if (AgentFilePaths.Problem(path) is { } problem)
+                throw new InvalidDataException(problem);
             var kind = store.Kind(agent, path);
-            if (kind?.Kind == "directory") throw new InvalidDataException("The target names a directory.");
+            if (kind?.Kind == "directory")
+                throw new InvalidDataException("The target names a directory.");
             return new(path, kind != null, store, agent);
         }
         string full;
@@ -65,7 +80,8 @@ internal sealed class ProposalTargets(SessionManager manager)
                     throw new InvalidDataException(
                         $"The only editable framework file is `{FrameworkPrompt.LocalFileName}`; propose other framework changes as a note."
                     );
-                if (manager.AgentStore is { } store) return Stored(store, null, file);
+                if (manager.AgentStore is { } store)
+                    return Stored(store, null, file);
                 full = manager.AgentMetadata.FrameworkLocalPath;
             }
             else
@@ -78,7 +94,8 @@ internal sealed class ProposalTargets(SessionManager manager)
                     throw new InvalidDataException(
                         "target.file must be a top-level .md file of the Agent's memory directory, such as MEMORY.md."
                     );
-                if (manager.AgentStore is { } store) return Stored(store, target.Agent, MemoryTools.ResolveStorePath(file));
+                if (manager.AgentStore is { } store)
+                    return Stored(store, target.Agent, MemoryTools.ResolveStorePath(file));
                 full = MemoryTools.ResolvePath(manager, target.Agent, file);
             }
         }
@@ -100,7 +117,8 @@ internal sealed class ProposalTargets(SessionManager manager)
                 throw new InvalidDataException(
                     "target.path must be a relative path inside the skill directory."
                 );
-            if (manager.AgentStore is { } store) return Stored(store, target.Agent, $"skills/{skill}/{relative}");
+            if (manager.AgentStore is { } store)
+                return Stored(store, target.Agent, $"skills/{skill}/{relative}");
             var root = Path.Combine(manager.AgentMetadata.SourceDirectory(target.Agent), "skills");
             full = Path.GetFullPath(Path.Combine(root, skill, relative));
             if (

@@ -5,7 +5,7 @@ Secondary files: `dotnet/Foxwarm/Sessions/SessionManager.AgentOps.cs`, `dotnet/F
 
 ## Purpose
 
-Domain code reaches persistent state through storage interfaces instead of data-root paths, so a database-backed implementation can be added without changing domain logic. `IStorageContext` holds one runtime's stores. `FileStorageContext` is file mode: the files and SQLite databases under one data directory, implemented by the existing store classes. The context holds the Session authority backend, the Archive, the identity ledger, the Session catalog, the Task rows, the model request journal, ToolScript run records, the state documents, the instance credentials and the image and artifact blob stores. Agent memory reads go through an Agent file store built from the Agent catalog.
+Domain code reaches persistent state through storage interfaces instead of data-root paths, so a database-backed implementation can be added without changing domain logic. `IStorageContext` holds one runtime's stores. `FileStorageContext` is file mode: the files and SQLite databases under one data directory, implemented by the existing store classes. The context holds the Session authority backend, the Archive, the identity ledger, the Session catalog, the Task rows, the [proposal store](./proposals.md#store), the model request journal, ToolScript run records, the state documents, the instance credentials and the image and artifact blob stores. Agent memory reads go through an Agent file store built from the Agent catalog.
 
 ## D-storage-seams
 

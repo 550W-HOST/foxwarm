@@ -1,3 +1,4 @@
+using Foxwarm.Sessions;
 using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Proposals;
@@ -41,15 +42,17 @@ internal sealed class SqliteProposalDatabase(string root) : ProposalDatabase
         {
             var db = Open();
             using var tx = db.BeginTransaction(deferred: !write);
-            var rows = new ProposalRows((sql, values) =>
-            {
-                var command = db.CreateCommand();
-                command.Transaction = tx;
-                command.CommandText = sql;
-                for (var i = 0; i < values.Length; i++)
-                    command.Parameters.AddWithValue("$" + (i + 1), values[i] ?? DBNull.Value);
-                return command;
-            });
+            var rows = new ProposalRows(
+                (sql, values) =>
+                {
+                    var command = db.CreateCommand();
+                    command.Transaction = tx;
+                    command.CommandText = sql;
+                    for (var i = 0; i < values.Length; i++)
+                        command.Parameters.AddWithValue("$" + (i + 1), values[i] ?? DBNull.Value);
+                    return command;
+                }
+            );
             var result = body(rows);
             tx.Commit();
             return result;
