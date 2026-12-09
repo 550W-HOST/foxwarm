@@ -22,16 +22,14 @@ internal sealed record ResolvedProposalFile(
         return (MemoryTools.DecodeText(content.Bytes), content.Generation);
     }
 
-    internal Task WriteAsync(string text, long generation, CancellationToken token) =>
-        Store is null
-            ? MemoryTools.WriteAtomic(Path, text, token)
-            : Store.WriteAsync(
-                Agent,
-                Path,
-                System.Text.Encoding.UTF8.GetBytes(text),
-                generation,
-                token
-            );
+    internal Task WriteAsync(string text, long generation, CancellationToken token)
+    {
+        if (Store is not null)
+            return Store.WriteAsync(Agent, Path, System.Text.Encoding.UTF8.GetBytes(text), generation, token);
+        if (!Exists)
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        return MemoryTools.WriteAtomic(Path, text, token);
+    }
 }
 
 // Resolves proposal targets with the memory tools' and skills' containment rules. Only an

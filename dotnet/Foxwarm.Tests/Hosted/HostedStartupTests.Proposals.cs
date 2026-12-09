@@ -104,7 +104,10 @@ public sealed partial class HostedStartupTests
             await store.WriteAsync("main", "memory/BUILD.md", "before"u8.ToArray(), 0, default);
             var owner = await sessions.CreateNamedAsync("main", "build", "Build", null);
             await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Build it."));
-            await owner.StartProcessing().WaitAsync(TimeSpan.FromSeconds(30));
+            _ = owner.StartProcessing();
+            await peer.RequestAt(0).WaitAsync(TimeSpan.FromSeconds(30));
+            await owner.DrainForegroundAsync().WaitAsync(TimeSpan.FromSeconds(30));
+            Assert.Contains("Build finished.", owner.Entry.Snapshot().History.Materialize().Last().ToJsonString());
             Assert.Equal(.000002m, (decimal)budget.Status()["spentUsd"]!);
             await service.SetSettingsAsync("main", true, "weekly");
             var done = new TaskCompletionSource<string>(

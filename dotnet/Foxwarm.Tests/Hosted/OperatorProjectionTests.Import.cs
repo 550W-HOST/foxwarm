@@ -18,7 +18,7 @@ public sealed partial class OperatorProjectionTests
     private const string TransferBinding = "telegram:12345";
     private const string TransferWorkspace = "{\"folders\":[{\"uri\":\"foxwarm://node+worker/work\"}]}";
 
-    private static async Task<(string DataRoot, string SessionId, string ChildSessionId)> ExportAgentAsync(string root)
+    private static async Task<(string DataRoot, string SessionId, string ChildSessionId)> ExportAgentAsync(string root, Action<SessionManager, SessionOwner>? beforeExport = null)
     {
         var data = Path.Combine(root, "source");
         var state = Directory.CreateDirectory(Path.Combine(data, "state")).FullName;
@@ -43,6 +43,7 @@ public sealed partial class OperatorProjectionTests
         var admin = await manager.CreateNamedAsync("main", "operator", null, null);
         var tools = new SessionToolExecutor(new WorkspaceTools(manager.AgentDirectory("main")), admin, manager, manager.ToolRegistry);
         tools.BeginTurn();
+        beforeExport?.Invoke(manager, owner);
         var export = Path.Combine(root, "standalone");
         var result = await tools.ExecuteAsync(new JsonObject
         {
