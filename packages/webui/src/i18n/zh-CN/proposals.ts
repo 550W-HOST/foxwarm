@@ -4,6 +4,8 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'proposals.title': '提案',
   'proposals.refresh': '刷新',
+  'proposals.error.fileChanged': '文件已更改。请刷新提案，查看当前版本。',
+  'proposals.error.storageLimit': '这项更改超出了 Agent 文件的存储限额。',
   'proposals.loading': '正在加载提案…',
   'proposals.count': '{count} 个提案',
   'proposals.status.open': '待处理',

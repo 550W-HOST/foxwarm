@@ -3,6 +3,7 @@
 // notice carries no data.
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { makeApiUrl } from './config'
+import { t } from './i18n'
 import { webUiRealtime } from './realtime'
 
 export type ProposalStatus = 'open' | 'accepted' | 'rejected' | 'stale'
@@ -110,7 +111,12 @@ export class ProposalRouteError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(makeApiUrl(path), init)
   const data = await response.json().catch(() => ({}))
-  if (!response.ok) throw new ProposalRouteError(data.error || `HTTP ${response.status}`, data.code || '', response.status)
+  if (!response.ok) {
+    const message = data.code === 'PROPOSAL_FILE_CHANGED' ? t('proposals.error.fileChanged')
+      : data.code === 'AGENT_STORE_LIMIT' ? t('proposals.error.storageLimit')
+      : data.error || `HTTP ${response.status}`
+    throw new ProposalRouteError(message, data.code || '', response.status)
+  }
   return data as T
 }
 
