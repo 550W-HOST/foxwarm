@@ -78,6 +78,9 @@ internal interface ITaskRows
     /// <summary>Every column of each active Task, ordered by creation time and ID.</summary>
     List<JsonObject> ActiveTasks();
 
+    List<JsonObject> SessionTasks(string[] ids);
+    List<JsonObject> OpenOwnedTasks(string[] references);
+
     /// <summary>
     /// Matching Tasks with id, title, status, parentTaskId, createdByKind, createdBySessionId,
     /// ownerSessionId and updatedAt, most recently updated first, then by ID.

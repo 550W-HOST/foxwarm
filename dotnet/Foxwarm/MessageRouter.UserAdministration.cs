@@ -33,7 +33,7 @@ internal sealed partial class MessageRouter
         var manager = runtime.Manager;
         var names = manager.Agents();
         var rows = manager.Catalog.List();
-        var metadata = manager.AgentMetadata;
+        var metadata = manager.AgentMetadataSnapshot;
         var output = $"🤖 *Agents* ({names.Length})\n\n";
         foreach (var agent in names)
         {

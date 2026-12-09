@@ -16,7 +16,7 @@ internal sealed partial class SessionManager
     {
         var now = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         var refreshed = new List<string>();
-        foreach (var row in Catalog.AgentRoots(WebUiMode.DefaultAgent, 200))
+        foreach (var row in await Catalog.QueryAsync(() => Catalog.AgentRoots(WebUiMode.DefaultAgent, 200)))
         {
             var last = SessionCatalog.Number(row["meta"]?["lastMessageTime"]) ?? 0;
             // Rows are newest first: the rest were idle for longer.
@@ -26,7 +26,8 @@ internal sealed partial class SessionManager
                 continue;
             try
             {
-                var owner = await RequiredAsync(id);
+                using var use = await UseRequiredAsync(id);
+                var owner = use.Owner;
                 if (Stale(owner, now))
                     continue;
                 await RefreshSnapshotAsync(owner);
@@ -53,19 +54,18 @@ internal sealed partial class SessionManager
     internal async Task<JsonObject> SubtreeViewAsync(string requested, int limit)
     {
         var runtime = new SessionRuntime(this);
-        var result = new SessionListQueries(runtime).Descendants(requested, limit);
+        var result = await new SessionListQueries(runtime).DescendantsAsync(requested, limit);
         var root = SessionCatalog.Text(result["sessionId"])!;
         var rows = (result["sessions"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
-        var tasks = Tasks.SessionTasks(
+        var tasks = await Tasks.SessionTasksAsync(
             rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray()
         );
         foreach (var row in rows)
             if (tasks.TryGetValue(SessionCatalog.Text(row["id"])!, out var task))
                 row["task"] = task;
-        var rootRow = runtime.Projection(root);
+        var rootRow = (await runtime.ProjectionsAsync([root])).FirstOrDefault();
         // Persisted projections find requests beyond the listed descendants; live ones are newer.
-        var candidates = Catalog
-            .SubtreeQuestionSessions(root, SubtreeRequestLimit)
+        var candidates = (await Catalog.QueryAsync(() => Catalog.SubtreeQuestionSessions(root, SubtreeRequestLimit)))
             .Concat(
                 (rootRow is null ? rows : rows.Prepend(rootRow))
                     .Where(row => (SessionCatalog.Number(row["questions"]?["open"]) ?? 0) > 0)
@@ -77,9 +77,10 @@ internal sealed partial class SessionManager
         var requests = new JsonArray();
         foreach (var id in candidates)
         {
-            var owner = await GetExistingAsync(id);
-            if (owner is null)
+            using var use = await UseExistingAsync(id);
+            if (use is null)
                 continue;
+            var owner = use.Owner;
             var view = QuestionsView(owner);
             var open = (view["questions"] as JsonArray ?? [])
                 .OfType<JsonObject>()
@@ -93,7 +94,7 @@ internal sealed partial class SessionManager
                 .ToArray();
             if (open.Length + pending.Length == 0)
                 continue;
-            var presentation = owner.Id == root ? rootRow : runtime.Projection(owner.Id);
+            var presentation = owner.Id == root ? rootRow : (await runtime.ProjectionsAsync([owner.Id])).FirstOrDefault();
             requests.Add(
                 new JsonObject
                 {
@@ -120,11 +121,11 @@ internal sealed partial class SessionManager
     }
 
     /// <summary>The default Agent's unarchived top-level Sessions, most recent first.</summary>
-    internal JsonObject[] TopicRows(int limit)
+    internal async Task<JsonObject[]> TopicRowsAsync(int limit)
     {
-        var rows = Catalog.AgentRoots(WebUiMode.DefaultAgent, limit);
-        return new SessionRuntime(this)
-            .Projections(rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray())
+        var rows = await Catalog.QueryAsync(() => Catalog.AgentRoots(WebUiMode.DefaultAgent, limit));
+        return (await new SessionRuntime(this)
+            .ProjectionsAsync(rows.Select(row => SessionCatalog.Text(row["id"])!).ToArray()))
             .OrderByDescending(row => SessionCatalog.Number(row["lastMessageTime"]) ?? 0)
             .ThenBy(row => SessionCatalog.Text(row["id"]), StringComparer.Ordinal)
             .ToArray();

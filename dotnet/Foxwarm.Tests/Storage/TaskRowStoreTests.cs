@@ -286,6 +286,14 @@ public sealed class TaskRowStoreTests
                 .Select(row => Text(row, "id"))
                 .FirstOrDefault();
 
+        public List<JsonObject> SessionTasks(string[] ids) =>
+            Ordered(tasks.Where(row => ids.Contains(Text(row, "attachedSessionId")) || ids.Contains(Text(row, "ownerSessionId"))))
+                .Reverse().Select(row => Project(row, "id", "title", "status", "attachedSessionId", "ownerSessionId")).ToList();
+
+        public List<JsonObject> OpenOwnedTasks(string[] references) =>
+            Ordered(Matching(new(null, references, true)))
+                .Select(row => Project(row, "id", "title", "createdByKind", "createdBySessionId")).ToList();
+
         public List<JsonObject> ActiveTasks() =>
             Ordered(tasks.Where(row => Text(row, "status") == "active"))
                 .Select(row => (JsonObject)row.DeepClone())

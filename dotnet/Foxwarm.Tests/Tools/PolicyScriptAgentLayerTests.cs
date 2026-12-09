@@ -306,7 +306,7 @@ public sealed class PolicyScriptAgentLayerTests
             HostModels.ForTest(Options)
         );
         await restarted.LoadAsync();
-        Assert.IsType<JsonObject>(restarted.AgentMetadata["worker"]!["rules"]);
+        Assert.IsType<JsonObject>(restarted.AgentMetadataSnapshot["worker"]!["rules"]);
         Assert.Empty(restarted.StartupIsolationMigration!["agents"]!.AsArray());
     }
 }

@@ -83,7 +83,7 @@ internal static class OperationEffectConformance
     )
     {
         var store = secrets ?? manager.Secrets?.Store;
-        var metadata = manager.AgentMetadata;
+        var metadata = manager.AgentMetadataSnapshot;
         return new(
             manager
                 .Catalog.List()
@@ -505,7 +505,7 @@ internal static class OperationEffectConformance
     {
         if (agent == caller)
             return false;
-        var metadata = manager.AgentMetadata;
+        var metadata = manager.AgentMetadataSnapshot;
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var current = agent; SessionWait.Text(metadata[current]?["createdBy"]) is { } creator && seen.Add(current); current = creator)
             if (creator == caller)

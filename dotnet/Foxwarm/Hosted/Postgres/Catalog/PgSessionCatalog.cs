@@ -317,6 +317,18 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
                 .ToArray();
     }
 
+    public JsonObject[] AgentRoots(string agent, int limit)
+    {
+        using (ReadGate())
+            return Read(tx => Rows(tx, $"SELECT {Columns} FROM session_catalog WHERE agent=$1 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $2", agent, limit)).ToArray();
+    }
+
+    public string[] SubtreeQuestionSessions(string root, int limit)
+    {
+        using (ReadGate())
+            return Read(tx => Strings(tx, DescendantCte + "SELECT c.session_id FROM session_catalog c JOIN subtree USING(session_id) WHERE question_open>0 ORDER BY recent_rank,c.session_id LIMIT $2", root, limit)).ToArray();
+    }
+
     public JsonObject Resolve(string requested)
     {
         if (!Storable(requested))
@@ -587,6 +599,34 @@ internal sealed partial class PgSessionCatalog(TenantDb database)
     {
         await WriteAsync(tx => WriteAuthority(tx, authority, allowInsert)).ConfigureAwait(false);
         Changed?.Invoke();
+    }
+
+    public async Task PublishFinalAuthoritiesAsync(JsonObject[] authorities)
+    {
+        if (authorities.Length == 0) return;
+        try
+        {
+            await WriteAsync(tx =>
+            {
+                foreach (var row in authorities)
+                    WriteAuthority(tx, row, false);
+                return true;
+            }).ConfigureAwait(false);
+        }
+        catch (Exception batchError) when (batchError is not TenantFencedException)
+        {
+            // The authority already committed. Publish unaffected peers after a batch rollback.
+            var errors = new List<Exception> { batchError };
+            foreach (var row in authorities)
+                try { await PublishAuthorityAsync(row).ConfigureAwait(false); }
+                catch (Exception error) { errors.Add(error); }
+            throw new AggregateException("Final Session catalog transaction failed.", errors);
+        }
+        List<Exception>? notificationErrors = null;
+        foreach (var row in authorities)
+            try { Changed?.Invoke(); }
+            catch (Exception error) { (notificationErrors ??= []).Add(error); }
+        if (notificationErrors is not null) throw new AggregateException(notificationErrors);
     }
 
     // Caller holds the gate.

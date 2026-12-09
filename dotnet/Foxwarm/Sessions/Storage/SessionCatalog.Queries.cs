@@ -146,7 +146,7 @@ internal sealed partial class SessionCatalog
     }
 
     /// <summary>Unarchived top-level Sessions of one Agent, most recent first.</summary>
-    internal JsonObject[] AgentRoots(string agent, int limit)
+    public JsonObject[] AgentRoots(string agent, int limit)
     {
         lock (gate)
             return Rows(
@@ -161,7 +161,7 @@ internal sealed partial class SessionCatalog
     /// The Sessions of a subtree, its root included, whose persisted projection holds open
     /// questions or pending approvals; most recent first.
     /// </summary>
-    internal string[] SubtreeQuestionSessions(string root, int limit)
+    public string[] SubtreeQuestionSessions(string root, int limit)
     {
         lock (gate)
         {

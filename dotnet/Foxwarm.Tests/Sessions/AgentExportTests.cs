@@ -22,15 +22,15 @@ public sealed class AgentExportTests
         await catalog.CreateAsync("writer", rules: new JsonObject { ["script"] = "return []" });
 
         Assert.Equal(3, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
-        Assert.Equal(3, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Equal(3, catalog.MinimumReaderVersion());
         await manager.ExportAgentAsync("writer", output, false, TimeSpan.Zero, default);
         Assert.Equal(4, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
-        Assert.Equal(4, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
-        Assert.Equal(3, AgentCatalog.MinimumReaderVersion(Path.Combine(output, "state", AgentCatalog.InstallationFileName)));
+        Assert.Equal(4, catalog.MinimumReaderVersion());
+        Assert.Equal(3, (int?)JsonNode.Parse(File.ReadAllText(Path.Combine(output, "state", AgentCatalog.InstallationFileName)))?["minimumReaderVersion"]);
 
         await manager.UnfreezeAgentAsync("writer", default);
         Assert.Equal(3, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
-        Assert.Equal(4, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Equal(4, catalog.MinimumReaderVersion());
     }
 
     private static async Task<MainHost> Host(string root)
@@ -304,7 +304,7 @@ public sealed class AgentExportTests
             };
             await Assert.ThrowsAsync<IOException>(() =>
                 export.WriteAsync(
-                    manager.AgentMetadata["writer"]!.AsObject(),
+                    manager.AgentMetadataSnapshot["writer"]!.AsObject(),
                     awaitedPolicy,
                     manager.Secrets!.Store,
                     ["writer-key"],

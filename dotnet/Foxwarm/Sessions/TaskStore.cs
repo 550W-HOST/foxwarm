@@ -766,79 +766,40 @@ internal sealed class TaskStore : IDisposable
     /// The most recent Task each Session works on: the Task it was created for, otherwise the
     /// newest Task it owns. Sessions without one are absent. At most 100 Sessions are read.
     /// </summary>
-    internal Dictionary<string, JsonObject> SessionTasks(IReadOnlyList<string> sessionIds)
+    internal async Task<Dictionary<string, JsonObject>> SessionTasksAsync(IReadOnlyList<string> sessionIds)
     {
         var result = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var ids = sessionIds.Distinct(StringComparer.Ordinal).Take(100).ToArray();
-        if (ids.Length == 0 || !File.Exists(path))
+        if (ids.Length == 0)
             return result;
-        lock (gate)
+        var owned = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var row in await Gated(false, db => db.SessionTasks(ids)))
         {
-            var db = Open();
-            using var cmd = db.CreateCommand();
-            var names = ids.Select((_, index) => "$s" + index).ToArray();
-            var list = string.Join(",", names);
-            cmd.CommandText =
-                $"SELECT id,title,status,attachedSessionId,ownerSessionId FROM tasks WHERE attachedSessionId IN ({list}) OR ownerSessionId IN ({list}) ORDER BY createdAt DESC,id DESC";
-            for (var index = 0; index < ids.Length; index++)
-                Add(cmd, names[index], ids[index]);
-            var owned = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
+            var task = new JsonObject
             {
-                var task = new JsonObject
-                {
-                    ["taskId"] = reader.GetString(0),
-                    ["title"] = reader.GetString(1),
-                    ["status"] = reader.GetString(2),
-                };
-                if (!reader.IsDBNull(3) && ids.Contains(reader.GetString(3)))
-                    result.TryAdd(reader.GetString(3), task);
-                if (!reader.IsDBNull(4) && ids.Contains(reader.GetString(4)))
-                    owned.TryAdd(reader.GetString(4), (JsonObject)task.DeepClone());
-            }
-            foreach (var (id, task) in owned)
-                result.TryAdd(id, task);
+                ["taskId"] = Text(row["id"]), ["title"] = Text(row["title"]), ["status"] = Text(row["status"]),
+            };
+            if (Text(row["attachedSessionId"]) is { } attached && ids.Contains(attached))
+                result.TryAdd(attached, task);
+            if (Text(row["ownerSessionId"]) is { } owner && ids.Contains(owner))
+                owned.TryAdd(owner, (JsonObject)task.DeepClone());
         }
+        foreach (var (id, task) in owned)
+            result.TryAdd(id, task);
         return result;
     }
 
     /// <summary>
     /// The open or active Tasks a Session owns, under any of its identities, with their creator.
     /// </summary>
-    internal IReadOnlyList<JsonObject> OpenOwnedTasks(string ownerSessionId)
+    internal Task<List<JsonObject>> OpenOwnedTasksAsync(string ownerSessionId) => Gated(false, db =>
     {
-        var result = new List<JsonObject>();
-        if (!File.Exists(path))
-            return result;
         var references = References(ownerSessionId).Distinct(StringComparer.Ordinal).ToArray();
-        if (references.Length == 0)
-            return result;
-        lock (gate)
-        {
-            var db = Open();
-            using var cmd = db.CreateCommand();
-            var names = references.Select((_, index) => "$o" + index).ToArray();
-            cmd.CommandText =
-                $"SELECT id,title,createdByKind,createdBySessionId FROM tasks WHERE status IN ('open','active') AND ownerSessionId IN ({string.Join(",", names)}) ORDER BY createdAt,id";
-            for (var index = 0; index < references.Length; index++)
-                Add(cmd, names[index], references[index]);
-            using var reader = cmd.ExecuteReader();
-            while (reader.Read())
-                result.Add(
-                    new JsonObject
-                    {
-                        ["id"] = reader.GetString(0),
-                        ["title"] = reader.GetString(1),
-                        ["createdByKind"] = reader.GetString(2),
-                        ["createdBySessionId"] = reader.IsDBNull(3)
-                            ? null
-                            : Canonical(reader.GetString(3)),
-                    }
-                );
-        }
+        var result = db.OpenOwnedTasks(references);
+        foreach (var row in result)
+            row["createdBySessionId"] = Canonical(Text(row["createdBySessionId"]));
         return result;
-    }
+    });
 
     // Status only, for surfaces that must not expose Task content. Unknown IDs are absent.
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids)

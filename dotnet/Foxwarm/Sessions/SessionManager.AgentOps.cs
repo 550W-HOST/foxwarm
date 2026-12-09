@@ -22,7 +22,7 @@ internal sealed class CommittedSessionCreationException(
 
 internal sealed partial class SessionManager
 {
-    internal JsonObject AgentMetadata => agents.MetadataSnapshot();
+    internal JsonObject AgentMetadataSnapshot => agents.MetadataSnapshot();
 
     public string[] Agents() => agents.List();
 

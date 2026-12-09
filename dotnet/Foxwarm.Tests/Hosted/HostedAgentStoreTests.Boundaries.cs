@@ -37,7 +37,7 @@ public sealed partial class HostedAgentStoreTests
         await Assert.ThrowsAsync<AgentStoreQuotaException>(() =>
             fixture.Manager.CreateAgentAsync("child", createMainSession: false, creator: fixture.Inner.Owner)
         );
-        Assert.False(fixture.Manager.AgentMetadata.ContainsKey("child"));
+        Assert.False(fixture.Manager.AgentMetadataSnapshot.ContainsKey("child"));
         Assert.False(fixture.Store.AgentExists("child"));
         fixture.Postgres.AgentStoreLimits = () => AgentStoreLimits.Default;
         await fixture.Manager.CreateAgentAsync("child", createMainSession: false, creator: fixture.Inner.Owner);
@@ -112,7 +112,7 @@ public sealed partial class HostedAgentStoreTests
                 fixture.Manager.CreateAgentAsync("boxed", createMainSession: false, rules: rules)
             );
             Assert.Equal($"Rule `outside`: `{root}` isn't a path inside this Agent's folder.", error.Message);
-            Assert.False(fixture.Manager.AgentMetadata.ContainsKey("boxed"));
+            Assert.False(fixture.Manager.AgentMetadataSnapshot.ContainsKey("boxed"));
         }
         // Equivalent spellings of a store root are accepted and canonical.
         Assert.Equal("a/memory/notes", AgentStorePaths.PolicyRoot("${agent.memoryDir}/./notes//", "a", out var refused));
@@ -161,7 +161,7 @@ public sealed partial class HostedAgentStoreTests
             fixture.Manager.CreateAgentAsync("child", createMainSession: false, creator: fixture.Inner.Owner)
         );
         catalog.BeforeStoreCreation = null;
-        Assert.False(fixture.Manager.AgentMetadata.ContainsKey("child"));
+        Assert.False(fixture.Manager.AgentMetadataSnapshot.ContainsKey("child"));
         Assert.False(fixture.Store.AgentExists("child"));
         fixture.Postgres.AgentStoreLimits = () => AgentStoreLimits.Default;
         await fixture.Manager.CreateAgentAsync("child", createMainSession: false, creator: fixture.Inner.Owner);

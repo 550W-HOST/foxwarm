@@ -149,7 +149,8 @@ internal sealed partial class PgLlmJournalStore
     /// </summary>
     public async Task BackfillUsageAsync(
         CancellationToken token,
-        int batchSize = LlmRequestJournalStore.UsageBackfillBatch
+        int batchSize = LlmRequestJournalStore.UsageBackfillBatch,
+        Action<int>? written = null
     )
     {
         CheckOpen();
@@ -164,6 +165,7 @@ internal sealed partial class PgLlmJournalStore
             var rows = ReadPendingUsage("a.seq>$1 AND a.seq<=$2", [high, end], ascending: true, limit: null);
             token.ThrowIfCancellationRequested();
             high = await WriteUsageBatchAsync(rows.Rows, HighKey, end, token).ConfigureAwait(false);
+            written?.Invoke(rows.Rows.Count);
         }
         while (low > 1)
         {
@@ -172,6 +174,7 @@ internal sealed partial class PgLlmJournalStore
             var next = batch.Scanned < batchSize ? 1 : batch.Lowest;
             token.ThrowIfCancellationRequested();
             await WriteUsageBatchAsync(batch.Rows, LowKey, next, token).ConfigureAwait(false);
+            written?.Invoke(batch.Rows.Count);
             low = next;
         }
     }

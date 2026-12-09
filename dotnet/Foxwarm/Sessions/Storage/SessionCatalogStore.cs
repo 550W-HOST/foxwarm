@@ -37,10 +37,13 @@ internal interface ISessionCatalogStore : IDisposable
     JsonObject[] GetMany(IEnumerable<string> requested);
     JsonObject[] List(int limit = int.MaxValue, int offset = 0);
     JsonObject[] QuestionRows(int limit);
+    JsonObject[] AgentRoots(string agent, int limit);
+    string[] SubtreeQuestionSessions(string root, int limit);
     JsonObject Resolve(string requested);
     JsonObject? Presentation(string id);
     string[] PathIds(string id);
     void PublishAuthority(JsonObject authority, bool allowInsert = false);
+    Task PublishFinalAuthoritiesAsync(JsonObject[] authorities);
     void Rename(string id, string? name);
     bool RenameIfUnnamed(string id, string name);
     Dictionary<string, double> SubtreeTimes(string[] ids);

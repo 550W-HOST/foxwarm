@@ -177,6 +177,19 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
         public List<JsonObject> ActiveTasks() =>
             Query("SELECT * FROM tasks WHERE status='active' ORDER BY createdAt,id", null, null);
 
+        public List<JsonObject> SessionTasks(string[] ids)
+        {
+            var names = string.Join(',', ids.Select((_, i) => "$scope" + i));
+            return Query($"SELECT id,title,status,attachedSessionId,ownerSessionId FROM tasks WHERE attachedSessionId IN ({names}) OR ownerSessionId IN ({names}) ORDER BY createdAt DESC,id DESC",
+                null, null, new(null, ids, false));
+        }
+
+        public List<JsonObject> OpenOwnedTasks(string[] references)
+        {
+            var filter = new TaskListFilter(null, references, true);
+            return Query($"SELECT id,title,createdByKind,createdBySessionId FROM tasks WHERE {Where(filter)} ORDER BY createdAt,id", null, null, filter);
+        }
+
         public List<JsonObject> List(TaskListFilter filter, int limit) =>
             Query(
                 $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {Where(filter)} ORDER BY updatedAt DESC,id LIMIT $limit",

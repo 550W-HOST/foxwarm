@@ -339,7 +339,7 @@ internal sealed partial class SessionManager
                 create ? targetAgent : null,
                 DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
                 OwnedAgentPreparation: create ? ".create-" + Guid.NewGuid().ToString("N") : null,
-                PreviousAgentMetadata: create ? AgentMetadata[targetAgent] as JsonObject : null
+                PreviousAgentMetadata: create ? AgentMetadataSnapshot[targetAgent] as JsonObject : null
             );
             var children = Catalog
                 .IdentityChildren(old)

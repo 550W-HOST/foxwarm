@@ -98,7 +98,7 @@ public sealed class SimpleModeTests
         );
 
         // Topics are the default Agent's top-level Sessions only.
-        var topics = manager.TopicRows(20).Select(row => row["id"]!.GetValue<string>()).ToArray();
+        var topics = (await manager.TopicRowsAsync(20)).Select(row => row["id"]!.GetValue<string>()).ToArray();
         Assert.Contains(topic.Id, topics);
         Assert.Contains(unrelated.Id, topics);
         Assert.DoesNotContain(child.Id, topics);
@@ -124,7 +124,7 @@ public sealed class SimpleModeTests
             );
             await Task.Delay(5);
         }
-        var tasks = f.Manager.Tasks.SessionTasks([owner.Id, f.Owner.Id, "missing"]);
+        var tasks = await f.Manager.Tasks.SessionTasksAsync([owner.Id, f.Owner.Id, "missing"]);
         Assert.Equal("Newer", tasks[owner.Id]["title"]!.GetValue<string>());
         Assert.False(tasks.ContainsKey(f.Owner.Id));
         Assert.False(tasks.ContainsKey("missing"));

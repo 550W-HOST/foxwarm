@@ -137,7 +137,7 @@ internal sealed partial class SessionManager
             // Publish every submitted row, including when another file failed before rename.
             try
             {
-                Catalog.PublishFinalAuthorities(rows.ToArray());
+                await Catalog.PublishFinalAuthoritiesAsync(rows.ToArray());
             }
             catch (Exception error)
             {

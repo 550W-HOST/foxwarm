@@ -18,7 +18,7 @@ internal sealed partial class MessageRouter
     private async Task<string> ProposalAgentAsync(UserCommand command)
     {
         var agent = command.Text("agentName") ?? (await command.CurrentAsync())?.Agent ?? "main";
-        if (!runtime.Manager.AgentStore.Exists(agent))
+        if (!runtime.Manager.AgentMetadata.Exists(agent))
             throw new UserCommandException($"❌ Agent `{agent}` does not exist.");
         return agent;
     }

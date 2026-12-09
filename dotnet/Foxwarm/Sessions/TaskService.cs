@@ -108,8 +108,8 @@ internal sealed class TaskService : IDisposable
 
     internal JsonObject Summaries(IReadOnlyList<string> ids) => store.Summaries(ids);
 
-    internal Dictionary<string, JsonObject> SessionTasks(IReadOnlyList<string> sessionIds) =>
-        store.SessionTasks(sessionIds);
+    internal Task<Dictionary<string, JsonObject>> SessionTasksAsync(IReadOnlyList<string> sessionIds) =>
+        store.SessionTasksAsync(sessionIds);
 
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids) =>
         store.Statuses(ids);
@@ -424,12 +424,12 @@ internal sealed class TaskService : IDisposable
         string? error
     )
     {
-        var owner = resolveSessionId(ownerSessionId) ?? ownerSessionId;
-        foreach (var task in store.OpenOwnedTasks(owner))
+        var owner = await resolveSessionId(ownerSessionId) ?? ownerSessionId;
+        foreach (var task in await store.OpenOwnedTasksAsync(owner))
         {
             var creator =
                 Text(task["createdByKind"]) == "session" ? Text(task["createdBySessionId"]) : null;
-            if (creator is null || (resolveSessionId(creator) ?? creator) == owner)
+            if (creator is null || (await resolveSessionId(creator) ?? creator) == owner)
                 continue;
             var taskId = Text(task["id"])!;
             var title = Text(task["title"]) ?? taskId;

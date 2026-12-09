@@ -438,6 +438,12 @@ internal sealed partial class SessionCatalog : ISessionCatalogStore, ICatalogRow
             throw new AggregateException(notificationErrors);
     }
 
+    public Task PublishFinalAuthoritiesAsync(JsonObject[] authorities)
+    {
+        PublishFinalAuthorities(authorities);
+        return Task.CompletedTask;
+    }
+
     public void Rename(string id, string? name)
     {
         lock (gate)

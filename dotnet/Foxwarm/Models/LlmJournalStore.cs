@@ -133,7 +133,8 @@ internal interface ILlmJournalStore : IAsyncDisposable
 
     Task BackfillUsageAsync(
         CancellationToken token,
-        int batchSize = LlmRequestJournalStore.UsageBackfillBatch
+        int batchSize = LlmRequestJournalStore.UsageBackfillBatch,
+        Action<int>? written = null
     );
 
     IReadOnlyList<string> UsageSessions(long from, long to);

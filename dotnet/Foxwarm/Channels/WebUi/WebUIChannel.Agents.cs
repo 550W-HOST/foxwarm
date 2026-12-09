@@ -499,17 +499,17 @@ internal sealed partial class WebUIChannel
                                     sessions.AgentChain(agentId)
                                 ),
                                 ["createdBy"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["createdBy"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["createdBy"]?.DeepClone()
                                 ),
                                 ["rules"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["rules"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["rules"]?.DeepClone()
                                         ?? new JsonArray()
                                 ),
                                 ["defaultNode"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["defaultNode"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["defaultNode"]?.DeepClone()
                                 ),
                                 ["defaultCwd"] = JsonData.WebNode(
-                                    sessions.AgentMetadata[agentId]?["defaultCwd"]?.DeepClone()
+                                    sessions.AgentMetadataSnapshot[agentId]?["defaultCwd"]?.DeepClone()
                                 ),
                                 ["inheritable"] = sessions.AgentInheritable(agentId),
                             },

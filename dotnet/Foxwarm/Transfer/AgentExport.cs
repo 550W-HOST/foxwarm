@@ -92,11 +92,11 @@ internal sealed partial class AgentExport(
             TransferTables(false);
             var keyPath = InstanceKeys.DefaultPath(staging);
             var key = InstanceKeys.OpenOrCreate(keyPath);
-            var secretPath = Target("secrets.json");
+            var secretDocument = new Foxwarm.Storage.FileStateDocuments(staging).Open(Foxwarm.Storage.StateDocumentName.Secrets);
             if (File.Exists(Source("secrets.json")) && secrets == null)
                 throw new InvalidOperationException("Secret store unavailable.");
             counts["secrets"] =
-                secrets?.ExportOwned(agent, new(secretPath, () => key), false, names) ?? 0;
+                secrets?.ExportOwned(agent, new(secretDocument, () => key), false, names) ?? 0;
             var metadata = agentRow.DeepClone().AsObject();
             metadata.Remove("transferFreeze");
             if (SessionWait.Text(metadata["inherit"]) is { } inherit)
@@ -140,7 +140,7 @@ internal sealed partial class AgentExport(
             var images = new ImageBlobStore(root);
             foreach (var id in imageIds)
             {
-                var source = images.ResolveBlob(id);
+                var source = images.LocalPath(id) ?? throw new FileNotFoundException("Missing source image: " + id);
                 if (AgentExportFiles.Digest(source) != id[..64])
                     throw new InvalidDataException("Image digest mismatch: " + id);
                 Copy(source, Target("image-blobs/" + id[..2] + "/" + id));
@@ -188,7 +188,7 @@ internal sealed partial class AgentExport(
             }
             secrets?.ExportOwned(
                 agent,
-                new(secretPath, () => InstanceKeys.Read(keyPath)),
+                new(secretDocument, () => InstanceKeys.Read(keyPath)),
                 true,
                 names
             );

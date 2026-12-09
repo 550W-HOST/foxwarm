@@ -217,11 +217,13 @@ public sealed partial class LlmRequestJournalStore : ILlmJournalStore
 
     Task ILlmJournalStore.BackfillUsageAsync(
         CancellationToken token,
-        int batchSize
+        int batchSize,
+        Action<int>? written
     ) =>
         BackfillUsageAsync(
             token,
-            batchSize
+            batchSize,
+            written: written
         );
 
     IReadOnlyList<string> ILlmJournalStore.UsageSessions(

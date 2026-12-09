@@ -136,6 +136,12 @@ internal sealed class PgTaskRowStore(TenantDb database) : ITaskRowStore
                 (object)sessionReferences.ToArray()
             ));
 
+        public List<JsonObject> SessionTasks(string[] ids) => Query(
+            """SELECT id,title,status,"attachedSessionId","ownerSessionId" FROM tasks WHERE "attachedSessionId"=ANY($1) OR "ownerSessionId"=ANY($1) ORDER BY "createdAt" DESC,id DESC""", [ids]);
+
+        public List<JsonObject> OpenOwnedTasks(string[] references) => Query(
+            """SELECT id,title,"createdByKind","createdBySessionId" FROM tasks WHERE status IN ('open','active') AND "ownerSessionId"=ANY($1) ORDER BY "createdAt",id""", [references]);
+
         public List<JsonObject> ActiveTasks() => Query(
             """
             SELECT * FROM tasks WHERE status = 'active'

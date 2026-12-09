@@ -814,7 +814,6 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     return;
                 }
         }
-        phases?.Mark("ownerProcessing");
     }
 
     private async Task RecoverOwnerAsync(string id, List<string> deferred)

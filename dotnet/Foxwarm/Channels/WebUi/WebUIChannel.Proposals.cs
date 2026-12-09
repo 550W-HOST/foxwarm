@@ -110,7 +110,7 @@ internal sealed partial class WebUIChannel
         };
 
     private string ExistingAgent(string agent) =>
-        sessions.AgentStore.Exists(agent)
+        sessions.AgentMetadata.Exists(agent)
             ? agent
             : throw new ProposalRouteError(
                 404,
@@ -317,11 +317,11 @@ internal sealed partial class WebUIChannel
 
     // The route's Session, decoded from the raw path as the other Session routes do (an ID
     // contains a slash), then resolved to its canonical ID.
-    private string CanonicalSession(HttpRequest request)
+    private async Task<string> CanonicalSessionAsync(HttpRequest request)
     {
         try
         {
-            return CatalogRoute(request) ?? throw new InvalidDataException("not found");
+            return await CatalogRouteAsync(request) ?? throw new InvalidDataException("not found");
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
@@ -654,11 +654,11 @@ internal sealed partial class WebUIChannel
 
         app.MapGet(
             "/api/sessions/{id}/review",
-            (HttpRequest request) =>
+            async (HttpRequest request) =>
             {
                 try
                 {
-                    return Results.Json(ReviewStatus(CanonicalSession(request)));
+                    return Results.Json(ReviewStatus(await CanonicalSessionAsync(request)));
                 }
                 catch (Exception error)
                 {
@@ -673,7 +673,7 @@ internal sealed partial class WebUIChannel
             {
                 try
                 {
-                    var canonical = CanonicalSession(context.Request);
+                    var canonical = await CanonicalSessionAsync(context.Request);
                     var body = await ProposalBody(context);
                     var service = sessions.Proposals;
                     if (!service.Settings(SessionIdentity.Agent(canonical)).Enabled)
@@ -718,11 +718,11 @@ internal sealed partial class WebUIChannel
 
         app.MapPost(
             "/api/sessions/{id}/review/cancel",
-            (HttpRequest request) =>
+            async (HttpRequest request) =>
             {
                 try
                 {
-                    var canonical = CanonicalSession(request);
+                    var canonical = await CanonicalSessionAsync(request);
                     var cancelled = sessions.Proposals.Cancel(canonical);
                     var status = ReviewStatus(canonical);
                     status["cancelled"] = cancelled;
