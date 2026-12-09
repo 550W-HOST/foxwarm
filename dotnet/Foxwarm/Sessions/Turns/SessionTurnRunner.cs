@@ -106,6 +106,16 @@ public sealed class SessionTurnRunner
                 throw new SessionTurnShutdownException();
             return;
         }
+        IDisposable? input;
+        try
+        {
+            input = entry.InputAdmission?.Invoke();
+        }
+        catch (AgentFrozenException) when (!retry)
+        {
+            return;
+        }
+        using var admissionScope = input;
         var admission = entry.AdmitMutation();
         TaskCompletionSource? settled = null;
         try
@@ -260,7 +270,10 @@ public sealed class SessionTurnRunner
                 try
                 {
                     completed = false;
-                    var result = await host.ChatAsync(Guid.NewGuid().ToString(), providerShutdown.Token)
+                    var result = await host.ChatAsync(
+                            Guid.NewGuid().ToString(),
+                            providerShutdown.Token
+                        )
                         .ConfigureAwait(false);
                     completed = !result.Suspended;
                     if (

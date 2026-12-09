@@ -1338,6 +1338,8 @@ internal sealed partial class SessionToolExecutor(
                 "refresh_session_snapshot",
                 "set_agent_inherit",
                 "set_agent_rules",
+                "export_agent",
+                "unfreeze_agent",
                 "session",
                 "view_session",
                 "set_session_model",

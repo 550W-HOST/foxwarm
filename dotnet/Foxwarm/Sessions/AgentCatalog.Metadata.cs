@@ -11,6 +11,51 @@ internal sealed partial class AgentCatalog
             return (JsonObject)metadata.DeepClone();
     }
 
+    internal bool FrozenForTransfer(string name)
+    {
+        lock (stateGate)
+            return metadata[name] is JsonObject row && row.ContainsKey("transferFreeze");
+    }
+
+    internal async Task SetTransferFreezeAsync(string name, JsonObject? freeze)
+    {
+        ValidateName(name);
+        await createGate.WaitAsync();
+        try
+        {
+            if (!Exists(name))
+                throw new InvalidDataException($"Agent '{name}' does not exist.");
+            var next = MetadataSnapshot();
+            var row = next[name] as JsonObject ?? new JsonObject();
+            if (JsonNode.DeepEquals(row["transferFreeze"], freeze))
+                return;
+            next[name] = row;
+            if (freeze is null)
+                row.Remove("transferFreeze");
+            else
+                row["transferFreeze"] = freeze.DeepClone();
+            try
+            {
+                AtomicIndexWrite(
+                    indexPath,
+                    Payload(List().Where(id => id != "main"), next).ToJsonText()
+                );
+            }
+            catch (AuthorityCommittedException)
+            {
+                lock (stateGate)
+                    metadata = next;
+                throw;
+            }
+            lock (stateGate)
+                metadata = next;
+        }
+        finally
+        {
+            createGate.Release();
+        }
+    }
+
     internal string? Inherit(string name)
     {
         lock (stateGate)

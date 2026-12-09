@@ -267,6 +267,37 @@ internal static class AgentToolDefinitions
                 )
             ),
             Tool(
+                "export_agent",
+                "Freeze an Agent and export its files and Sessions to a new standalone installation. The Agent stays frozen afterwards; agent unfreeze resumes it.",
+                Parameters(
+                    new JsonObject
+                    {
+                        ["agentName"] = String("Agent to export."),
+                        ["out"] = String("New directory on the Main server. It must not exist."),
+                        ["journal"] = Boolean(
+                            "Include model requests, attempts and their objects. Usage is always copied."
+                        ),
+                        ["wait"] = new JsonObject
+                        {
+                            ["type"] = "number",
+                            ["minimum"] = 0,
+                            ["description"] =
+                                "Seconds to wait for the Agent's running turns to finish. Defaults to 0.",
+                        },
+                    },
+                    "agentName",
+                    "out"
+                )
+            ),
+            Tool(
+                "unfreeze_agent",
+                "Allow an Agent frozen for transfer to start turns again.",
+                Parameters(
+                    new JsonObject { ["agentName"] = String("Agent to unfreeze.") },
+                    "agentName"
+                )
+            ),
+            Tool(
                 "set_agent_rules",
                 "Replace an Agent's local authorization rules. You may change only strict descendants; ancestor restrictions still apply.",
                 Parameters(

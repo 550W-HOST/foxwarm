@@ -1691,6 +1691,25 @@
       }
     },
     {
+      "path": "agent export",
+      "summary": "Freeze an Agent and export its files and Sessions to a new standalone installation. The Agent stays frozen afterwards; agent unfreeze resumes it.",
+      "ingress": ["model"],
+      "target": {"source":"builtin","name":"export_agent"},
+      "params": [
+        {"name":"agentName","type":"string","kind":"positional","required":true,"help":"Agent to export."},
+        {"name":"out","type":"string","kind":"flag","required":true,"help":"New directory on the Main server. It must not exist."},
+        {"name":"journal","type":"boolean","kind":"flag","help":"Include model requests, attempts and their objects. Usage is always copied."},
+        {"name":"wait","type":"number","kind":"flag","help":"Seconds to wait for the Agent's running turns to finish. Defaults to 0."}
+      ]
+    },
+    {
+      "path": "agent unfreeze",
+      "summary": "Allow an Agent frozen for transfer to start turns again.",
+      "ingress": ["model"],
+      "target": {"source":"builtin","name":"unfreeze_agent"},
+      "params": [{"name":"agentName","type":"string","kind":"positional","required":true,"help":"Agent to unfreeze."}]
+    },
+    {
       "path": "agent set-rules",
       "summary": "Replace an Agent's local authorization rules.",
       "help": "You may change only strict descendants; ancestor restrictions still apply.",

@@ -66,6 +66,38 @@ internal sealed partial class SessionManager
                 );
             switch (name)
             {
+                case "export_agent":
+                {
+                    Keys(args, ["agentName", "out", "journal", "wait"], ["agentName", "out"]);
+                    var wait = SessionWait.Number(args["wait"]) ?? 0;
+                    if (
+                        !double.IsFinite(wait)
+                        || wait < 0
+                        || wait > TimeSpan.MaxValue.TotalSeconds - 1
+                    )
+                        throw new InvalidDataException("Invalid wait in seconds.");
+                    return (
+                        await ExportAgentAsync(
+                            RequiredString(args, "agentName"),
+                            RequiredString(args, "out"),
+                            (bool?)args["journal"] ?? false,
+                            TimeSpan.FromSeconds(wait),
+                            semanticCaller.Value ?? default,
+                            source,
+                            args
+                        ),
+                        false
+                    );
+                }
+                case "unfreeze_agent":
+                {
+                    Keys(args, ["agentName"], ["agentName"]);
+                    await UnfreezeAgentAsync(
+                        RequiredString(args, "agentName"),
+                        semanticCaller.Value ?? default
+                    );
+                    return (Output("Agent unfrozen."), false);
+                }
                 case "move_session":
                     return (
                         await MoveIdentityAsync(

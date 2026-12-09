@@ -267,7 +267,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in MainLocalToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in AgentToolDefinitions.Definitions())
+        {
+            if (Storage is not Foxwarm.Storage.FileStorageContext && SessionWait.Text(definition?["name"]) is "export_agent" or "unfreeze_agent")
+                continue;
             definitions.Add(definition?.DeepClone());
+        }
         foreach (var definition in TimerToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         if (Foxwarm.ToolScript.MontyWorker.IsSupported)
@@ -679,6 +683,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     private void BindMutations(SessionOwner owner)
     {
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
+        owner.Entry.InputAdmission = () => BeginTransferInput(owner);
         owner.Entry.ExternalTurn = (host, token) =>
             new AcpSessionDriver(this, owner, host).RunAsync(token);
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);

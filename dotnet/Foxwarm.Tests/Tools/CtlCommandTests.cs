@@ -271,6 +271,22 @@ public sealed class CtlCommandTests
         return tools;
     }
 
+    [Theory]
+    [InlineData("- {action: deny, op: env.read, node: master}\n- {action: allow, op: env.write}")]
+    [InlineData("- {action: deny, tool: {source: builtin, name: export_agent}}")]
+    public async Task Agent_export_respects_operation_and_capability_rules_before_freezing(string rules)
+    {
+        await using var f = await ScriptFixture.Create();
+        await f.Manager.Authorization.InstallAsync(Encoding.UTF8.GetBytes("version: 1\ndefaultAction: allow\nrules:\n" + rules + "\n"), default);
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, "output");
+        var args = Args($"agent export {f.Owner.Agent} --out @out", new JsonObject { ["out"] = path });
+        var denied = await Run(Executor(f), "ctl", args);
+        Assert.NotNull(denied.Response!.FailureMessage());
+        Assert.False(f.Manager.AgentStore.FrozenForTransfer(f.Owner.Agent));
+        Assert.False(Directory.Exists(path));
+    }
+
     private static async Task<TurnToolExecution> Run(SessionToolExecutor tools, string name, JsonObject args) =>
         await tools.ExecuteAttributedAsync(
             new JsonObject { ["id"] = Guid.NewGuid().ToString("N"), ["name"] = name, ["args"] = args },

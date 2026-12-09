@@ -322,6 +322,7 @@ internal sealed partial class SessionManager
     {
         var owner = await GetExistingAsync(sessionId, shutdown, acceptedScriptDelivery: true)
             ?? throw new InvalidDataException(missing);
+        using var input = BeginTransferInput(owner);
         using (BeginOwnerMutation(owner, acceptedScriptDelivery: true))
         {
             await WaitForIdentityMutationAsync(owner.Id, shutdown);

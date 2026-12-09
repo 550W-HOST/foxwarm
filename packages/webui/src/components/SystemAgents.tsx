@@ -16,6 +16,7 @@ import { PromptLayers, RuleLayers, isAllowlistLayer, joinNames, pill, systemHead
 import { SessionStateText, sessionShortName } from './SystemSessions'
 
 export type AgentRegistryEntry = {
+  frozenForTransfer?: boolean
   id: string
   inherit: string | null
   inheritanceChain: string[]
@@ -106,7 +107,7 @@ function AgentList({ agents, selectedId, onSelect, onCreateSession }: { agents: 
               <span className={`h-2 w-2 shrink-0 rounded-full ${active ? 'bg-fw-accent' : 'bg-fw-border-strong'}`} aria-hidden />
               <div className="min-w-0 flex-1">
                 <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-[13px] font-semibold text-fw-text-strong">{agent.id}</span><AgentRulesPill agent={agent} /></div>
-                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
+                <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.frozenForTransfer ? t('systemAgents.row.frozenForTransfer') : '', agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
               </div>
               <div className="shrink-0 text-right text-[11px] tabular-nums text-fw-text-muted">
                 {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}

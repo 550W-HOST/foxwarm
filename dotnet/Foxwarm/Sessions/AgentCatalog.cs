@@ -193,6 +193,8 @@ internal sealed partial class AgentCatalog
 
     public string MemoryDirectory(string name) => Path.Combine(AgentDirectory(name), "memory");
 
+    internal bool HasSharedMainFolder => !canonicalLayout;
+
     public string FrameworkSystemPath => Path.Combine(agentRoot, FrameworkPrompt.FileName);
     public string FrameworkLocalPath => Path.Combine(agentRoot, FrameworkPrompt.LocalFileName);
     public string MainFallbackSystemPath =>

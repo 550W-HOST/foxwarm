@@ -42,6 +42,7 @@ internal sealed partial class MessageRouter
             var ruleCount = manager.AgentRuleCount(agent);
             output +=
                 $"`{agent}`"
+                + (metadata[agent]?["transferFreeze"] is not null ? " - frozen for transfer" : "")
                 + (count > 0 ? $" - {count} session{(count > 1 ? "s" : "")}" : "")
                 + (inherit is null ? "" : $" - inherits `{inherit}`")
                 + (ruleCount > 0 ? $" - {ruleCount} rule(s)" : "")

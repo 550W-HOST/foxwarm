@@ -71,6 +71,7 @@ public sealed class SessionEntry
     internal Func<JsonObject, Task>? AssistantCommitted { get; set; }
     internal Func<Foxwarm.Models.ModelRetryEvent, bool, bool, Task>? RetryPresented { get; set; }
     internal Func<IDisposable>? MutationAdmission { get; set; }
+    internal Func<IDisposable>? InputAdmission { get; set; }
 
     internal IDisposable? AdmitMutation()
     {
@@ -179,6 +180,7 @@ public sealed class SessionEntry
 
     public bool TryClaimProcessor()
     {
+        using var input = InputAdmission?.Invoke();
         using var admission = AdmitMutation();
         return TryClaimAdmittedProcessor();
     }

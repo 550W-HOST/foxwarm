@@ -112,6 +112,7 @@ internal sealed partial class SessionManager
             };
             if (row.Inherit is not null)
                 agent["inherit"] = row.Inherit;
+            if (agents.FrozenForTransfer(row.Id)) agent["frozenForTransfer"] = true;
             if (row.CreatedBy is not null)
                 agent["createdBy"] = row.CreatedBy;
             agent["ruleCount"] = row.RuleCount;
@@ -264,6 +265,7 @@ internal sealed partial class SessionManager
                     ["expandedRules"] = expandedRules,
                     ["ruleCount"] = expandedRules.Count,
                     ["defaultNode"] = agents.DefaultNode(name),
+                    ["frozenForTransfer"] = agents.FrozenForTransfer(name),
                     ["defaultCwd"] = agents.DefaultCwd(name),
                     ["inheritable"] = agents.Inheritable(name),
                     ["restricted"] = RestrictedLayer(name, rawRules),

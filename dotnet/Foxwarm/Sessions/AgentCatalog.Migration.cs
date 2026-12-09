@@ -9,11 +9,12 @@ internal sealed partial class AgentCatalog
     /// Installation reader level this binary understands. Level 1 adds the
     /// <c>inheritable: false</c> flag and legacy-isolation migration markers; level 2 adds
     /// operation rules (rules with <c>op</c>) in Agent-local layers; level 3 adds scripted
-    /// Agent-local rule layers (<c>{ data?, script }</c> objects). Binaries that predate the
+    /// Agent-local rule layers (<c>{ data?, script }</c> objects); level 4 adds the Agent
+    /// transfer freeze. Binaries that predate the
     /// marker ignore it, so it only protects downgrades between binaries that read it; older
     /// parsers also reject <c>op</c> and non-array local rules themselves.
     /// </summary>
-    internal const int ReaderVersion = 3;
+    internal const int ReaderVersion = 4;
 
     internal const string InstallationFileName = "installation.json";
 
@@ -50,7 +51,8 @@ internal sealed partial class AgentCatalog
     // predecessors would ignore; creator links and local rules are enforced by earlier
     // binaries and raise nothing.
     internal static int RequiredReaderLevel(JsonObject metadata) =>
-        metadata.Any(pair =>
+        metadata.Any(pair => pair.Value is JsonObject row && row.ContainsKey("transferFreeze")) ? 4
+        : metadata.Any(pair =>
             pair.Value is JsonObject row && AgentRulePolicy.IsScriptLayer(row["rules"])
         )
             ? 3

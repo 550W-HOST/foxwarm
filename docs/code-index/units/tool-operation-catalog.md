@@ -34,7 +34,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `agent.list` | — | — | rows filtered |
 | `agent.view` | target Agent | — | `skill` and `run_skill` (an omitted target is the caller's Agent); the inherited Agent of `create_agent` / `set_agent_inherit` |
 | `agent.create` | prospective Agent | — | `create_agent`, `move_session(createAgent)` |
-| `agent.manage` | target Agent | `change: rules\|inherit` | `set_agent_rules`, `set_agent_inherit` |
+| `agent.manage` | target Agent | `change: rules\|inherit\|export\|unfreeze` | `set_agent_rules`, `set_agent_inherit`, [Agent transfer](./agent-export.md) |
 | `task.create` | — | `assigned` | normalized `task` action and owner presence |
 | `task.list` | — | `scope` | normalized scope |
 | `task.read`, `task.update`, `task.complete`, `task.cancel` | Task (`task: {owned\|created}`) | — | Task authority |

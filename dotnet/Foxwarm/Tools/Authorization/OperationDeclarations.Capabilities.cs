@@ -502,6 +502,35 @@ internal static partial class OperationDeclarations
             Op("agent.manage", "targetAgent=arg:agentName", "with.change==rules")
         ),
         Declare(
+            "builtin:export_agent",
+            [
+                Call(
+                    Op("agent.manage", "targetAgent=arg:agentName", "with.change==export"),
+                    OpEach("path:sourcePath", "env.read", Path) with
+                    {
+                        Tree = true,
+                    },
+                    OpEach("path:out", "env.write", Path) with
+                    {
+                        Tree = true,
+                    },
+                    SecretUse()
+                ),
+            ],
+            [
+                Primary(),
+                Retained(
+                    "publish",
+                    "same",
+                    "recheck the selected files and secret names before publication"
+                ),
+            ]
+        ),
+        Simple(
+            "builtin:unfreeze_agent",
+            Op("agent.manage", "targetAgent=arg:agentName", "with.change==unfreeze")
+        ),
+        Declare(
             "builtin:set_agent_inherit",
             [
                 Call(

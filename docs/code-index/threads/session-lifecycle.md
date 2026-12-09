@@ -6,6 +6,8 @@ Cross-module mechanisms from public creation through lazy hydration, queued exec
 
 ## Creation surfaces
 
+An administrator can [freeze an Agent for transfer](../units/agent-export.md#d-agent-export), preserving its catalog and exact owners while refusing new turns, children and forks.
+
 - `createEmptySession(sessionId?)` is the simple public façade. It returns an existing session when present or lazily creates/saves an empty one and reports `{ session, created }`.
 - Fresh concrete lifetimes materialize a concrete-model memory snapshot; fresh virtual lifetimes defer until actual leaf selection. Forks retain the copied snapshot until actual-use correction. Canonical snapshot behavior: [conditional memory snapshots](./conditional-memory-snapshots.md).
 - `createSessionInAgent(options)` is the agent-aware public creation surface for a named session with display/node/model/effort/parent/prompt-file options. Its optional same-Agent main Node default and caller-specific overrides are described in [named-session Node defaults](../units/session-manager-operations.md); child/fork routing remains separate.

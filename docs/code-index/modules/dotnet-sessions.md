@@ -8,6 +8,8 @@ This module documents current .NET source behavior. Cross-module contracts belon
 
 ## Units
 
+- [Single-Agent file-mode export and transfer freeze](../units/agent-export.md)
+
 - [External Session runtime and Claude Code](../units/session-claude-runtime.md)
 - [ACP Session runtime](../units/session-acp-runtime.md)
 - [Shared SQLite writer mechanics](../units/dotnet-sqlite-writers.md)
