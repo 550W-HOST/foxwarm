@@ -42,6 +42,11 @@ internal sealed partial class AgentMemory(
         ) == modelKey
         && ProfileCurrent(envelope);
 
+    private string FilterSource(string source, string modelId, string runtime) =>
+        ConditionalMemory.FilterConditionalMemorySource(
+            source, modelId, runtime, masterNode, nodePreviews: models?.ConfigurationOwner?.PreviewDomain is not null
+        );
+
     private readonly IAgentFileStore files = files ?? new FileAgentFiles(agents);
     private (string? Agent, string Path)? FrameworkReplacement()
     {
@@ -70,7 +75,7 @@ internal sealed partial class AgentMemory(
             ? await files.ReadTextAsync(replacement.Agent, replacement.Path, cancellationToken)
             : File.Exists(frameworkTemplatePath) ? await File.ReadAllTextAsync(frameworkTemplatePath, cancellationToken) : null;
         if (source is null) return null;
-        var text = ConditionalMemory.FilterConditionalMemorySource(source, modelId, ConditionalMemory.FoxwarmRuntime, masterNode);
+        var text = FilterSource(source, modelId, ConditionalMemory.FoxwarmRuntime);
         // Model conditions are `<foxwarm-if model-id="...">` blocks; runtime-only blocks are not.
         return (
             text,
@@ -108,11 +113,10 @@ internal sealed partial class AgentMemory(
                     replacementAgent ?? "framework",
                     replacementAgent is null || agentName != "main" ? "inherited" : "self",
                     files.Locator(replacementAgent, replacement),
-                    ConditionalMemory.FilterConditionalMemorySource(
+                    FilterSource(
                         await files.ReadTextAsync(replacementAgent, replacement, cancellationToken),
                         concreteModelId,
-                        runtime,
-                        masterNode
+                        runtime
                     )
                 );
             else if (File.Exists(frameworkTemplatePath))
@@ -122,11 +126,10 @@ internal sealed partial class AgentMemory(
                     "framework",
                     "inherited",
                     frameworkTemplatePath,
-                    ConditionalMemory.FilterConditionalMemorySource(
+                    FilterSource(
                         await File.ReadAllTextAsync(frameworkTemplatePath, cancellationToken),
                         concreteModelId,
-                        runtime,
-                        masterNode
+                        runtime
                     )
                 );
             if (files.FileExists(null, FrameworkPrompt.LocalFileName))
@@ -135,15 +138,14 @@ internal sealed partial class AgentMemory(
                     "framework",
                     "inherited",
                     files.Locator(null, FrameworkPrompt.LocalFileName),
-                    ConditionalMemory.FilterConditionalMemorySource(
+                    FilterSource(
                         await files.ReadTextAsync(
                             null,
                             FrameworkPrompt.LocalFileName,
                             cancellationToken
                         ),
                         concreteModelId,
-                        runtime,
-                        masterNode
+                        runtime
                     )
                 );
 
@@ -180,12 +182,7 @@ internal sealed partial class AgentMemory(
                             sourceAgent,
                             sourceAgent == agentName ? "self" : "inherited",
                             path,
-                            ConditionalMemory.FilterConditionalMemorySource(
-                                body,
-                                concreteModelId,
-                                runtime,
-                                masterNode
-                            )
+                            FilterSource(body, concreteModelId, runtime)
                         );
                 }
             }

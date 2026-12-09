@@ -136,6 +136,24 @@ public class ConditionalMemoryTests
     }
 
     [Theory]
+    [InlineData(true, true, "on\nmaster preview\n")]
+    [InlineData(false, true, "on\n")]
+    [InlineData(true, false, "off\n")]
+    public void Node_previews_selects_the_configured_state_independently_of_master(
+        bool masterNode, bool nodePreviews, string expected
+    )
+    {
+        const string source = "<foxwarm-if node-previews=\"true\">\non\n</foxwarm-if>\n"
+            + "<foxwarm-if node-previews=\"false\">\noff\n</foxwarm-if>\n"
+            + "<foxwarm-if master-node=\"true\" node-previews=\"true\">\nmaster preview\n</foxwarm-if>\n";
+        Assert.Equal(expected, ConditionalMemory.FilterConditionalMemorySource(
+            source, "x", masterNode: masterNode, nodePreviews: nodePreviews
+        ));
+    }
+
+    [Theory]
+    [InlineData("<foxwarm-if node-previews=\"true\" node-previews=\"false\">")]
+    [InlineData("<foxwarm-if node-previews='true'>")]
     [InlineData("<foxwarm-if model-id=\"x\" model-id=\"x\">")]
     [InlineData("<foxwarm-if runtime=\"foxwarm\" extra=\"x\">")]
     [InlineData("<foxwarm-if modle-id=\"x\">")]

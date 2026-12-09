@@ -50,7 +50,7 @@ Errors are `{error, code}`: `InvalidArgument` 400, `PreviewNotFound` 404, `PortU
 
 ## Agent commands and authorization
 
-`ctl node ports [<node-id>]` and `ctl node preview <port> [--node-id <id>] [--remove]` call the Node tools `port_list` and `port_preview`, which Main runs for the target Node (master's own registered Node tools; listed among a remote Node's tools when it advertises `port-tunnel`). They are never natively declared. Authorization follows [tool authorization](./tool-authorization.md#node-preview-tools): they are Node tools of their target Node.
+`ctl node ports [<node-id>]` and `ctl node preview <port> [--node-id <id>] [--remove]` call the Node tools `port_list` and `port_preview`, which Main runs for the target Node (master's own registered Node tools; listed among a remote Node's tools when it advertises `port-tunnel`). The bundled framework prompt mentions these commands only when a preview domain is configured. They are never natively declared. Authorization follows [tool authorization](./tool-authorization.md#node-preview-tools): they are Node tools of their target Node.
 
 ## Limits
 

@@ -74,7 +74,7 @@ internal sealed partial class AgentMemory
                     agentName,
                     "self",
                     path,
-                    ConditionalMemory.FilterConditionalMemorySource(body, modelId, runtime, masterNode)
+                    FilterSource(body, modelId, runtime)
                 );
         }
     }
@@ -103,7 +103,7 @@ internal sealed partial class AgentMemory
                 agentName,
                 "self",
                 path,
-                ConditionalMemory.FilterConditionalMemorySource(body, modelId, runtime, masterNode)
+                FilterSource(body, modelId, runtime)
             );
     }
 

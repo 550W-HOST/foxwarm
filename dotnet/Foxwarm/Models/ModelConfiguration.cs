@@ -189,6 +189,7 @@ internal sealed partial class ModelConfiguration
 
     public HostModels Models { get; }
     internal JsonObject AppConfiguration => (JsonObject)app.DeepClone();
+    internal Previews.PreviewDomain? PreviewDomain { get; }
     private volatile bool sessionAutoTitle;
     private volatile string? agentDefaultNode;
 
@@ -226,6 +227,7 @@ internal sealed partial class ModelConfiguration
             : "";
         app = Effective(ConfigurationYaml.Parse(AppRaw, "app config"), load: true);
         AppConfigurationRules.Validate(app);
+        PreviewDomain = Previews.PreviewDomain.Read(app);
         Paths = sources is null ? paths.WithConfiguration(app) : paths;
         Documents = sources?.Documents ?? new FileConfigDocuments(Paths);
         Access = new(app);

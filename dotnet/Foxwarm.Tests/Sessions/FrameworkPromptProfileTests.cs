@@ -1,5 +1,8 @@
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Foxwarm.Models;
 using Foxwarm.Sessions;
+using Foxwarm.Storage;
 
 namespace Foxwarm.Tests;
 
@@ -72,6 +75,39 @@ public sealed class FrameworkPromptProfileTests
             ConditionalMemory.FilterConditionalMemorySource(template, Models[0], masterNode: true),
             ConditionalMemory.FilterConditionalMemorySource(template, Models[0])
         );
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task Preview_commands_appear_in_snapshots_only_with_a_configured_domain(bool hosted, bool configured)
+    {
+        using var temp = new TempDirectory();
+        var paths = HostPaths.ForDataRoot(temp.Path, resourceRoot: VectorFixture.Repository());
+        var settings = new JsonObject();
+        if (configured)
+            settings["previewDomain"] = "preview.example.test";
+        ConfigurationSources? sources = null;
+        if (hosted)
+            sources = new(new FileConfigDocuments(paths), settings, p => new(p.DataRoot), new FileInstanceCredentials(temp.Path));
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(paths.ConfigPath)!);
+            await File.WriteAllTextAsync(paths.ConfigPath, settings.ToJsonString());
+        }
+        var config = new ModelConfiguration(paths, sources);
+        var agents = new AgentCatalog(temp.Path, Path.Combine(temp.Path, "work"));
+        var memory = new AgentMemory(
+            agents, new Skills(agents, Path.Combine(temp.Path, "skills")),
+            FrameworkPrompt.TemplatePath(paths.ResourceRoot), config.Models, masterNode: !hosted, profile: config.PromptProfile
+        );
+        foreach (var external in new[] { false, true })
+        {
+            var snapshot = await memory.BuildAsync("main", "main/main", "local/model", externalRuntime: external);
+            Assert.Equal(configured, snapshot.Contains("`ctl node preview <port>`", StringComparison.Ordinal));
+            Assert.Equal(configured, snapshot.Contains("`ctl node ports`", StringComparison.Ordinal));
+        }
     }
 
     [Fact]

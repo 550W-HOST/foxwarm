@@ -8,9 +8,8 @@ public static class ConditionalMemory
     private const string SnapshotHeaderSeparator = "\n\n";
     public const string FoxwarmRuntime = "foxwarm";
 
-    // Each attribute is one condition; all attributes must match (AND). `master-node` is "true"
-    // or "false": whether the runtime has a master Node (RuntimeCapabilities.MasterNode).
-    private static readonly string[] ConditionAttributes = ["model-id", "runtime", "master-node"];
+    // Each attribute is one condition; all attributes must match (AND).
+    private static readonly string[] ConditionAttributes = ["model-id", "runtime", "master-node", "node-previews"];
     private static readonly Regex ConditionalOpen = new(
         "^[ \\t]*<foxwarm-if((?: [a-z-]+=\"[^\"]*\")+)>[ \\t]*$",
         RegexOptions.CultureInvariant
@@ -42,8 +41,9 @@ public static class ConditionalMemory
         string source,
         string modelId,
         string runtime = FoxwarmRuntime,
-        bool masterNode = true
-    ) => Filter(source, modelId, runtime, masterNode, masterNodeOnly: false);
+        bool masterNode = true,
+        bool nodePreviews = false
+    ) => Filter(source, modelId, runtime, masterNode, nodePreviews, masterNodeOnly: false);
 
     /// <summary>
     /// Filters only the <c>master-node</c> wrappers of <paramref name="source"/>: a text that has
@@ -51,13 +51,14 @@ public static class ConditionalMemory
     /// A wrapper with any other attribute stays literal.
     /// </summary>
     public static string FilterMasterNodeSource(string source, bool masterNode) =>
-        Filter(source, "", FoxwarmRuntime, masterNode, masterNodeOnly: true);
+        Filter(source, "", FoxwarmRuntime, masterNode, nodePreviews: false, masterNodeOnly: true);
 
     private static string Filter(
         string source,
         string modelId,
         string runtime,
         bool masterNode,
+        bool nodePreviews,
         bool masterNodeOnly
     )
     {
@@ -90,6 +91,7 @@ public static class ConditionalMemory
                         {
                             "runtime" => runtime,
                             "master-node" => masterNode ? "true" : "false",
+                            "node-previews" => nodePreviews ? "true" : "false",
                             _ => modelId,
                         }
                     )

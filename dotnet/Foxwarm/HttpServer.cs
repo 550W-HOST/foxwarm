@@ -69,7 +69,7 @@ internal sealed class HttpServer
         }
 #endif
         // Preview hosts are never an origin of this installation, whatever else matches.
-        var previewDomain = Foxwarm.Previews.PreviewDomain.Read(sessions.Models.ConfigurationOwner?.AppConfiguration);
+        var previewDomain = sessions.Models.ConfigurationOwner?.PreviewDomain;
         string signingKey = apiToken;
         Func<string, bool> matches = candidate => apiToken.Length > 0 && Equal(candidate, apiToken);
         bool versioned = false;
