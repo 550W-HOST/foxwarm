@@ -3,7 +3,7 @@
 export default {
   'proposals.title': 'Proposals',
   'proposals.refresh': 'Refresh',
-  'proposals.error.fileChanged': 'The file changed. Refresh the proposal to review the current version.',
+  'proposals.error.fileChanged': 'The file has changed. Refresh the proposal to review it against the current version.',
   'proposals.error.storageLimit': 'This change exceeds the storage limit for Agent files.',
   'proposals.loading': 'Loading proposals…',
   'proposals.count': { one: '{count} proposal', other: '{count} proposals' },
