@@ -123,30 +123,29 @@ export async function checkHostedAgentFiles(page, api, env) {
     const stored = JSON.parse((await env.sql("SELECT text FROM state_documents WHERE name='code-workspaces'"))[0][0])
     assert(JSON.parse(stored.workspaces['@agent'].text).folders.some(folder => folder.uri === 'foxwarm://agent-files/main'))
     await showAgentPrompt(page)
-    // The owner can refuse one of Code's parallel Explorer/editor reads before dispatch.
-    // Exercise recovery in the already-open workbench without replaying the create request.
-    const installationRead = req => {
-      const url = new URL(req.url())
-      return url.pathname.endsWith('/fs/read-file') && url.searchParams.get('agentFiles') === '/00_SYSTEM.local.md'
-    }
-    // Keep the registry unavailable during this action. The create result identifies the file;
-    // opening it in the existing workbench must not depend on a second catalog read.
-    let releaseRegistry
-    const registryGate = new Promise(resolve => { releaseRegistry = resolve })
+    // Pause only the catalog and the target read. Code is still restoring workspace files
+    // here; a page-wide interceptor would also take ownership of those in-flight requests.
+    const origin = new URL(page.url()).origin
+    const registryUrl = `${origin}/api/agents`
+    const readQuery = new URLSearchParams({ agentFiles: '/00_SYSTEM.local.md' })
+    const readUrl = `${origin}/api/vscode-web/fs/read-file?${readQuery}`
+    const faults = await page.createCDPSession()
     let refused = false
-    const intercept = async req => {
-      const url = new URL(req.url())
-      if (req.method() === 'GET' && url.pathname === '/api/agents') await registryGate
-      if (!refused && installationRead(req)) {
+    faults.on('Fetch.requestPaused', ({ requestId, request }) => {
+      // A catalog refresh may stay pending until the newly created file is open.
+      if (request.url === registryUrl && request.method === 'GET') return
+      if (!refused && request.url === readUrl && request.method === 'GET') {
         refused = true
-        return req.respond({ status: 429, headers: { 'Retry-After': '1' }, contentType: 'application/json', body: JSON.stringify({ error: 'Too many requests.' }) })
+        return faults.send('Fetch.fulfillRequest', { requestId, responseCode: 429,
+          responseHeaders: [{ name: 'Retry-After', value: '1' }, { name: 'Content-Type', value: 'application/json' }],
+          body: Buffer.from('{"error":"Too many requests."}').toString('base64'),
+        })
       }
-      return req.continue()
-    }
-    const creation = page.waitForResponse(res => res.request().method() === 'PUT' && new URL(res.url()).searchParams.get('agentFiles') === '/00_SYSTEM.local.md')
-    await page.setRequestInterception(true)
-    page.on('request', intercept)
+      return faults.send('Fetch.continueRequest', { requestId })
+    })
+    await faults.send('Fetch.enable', { patterns: [{ urlPattern: registryUrl }, { urlPattern: readUrl }] })
     try {
+      const creation = page.waitForResponse(res => res.request().method() === 'PUT' && new URL(res.url()).searchParams.get('agentFiles') === '/00_SYSTEM.local.md')
       await page.click('[data-prompt-installation-create]')
       const created = await creation
       assert(created.ok(), await created.text())
@@ -158,9 +157,8 @@ export async function checkHostedAgentFiles(page, api, env) {
       })
       assert(refused, 'exercised an admission refusal on the installation file read')
     } finally {
-      releaseRegistry()
-      await page.setRequestInterception(false)
-      page.off('request', intercept)
+      await faults.send('Fetch.disable')
+      await faults.detach()
     }
     assert.equal((await api('GET', '/api/agents')).body.prompt.installation.exists, true)
   } finally { model.closeAllConnections(); await new Promise(done => model.close(done)) }
