@@ -27,6 +27,7 @@ The package exports these through `@foxwarm/shared/configSchemas`; browser bundl
 - Channel entries keep common properties at the base and add only the current managed type's platform properties through permissive Draft-07 conditions. The explicit trimmed `type` wins; a missing or whitespace-only type on a canonical `telegram`, `matrix`, `wework`, `weixin`, or `qqbot` key uses the same key fallback as runtime normalization. Missing/unknown custom types and existing foreign fields remain editable because entry objects still allow additional properties; these branches guide completion and applicable value diagnostics rather than making the object union strict.
 - No schema endpoint, remote reference, file association, editor model URI, or dynamic completion logic lives here.
 - WebUI owns its in-memory URI/file-match wrappers and unsaved-document completion provider. Code's filesystem extension owns exact authoritative master-URI association and supplies serialized local content to Red Hat YAML.
+- The hosted-profile Setup editor selects a separate application schema URI. Its schema removes and refuses both local runtime keys (`claudeCode`, `acpRuntimes`); file mode and the operator profile retain the full schema. Hosted Code has no master configuration URI to associate.
 
 ## Tests and integration
 

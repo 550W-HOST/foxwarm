@@ -144,6 +144,8 @@ A runtime owns what its build started, so a retired or failed runtime releases i
 - **Stop.** A stopping tenant refuses new dispatch before reading anything of the request (`DispatchAsync` returns false; the front answers). Requests in progress get the host's shutdown timeout, then are aborted through their own abort feature; other tenants' requests on the front aren't affected.
 - **Addresses.** The server reports the front's address as the tenant's (`IServerAddressesFeature`), which the host's own URL consumers read.
 
+When a Session's foreground drain cannot confirm settlement, hosted `MainHost` propagates the failure to its generation supervisor. The generation keeps its lease until cleanup is confirmed or the existing hard-stop deadline ends the process. File mode retains the process fail-fast path.
+
 ## Tests
 
 - **`HostedChaosTests`** exercises a disconnect before or after an authority commit (append and compaction), interruption of a Task transaction, and a fenced identity move followed by startup recovery with Activity and Vector indexes. Its partition case follows a CLI Node write whose acknowledgement was withheld, shutdown of the old runtime’s timer scheduler, and a delayed SQL write that reaches PostgreSQL only after takeover.

@@ -88,6 +88,7 @@ public sealed class DeploymentConfigurationTests
     [InlineData("dbWorkers: true\n", "dbWorkers", "isn't available in hosted mode")]
     [InlineData("vector: {enabled: false}\n", "vector", "isn't a deployment setting")]
     [InlineData("claudeCode: {}\n", "claudeCode", "isn't available in hosted mode")]
+    [InlineData("acpRuntimes: {}\n", "acpRuntimes", "isn't available in hosted mode")]
     [InlineData("bot: {enableTUI: false}\n", "bot.enableTUI", "isn't available in hosted mode")]
     [InlineData("bot: {enableTrigger: true}\n", "bot.enableTrigger", "isn't available in hosted mode")]
     [InlineData("paths: {agentsDir: /x}\n", "paths", "isn't available in hosted mode")]
@@ -279,6 +280,8 @@ public sealed class DeploymentConfigurationTests
             ConfigurationYaml.Parse("claudeCode: {executable: claude}\n", "app config"),
             TenantProfile.Operator
         );
+        Assert.Equal("app config `acpRuntimes` isn't available in hosted mode.", TenantRefusal("acpRuntimes: {}\n", TenantProfile.Hosted));
+        AppConfigurationSplit.RequireTenantDocument(ConfigurationYaml.Parse("acpRuntimes: {}\n", "app config"), TenantProfile.Operator);
         // The allowlists never overlap the deployment's paths.
         foreach (var profile in new[] { TenantProfile.Hosted, TenantProfile.Operator })
             Assert.Empty(AppConfigurationSplit.TenantPaths(profile).Intersect(AppConfigurationSplit.DeploymentPaths));

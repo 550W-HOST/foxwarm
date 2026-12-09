@@ -70,6 +70,10 @@ internal static class TargetFileContent
         CancellationToken token
     )
     {
+        // The read-first shortcut saves a Provider round trip. Agent folders instead
+        // use their own validated store keys (including literal '$' names) and kinds.
+        if (operations is AgentStoreFileOperations)
+            return await ReadAsync(operations, path, int.MaxValue, token);
         RequirePath(path);
         byte[] first;
         try
