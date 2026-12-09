@@ -59,7 +59,8 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     await env.setup()
     // The tenant answers on the public entry and on each replica's own address, so the browser
     // can be pinned to the replica that doesn't own it.
-    await env.sql(`WITH t AS (INSERT INTO tenants(name,limits) VALUES ('${env.tenant}', '{"agentFileBytes":65536}') RETURNING tenant_id)
+    // A cold workbench also fetches its bundled extensions; their fan-out must not spend the API burst.
+    await env.sql(`WITH t AS (INSERT INTO tenants(name,limits) VALUES ('${env.tenant}', '{"agentFileBytes":65536,"requestBurst":60}') RETURNING tenant_id)
       INSERT INTO tenant_leases(tenant_id) SELECT tenant_id FROM t;
       INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'127.0.0.1','primary' FROM tenants WHERE name='${env.tenant}';
       INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,h,'custom' FROM tenants, unnest(ARRAY['127.0.0.11','127.0.0.12']) h WHERE name='${env.tenant}';
@@ -82,6 +83,11 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'], userDataDir: join(root, 'browser') })
     const page = await browser.newPage(); await page.setViewport({ width: 1440, height: 1000 })
     const errors = []; page.on('pageerror', error => errors.push(error.message))
+    page.on('response', response => {
+      if (response.status() !== 429) return
+      const asset = /^\/vscode-web\/(static|extensions|webview)\//.exec(new URL(response.url()).pathname)
+      if (asset) errors.push('Code asset rate limited: ' + asset[1])
+    })
     page.on('dialog', dialog => { errors.push('dialog: ' + dialog.message()); console.error(errors.at(-1)); void dialog.dismiss() })
     await page.goto(origin, { waitUntil: 'networkidle0' })
     await page.waitForSelector('input[type="password"]'); await page.type('input[type="password"]', token); await page.click('button[type="submit"]')

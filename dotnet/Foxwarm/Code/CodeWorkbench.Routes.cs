@@ -783,7 +783,7 @@ internal sealed partial class CodeWorkbench
                             workbench: true
                         )
                 )
-        );
+        ).DisableRateLimiting();
         foreach (
             var name in (
                 hasPty
@@ -813,7 +813,7 @@ internal sealed partial class CodeWorkbench
                                 context.Request.RouteValues["path"]?.ToString()
                             )
                     )
-            );
+            ).DisableRateLimiting();
         }
         app.MapGet(
             "/vscode-web/" + capabilityRoute + "/{**path}",
@@ -844,7 +844,7 @@ internal sealed partial class CodeWorkbench
                             await CodeAssets.ServeAsync(context, file);
                     }
                 )
-        );
+        ).DisableRateLimiting();
     }
 
     private async Task Static(

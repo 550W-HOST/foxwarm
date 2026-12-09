@@ -1,12 +1,13 @@
 using System.Text.Json.Nodes;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.RateLimiting;
 
 namespace Foxwarm.Limits;
 
 /// <summary>
 /// The tenant's request rate and open WebSockets at owner admission (plan P2 §7.2): the first
-/// middleware after WebSocket negotiation in the tenant's own pipeline, so every route counts,
-/// whichever replica's front or edge forwarded the request. Over the rate, a request is answered
+/// middleware after preview dispatch in the tenant's pipeline. Deployment Code assets are
+/// exempt from the request rate. Over the rate, a request is answered
 /// 429 with <c>Retry-After</c>; one WebSocket over the limit is refused the same way before it
 /// is accepted.
 /// </summary>
@@ -14,7 +15,8 @@ internal static class RequestLimits
 {
     internal static async Task InvokeAsync(HttpContext context, TenantAdmission admission, Func<Task> next)
     {
-        if (!admission.Requests.TryTake(out var retryAfter))
+        var metered = context.GetEndpoint()?.Metadata.GetMetadata<DisableRateLimitingAttribute>() is null;
+        if (metered && !admission.Requests.TryTake(out var retryAfter))
         {
             await RefuseAsync(
                 context,

@@ -262,6 +262,25 @@ public sealed class TenantLimitHttpTests
     }
 
     [Fact]
+    public async Task CodeAssetsDoNotSpendTheTokenNeededForTenantOperations()
+    {
+        await using var f = await Fixture.Create(TenantLimits.Defaults with { RequestsPerSecond = 1, RequestBurst = 1 });
+        const string extension = "vscode-web/extensions/foxwarm-fs/package.json";
+        using var manifest = await f.Client.GetAsync(extension);
+        Assert.Equal(HttpStatusCode.OK, manifest.StatusCode);
+        using var admitted = await f.Client.GetAsync("health");
+        Assert.Equal(HttpStatusCode.OK, admitted.StatusCode);
+
+        var paths = new[] { extension, "vscode-web/", "api/vscode-web/fs/stat?path=/", "api/terminals" };
+        var statuses = await Task.WhenAll(paths.Select(async path =>
+        {
+            using var response = await f.Client.GetAsync(path);
+            return response.StatusCode;
+        }));
+        Assert.Equal(new[] { HttpStatusCode.OK, HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests, HttpStatusCode.TooManyRequests }, statuses);
+    }
+
+    [Fact]
     public async Task FileModeHasNoRequestRate()
     {
         await using var f = await Fixture.Create(null);
