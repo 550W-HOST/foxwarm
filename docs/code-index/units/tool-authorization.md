@@ -131,7 +131,7 @@ The caller needs the generic grant for the builtin plus `node:master/read` of th
 
 **Shape.**
 - A global `state/tool-authorization.yaml` policy has either `rules` or `script` with optional static `data`; `rules` and `script` are mutually exclusive, and `data` requires `script`. Header fields (`version`, `defaultAction`) are validated before running Monty.
-- An Agent-local layer is either the existing rule array or the object `{ script, data? }`. Saving any Agent row with the object form raises `installation.json` `minimumReaderVersion` to `3` (`AgentCatalog.ReaderVersion = 3`); plain array layers stay at `0`, operation-rule arrays stay at `2`.
+- An Agent-local layer is either the existing rule array or the object `{ script, data? }`. The object form requires [installation reader level](./isolation-migration.md#installation-reader-level) 3. An operation-rule array requires level 2; a plain rule array adds no reader requirement.
 - Static `data` is bounded (depth ≤ 32, nodes ≤ 4096, finite scalars, ≤ 256 KiB JSON). The script returns the complete ordered rule list, which is validated through the same normalization and bounds as hand-written rules: at most 256 rules, at most 256 KiB serialized JSON, unique IDs, and no caller selectors in Agent layers. Rule validation failures prefix `Policy script output rule[i]` (with `(id '...')` when present).
 
 **Enforced determinism and bounds (`PolicyScriptRunner`).**

@@ -12,7 +12,7 @@ public sealed class PolicyScriptAgentLayerTests
         new(new Uri("http://127.0.0.1:1"), "wire", "a", "", "", 713);
 
     [Fact]
-    public async Task ReaderVersion_raises_to_3_only_when_an_Agent_row_uses_the_object_form()
+    public async Task Scripted_Agent_rules_require_reader_level_3_while_array_rules_keep_their_floor()
     {
         using var temp = new TempDirectory();
         var data = Path.Combine(temp.Path, "data");
@@ -21,7 +21,6 @@ public sealed class PolicyScriptAgentLayerTests
         Directory.CreateDirectory(workspace);
 
         var catalog = new AgentCatalog(data, workspace);
-        Assert.Equal(3, AgentCatalog.ReaderVersion);
         Assert.Null(AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
 
         // Plain array layer leaves minimumReaderVersion unset.
@@ -66,7 +65,7 @@ public sealed class PolicyScriptAgentLayerTests
             new JsonObject { ["minimumReaderVersion"] = AgentCatalog.ReaderVersion + 1 }.ToJsonString()
         );
         var tooNew = Assert.Throws<InvalidDataException>(() => new AgentCatalog(data, workspace));
-        Assert.Contains("reads level 3", tooNew.Message);
+        Assert.Contains($"reads level {AgentCatalog.ReaderVersion}", tooNew.Message);
     }
 
     [Fact]

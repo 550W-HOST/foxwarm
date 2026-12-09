@@ -10,6 +10,29 @@ namespace Foxwarm.Tests;
 
 public sealed class AgentExportTests
 {
+    [Fact]
+    public async Task Freeze_raises_the_source_marker_and_export_keeps_only_the_selected_metadata_floor()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        var output = Path.Combine(temp.Path, "export");
+        await using var host = await Host(source);
+        var manager = host.Sessions;
+        var catalog = manager.AgentStore;
+        await catalog.CreateAsync("writer", rules: new JsonObject { ["script"] = "return []" });
+
+        Assert.Equal(3, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
+        Assert.Equal(3, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        await manager.ExportAgentAsync("writer", output, false, TimeSpan.Zero, default);
+        Assert.Equal(4, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
+        Assert.Equal(4, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+        Assert.Equal(3, AgentCatalog.MinimumReaderVersion(Path.Combine(output, "state", AgentCatalog.InstallationFileName)));
+
+        await manager.UnfreezeAgentAsync("writer", default);
+        Assert.Equal(3, AgentCatalog.RequiredReaderLevel(catalog.MetadataSnapshot()));
+        Assert.Equal(4, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
+    }
+
     private static async Task<MainHost> Host(string root)
     {
         var configuration = new ModelConfiguration(

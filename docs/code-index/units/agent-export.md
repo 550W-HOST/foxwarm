@@ -6,7 +6,7 @@ Files: `dotnet/Foxwarm/Sessions/SessionManager.AgentExport.cs`, `dotnet/Foxwarm/
 
 **User decision (2026-12-09).** Move an Agent with its Session history using a standalone file installation. The export selects one Agent and all its catalog members, including children and aliases; the target has a new key and no source instance credentials. A normal first boot may create the built-in `main` Agent. An export neither changes what `main` means nor reassigns Session IDs or Node IDs. Deleting the source is a separate administrator action.
 
-`ctl agent export <agent> --out <directory> [--journal] [--wait <seconds>]` freezes the Agent before collecting its state. The source stays frozen on success and when busy work prevents export. The administrator can retry or use `ctl agent unfreeze <agent>`. The transfer state in `agents.json` survives restart; its presence requires installation reader level 4. The export removes that state in the copy and sets the target reader floor from the carried metadata.
+`ctl agent export <agent> --out <directory> [--journal] [--wait <seconds>]` freezes the Agent before collecting its state. The source stays frozen on success and when busy work prevents export. The administrator can retry or use `ctl agent unfreeze <agent>`. The transfer state in `agents.json` survives restart; its presence requires installation reader level 4. The first freeze permanently raises the source installation's minimum reader level to at least 4, even after unfreeze. The export removes that state in the copy and sets the target reader floor from the carried metadata.
 
 ## Admission and authority
 
