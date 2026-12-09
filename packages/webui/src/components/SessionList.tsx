@@ -1,4 +1,5 @@
-import { ClipboardList, Code2, FileText, MessageSquare, MoreHorizontal, Search, Settings, SquareTerminal, Network, X } from 'lucide-react'
+import { ClipboardList, Code2, FileText, Lightbulb, MessageSquare, MoreHorizontal, Search, Settings, SquareTerminal, Network, X } from 'lucide-react'
+import { ProposalCount } from './ProposalCount'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
@@ -8,7 +9,7 @@ import type { SessionIdleNotificationMode } from '../sessionIdleNotifications'
 import CreateTabButton from './CreateTabButton'
 import CodeLaunchButton from './CodeLaunchButton'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
-import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
+import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import { defaultNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
 import { useI18n } from '../i18n/react'
@@ -19,7 +20,7 @@ interface SessionListProps {
   sessions: Session[]
   agents: AgentSummary[]
   currentSession?: string
-  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
+  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
   currentSessionRecord?: Session
   onSelectSession: (sessionId: string) => void
   onKeepSession?: (sessionId: string) => void
@@ -28,6 +29,8 @@ interface SessionListProps {
   onSelectSetup: () => void
   onSelectLogs?: () => void
   onSelectTasks?: () => void
+  onSelectProposals?: () => void
+  openProposalCount?: number
   codePath: string
   codeNodeId: string
   /** No master: Code opens only a chosen Node. */
@@ -43,7 +46,7 @@ interface SessionListProps {
   onCreateTerminalTab: (options?: { nodeId?: string; path?: string }) => void
   terminalList?: TerminalListOptions
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code', parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
   unreadSessionIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
@@ -52,6 +55,8 @@ interface SessionListProps {
 
 export default function SessionList({
   renderPage,
+  onSelectProposals,
+  openProposalCount = 0,
   sessions,
   agents,
   currentSession,
@@ -109,6 +114,7 @@ export default function SessionList({
 
   const moreEntries: ContextMenuEntry[] = [
     { key: 'agents', label: t('sidebar.nav.system'), icon: <Network size={16} />, onSelect: onSelectArchitecture },
+    ...(onSelectProposals ? [{ key: 'proposals', label: <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate">{t('sidebar.nav.proposals')}</span><span className="ml-auto"><ProposalCount count={openProposalCount} /></span></span>, icon: <Lightbulb size={16} />, onSelect: onSelectProposals }] : []),
     { key: 'code', label: 'Code', icon: <Code2 size={16} />, onSelect: () => setUtility('code') },
     { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">{t('sidebar.mobile.terminal')}</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
     ...(onSelectLogs ? [{ key: 'logs', label: t('sidebar.mobile.logs'), icon: <FileText size={16} />, onSelect: onSelectLogs }] : []),

@@ -24,6 +24,7 @@ internal sealed partial class QQBotChannel
 
     private Connection? socket;
     private string? sessionId;
+    private string? selfId;
     private double? lastSequence;
     private int reconnectAttempt;
     private static readonly int[] ReconnectDelays = [1000, 2000, 5000, 10000, 30000];
@@ -56,6 +57,8 @@ internal sealed partial class QQBotChannel
             old = socket;
             socket = null;
             latest.Clear();
+            markdownDenied = false;
+            keyboardDenied = false;
             recent.Clear();
             passive.Clear();
             chains.Clear();
@@ -387,7 +390,11 @@ internal sealed partial class QQBotChannel
                     && Text((frame["d"] as JsonObject)?["session_id"])?.Trim()
                         is { Length: > 0 } value
                 )
+                {
                     sessionId = value;
+                    // The bot's own user ID; guild content mentions it as <@!id>.
+                    selfId = Scalar(frame["d"]?["user"]?["id"]) ?? selfId;
+                }
             if (Current(connection))
                 health.Recover(GatewayPath);
             return;
@@ -408,6 +415,8 @@ internal sealed partial class QQBotChannel
             && frame["d"] is JsonObject body
         )
             await RouteInboundAsync(type, body);
+        else if (type == "INTERACTION_CREATE" && frame["d"] is JsonObject interaction)
+            _ = ObserveAsync(InteractionAsync(interaction));
     }
 
     // Terminal closes and the closes that reject this bot's credentials, protocol use or intents.

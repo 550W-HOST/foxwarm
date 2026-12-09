@@ -131,7 +131,7 @@ internal sealed partial class SessionManager
     private IDisposable BeginMutation(
         IEnumerable<string> requested,
         DeleteOperation? owning = null,
-        bool acceptedTimer = false
+        bool acceptedScriptDelivery = false
     )
     {
         var ids = requested.Distinct(StringComparer.Ordinal).ToArray();
@@ -140,7 +140,7 @@ internal sealed partial class SessionManager
         {
             if (
                 !accepting
-                && !acceptedTimer
+                && !acceptedScriptDelivery
                 && owning is null
                 && !ids.All(id =>
                     mutationContext.Value?.AlreadyAccepted(id) == true
@@ -148,7 +148,7 @@ internal sealed partial class SessionManager
                         && owner.Entry.CanSettleDuringShutdown
                 )
             )
-                throw new InvalidOperationException("Host is shutting down.");
+                throw new HostShuttingDownException();
             foreach (var id in ids)
             {
                 if (
@@ -197,9 +197,9 @@ internal sealed partial class SessionManager
             return IsCurrentOwner(owner) ? BeginMutation([owner.Id]) : null;
     }
 
-    private IDisposable BeginOwnerMutation(SessionOwner owner, bool acceptedTimer = false)
+    private IDisposable BeginOwnerMutation(SessionOwner owner, bool acceptedScriptDelivery = false)
     {
-        var scope = BeginMutation([owner.Id], acceptedTimer: acceptedTimer);
+        var scope = BeginMutation([owner.Id], acceptedScriptDelivery: acceptedScriptDelivery);
         if (IsCurrentOwner(owner))
             return scope;
         scope.Dispose();
@@ -236,7 +236,7 @@ internal sealed partial class SessionManager
         lock (lifecycle)
         {
             if (!accepting)
-                throw new InvalidOperationException("Host is shutting down.");
+                throw new HostShuttingDownException();
             foreach (var id in ids)
                 if (deletionClaims.TryGetValue(id, out var claim) && claim != operation)
                     throw new SessionDeletionException(

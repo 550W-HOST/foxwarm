@@ -38,6 +38,7 @@ export default {
   'systemTimers.outcome.failed': 'Failed',
   'systemTimers.outcome.completed': 'Completed',
   'systemTimers.outcome.paused': 'Script paused',
+  'systemTimers.outcome.interrupted': 'Interrupted by shutdown',
   'systemTimers.outcome.skipped': 'Skipped · previous run still active',
 
   'systemTimers.scheduleText.repeatsPaused': 'Repeats {cron} · paused',

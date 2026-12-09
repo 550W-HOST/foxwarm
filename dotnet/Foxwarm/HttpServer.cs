@@ -48,7 +48,8 @@ internal sealed class HttpServer
         TimeSpan? shutdownTimeout = null,
         Microsoft.AspNetCore.Hosting.Server.IServer? server = null,
         bool shutdownAvailable = true,
-        string? reservedOperatorHost = null
+        string? reservedOperatorHost = null,
+        MainPhaseTimeline? phases = null
     )
     {
         var address = publicAddress ?? PublicWebAddress.Capture(port, bindAddress: bindAddress);
@@ -102,10 +103,11 @@ internal sealed class HttpServer
                 )
             )
             .ToLowerInvariant();
+        phases?.Mark("httpAccess");
         var builder = WebApplication.CreateBuilder(
             new WebApplicationOptions
             {
-                Args = args,
+                Args = HostArguments(args),
                 ContentRootPath =
                     sessions.Models.ConfigurationOwner?.Paths.ApplicationRoot
                     ?? AppContext.BaseDirectory,
@@ -176,7 +178,9 @@ internal sealed class HttpServer
         var previewsEnabled = previewDomain is not null && WebUiEnabled;
         if (previewsEnabled)
             builder.Services.AddHttpForwarder();
+        phases?.Mark("httpBuilder");
         var app = builder.Build();
+        phases?.Mark("httpBuild");
         Foxwarm.Previews.PreviewHttp? previewHttp = null;
         if (previewsEnabled)
         {
@@ -209,6 +213,7 @@ internal sealed class HttpServer
                 true // The extension also serves advertised remote PTYs on non-PTY Main hosts.
             )
             : null;
+        phases?.Mark("httpCode");
         app.Lifetime.ApplicationStopping.Register(sessions.BeginShutdown);
         app.Use(
             async (context, next) =>
@@ -548,7 +553,18 @@ internal sealed class HttpServer
                 address.Origin = app.Urls.Single().TrimEnd('/')
             );
         App = app;
+        phases?.Mark("httpRoutes");
     }
+
+    /// <summary>
+    /// Host arguments that load the default configuration files once without watching them.
+    /// Reload-on-change makes the builder watch its content root, the installation root,
+    /// recursively: on Linux one inotify watch per directory, added synchronously during
+    /// builder creation, so startup time grows with the installation's directory count and
+    /// file-system cache state. Main reads no reloadable host configuration.
+    /// </summary>
+    internal static string[] HostArguments(string[] args) =>
+        ["--hostBuilder:reloadConfigOnChange=false", .. args];
 
     private static async Task<bool> CookieOriginAllowedAsync(HttpContext context, Uri? configured, bool hosted,
         Func<string, CancellationToken, Task<bool>>? ownsHostname, Foxwarm.Previews.PreviewDomain? previewDomain = null)

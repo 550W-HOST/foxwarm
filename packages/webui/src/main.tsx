@@ -16,7 +16,7 @@ import { isPreviewEnterPath } from './nodePreviews'
 import { useI18n } from './i18n/react'
 import { initializeLocale } from './i18n'
 
-const App = lazy(() => import('./App'))
+const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
 const PopupWebUiApp = lazy(() => import('./PopupWebUiApp'))
 const PreviewEnterApp = lazy(() => import('./PreviewEnterApp'))
@@ -39,6 +39,8 @@ window.addEventListener('pageshow', syncViewportHeight)
 const previewEnter = isPreviewEnterPath(window.location.pathname)
 const embeddedTarget = parseFoxwarmEmbeddedTarget(window.location.search)
 const popupTarget = parseFoxwarmPopupTarget(window.location.search)
+// The standalone page's mode root signals boot readiness itself, once the chosen app has mounted.
+const modeRoot = !popupTarget && !embeddedTarget
 const content = popupTarget
   ? <PopupWebUiApp target={popupTarget} />
   : embeddedTarget?.kind === 'sidebar'
@@ -49,7 +51,7 @@ const content = popupTarget
       ? <EmbeddedAgentsApp target={embeddedTarget} />
       : embeddedTarget?.kind === 'setup'
         ? <EmbeddedSetupApp target={embeddedTarget} />
-    : <App />
+    : <WebUiModeRoot />
 
 type AuthSession = { role: 'webui'; identityId: string; sessionIds: string[] } | { role: 'admin' }
 
@@ -78,7 +80,7 @@ function AuthenticatedWebUiRoot() {
   // The preview entry page signs in at its own URL, which keeps the preview to continue to.
   if (failed) return <div className="foxwarm-fixed-viewport-shell flex h-full items-center justify-center text-fw-text"><a href={previewEnter ? window.location.pathname + window.location.search : 'login.html'}>{t('login.again')}</a></div>
   if (!auth) return <div className="foxwarm-fixed-viewport-shell h-full bg-fw-canvas" />
-  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}<BootReadySignal />{isStandaloneWebUi() && <BuildUpdateNotice />}</>
+  return <>{previewEnter ? <PreviewEnterApp role={auth.role} /> : auth.role === 'webui' ? <WebUiIdentityApp auth={auth} /> : content}{(previewEnter || auth.role === 'webui' || !modeRoot) && <BootReadySignal />}{isStandaloneWebUi() && <BuildUpdateNotice />}</>
 }
 
 class StartupErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {

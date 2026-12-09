@@ -92,7 +92,10 @@ internal sealed class SessionChatService(
                     hosted.Id,
                     leaf.Key,
                     token,
-                    hosted.Entry.WithState(state => AgentMemory.Selection(state.AuthorityEnvelope))
+                    hosted.Entry.WithState(state => AgentMemory.Selection(state.AuthorityEnvelope)),
+                    topLevel: hosted.Entry.WithState(state =>
+                        AgentMemory.TopLevel(state.AuthorityEnvelope)
+                    )
                 );
                 await hosted.Entry.SaveLane.CommitMemorySnapshotAsync(value, memory.Profile);
             }

@@ -53,7 +53,7 @@ Logs starts after ordinary subscription initialization and does not enter the Se
 
 ## Compatibility
 
-`/api/sessions/:sessionId/stream` remains a public SSE surface used by the shipped Multica bridge, with the ordinary WebUI state and committed `message` envelopes. Current WebUI components do not construct `EventSource`; per-Session SSE does not participate in the page connection-budget guarantee. The obsolete global Session-list SSE route is retired: refreshable WebUI consumers use the multiplexed WebSocket rather than an additional compatibility transport.
+`/api/sessions/:sessionId/stream` is a public SSE endpoint that delivers the ordinary WebUI state and committed `message` envelopes. Current WebUI components do not construct `EventSource`; per-Session SSE does not participate in the page connection-budget guarantee. The obsolete global Session-list SSE route is retired: refreshable WebUI consumers use the multiplexed WebSocket rather than an additional compatibility transport.
 
 Initial Session SSE delivery is `connected`, `session-state`, and a `session-event` carrying `tool-call-snapshot`, followed by subscribed live events. The initial state is already a JSON object and goes directly to `SendSse`, which owns final image projection and JSON writing; it must not invoke the default reflection serializer first.
 

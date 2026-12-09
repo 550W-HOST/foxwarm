@@ -349,7 +349,8 @@ internal sealed partial class SessionManager
         // Given path facts (explain's reuse of facts a probe already established) replace the
         // computed ones.
         paths ??=
-            resolved.Source == "builtin" && resolved.Name == "copy_between_nodes"
+            resolved is { Source: "builtin", Name: "export_agent" } ? ExportPaths(resolved.Args)
+            : resolved.Source == "builtin" && resolved.Name == "copy_between_nodes"
                 ? CopyAuthorizationPaths(owner, resolved.Args, files)
             : remote ? RemoteAuthorizationPaths(resolved)
             : resolved.Source == "builtin"
@@ -528,6 +529,8 @@ internal sealed partial class SessionManager
             return null;
         if (resolved.Name == "mcp_config")
             return mcp.SecretFacts(resolved.Args);
+        if (resolved.Name == "export_agent")
+            return ExportSecretNames(RequiredString(resolved.Args, "agentName"));
         if (resolved.Name == "add_secret")
             return AddSecretFacts(resolved.Args);
         if (resolved.Name == "ask_user")
@@ -875,7 +878,7 @@ internal sealed partial class SessionManager
         new(
             ModelDefinitions(owner)
                 .OfType<JsonObject>()
-                .Select(definition => (JsonNode)ClaudeRuntimeToolSupport.Project(definition))
+                .Select(definition => (JsonNode)ExternalRuntimeToolSupport.Project(definition))
                 .ToArray()
         );
 

@@ -108,6 +108,9 @@ internal sealed class TaskService : IDisposable
 
     internal JsonObject Summaries(IReadOnlyList<string> ids) => store.Summaries(ids);
 
+    internal Dictionary<string, JsonObject> SessionTasks(IReadOnlyList<string> sessionIds) =>
+        store.SessionTasks(sessionIds);
+
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids) =>
         store.Statuses(ids);
 
@@ -405,6 +408,68 @@ internal sealed class TaskService : IDisposable
                 )
             );
         return newOwnerDelivered;
+    }
+
+    internal const int OwnerErrorSummaryLength = 400;
+
+    /// <summary>
+    /// [2026-12-09, user decision] When a Task's owner stops working on it because its turn
+    /// failed (<c>llm-failed</c>) or was stopped, each open or active Task it owns notifies its
+    /// creator once, like a completion. Self-created and user-created Tasks notify nobody; the
+    /// Task's status and owner don't change.
+    /// </summary>
+    internal async Task NotifyOwnerInterruptedAsync(
+        string ownerSessionId,
+        bool failed,
+        string? error
+    )
+    {
+        var owner = resolveSessionId(ownerSessionId) ?? ownerSessionId;
+        foreach (var task in store.OpenOwnedTasks(owner))
+        {
+            var creator =
+                Text(task["createdByKind"]) == "session" ? Text(task["createdBySessionId"]) : null;
+            if (creator is null || (resolveSessionId(creator) ?? creator) == owner)
+                continue;
+            var taskId = Text(task["id"])!;
+            var title = Text(task["title"]) ?? taskId;
+            var message = failed
+                ? $"Task owner failed: {taskId} — {title}\nOwner: {owner}\nError: {Bounded(error)}\nThe Task is still active and assigned to the owner. Send the owner a message to continue, reassign the Task, or cancel it."
+                : $"Task owner stopped: {taskId} — {title}\nOwner: {owner}\nThe owner's turn was stopped before the Task was completed. The Task is still active and assigned to the owner. Send the owner a message to continue, reassign the Task, or cancel it.";
+            try
+            {
+                await manager.SendTaskNotificationAsync(
+                    owner,
+                    creator,
+                    message,
+                    true,
+                    taskId,
+                    failed ? "failed" : "stopped",
+                    "completion"
+                );
+            }
+            catch (Exception failure)
+            {
+                MainLog.Diagnostic(
+                    $"Task {taskId} owner notification was not delivered: "
+                        + MainLog.SafeFailure(failure),
+                    failure: true
+                );
+            }
+        }
+
+        static string Bounded(string? text)
+        {
+            var value = string.Join(
+                ' ',
+                (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            );
+            if (value.Length == 0)
+                return "The model request failed.";
+            return value.Length > OwnerErrorSummaryLength
+                ? value[..(OwnerErrorSummaryLength - 1)] + "…"
+                : value;
+        }
     }
 
     private async Task DeliverCompletionAsync(

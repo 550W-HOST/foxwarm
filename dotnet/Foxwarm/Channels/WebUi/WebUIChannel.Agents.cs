@@ -594,7 +594,7 @@ internal sealed partial class WebUIChannel
                         if (string.IsNullOrEmpty(agentName))
                             agentName = "main";
                         var requested = body["sessionId"]?.GetValue<string>();
-                        var runtimeSelection = ClaudeRuntimeState.ValidateSelection(
+                        var runtimeSelection = ExternalRuntimeState.ValidateSelection(
                             body["runtime"],
                             body.ContainsKey("runtime")
                         );
@@ -734,7 +734,7 @@ internal sealed partial class WebUIChannel
                         body["message"]?.GetValue<string>(),
                         body["forceModel"] as JsonObject,
                         userInitiated: true,
-                        runtime: ClaudeRuntimeState.ValidateSelection(
+                        runtime: ExternalRuntimeState.ValidateSelection(
                             body["runtime"],
                             body.ContainsKey("runtime")
                         )

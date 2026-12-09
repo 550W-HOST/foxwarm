@@ -20,7 +20,7 @@ internal static class WebUiContract
         var rawModel = models.Canonical(SessionWait.Text(snapshot.AuthorityEnvelope["model"]));
         var rawEffort = SessionWait.Text(snapshot.AuthorityEnvelope["effort"]);
         var model =
-            ClaudeRuntimeState.IsExternal(snapshot.AuthorityEnvelope) || models.All.Count == 0
+            ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope) || models.All.Count == 0
                 ? null
                 : models.Resolve(rawModel);
         var allowed = model?.AllowedEfforts ?? HostModels.Efforts;
@@ -77,7 +77,7 @@ internal static class WebUiContract
             result[key] = value?.DeepClone();
         var external = snapshot.AuthorityEnvelope["externalRuntime"]?.DeepClone() as JsonObject;
         if (external is not null)
-            external["canContinue"] = ClaudeRuntimeState.CanContinue(
+            external["canContinue"] = ExternalRuntimeState.CanContinue(
                 snapshot.AuthorityEnvelope,
                 queueLength > 0
             );

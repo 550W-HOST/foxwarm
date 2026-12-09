@@ -30,7 +30,7 @@ A provider result can contain several ordered content items, and supported Respo
 
 ## Terminal foreground request failure (.NET)
 
-[2026-10-25] The managed runtime projects `llm-failed` after an ordinary foreground model request reaches its final provider/response failure and its normal strict busy release settles. It is inactive (`busy:false`), so tools, API history/list responses and Chat/Sidebar/Architecture can distinguish a failed request from ordinary idle without interpreting error-looking prose. Automatic retries remain running. Stop, tool/preparation errors, BTW, low-level requests and inline/background compaction failures do not establish this outcome, even when a compact failure propagates through a foreground retry safe point.
+[2026-10-25] The managed runtime projects `llm-failed` after an ordinary foreground model request reaches its final provider/response failure and its normal strict busy release settles. It is inactive (`busy:false`), so tools, API history/list responses and Chat/Sidebar/Architecture can distinguish a failed request from ordinary idle without interpreting error-looking prose. Automatic retries remain running. Stop, tool/preparation errors, BTW, low-level requests and inline/background compaction failures do not establish this outcome, even when a compact failure propagates through a foreground retry safe point. [2026-12-09, user decision] Establishing it, and a Stop that interrupts a running or queued turn, notifies the creators of the open or active Tasks the Session owns ([Task notifications](./collaboration-and-tasks.md#when-does-a-task-change-notify-or-start-a-session)).
 
 | Later action or event | Consequence |
 | --- | --- |

@@ -8,7 +8,10 @@ This module documents current .NET source behavior. Cross-module contracts belon
 
 ## Units
 
-- [Claude Code Session runtime](../units/session-claude-runtime.md)
+- [Single-Agent file-mode export and transfer freeze](../units/agent-export.md)
+
+- [External Session runtime and Claude Code](../units/session-claude-runtime.md)
+- [ACP Session runtime](../units/session-acp-runtime.md)
 - [Shared SQLite writer mechanics](../units/dotnet-sqlite-writers.md)
 - [Session value types, messages, identity, and presentation](../units/session-domain.md)
 - [Session manager bootstrap, admission, and catalog publication](../units/session-manager-bootstrap.md)
@@ -18,6 +21,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Session manager tasks, timers, and ToolScript launch](../units/session-manager-services.md)
 - [Session runtime, owner, and turn runner](../units/session-turns.md)
 - [Automatic Session titles](../units/session-auto-title.md)
+- [Memory and skill proposals](../units/proposals.md)
 - [Read-only Session upgrade inspection](../units/session-upgrade-inspection.md)
 - [Storage context and store interfaces](../units/storage-context.md)
 - [Persistent Session authority store](../units/session-authority-store.md)

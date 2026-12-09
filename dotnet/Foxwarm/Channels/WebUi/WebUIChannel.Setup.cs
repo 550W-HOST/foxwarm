@@ -27,8 +27,8 @@ internal sealed partial class WebUIChannel
                 try
                 {
                     var (models, config, channels) = await configuration.SetupStatusAsync(token);
-                    var claudeUnavailable = Sessions
-                        .ClaudeRuntimeConfiguration.Capture(configuration.AppConfiguration)
+                    var runtimes = sessions.AcpRuntimes;
+                    var claudeUnavailable = runtimes[Sessions.ExternalRuntimeState.ClaudeCode]
                         .UnavailableReason(sessions);
                     return Results.Ok(
                         new JsonObject
@@ -57,6 +57,27 @@ internal sealed partial class WebUIChannel
                                     ["available"] = claudeUnavailable is null,
                                     ["reason"] = claudeUnavailable,
                                 },
+                                // Configured ACP runtimes, offered as creation choices by name.
+                                // The built-in Claude Code runtime is reported above.
+                                ["acpRuntimes"] = new JsonArray(
+                                    runtimes
+                                        .Values.Where(runtime =>
+                                            runtime.Name != Sessions.ExternalRuntimeState.ClaudeCode
+                                        )
+                                        .Select(runtime =>
+                                        {
+                                            var reason = runtime.UnavailableReason(sessions);
+                                            return (JsonNode)
+                                                new JsonObject
+                                                {
+                                                    ["name"] = runtime.Name,
+                                                    ["label"] = runtime.Label,
+                                                    ["available"] = reason is null,
+                                                    ["reason"] = reason,
+                                                };
+                                        })
+                                        .ToArray()
+                                ),
                                 ["managedChannels"] = configuration.ManagedChannels is not null,
                                 ["externalChannelMessage"] =
                                     "External channels are not running in this host.",
@@ -146,11 +167,16 @@ internal sealed partial class WebUIChannel
                     installation["payload"] = WebUiContract.Models(sessions.Models);
                     if (firstRun)
                     {
-                        installation["firstSessionId"] = await EnsureFirstRunSessionAsync(
-                            locale,
-                            request.Headers.AcceptLanguage.ToString()
-                        );
-                        await RecordFirstRunWebUiDefaultsAsync();
+                        // With the mode choice pending, the choice creates the first topic and
+                        // its welcome; otherwise the welcome is created now, as before.
+                        var choicePending = await RecordFirstRunWebUiDefaultsAsync();
+                        installation["modeChoicePending"] = choicePending;
+                        installation["firstSessionId"] = choicePending
+                            ? null
+                            : await EnsureFirstRunSessionAsync(
+                                locale,
+                                request.Headers.AcceptLanguage.ToString()
+                            );
                     }
                     return Results.Ok(JsonData.WebNode(installation));
                 }
@@ -279,12 +305,17 @@ internal sealed partial class WebUIChannel
 
     // A model configuration is already installed; a failed welcome must not report the
     // save as failed. The installation keeps working without the default Session.
-    private async Task<string?> EnsureFirstRunSessionAsync(string? locale, string? acceptLanguage)
+    private async Task<string?> EnsureFirstRunSessionAsync(
+        string? locale,
+        string? acceptLanguage,
+        bool simple = false
+    )
     {
         try
         {
             return await sessions.EnsureFirstRunSessionAsync(
-                FirstRunWelcome.Language(locale, acceptLanguage)
+                FirstRunWelcome.Language(locale, acceptLanguage),
+                simple
             );
         }
         catch (Exception error)

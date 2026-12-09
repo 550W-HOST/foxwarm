@@ -145,6 +145,40 @@ internal sealed partial class SessionCatalog
         }
     }
 
+    /// <summary>Unarchived top-level Sessions of one Agent, most recent first.</summary>
+    internal JsonObject[] AgentRoots(string agent, int limit)
+    {
+        lock (gate)
+            return Rows(
+                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $p1",
+                    agent,
+                    limit
+                )
+                .ToArray();
+    }
+
+    /// <summary>
+    /// The Sessions of a subtree, its root included, whose persisted projection holds open
+    /// questions or pending approvals; most recent first.
+    /// </summary>
+    internal string[] SubtreeQuestionSessions(string root, int limit)
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            var sql =
+                DescendantCte
+                + "SELECT c.session_id FROM session_catalog c JOIN subtree s ON s.session_id=c.session_id WHERE json_extract(c.metadata_json,'$.meta.questions.open')>0 ORDER BY c.recent_rank,c.session_id LIMIT $p1";
+            using var command = Command(db!, sql, root, limit);
+            using var reader = command.ExecuteReader();
+            var result = new List<string>();
+            while (reader.Read())
+                result.Add(reader.GetString(0));
+            QueryObserved?.Invoke(sql, result.Count);
+            return result.ToArray();
+        }
+    }
+
     public CatalogPage Page(
         string mode,
         int limit,

@@ -193,17 +193,21 @@ const normalizeMessageUsage = (value: unknown): NormalizedTokenUsage | null => {
 
 const getModelMessageUsage = (msg: Message) => msg.role === 'model' ? normalizeMessageUsage(msg.__meta?.usage) : null
 
-const formatUsageModel = (msg: Message): string => {
-  const modelId = typeof msg.__meta?.modelId === 'string' && msg.__meta.modelId.trim()
-    ? msg.__meta.modelId.trim()
-    : null
-  const virtualModelKey = typeof msg.__meta?.virtualModelKey === 'string' && msg.__meta.virtualModelKey.trim()
-    ? msg.__meta.virtualModelKey.trim()
-    : null
+const metaText = (value: unknown): string | null =>
+  typeof value === 'string' && value.trim() ? value.trim() : null
 
-  if (virtualModelKey) return `${virtualModelKey} → ${modelId || t('timeline.usage.unavailable')}`
-  return modelId || t('timeline.usage.unavailable')
+/** One response's model attribution: the concrete model with its recorded effort token, if any. */
+export const formatUsageModel = (msg: Message): string => {
+  const modelId = metaText(msg.__meta?.modelId)
+  const effort = metaText(msg.__meta?.effort)
+  const virtualModelKey = metaText(msg.__meta?.virtualModelKey)
+  const model = modelId ? (effort ? `${modelId} (${effort})` : modelId) : t('timeline.usage.unavailable')
+
+  return virtualModelKey ? `${virtualModelKey} → ${model}` : model
 }
+
+/** A group lists each distinct model attribution once, in first-seen order. */
+export const formatUsageModels = (models: string[]): string => [...new Set(models)].join(' • ')
 
 const getUsageTimestamp = (msg: Message): number | null | 'invalid' => {
   const timestamp = msg.__meta?.timestamp

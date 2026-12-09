@@ -167,12 +167,75 @@ internal sealed partial class QQBotChannel
                 .OfType<JsonObject>()
                 .Any(entry => entry["is_you"]?.ToJsonText() == "true");
 
+    // `<@member_openid>`, `<@all>` in groups; `<@user_id>` or `<@!user_id>` in guilds.
+    [GeneratedRegex(@"<@!?([A-Za-z0-9_-]{1,128})>")]
+    private static partial Regex MentionToken();
+
+    [GeneratedRegex(@"^\s*<@!?([A-Za-z0-9_-]{1,128})>")]
+    private static partial Regex LeadingMention();
+
+    // Content as the user meant it: leading mentions of this bot are removed, so a command after
+    // "@bot" is still a command, and other mention tokens read as @name where QQ names them.
+    // A token is this bot when the event's mention data marks it `is_you`, when it is the READY
+    // user ID, or, in a GROUP_AT_MESSAGE_CREATE (which always mentions this bot and lists every
+    // other mentioned member), when no mention entry names it.
+    private string Mentions(string type, JsonObject body, string content)
+    {
+        if (!content.Contains("<@", StringComparison.Ordinal))
+            return content;
+        var self = new HashSet<string>(StringComparer.Ordinal);
+        var others = new HashSet<string>(StringComparer.Ordinal);
+        var names = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in (body["mentions"] as JsonArray ?? []).Take(64).OfType<JsonObject>())
+        {
+            var you = entry["is_you"]?.ToJsonText() == "true";
+            var name = Scalar(entry["member_nickname"]) ?? Scalar(entry["username"]);
+            foreach (var key in new[] { Scalar(entry["member_openid"]), Scalar(entry["id"]) })
+            {
+                if (key is null)
+                    continue;
+                (you ? self : others).Add(key);
+                if (name is not null)
+                    names.TryAdd(key, name);
+            }
+        }
+        lock (stateGate)
+            if (selfId is not null)
+                self.Add(selfId);
+        bool Self(string key) =>
+            self.Contains(key)
+            || type == "GROUP_AT_MESSAGE_CREATE" && key != "all" && !others.Contains(key);
+        var stripped = false;
+        while (LeadingMention().Match(content) is { Success: true } leading)
+        {
+            if (!Self(leading.Groups[1].Value))
+                break;
+            content = content[leading.Length..];
+            stripped = true;
+        }
+        if (stripped)
+            content = content.TrimStart();
+        return MentionToken()
+            .Replace(
+                content,
+                token =>
+                {
+                    var key = token.Groups[1].Value;
+                    return key == "all" ? "@all"
+                        : names.TryGetValue(key, out var name) ? "@" + name
+                        : token.Value;
+                }
+            );
+    }
+
     internal Task RouteInboundAsync(string type, JsonObject body)
     {
         var inbound = Identity(type, body);
         if (inbound is null)
             return Task.CompletedTask;
         var content = Text(body["content"]) ?? "";
+        if (inbound.Kind != "c2c")
+            content = Mentions(type, body, content);
         var attachments = body["attachments"] as JsonArray ?? [];
         if (
             string.IsNullOrWhiteSpace(content)

@@ -73,6 +73,15 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Reissue (a token) | 重新签发 | Proposed |
 | Pairing code (the Foxwarm Node app's pairing link) | 配对码 | Proposed |
 | Foxwarm Node app | Foxwarm Node 应用 | Existing Android copy |
+| Proposal (a memory or skill change waiting for a decision) | 提案 | User decision, 2026-12-07 |
+| Review (of a Session, for lasting lessons) | 复盘 | User decision, 2026-12-07 |
+| Fact promotion | 事实提升 | User decision, 2026-12-07 |
+| Stale (a proposal that no longer applies) | 已过期 | User decision, 2026-12-07 |
+| Accept (a proposal) / accepted | 接受 / 已接受 | Proposed |
+| Reject (a proposal) / rejected | 驳回 / 已驳回 | Proposed, as for approval requests |
+| Note (a proposal kind handed off as a Task) | 备忘 | Proposed |
+| Agent family (Agents linked by inheritance) | Agent 家族 | Proposed |
+| Evidence (of a proposal) | 依据 | Proposed |
 | Computer (the one a Node runs on) | 电脑 | Proposed |
 | Platform (New nodes) | 平台 | Proposed |
 | Setup method / Other methods (New nodes) | 连接方式 / 其他方式 | Proposed; matches the existing "连接方式" intro |

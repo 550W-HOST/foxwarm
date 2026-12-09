@@ -867,6 +867,13 @@ internal sealed partial record OperationPlan(
                 case "agent-or-caller":
                     value = ChildAgent();
                     return value is not null;
+                case "named-agent":
+                    // An Agent named by agentName, else the caller's.
+                    value =
+                        SessionWait.Text(args["agentName"])?.Trim() is { Length: > 0 } named
+                            ? named
+                            : facts?.Agent;
+                    return value is not null;
                 case "skill-agent":
                     value = facts?.Agent is string skillCaller
                         ? Foxwarm.Skills.RequestedAgent(SessionWait.Text(args["agentName"]), skillCaller)
@@ -1251,6 +1258,22 @@ internal sealed partial record OperationPlan(
                                 "builtin",
                                 "view_session",
                                 new JsonObject { ["sessionId"] = probe }
+                            )
+                        );
+                    break;
+                case (_, "target-view"):
+                    // review_session of another Session views it first; the caller's own needs
+                    // no view (aliases resolve at run time).
+                    if (
+                        Text("sessionId")?.Trim() is { Length: > 0 } reviewed
+                        && facts?.SessionTarget?.Id != facts?.Session
+                    )
+                        yield return Planned(
+                            request: new(
+                                "view_session",
+                                "builtin",
+                                "view_session",
+                                new JsonObject { ["sessionId"] = reviewed }
                             )
                         );
                     break;

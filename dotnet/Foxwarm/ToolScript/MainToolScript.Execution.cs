@@ -480,7 +480,9 @@ internal sealed partial class MainToolScript
             {
                 record["status"] = error is OperationCanceledException ? "cancelled" : "failed";
                 record["error"] =
-                    error is OperationCanceledException && detach is not null && detachedClosing
+                    error is OperationCanceledException
+                        && (context.Shutdown.IsCancellationRequested
+                            || detach is not null && detachedClosing)
                         ? ShutdownCancellation
                         : error.Message;
                 record.Remove("lastResult");

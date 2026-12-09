@@ -66,6 +66,38 @@ internal sealed partial class SessionManager
                 );
             switch (name)
             {
+                case "export_agent":
+                {
+                    Keys(args, ["agentName", "out", "journal", "wait"], ["agentName", "out"]);
+                    var wait = SessionWait.Number(args["wait"]) ?? 0;
+                    if (
+                        !double.IsFinite(wait)
+                        || wait < 0
+                        || wait > TimeSpan.MaxValue.TotalSeconds - 1
+                    )
+                        throw new InvalidDataException("Invalid wait in seconds.");
+                    return (
+                        await ExportAgentAsync(
+                            RequiredString(args, "agentName"),
+                            RequiredString(args, "out"),
+                            (bool?)args["journal"] ?? false,
+                            TimeSpan.FromSeconds(wait),
+                            semanticCaller.Value ?? default,
+                            source,
+                            args
+                        ),
+                        false
+                    );
+                }
+                case "unfreeze_agent":
+                {
+                    Keys(args, ["agentName"], ["agentName"]);
+                    await UnfreezeAgentAsync(
+                        RequiredString(args, "agentName"),
+                        semanticCaller.Value ?? default
+                    );
+                    return (Output("Agent unfrozen."), false);
+                }
                 case "move_session":
                     return (
                         await MoveIdentityAsync(
@@ -282,7 +314,7 @@ internal sealed partial class SessionManager
                         );
                     RequireCreationParent(source.Agent, OptionalString(args, "parentSessionId"));
                     var settings = source.Entry.Snapshot().AuthorityEnvelope;
-                    var runtime = ClaudeRuntimeState.ValidateSelection(
+                    var runtime = ExternalRuntimeState.ValidateSelection(
                         args["runtime"],
                         args.ContainsKey("runtime")
                     );
@@ -290,7 +322,7 @@ internal sealed partial class SessionManager
                         settings,
                         forceModel,
                         suggestedModel,
-                        ignoreSuggested: runtime == ClaudeRuntimeState.Kind
+                        ignoreSuggested: ExternalRuntimeState.IsExternalSelection(runtime)
                     );
                     var created = await CreateNamedAsync(
                         agentName,
@@ -360,7 +392,7 @@ internal sealed partial class SessionManager
                             fork,
                             taskId,
                             initialNode,
-                            runtime: ClaudeRuntimeState.ValidateSelection(
+                            runtime: ExternalRuntimeState.ValidateSelection(
                                 args["runtime"],
                                 args.ContainsKey("runtime")
                             ),

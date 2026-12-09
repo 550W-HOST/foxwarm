@@ -150,6 +150,7 @@ public sealed partial class SessionSaveLane
     {
         var slot = receiptSlot ?? ExternalEventReceipts;
         var uncertainExternalReceipts = uncertainReceipts[slot.Key];
+        using var input = entry.InputAdmission?.Invoke();
         using var accepted = entry.AdmitMutation();
         var admitted = false;
         var declined = false;

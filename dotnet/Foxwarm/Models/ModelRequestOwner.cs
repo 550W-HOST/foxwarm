@@ -383,6 +383,12 @@ internal sealed class ModelRequestOwner(
                         HistoryBaseEffort = MessageEffort.BaseEffort(records, leaf.Key) ?? effort,
                     };
                 }
+                // Attribution of the finished response, like its model; never request input.
+                var responseEffort = MessageEffort.Response(
+                    options,
+                    history.Messages,
+                    leaf.ProviderType == "anthropic"
+                );
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
@@ -515,6 +521,10 @@ internal sealed class ModelRequestOwner(
                                     meta["llmRequestId"] = currentJournalRequestId;
                                 meta["llmAttempt"] = currentJournalAttempt;
                                 meta["modelId"] = leaf.Key;
+                                if (responseEffort is null)
+                                    meta.Remove("effort");
+                                else
+                                    meta["effort"] = responseEffort;
                                 if (request is not null)
                                     meta["virtualModelKey"] = route.Key;
                                 return await commitAssistantSegment(message, deliver)
@@ -562,6 +572,10 @@ internal sealed class ModelRequestOwner(
                             ["durationMs"] = duration,
                         };
                         meta["modelId"] = attributedModel;
+                        if (responseEffort is null)
+                            meta.Remove("effort");
+                        else
+                            meta["effort"] = responseEffort;
                         if (currentJournalRequestId is not null)
                         {
                             meta["llmRequestId"] = currentJournalRequestId;
@@ -779,7 +793,8 @@ internal sealed class ModelRequestOwner(
                     succeeded = true;
                     return result;
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException error)
+                    when (error is SessionTurnShutdownException || cancellationToken.IsCancellationRequested)
                 {
                     await RecordFailedAttemptAsync(
                         "abort",

@@ -138,6 +138,18 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     await page.click('button[aria-label="Send message"]')
     await page.waitForFunction(() => document.getElementById('foxwarm-demo-notice')?.textContent === 'Demo mode — read-only' && document.getElementById('foxwarm-demo-notice').style.opacity === '1', { timeout: 5000 })
 
+    // Proposals: nothing open and review off everywhere; turning review on is refused like
+    // the other writes and leaves the switch off.
+    const noticeShown = () => page.waitForFunction(() => document.getElementById('foxwarm-demo-notice')?.style.opacity === '1', { timeout: 5000 })
+    await page.evaluate(() => { document.getElementById('foxwarm-demo-notice').style.opacity = '0'; location.hash = '#tab/system:proposals' })
+    await page.waitForSelector('[data-proposals-empty] [data-proposal-open-settings]', { visible: true })
+    await page.click('[data-proposal-open-settings]')
+    const reviewSwitch = '[data-proposal-agent-panel] [data-proposal-setting="review"]'
+    await page.waitForSelector(reviewSwitch, { visible: true })
+    await page.click(reviewSwitch)
+    await noticeShown()
+    assert.equal(await page.$eval(reviewSwitch, node => node.getAttribute('aria-checked')), 'false')
+
     // The WebUI logs the refused send as an ordinary failed request.
     assert.deepEqual(problems.filter(problem => !/Failed to send message \(403\)/.test(problem)), [])
   } finally {

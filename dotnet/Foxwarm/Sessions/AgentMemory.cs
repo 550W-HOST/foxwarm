@@ -22,7 +22,8 @@ internal sealed partial class AgentMemory(
     bool masterNode = true,
     // The hosted tenant profile the runtime builds prompts for, recorded beside each persisted
     // snapshot (persistentMemoryProfile); null in file mode, which records none.
-    string? profile = null
+    string? profile = null,
+    Func<bool>? simpleMode = null
 )
 {
     internal const string ProfileKey = "persistentMemoryProfile";
@@ -62,6 +63,28 @@ internal sealed partial class AgentMemory(
         ["exists"] = files.FileExists(null, FrameworkPrompt.LocalFileName),
     };
 
+    internal const string SimpleModeFileName = "simple-mode.md";
+
+    // The bundled simple-mode section beside the framework template.
+    private string? SimpleModeSectionPath() =>
+        frameworkTemplatePath is not null
+        && Path.GetDirectoryName(frameworkTemplatePath) is { } directory
+        && File.Exists(Path.Combine(directory, SimpleModeFileName))
+            ? Path.Combine(directory, SimpleModeFileName)
+            : null;
+
+    /// <summary>
+    /// Whether a Session's prompt carries the simple-mode section: a top-level Session of the
+    /// default Agent while the installation is in simple mode. Children never do.
+    /// </summary>
+    internal bool SimpleModeApplies(string agentName, bool topLevel) =>
+        topLevel && agentName == WebUiMode.DefaultAgent && simpleMode?.Invoke() == true;
+
+    /// <summary>Whether a Session authority describes a top-level Session.</summary>
+    internal static bool TopLevel(System.Text.Json.Nodes.JsonObject envelope) =>
+        SessionWait.Text(envelope["parentSessionId"]) is null;
+
+
     /// <summary>
     /// The framework prompt text an Agent's Sessions receive for <paramref name="modelId"/>, as
     /// <see cref="BuildAsync"/> places it before the installation additions. Null when there is none.
@@ -89,11 +112,12 @@ internal sealed partial class AgentMemory(
         string concreteModelId,
         CancellationToken cancellationToken = default,
         IReadOnlyList<string>? selection = null,
-        bool externalRuntime = false
+        string? externalRuntime = null,
+        bool topLevel = false
     )
     {
         var blocks = new StringBuilder();
-        var runtime = externalRuntime ? ClaudeRuntimeState.Kind : ConditionalMemory.FoxwarmRuntime;
+        var runtime = externalRuntime ?? ConditionalMemory.FoxwarmRuntime;
         if (selection is not null)
             await AppendSelectedAsync(
                 blocks,
@@ -132,6 +156,9 @@ internal sealed partial class AgentMemory(
                         runtime
                     )
                 );
+            if (SimpleModeApplies(agentName, topLevel) && SimpleModeSectionPath() is { } simplePath)
+                AppendBlock(blocks, "framework", "inherited", simplePath,
+                    FilterSource(await File.ReadAllTextAsync(simplePath, cancellationToken), concreteModelId, runtime));
             if (files.FileExists(null, FrameworkPrompt.LocalFileName))
                 AppendBlock(
                     blocks,
@@ -239,7 +266,7 @@ internal sealed partial class AgentMemory(
             directory.Length == 0 ? bodyText
             : bodyText.Length == 0 ? directory
             : bodyText + "\n\n" + directory;
-        if (externalRuntime)
+        if (externalRuntime is not null)
             return composed;
         var snapshot = ConditionalMemory.BuildCurrentModelSnapshot(concreteModelId, composed);
         var size = MemorySize.Measure(snapshot, models?.Capture());

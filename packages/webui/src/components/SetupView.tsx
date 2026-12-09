@@ -65,8 +65,11 @@ interface SetupViewProps {
   forced?: boolean
   onClose?: () => void
   onSetupChanged?: () => void
-  /** Receives each successful Models save receipt; a first-run save carries `firstSessionId`. */
-  onModelsSaved?: (receipt: { firstSessionId?: unknown }) => void
+  /**
+   * Receives each successful Models save receipt; a first-run save carries `firstSessionId`, and
+   * `modeChoicePending` when the mode choice will create the first topic instead.
+   */
+  onModelsSaved?: (receipt: { firstSessionId?: unknown; modeChoicePending?: unknown }) => void
   /** First run only: show the Foxwarm mark above the title (a window frame's title row shows it instead). */
   showBrand?: boolean
   focusModelsRequest?: number

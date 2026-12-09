@@ -20,6 +20,8 @@ export interface SessionQuestionsState {
   /** Latest request from a timeline card to open the dock on one question or approval. */
   dockRequest: { questionId: string; nonce: number } | null
   requestDock: (questionId: string) => void
+  /** A read-only view: cards show state only and offer no way to answer or decide. */
+  readOnly?: true
 }
 
 export const SessionQuestionsContext = createContext<SessionQuestionsState | null>(null)

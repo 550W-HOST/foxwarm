@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 
@@ -88,14 +90,70 @@ internal sealed partial class SessionManager
                 throw new InvalidOperationException(
                     "Session authority lifetime is no longer current."
                 );
+        var projection = SnapshotProjection(snapshot);
+        if (finalCatalogRows is { } batch)
+        {
+            batch.Enqueue(projection);
+            return;
+        }
         await Catalog
-            .PublishAuthorityAsync(SnapshotProjection(snapshot), slot.Creating && !slot.CatalogCreated)
+            .PublishAuthorityAsync(projection, slot.Creating && !slot.CatalogCreated)
             .ConfigureAwait(false);
         slot.CatalogCreated = true;
     }
 
+    // Only final strict saves publish here: admission, owner mutations, accepted turns,
+    // timers and ToolScript have drained. Collect bounded projections, never histories.
+    private volatile ConcurrentQueue<JsonObject>? finalCatalogRows;
+
+    private async Task SaveFinalOwnersAsync(SessionOwner[] owners)
+    {
+        foreach (var group in owners.Chunk(64))
+        {
+            var rows = new ConcurrentQueue<JsonObject>();
+            finalCatalogRows = rows;
+            Exception? saveError = null;
+            try
+            {
+                await Parallel.ForEachAsync(
+                    group,
+                    new ParallelOptions { MaxDegreeOfParallelism = 4 },
+                    async (owner, _) =>
+                    {
+                        if (!owner.Entry.Retired)
+                            await owner.Entry.SaveLane.SaveStrictAsync();
+                    }
+                );
+            }
+            catch (Exception error)
+            {
+                saveError = error;
+            }
+            finally
+            {
+                finalCatalogRows = null;
+            }
+            // The store also submits a projection on a known post-rename durability error.
+            // Publish every submitted row, including when another file failed before rename.
+            try
+            {
+                Catalog.PublishFinalAuthorities(rows.ToArray());
+            }
+            catch (Exception error)
+            {
+                throw new AuthorityCommittedException(
+                    "Session authority committed, but final catalog publication failed.",
+                    saveError is null ? error : new AggregateException(saveError, error)
+                );
+            }
+            if (saveError is not null)
+                ExceptionDispatchInfo.Throw(saveError);
+        }
+    }
+
     private static SessionMetadata Metadata(JsonObject row)
     {
+        row = ExternalRuntimeState.Current(row);
         static long N(JsonNode? node) => (long)(SessionCatalog.Number(node) ?? 0);
         static string? T(JsonNode? node) => SessionCatalog.Text(node);
         return new(
@@ -114,7 +172,7 @@ internal sealed partial class SessionManager
             SessionCatalog.Flag(row["archived"]),
             SessionCatalog.Flag(row["pinned"]),
             SessionCatalog.Number(row["sidebarOrder"]),
-            T(row["runtime"]) == ClaudeRuntimeState.Kind
+            ExternalRuntimeState.IsExternalKind(T(row["runtime"]))
                 ? T(row["externalRuntime"]?["model"])
                 : T(row["model"]),
             T(row["effort"]),

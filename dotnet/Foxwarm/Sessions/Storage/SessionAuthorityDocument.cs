@@ -287,6 +287,9 @@ public sealed class SessionAuthorityDocument
 
     internal static void Validate(JsonObject root, string sessionId, string agent)
     {
+        // Every load path validates an owned root, so older runtime formats are rewritten here
+        // and saved in the current format.
+        ExternalRuntimeState.MigrateLegacy(root);
         var history =
             root["history"] as JsonArray
             ?? throw SessionAuthorityErrors.Invalid(
@@ -319,7 +322,7 @@ public sealed class SessionAuthorityDocument
                 "Only sessionStateVersion 1 is supported.",
                 "sessionStateVersion"
             );
-        ClaudeRuntimeState.ValidateAuthority(root);
+        ExternalRuntimeState.ValidateAuthority(root);
         if (
             root["persistentMemorySnapshot"] is not JsonValue memory
             || !memory.TryGetValue<string>(out _)

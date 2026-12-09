@@ -91,7 +91,7 @@ internal sealed partial class SessionManager
     internal string? DescribeCreationModel(CreationModelPlan plan, SessionOwner created)
     {
         var envelope = created.Entry.Snapshot().AuthorityEnvelope;
-        if (SessionWait.Text(envelope["runtime"]) == ClaudeRuntimeState.Kind)
+        if (ExternalRuntimeState.IsExternalKind(SessionWait.Text(envelope["runtime"])))
             return null;
         var rawModel = SessionWait.Text(envelope["model"]);
         var key =

@@ -49,6 +49,8 @@ export default {
   'questions.dock.questions': { one: 'Open question', other: '{count} open questions' },
   'questions.dock.requests': '{count} open requests',
   'questions.dock.tabs': 'Open requests',
+  'questions.dock.questionFrom': 'Asked by {name}',
+  'questions.dock.approvalFrom': '“{name}” needs your approval',
   'questions.agentKeepsWorking': 'The agent keeps working while this is open.',
   'questions.skipped': { one: 'Skipped the question', other: 'Skipped the questions' },
 } as const

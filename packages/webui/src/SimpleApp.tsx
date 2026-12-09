@@ -1,0 +1,174 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
+import { SquarePen, X } from 'lucide-react'
+import Chat from './components/Chat'
+import SimpleMenu from './components/SimpleMenu'
+import SimpleTopicPanel from './components/SimpleTopicPanel'
+import ChildConversationPanel from './components/ChildConversationPanel'
+import { progressCardName } from './components/ProgressCards'
+import { FoxwarmMark } from './components/FoxwarmMark'
+import { WebUiImageSessionContext } from './components/ImageParts'
+import { useChatPreferences, useMobileChatViewport } from './chatPreferences'
+import { useTheme } from './theme/useTheme'
+import { useI18n } from './i18n/react'
+import { API_BASE_PATH } from './config'
+import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
+import { saveWebUiMode } from './webUiMode'
+import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
+import { useTopicSubtree } from './useTopicSubtree'
+import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
+
+const SetupView = lazy(() => import('./components/SetupView'))
+
+const STATE_KEYS = {
+  running: 'simple.background.state.running',
+  waiting: 'simple.background.state.waiting',
+  done: 'simple.background.state.done',
+  failed: 'simple.background.state.failed',
+  stopped: 'simple.background.state.stopped',
+} as const
+
+/**
+ * Simple mode: one page with the current topic's conversation. A topic is a top-level Session
+ * of the default Agent; its background work shows as progress cards above the input, and the
+ * questions and approvals of the whole topic share one dock. Everything else stays in full mode.
+ */
+export default function SimpleApp() {
+  useTheme()
+  const { t } = useI18n()
+  const preferences = useChatPreferences()
+  const isMobile = useMobileChatViewport()
+  const [topicId, setTopicId] = useState<string | null>(null)
+  const [topicName, setTopicName] = useState<string | null>(null)
+  const [startError, setStartError] = useState<string | null>(null)
+  const [creating, setCreating] = useState(false)
+  const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
+  const [setupNonce, setSetupNonce] = useState(0)
+  const [branding, setBranding] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
+  const { subtree, reload } = useTopicSubtree(topicId)
+  const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
+  useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
+  const updateCardMemory = useCallback((change: (memory: CardMemory) => CardMemory) => {
+    if (!topicId) return
+    setCardMemory(current => {
+      const next = change(current)
+      if (next !== current) storeCardMemory(topicId, next)
+      return next
+    })
+  }, [topicId])
+  const noteUserInput = useCallback((at: number) => updateCardMemory(memory => at > memory.since ? { ...memory, since: at } : memory), [updateCardMemory])
+  const openCard = useCallback((session: SubtreeSession) => {
+    setOpenChild(session)
+    const state = progressState(session)
+    if (state === 'failed' || state === 'stopped') updateCardMemory(memory => ({ ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? 0 } }))
+  }, [updateCardMemory])
+
+  const openTopic = useCallback((sessionId: string) => {
+    setTopicId(sessionId)
+    setOpenChild(null)
+    storeTopic(sessionId)
+  }, [])
+
+  const newTopic = useCallback(async () => {
+    setCreating(true)
+    setStartError(null)
+    try { openTopic(await createTopic()); setTopicName(null) }
+    catch { setStartError(t('simple.newTopicFailed')) }
+    finally { setCreating(false) }
+  }, [openTopic, t])
+
+  // Open the remembered topic, otherwise the newest; an installation without one starts one.
+  useEffect(() => {
+    let active = true
+    fetchTopics(20).then(topics => {
+      if (!active) return
+      const chosen = chooseTopic(topics, loadStoredTopic())
+      if (chosen) { openTopic(chosen); setTopicName(topics.find(topic => topic.id === chosen)?.displayName || null) }
+      else void newTopic()
+    }).catch(() => { if (active) setStartError(t('simple.menu.topicsFailed')) })
+    return () => { active = false }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  useEffect(() => {
+    let active = true
+    fetch(`${API_BASE_PATH}/webui/settings`).then(response => response.ok ? response.json() : null)
+      .then(data => { if (active && data) setBranding(normalizeWebUiBranding(data.settings)) }).catch(() => {})
+    return () => { active = false }
+  }, [])
+
+  // Idle and question notifications follow the topic only; background work reports through it.
+  const notified = useMemo(() => subtree?.root ? [subtree.root as SessionIdleNotificationSession] : [], [subtree?.root])
+  const visibleTopic = useMemo(() => topicId ? [topicId] : [], [topicId])
+  useSessionIdleNotifications(notified, { visibleSessionIds: visibleTopic, onOpenSession: openTopic })
+
+  const rootName = subtree?.root?.displayName?.trim() || topicName?.trim() || ''
+  const title = rootName || t('simple.header.untitled')
+  useEffect(() => {
+    const instance = branding.instanceName.trim()
+    document.title = instance ? `${instance} · Foxwarm` : 'Foxwarm'
+  }, [branding.instanceName])
+
+  // A card's view follows the card: it closes when that work leaves the topic.
+  const child = openChild ? subtree?.sessions.find(session => session.id === openChild.id) ?? openChild : null
+  const closeChild = useCallback(() => setOpenChild(null), [])
+
+  const switchToFull = useCallback(async () => {
+    // Full mode opens on this conversation.
+    const previous = window.location.hash
+    if (topicId) window.history.replaceState(null, '', `#session/${encodeURIComponent(topicId)}`)
+    try { await saveWebUiMode('full') }
+    catch (error) { window.history.replaceState(null, '', previous || window.location.pathname + window.location.search); throw error }
+  }, [topicId])
+
+  const setupRequest = useMemo(() => ({ tab: 'models' as const, nonce: setupNonce }), [setupNonce])
+
+  const aboveInput = useMemo(() => (
+    <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
+  ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
+
+  return (
+    <div data-simple-app className="foxwarm-fixed-viewport-shell flex h-full min-h-0 flex-col overflow-hidden bg-fw-canvas">
+      <header data-simple-header data-frame-row="inline" data-frame-drag className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2">
+        <FoxwarmMark className="h-6 w-6 shrink-0" />
+        <h1 data-simple-topic-title className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fw-text-strong" title={title}>{title}</h1>
+        <button type="button" data-simple-new-topic disabled={creating} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={t('simple.header.newTopic')}
+          className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm text-fw-text-strong hover:bg-fw-hover disabled:opacity-50 ${isMobile ? 'w-9' : 'border border-fw-border px-3'}`}>
+          <SquarePen className="h-4 w-4" aria-hidden="true" />
+          {!isMobile && <span>{t('simple.header.newTopic')}</span>}
+        </button>
+        <SimpleMenu currentTopicId={topicId} onOpenTopic={sessionId => { openTopic(sessionId); setTopicName(null) }} onOpenModels={() => setSetupNonce(value => value + 1)} onSwitchToFull={switchToFull} />
+      </header>
+      {startError && <div role="alert" className="shrink-0 bg-fw-danger-surface px-4 py-2 text-sm text-fw-danger">{startError}</div>}
+      <main className="min-h-0 flex-1">
+        {topicId ? (
+          <WebUiImageSessionContext.Provider value={topicId}>
+            <Chat key={topicId} sessionId={topicId} canonicalSessionId={topicId} sessionDisplayName={title} surface="simple" aboveInput={aboveInput} onLatestUserInput={noteUserInput}
+              sendKeyMode={preferences.sendKeyMode} onSendKeyModeChange={preferences.setSendKeyMode} timelineView="conversation" showUsageBadge={false}
+              showUserMessageMetadata={false} showInterAgentMessages={false} showCommentary={preferences.showCommentary} fullWidth={preferences.fullWidth}
+              onOpenModelSettings={() => setSetupNonce(value => value + 1)} />
+          </WebUiImageSessionContext.Provider>
+        ) : !startError ? <div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div> : null}
+      </main>
+      {child && (
+        <ChildConversationPanel sessionId={child.id} name={progressCardName(child, t('simple.background.untitled'))} stateLabel={t(STATE_KEYS[progressState(child)])}
+          isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} />
+      )}
+      {setupNonce > 0 && (
+        <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
+          <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>
+            <button type="button" data-simple-setup-close onClick={() => setSetupNonce(0)} aria-label={t('common.close')} title={t('common.close')} className="inline-flex h-9 w-9 items-center justify-center rounded-full text-fw-text hover:bg-fw-hover">
+              <X className="h-5 w-5" aria-hidden="true" />
+            </button>
+          </div>
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
+              <SetupView tabRequest={setupRequest} webUiSettings={branding}
+                onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setBranding)}
+                onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setBranding)} />
+            </Suspense>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

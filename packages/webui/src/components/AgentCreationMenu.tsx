@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, X } from 'lucide-react'
 import { makeApiUrl } from '../config'
-import { agentStartLocation, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary } from '../agentCreation'
+import { agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
@@ -23,7 +23,7 @@ interface AgentCreationMenuProps {
   triggerLabel?: string
   triggerClassName?: string
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code', parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
   creationRequest?: SessionCreationRequest | null
   onCreationRequestHandled?: () => void
   /**
@@ -55,8 +55,10 @@ export default function AgentCreationMenu({
   const [installDefaultNode, setInstallDefaultNode] = useState<string | null>(null)
   const [sessionAgent, setSessionAgent] = useState('')
   const [sessionId, setSessionId] = useState('')
-  const [runtime, setRuntime] = useState<'foxwarm' | 'claude-code'>('foxwarm')
-  const [claudeAvailable, setClaudeAvailable] = useState(false)
+  const [runtime, setRuntime] = useState<SessionRuntimeSelection>('foxwarm')
+  const [externalChoices, setExternalChoices] = useState<RuntimeChoice[]>(() => runtimeChoices(null))
+  const selectedExternal = externalChoices.find(choice => choice.value === runtime)
+  const runtimeUnavailable = runtime !== 'foxwarm' && selectedExternal?.available !== true
   const [parent, setParent] = useState<SessionCreationRequest['parent'] | null>(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
@@ -126,12 +128,12 @@ export default function AgentCreationMenu({
   useEffect(() => {
     if (mode !== 'session') return
     const controller = new AbortController()
-    // Claude Code stays unavailable until this opening's check confirms it.
-    setClaudeAvailable(false)
+    // External runtimes stay unavailable until this opening's check confirms them.
+    setExternalChoices(runtimeChoices(null))
     void fetch(makeApiUrl('/setup/status'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(payload => {
-        if (!controller.signal.aborted) setClaudeAvailable(payload?.capabilities?.claudeCode?.available === true)
+        if (!controller.signal.aborted) setExternalChoices(runtimeChoices(payload?.capabilities))
       })
       .catch(() => {})
     return () => controller.abort()
@@ -143,7 +145,7 @@ export default function AgentCreationMenu({
     void fetch(makeApiUrl('/setup/status'), { signal: controller.signal })
       .then(response => response.ok ? response.json() : null)
       .then(payload => {
-        if (payload && !controller.signal.aborted) setAlternativeRuntime(payload.capabilities?.claudeCode?.available === true)
+        if (payload && !controller.signal.aborted) setAlternativeRuntime(runtimeChoices(payload.capabilities).some(choice => choice.available))
       })
       .catch(() => {})
     return () => controller.abort()
@@ -172,7 +174,7 @@ export default function AgentCreationMenu({
     setSessionId('')
     setRuntime('foxwarm')
     setMoreOptionsOpen(false)
-    setClaudeAvailable(false)
+    setExternalChoices(runtimeChoices(null))
     setError('')
   }
 
@@ -184,7 +186,7 @@ export default function AgentCreationMenu({
 
   const openAgentModal = () => {
     setMode('agent')
-    setClaudeAvailable(false)
+    setExternalChoices(runtimeChoices(null))
     setAgentId('')
     setAgentSettings(EMPTY_AGENT_SETTINGS)
     setError('')
@@ -213,8 +215,8 @@ export default function AgentCreationMenu({
       }
     } else if (mode === 'session') {
       if (!sessionAgent) return setError(t('agentCreation.error.chooseAgent'))
-      if (runtime === 'claude-code' && !claudeAvailable) {
-        return setError(t('agentCreation.error.claudeUnavailable'))
+      if (runtimeUnavailable) {
+        return setError(t('agentCreation.error.runtimeUnavailable', { name: selectedExternal?.label ?? runtime }))
       }
       const validationError = validateSessionId(sessionId)
       if (validationError) return setError(validationError)
@@ -350,9 +352,9 @@ export default function AgentCreationMenu({
                 </label>
                 <label className="block text-sm font-medium text-fw-text-strong">
                   {t('agentCreation.runtime')}
-                  <Select aria-label={t('agentCreation.runtimeLabel')} value={runtime} onChange={value => setRuntime(value as 'foxwarm' | 'claude-code')} className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 font-normal text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" options={[
+                  <Select aria-label={t('agentCreation.runtimeLabel')} value={runtime} onChange={value => setRuntime(value)} className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-surface px-3 py-2 font-normal text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text-strong" options={[
                     { value: 'foxwarm', label: 'Foxwarm' },
-                    { value: 'claude-code', label: claudeAvailable ? 'Claude Code' : t('agentCreation.claudeUnavailableOption'), disabled: !claudeAvailable },
+                    ...externalChoices.map(choice => ({ value: choice.value, label: choice.available ? choice.label : t('agentCreation.runtimeUnavailableOption', { name: choice.label }), disabled: !choice.available })),
                   ]} />
                 </label>
                   </div>
@@ -364,7 +366,7 @@ export default function AgentCreationMenu({
 
             <div className="mt-5 flex justify-end gap-2">
               <button type="button" onClick={closeDialog} disabled={loading} className="rounded-lg px-3 py-2 text-sm text-fw-text hover:bg-fw-hover disabled:opacity-50 dark:text-fw-text dark:hover:bg-fw-hover">{t('common.cancel')}</button>
-              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || (runtime === 'claude-code' && !claudeAvailable)))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
+              <button ref={createButtonRef} type="submit" disabled={loading || (mode === 'session' && (agents.length === 0 || runtimeUnavailable))} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:cursor-not-allowed disabled:opacity-50">
                 {loading ? t('agentCreation.creating') : t('agentCreation.create')}
               </button>
             </div>

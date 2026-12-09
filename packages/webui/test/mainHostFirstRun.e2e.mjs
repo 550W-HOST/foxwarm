@@ -3,9 +3,9 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { clickSaveModels, createHostFixture, openModelsYaml, until } from './mainHostFixture.mjs'
 
-// First run shows only the Models step; its save creates `main` with its welcome and opens it
-// at the start of the welcome in place of Setup, and the conversation follows the latest
-// message once it moves on.
+// First run shows only the Models step, then the mode choice; choosing full mode creates `main`
+// with its welcome and opens it at the start of the welcome in place of Setup, and the
+// conversation follows the latest message once it moves on.
 const raw = 'default: local/wire\nproviders:\n  local:\n    providerType: openai-completions\n    baseUrl: http://127.0.0.1:1/v1\n    apiKey: synthetic-provider-token\n    models: [wire]\n'
 
 const viewport = page => page.$eval('.foxwarm-chat-messages', container => {
@@ -40,6 +40,11 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     await page.keyboard.sendCharacter(raw.replaceAll('\n', '\r\n'))
     await clickSaveModels(page)
     await until(async () => (await readFile(fixture.modelPath, 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === raw, 'first-run Models saved')
+    // The mode choice creates the welcome; until then there is no Session.
+    await page.waitForSelector('[data-mode-choice]', { timeout: 15_000 })
+    assert.equal((await fixture.api('GET', '/api/sessions/main/state')).status, 404)
+    await page.click('[data-mode-option="full"]')
+    await page.click('[data-mode-choice-continue]')
     // The welcome replaces Setup: it is the active tab and Setup is closed.
     await page.waitForFunction(() => location.hash === '#tab/' + encodeURIComponent('chat:main')
       && document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main'

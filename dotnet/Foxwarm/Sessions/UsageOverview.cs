@@ -121,14 +121,22 @@ internal sealed class UsageOverview : IAsyncDisposable
 
     private async Task RunBackfillAsync()
     {
+        // The first pass starts before HTTP and runs beside it; its record shows the overlap.
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        long rows = 0;
+        string Progress() =>
+            $"elapsedMs={MainPhaseTimeline.ElapsedMilliseconds(started)}, rows={rows}.";
         while (true)
         {
             try
             {
-                await journal.BackfillUsageAsync(stop).ConfigureAwait(false);
+                await journal
+                    .BackfillUsageAsync(stop, written: count => rows += count)
+                    .ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
+                Console.WriteLine("Usage ledger backfill stopped for shutdown: " + Progress());
                 return;
             }
             catch (Exception error)
@@ -142,7 +150,10 @@ internal sealed class UsageOverview : IAsyncDisposable
             lock (gate)
             {
                 if (!rerun || stop.IsCancellationRequested)
+                {
+                    Console.WriteLine("Usage ledger backfill finished: " + Progress());
                     return;
+                }
                 rerun = false;
             }
         }

@@ -18,6 +18,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-session-list](../units/webui-session-list.md) — hierarchy, search, order, pinning, and drag behavior.
 - [webui-sidebar-navigation](../units/webui-sidebar-navigation.md) — the Sidebar navigation row, the Nodes menu and the rail entries.
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.
+- [webui-simple-mode](../units/webui-simple-mode.md) — one-conversation mode: mode setting and first-run choice, topics, progress cards with read-only views, the topic's subtree dock and the behaviour prompt section.
 - [webui-session-question-hint](../units/webui-session-question-hint.md) — floating hint that leads back to the scrolled-away `Needs your answer` section.
 - [webui-nodes](../units/webui-nodes.md) — System's Nodes section: Node directory, status, Session placement and onboarding.
 - [webui-node-previews](../units/webui-node-previews.md) — a Node's port list, opening private HTTP previews in a new window, and the `preview-enter` sign-in bounce.
@@ -26,6 +27,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-chat](../units/webui-chat.md) — per-session history, logical realtime events, sending/commands, ASR, and viewport state.
 - [webui-chat-viewport](../units/webui-chat-viewport.md) — scrolling, follow intent, and viewport state.
 - [webui-tasks](../units/webui-tasks.md) — read-only bounded task Table/Board, details, manual refresh and singleton/popup navigation.
+- [webui-proposals](../units/webui-proposals.md) — memory and skill proposals: list, decisions including edit then accept, per-Agent review settings, and a Session's review bar.
 - [webui-logs](../units/webui-logs.md) — bounded fixed-file logger history, live tail, and approximate date navigation.
 - [webui-realtime](../units/webui-realtime.md) — one page-scoped multiplexed WebSocket, revisioned logical subscriptions, and server hub.
 - [webui-demo](../units/webui-demo.md) — separate static demo build that replays recorded API and realtime data read-only for the website.

@@ -37,8 +37,11 @@ Ongoing Agent inheritance selects reusable sources for later snapshots. One-time
 **Directly requested (2026-11-04).** Framework prompt updates must reach existing installations; installation instructions must survive them.
 
 - The bundled `templates/agents/00_SYSTEM.md` is the live base, read at snapshot build and never copied into the installation.
+- [2026-12-09] While the WebUI mode is simple, the default Agent's top-level Sessions also get the bundled `templates/agents/simple-mode.md` right after the base, as part of the stable snapshot ([D-webui-simple-mode](../units/webui-simple-mode.md#d-webui-simple-mode)).
 - Optional `<Agents root>/00_SYSTEM.local.md` holds installation additions, appended after the base for every Agent with the same raw-content and conditional treatment.
 - Earlier releases copied the template once to `<Agents root>/00_SYSTEM.md` (or the main Agent's `memory/00_SYSTEM.md`). Startup deletes unedited copies; an edited copy keeps its precedence, replaces the bundled base, and is reported in the startup log. Details: [session domain](../units/session-domain.md#d-framework-prompt-copy-retirement).
+
+[2026-12-06, user-approved] The framework prompt instructs Agents to record source-backed knowledge and explicitly stated standing preferences, omit transient setup failures and failed procedures in favor of fixes, and correct misleading Agent-owned skills or report misleading skills owned elsewhere.
 
 ### When do changed instructions reach the model?
 
@@ -87,6 +90,8 @@ The projection contract clarified on 2026-10-21 follows representation, not the 
 This makes current deletion and pruning visible while preserving continuous reading across compaction. It does not require Archive deletion or persistent per-message exclusion records.
 
 ### Actions and consequences
+
+`/review [range]` reads the Session's snapshot in a detached job and changes nothing in it: no history row, notice, busy state or prompt-cache change. Its outcome is posted to the conversation that asked and its proposals go to `/proposals` ([review job](../units/proposals.md#d-proposals-review-job)).
 
 `/session delete-messages N` removes up to N entries from the beginning of active history; a negative N removes that many from its end. Counts are active entries, not rendered bubbles, original Archive rows, or CTX descendants. A CTX is one active entry. The command is not permanent erasure of historical originals.
 

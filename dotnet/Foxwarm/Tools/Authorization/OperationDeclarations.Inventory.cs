@@ -61,6 +61,8 @@ internal static partial class OperationDeclarations
             "builtin:skill#primary",
             "builtin:set_agent_inherit#primary",
             "builtin:set_agent_rules#primary",
+            "builtin:export_agent#primary",
+            "builtin:unfreeze_agent#primary",
             "builtin:session#primary",
             "builtin:set_session_model#primary",
             "builtin:set_session_child_model#primary",
@@ -69,6 +71,17 @@ internal static partial class OperationDeclarations
         ),
         Site(Auth, "SecretFactsAsync", 1, Assess, "builtin:set_config#candidate-read"),
         Site(
+            "Proposals/ProposalTools.cs",
+            "AuthorizeAsync",
+            1,
+            Tool,
+            "builtin:proposals#memory-write",
+            "builtin:proposals#file-edit",
+            "builtin:proposals#file-create",
+            "builtin:proposals#handoff-task"
+        ),
+        Site("Proposals/ProposalTools.cs", "ReviewAsync", 1, Tool, "builtin:review_session#target-view"),
+        Site(
             Staging,
             "RequireCreationTargetAsync",
             1,
@@ -76,6 +89,7 @@ internal static partial class OperationDeclarations
             "builtin:create_timer#creation-target"
         ),
         Site(Auth, "SetAgentRulesAsync", 1, Tool, "builtin:set_agent_rules#primary"),
+        Site("Sessions/SessionManager.AgentExport.cs", "ExportAgentAsync", 1, Tool, "builtin:export_agent#publish"),
         Site(Auth, "AuthorizePromptFilesAsync", 1, Tool, "builtin:create_session#prompt-file-read"),
         Site(Auth, "InstallConfigAsync", 1, Tool, "builtin:set_config#primary", "builtin:set_config#install"),
         Site(Auth, "InstallConfigAsync", 2, Tool, "builtin:set_config#candidate-read"),

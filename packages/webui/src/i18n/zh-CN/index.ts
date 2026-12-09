@@ -17,6 +17,7 @@ import nodeSetup from './nodeSetup'
 import nodes from './nodes'
 import operator from './operator'
 import platformModels from './platformModels'
+import proposals from './proposals'
 import questions from './questions'
 import runtimeStatus from './runtimeStatus'
 import sequence from './sequence'
@@ -25,6 +26,7 @@ import sessionMenu from './sessionMenu'
 import sessionRow from './sessionRow'
 import sessionSelector from './sessionSelector'
 import sidebar from './sidebar'
+import simple from './simple'
 import status from './status'
 import system from './system'
 import systemActivity from './systemActivity'
@@ -41,6 +43,6 @@ import workbench from './workbench'
 import type { EnglishCatalog } from '../en'
 import type { Translation } from '../types'
 
-const zhCN: Translation<EnglishCatalog> = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...format, ...historySearch, ...language, ...login, ...previews, ...nodeSetup, ...nodes, ...operator, ...platformModels, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
+const zhCN: Translation<EnglishCatalog> = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...format, ...historySearch, ...language, ...login, ...previews, ...nodeSetup, ...nodes, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
 
 export default zhCN

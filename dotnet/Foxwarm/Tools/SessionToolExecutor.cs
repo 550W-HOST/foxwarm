@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 
 namespace Foxwarm.Tools;
@@ -25,7 +26,12 @@ internal sealed partial class SessionToolExecutor(
         invocation.Value?.Files
         ?? (workspace is WorkspaceTools ? sessions.IdentityWorkspace(hosted) : null);
 
-    internal ClaudeRuntimeRun? ExternalRun { get; set; }
+    internal ExternalRuntimeRun? ExternalRun { get; set; }
+
+    // A dispatch gate for detached read-only work (proposal reviews): calls whose resolved
+    // capability it doesn't admit, and calls that would ask for approval, get its fixed
+    // refusal without dispatch. Admitted calls keep the Session's ordinary authorization.
+    internal ToolDispatchGate? DispatchGate { get; init; }
 
     internal async Task AuthorizeAsync(
         ResolvedTool resolved,
@@ -36,7 +42,7 @@ internal sealed partial class SessionToolExecutor(
         void RequireRuntime()
         {
             if (
-                ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+                ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 && !unattended
             )
             {
@@ -44,7 +50,7 @@ internal sealed partial class SessionToolExecutor(
                     ExternalRun
                     ?? throw new InvalidOperationException("No current external runtime run.")
                 ).Require();
-                ClaudeRuntimeToolSupport.Require(hosted, sessions, resolved);
+                ExternalRuntimeToolSupport.Require(hosted, sessions, resolved);
             }
         }
         RequireRuntime();
@@ -63,7 +69,9 @@ internal sealed partial class SessionToolExecutor(
         // plan (stage B). Every later check inside the invocation passes an ask only for a
         // request a grant lists, and otherwise fails closed.
         var gate =
-            ToolApprovalScope.Current is { } scope && ReferenceEquals(scope.Owner, hosted)
+            DispatchGate is null
+            && ToolApprovalScope.Current is { } scope
+            && ReferenceEquals(scope.Owner, hosted)
                 ? scope
                 : null;
         if (gate is not null)
@@ -99,6 +107,8 @@ internal sealed partial class SessionToolExecutor(
                     ApprovalWorkingDirectory(resolved)
                 );
                 var record = await AwaitApprovalAsync(pending, token);
+                // The effect follows a wait of unbounded length: discover its Node again.
+                NodeProviderRegistry.ForgetToolCallResolution();
                 if (invocation.Value is { } current)
                     current.Approval = SessionManager.ApprovalMeta(record);
                 gate.Add(SessionManager.ApprovalOutcome(pending, record));
@@ -186,7 +196,7 @@ internal sealed partial class SessionToolExecutor(
         new(
             unattended ? unattendedOrigin
                 : Programmatic ? "script"
-                : ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+                : ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                     ? "runtime"
                 : "turn",
             invocation.Value?.CallId,
@@ -262,12 +272,17 @@ internal sealed partial class SessionToolExecutor(
                 return new(ToolFailure.Result(error.Message));
             }
         }
+        // Every member of the segment waits for its approvals, so none starts with the Node
+        // descriptor it resolved before that wait.
+        var waited = preparations.Any(prepared => prepared?.Pending is not null);
         var settled = await Task.WhenAll(preparations.Select(Settle));
         for (var index = 0; index < settled.Length; index++)
             preparations[index] = settled[index] is { } value
                 ? value with
                 {
                     Target = preparations[index]?.Target,
+                    Resolution = waited ? null : value.Resolution,
+                    PreparationTime = preparations[index]?.PreparationTime ?? TimeSpan.Zero,
                 }
                 : null;
     }
@@ -383,6 +398,12 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         JsonObject? target = null;
+        // Preparation starts the call: its Node discovery is the one the execution reuses, unless
+        // the call waits first (see SettleApprovalsAsync and the turn host's segment workers).
+        var resolution = new ToolCallResolution();
+        using var calling = NodeProviderRegistry.EnterToolCall(resolution);
+        var preparing = System.Diagnostics.Stopwatch.GetTimestamp();
+        TimeSpan Preparation() => System.Diagnostics.Stopwatch.GetElapsedTime(preparing);
         try
         {
             var args =
@@ -398,7 +419,7 @@ internal sealed partial class SessionToolExecutor(
             try
             {
                 await AuthorizeAsync(resolved, token, target);
-                return null;
+                return new(null, Resolution: resolution, PreparationTime: Preparation());
             }
             catch (ToolApprovalRequiredException required)
             {
@@ -412,7 +433,8 @@ internal sealed partial class SessionToolExecutor(
                         unattended,
                         ApprovalWorkingDirectory(resolved)
                     ),
-                    Target: target
+                    Target: target,
+                    PreparationTime: Preparation()
                 );
             }
         }
@@ -495,9 +517,16 @@ internal sealed partial class SessionToolExecutor(
         int? total = null,
         string? scriptDelivery = null,
         TurnToolPreparation? approved = null,
-        string? command = null
+        string? command = null,
+        ToolCallResolution? resolution = null
     )
     {
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        // One Provider Node discovery per call: a caller that already started the call (a
+        // ToolScript subcall, a prepared exec) passes the descriptors it resolved.
+        using var calling = NodeProviderRegistry.EnterToolCall(
+            resolution ?? approved?.Resolution ?? new()
+        );
         await sessions.WaitForIdentityMutationAsync(hosted.Id, token);
         hosted.Entry.RequireIdentityAuthority();
         var previous = invocation.Value;
@@ -517,8 +546,11 @@ internal sealed partial class SessionToolExecutor(
             InheritedDelivery = scriptDelivery,
             Approval = (JsonObject?)approved?.Approval?.DeepClone(),
             Command = command,
+            Started = started,
+            Prepared = approved?.PreparationTime ?? TimeSpan.Zero,
         };
         invocation.Value = current;
+        using var approvalWait = ToolApprovalWaitMeter.Enter(current.ApprovalWait);
         // Each invocation gets its own approval scope; nested calls never inherit a grant.
         var scope = new ToolApprovalScope(hosted);
         if (approved?.Grant is { } prepared)
@@ -760,6 +792,8 @@ internal sealed partial class SessionToolExecutor(
                 && invocation.Value?.Command is { } command
             )
                 resolved = resolved with { Command = command };
+            if (DispatchGate is { } dispatchGate && !dispatchGate.Admits(resolved))
+                return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
             if (invocation.Value is { } targeted)
                 targeted.Target = TargetRecord(resolved);
             if (
@@ -821,8 +855,6 @@ internal sealed partial class SessionToolExecutor(
                 approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended ? null : hosted.BeginTool(ToolRuntime(resolved));
-            var startedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
-            var monotonic = System.Diagnostics.Stopwatch.GetTimestamp();
             try
             {
                 var result = await registry.ExecuteAsync(resolved, this, cancellationToken);
@@ -843,14 +875,7 @@ internal sealed partial class SessionToolExecutor(
             finally
             {
                 if (invocation.Value is { } current)
-                    current.Timing = new JsonObject
-                    {
-                        ["startedAt"] = startedAt,
-                        ["completedAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
-                        ["durationMs"] = Foxwarm.ToolScript.MainToolScript.WholeMilliseconds(
-                            System.Diagnostics.Stopwatch.GetElapsedTime(monotonic)
-                        ),
-                    };
+                    current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
                     hosted.EndTool(runtimeLease);
             }
@@ -863,6 +888,11 @@ internal sealed partial class SessionToolExecutor(
         {
             Interlocked.Exchange(ref policyUnavailable, 1);
             return ToolFailure.Result(error.Message, ToolAuthorizationUnavailableException.Code);
+        }
+        catch (ToolApprovalRequiredException) when (DispatchGate is { } dispatchGate)
+        {
+            // Background work never asks a person; an asking call fails closed.
+            return ToolFailure.Result(dispatchGate.Refusal, dispatchGate.Code);
         }
         catch (ToolAuthorizationDeniedException error)
         {
@@ -1322,6 +1352,10 @@ internal sealed partial class SessionToolExecutor(
         handlers["submit_compact_plan"] = (owner, args, token) =>
             owner.SubmitCompactPlanAsync(args, token);
         handlers["task"] = (owner, args, token) => owner.ExecuteTaskAsync(args, token);
+        handlers[Foxwarm.Proposals.ProposalTools.Name] = (owner, args, token) =>
+            Foxwarm.Proposals.ProposalTools.ExecuteAsync(owner.Manager, owner.Hosted, args, token);
+        handlers[Foxwarm.Proposals.ProposalTools.ReviewName] = (owner, args, token) =>
+            Foxwarm.Proposals.ProposalTools.ReviewAsync(owner.Manager, owner.Hosted, args, token);
         foreach (
             var name in new[]
             {
@@ -1334,6 +1368,8 @@ internal sealed partial class SessionToolExecutor(
                 "refresh_session_snapshot",
                 "set_agent_inherit",
                 "set_agent_rules",
+                "export_agent",
+                "unfreeze_agent",
                 "session",
                 "view_session",
                 "set_session_model",
@@ -1523,7 +1559,11 @@ internal sealed record TurnToolPreparation(
     PendingToolApproval? Pending = null,
     ToolApprovalGrant? Grant = null,
     JsonObject? Approval = null,
-    JsonObject? Target = null
+    JsonObject? Target = null,
+    // The Node descriptors preparation resolved, for an execution that starts without waiting.
+    ToolCallResolution? Resolution = null,
+    // Working time of the preparation, which counts toward the call's recorded duration.
+    TimeSpan PreparationTime = default
 );
 
 internal sealed record TurnToolExecution(
@@ -1570,6 +1610,31 @@ internal sealed class TurnToolInvocation(string callId)
     internal WorkspaceTools? AgentFolderFiles { get; set; }
     internal ToolScriptSourcePlacement? ScriptSource { get; set; }
     internal JsonObject? Timing { get; set; }
+
+    // The call's clock: it starts before resolution, Node discovery and authorization. A prepared
+    // exec adds the time its preparation took; approval waits inside the call are left out.
+    internal long Started { get; init; } = System.Diagnostics.Stopwatch.GetTimestamp();
+    internal TimeSpan Prepared { get; init; }
+    internal ToolApprovalWaitMeter ApprovalWait { get; } = new();
+
+    // `durationMs` is the call's working time in whole milliseconds and `startedAt` is
+    // `completedAt - durationMs`: the call's start, moved later by any approval wait, so the
+    // interval readers derive from the two ends never contains that wait.
+    internal JsonObject RecordTiming()
+    {
+        var durationMs = Foxwarm.ToolScript.MainToolScript.WholeMilliseconds(
+            System.Diagnostics.Stopwatch.GetElapsedTime(Started) + Prepared - ApprovalWait.Total
+        );
+        durationMs = Math.Max(0, durationMs);
+        var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        return new JsonObject
+        {
+            ["startedAt"] = completedAt - durationMs,
+            ["completedAt"] = completedAt,
+            ["durationMs"] = durationMs,
+        };
+    }
+
     internal JsonArray? ResolvedPaths { get; set; }
     internal string? DeferredCwd { get; set; }
     internal string? DeferredCwdNode { get; set; }
@@ -1587,3 +1652,5 @@ internal sealed class TurnToolInvocation(string callId)
     internal string? DeliverySeq(bool script) =>
         InheritedDelivery ?? SessionManager.BatchDeliverySeq(AnchorSeq, Index, Total, script);
 }
+
+internal sealed record ToolDispatchGate(Func<ResolvedTool, bool> Admits, string Refusal, string Code);

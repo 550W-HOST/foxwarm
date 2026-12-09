@@ -171,7 +171,7 @@ internal sealed partial class SessionManager
             string? sourceParent
         )
         {
-            if (context.ExternalRuntime && !ClaudeRuntimeToolSupport.Visible("builtin", probe.Name))
+            if (context.ExternalRuntime && !ExternalRuntimeToolSupport.Visible("builtin", probe.Name))
                 return false;
             var args = new JsonObject();
             if (probe.Action is not null)

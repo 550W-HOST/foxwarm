@@ -900,7 +900,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const pendingApproval = liveApproval?.status === 'pending' ? liveApproval : undefined
   const approval = pendingApproval || primaryResponse?.__meta?.approval
   const approvalNotice = approval && (
-    <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
+    <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions && !sessionQuestions.readOnly ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
   )
   const showDiffToggles = !!call && !partialToolCall && (isLegacyDiffToolName(call.name) || isPatchCall(call))
 

@@ -88,7 +88,15 @@ internal sealed partial class MessageRouter
             ),
             OpenFields: new JsonObject { ["userInput"] = true }
         );
-        await runtime.SubmitChannelAsync(owner, item, source.Polled, source.Receipt);
+        // Ordinary channel input uses the existing best-effort queue lane; external identity is not Session authority.
+        try
+        {
+            await runtime.SubmitChannelAsync(owner, item, source.Polled, source.Receipt);
+        }
+        catch (AgentFrozenException error)
+        {
+            await source.Reply(error.Message);
+        }
     }
 
     private async Task<bool> TryExternalCommandAsync(

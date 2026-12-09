@@ -11,7 +11,10 @@ internal sealed partial class WeWorkChannel
 {
     private async Task StartListenerAsync(int port, string path)
     {
-        var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [] });
+        // Content root is the process directory; don't watch it (see HttpServer.HostArguments).
+        var builder = WebApplication.CreateSlimBuilder(
+            new WebApplicationOptions { Args = HttpServer.HostArguments([]) }
+        );
         builder.Logging.ClearProviders();
         builder.Services.ConfigureHttpJsonOptions(options =>
         {

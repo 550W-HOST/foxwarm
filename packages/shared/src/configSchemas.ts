@@ -656,10 +656,25 @@ export const APP_CONFIG_SCHEMA = {
     claudeCode: {
       type: 'object', additionalProperties: false,
       properties: {
-        executable: { type: 'string', minLength: 1, default: 'claude' },
+        adapter: { type: 'string', minLength: 1, default: 'claude-agent-acp', description: 'Trusted claude-agent-acp launcher on master. Defaults to claude-agent-acp on PATH.' },
+        executable: { type: 'string', minLength: 1, deprecated: true, description: 'No longer used. A value other than claude keeps Claude Code unavailable until the wrapper is moved to claudeCode.adapter.' },
         credentialLifetimeSeconds: { type: 'integer', minimum: 1, maximum: 86400, default: 3600 },
       },
-      description: 'Trusted Claude Code launcher on master and renewable tool credential lifetime. Model and login remain managed by Claude Code.',
+      description: 'Claude Code runtime: the ACP adapter launcher on master and the renewable tool credential lifetime. Model and login remain managed by Claude Code. Requires restart.',
+    },
+    acpRuntimes: {
+      type: 'object',
+      propertyNames: { pattern: '^[a-z][a-z0-9-]{0,31}$', not: { enum: ['foxwarm', 'claude-code', 'acp'] } },
+      additionalProperties: {
+        type: 'object', additionalProperties: false, required: ['profile'],
+        properties: {
+          profile: { enum: ['antigravity'], description: 'Built-in ACP agent profile.' },
+          label: { type: 'string', minLength: 1, description: 'Name shown in the WebUI.' },
+          executable: { type: 'string', minLength: 1, description: 'Trusted agent launcher on master. Defaults to the profile\'s command on PATH.' },
+          credentialLifetimeSeconds: { type: 'integer', minimum: 1, maximum: 86400, default: 3600 },
+        },
+      },
+      description: 'ACP agents that Sessions can select as their runtime by name. Model and sign-in remain managed by the agent. Requires restart.',
     },
     nodeProviders: {
       type: 'object',

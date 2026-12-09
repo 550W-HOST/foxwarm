@@ -58,6 +58,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `nodeSetup` | New nodes dialog (platforms and methods, Browser and Android steps, pending approvals), its reconnect mode for an existing Node and Node deletion |
 | `systemTimers` | System › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |
 | `systemWebhooks` | System › Webhooks: summary, verification and action labels, deliveries, inspector |
+| `proposals` | [Proposals](./webui-proposals.md): list, detail, decisions, review settings and runs, a Session's review bar, and the review actions of the Session menu and compaction cards |
 | `systemUsage` | System › Usage: periods, groupings, purposes, totals, charts, tables, text redaction statistics and failure reasons |
 | `systemActivity` | System › Activity: periods, kinds, outcomes, sources, initiators, approval and rule labels, scope chips, rows and details |
 | `tasks` | Tasks list, Board, filters, details, comments, owner changes, the New task dialog, and the Task status labels (`taskStatusLabel`) also shown by the status bar's task preview |
@@ -78,6 +79,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `previews` | System › Nodes › Ports, preview grants, and the preview-enter page |
 | `boot` | The startup and recovery screen and the reload confirmation |
 | `format`, `common`, `language` | Formatting words, shared words, the Language setting |
+| `simple` | [Simple mode](./webui-simple-mode.md): the first-run mode choice, the header and its menu, progress cards, the read-only view, the mode switch in the UI settings menu. Copy for non-technical users without Session, Agent, Node or Task wording |
 
 In extracted areas these stay as they are in every language: content from the model, tools, Sessions and the backend (messages, tool names, arguments and results, error text received from the server, Session and model names); protocol names shown as tags (system message kinds such as `event` or `wait-timeout`); compact unit-letter durations in standalone timing badges (tool cards, usage badges, the sequence view: `5m3s`, `450ms`), while a duration inside a translated phrase uses the localized `formatPhraseDuration` (`Elapsed 7m 3s`); key names in shortcuts (`Ctrl+Enter`); LaTeX and Mermaid source labels; `ctl` command syntax; and the debug snapshot's JSON.
 

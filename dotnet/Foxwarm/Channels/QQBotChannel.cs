@@ -7,11 +7,21 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Channels;
 
-internal sealed class QQBotApiException(string message, long? code, int? status = null)
-    : IOException(message)
+internal sealed class QQBotApiException(
+    string message,
+    long? code,
+    int? status = null,
+    IReadOnlyList<long>? codes = null
+) : IOException(message)
 {
+    // The first numeric `code`/`err_code` of the response body.
     internal long? Code { get; } = code;
     internal int? Status { get; } = status;
+
+    // Every numeric `code` and `err_code` of the response body; they can differ.
+    internal IReadOnlyList<long> Codes { get; } = codes ?? (code is { } value ? [value] : []);
+
+    internal bool HasCode(IEnumerable<long> candidates) => Codes.Any(candidates.Contains);
 }
 
 internal sealed partial class QQBotChannel : IManagedChannel
@@ -85,7 +95,8 @@ internal sealed partial class QQBotChannel : IManagedChannel
             SendAsync,
             SendFileAsync,
             TypingAsync,
-            Conversation: (conversation, _) => Parse(conversation) is var (kind, id) ? kind + ":" + id : null
+            Conversation: (conversation, _) => Parse(conversation) is var (kind, id) ? kind + ":" + id : null,
+            SendPrompt: SendPromptAsync
         );
     }
 
@@ -222,7 +233,8 @@ internal sealed partial class QQBotChannel : IManagedChannel
         JsonObject? body = null,
         CancellationToken token = default,
         int? maxBytes = null,
-        long? expected = null
+        long? expected = null,
+        HttpMethod? method = null
     )
     {
         for (var attempt = 0; ; attempt++)
@@ -233,7 +245,7 @@ internal sealed partial class QQBotChannel : IManagedChannel
             if (expected is { } fence)
                 RequireCurrent(fence);
             using var request = new HttpRequestMessage(
-                body is null ? HttpMethod.Get : HttpMethod.Post,
+                method ?? (body is null ? HttpMethod.Get : HttpMethod.Post),
                 ApiBase + path
             );
             request.Headers.Authorization = new AuthenticationHeaderValue("QQBot", credential);
@@ -256,22 +268,20 @@ internal sealed partial class QQBotChannel : IManagedChannel
                 : await response.Content.ReadAsStringAsync(token);
             if (!response.IsSuccessStatusCode)
             {
-                long? code = null;
+                var codes = new List<long>();
                 try
                 {
                     var parsed = JsonNode.Parse(text);
                     foreach (var candidate in new[] { parsed?["code"], parsed?["err_code"] })
                         if (long.TryParse(candidate?.ToString(), out var c))
-                        {
-                            code = c;
-                            break;
-                        }
+                            codes.Add(c);
                 }
                 catch (System.Text.Json.JsonException) { }
                 throw new QQBotApiException(
                     $"QQ Bot API request failed ({(int)response.StatusCode}).",
-                    code,
-                    (int)response.StatusCode
+                    codes.Count > 0 ? codes[0] : null,
+                    (int)response.StatusCode,
+                    codes
                 );
             }
             if (string.IsNullOrWhiteSpace(text))

@@ -4,8 +4,7 @@
   "description": "A lightweight, extensible AI assistant framework with multi-channel support",
   "main": "scripts/main.js",
   "bin": {
-    "foxwarm": "scripts/foxwarm.js",
-    "foxwarm-multica": "scripts/multicaBridge.js"
+    "foxwarm": "scripts/foxwarm.js"
   },
   "scripts": {
     "build": "node scripts/build-source.js",
@@ -14,8 +13,6 @@
     "quality:code-index": "python3 docs/code-index/scripts/audit_index.py --source-root . --fail-on-cjk",
     "quality:unused": "node scripts/quality/unused-check.mjs",
     "test:model-cli": "node --test scripts/model.test.js",
-    "test:multica-bridge": "node --test scripts/multicaBridge.test.js",
-    "test:multica-setup": "node --test scripts/multicaBridgeSetup.test.js",
     "test:windows-service": "node --test scripts/windowsService.test.js",
     "test:code-index-generator": "python3 skills/code-index/tests/test_generate_code_index.py",
     "test:code-index-audit": "python3 docs/code-index/scripts/tests/test_audit_index.py",

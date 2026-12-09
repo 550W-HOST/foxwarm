@@ -18,6 +18,8 @@ internal sealed record ToolScriptContext(
     string? SourceNode = null
 )
 {
+    // The unattended delivery owns this cancellation through nested VMs and host effects.
+    internal CancellationToken Shutdown { get; init; }
     internal string? ToolScriptRunId { get; set; }
     internal ToolScriptWaitScope WaitScope { get; init; } = new();
 

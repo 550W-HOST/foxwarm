@@ -460,8 +460,10 @@ internal sealed class ToolRegistry(
         return definitions;
     }
 
+    // Inside a tool call this is the call's one discovery of a Provider Node; its file or exec
+    // target reuses that descriptor.
     internal Task RefreshNodeAsync(string id, CancellationToken token) =>
-        providers?.RefreshAsync(id, token) ?? Task.CompletedTask;
+        providers?.RefreshForToolCallAsync(id, token) ?? Task.CompletedTask;
 
     internal async Task<ResolvedTool> ResolveAsync(
         string invocation,

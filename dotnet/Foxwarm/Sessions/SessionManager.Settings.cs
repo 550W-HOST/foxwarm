@@ -99,7 +99,7 @@ internal sealed partial class SessionManager
         using var ownerUse = await UseRequiredAsync(id);
         var owner = ownerUse.Owner;
         if (!child)
-            ClaudeRuntimeState.RequireFoxwarm(owner, "Foxwarm context settings");
+            ExternalRuntimeState.RequireFoxwarm(owner, "Foxwarm context settings");
         var clear = OptionalBool(args, "clear") == true;
         var patch = new JsonObject();
         string? change = null;

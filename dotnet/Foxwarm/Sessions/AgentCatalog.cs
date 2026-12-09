@@ -237,6 +237,7 @@ internal sealed partial class AgentCatalog
 
     /// <summary>The directory holding the Agent folders and the installation prompt files.</summary>
     internal string AgentRoot => agentRoot;
+    internal bool HasSharedMainFolder => !canonicalLayout;
 
     public string FrameworkSystemPath => Path.Combine(agentRoot, FrameworkPrompt.FileName);
     public string FrameworkLocalPath => Path.Combine(agentRoot, FrameworkPrompt.LocalFileName);

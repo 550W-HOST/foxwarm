@@ -235,12 +235,16 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
         void UsageChanged() => Deliver(new JsonObject { ["type"] = "usage-changed" });
         // System › Activity refreshes when recorded activity changes.
         void ActivityChanged() => Deliver(new JsonObject { ["type"] = "activity-changed" });
+        // Proposals and review status reread through their routes: a proposal, run or review
+        // setting changed. Reviews write nothing to their Session, so this is their only signal.
+        void ProposalsChanged() => Deliver(new JsonObject { ["type"] = "proposals-changed" });
         runtime.Changed += Changed;
         runtime.TopologyChanged += Invalidated;
         runtime.Manager.Timers.Changed += TimersChanged;
         runtime.Manager.Webhooks.Changed += WebhooksChanged;
         runtime.Manager.Usage.Changed += UsageChanged;
         runtime.Manager.Activity.Changed += ActivityChanged;
+        runtime.Manager.Proposals.Changed += ProposalsChanged;
         async Task Pump()
         {
             await foreach (var item in output.Reader.ReadAllAsync(lifetime.Token))
@@ -496,6 +500,7 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogs? logs = nu
             runtime.Manager.Webhooks.Changed -= WebhooksChanged;
             runtime.Manager.Usage.Changed -= UsageChanged;
             runtime.Manager.Activity.Changed -= ActivityChanged;
+            runtime.Manager.Proposals.Changed -= ProposalsChanged;
             lifetime.Cancel();
             lock (gate)
             {

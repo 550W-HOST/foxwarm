@@ -86,7 +86,8 @@ internal sealed partial class NodeProviderRegistry
             : native.ShellDefaultCwd(id);
 
     // Synchronous readers consume a projection only; subprocess discovery never runs under their locks.
-    // Actual effects always perform fresh asynchronous exact-owner/capability resolution.
+    // Actual effects resolve the exact owner/capability asynchronously: once per tool call (see
+    // ToolCallResolution), and freshly outside one.
     internal JsonArray Snapshot()
     {
         var values = discovered.ToDictionary(
@@ -244,6 +245,7 @@ internal sealed partial class NodeProviderRegistry
         catch
         {
             discovered.TryRemove(id, out _);
+            ForgetToolCall(id);
             throw;
         }
         var descriptor = nodes
@@ -254,6 +256,7 @@ internal sealed partial class NodeProviderRegistry
         else
             discovered.TryRemove(id, out _);
         ReconcileChannels(id);
+        RecordToolCall(id, descriptor);
         return descriptor;
     }
 
@@ -296,7 +299,7 @@ internal sealed partial class NodeProviderRegistry
             .ToArray();
         foreach (var id in providerEndpoints)
             if (!native.Registry.Forest().Contains(id))
-                _ = await ResolveAsync(id, token);
+                _ = await ResolveForToolCallAsync(id, token);
         var forest = native.Registry.Forest();
         foreach (var id in providerEndpoints)
         {
@@ -394,7 +397,7 @@ internal sealed partial class NodeProviderRegistry
         bool environment = false
     )
     {
-        var descriptor = await ResolveAsync(node, token);
+        var descriptor = await ResolveForToolCallAsync(node, token);
         RequireAuthorizationAncestry(node);
         if (
             descriptor is null
@@ -454,7 +457,7 @@ internal sealed partial class NodeProviderRegistry
     )
     {
         var descriptor =
-            await ResolveAsync(node, token)
+            await ResolveForToolCallAsync(node, token)
             ?? throw new InvalidOperationException("Node is unavailable: " + node);
         RequireAuthorizationAncestry(node);
         if (

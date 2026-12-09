@@ -14,10 +14,12 @@ public sealed class SessionShutdownTests
     private static readonly TimeSpan Deadline = TimeSpan.FromSeconds(5);
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
     public async Task Launched_tools_settle_with_complete_pairs_and_unstarted_calls_do_not_execute(
-        bool terminal
+        bool terminal,
+        bool graceExpired
     )
     {
         var tools = new HeldTools(terminal);
@@ -30,8 +32,11 @@ public sealed class SessionShutdownTests
         var processing = registry.Runner.ProcessQueueAsync("s");
         await tools.Started.Task.WaitAsync(Deadline);
         await registry.Ingress.EnqueueAsync("s", QueueItem.UserText("later"));
-        var shutdown = registry.Runner.ShutdownAsync(TimeSpan.Zero, Deadline);
-        await tools.Cancelled.Task.WaitAsync(Deadline);
+        var shutdown = registry.Runner.ShutdownAsync(graceExpired ? TimeSpan.Zero : Deadline, Deadline);
+        if (graceExpired)
+            await tools.Cancelled.Task.WaitAsync(Deadline);
+        else
+            Assert.False(tools.Cancelled.Task.IsCompleted);
         Assert.False(shutdown.IsCompleted);
         tools.Release.TrySetResult();
         await shutdown;
@@ -62,6 +67,31 @@ public sealed class SessionShutdownTests
         }
         Assert.Equal(0, entry.BackgroundProcessorFailureCount);
         Assert.Equal(1, chat.Invocations);
+    }
+
+    [Fact]
+    public async Task Pending_provider_is_interrupted_without_waiting_for_tool_grace()
+    {
+        var chat = new FakeChatService();
+        chat.EnqueuePlan(async token =>
+        {
+            await Task.Delay(Timeout.Infinite, token);
+            return "unreachable";
+        });
+        var store = new InMemorySessionAuthorityStore();
+        var registry = new SessionRegistry(store, chat);
+        registry.TriggerOverride = _ => Task.CompletedTask;
+        registry.Add("s");
+        await registry.Ingress.EnqueueAsync("s", QueueItem.UserText("seed"));
+        var processing = registry.Runner.ProcessQueueAsync("s");
+        await chat.FirstCallStarted.Task.WaitAsync(Deadline);
+        await registry.Ingress.EnqueueAsync("s", QueueItem.UserText("later"));
+        await registry.Runner.ShutdownAsync(TimeSpan.FromMinutes(1)).WaitAsync(Deadline);
+        await processing;
+        var saved = (await store.LoadAsync("s"))!;
+        Assert.True(saved.Busy);
+        Assert.Single(saved.Queue);
+        Assert.Single(saved.History);
     }
 
     [Fact]
@@ -107,6 +137,72 @@ public sealed class SessionShutdownTests
         Assert.False(entry.Snapshot().Busy);
         Assert.NotNull(manager.Catalog.Get(owner.Id));
         Assert.Equal(0, entry.BackgroundProcessorFailureCount);
+    }
+
+    [Fact]
+    public async Task Final_saves_settle_independent_owners_and_retry_hot_input()
+    {
+        using var temp = new TempDirectory();
+        var options = new ResponsesClientOptions(
+            new Uri("http://127.0.0.1:1"),
+            "wire",
+            "a",
+            "",
+            "",
+            713
+        );
+        using var release = new ManualResetEventSlim();
+        var blocked = Signal();
+        var otherSaved = Signal();
+        var rejectQueueWrites = false;
+        var holdingFinalWrite = false;
+        void Observe(string id, AtomicJsonWriteStage stage)
+        {
+            if (rejectQueueWrites && stage == AtomicJsonWriteStage.BeforeRename)
+                throw new IOException("Queue save unavailable.");
+            if (!holdingFinalWrite)
+                return;
+            if (id == "first" && stage == AtomicJsonWriteStage.BeforeRename)
+            {
+                blocked.TrySetResult();
+                if (!release.Wait(Deadline + Deadline))
+                    throw new TimeoutException();
+            }
+            if (id == "second" && stage == AtomicJsonWriteStage.AfterDirectorySync)
+                otherSaved.TrySetResult();
+        }
+        await using var manager = new SessionManager(
+            temp.Path,
+            temp.Path,
+            options,
+            HostModels.ForTest(options),
+            authorityStageHook: Observe
+        );
+        await manager.LoadAsync();
+        var first = await manager.CreateNamedAsync("main", "first", null, null);
+        var second = await manager.CreateNamedAsync("main", "second", null, null);
+        rejectQueueWrites = true;
+        foreach (var owner in new[] { first, second })
+            await owner.Entry.SaveLane.AdmitAsync(QueueItem.UserText(owner.Id), SaveKind.BestEffort);
+        rejectQueueWrites = false;
+        holdingFinalWrite = true;
+        var shutdown = manager.ShutdownAsync();
+        try
+        {
+            await Task.WhenAll(blocked.Task, otherSaved.Task).WaitAsync(Deadline);
+            Assert.False(shutdown.IsCompleted);
+        }
+        finally
+        {
+            release.Set();
+            await shutdown;
+        }
+        foreach (var owner in new[] { first, second })
+        {
+            var saved = await owner.AuthorityStore.LoadAsync(owner.Id);
+            Assert.Single(saved!.Queue);
+            Assert.Equal(1L, manager.Catalog.Get(owner.Id)!["queueLength"]!.GetValue<long>());
+        }
     }
 
     private sealed class CallsChat(int calls, string name = "write", JsonObject? args = null)

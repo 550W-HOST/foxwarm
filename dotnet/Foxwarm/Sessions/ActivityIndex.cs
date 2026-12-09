@@ -54,6 +54,9 @@ internal sealed class ActivityIndex : IAsyncDisposable
 
     // Whether this process has checked the index for Sessions moved without it.
     private bool verified;
+
+    // Stopwatch ticks of that check, for the backfill's completion record.
+    private long movedCheckTicks;
     private bool rerun;
     private int changePending;
 
@@ -145,14 +148,20 @@ internal sealed class ActivityIndex : IAsyncDisposable
 
     private async Task RunBackfillAsync()
     {
+        // The first pass starts before HTTP and runs beside it; its record shows the overlap.
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        long rows = 0;
+        string Progress() =>
+            $"elapsedMs={MainPhaseTimeline.ElapsedMilliseconds(started)}, movedCheckMs={MainPhaseTimeline.Milliseconds(Volatile.Read(ref movedCheckTicks))}, rows={rows}.";
         while (true)
         {
             try
             {
-                await BackfillAsync(stop).ConfigureAwait(false);
+                await BackfillAsync(stop, written: count => rows += count).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested)
             {
+                Console.WriteLine("Activity index backfill stopped for shutdown: " + Progress());
                 return;
             }
             catch (Exception error)
@@ -166,7 +175,10 @@ internal sealed class ActivityIndex : IAsyncDisposable
             lock (gate)
             {
                 if (!rerun || stop.IsCancellationRequested)
+                {
+                    Console.WriteLine("Activity index backfill finished: " + Progress());
                     return;
+                }
                 rerun = false;
             }
         }
@@ -309,7 +321,12 @@ internal sealed class ActivityIndex : IAsyncDisposable
     /// batches, so Archive writes wait at most for one batch. Progress is checkpointed per batch
     /// and reruns are idempotent.
     /// </summary>
-    internal async Task BackfillAsync(CancellationToken token, int batchSize = BackfillBatch)
+    /// <param name="written">Receives the row count of each inserted batch.</param>
+    internal async Task BackfillAsync(
+        CancellationToken token,
+        int batchSize = BackfillBatch,
+        Action<int>? written = null
+    )
     {
         if (hosted is not null)
         {
@@ -322,7 +339,12 @@ internal sealed class ActivityIndex : IAsyncDisposable
         using var source = OpenRead();
         if (!Volatile.Read(ref verified))
         {
-            await RepairMovedAsync(source, token, batchSize).ConfigureAwait(false);
+            var check = System.Diagnostics.Stopwatch.GetTimestamp();
+            await RepairMovedAsync(source, token, batchSize, written).ConfigureAwait(false);
+            Volatile.Write(
+                ref movedCheckTicks,
+                System.Diagnostics.Stopwatch.GetTimestamp() - check
+            );
             Volatile.Write(ref verified, true);
         }
         while (true)
@@ -345,6 +367,7 @@ internal sealed class ActivityIndex : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             high = await WriteBatchAsync(batch.Rows, ArchiveToolEffects.HighKey, end, token)
                 .ConfigureAwait(false);
+            written?.Invoke(batch.Rows.Count);
         }
         while (low > 1)
         {
@@ -354,6 +377,7 @@ internal sealed class ActivityIndex : IAsyncDisposable
             token.ThrowIfCancellationRequested();
             await WriteBatchAsync(batch.Rows, ArchiveToolEffects.LowKey, next, token)
                 .ConfigureAwait(false);
+            written?.Invoke(batch.Rows.Count);
             low = next;
         }
     }
@@ -521,7 +545,8 @@ internal sealed class ActivityIndex : IAsyncDisposable
     private async Task RepairMovedAsync(
         SqliteConnection source,
         CancellationToken token,
-        int batchSize
+        int batchSize,
+        Action<int>? written
     )
     {
         var stale = new List<string>();
@@ -588,6 +613,7 @@ internal sealed class ActivityIndex : IAsyncDisposable
                         token
                     )
                     .ConfigureAwait(false);
+                written?.Invoke(batch.Rows.Count);
                 after = batch.Highest;
             }
         }

@@ -41,6 +41,32 @@ public sealed class CtlCommandTests
         Assert.Contains("Unterminated", Error("memory read 'open").Message);
     }
 
+    // An unquoted word starting with a drive path keeps its backslashes; other words still escape.
+    [Theory]
+    [InlineData(@"C:\work\a", @"C:\work\a")]
+    [InlineData(@"z:\Temp\", @"z:\Temp\")]
+    [InlineData(@"C:\\work\\a", @"C:\\work\\a")]
+    [InlineData(@"C:\work\'a b'", @"C:\work\a b")]
+    [InlineData(@"C:\work\""q\""\\x""", @"C:\work\q""\x")]
+    [InlineData(@"--target-path=D:\out\b.txt", @"D:\out\b.txt")]
+    [InlineData(@"'C:\Program Files\x'", @"C:\Program Files\x")]
+    [InlineData(@"C:work\a", "C:worka")]
+    [InlineData(@"C:/work\a", "C:/worka")]
+    [InlineData(@"xC:\work\a", "xC:worka")]
+    [InlineData(@"\C:\work", "C:work")]
+    public void Drive_paths_keep_their_backslashes(string word, string expected)
+    {
+        var target = Target("node copy master a.txt win " + word);
+        Assert.Equal(expected, target.Args["targetPath"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Drive_paths_still_reject_shell_operators()
+    {
+        Assert.Contains("not a shell", Error(@"node copy master a.txt win C:\a|b").Message);
+        Assert.Contains("not a shell", Error(@"node copy master a.txt win C:\a;b").Message);
+    }
+
     [Fact]
     public void Values_bind_only_whole_at_name_arguments_and_must_all_be_used()
     {
@@ -246,6 +272,22 @@ public sealed class CtlCommandTests
         var tools = new SessionToolExecutor(new WorkspaceTools(f.Work), f.Owner, f.Manager, f.Manager.ToolRegistry);
         tools.BeginTurn();
         return tools;
+    }
+
+    [Theory]
+    [InlineData("- {action: deny, op: env.read, node: master}\n- {action: allow, op: env.write}")]
+    [InlineData("- {action: deny, tool: {source: builtin, name: export_agent}}")]
+    public async Task Agent_export_respects_operation_and_capability_rules_before_freezing(string rules)
+    {
+        await using var f = await ScriptFixture.Create();
+        await f.Manager.Authorization.InstallAsync(Encoding.UTF8.GetBytes("version: 1\ndefaultAction: allow\nrules:\n" + rules + "\n"), default);
+        using var temp = new TempDirectory();
+        var path = Path.Combine(temp.Path, "output");
+        var args = Args($"agent export {f.Owner.Agent} --out @out", new JsonObject { ["out"] = path });
+        var denied = await Run(Executor(f), "ctl", args);
+        Assert.NotNull(denied.Response!.FailureMessage());
+        Assert.False(f.Manager.AgentStore.FrozenForTransfer(f.Owner.Agent));
+        Assert.False(Directory.Exists(path));
     }
 
     private static async Task<TurnToolExecution> Run(SessionToolExecutor tools, string name, JsonObject args) =>

@@ -66,6 +66,8 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
             ["get_archived_messages"] = ("sessionId", "archive"),
             ["get_archived_blocks"] = ("sessionId", "archive"),
             ["stop_session"] = ("sessionId", "required"),
+            // An omitted sessionId reviews the caller.
+            ["review_session"] = ("sessionId", "session"),
             ["task"] = ("ownerSessionId", "required"),
         };
 

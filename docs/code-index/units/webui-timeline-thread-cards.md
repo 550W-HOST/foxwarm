@@ -9,7 +9,7 @@ Owns the thread-card family used by the chat timeline for CTX-BLOCK, Reasoning, 
 
 ## Key Exports
 
-- `ContextBlockCard` — renders CTX-BLOCK model messages as tool/reasoning-style thread cards with local expand/collapse state and the read-only WebUI archive expansion endpoint
+- `ContextBlockCard` — renders CTX-BLOCK model messages as tool/reasoning-style thread cards with local expand/collapse state and the read-only WebUI archive expansion endpoint. Where Chat provides `ReviewBlockContext` (the administrator WebUI), the header has a review action for the Session's own blocks that hands `B#<id>` to the Session's [review bar](./webui-proposals.md)
 - `useThreadCardOverflowFade(axis, enabled)` — observes one clipped thread-card content surface and exposes a tone-independent text mask only while measured overflow is present
 - `ModelThreadCard` — shared Reasoning/Web Search thread-card chrome and expand/collapse interaction; optional header information follows the shrinkable preview. Reasoning token information stays fixed at the trailing edge even when expanded; WebSearch without information is unchanged.
 - `ReasoningTokenBadge` — compact accessible Brain/token information shared by a tool or assistant-text recipient of an empty reasoning run; shows one icon and the sum of known assigned values for display only, without estimating or changing usage.

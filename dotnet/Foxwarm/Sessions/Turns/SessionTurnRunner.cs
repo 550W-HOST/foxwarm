@@ -19,6 +19,7 @@ public sealed class SessionTurnRunner
 
     private readonly object lifecycle = new();
     private readonly Dictionary<SessionEntry, TaskCompletionSource> processors = new();
+    private readonly CancellationTokenSource providerShutdown = new();
     private volatile bool closing;
     private Task? shutdown;
 
@@ -30,11 +31,16 @@ public sealed class SessionTurnRunner
             closing = true;
     }
 
+    internal void CancelPendingProvider() => providerShutdown.Cancel();
+
     internal void AssertCanContinue()
     {
         if (closing)
             throw new SessionTurnShutdownException();
     }
+
+    internal static readonly TimeSpan ShutdownGrace = TimeSpan.FromSeconds(5);
+    internal static readonly TimeSpan CancellationGrace = TimeSpan.FromSeconds(5);
 
     internal Task ShutdownAsync(
         TimeSpan? grace = null,
@@ -42,13 +48,14 @@ public sealed class SessionTurnRunner
         Action<SessionEntry>? cancelForeground = null
     )
     {
+        CloseAdmission();
+        CancelPendingProvider();
         lock (lifecycle)
         {
-            closing = true;
             return shutdown ??= DrainAsync(
                 processors.Values.Select(value => value.Task).ToArray(),
-                grace ?? TimeSpan.FromSeconds(5),
-                cancellation ?? TimeSpan.FromSeconds(5),
+                grace ?? ShutdownGrace,
+                cancellation ?? CancellationGrace,
                 cancelForeground
             );
         }
@@ -99,6 +106,16 @@ public sealed class SessionTurnRunner
                 throw new SessionTurnShutdownException();
             return;
         }
+        IDisposable? input;
+        try
+        {
+            input = entry.InputAdmission?.Invoke();
+        }
+        catch (AgentFrozenException) when (!retry)
+        {
+            return;
+        }
+        using var admissionScope = input;
         var admission = entry.AdmitMutation();
         TaskCompletionSource? settled = null;
         try
@@ -207,8 +224,8 @@ public sealed class SessionTurnRunner
                             "Session is waiting and cannot be continued manually."
                         );
                     if (
-                        ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
-                            ? !ClaudeRuntimeState.CanContinue(
+                        ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
+                            ? !ExternalRuntimeState.CanContinue(
                                 state.AuthorityEnvelope,
                                 state.Queue.Any(Deliverable)
                             )
@@ -243,7 +260,7 @@ public sealed class SessionTurnRunner
             var retryPending =
                 retry
                 && !entry.WithState(state =>
-                    ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                    ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                     && state.Queue.Any(Deliverable)
                 );
             while (true)
@@ -302,7 +319,10 @@ public sealed class SessionTurnRunner
                 try
                 {
                     completed = false;
-                    var result = await host.ChatAsync(Guid.NewGuid().ToString())
+                    var result = await host.ChatAsync(
+                            Guid.NewGuid().ToString(),
+                            providerShutdown.Token
+                        )
                         .ConfigureAwait(false);
                     completed = !result.Suspended;
                     if (
@@ -360,7 +380,7 @@ public sealed class SessionTurnRunner
                     if (
                         closing
                         && entry.WithState(state =>
-                            ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                            ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                         )
                     )
                     {
@@ -372,7 +392,7 @@ public sealed class SessionTurnRunner
                     failed =
                         error is Foxwarm.Models.ModelPreparationException
                         || entry.WithState(state =>
-                            ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                            ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                         );
                     llmFailed =
                         error
@@ -515,7 +535,7 @@ public sealed class SessionTurnRunner
         {
             return (IReadOnlyList<QueueItem>)
                 (
-                    ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope)
+                    ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
                         ? state.Queue.Where(Deliverable).Take(1)
                         : state.Queue.Where(Deliverable)
                 ).ToArray();

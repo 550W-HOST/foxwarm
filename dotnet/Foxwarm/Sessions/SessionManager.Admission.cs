@@ -75,7 +75,7 @@ internal sealed partial class SessionManager
         string requestedId,
         CancellationToken cancellationToken = default,
         bool forDeletion = false,
-        bool acceptedTimer = false
+        bool acceptedScriptDelivery = false
     )
     {
         if (!cancellationToken.CanBeCanceled)
@@ -88,8 +88,8 @@ internal sealed partial class SessionManager
             IdentityMoveOperation? moving;
             lock (lifecycle)
             {
-                if (!accepting && !acceptedTimer)
-                    throw new InvalidOperationException("Host is shutting down.");
+                if (!accepting && !acceptedScriptDelivery)
+                    throw new HostShuttingDownException();
                 identityMoveClaims.TryGetValue(requestedId, out moving);
                 identities.TryGetValue(requestedId, out slot);
                 if (slot is not null)
@@ -119,8 +119,8 @@ internal sealed partial class SessionManager
             bool start = false;
             lock (lifecycle)
             {
-                if (!accepting && !acceptedTimer)
-                    throw new InvalidOperationException("Host is shutting down.");
+                if (!accepting && !acceptedScriptDelivery)
+                    throw new HostShuttingDownException();
                 identityMoveClaims.TryGetValue(requestedId, out moving);
                 if (moving is null && canonical is not null)
                     identityMoveClaims.TryGetValue(canonical, out moving);
@@ -155,7 +155,7 @@ internal sealed partial class SessionManager
             if (id is null)
                 return null;
             if (start)
-                _ = LoadOwnerAsync(id, slot!, acceptedTimer);
+                _ = LoadOwnerAsync(id, slot!, acceptedScriptDelivery);
             var admitted = await slot!.Owner.Task.WaitAsync(cancellationToken);
             await WaitForIdentityMutationAsync(admitted.Id, cancellationToken);
             admitted.Entry.RequireIdentityAuthority();
@@ -199,9 +199,9 @@ internal sealed partial class SessionManager
     }
 
     internal async Task<OwnerUse?> UseExistingAsync(string id, CancellationToken token = default,
-        bool acceptedTimer = false)
+        bool acceptedScriptDelivery = false)
     {
-        while (await GetExistingAsync(id, token, acceptedTimer: acceptedTimer) is { } owner)
+        while (await GetExistingAsync(id, token, acceptedScriptDelivery: acceptedScriptDelivery) is { } owner)
         {
             token.ThrowIfCancellationRequested();
             if (TryUseOwner(owner) is { } use)
@@ -213,7 +213,7 @@ internal sealed partial class SessionManager
     internal async Task<OwnerUse> UseRequiredAsync(string id, CancellationToken token = default) =>
         await UseExistingAsync(id, token) ?? throw new InvalidDataException($"Session `{id}` not found.");
 
-    private async Task LoadOwnerAsync(string id, IdentitySlot slot, bool acceptedTimer = false)
+    private async Task LoadOwnerAsync(string id, IdentitySlot slot, bool acceptedScriptDelivery = false)
     {
         HotOwnerBudget.Charge? charge = null;
         IDisposable? hydration = null;
@@ -221,7 +221,7 @@ internal sealed partial class SessionManager
         {
             // A delivery accepted before a normal stop may finish its cold load. A failed
             // hosted startup cancels that generation's load even when no other caller waits.
-            var token = acceptedTimer ? producers?.StartupAborted ?? CancellationToken.None : admissionStop.Token;
+            var token = acceptedScriptDelivery ? producers?.StartupAborted ?? CancellationToken.None : admissionStop.Token;
             token.ThrowIfCancellationRequested();
             if (BeforeAdmissionRead is { } before)
                 await before(id, token);
@@ -282,7 +282,7 @@ internal sealed partial class SessionManager
             )
                 await Catalog.SetLastReplyExcerptIfNullAsync(id, excerpt);
             // The charge becomes the resident owner's at its registry insertion.
-            PublishOwner(owner, slot, acceptedTimer, charge);
+            PublishOwner(owner, slot, acceptedScriptDelivery, charge);
             charge = null;
             if (servicesReady && !IsDeletionClaimed(owner.Id))
                 WaitTransition(owner.Id);
@@ -306,7 +306,7 @@ internal sealed partial class SessionManager
         string? expiredApprovals = null
     )
     {
-        if (ClaudeRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
+        if (ExternalRuntimeState.IsExternal(snapshot.AuthorityEnvelope))
         {
             var envelope = (JsonObject)snapshot.AuthorityEnvelope.DeepClone();
             if (SessionWait.Text(envelope["externalRuntime"]?["status"]) != "new")
@@ -398,7 +398,7 @@ internal sealed partial class SessionManager
     private void PublishOwner(
         SessionOwner owner,
         IdentitySlot slot,
-        bool acceptedTimer = false,
+        bool acceptedScriptDelivery = false,
         HotOwnerBudget.Charge? charge = null
     )
     {
@@ -406,7 +406,7 @@ internal sealed partial class SessionManager
         {
             if (!accepting)
                 owner.Registry.Runner.CloseAdmission();
-            if (!slot.Creating && !acceptedTimer)
+            if (!slot.Creating && !acceptedScriptDelivery)
                 admissionStop.Token.ThrowIfCancellationRequested();
             if (
                 !identities.TryGetValue(owner.Id, out var current)
@@ -518,7 +518,7 @@ internal sealed partial class SessionManager
         lock (lifecycle)
         {
             if (!accepting)
-                throw new InvalidOperationException("Host is shutting down.");
+                throw new HostShuttingDownException();
             var completion = new TaskCompletionSource(
                 TaskCreationOptions.RunContinuationsAsynchronously
             );

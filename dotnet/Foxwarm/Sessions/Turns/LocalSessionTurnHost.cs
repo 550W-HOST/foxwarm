@@ -107,7 +107,9 @@ public sealed partial class LocalSessionTurnHost
         return appended.Count > 0;
     }
 
-    public async Task<ChatResult> ChatAsync(string turnId)
+    public Task<ChatResult> ChatAsync(string turnId) => ChatAsync(turnId, default);
+
+    internal async Task<ChatResult> ChatAsync(string turnId, CancellationToken providerShutdown)
     {
         var requestCts = new CancellationTokenSource();
         CancellationHandle? handle = null;
@@ -123,7 +125,7 @@ public sealed partial class LocalSessionTurnHost
                 control.BeginTurn();
             if (
                 entry.ExternalTurn is { } external
-                && entry.WithState(state => ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope))
+                && entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
             )
                 return await external(this, registered.Token).ConfigureAwait(false);
             for (var iteration = 0; iteration < maxToolIterations; iteration++)
@@ -140,19 +142,34 @@ public sealed partial class LocalSessionTurnHost
                 var history = entry.WithState(state => state.History.Snapshot());
                 var steering = new SessionSteering(this, entry, maxToolIterations - iteration - 1);
                 entry.Steering = steering;
-                var result = chat is ISessionChatService ordinary
-                    ? await ordinary
-                        .ChatAsync(
-                            entry.State.Id,
-                            history,
-                            PrepareRetryAsync,
-                            CommitAssistantSegmentAsync,
-                            registered.Token,
-                            iteration
-                        )
-                        .ConfigureAwait(false)
-                    : await chat.ChatAsync(entry.State.Id, history.Materialize(), registered.Token)
-                        .ConfigureAwait(false);
+                // Shutdown interrupts the provider and its retry delay, never the tool batch
+                // or authoritative append that takes ownership of a returned result.
+                ChatResult result;
+                using (var request = CancellationTokenSource.CreateLinkedTokenSource(registered.Token, providerShutdown))
+                {
+                    try
+                    {
+                        request.Token.ThrowIfCancellationRequested();
+                        result = chat is ISessionChatService ordinary
+                            ? await ordinary
+                                .ChatAsync(
+                                    entry.State.Id,
+                                    history,
+                                    PrepareRetryAsync,
+                                    CommitAssistantSegmentAsync,
+                                    request.Token,
+                                    iteration
+                                )
+                                .ConfigureAwait(false)
+                            : await chat.ChatAsync(entry.State.Id, history.Materialize(), request.Token)
+                                .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                        when (providerShutdown.IsCancellationRequested && !registered.Token.IsCancellationRequested)
+                    {
+                        throw new SessionTurnShutdownException();
+                    }
+                }
                 try
                 {
                     iteration += steering.Successors;
@@ -593,6 +610,7 @@ public sealed partial class LocalSessionTurnHost
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
         var beforeBusy = false;
         var beforeLlmFailed = false;
+        var markedLlmFailed = false;
         long? beforeBusyStartedAt = null;
         object? beforeToken = null;
         List<QueueItem>? beforeQueue = null;
@@ -603,7 +621,10 @@ public sealed partial class LocalSessionTurnHost
             beforeBusy = state.Busy;
             beforeLlmFailed = state.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (llmFailed && !state.Stopping && !entry.ShutdownCancellationRequested)
+            {
                 state.Meta["llmFailed"] = true;
+                markedLlmFailed = true;
+            }
             beforeBusyStartedAt = state.BusyStartedAt;
             beforeToken = state.RequestToken;
             if (releaseHeld && !state.Stopping && state.Queue.Any(item => item.Held))
@@ -646,6 +667,8 @@ public sealed partial class LocalSessionTurnHost
         }
         releaseForeground?.Invoke();
         entry.InvokeCommitted(entry.Snapshot());
+        if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
+            await turnFailed().ConfigureAwait(false);
     }
 
     // Undoes an uncommitted release: each released item that is still queued becomes held again.
@@ -860,7 +883,7 @@ public sealed partial class LocalSessionTurnHost
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
-        if (ClaudeRuntimeState.IsExternal(stagedEnvelope))
+        if (ExternalRuntimeState.IsExternal(stagedEnvelope))
         {
             var latestUser =
                 SessionWait.Number(state.AuthorityEnvelope["externalRuntime"]?["lastUserSeq"]) ?? 0;
@@ -942,7 +965,7 @@ public sealed partial class LocalSessionTurnHost
                 live.Meta["messageCount"] = live.History.Count;
                 if (startsForeground)
                     live.Meta.Remove("llmFailed");
-                if (ClaudeRuntimeState.IsExternal(stagedEnvelope))
+                if (ExternalRuntimeState.IsExternal(stagedEnvelope))
                     live.AuthorityEnvelope["externalRuntime"] = stagedEnvelope[
                         "externalRuntime"
                     ]!.DeepClone();

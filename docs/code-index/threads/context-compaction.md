@@ -136,11 +136,16 @@ Block merges ignore the earlier same-level segment barriers: non-candidate rows 
 - Missing or invalid values are unscored and omitted without failing an otherwise valid plan. Zero is a valid scored value. Existing active/archive blocks without the field stay unknown; there is no historical backfill or immutable-record rewrite.
 - Normalized scores flow through the existing compact job, immutable block record, nullable SQLite `friction_score` column, archive readers/export/import, and structured `__meta.contextBlock` metadata. Ordinary CTX-BLOCK text, summaries, headers, and recall text are unchanged.
 - Higher-level candidate prompts expose valid source scores from authoritative active-history metadata, never by rebuilding active input from Archive. The planner reassesses the new range using summaries and available scores; the backend does not average, maximize, accumulate, or rank by them.
-- This field adds no automatic optimization, memory/skill edits, UI scoring controls, separate storage/indexes, or logging/events. Candidate quotas, commit compatibility, lineage, token controls, and compact triggers remain unchanged; durable facts still use `memoryFacts`.
+- This field adds no automatic optimization, UI scoring controls, separate storage/indexes, or logging/events. Candidate quotas, commit compatibility, lineage, token controls, and compact triggers remain unchanged; durable facts still use `memoryFacts`.
+- [2026-12-06, user decision for proposals v1] The score has one consumer: a manual `/review` lists the scores of the summary blocks in its range as context for the reviewer. A review proposes memory or skill edits that a person decides ([proposals](../units/proposals.md)); nothing is edited automatically. No score triggers a review in v1.
 
 ### D-context-block-associated-memory-facts
 
 **Directly selected representation constraint for facts discovered during [summarization](#overview).** Per-block association and framework-appended summary text avoid requiring the planner to write each fact twice. This keeps [source-backed recall](./archive-and-recall.md#d-context-source-backed-recall) and fork limits meaningful. The exact storage encoding, caps/deduplication and derived Vector rows are engineering mechanisms, not a second authoritative memory store.
+
+[2026-12-06, user-approved] The compaction prompt directs the planner to record source-backed facts and explicitly stated standing preferences while omitting setup failures, resolved errors, and conclusions that tools or features do not work.
+
+[2026-12-06, proposals v1] The same rule also limits facts to ones that still hold after the current work ends (decisions that only shape the work stay in the summary), leaves out what the instructions or Agent memory already state, and records a procedure or quirk as the working command and its condition. The `submit_compact_plan` schema and fact kinds are unchanged, so tool declarations stay the same.
 
 Durable compact facts belong only in the `memoryFacts` array of their matching `replaceAsBlocks` entry.
 
@@ -148,6 +153,7 @@ Durable compact facts belong only in the `memoryFacts` array of their matching `
 - Normalized facts remain optional archive-block data. The framework appends a deterministic Markdown `Memory facts` section to the stored summary, so later layered compaction sees prior facts in source summaries.
 - Total fact caps and text deduplication apply across the whole plan, not once per block. The SQLite reader tolerates migrated historical blocks without this field.
 - Best-effort vector rows retain each creating block's identity, level, and raw source range; failures never undo the durable compact commit.
+- [2026-12-06] Opt-in [fact promotion](../units/proposals.md#fact-promotion) reads level-1 facts of an Agent family from the Archive and proposes recurring lessons for memory or skills; a person decides each proposal. Facts themselves remain unchanged.
 - Fork-lineage semantic search admits a fact-bearing inherited block only through its block cap. Legacy fact rows without block identity must end at or before the message fork cap; crossing facts are discarded, never range-clipped for recall.
 
 ## Active-history ranges

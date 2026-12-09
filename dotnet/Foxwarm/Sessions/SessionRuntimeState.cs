@@ -52,11 +52,11 @@ internal static class SessionRuntimeState
         JsonObject? compaction = null
     )
     {
-        if (meta.Runtime == ClaudeRuntimeState.Kind && meta.Busy && foreground is null)
+        if (ExternalRuntimeState.IsExternalKind(meta.Runtime) && meta.Busy && foreground is null)
             foreground = new JsonObject
             {
                 ["state"] = "requesting-model",
-                ["note"] = "Claude Code is running on master.",
+                ["note"] = ExternalName(meta) + " is running on master.",
                 ["active"] = new JsonObject
                 {
                     ["phase"] = "external-runtime",
@@ -77,13 +77,19 @@ internal static class SessionRuntimeState
             meta.LlmFailed
         );
         if (
-            meta.Runtime == ClaudeRuntimeState.Kind
+            ExternalRuntimeState.IsExternalKind(meta.Runtime)
             && !meta.Busy
             && SessionWait.Text(meta.ExternalRuntime?["status"]) == "interrupted"
         )
-            result["note"] = "Claude Code was interrupted. Continue or send a new message.";
+            result["note"] =
+                ExternalName(meta) + " was interrupted. Continue or send a new message.";
         return result;
     }
+
+    private static string ExternalName(SessionMetadata meta) =>
+        ExternalRuntimeState.SelectionDisplayName(
+            SessionWait.Text(meta.ExternalRuntime?["runtimeName"]) ?? meta.Runtime
+        );
 
     internal static JsonObject Build(
         bool busy,

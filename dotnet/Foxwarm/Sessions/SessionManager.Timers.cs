@@ -253,22 +253,22 @@ internal sealed partial class SessionManager
             row.Remove("effort");
     }
 
-    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer)
+    private async Task<JsonObject?> DeliverTimerAsync(JsonObject timer, CancellationToken shutdown)
     {
         var producerToken = producers?.StartupAborted ?? default;
         producerToken.ThrowIfCancellationRequested();
         if (TimerArguments.Script(timer))
         {
             using var use =
-                await UseExistingAsync(SessionWait.Text(timer["sessionId"])!, producerToken, acceptedTimer: true)
+                await UseExistingAsync(SessionWait.Text(timer["sessionId"])!, producerToken, acceptedScriptDelivery: true)
                 ?? throw new InvalidDataException("Timer owner Session not found.");
             var outcome = await RunOwnerScriptAsync(
                 use.Owner,
                 (JsonObject)timer["script"]!,
-                acceptedTimer: true,
                 "Timer owner lifetime is unavailable.",
                 "timer",
-                SessionWait.Text(timer["id"]), producerToken
+                SessionWait.Text(timer["id"]),
+                shutdown
             );
             if (outcome is JsonObject result && result["error"] is not null)
                 Console.Error.WriteLine(
@@ -299,23 +299,22 @@ internal sealed partial class SessionManager
     }
 
     /// <summary>
-    /// Runs a verified webhook delivery's handler in its fixed target Session. Ordinary owner
-    /// admission applies, so a handler cannot start once shutdown has begun.
+    /// Runs a verified webhook handler already started by its identity's delivery lane.
     /// </summary>
     internal async Task<JsonObject?> RunWebhookScriptAsync(
         string sessionId,
         JsonObject script,
-        string? webhookId = null
+        string webhookId, CancellationToken shutdown
     )
     {
-        using var use = await UseRequiredAsync(sessionId);
+        using var use = await UseExistingAsync(sessionId, shutdown, acceptedScriptDelivery: true) ?? throw new InvalidDataException("Webhook owner Session not found.");
         return await RunOwnerScriptAsync(
             use.Owner,
             script,
-            acceptedTimer: false,
             "Webhook target lifetime is unavailable.",
             "webhook",
-            webhookId
+            webhookId,
+            shutdown
         );
     }
 
@@ -323,15 +322,16 @@ internal sealed partial class SessionManager
     private async Task<JsonObject?> RunOwnerScriptAsync(
         SessionOwner owner,
         JsonObject script,
-        bool acceptedTimer,
         string unavailable,
         string origin,
-        string? originId, CancellationToken token = default
+        string? originId,
+        CancellationToken shutdown
     )
     {
-        using (BeginOwnerMutation(owner, acceptedTimer))
+        using var input = BeginTransferInput(owner);
+        using (BeginOwnerMutation(owner, acceptedScriptDelivery: true))
         {
-            await WaitForIdentityMutationAsync(owner.Id, token);
+            await WaitForIdentityMutationAsync(owner.Id, shutdown);
             owner.Entry.RequireIdentityAuthority();
             if (!IsCurrentOwner(owner))
                 throw new InvalidOperationException(unavailable);
@@ -347,11 +347,22 @@ internal sealed partial class SessionManager
             unattended: true,
             unattendedOrigin: origin,
             unattendedOriginId: originId
-        );
-        return await dispatcher.ExecuteAsync(
-                new JsonObject { ["name"] = "run_script", ["args"] = script.DeepClone() },
-                token
-            ) as JsonObject;
+        ) { ScriptShutdown = shutdown };
+        var outcome = await dispatcher.ExecuteAsync(
+            new JsonObject { ["name"] = "run_script", ["args"] = script.DeepClone() },
+            shutdown
+        ) as JsonObject;
+        if (
+            shutdown.IsCancellationRequested
+            && (SessionWait.Text(outcome?["status"]) == "cancelled"
+                || ToolFailure.Code(outcome) == "tool_call_cancelled")
+        )
+            return new JsonObject
+            {
+                ["status"] = "interrupted",
+                ["runId"] = outcome?["runId"]?.DeepClone(),
+            };
+        return outcome;
     }
 
     private async Task<SessionOwner> CreateTimerSessionAsync(JsonObject timer, CancellationToken token)

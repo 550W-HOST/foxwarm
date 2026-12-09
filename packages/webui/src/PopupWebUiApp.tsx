@@ -15,6 +15,7 @@ import { FoxwarmMark } from './components/FoxwarmMark'
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
 const TasksView = lazy(() => import('./components/TasksView'))
+const ProposalsView = lazy(() => import('./components/ProposalsView'))
 const SetupView = lazy(() => import('./components/SetupView'))
 
 function PopupLeafFallback({ label }: { label: string }) {
@@ -31,7 +32,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   }, [])
 
   const framed = useSyncExternalStore(subscribeWindowFrame, windowFrameActive, () => false)
-  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
+  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
 
   useEffect(() => {
     document.title = `${title} · Foxwarm`
@@ -99,6 +100,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section="nodes" onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'tasks') {
     content = <Suspense fallback={<PopupLeafFallback label="Tasks" />}><TasksView onOpenSession={(sessionId) => navigate({ kind: 'chat', sessionId })} /></Suspense>
+  } else if (target.kind === 'proposals') {
+    content = <Suspense fallback={<PopupLeafFallback label="Proposals" />}><ProposalsView onOpenSession={(sessionId) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'logs') {
     content = <Suspense fallback={<PopupLeafFallback label="Logs" />}><LogsView /></Suspense>
   } else if (target.kind === 'search') {

@@ -18,7 +18,8 @@ internal sealed class TimerCommittedException(string id, Exception error)
 internal sealed partial class MainTimers : IAsyncDisposable
 {
     private readonly Foxwarm.Storage.IStateDocument file;
-    private readonly Func<JsonObject, Task<JsonObject?>> deliver;
+    private readonly Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver;
+    private readonly CancellationTokenSource scriptShutdown = new();
     private readonly object gate = new();
     private readonly SemaphoreSlim saveLane = new(1, 1);
     private readonly Dictionary<string, TimerRecord> records = new(StringComparer.Ordinal);
@@ -48,7 +49,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
 
     internal MainTimers(string root, Func<JsonObject, Task> deliver)
         : this(
-            async row =>
+            async (row, _) =>
             {
                 await deliver(row);
                 return null;
@@ -57,7 +58,7 @@ internal sealed partial class MainTimers : IAsyncDisposable
         ) { }
 
     private MainTimers(
-        Func<JsonObject, Task<JsonObject?>> reporting,
+        Func<JsonObject, CancellationToken, Task<JsonObject?>> reporting,
         Foxwarm.Storage.IStateDocuments documents
     )
     {
@@ -72,12 +73,12 @@ internal sealed partial class MainTimers : IAsyncDisposable
     /// (<c>status</c>, <c>runId</c>, <c>error</c>) for the recent-run record.</summary>
     internal static MainTimers Reporting(
         string root,
-        Func<JsonObject, Task<JsonObject?>> deliver
+        Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver
     ) => new(deliver, new Foxwarm.Storage.FileStateDocuments(root));
 
     internal static MainTimers Reporting(
         Foxwarm.Storage.IStateDocuments documents,
-        Func<JsonObject, Task<JsonObject?>> deliver
+        Func<JsonObject, CancellationToken, Task<JsonObject?>> deliver
     ) => new(deliver, documents);
 
     internal string? Unavailable => unavailable;

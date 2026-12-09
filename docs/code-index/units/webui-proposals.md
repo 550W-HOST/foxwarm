@@ -1,0 +1,64 @@
+# Unit: WebUI Proposals
+
+Files: packages/webui/src/proposals.ts, packages/webui/src/components/ProposalsView.tsx, packages/webui/src/components/ProposalsView.css, packages/webui/src/components/ProposalDetailPanel.tsx, packages/webui/src/components/AgentReviewPanel.tsx, packages/webui/src/components/SessionReviewBar.tsx, packages/webui/src/components/proposalLabels.tsx, packages/webui/src/components/ProposalCount.tsx, dotnet/Foxwarm/Channels/WebUi/WebUIChannel.Proposals.cs
+Secondary files: packages/webui/src/App.tsx, packages/webui/src/PopupWebUiApp.tsx, packages/webui/src/popupWebUi.ts, packages/webui/src/workbench/types.ts, packages/webui/src/workbench/utils.ts, packages/webui/src/components/WorkbenchTabs.tsx, packages/webui/src/components/Sidebar.tsx, packages/webui/src/components/CollapsedSidebar.tsx, packages/webui/src/components/CollapsedSidebarContainer.tsx, packages/webui/src/components/SessionList.tsx, packages/webui/src/components/SessionListCore.tsx, packages/webui/src/components/ContextBlockCard.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ContextMenu.tsx, packages/webui/src/realtime.ts, packages/webui/src/i18n/en/proposals.ts, packages/webui/src/i18n/zh-CN/proposals.ts, packages/webui/test/mainHostProposals.e2e.mjs
+
+## Purpose
+
+The administrator's side of [memory and skill proposals](./proposals.md) in the WebUI: everything `/proposals` and `/review` do, plus editing a proposal before accepting it and turning review on for an Agent. It follows the user decisions of 2026-12-07 recorded in [D-proposals-v1](./proposals.md#d-proposals-v1). Scoped identities see neither the view nor its actions: they use `WebUiIdentityApp`, and the routes are not on the scoped browser allowlist (`WebUiAccess.BrowserRoute`).
+
+## Placement
+
+- **Proposals tab.** A singleton workbench tab (`system:proposals`, type `proposals`) beside Tasks, opened from the Sidebar navigation row (`Lightbulb`, with the open count as trailing text), the collapsed rail (count shown as a dot), the mobile More menu and popups (`foxwarmPopup=proposals`). Proposals are decisions waiting for the administrator across Agents, like Tasks, so they get their own entry rather than a System section; the count makes waiting decisions visible.
+- **Per-Agent settings** are a side panel of the same view (header button, a group's settings button, a proposal's target Agent link), not part of Agent settings, so turning review on happens where its results appear.
+- **Review** starts from a Session's sidebar menu (`Review recent work`, from the watermark) and from a compaction card's header button (`B#id`; hidden for inherited blocks). Both hand a request to the Session's review bar (`requestSessionReview`), which shows progress, cancel and the result above that Session's conversation.
+
+## Key exports and function index
+
+| Symbol | Responsibility |
+|---|---|
+| `proposalsApi` | Deployment-relative calls of the routes below; failures keep the server `code` (`ProposalRouteError`) |
+| `useProposalChanges` / `useProposalRead` | Reread (debounced) on the realtime `proposals-changed` notice and on reconnect; latest request wins |
+| `useProposalSummary` / `useOpenProposalCount` / `refreshProposalSummary` | One shared installation-wide summary (open count, Sessions with a running review) for the navigation entries and every review bar: read with the first subscriber, reread on `proposals-changed` and reconnect; reads are numbered so a bar can wait for one issued after its own start or cancel |
+| `requestSessionReview` / `useSessionReviewRequests` | Hand a review request to a Session's review bar, kept until the bar mounts |
+| `openProposals` / `OPEN_PROPOSALS_EVENT` | Ask App to open the view on a run's proposals, one proposal or an Agent's settings |
+| `ProposalsView` | Status tabs (Open with count, Accepted, Rejected, Stale), Agent filter, a run filter, groups by target Agent with each Agent's review state and a Turn on action, empty states that say when review is off and offer to turn it on |
+| `ProposalDetailPanel` | Rule, reason, file, the Agents the change reaches, source, changes with three lines of current-file context, evidence that opens the source Session at the cited message or block start, decisions, and the actions |
+| `AgentReviewPanel` | Review and weekly fact-promotion switches, Agent family, run now / cancel, recent runs with status, Session and produced proposals |
+| `SessionReviewBar` / `ReviewBlockContext` | A Session's running review with Cancel (from the summary), then its result: proposals with Show, none, failed, cancelled, nothing new, or review off with Turn on and review. Chat keys it by Session |
+
+## Routes
+
+`WebUIChannel.Proposals` (administrator only) calls `ProposalService` and `ProposalStore` directly; there is no other apply path.
+
+- `GET /api/proposals/summary` returns `openCount` and `reviewing` (the Session IDs with a running review, from the in-memory run registry).
+- `GET /api/proposals?status=&agent=` lists up to 500 proposals with `openCount` and every Agent's review settings and open count.
+- `GET /api/proposals/{id}` adds `reaches`, evidence rows (`msg#` with its seq, `B#` with its raw start seq from the Archive, `fact:` with the Sessions and blocks it was recorded in) and `preview` (`PreviewAsync` state and message, each edit with `before`/`after` context from the current file; a decided proposal shows its edits without context).
+- `POST /api/proposals/{id}/accept` `{rebase?, sessionId?, note?, edits?, content?}` returns `outcome` (`applied`, `handed-off`, `needs-rebase`, `stale`); `POST .../reject` `{note?}`. Both decide as `webui:administrator`.
+- `GET /api/proposals/agents/{agent}` (settings, family, last 20 runs with produced proposal IDs), `PUT .../settings` `{review?, facts?}` (turning review off also turns weekly facts off; weekly needs review on), `POST .../facts` and `.../facts/cancel`.
+- `GET|POST /api/sessions/{id}/review` and `POST .../review/cancel`: running flag, watermark and the Session's last 5 review runs; start answers `REVIEW_OFF`, `REVIEW_RUNNING` or `REVIEW_NOTHING_NEW` as 409. The Session ID is decoded from the raw path like the other Session routes.
+
+## Behavior
+
+- **Accept.** A `rebase` preview shows a warning in the detail and Accept opens a confirmation dialog with the change in its current-file context; confirming sends `rebase: true`. A `needs-rebase` outcome (the file changed after the detail loaded) opens the same dialog. A stale proposal shows why and offers only Reject.
+- **Note.** Accept becomes Hand off as a task, with a Session selector defaulting to `<agent>/main` and an optional note.
+- **Edit and accept.** Each replacement shows the text it replaces and an editable replacement (a new skill file: its content); the server revalidates and an error stays in the panel. Edited decisions show an Edited chip and the applied version.
+- **Reject** takes an optional reason, which later reviews see.
+- Rules and reasons are plain text except Markdown code spans, which show as inline code with the theme's inline-code fill (`ProposalText`), the same fill assistant replies use.
+- The rebase confirmation uses the confirmations' full `bg-fw-overlay` backdrop and focuses Apply; Escape and an outside press cancel.
+- Status never comes from Session rows ([D-proposals-review-job](./proposals.md#d-proposals-review-job), [D-request-prefix-stability](../overview.md#d-request-prefix-stability)). Opening or switching a Session sends no proposals request: whether a review runs comes from the shared summary, which other tabs and reloads see too. The bar reads `GET /api/sessions/{id}/review` once, for the result, after a review it showed running has left the summary. Session-switch cost is a tracked concern, so per-Session reads stay off that path.
+- The review bar never takes a Chat down. `normalizeProposalSummary` reads a missing or malformed `openCount` as 0 and `reviewing` as none, and `latestReviewRuns` drops malformed runs; the bar also renders inside its own error boundary, which hides it on failure.
+- Scoped identities make no Proposals requests: `WebUiIdentityApp` has no navigation entry, and its Chat mounts no review bar or block review action.
+- The static demo (`packages/webui/demo`) answers these reads as an installation with nothing open, no running review and review off for every Agent, unless the snapshot recorded them; decisions, settings and review starts get its read-only notice.
+
+## Copy and i18n
+
+All strings are in the `proposals` catalog area and `sidebar.nav.proposals*`; the Chinese terms for Proposal, Review, Fact promotion and Stale are in the glossary ([WebUI i18n](./webui-i18n.md)). Workbench tab titles stay as stored, like the other singleton tabs.
+
+## Tests
+
+`mainHostProposals.e2e.mjs` runs an owned Main with a scripted provider and fictional Agents: no review read while switching Sessions, review off in the empty state, turning review on from the settings panel, a review from the Session menu with the bar's running and result states, rebase confirmation, edit then accept, reject with a reason, a second review shown in another tab and after its reload, cancelled from that tab with both showing the outcome, and the run history. `proposalsSummary.test.mjs` covers the normalizers. `mainHostScopedAccess.e2e.mjs` checks that a scoped page makes no Proposals request; `webuiDemo.e2e.mjs` opens the demo's Proposals view and has turning review on refused. `FOXWARM_PROPOSALS_SHOTS`, `FOXWARM_PROPOSALS_LOCALE` and `FOXWARM_PROPOSALS_THEME` add screenshots. Route authority is covered by `WebUiProposalRoutesTests`.
+
+## Open Questions
+
+None.

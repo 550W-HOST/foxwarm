@@ -2,7 +2,7 @@
 export default {
   'sessionMenu.title': 'Session options',
   'sessionMenu.open': 'Open session options',
-  'sessionMenu.input': 'Input',
+  'sessionMenu.input': 'Send shortcut',
   'sessionMenu.sendKey': '{key} sends',
   'sessionMenu.chat': 'Chat',
   'sessionMenu.timelineView': 'Timeline view',

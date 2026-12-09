@@ -51,6 +51,8 @@ const zh: Translation<typeof en> = {
   'questions.dock.questions': '{count} 个待回答问题',
   'questions.dock.requests': '{count} 个待处理请求',
   'questions.dock.tabs': '待处理请求',
+  'questions.dock.questionFrom': '来自“{name}”的问题',
+  'questions.dock.approvalFrom': '“{name}”需要你的审批',
   'questions.agentKeepsWorking': '问题未回答期间，Agent 会继续工作。',
   'questions.skipped': '已跳过问题',
 }

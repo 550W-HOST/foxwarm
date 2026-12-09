@@ -14,7 +14,7 @@ internal static class SessionPresentation
     )
     {
         var model =
-            meta.Runtime == ClaudeRuntimeState.Kind || catalog.All.Count == 0
+            ExternalRuntimeState.IsExternalKind(meta.Runtime) || catalog.All.Count == 0
                 ? null
                 : catalog.Resolve(meta.Model);
         var allowed = model?.AllowedEfforts ?? HostModels.Efforts;
@@ -71,8 +71,9 @@ internal static class SessionPresentation
             result["questions"] = questions.DeepClone();
         if (meta.LastReplyExcerpt is { Length: > 0 } lastReplyExcerpt)
             result["lastReplyExcerpt"] = lastReplyExcerpt;
-        var policyModel =
-            meta.Runtime == ClaudeRuntimeState.Kind ? null : catalog.Canonical(meta.Model);
+        var policyModel = ExternalRuntimeState.IsExternalKind(meta.Runtime)
+            ? null
+            : catalog.Canonical(meta.Model);
         var settings = new JsonObject
         {
             ["model"] = policyModel,
@@ -110,10 +111,9 @@ internal static class SessionPresentation
                             {
                                 ["level"] = index == 0 ? "session" : "inherited",
                                 ["sessionId"] = hop.Id,
-                                ["modelKey"] =
-                                    hop.Runtime == ClaudeRuntimeState.Kind
-                                        ? null
-                                        : catalog.Canonical(hop.Model),
+                                ["modelKey"] = ExternalRuntimeState.IsExternalKind(hop.Runtime)
+                                    ? null
+                                    : catalog.Canonical(hop.Model),
                                 ["effort"] = hop.Effort,
                                 ["childModelDefault"] = childModels[index],
                                 ["childEffortDefault"] = hop.ChildEffort,
@@ -139,21 +139,30 @@ internal static class SessionPresentation
     )
     {
         result["runtime"] = runtime;
-        if (runtime != ClaudeRuntimeState.Kind)
+        if (!ExternalRuntimeState.IsExternalKind(runtime))
             return;
         var model = SessionWait.Text(checkpoint?["model"]);
         result["model"] = model;
         result["modelKey"] = model;
         result["defaultModelKey"] = null;
-        result["modelSource"] = ClaudeRuntimeState.Kind;
-        result["modelLabel"] = model ?? "Managed by Claude Code";
+        var runtimeName = SessionWait.Text(checkpoint?["runtimeName"]);
+        result["modelSource"] = runtime;
+        result["modelLabel"] =
+            model
+            ?? "Managed by " + ExternalRuntimeState.SelectionDisplayName(runtimeName ?? runtime);
+        if (runtimeName is not null)
+            result["runtimeName"] = runtimeName;
         result["effort"] = null;
         result["effortDefault"] = null;
         result["effectiveEffort"] = null;
-        result["contextLimit"] = null;
+        // The context window, when the agent reports one.
+        result["contextLimit"] = SessionWait.Number(checkpoint?["lastResult"]?["contextSize"])
+            is { } size
+            ? size
+            : null;
         result["effortAllowed"] = new JsonArray();
         var external = new JsonObject();
-        foreach (var key in new[] { "status", "model", "authMethod", "lastResult", "canContinue" })
+        foreach (var key in ExternalRuntimeState.PresentedKeys.Append("canContinue"))
             SessionCatalog.Copy(checkpoint, external, key);
         result["externalRuntime"] = external;
     }

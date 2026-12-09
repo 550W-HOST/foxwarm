@@ -7,33 +7,33 @@ namespace Foxwarm.Sessions;
 internal sealed class SessionRuntimeCredentialStore
 {
     private readonly object gate = new();
-    private readonly Dictionary<string, ClaudeRuntimeRun> runs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ExternalRuntimeRun> runs = new(StringComparer.Ordinal);
     private readonly Func<DateTimeOffset> clock;
     private bool closed;
 
     internal SessionRuntimeCredentialStore(Func<DateTimeOffset>? clock = null) =>
         this.clock = clock ?? (() => DateTimeOffset.UtcNow);
 
-    internal ClaudeRuntimeRun Issue(SessionOwner owner, TimeSpan lifetime, Func<bool> current)
+    internal ExternalRuntimeRun Issue(SessionOwner owner, TimeSpan lifetime, Func<bool> current)
     {
         lock (gate)
         {
             if (closed)
                 throw new InvalidOperationException("Runtime admission is closed.");
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
-            var run = new ClaudeRuntimeRun(owner, token, lifetime, current, clock);
+            var run = new ExternalRuntimeRun(owner, token, lifetime, current, clock);
             runs.Add(token, run);
             return run;
         }
     }
 
-    internal ClaudeRuntimeRun? Authenticate(string token)
+    internal ExternalRuntimeRun? Authenticate(string token)
     {
         lock (gate)
             return !closed && runs.TryGetValue(token, out var run) && run.Available ? run : null;
     }
 
-    internal void Retire(ClaudeRuntimeRun run)
+    internal void Retire(ExternalRuntimeRun run)
     {
         run.Revoke();
         lock (gate)
@@ -65,7 +65,7 @@ internal sealed class SessionRuntimeCredentialStore
     }
 }
 
-internal sealed class ClaudeRuntimeRun
+internal sealed class ExternalRuntimeRun
 {
     private readonly object gate = new();
     private readonly Func<bool> current;
@@ -84,7 +84,18 @@ internal sealed class ClaudeRuntimeRun
     internal Func<JsonArray>? Definitions { get; set; }
     internal CancellationTokenSource Cancellation { get; } = new();
 
-    internal ClaudeRuntimeRun(
+    private readonly TaskCompletionSource<int> toolsListed = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
+
+    // Completes with the UTF-8 size of the first tool list the runtime fetched with this run's
+    // credential. A driver whose runtime cannot report its tool surface waits for this before
+    // submitting input.
+    internal Task<int> ToolsListed => toolsListed.Task;
+
+    internal void ObserveToolsListed(int bytes) => toolsListed.TrySetResult(bytes);
+
+    internal ExternalRuntimeRun(
         SessionOwner owner,
         string token,
         TimeSpan lifetime,

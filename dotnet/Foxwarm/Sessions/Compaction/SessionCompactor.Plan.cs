@@ -49,7 +49,8 @@ internal sealed partial class SessionCompactor
                     hosted.Id,
                     leaf.Key,
                     token,
-                    AgentMemory.Selection(snapshot.AuthorityEnvelope)
+                    AgentMemory.Selection(snapshot.AuthorityEnvelope),
+                    topLevel: AgentMemory.TopLevel(snapshot.AuthorityEnvelope)
                 );
             }
             return baseOptions.Instructions.Length == 0

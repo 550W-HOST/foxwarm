@@ -25,7 +25,7 @@ internal static class ArchiveControlTools
             ),
             JsonNode.Parse(
                 """
-                {"type":"function","name":"stop_session","description":"Request that a running session stop its current turn. An in-flight model request may be aborted; a tool already running may need to finish.","parameters":{"type":"object","properties":{"sessionId":{"type":"string","description":"Session to stop."}},"required":["sessionId"],"additionalProperties":false},"strict":false}
+                {"type":"function","name":"stop_session","description":"Request that a running session stop its current turn. An in-flight model request may be aborted; a tool already running may need to finish.","parameters":{"type":"object","properties":{"sessionId":{"type":"string","description":"Session to stop."},"review":{"type":"boolean","description":"Cancel a running review instead of stopping the run."}},"required":["sessionId"],"additionalProperties":false},"strict":false}
                 """
             )!
         );
@@ -154,10 +154,16 @@ internal static class ArchiveControlTools
         CancellationToken token
     )
     {
-        ToolRegistry.Keys(args, ["sessionId"]);
+        ToolRegistry.Keys(args, ["sessionId", "review"]);
         var requested = SessionWait.Text(args["sessionId"]);
         if (requested is null || SessionGoal.Trim(requested).Length == 0)
             throw new InvalidDataException("stop_session requires sessionId.");
+        var review = args["review"] switch
+        {
+            null => false,
+            JsonValue value when value.TryGetValue<bool>(out var flag) => flag,
+            _ => throw new InvalidDataException("review must be a boolean."),
+        };
 
         var targetId = manager.ResolveSessionReference(source, SessionGoal.Trim(requested));
         using var use = await manager.UseExistingAsync(targetId, token);
@@ -173,6 +179,15 @@ internal static class ArchiveControlTools
             token,
             target
         );
+
+        // A review runs as a detached job of the Session, not as its turn.
+        if (review)
+            return new JsonObject
+            {
+                ["output"] = manager.Proposals.Cancel(target.Id)
+                    ? $"Review of session `{target.Id}` cancelled. Its current run was not stopped."
+                    : $"Session `{target.Id}` has no running review.",
+            };
 
         var snapshot = target.Entry.Snapshot();
         if (!snapshot.Busy && !target.Processing)

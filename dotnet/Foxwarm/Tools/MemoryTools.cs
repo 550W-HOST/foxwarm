@@ -345,10 +345,16 @@ internal static partial class MemoryTools
         }
     }
 
-    private static async Task<string> ReadText(string path, CancellationToken token) =>
+    // The file a memory path names inside an Agent's memory directory, with the memory tools'
+    // traversal and link rejection. Proposal acceptance applies edits through this and
+    // ReadText/WriteAtomic, as the memory tools do.
+    internal static string ResolvePath(SessionManager manager, string agent, string filePath) =>
+        PathOf(manager, new JsonObject { ["filePath"] = filePath }, agent);
+
+    internal static async Task<string> ReadText(string path, CancellationToken token) =>
         StrictUtf8.GetString(await File.ReadAllBytesAsync(path, token));
 
-    private static async Task WriteAtomic(string path, string content, CancellationToken token)
+    internal static async Task WriteAtomic(string path, string content, CancellationToken token)
     {
         await FileToolWrite.WriteAtomic(
             path,

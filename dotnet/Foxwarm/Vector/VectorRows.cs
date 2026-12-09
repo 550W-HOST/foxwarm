@@ -185,6 +185,21 @@ internal static class VectorRows
         return row;
     }
 
+    // A fact's identity hash: its kind and trimmed, whitespace-normalized, lowercased text. The
+    // same wording in two blocks or Sessions has the same hash; the Vector row ID and the
+    // proposal fact ledger both use it.
+    internal static string FactHash(string kind, string trimmedText)
+    {
+        var normalized = Regex.Replace(
+            trimmedText,
+            @"[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+",
+            " "
+        );
+        return Hash(kind + "\0" + Lower(normalized))[..24];
+    }
+
+    internal static string FactText(JsonNode? text) => Trim(Text(text));
+
     internal static IReadOnlyList<JsonObject> Facts(ArchiveBlockRecord block)
     {
         var result = new List<JsonObject>();
@@ -195,12 +210,7 @@ internal static class VectorRows
             if (text.Length == 0 || block.RawStartSeq <= 0 || block.RawEndSeq <= 0)
                 continue;
             var kind = Text(fact["kind"]);
-            var normalized = Regex.Replace(
-                text,
-                @"[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]+",
-                " "
-            );
-            var hash = Hash(kind + "\0" + Lower(normalized))[..24];
+            var hash = FactHash(kind, text);
             var id = $"{block.SessionId}:fact:B{block.Id}:{hash}";
             if (!seen.Add(id))
                 continue;

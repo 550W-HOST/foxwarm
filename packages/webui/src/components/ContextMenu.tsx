@@ -242,6 +242,7 @@ export default function ContextMenu({
         aria-haspopup={hasSubmenu ? 'menu' : undefined}
         aria-expanded={hasSubmenu ? submenuOpen : undefined}
         data-context-menu-submenu={hasSubmenu ? entry.key : undefined}
+        data-context-menu-key={entry.key}
         title={entry.title}
         data-context-menu-checked={entry.checked === undefined ? undefined : entry.checked ? 'true' : 'false'}
         disabled={entry.disabled}

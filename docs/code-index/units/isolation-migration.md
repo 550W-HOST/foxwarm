@@ -125,12 +125,13 @@ Archive reads of cleared and deleted Sessions stay within the layer's same-Agent
 
 ## Installation reader level
 
-`state/installation.json` may carry `minimumReaderVersion`. `AgentCatalog` refuses to load when that value exceeds its `ReaderVersion`, which is currently 3.
+`state/installation.json` may carry `minimumReaderVersion`. `AgentCatalog` refuses to load when that value exceeds the binary's supported `ReaderVersion`.
 
 The marker is computed per level: each level counts only data that earlier readers would ignore.
 - Level 1 is required by `legacyIsolation` markers and `inheritable: false`.
 - Level 2 is required by Agent-local rules containing operation (`op`) rules ([reader marker](./tool-operation-rules.md#reader-marker)).
 - Level 3 is required by Agent-local rules stored in the scripted `{ script, data? }` object form ([policy scripts](./tool-authorization.md#policy-scripts)).
+- Level 4 is required by an [Agent transfer freeze](./agent-export.md#d-agent-export).
 - Creator links and plain version-1 rule arrays do not raise it, because earlier binaries already enforce them.
 - Node ancestry is not covered.
 

@@ -217,8 +217,7 @@ internal static class AnthropicRequestSerializer
         ResponsesClientOptions options
     )
     {
-        var messageEffort =
-            MessageEffort.Applies(options) && !AnthropicMessageEffort.FixedThinking(options.ExtraFields);
+        var messageEffort = MessageEffort.Replays(options, anthropic: true);
         var body = new JsonObject
         {
             ["model"] = options.RequestModel,

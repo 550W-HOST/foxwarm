@@ -85,9 +85,7 @@ internal sealed class AnthropicMessagesService(
         // would break the fixed beta set, even though output_config stays unchanged.
         var effort =
             AnthropicMessageEffort.Uses(body)
-            || threaded
-                && MessageEffort.Applies(options)
-                && !AnthropicMessageEffort.FixedThinking(options.ExtraFields);
+            || threaded && MessageEffort.Replays(options, anthropic: true);
         var requestOptions = effort
             ? AnthropicMessageEffort.MergeBetaHeader(headers, options)
             : options;
