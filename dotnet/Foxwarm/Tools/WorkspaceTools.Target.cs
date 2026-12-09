@@ -58,7 +58,7 @@ public sealed partial class WorkspaceTools
     {
         var files = targetFiles!;
         var stat = await TargetStatAsync(path, token);
-        if (stat is null)
+        if (stat is null || AgentFolder is not null && stat.Kind is not ("file" or "directory"))
         {
             if (Programmatic)
                 throw new FileNotFoundException("Regular file or directory not found.", path);

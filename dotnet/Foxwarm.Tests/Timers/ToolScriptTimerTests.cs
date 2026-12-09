@@ -209,7 +209,8 @@ public sealed class ToolScriptTimerTests
         Assert.True(clock.Elapsed < (interrupt ? deadline : SessionTurnRunner.ShutdownGrace));
         if (interrupt)
             Assert.True(clock.Elapsed >= SessionTurnRunner.ShutdownGrace - TimeSpan.FromMilliseconds(100));
-        var rows = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(f.Data, "state", "timers.json")))!["timers"]!.AsArray();
+        var document = f.Manager.Storage.Documents.Open(StateDocumentName.Timers);
+        var rows = JsonNode.Parse((await document.ReadTextAsync())!)!["timers"]!.AsArray();
         Assert.NotNull(f.Manager.Find("webhook-effect"));
         Assert.NotNull(f.Manager.Find("timer-effect"));
         var deliveries = activity.Status("hook")["deliveries"]!.AsArray();

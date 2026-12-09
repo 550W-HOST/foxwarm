@@ -22,7 +22,8 @@ test('runtime choices list Claude Code, then configured ACP runtimes by name', (
     { value: 'agy', label: 'Antigravity', available: true },
     { value: 'other', label: 'other', available: false },
   ])
-  assert.deepEqual(runtimeChoices(null), [{ value: 'claude-code', label: 'Claude Code', available: false }])
+  assert.deepEqual(runtimeChoices({ claudeCode: null, acpRuntimes: [] }), [])
+  assert.deepEqual(runtimeChoices(null), [])
 })
 
 test('external Sessions are labelled by runtime and ACP runtime name', () => {

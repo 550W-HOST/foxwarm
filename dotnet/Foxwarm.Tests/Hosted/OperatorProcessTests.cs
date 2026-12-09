@@ -162,7 +162,8 @@ public sealed class OperatorProcessTests
             Assert.Equal("alpha.test", (string?)(await Call(HttpMethod.Get, "/tenants/alpha")).Json["primaryHostname"]);
             Assert.Contains((await Call(HttpMethod.Get, "/tenants")).Json.AsArray(), row => (string?)row?["slug"] == "alpha");
             Assert.Equal(1L, await db.ScalarAsync("SELECT count(*) FROM tenant_keys JOIN tenants USING(tenant_id) WHERE name='alpha'"));
-            Assert.Equal(0L, await db.ScalarAsync("SELECT count(*) FROM config_documents JOIN tenants t USING(tenant_id) WHERE t.name='alpha'"));
+            Assert.Equal("pending", await db.ScalarAsync("SELECT d.text::jsonb->>'modeChoice' FROM config_documents d JOIN tenants t USING(tenant_id) WHERE t.name='alpha' AND d.name='webui'"));
+            Assert.Equal(0L, await db.ScalarAsync("SELECT count(*) FROM config_documents d JOIN tenants t USING(tenant_id) WHERE t.name='alpha' AND d.name<>'webui'"));
             Assert.Equal(HttpStatusCode.NotFound, (await Call(HttpMethod.Get, "/tenants/missing")).Status);
             Assert.Equal(HttpStatusCode.BadRequest, (await Call(HttpMethod.Patch, "/tenants/alpha", new JsonObject { ["limits"] = new JsonObject { ["requestBurst"] = 0 } })).Status);
             var ceiling = new JsonObject { ["ceiling"] = "version: 1\nrules: []\n" };

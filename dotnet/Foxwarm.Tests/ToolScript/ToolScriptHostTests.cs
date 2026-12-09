@@ -145,11 +145,8 @@ public sealed class ToolScriptHostTests
         );
         Assert.True(JsonNode.DeepEquals(direct, values[3]), values[3]?.ToJsonString());
         Assert.Equal("alpha\nbeta\n", await File.ReadAllTextAsync(Path.Combine(f.Work, "probe.txt")));
-        var record = JsonNode.Parse(
-            await File.ReadAllTextAsync(
-                Directory.GetFiles(Path.Combine(f.Data, "state", "toolscript-runs")).Single()
-            )
-        )!;
+        var record = await f.Manager.ToolScript.Store.ReadAsync(run["runId"]!.GetValue<string>(), default);
+        Assert.NotNull(record);
         Assert.Equal(
             ["failed", "failed", "failed", "completed"],
             record["subCalls"]!

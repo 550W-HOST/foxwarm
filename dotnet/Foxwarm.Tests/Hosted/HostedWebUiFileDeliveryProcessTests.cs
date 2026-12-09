@@ -143,6 +143,8 @@ public sealed class HostedWebUiFileDeliveryProcessTests
             $"default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: {model.BaseUri}\n    models: [wire]\n";
         using (var saved = await http.PostAsJsonAsync("api/setup/models", new { yaml = models }))
             Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
+        using (var chosen = await http.PostAsJsonAsync("api/webui/settings", new { mode = "full" }))
+            chosen.EnsureSuccessStatusCode();
         using (var created = await http.PostAsJsonAsync("api/sessions", new { agentId = "main", sessionId = "chat" }))
             Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
         using (var sent = await http.PostAsJsonAsync("api/sessions/chat/message", new { text = "Send the files." }))
