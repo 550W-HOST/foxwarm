@@ -213,6 +213,8 @@ public sealed class AgentExportTests
                 File.ReadAllText(Path.Combine(output, "state", "secrets.json"))
             );
             Assert.False(File.Exists(Path.Combine(output, "state", "models.yaml")));
+            var exportedConfig = new ModelConfiguration(HostPaths.ForDataRoot(output, environment: _ => null));
+            Assert.False(exportedConfig.AppConfiguration.ContainsKey("vector"));
             Assert.Equal(
                 ["writer"],
                 Directory.GetDirectories(Path.Combine(output, "agents")).Select(Path.GetFileName)
