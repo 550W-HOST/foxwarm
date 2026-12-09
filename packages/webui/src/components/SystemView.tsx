@@ -500,7 +500,9 @@ export default function SystemView({
       // Created meanwhile by someone else: open it as it is.
       if (payload.code !== 'FileExists') throw new Error(payload.message || payload.error || t('system.agents.error.createFile', { status: response.status }))
     }
-    await loadAgentRegistry()
+    // Both creation and FileExists establish the target. Opening it must not wait for a
+    // second request to list the tenant's Agents.
+    setInstallationPrompt({ ...installationPrompt, exists: true })
     openAgentMemory(target.workspace, target.path)
   }
   const tabClass = (active: boolean, kind = 'foxwarm-system-tab', touch = false) => `${kind} shrink-0 whitespace-nowrap rounded-md font-medium ${touch ? 'min-h-9 px-3.5 text-[13px]' : 'px-3 py-1 text-xs'} ${active ? 'bg-fw-text-strong text-fw-surface' : 'text-fw-text-muted hover:bg-fw-hover'}`

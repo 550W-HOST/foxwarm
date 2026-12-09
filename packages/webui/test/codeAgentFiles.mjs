@@ -129,28 +129,39 @@ export async function checkHostedAgentFiles(page, api, env) {
       const url = new URL(req.url())
       return url.pathname.endsWith('/fs/read-file') && url.searchParams.get('agentFiles') === '/00_SYSTEM.local.md'
     }
+    // Keep the registry unavailable during this action. The create result identifies the file;
+    // opening it in the existing workbench must not depend on a second catalog read.
+    let releaseRegistry
+    const registryGate = new Promise(resolve => { releaseRegistry = resolve })
     let refused = false
-    await page.setRequestInterception(true)
-    const rejectFirstRead = req => {
+    const intercept = async req => {
+      const url = new URL(req.url())
+      if (req.method() === 'GET' && url.pathname === '/api/agents') await registryGate
       if (!refused && installationRead(req)) {
         refused = true
         return req.respond({ status: 429, headers: { 'Retry-After': '1' }, contentType: 'application/json', body: JSON.stringify({ error: 'Too many requests.' }) })
       }
       return req.continue()
     }
-    page.on('request', rejectFirstRead)
     const creation = page.waitForResponse(res => res.request().method() === 'PUT' && new URL(res.url()).searchParams.get('agentFiles') === '/00_SYSTEM.local.md')
-    await page.click('[data-prompt-installation-create]')
-    const created = await creation
-    assert(created.ok(), await created.text())
-    const frame = page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.has('agentFiles'))
-    await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('00_SYSTEM.local.md'))).catch(async error => {
-      console.error('Installation file open:', await frame.evaluate(() => document.querySelector('.monaco-workbench')?.innerText.slice(-2000)))
-      throw error
-    })
-    assert(refused, 'exercised an admission refusal on the installation file read')
-    await page.setRequestInterception(false)
-    page.off('request', rejectFirstRead)
+    await page.setRequestInterception(true)
+    page.on('request', intercept)
+    try {
+      await page.click('[data-prompt-installation-create]')
+      const created = await creation
+      assert(created.ok(), await created.text())
+      const active = await page.waitForSelector('[data-workbench-content-tab="vscode-web:@agent"]:not([inert]) iframe', { visible: true })
+      const frame = await active.contentFrame()
+      await frame.waitForFunction(() => [...document.querySelectorAll('.editor-group-container .tab.active')].some(tab => tab.textContent.includes('00_SYSTEM.local.md'))).catch(async error => {
+        console.error('Installation file open:', { refusedFirstRead: refused, workbench: await frame.evaluate(() => document.querySelector('.monaco-workbench')?.innerText.slice(-2000)) })
+        throw error
+      })
+      assert(refused, 'exercised an admission refusal on the installation file read')
+    } finally {
+      releaseRegistry()
+      await page.setRequestInterception(false)
+      page.off('request', intercept)
+    }
     assert.equal((await api('GET', '/api/agents')).body.prompt.installation.exists, true)
   } finally { model.closeAllConnections(); await new Promise(done => model.close(done)) }
 }
