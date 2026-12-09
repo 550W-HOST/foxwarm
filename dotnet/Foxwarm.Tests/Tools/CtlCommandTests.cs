@@ -115,6 +115,72 @@ public sealed class CtlCommandTests
         );
     }
 
+    // Rest text that is exactly one quoted string is unquoted by the lexer's quote rules; any
+    // other rest text is kept as written.
+    [Theory]
+    [InlineData("channel send t \"a b\"", "a b")]
+    [InlineData("channel send t 'a \"b\" \\n'", "a \"b\" \\n")]
+    [InlineData("channel send t \"say \\\"hi\\\" \\\\ \\n $HOME | x\"", "say \"hi\" \\ \\n $HOME | x")]
+    [InlineData("channel send t \"line one\nline two\"", "line one\nline two")]
+    [InlineData("channel send t \"a b\"  \n", "a b")]
+    [InlineData("channel send t \"\"", "")]
+    [InlineData("channel send --channel-target-id t \"a b\"", "a b")]
+    [InlineData("channel send t -- \"--a b\"", "--a b")]
+    [InlineData("channel send --channel-target-id t -- 'a b'", "a b")]
+    [InlineData("channel send t Hello \"world\"", "Hello \"world\"")]
+    [InlineData("channel send t \"a\" b", "\"a\" b")]
+    [InlineData("channel send t \"a\"b", "\"a\"b")]
+    [InlineData("channel send t \"a\" \"b\"", "\"a\" \"b\"")]
+    [InlineData("channel send t \"open", "\"open")]
+    [InlineData("channel send t \"open\\\"", "\"open\\\"")]
+    [InlineData("channel send t 'open", "'open")]
+    [InlineData("channel send t @@x", "@x")]
+    [InlineData("channel send t \"@@x\"", "@x")]
+    [InlineData("channel send t \"@alice hi\"", "@alice hi")]
+    [InlineData("image generate --image-ids img1 'a red fox'", "a red fox")]
+    [InlineData("timer create --after-seconds 5 \"wake up\"", "wake up")]
+    public void Rest_text_that_is_one_quoted_string_is_unquoted(string command, string expected)
+    {
+        var target = Target(command);
+        var name = target.Name switch
+        {
+            "generate_image" => "prompt",
+            _ => "message",
+        };
+        Assert.Equal(expected, target.Args[name]!.GetValue<string>());
+        if (target.Name == "send_to_channel")
+            Assert.Equal("t", target.Args["channelTargetId"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void Rest_text_binds_at_name_and_keeps_quotes_for_users()
+    {
+        var bound = Target("channel send t @m", new() { ["m"] = "\"quoted\" text" });
+        Assert.Equal("\"quoted\" text", bound.Args["message"]!.GetValue<string>());
+        Assert.Equal(
+            "bound",
+            Target("channel send t \"@m\"", new() { ["m"] = "bound" }).Args["message"]!.GetValue<string>()
+        );
+        var external = Assert.IsType<CtlTarget>(
+            CtlParser.Parse(Args("session send s1 \"a b\""), "external")
+        );
+        Assert.Equal("a b", external.Args["message"]!.GetValue<string>());
+        // Generated commands still read back unchanged when the text itself is one quoted string.
+        foreach (var text in new[] { "\"hi\"", "'a b' ", "plain \"x\"" })
+        {
+            var written = CtlCommandText.For(
+                "send_to_channel",
+                new JsonObject { ["channelTargetId"] = "t", ["message"] = text }
+            );
+            Assert.Equal(text, Target(written).Args["message"]!.GetValue<string>());
+        }
+        // User commands keep the raw text, quotes included.
+        var btw = Assert.IsType<CtlUser>(CtlParser.ParseUser("/btw", "\"x y\""));
+        Assert.Equal("\"x y\"", btw.Text("message"));
+        var timer = Assert.IsType<CtlUser>(CtlParser.ParseUser("/timer", "create --after-seconds 5 'x'"));
+        Assert.Equal("'x'", timer.Text("message"));
+    }
+
     // Selection intent is read from the command words, even when the call is invalid.
     [Theory]
     [InlineData("node select box", null, true)]

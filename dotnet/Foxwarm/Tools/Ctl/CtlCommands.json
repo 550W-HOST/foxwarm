@@ -529,7 +529,7 @@
           "type": "string",
           "kind": "rest",
           "required": true,
-          "help": "Message text: the rest of the command, with quotes kept."
+          "help": "Message text: the rest of the command. One quoted string is unquoted; other text is sent as written."
         },
         {
           "name": "allowReply",
@@ -2920,7 +2920,7 @@
           "type": "string",
           "kind": "rest",
           "required": true,
-          "help": "Describe the image to generate or the edit to make."
+          "help": "Describe the image to generate or the edit to make: the rest of the command. One quoted string is unquoted; other text is used as written."
         },
         {
           "name": "imageIds",
@@ -3094,7 +3094,7 @@
           "type": "string",
           "kind": "rest",
           "required": true,
-          "help": "Message to deliver."
+          "help": "Message to deliver: the rest of the command. One quoted string is unquoted; other text is sent as written."
         }
       ]
     },
@@ -3429,7 +3429,7 @@
           "name": "message",
           "type": "string",
           "kind": "rest",
-          "help": "Message delivered on each trigger with `--action message` (the default)."
+          "help": "Message delivered on each trigger with `--action message` (the default): the rest of the command. One quoted string is unquoted; other text is kept as written."
         },
         {
           "name": "newSession",
