@@ -286,7 +286,7 @@ public sealed class CtlCommandTests
         var args = Args($"agent export {f.Owner.Agent} --out @out", new JsonObject { ["out"] = path });
         var denied = await Run(Executor(f), "ctl", args);
         Assert.NotNull(denied.Response!.FailureMessage());
-        Assert.False(f.Manager.AgentStore.FrozenForTransfer(f.Owner.Agent));
+        Assert.False(f.Manager.AgentMetadata.FrozenForTransfer(f.Owner.Agent));
         Assert.False(Directory.Exists(path));
     }
 

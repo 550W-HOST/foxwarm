@@ -361,7 +361,7 @@ internal sealed partial class ImportRun
             (ConfigDocumentName.Models, source.ReadBytes("state/models.yaml")),
             (ConfigDocumentName.ToolAuthorization, source.ReadBytes("state/tool-authorization.yaml")),
             (ConfigDocumentName.Mcp, source.ReadBytes("state/mcp.json") is { } mcp ? AdmitMcpQuiet(mcp) : null),
-            (ConfigDocumentName.WebUi, source.ReadBytes("state/webui.json")),
+            (ConfigDocumentName.WebUi, ImportedWebUiSettings()),
         })
         {
             if (expected is null)

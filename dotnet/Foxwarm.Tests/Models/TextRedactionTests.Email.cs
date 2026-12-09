@@ -24,7 +24,7 @@ public sealed partial class TextRedactionTests
     {
         await using var detector = await TextDetectionPeer.StartAsync(detected);
         detector.Labels[detected] = label;
-        using var http = ProviderHttpRequest.CreateClient();
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
         var options = new TextRedactionOptions(detector.Endpoint, null, .5, 30000);
         var redactor = new TextRedactor(Key);
         var scope = redactor.Begin(http, options, default);
@@ -48,7 +48,7 @@ public sealed partial class TextRedactionTests
     {
         await using var detector = await TextDetectionPeer.StartAsync("<>");
         detector.Labels["<>"] = "private_email";
-        using var http = ProviderHttpRequest.CreateClient();
+        using var http = ProviderHttpRequest.CreateClient(Foxwarm.Net.EgressPolicy.Unguarded);
         var options = new TextRedactionOptions(detector.Endpoint, null, .5, 30000);
         var scope = new TextRedactor(Key).Begin(http, options, default);
         Assert.Equal("empty <> here", await scope.RedactAsync("empty <> here"));

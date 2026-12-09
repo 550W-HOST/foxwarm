@@ -375,7 +375,7 @@ public sealed class SimpleModeTests
             Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
             File.WriteAllText(WebUiMode.SettingsPath(temp.Path), content);
         }
-        Assert.Equal(expected, WebUiMode.Read(temp.Path));
+        Assert.Equal(expected, WebUiMode.Read(new Foxwarm.Storage.FileConfigDocuments(temp.Path)));
     }
 
     private static async Task<string> Ask(SessionOwner owner, string text)

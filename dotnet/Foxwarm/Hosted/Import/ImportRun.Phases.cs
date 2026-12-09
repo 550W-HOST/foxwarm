@@ -558,14 +558,19 @@ internal sealed partial class ImportRun
             _ = new McpConfiguration(documents) { StdioAvailable = options.Profile == TenantProfile.Operator }.Snapshot();
             count++;
         }
-        if (source.ReadBytes("state/webui.json") is { } webui)
-        {
-            if (JsonNode.Parse(ConfigDocumentText.Decode(webui)) is not JsonObject)
-                throw new InvalidDataException("state/webui.json isn't a JSON object.");
-            await documents.ReplaceAsync(ConfigDocumentName.WebUi, webui, Token).ConfigureAwait(false);
-            count++;
-        }
-        return count;
+        await documents.ReplaceAsync(ConfigDocumentName.WebUi, ImportedWebUiSettings(), Token).ConfigureAwait(false);
+        return count + 1;
+    }
+
+    private byte[] ImportedWebUiSettings()
+    {
+        var original = source.ReadBytes("state/webui.json");
+        var settings = original is null ? new JsonObject() : JsonNode.Parse(ConfigDocumentText.Decode(original)) as JsonObject
+            ?? throw new InvalidDataException("state/webui.json isn't a JSON object.");
+        if (original is not null && (WebUiMode.Parse(settings["mode"]) is not null || SessionWait.Text(settings["modeChoice"]) == WebUiMode.ChoicePending))
+            return original;
+        settings["modeChoice"] = WebUiMode.ChoicePending;
+        return System.Text.Encoding.UTF8.GetBytes(settings.ToJsonText());
     }
 
     // The MCP document verbatim, unless it has stdio servers: hosted mode refuses them, so they

@@ -104,7 +104,7 @@ public sealed class SessionReviewTests
         {
             lock (replies)
                 replies.Clear();
-            await f.Router.HandleExternalCommandAsync(source, head, args, owner);
+            await f.Router.HandleExternalCommandAsync(source, head, args, owner.Id);
             lock (replies)
                 return string.Join("\n", replies);
         }

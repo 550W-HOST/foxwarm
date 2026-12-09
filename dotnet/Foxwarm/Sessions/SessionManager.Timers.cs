@@ -259,8 +259,9 @@ internal sealed partial class SessionManager
         producerToken.ThrowIfCancellationRequested();
         if (TimerArguments.Script(timer))
         {
+            using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(producerToken, shutdown);
             using var use =
-                await UseExistingAsync(SessionWait.Text(timer["sessionId"])!, producerToken, acceptedScriptDelivery: true)
+                await UseExistingAsync(SessionWait.Text(timer["sessionId"])!, lifetime.Token, acceptedScriptDelivery: true)
                 ?? throw new InvalidDataException("Timer owner Session not found.");
             var outcome = await RunOwnerScriptAsync(
                 use.Owner,
@@ -268,8 +269,9 @@ internal sealed partial class SessionManager
                 "Timer owner lifetime is unavailable.",
                 "timer",
                 SessionWait.Text(timer["id"]),
-                shutdown
+                lifetime.Token
             );
+            producerToken.ThrowIfCancellationRequested();
             if (outcome is JsonObject result && result["error"] is not null)
                 Console.Error.WriteLine(
                     "Timer ToolScript failed: "

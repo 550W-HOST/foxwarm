@@ -734,9 +734,11 @@ public sealed class HostedCapabilityProfileTests
             }
         );
         var refused = await Assert.ThrowsAsync<InvalidDataException>(() =>
-            f.Manager.CreateNamedAsync("main", "claude", null, null, runtime: ClaudeRuntimeState.Kind)
+            f.Manager.CreateNamedAsync("main", "claude", null, null, runtime: ExternalRuntimeState.ClaudeCode)
         );
         Assert.Contains("Claude Code runtime is not available", refused.Message);
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            f.Manager.CreateNamedAsync("main", "external", null, null, runtime: "antigravity"));
         // Over the SQLite Archive the configuration decides; HostedStartupTests covers the
         // tenant Archive, where Vector is off whatever it says.
         Assert.True(f.Manager.Vector.Configuration.Enabled);

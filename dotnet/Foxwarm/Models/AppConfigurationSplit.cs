@@ -71,6 +71,7 @@ internal static class AppConfigurationSplit
         "sessionWorkers",
         "dbWorkers",
         "claudeCode",
+        "acpRuntimes",
         "bot.enableTUI",
         "bot.enableTrigger",
     ];
@@ -98,6 +99,7 @@ internal static class AppConfigurationSplit
     [
         .. HostedTenantPaths,
         "claudeCode",
+        "acpRuntimes",
     ];
 
     /// <summary>The paths a tenant <c>config</c> document of <paramref name="profile"/> may hold.</summary>

@@ -51,7 +51,7 @@ public sealed class FrameworkPromptProfileTests
         var template = await TemplateAsync();
         Assert.Contains("master-node=\"false\"", template);
         foreach (var model in Models)
-        foreach (var runtime in new[] { ConditionalMemory.FoxwarmRuntime, ClaudeRuntimeState.Kind })
+        foreach (var runtime in new[] { ConditionalMemory.FoxwarmRuntime, ExternalRuntimeState.ClaudeCode })
         foreach (var masterNode in new[] { true, false })
         {
             var rendered = ConditionalMemory.FilterConditionalMemorySource(
@@ -104,7 +104,7 @@ public sealed class FrameworkPromptProfileTests
         );
         foreach (var external in new[] { false, true })
         {
-            var snapshot = await memory.BuildAsync("main", "main/main", "local/model", externalRuntime: external);
+            var snapshot = await memory.BuildAsync("main", "main/main", "local/model", externalRuntime: external ? ExternalRuntimeState.ClaudeCode : null);
             Assert.Equal(configured, snapshot.Contains("`ctl node preview <port>`", StringComparison.Ordinal));
             Assert.Equal(configured, snapshot.Contains("`ctl node ports`", StringComparison.Ordinal));
         }

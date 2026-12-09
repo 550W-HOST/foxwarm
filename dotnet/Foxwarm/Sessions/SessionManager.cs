@@ -274,7 +274,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             files: AgentStore,
             masterNode: Capabilities.MasterNode,
             profile: memoryProfile,
-            simpleMode: () => WebUiMode.IsSimple(this.root)
+            simpleMode: () => WebUiMode.Read(ConfigDocuments) == WebUiMode.Simple
         );
         executor = new LocalExecManager(
             this.root,
@@ -949,7 +949,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         owner.Entry.InputAdmission = () => BeginTransferInput(owner);
         owner.Entry.ExternalTurn = (host, token) =>
         {
-            RequireRuntimeAvailable(ExternalRuntimeState.ClaudeCode);
+            RequireRuntimeAvailable(ExternalRuntimeState.ConditionName(owner.Entry.Snapshot().AuthorityEnvelope) ?? ExternalRuntimeState.ClaudeCode);
             return new AcpSessionDriver(this, owner, host).RunAsync(token);
         };
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
@@ -977,7 +977,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal void RequireRuntimeAvailable(string runtime)
     {
         if (ExternalRuntimeState.IsExternalSelection(runtime) && !Capabilities.ClaudeRuntime)
-            throw new InvalidDataException("The Claude Code runtime is not available on this server.");
+            throw new InvalidDataException($"The {ExternalRuntimeState.SelectionDisplayName(runtime)} runtime is not available on this server.");
     }
 
     // The tool authorization policy, MCP servers and WebUI settings of this runtime.

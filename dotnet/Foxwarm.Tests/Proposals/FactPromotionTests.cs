@@ -274,7 +274,7 @@ public sealed class FactPromotionTests
             source,
             "/proposals",
             "facts --agent-name shared",
-            f.Owner
+            f.Owner.Id
         );
         Assert.Contains("Review is off", Assert.Single(replies));
         replies.Clear();
@@ -282,7 +282,7 @@ public sealed class FactPromotionTests
             source,
             "/proposals",
             "facts --agent-name worker",
-            f.Owner
+            f.Owner.Id
         );
         await WaitIdle(service, "worker");
         for (var attempt = 0; attempt < 100 && replies.Count < 2; attempt++)

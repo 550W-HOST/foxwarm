@@ -24,7 +24,7 @@ public sealed class ProposalStoreTests
     private static async Task<string> Command(ExternalChannelFixture f, string head, string args)
     {
         var replies = new List<string>();
-        await f.Router.HandleExternalCommandAsync(Source(replies), head, args, f.Owner);
+        await f.Router.HandleExternalCommandAsync(Source(replies), head, args, f.Owner.Id);
         return string.Join("\n", replies);
     }
 

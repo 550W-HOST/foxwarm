@@ -28,8 +28,8 @@ internal sealed partial class WebUIChannel
                 {
                     var (models, config, channels) = await configuration.SetupStatusAsync(token);
                     var runtimes = sessions.AcpRuntimes;
-                    var claudeUnavailable = runtimes[Sessions.ExternalRuntimeState.ClaudeCode]
-                        .UnavailableReason(sessions);
+                    var localRuntimes = sessions.Capabilities.ClaudeRuntime;
+                    var claudeUnavailable = localRuntimes ? runtimes[Sessions.ExternalRuntimeState.ClaudeCode].UnavailableReason(sessions) : null;
                     return Results.Ok(
                         new JsonObject
                         {
@@ -52,7 +52,7 @@ internal sealed partial class WebUIChannel
                                             ? "Conversation search is temporarily unavailable."
                                         : null,
                                 },
-                                ["claudeCode"] = new JsonObject
+                                ["claudeCode"] = !localRuntimes ? null : new JsonObject
                                 {
                                     ["available"] = claudeUnavailable is null,
                                     ["reason"] = claudeUnavailable,
@@ -62,7 +62,7 @@ internal sealed partial class WebUIChannel
                                 ["acpRuntimes"] = new JsonArray(
                                     runtimes
                                         .Values.Where(runtime =>
-                                            runtime.Name != Sessions.ExternalRuntimeState.ClaudeCode
+                                            localRuntimes && runtime.Name != Sessions.ExternalRuntimeState.ClaudeCode
                                         )
                                         .Select(runtime =>
                                         {
