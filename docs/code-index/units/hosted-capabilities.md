@@ -22,6 +22,8 @@ The hosted entry and lease are in [hosted runtime](./hosted-runtime.md); the dep
 
 ## D-capability-without-master
 
+The local external-runtime capability covers Claude Code via ACP and configured ACP runtimes. A hosted-profile tenant cannot offer or select these runtimes; its Setup editor omits their configuration keys. The operator profile can run them on a master-host replica. Single-Agent file export and unfreeze are absent from both hosted profiles, including `ctl` discovery: these commands require the file storage context itself.
+
 What each surface does when `MasterNode` is false.
 
 - **Node list and status.** `master` isn't listed as a Node or a Provider. An unset Session's current Node, which file mode reads as `master`, is reported as none (`currentNode: null`, `connected: false`) by `node list`, `node status` and the Session status. The `/node list` user command uses the same presentation and prints `Current node: none`.

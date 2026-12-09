@@ -103,6 +103,7 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
     [
         ("Upsert", catalog => catalog.Upsert([Row("new", 9)])),
         ("PublishAuthority", catalog => catalog.PublishAuthority(Row("a", 50, "root"))),
+        ("Final authority batch", catalog => catalog.PublishFinalAuthoritiesAsync([Row("a", 50, "root"), Row("b", 51, "root")]).GetAwaiter().GetResult()),
         ("PublishAuthority insert", catalog => catalog.PublishAuthority(Row("new", 9), allowInsert: true)),
         ("Fill reply excerpt", catalog => catalog.SetLastReplyExcerptIfNullAsync("a", "late").GetAwaiter().GetResult()),
         ("Rename", catalog => catalog.Rename("a", "Named")),
@@ -117,6 +118,25 @@ public sealed class PostgresSessionCatalogTests(ITestOutputHelper output)
         ("Move", catalog => catalog.Move("b", new JsonObject { ["position"] = "first" })),
         ("Promote", catalog => catalog.Move("a", new JsonObject(), promote: true)),
     ];
+
+    [Fact]
+    public async Task FinalAuthorityBatchPublishesOneRevisionBeforeNotifyingEachOwner()
+    {
+        using var fixture = PostgresCatalogFixture.Open();
+        var catalog = new PgSessionCatalog(fixture.Tenant);
+        Seed(catalog);
+        var final = new[] { Row("a", 5, "root"), Row("b", 6, "root") };
+        foreach (var row in final) row["queueLength"] = 1;
+        var revisions = new List<string>();
+        catalog.Changed += () =>
+        {
+            Assert.Equal(new[] { "a", "b" }, catalog.RestartIds().Order());
+            revisions.Add(catalog.Revision);
+        };
+        await catalog.PublishFinalAuthoritiesAsync(final);
+        Assert.Equal(2, revisions.Count);
+        Assert.Single(revisions.Distinct());
+    }
 
     [Fact]
     public async Task CatalogQueriesOverlapAndKeepTheirOwnRevisionAndRows()

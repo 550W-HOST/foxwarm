@@ -42,6 +42,7 @@ internal sealed class ToolRegistry(
     internal Foxwarm.Nodes.NodeConnectionHub? Nodes => nodes;
     internal Foxwarm.Nodes.NodeProviderRegistry? Providers => providers;
     internal IEnumerable<RegisteredTool> Entries => entries.Values;
+    internal bool HasBuiltin(string name) => entries.TryGetValue(name, out var entry) && entry.Source == "builtin";
 
     // RuntimeCapabilities.MasterNode: without it, a call whose effect would land on master is
     // refused at resolution, before authorization or any effect.

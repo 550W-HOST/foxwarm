@@ -28,6 +28,8 @@ Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Fox
 
 ### D-hosted-catalog-serialization
 
+Shutdown projects the strict-saved authorities of the remaining owners in one fenced transaction. Notifications run after commit, once per owner. An ordinary transaction failure retries each publication independently so healthy owners remain restart candidates; a lost lease ends the write. Simple mode queries root Sessions by Agent and open questions within a recursive subtree using the tenant's catalog read snapshot.
+
 **PostgreSQL snapshots and serialized writes.** Authority publication and presentation commits wait asynchronously for the catalog writer, and raise `Changed` only after releasing it. A synchronous nested read from a mutation joins the writer's transaction. Independent asynchronous catalog queries take a tenant statement slot and run concurrently in read-only repeatable-read transactions. Their synchronous callbacks read rows, revisions, counts and archive sequences from their own snapshot; another query or presentation write can complete meanwhile. Exact point reads from other stores join that caller's tenant transaction. File mode keeps SQLite's existing serialization.
 
 `GET /api/sessions` collects complete catalog rows once, overlays the local projections, and enriches them within one catalog query. Rendering and model configuration reads run after the transaction releases its slot. A hot-parent change compares a row and revision from the same snapshot and retries if a writer has since raised the revision.

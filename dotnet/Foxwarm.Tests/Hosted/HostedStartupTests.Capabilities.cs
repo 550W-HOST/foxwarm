@@ -107,6 +107,7 @@ public sealed partial class HostedStartupTests
                     index == 0
                         ? new JsonArray(
                             FunctionCall("nodes", "ctl", new JsonObject { ["command"] = "node list" }),
+                            FunctionCall("agents", "ctl", new JsonObject { ["command"] = "agent --help" }),
                             FunctionCall(
                                 "note",
                                 "write_memory",
@@ -186,6 +187,9 @@ public sealed partial class HostedStartupTests
             "the turn completes"
         );
         var tools = results!.ToJsonString();
+        Assert.Contains("agent create", tools);
+        Assert.DoesNotContain("agent export", tools);
+        Assert.DoesNotContain("agent unfreeze", tools);
         // The history JSON escapes the copy's backticks and angle brackets.
         Assert.Contains("This Session has no Node. Select one with", tools);
         // The note is in the Agent store, not in an Agent folder.

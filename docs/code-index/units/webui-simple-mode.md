@@ -11,7 +11,7 @@ A presentation mode for non-technical users: one conversation, with longer work 
 
 ### D-webui-simple-mode
 
-[2026-12-09] User request and decisions Q1–Q4; the coordinator's design choices 1–7 were approved by the user. Generic framework capability for file mode, Desktop and hosted; hosted has no code of its own for it.
+[2026-12-09] The same WebUI and Session behavior applies to file mode, Desktop and hosted tenants. [Operator provisioning](./hosted-operator.md) and [hosted import](./hosted-import.md) initialize a new tenant's choice; catalog and Task queries run on its stores.
 
 **User decisions.**
 - **Audience (Q1):** new installations (Desktop and self-hosted first runs) and new Cloud tenants can choose simple mode.

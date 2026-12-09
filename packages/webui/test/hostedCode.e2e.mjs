@@ -87,6 +87,11 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     await page.waitForSelector('input[type="password"]'); await page.type('input[type="password"]', token); await page.click('button[type="submit"]')
     await waitForWebUiReady(page)
 
+    await page.waitForSelector('[data-mode-choice]')
+    await page.click('[data-mode-option="full"]')
+    await page.click('[data-mode-choice-continue]')
+    await page.waitForSelector('[data-mode-choice]', { hidden: true })
+
     // Code opens only a chosen Node: the launcher offers the Node list, never master.
     await page.click('[data-sidebar-nav="nodes"]')
     const nodeRow = `[data-nodes-row="${node}"]`

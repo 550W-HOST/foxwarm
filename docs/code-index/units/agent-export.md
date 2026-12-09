@@ -16,6 +16,8 @@ The model commands retain their builtin identities under [tool authorization](./
 
 ## Stores and publication
 
+The export's minimal app configuration leaves Vector unspecified. A hosted destination can rebuild from the Archive with its deployment's embeddings configuration; an explicit `vector: false` in a full installation remains an opt-out. See [hosted import](./hosted-import.md).
+
 Memory inheritance is cleared. When all creator ancestors have empty authorization layers, the copy clears `createdBy` and reports the original creator. Export refuses ancestors with restrictions: neither dropping their layers nor concatenating their first-match rules preserves their intersection.
 
 - Authority JSON is copied as bytes; catalog and alias rows are inserted directly into an initialized destination. SQLite reads the live source with its WAL. Derived indexes and counts belong to the destination stores. Archive messages, blocks, branches, direct effects and selected identity reservations survive the move.

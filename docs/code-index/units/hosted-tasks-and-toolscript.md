@@ -4,6 +4,8 @@ Files: `dotnet/Foxwarm/Hosted/Postgres/Tasks/PgTaskRowStore.cs`, `dotnet/Foxwarm
 
 ## Task rows
 
+`PgTaskRowStore` selects Tasks attached to or owned by the requested Sessions for Simple mode. The shared projection gives attachment precedence, then the newest owned Task. Owner interruption selects open and active Tasks by the canonical owner and its aliases; the shared notification path delivers the failure or Stop to the original creator without changing the Task.
+
 `PgTaskRowStore` implements `ITaskRowStore`; `TaskStore` still owns validation, status and assignment rules, notifications and reminder progress. The Postgres schema keeps the row contract's column names and value types. Tenant-composite references constrain task parents and notes to the current tenant; a tenant-unique legacy-goal reference preserves migration idempotency.
 
 - `Write` takes the tenant's Task advisory transaction lock at the start of a `READ COMMITTED` transaction. The lock excludes writers even across separate store objects and covers the entire callback.

@@ -15,7 +15,7 @@ internal sealed partial class SessionToolExecutor
     // arguments (its action), so help for a permitted action does not list a denied one.
     private bool CtlVisible(CtlCommand command) =>
         command.Local is not null
-        || sessions.ToolVisible(
+        || (command.Source != "builtin" || registry.HasBuiltin(command.Name!)) && sessions.ToolVisible(
             hosted,
             command.Source!,
             command.Name!,

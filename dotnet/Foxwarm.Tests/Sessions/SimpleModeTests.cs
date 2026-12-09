@@ -12,6 +12,7 @@ namespace Foxwarm.Tests;
 public sealed class SimpleModeTests
 {
     [Fact]
+    [Trait("Backend", "neutral")]
     public async Task Subtree_lists_descendants_with_tasks_and_every_open_request_of_the_subtree()
     {
         await using var f = await ScriptFixture.Create();
@@ -106,6 +107,7 @@ public sealed class SimpleModeTests
     }
 
     [Fact]
+    [Trait("Backend", "neutral")]
     public async Task Task_lookup_prefers_the_attached_task_then_the_newest_owned_one()
     {
         await using var f = await ScriptFixture.Create();

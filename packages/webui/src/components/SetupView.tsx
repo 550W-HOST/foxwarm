@@ -7,7 +7,7 @@ import { buildModelSetupYaml, defaultModelsYaml, formFromPreset, readModelSetupF
 import ModelSetupFormPanel from './ModelSetupFormPanel'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
-import { APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlConfigSchemas'
+import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlConfigSchemas'
 import ContentHeader from './ContentHeader'
 import { useWorkbenchTabHeader } from './WorkbenchTabHeader'
 import SimpleCodeEditor from './SimpleCodeEditor'
@@ -55,6 +55,7 @@ type SetupStatus = {
     lastError?: string
   }>
   capabilities?: {
+    claudeCode?: { available: boolean } | null
     managedChannels?: boolean
     externalChannelMessage?: string
   }
@@ -835,7 +836,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
                 </div>
 
                 <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'config')}>
-                  <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} language="yaml" height="100%" modelUri={APP_CONFIG_YAML_MODEL_URI} ariaLabel="Application config YAML editor" />
+                  <SimpleCodeEditor value={configYaml} onChange={updateConfigYaml} language="yaml" height="100%" modelUri={status?.capabilities?.claudeCode === null ? HOSTED_APP_CONFIG_YAML_MODEL_URI : APP_CONFIG_YAML_MODEL_URI} ariaLabel="Application config YAML editor" />
                 </div>
                 <div className="mt-4 flex shrink-0 flex-wrap items-center gap-2">
                   <button disabled={savingConfig} onClick={() => void saveConfig()} className="rounded-lg bg-fw-accent px-4 py-2 text-sm font-medium text-fw-accent-text hover:bg-fw-accent disabled:opacity-60">{savingConfig ? 'Saving…' : 'Save config'}</button>

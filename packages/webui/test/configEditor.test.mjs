@@ -29,6 +29,16 @@ after(async () => {
   await rm(tempDir, { recursive: true, force: true })
 })
 
+test('hosted application YAML has no local runtime completions and rejects their configuration', () => {
+  const { schema } = schemas.YAML_CONFIG_SCHEMAS.find(entry => entry.fileMatch.includes('**/foxwarm-hosted-config.yaml'))
+  const validate = new Ajv({ strict: false }).compile(schema)
+  assert(validate({ sessionAutoTitle: false }))
+  for (const key of ['acpRuntimes', 'claudeCode']) {
+    assert.equal(schema.properties[key], undefined)
+    assert.equal(validate({ [key]: {} }), false)
+  }
+})
+
 test('tool authorization schema agrees with the Main server parser on its corpus', async () => {
   const { parse } = await import('yaml')
   const corpus = JSON.parse(await readFile(path.resolve(webuiRoot, '../shared/src/toolAuthorizationPolicySchema.fixtures.json'), 'utf8'))
