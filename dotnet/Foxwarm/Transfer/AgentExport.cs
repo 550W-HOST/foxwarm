@@ -118,7 +118,9 @@ internal sealed partial class AgentExport(
             };
             await WriteJson("agents.json", agentRows);
             await WriteJson("installation.json", installation);
-            await File.WriteAllTextAsync(Target("config.yaml"), "vector: false\n", token);
+            // The destination chooses its Vector backend. An explicit false would also
+            // suppress a hosted deployment's index of the transferred Archive.
+            await File.WriteAllTextAsync(Target("config.yaml"), "{}\n", token);
             using (File.Create(Target(InstallationLock.FileName))) { }
             CopyFolder(new DirectoryInfo(folder), "");
             foreach (var id in sessions)
