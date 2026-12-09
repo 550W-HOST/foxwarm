@@ -175,6 +175,7 @@ internal sealed class ImportSource : IDisposable
         "catalog.sqlite",
         "archive-store.sqlite",
         "tasks.sqlite",
+        "proposals.sqlite",
         "llm-request-journal.sqlite",
         "text-redaction.sqlite",
         "session-runtime.sqlite",

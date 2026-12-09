@@ -253,6 +253,7 @@ internal sealed partial class ImportRun
         }
         foreach (var table in new[] { ArchiveMessages, ArchiveBlocks, ArchiveBranches, IdentityReservations, DirectEffects })
             Check("archive-store.sqlite", table);
+        foreach (var table in ProposalTables) Check("proposals.sqlite", table);
         Check("tasks.sqlite", Tasks);
         Check("tasks.sqlite", TaskNotes);
         foreach (var table in JournalContent.Append(UsageLedger).Append(RedactionLedger))

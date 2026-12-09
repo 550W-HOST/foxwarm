@@ -81,10 +81,11 @@ internal sealed partial class ProposalService : IAsyncDisposable
 {
     private readonly SessionManager manager;
 
-    internal ProposalService(SessionManager manager, string root)
+    internal ProposalService(SessionManager manager)
     {
         this.manager = manager;
-        Store = new ProposalStore(root) { Changed = RaiseChanged };
+        Store = manager.Storage.Proposals;
+        Store.Changed = RaiseChanged;
         Targets = new ProposalTargets(manager);
     }
 
@@ -204,7 +205,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
                 draft.Edits,
                 null
             );
-        var current = await MemoryTools.ReadText(file.FullPath, token);
+        var (current, _) = await file.ReadAsync(token);
         if (!undecided)
             return new(PreviewStates.Decided, null, current, draft.Edits, null);
         try
@@ -294,6 +295,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
         var edited = edits is not null || content is not null;
         var file = Targets.Resolve(draft.Kind, draft.Target);
         string updated;
+        long generation = 0;
         if (draft.Creates)
         {
             if (file.Exists)
@@ -301,14 +303,13 @@ internal sealed partial class ProposalService : IAsyncDisposable
             if (edited)
                 ValidateEdited(draft, null, edits, content);
             updated = content ?? draft.Content!;
-            // Resolve checked that no existing component is a link.
-            Directory.CreateDirectory(Path.GetDirectoryName(file.FullPath)!);
         }
         else
         {
             if (!file.Exists)
                 return MarkStale(proposal, "The target file no longer exists.");
-            var current = await MemoryTools.ReadText(file.FullPath, token);
+            string current;
+            (current, generation) = await file.ReadAsync(token);
             if (edited)
             {
                 // Replacements the person wrote are checked against the current file; a
@@ -337,7 +338,7 @@ internal sealed partial class ProposalService : IAsyncDisposable
                     );
             }
         }
-        await MemoryTools.WriteAtomic(file.FullPath, updated, token);
+        await file.WriteAsync(updated, generation, token);
         var accepted = proposal with
         {
             Status = ProposalStatuses.Accepted,

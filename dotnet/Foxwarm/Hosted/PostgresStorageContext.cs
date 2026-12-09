@@ -36,6 +36,7 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
     internal PostgresStorageContext(TenantDb database, string scratchRoot)
     {
         Database = database;
+        Proposals = new(new PgProposalDatabase(database));
         logs = new(database);
         ScratchRoot = Path.GetFullPath(scratchRoot);
         CreateArchive(ref archive);
@@ -112,6 +113,8 @@ internal sealed partial class PostgresStorageContext : IStorageContext, IAsyncDi
     public ISessionCatalogStore Catalog => Require(catalog);
 
     public ITaskRowStore Tasks => Require(tasks);
+
+    public Foxwarm.Proposals.ProposalStore Proposals { get; }
 
     public Foxwarm.Models.ILlmJournalStore Journal => Require(journal);
 

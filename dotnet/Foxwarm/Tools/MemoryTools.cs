@@ -352,7 +352,9 @@ internal static partial class MemoryTools
         PathOf(manager, new JsonObject { ["filePath"] = filePath }, agent);
 
     internal static async Task<string> ReadText(string path, CancellationToken token) =>
-        StrictUtf8.GetString(await File.ReadAllBytesAsync(path, token));
+        DecodeText(await File.ReadAllBytesAsync(path, token));
+
+    internal static string DecodeText(byte[] bytes) => StrictUtf8.GetString(bytes);
 
     internal static async Task WriteAtomic(string path, string content, CancellationToken token)
     {

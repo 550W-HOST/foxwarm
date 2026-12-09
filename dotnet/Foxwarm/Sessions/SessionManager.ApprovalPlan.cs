@@ -351,7 +351,7 @@ internal sealed partial class SessionManager
         IReadOnlyList<(string Id, ResolvedTool Request)> requests;
         try
         {
-            requests = Foxwarm.Proposals.ProposalTools.Requests(this, proposal, handoff);
+            requests = Foxwarm.Proposals.ProposalTools.Requests(this, proposal, handoff, owner);
         }
         catch (InvalidDataException)
         {

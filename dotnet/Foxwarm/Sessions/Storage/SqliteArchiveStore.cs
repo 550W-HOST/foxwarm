@@ -11,6 +11,26 @@ internal sealed class SqliteArchiveStore(string dataRoot) : IArchiveStore
     public IArchiveSession ForSession(string sessionId) =>
         new SqliteArchiveMessageStore(DatabasePath, sessionId);
 
+    public IReadOnlyList<ArchiveFactBlock> ReadFactBlocks(IReadOnlyCollection<string> agents, long since)
+    {
+        if (agents.Count == 0 || !File.Exists(DatabasePath)) return [];
+        using var connection = OpenReadOnly();
+        using var command = connection.CreateCommand();
+        var names = agents
+            .Select(
+                (agent, index) =>
+                {
+                    command.Parameters.AddWithValue("$a" + index, agent);
+                    return "$a" + index;
+                }
+            )
+            .ToArray();
+        command.CommandText =
+            $"SELECT session_id,agent,id,memory_facts_json,created_at FROM archive_blocks WHERE level=1 AND memory_facts_json IS NOT NULL AND created_at>=$since AND agent IN ({string.Join(',', names)}) ORDER BY created_at";
+        command.Parameters.AddWithValue("$since", since);
+        return ArchiveFactBlock.Read(command);
+    }
+
     public IAsyncDisposable AcquireWriter() => SqliteArchiveMessageStore.AcquireWriter(DatabasePath);
 
     public string? ResolveCommittedIdentity(string sessionId)

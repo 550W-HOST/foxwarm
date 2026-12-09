@@ -98,6 +98,8 @@ internal interface IArchiveSession
 /// </summary>
 internal interface IArchiveStore
 {
+    IReadOnlyList<ArchiveFactBlock> ReadFactBlocks(IReadOnlyCollection<string> agents, long since);
+
     /// <summary>A read and write view of one Session. Opening it performs no I/O.</summary>
     IArchiveSession ForSession(string sessionId);
 
@@ -135,6 +137,18 @@ internal interface IArchiveStore
     /// such effects and can't be rebuilt from Archive rows; an identity rename carries them.
     /// </summary>
     Task RecordDirectEffectAsync(ToolEffectRow row, CancellationToken token = default);
+}
+
+internal sealed record ArchiveFactBlock(string SessionId, string Agent, long Id, string FactsJson, long CreatedAt)
+{
+    internal static List<ArchiveFactBlock> Read(System.Data.Common.DbCommand command)
+    {
+        using var reader = command.ExecuteReader();
+        var blocks = new List<ArchiveFactBlock>();
+        while (reader.Read())
+            blocks.Add(new(reader.GetString(0), reader.GetString(1), reader.GetInt64(2), reader.GetString(3), reader.GetInt64(4)));
+        return blocks;
+    }
 }
 
 internal interface IArchiveIdentityReader : IDisposable

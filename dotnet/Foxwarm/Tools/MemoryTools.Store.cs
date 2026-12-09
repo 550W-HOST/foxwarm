@@ -65,6 +65,8 @@ internal static partial class MemoryTools
     // the memory directory), resolved as PathOf resolves it in a folder.
     private readonly record struct MemoryPath(string Store, string Display);
 
+    internal static string ResolveStorePath(string raw) => StorePathOf(raw, true).Store;
+
     private static MemoryPath StorePathOf(string raw, bool normalizeLeadingSlash)
     {
         var trimmed = raw.Trim();

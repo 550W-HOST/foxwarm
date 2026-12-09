@@ -17,6 +17,13 @@ internal sealed partial class ImportRun
     internal static readonly ImportTable ArchiveBranches = new("archive_branches", "archive_branches", ["session_id"]);
     internal static readonly ImportTable IdentityReservations = new("archive_session_id_reservations", "session_id_reservations", ["session_id"]);
     internal static readonly ImportTable DirectEffects = new("archive_direct_effects", "archive_direct_effects", ["id"], Identity: "id", OverridingSystemValue: true);
+    internal static readonly ImportTable[] ProposalTables =
+    [
+        new("proposals", "proposals", ["id"]),
+        new("review_runs", "review_runs", ["id"]),
+        new("review_watermarks", "review_watermarks", ["session_id"]),
+        new("fact_ledger", "fact_ledger", ["session_id", "block_id", "hash"]),
+    ];
     internal static readonly ImportTable Tasks = new("tasks", "tasks", ["id"], ParentColumn: "parentTaskId");
     internal static readonly ImportTable TaskNotes = new("task_notes", "task_notes", ["id"], Identity: "id");
     internal static readonly ImportTable JournalObjects = new("llm_journal_objects", "llm_journal_objects", ["object_id"]);
@@ -103,6 +110,7 @@ internal sealed partial class ImportRun
             ["imageBlobs"] = ImageBlobKeys().Count,
             ["artifactObjects"] = ArtifactKeys().Count,
         };
+        foreach (var table in ProposalTables) plan[table.Target] = Rows("proposals.sqlite", table);
         NotImportedInventory(frontier, other);
         return plan;
     }
@@ -231,6 +239,7 @@ internal sealed partial class ImportRun
         await StepAsync("archive", ImportArchive);
         await StepAsync("identity ledger", () => CopyTable("archive-store.sqlite", IdentityReservations));
         await StepAsync("tasks", () => CopyTable("tasks.sqlite", Tasks) + CopyTable("tasks.sqlite", TaskNotes));
+        await StepAsync("proposals", () => ProposalTables.Sum(table => CopyTable("proposals.sqlite", table)));
         await StepAsync("timers", () => CopyDocument(StateDocumentName.Timers, "state/timers.json"));
         await StepAsync("toolscript runs", ImportToolScriptRunsAsync);
         await StepAsync("activity direct effects", () => CopyTable("archive-store.sqlite", DirectEffects));

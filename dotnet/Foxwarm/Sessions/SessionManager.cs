@@ -255,7 +255,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             documents: Storage.Documents,
             store: AgentStore
         );
-        Proposals = new Foxwarm.Proposals.ProposalService(this, this.root);
+        Proposals = new Foxwarm.Proposals.ProposalService(this);
         skills = new Skills(
             agents,
             Path.GetFullPath(

@@ -128,6 +128,8 @@ internal static class HostedTestBackend
 
         public ITaskRowStore Tasks => Pick(context => context.Tasks);
 
+        public Foxwarm.Proposals.ProposalStore Proposals => hosted.Proposals;
+
         public Foxwarm.Models.ILlmJournalStore Journal => Pick(context => context.Journal);
 
         public Foxwarm.ToolScript.IToolScriptRunStore ToolScriptRuns => Pick(context => context.ToolScriptRuns);

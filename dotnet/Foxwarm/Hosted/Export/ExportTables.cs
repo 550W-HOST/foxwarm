@@ -46,6 +46,16 @@ internal sealed partial class ExportRun
             CopyTable(db, "tasks", ct);
             CopyTable(db, "task_notes", ct);
         }
+        using (var proposals = new Foxwarm.Proposals.ProposalStore(root)) proposals.Count("open");
+        using (var db = OpenSqlite("proposals.sqlite"))
+        {
+            foreach (var table in ImportRun.ProposalTables)
+            {
+                CopyTable(db, table.Target, ct);
+                if (!ImportTables.Verify(db, Database, table).Equal)
+                    throw new InvalidDataException($"Exported {table.Target} rows differ from the tenant's rows.");
+            }
+        }
         await using (var journal = new LlmRequestJournalStore(root))
         {
             await journal.InitializeAsync(ct);

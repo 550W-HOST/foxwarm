@@ -14,6 +14,7 @@ internal interface IStorageContext
     IIdentityLedger Identities { get; }
     ISessionCatalogStore Catalog { get; }
     ITaskRowStore Tasks { get; }
+    Foxwarm.Proposals.ProposalStore Proposals { get; }
     Foxwarm.Models.ILlmJournalStore Journal { get; }
     Foxwarm.ToolScript.IToolScriptRunStore ToolScriptRuns { get; }
     IStateDocuments Documents { get; }
@@ -48,6 +49,7 @@ internal sealed class FileStorageContext : IStorageContext
         Identities = new FileIdentityLedger(DataRoot);
         Catalog = new SessionCatalog(DataRoot);
         Tasks = new SqliteTaskRowStore(DataRoot);
+        Proposals = new(DataRoot);
         Journal = new Foxwarm.Models.LlmRequestJournalStore(DataRoot);
         ToolScriptRuns = new Foxwarm.ToolScript.ToolScriptRunStore(DataRoot);
         Documents = new FileStateDocuments(DataRoot);
@@ -75,6 +77,8 @@ internal sealed class FileStorageContext : IStorageContext
     public ISessionCatalogStore Catalog { get; }
 
     public ITaskRowStore Tasks { get; }
+
+    public Foxwarm.Proposals.ProposalStore Proposals { get; }
 
     public Foxwarm.Models.ILlmJournalStore Journal { get; }
 

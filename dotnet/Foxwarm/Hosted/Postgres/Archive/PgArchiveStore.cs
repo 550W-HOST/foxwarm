@@ -21,6 +21,13 @@ internal sealed partial class PgArchiveStore(TenantDb database) : IArchiveStore
         return new PgArchiveSession(database, sessionId, PublishActivity);
     }
 
+    public IReadOnlyList<ArchiveFactBlock> ReadFactBlocks(IReadOnlyCollection<string> agents, long since) =>
+        database.Read(tx =>
+        {
+            using var command = tx.Command("SELECT session_id,agent,id,memory_facts_json,created_at FROM archive_blocks WHERE level=1 AND memory_facts_json IS NOT NULL AND created_at >= $1 AND agent = ANY($2) ORDER BY created_at", since, agents.ToArray());
+            return ArchiveFactBlock.Read(command);
+        });
+
     public IAsyncDisposable AcquireWriter() => NoWriter.Instance;
 
     public string? ResolveCommittedIdentity(string sessionId) =>

@@ -3,7 +3,6 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
 using Foxwarm.Vector;
-using Microsoft.Data.Sqlite;
 
 namespace Foxwarm.Proposals;
 
@@ -19,43 +18,18 @@ internal static partial class FactPromotion
 
     // Level-1 blocks only: a merged block's facts repeat facts of its sources.
     internal static IReadOnlyList<FactOccurrence> ReadArchive(
-        string archivePath,
+        IArchiveStore archive,
         IReadOnlyCollection<string> agents,
         long since
     )
     {
         var result = new List<FactOccurrence>();
-        if (!File.Exists(archivePath) || agents.Count == 0)
-            return result;
-        using var connection = new SqliteConnection(
-            new SqliteConnectionStringBuilder
-            {
-                DataSource = archivePath,
-                Mode = SqliteOpenMode.ReadOnly,
-                Pooling = false,
-            }.ToString()
-        );
-        connection.Open();
-        using var command = connection.CreateCommand();
-        var names = agents
-            .Select(
-                (agent, index) =>
-                {
-                    command.Parameters.AddWithValue("$a" + index, agent);
-                    return "$a" + index;
-                }
-            )
-            .ToArray();
-        command.CommandText =
-            $"SELECT session_id,agent,id,memory_facts_json,created_at FROM archive_blocks WHERE level=1 AND memory_facts_json IS NOT NULL AND created_at>=$since AND agent IN ({string.Join(',', names)}) ORDER BY created_at";
-        command.Parameters.AddWithValue("$since", since);
-        using var reader = command.ExecuteReader();
-        while (reader.Read())
+        foreach (var block in archive.ReadFactBlocks(agents, since))
         {
             JsonArray? facts;
             try
             {
-                facts = JsonNode.Parse(reader.GetString(3)) as JsonArray;
+                facts = JsonNode.Parse(block.FactsJson) as JsonArray;
             }
             catch (System.Text.Json.JsonException)
             {
@@ -74,15 +48,15 @@ internal static partial class FactPromotion
                 var context = VectorRows.FactText(fact["context"]);
                 result.Add(
                     new FactOccurrence(
-                        reader.GetString(0),
-                        reader.GetString(1),
-                        reader.GetInt64(2),
+                        block.SessionId,
+                        block.Agent,
+                        block.Id,
                         hash,
                         kind,
                         text,
                         context.Length == 0 ? null : context,
                         SessionWait.Text(fact["attributedTo"]) ?? "both",
-                        reader.GetInt64(4)
+                        block.CreatedAt
                     )
                 );
             }

@@ -171,7 +171,7 @@ internal sealed partial class ProposalService
         var now = Store.Clock();
         var since = now - (long)TimeSpan.FromDays(FactPromotion.WindowDays).TotalMilliseconds;
         var ledger = Store.Ledger(
-            FactPromotion.ReadArchive(manager.ArchiveDatabase, family, since)
+            FactPromotion.ReadArchive(manager.Storage.Archive, family, since)
         );
         if (ledger.All(fact => fact.State != FactStates.Pending))
         {
@@ -187,17 +187,9 @@ internal sealed partial class ProposalService
             var memoryFiles = new List<(string Agent, string File, string Text)>();
             foreach (var member in family)
             {
-                var directory = manager.MemoryDirectory(member);
-                if (!Directory.Exists(directory))
-                    continue;
-                foreach (
-                    var file in Directory
-                        .EnumerateFiles(directory, "*.md")
-                        .Order(StringComparer.Ordinal)
-                )
-                    memoryFiles.Add(
-                        (member, Path.GetFileName(file), await File.ReadAllTextAsync(file, token))
-                    );
+                foreach (var entry in manager.FolderFiles.List(member, "memory", "*.md"))
+                    if (!entry.IsDirectory && !entry.IsLink)
+                        memoryFiles.Add((member, entry.Name, await manager.FolderFiles.ReadTextAsync(member, "memory/" + entry.Name, token)));
             }
             var memory = new StringBuilder();
             foreach (

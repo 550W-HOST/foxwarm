@@ -81,12 +81,7 @@ internal sealed partial class SessionManager
         }
         var visibleTools = CaptureModelTools(owner);
         var dispatcher = new SessionToolExecutor(
-            new WorkspaceTools(
-                agents.AgentDirectory(owner.Agent),
-                pendingWrites,
-                owner.Id,
-                owner.Agent
-            ),
+            AgentWorkspace(owner.Agent, pendingWrites, owner.Id, owner),
             owner,
             this,
             tools,

@@ -98,7 +98,8 @@ internal static class ProposalTools
     internal static IReadOnlyList<(string Id, ResolvedTool Request)> Requests(
         SessionManager manager,
         Proposal proposal,
-        string? handoffSessionId
+        string? handoffSessionId,
+        SessionOwner owner
     )
     {
         var draft = proposal.Draft;
@@ -144,6 +145,16 @@ internal static class ProposalTools
                 .ToArray();
         var file = manager.Proposals.Targets.Resolve(draft.Kind, draft.Target);
         var name = draft.Creates ? "write" : "edit";
+        if (file.Store is not null)
+        {
+            // @agent can only edit the caller's own folder. A framework or other
+            // Agent's skill has no corresponding Session file write in this profile.
+            if (file.Agent != owner.Agent)
+                throw new InvalidDataException("This target is outside the Session's Agent folder.");
+            return [(draft.Creates ? "file-create" : "file-edit", new(name, "node", name,
+                new JsonObject { ["filePath"] = AgentFolderPaths.Variable + "/" + file.Path },
+                ExecutionNode: AgentStorePaths.Endpoint) { AgentFolder = true })];
+        }
         return
         [
             (
@@ -152,7 +163,7 @@ internal static class ProposalTools
                     name,
                     "node",
                     name,
-                    new JsonObject { ["filePath"] = file.FullPath },
+                    new JsonObject { ["filePath"] = file.Path },
                     ExecutionNode: "master"
                 )
             ),
@@ -162,7 +173,7 @@ internal static class ProposalTools
     // Master paths in the requests are absolute; the caller's Agent directory resolves them
     // the same way in the approval plan and at the decision.
     internal static WorkspaceTools RequestFiles(SessionManager manager, SessionOwner owner) =>
-        new(manager.AgentDirectory(owner.Agent));
+        manager.AgentStore is null ? manager.AgentFileWorkspace(owner) : manager.AgentFolderWorkspace(owner);
 
     private static async Task AuthorizeAsync(
         SessionManager manager,
@@ -173,7 +184,7 @@ internal static class ProposalTools
     )
     {
         var files = RequestFiles(manager, owner);
-        foreach (var (_, request) in Requests(manager, proposal, handoffSessionId))
+        foreach (var (_, request) in Requests(manager, proposal, handoffSessionId, owner))
             await manager.AuthorizeToolAsync(owner, request, files, token);
     }
 
