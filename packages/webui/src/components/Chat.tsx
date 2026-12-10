@@ -1922,8 +1922,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const turnIncomplete = useMemo(() => isExternalRuntime(sessionRecord?.runtime) ? sessionRecord?.externalRuntime?.canContinue === true : isSessionTurnIncomplete(activeMessages), [activeMessages, sessionRecord?.runtime, sessionRecord?.externalRuntime?.canContinue])
 
   // Session-owned questions drive the answer dock and the timeline cards.
-  const waitedQuestionIds = sessionRecord?.runtimeState?.state === 'waiting' ? sessionRecord.runtimeState.waiting?.waitQuestionIds : undefined
-  const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions, waitedQuestionIds)
+  const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions)
   // A read-only view shows questions and approvals but answers them only from the topic's dock.
   const readOnlyQuestions = useMemo(() => readOnly && sessionQuestions ? { ...sessionQuestions, readOnly: true as const } : null, [readOnly, sessionQuestions])
   // A question set that asks for a secret is answered only in the dock, never by a message.

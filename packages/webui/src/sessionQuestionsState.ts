@@ -30,19 +30,19 @@ export const useSessionQuestionsContext = () => useContext(SessionQuestionsConte
 /**
  * Session-owned question state for the dock and cards. Reloads when the Session state's
  * question projection changes its revision, so it does not depend on loaded timeline rows, and
- * when the questions the Session waits on change (`waitedQuestionIds`, the runtime state's
- * `waiting.waitQuestionIds`). A wait on an open question begins after the asking tool batch and
- * can end without an answer when other input resumes the Session; neither changes the revision,
- * and the view's `waitingQuestionIds` must follow both. The projection's `waiting` flag cannot
- * serve: it is also set by a pending tool approval, which hides a question wait's changes.
+ * when the questions the current wait lists change (the projection's `waitingQuestionIds`, read
+ * from the same wait as the view's). A wait on an open question is declared in a tool batch and
+ * can end without an answer: when other input resumes the Session, or when a sibling call of
+ * the batch fails and cancels it while the Session is still busy. None of these changes the
+ * revision. The projection's `waiting` flag cannot serve: a pending tool approval also sets it.
  */
-export function useSessionQuestions(sessionId: string, projection: SessionQuestionsProjection | null | undefined, waitedQuestionIds?: readonly string[]): SessionQuestionsState {
+export function useSessionQuestions(sessionId: string, projection: SessionQuestionsProjection | null | undefined): SessionQuestionsState {
   const [view, setView] = useState<SessionQuestionsView | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const [dockRequest, setDockRequest] = useState<{ questionId: string; nonce: number } | null>(null)
   const viewSessionRef = useRef(sessionId)
   const revision = projection?.revision ?? -1
-  const waited = waitedQuestionIds?.join('\n') ?? ''
+  const waited = projection?.waitingQuestionIds?.join('\n') ?? ''
   const hasState = !!projection
   useEffect(() => {
     if (viewSessionRef.current !== sessionId) { viewSessionRef.current = sessionId; setView(null) }

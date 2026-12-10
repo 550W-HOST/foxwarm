@@ -88,22 +88,8 @@ internal sealed partial class WeWorkChannel : IManagedChannel
             IsLifecycleActive: conversation => streams.Get(conversation) is { Finish: false },
             Progress: (conversation, progress, token) =>
                 LifecycleAsync(conversation, "", new(), progress, token),
-            Conversation: CanonicalConversation,
-            PromptFits: (conversation, message) =>
-                ChannelPromptLayout.Utf8Bytes(message) <= PromptBudget(conversation)
+            Conversation: CanonicalConversation
         );
-
-    // WeWork Markdown limits, in UTF-8 bytes: an AI bot message over the WebSocket, and a group
-    // robot webhook message.
-    private const int WebSocketMarkdownBytes = 20480;
-    private const int WebhookMarkdownBytes = 4096;
-
-    // The bytes a prompt may take where SendTextAsync delivers it now (default options): the
-    // room left in the conversation's open stream, or one proactive Markdown message.
-    private int PromptBudget(string conversation) =>
-        streamEnabled && streams.Room(conversation) is { } room ? room
-        : WebSocketEnabled ? WebSocketMarkdownBytes
-        : WebhookMarkdownBytes;
 
     // The conversation part that names the configured default webhook destination. WeWork user
     // and chat IDs never contain `/`, and rule patterns accept it.

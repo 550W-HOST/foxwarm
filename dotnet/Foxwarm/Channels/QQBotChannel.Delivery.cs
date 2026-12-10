@@ -83,23 +83,15 @@ internal sealed partial class QQBotChannel
     ) => SendTextAsync(conversation, text, options, null, token);
 
     // A prompt is ordinary transient text; on C2C/group Markdown it carries its choices as
-    // buttons (QQBotKeyboard). Every other target sends the text alone. QQ publishes no length
-    // limit, so a prompt with a context goes whole; when the platform refuses it as too long,
-    // it is sent again with a note in place of the context, keeping the question and buttons.
+    // buttons (QQBotKeyboard). Every other target sends the text alone.
     private Task SendPromptAsync(string conversation, ChannelPrompt prompt, CancellationToken token)
     {
         var kind = Parse(conversation).Kind;
         var keyboard = kind is "c2c" or "group"
             ? QQBotKeyboard.Options(prompt, kind == "c2c")
             : null;
-        var shorter = prompt.Context is { Length: > 0 }
-            ? (prompt with { Context = ChannelPromptLayout.OmittedNote }).Message
-            : null;
-        return SendTextAsync(conversation, prompt.Message, new(), null, token, keyboard, shorter);
+        return SendTextAsync(conversation, prompt.Text, new(), null, token, keyboard);
     }
-
-    // QQ API codes for a message the platform refused as too long.
-    private static readonly long[] LengthCodes = [40054007, 40054018];
 
     private async Task SendTextAsync(
         string conversation,
@@ -107,8 +99,7 @@ internal sealed partial class QQBotChannel
         ChannelSendOptions options,
         string? explicitReply,
         CancellationToken token,
-        JsonObject? keyboard = null,
-        string? shorter = null
+        JsonObject? keyboard = null
     )
     {
         var target = Parse(conversation);
@@ -123,11 +114,11 @@ internal sealed partial class QQBotChannel
                     : null
             );
         var expected = Interlocked.Read(ref generation);
-        Task SendText(string value) =>
+        Task Send() =>
             target.Kind is "c2c" or "group"
                 ? SendSceneTextAsync(
                     MessagePath(target),
-                    value,
+                    text,
                     keyboard,
                     messageId,
                     expected,
@@ -135,31 +126,12 @@ internal sealed partial class QQBotChannel
                 )
                 : SendFinalAsync(
                     MessagePath(target),
-                    new JsonObject { ["content"] = value },
+                    new JsonObject { ["content"] = text },
                     messageId,
                     expected,
                     token,
                     false
                 );
-        // `shorter` is the same message with less in it, sent once when the platform refuses the
-        // message as too long.
-        async Task Send()
-        {
-            try
-            {
-                await SendText(text);
-            }
-            catch (QQBotApiException error) when (shorter is not null && error.HasCode(LengthCodes))
-            {
-                RequireCurrent(expected);
-                health.Log(
-                    new ChannelProblem(
-                        $"QQ Bot rejected a prompt as too long (code {string.Join("/", error.Codes)}); resending it without its context."
-                    )
-                );
-                await SendText(shorter);
-            }
-        }
         try
         {
             await EnqueueReplyAsync(

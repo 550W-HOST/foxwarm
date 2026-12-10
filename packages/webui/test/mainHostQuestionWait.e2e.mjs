@@ -2,7 +2,8 @@
 // Session waits on the question when the wait begins, without a reload, and that it no longer
 // waits once another Session's message ends the wait without answering it; an
 // afterAsk:"continue" ask stays non-blocking. A pending tool approval does not hide a later wait
-// on a question, nor its end.
+// on a question, nor its end. A wait that a failing sibling call cancels inside its busy tool
+// batch stops showing as waited.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -28,7 +29,9 @@ const model = createServer(async (request, response) => {
     const input = JSON.parse(raw).input
     const outputs = new Set(input.filter(row => row.type === 'function_call_output').map(row => row.call_id))
     const users = input.filter(row => row.role === 'user').map(row => JSON.stringify(row.content)).join('\n')
-    const output = users.includes('APPROVAL-WAIT')
+    const output = users.includes('SIBLING-ERROR')
+      ? outputs.has('sibling-ask') ? text('SIBLING-DONE') : [call('sibling-ask', 'ask_user', { questions: [{ question: 'Keep the old index?' }] }), call('sibling-exec', 'exec', { summary: 'Rebuild the index', command: 'true' })]
+      : users.includes('APPROVAL-WAIT')
       ? !outputs.has('bg-script') ? [call('bg-script', 'run_script', { summary: 'Write the report', mode: 'background', timeoutSecs: 1, code: 'return call_tool("exec", {"summary": "Write the report", "command": "true"})' })]
       : !outputs.has('ask-approval') ? [call('ask-approval', 'ask_user', { afterAsk: 'continue', questions: [{ question: 'Ship the release today?' }] })]
       : !outputs.has('wait-question') ? (await waitGate, [call('wait-question', 'wait', { reason: 'Release decision', waitQuestionIds: [askedId(input)] })])
@@ -153,8 +156,38 @@ try {
     return seen.card?.status === 'open' && !seen.card.text.includes('Waiting for your answer') && seen
   }, 'live wait end beside the approval', 15_000).catch(async error => { console.error(JSON.stringify(await shown(page, SHIP))); throw error })
 
+  // One batch: a waited ask and a command that needs a decision. While the command waits, the
+  // Session is busy and the ask's wait is declared; rejecting the command fails the batch, which
+  // cancels the wait before the Session is idle again.
+  const sibling = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'question-sibling' })
+  assert.equal(sibling.status, 200)
+  const siblingRoute = '/api/sessions/' + encodeURIComponent(sibling.body.sessionId)
+  const KEEP = 'Keep the old index?'
+  assert((await fixture.api('POST', siblingRoute + '/message', { text: 'SIBLING-ERROR' })).status < 300)
+  const declared = await until(async () => {
+    const view = (await fixture.api('GET', siblingRoute + '/questions')).body
+    return view.waitingQuestionIds?.length === 1 && view.approvals?.find(item => item.status === 'pending')
+  }, 'wait declared inside the busy batch')
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), sibling.body.sessionId)
+  await until(async () => {
+    const seen = await shown(page, KEEP)
+    return seen.card?.status === 'open' && seen.card.text.includes('Waiting for your answer') && seen
+  }, 'waiting shown during the batch', 15_000).catch(async error => { console.error(JSON.stringify(await shown(page, KEEP))); throw error })
+  assert((await fixture.api('POST', siblingRoute + '/approvals/' + encodeURIComponent(declared.id), { decision: 'reject' })).status < 300)
+  await until(async () => {
+    const history = (await fixture.api('GET', siblingRoute + '/history')).body
+    return !history.session?.busy && JSON.stringify(history.messages).includes('SIBLING-DONE')
+  }, 'batch failed and turn ended')
+  const cancelled = (await fixture.api('GET', siblingRoute + '/questions')).body
+  assert.deepEqual(cancelled.waitingQuestionIds, [])
+  assert.equal(cancelled.questions.find(item => item.questions[0].question === KEEP).status, 'open')
+  await until(async () => {
+    const seen = await shown(page, KEEP)
+    return seen.card?.status === 'open' && !seen.card.text.includes('Waiting for your answer') && !seen.dock?.text.includes('Waiting for your answer') && seen
+  }, 'cancelled wait shown live', 15_000).catch(async error => { console.error(JSON.stringify(await shown(page, KEEP))); throw error })
+
   assert.deepEqual(failures, [])
-  console.log(JSON.stringify({ result: 'A waited ask opens the dock live; a peer message ends the wait live; afterAsk continue stays non-blocking; a pending approval does not hide a question wait or its end.' }))
+  console.log(JSON.stringify({ result: 'A waited ask opens the dock live; a peer message ends the wait live; afterAsk continue stays non-blocking; a pending approval does not hide a question wait or its end; a wait cancelled by a failing sibling call stops showing as waited.' }))
 } catch (error) {
   failed = true
   console.error('Main output:\n' + (fixture.output ?? ''))

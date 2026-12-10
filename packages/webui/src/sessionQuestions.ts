@@ -80,6 +80,8 @@ export interface SessionQuestionsProjection {
   approvals?: number
   revision?: number
   waiting?: true
+  /** The questions the current wait lists, as the questions view's `waitingQuestionIds`. */
+  waitingQuestionIds?: string[]
 }
 
 export type SessionQuestionAttention = 'waiting' | 'open' | null

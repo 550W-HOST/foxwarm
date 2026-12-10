@@ -87,19 +87,14 @@ internal enum ChannelPressStatus
 // The outcome of a press and, when the channel should answer in the conversation, the reply.
 internal sealed record ChannelPressResult(ChannelPressStatus Status, string? Reply = null);
 
-// A pending question or approval offered to a channel. Message is what every channel sends: the
-// Markdown Context of a question, when it has one, then Text. Choices are what a channel that
-// renders buttons may add, empty when only text applies.
+// A pending question or approval offered to a channel. Text is what every channel sends; Choices
+// are what a channel that renders buttons may add, empty when only text applies.
 internal sealed record ChannelPrompt(
     string Kind,
     string RecordId,
     string Text,
-    IReadOnlyList<ChannelChoice> Choices,
-    string? Context = null
-)
-{
-    internal string Message => Context is { Length: > 0 } context ? context + "\n\n" + Text : Text;
-}
+    IReadOnlyList<ChannelChoice> Choices
+);
 
 internal sealed record RegisteredChannel(
     string Type,
@@ -114,11 +109,7 @@ internal sealed record RegisteredChannel(
     // establish it before delivery. Absent: the transport delivers to the ID verbatim.
     Func<string, bool, string?>? Conversation = null,
     // Sends a prompt with its choices. Absent: the prompt's text goes through Send.
-    Func<string, ChannelPrompt, CancellationToken, Task>? SendPrompt = null,
-    // Whether a prompt message for the conversation fits one message of the transport, as it
-    // will be sent now; a prompt's context gives way to fit (ChannelPromptLayout). Absent: the
-    // transport has no known budget, and the prompt goes as it is.
-    Func<string, string, bool>? PromptFits = null
+    Func<string, ChannelPrompt, CancellationToken, Task>? SendPrompt = null
 );
 
 // One transport registry. Persisted attachments and managed transport lifetimes have their own owners.

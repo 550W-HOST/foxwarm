@@ -106,6 +106,8 @@ internal sealed partial class SessionCatalog
             result["approvals"] = (long)Math.Min(approvals, SessionApprovals.MaxPending);
         if (Flag(questions["waiting"]))
             result["waiting"] = true;
+        if (Strings(questions["waitingQuestionIds"], SessionQuestions.MaxOpen, 256) is { } waited)
+            result["waitingQuestionIds"] = waited;
         return result;
     }
 

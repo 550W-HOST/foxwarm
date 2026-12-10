@@ -267,4 +267,39 @@ public sealed class AskUserTests
         SessionQuestions.Validate(Meta(JsonValue.Create("Plan")));
         Assert.ThrowsAny<Exception>(() => SessionQuestions.Validate(Meta(new JsonObject())));
     }
+
+    // The projection names the questions the current wait lists, as the questions view does, so
+    // a wait declared or cancelled while the Session is busy changes the Session state; the
+    // catalog's bounded copy keeps them.
+    [Fact]
+    public void The_projection_names_the_waited_questions()
+    {
+        var meta = new JsonObject
+        {
+            ["questions"] = new JsonObject
+            {
+                ["items"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["id"] = "q-0123456789",
+                        ["status"] = "open",
+                        ["questions"] = new JsonArray(new JsonObject { ["question"] = "Proceed?" }),
+                    }
+                ),
+            },
+        };
+        Assert.False(SessionQuestions.Projection(meta)!.ContainsKey("waitingQuestionIds"));
+        meta["wait"] = new JsonObject
+        {
+            ["id"] = "w-1",
+            ["waitQuestionIds"] = new JsonArray("q-0123456789"),
+        };
+        var projection = SessionQuestions.Projection(meta)!;
+        Assert.Equal("[\"q-0123456789\"]", projection["waitingQuestionIds"]!.ToJsonString());
+        Assert.True(projection["waiting"]!.GetValue<bool>());
+        Assert.Equal(
+            "[\"q-0123456789\"]",
+            SessionCatalog.QuestionProjection(projection)!["waitingQuestionIds"]!.ToJsonString()
+        );
+    }
 }

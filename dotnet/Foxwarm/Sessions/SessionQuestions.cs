@@ -286,7 +286,12 @@ internal static class SessionQuestions
             ? $"Question {id} is no longer open; it was {Status(record)}."
             : $"Question {id} does not exist in this Session.";
 
-    /// <summary>Bounded list/catalog projection: open count, waiting flag and change revision.</summary>
+    /// <summary>
+    /// Bounded list/catalog projection: open count, waiting flag, change revision and the
+    /// question IDs the current wait lists (`waitingQuestionIds`, as the questions view reports
+    /// them). The IDs change whenever a question wait is declared or ends, including inside a
+    /// busy tool batch, where neither the revision nor the runtime state's wait changes.
+    /// </summary>
     internal static JsonObject? Projection(JsonObject meta)
     {
         if (meta["questions"] is not JsonObject)
@@ -304,6 +309,10 @@ internal static class SessionQuestions
             result["approvals"] = approvals;
         if (approvals > 0 || open.Any(record => waited.Contains(SessionWait.Text(record["id"]))))
             result["waiting"] = true;
+        if (waited.Length > 0)
+            result["waitingQuestionIds"] = new JsonArray(
+                waited.Take(MaxOpen).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
+            );
         return result;
     }
 
@@ -609,15 +618,14 @@ internal static class SessionQuestions
             .ToArray();
     }
 
-    /// <summary>
-    /// Plain-text rendering of the questions for external channels, which have no answer card.
-    /// The ask's context is not part of it: a channel prompt carries it separately, leading the
-    /// message, so that it alone gives way to a channel's message budget.
-    /// </summary>
+    /// <summary>Plain-text rendering for external channels, which have no answer card.</summary>
     internal static string ChannelText(JsonObject record)
     {
         var questions = record["questions"]!.AsArray().OfType<JsonObject>().ToArray();
         var builder = new StringBuilder();
+        // The context is Markdown written for the user; it leads, as it does in the WebUI.
+        if (SessionWait.Text(record["context"]) is { Length: > 0 } context)
+            builder.Append(context).Append("\n\n");
         builder.Append(questions.Length == 1 ? "Question:" : "Questions:");
         for (var index = 0; index < questions.Length; index++)
         {
