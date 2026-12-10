@@ -66,9 +66,10 @@ export type VerticalMenuPlacement = {
 }
 
 /**
- * Places a menu below its anchor, flips it above when only that side has room,
- * and otherwise either clamps it into the viewport (fixed-height menus) or, with
- * `shrinkToFit`, limits it to the larger side so its own content scrolls.
+ * Places a menu below its anchor (or above with `prefer: 'above'`), flips it to
+ * the other side when only that side has room, and otherwise either clamps it
+ * into the viewport (fixed-height menus) or, with `shrinkToFit`, limits it to
+ * the larger side so its own content scrolls.
  */
 export function placeAnchoredMenuVertically({
   anchorTop,
@@ -76,6 +77,7 @@ export function placeAnchoredMenuVertically({
   menuHeight,
   viewportHeight,
   shrinkToFit = false,
+  prefer = 'below',
   gap = MENU_ANCHOR_GAP,
   gutter = MENU_VIEWPORT_GUTTER,
 }: {
@@ -84,11 +86,13 @@ export function placeAnchoredMenuVertically({
   menuHeight: number
   viewportHeight: number
   shrinkToFit?: boolean
+  prefer?: 'below' | 'above'
   gap?: number
   gutter?: number
 }): VerticalMenuPlacement {
   const below = viewportHeight - gutter - (anchorBottom + gap)
   const above = anchorTop - gap - gutter
+  if (prefer === 'above' && menuHeight <= above) return { top: anchorTop - gap - menuHeight, side: 'above' }
   if (menuHeight <= below) return { top: anchorBottom + gap, side: 'below' }
   if (menuHeight <= above) return { top: anchorTop - gap - menuHeight, side: 'above' }
   if (shrinkToFit) {

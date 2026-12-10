@@ -1206,6 +1206,32 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   .foxwarm-user-action-buttons {
     opacity: 1;
   }
+
+  /* Sent version stays visible on touch; the message reference appears with a tap on the row. */
+  [data-search-row]:not(:hover, :focus-within) .foxwarm-user-action-buttons [data-message-reference-copy] {
+    visibility: hidden;
+  }
+}
+
+/* Conversation: the reasoning badge of a reply shows only while the Activity right before
+ * it is open. Both are sibling rows of one timeline, so the Activity's own disclosure
+ * attribute decides it without React state. Reply rows set the value for their subtree and
+ * every timeline resets it, so a timeline nested in a reply (CTX-BLOCK) decides for itself
+ * and Detailed/Grouped rows keep their badges. */
+.foxwarm-chat-timeline {
+  --foxwarm-conversation-reasoning-badge: initial;
+}
+
+[data-conversation-body] {
+  --foxwarm-conversation-reasoning-badge: none;
+}
+
+[data-timeline-activity][data-activity-expanded="true"] + [data-conversation-body] {
+  --foxwarm-conversation-reasoning-badge: block;
+}
+
+.foxwarm-reasoning-handoff-float {
+  display: var(--foxwarm-conversation-reasoning-badge, block);
 }
 
 :is(.foxwarm-tool-card, .foxwarm-context-block-card, [data-model-thread-card], .foxwarm-system-message-card):hover > .foxwarm-thread-line-button > .foxwarm-thread-line-stroke,

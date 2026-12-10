@@ -17,7 +17,8 @@ import { formatCount, formatDateTime, formatDetailedPhraseDuration } from '../i1
 import { useMobileChatViewport, type TimelineView } from '../chatPreferences'
 import { getMessageViewportAnchorKey, getMessageStableKey } from '../chatViewportState'
 import { memo, type ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useId } from 'react'
-import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight } from 'lucide-react'
+import { File as FileIcon, Image as ImageIcon, Eye, Code, FileJson, Copy, Check, Cloud, ChevronRight, Hash } from 'lucide-react'
+import { TimelineUsagePopover, UsageReferenceCopyButton, useCopiedFeedback } from './TimelineUsagePopover'
 import {
   IconToggleButton,
   copyTextToClipboard,
@@ -213,7 +214,10 @@ const formatDurationSummary = (samples: DurationSample[]): string => {
   return labels.join(' • ') || t('timeline.usage.unavailable')
 }
 
-const ModelUsageRow = ({ label, value, tone }: { label: string; value: number; tone: 'normal' | 'warning' }) => {
+/** Values in usage panels are text to select; the panel itself is not a control. */
+const USAGE_VALUE_CLASS = 'cursor-text select-text'
+
+const ModelUsageRow = ({ label, value, tone, selectable = false }: { label: string; value: number; tone: 'normal' | 'warning'; selectable?: boolean }) => {
   const colorClass = tone === 'warning'
     ? 'text-fw-warning dark:text-fw-warning'
     : 'text-fw-text-muted dark:text-fw-text-muted'
@@ -221,7 +225,7 @@ const ModelUsageRow = ({ label, value, tone }: { label: string; value: number; t
   return (
     <span className={`flex items-baseline justify-between gap-1 ${colorClass}`}>
       <span className="text-[10px] uppercase tracking-wide opacity-80">{label}</span>
-      <span className="text-[10px] font-semibold tabular-nums">{formatTokenCount(value)}</span>
+      <span className={`text-[10px] font-semibold tabular-nums ${selectable ? USAGE_VALUE_CLASS : ''}`}>{formatTokenCount(value)}</span>
     </span>
   )
 }
@@ -229,133 +233,88 @@ const ModelUsageRow = ({ label, value, tone }: { label: string; value: number; t
 const ModelUsageTextRow = ({ label, value }: { label: string; value: string }) => (
   <span className="flex min-w-0 items-baseline justify-between gap-2 text-fw-text-muted">
     <span className="shrink-0 text-[10px] uppercase tracking-wide opacity-80">{label}</span>
-    <span className="min-w-0 break-all text-right text-[10px] font-semibold leading-snug tabular-nums">{value}</span>
+    <span className={`min-w-0 break-all text-right text-[10px] font-semibold leading-snug tabular-nums ${USAGE_VALUE_CLASS}`}>{value}</span>
   </span>
 )
 
-const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCount, attribution, sessionId, expanded, onToggle }: {
+const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCount, attribution, sessionId }: {
   usage: NormalizedTokenUsage
   isMobile: boolean
   callCount?: number
   attribution: UsageAttribution
   sessionId: string
-  expanded: boolean
-  onToggle: () => void
 }) {
   useI18n()
-  const [copied, setCopied] = useState(false)
-  const copyResetTimeoutRef = useRef<number | null>(null)
+  const [open, setOpen] = useState(false)
+  const [focusOnOpen, setFocusOnOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
+  const close = useCallback(() => setOpen(false), [])
   const messageSeq = formatUsageMessageSeq(attribution.messageSeqs)
   const reference = messageSeq ? `sessionId=${sessionId} msg#${messageSeq.target}` : null
-  const currentReferenceRef = useRef(reference)
-  currentReferenceRef.current = reference
-
-  useEffect(() => {
-    setCopied(false)
-    return () => {
-      if (copyResetTimeoutRef.current !== null) {
-        window.clearTimeout(copyResetTimeoutRef.current)
-        copyResetTimeoutRef.current = null
-      }
-    }
-  }, [reference])
-
-  const copyReference = async (event: React.MouseEvent<HTMLButtonElement>) => {
-    event.preventDefault()
-    event.stopPropagation()
-    if (!reference) return
-    try {
-      await copyTextToClipboard(reference)
-      if (currentReferenceRef.current !== reference) return
-      setCopied(true)
-      if (copyResetTimeoutRef.current !== null) window.clearTimeout(copyResetTimeoutRef.current)
-      copyResetTimeoutRef.current = window.setTimeout(() => {
-        setCopied(false)
-        copyResetTimeoutRef.current = null
-      }, 1500)
-    } catch (error) {
-      setCopied(false)
-      console.error('Failed to copy message reference:', error)
-    }
-  }
-
-  const stopUsageBadgeEvent = (event: { stopPropagation: () => void }) => event.stopPropagation()
   const apiDurationMs = summarizeDurationSamples(attribution.apiDurationsMs).totalMs
   const redaction = useMemo(() => summarizeTextRedaction(attribution.textRedaction), [attribution.textRedaction])
 
   return (
-    <div
-      data-usage-badge
-      role="group"
-      aria-label={t('timeline.usage.label')}
-      className={`${expanded ? 'flex max-w-full flex-col items-stretch gap-1.5 text-left w-fit' : 'inline-flex flex-row items-center'} pointer-events-auto rounded-md border border-fw-border bg-fw-surface/85 px-2 py-1 font-mono leading-none shadow-sm backdrop-blur dark:border-fw-border dark:bg-fw-canvas/85`}
-      onPointerDown={stopUsageBadgeEvent}
-      onClick={(event) => {
-        event.preventDefault()
-        event.stopPropagation()
-        onToggle()
-      }}
-    >
+    <>
       <button
+        ref={triggerRef}
         type="button"
+        data-usage-badge
         data-usage-badge-toggle
-        aria-expanded={expanded}
-        aria-label={expanded ? t('timeline.usage.hideDetails') : t('timeline.usage.showDetails')}
-        className={`${expanded ? 'flex w-full flex-col items-stretch gap-1.5 text-left' : `${isMobile ? 'gap-2' : 'gap-1.5'} inline-flex flex-row items-center`} min-w-0 cursor-pointer appearance-none font-mono focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring`}
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-controls={open ? panelId : undefined}
+        aria-label={open ? t('timeline.usage.hideDetails') : t('timeline.usage.showDetails')}
         title={formatUsageTitle(usage, attribution, callCount)}
+        className={`${isMobile ? 'gap-2' : 'gap-1.5'} pointer-events-auto inline-flex min-w-0 cursor-pointer appearance-none flex-row items-center rounded-md border border-fw-border bg-fw-surface/85 px-2 py-1 font-mono leading-none shadow-sm backdrop-blur hover:border-fw-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring dark:border-fw-border dark:bg-fw-canvas/85`}
+        onPointerDown={event => event.stopPropagation()}
+        onClick={(event) => {
+          event.preventDefault()
+          event.stopPropagation()
+          // A keyboard activation (no pointer detail) moves focus into the panel.
+          setFocusOnOpen(event.detail === 0)
+          setOpen(current => !current)
+        }}
       >
-        {expanded ? <>
-          {callCount ? <ModelUsageRow label={t('timeline.usage.calls')} value={callCount} tone="normal" /> : null}
-          <ModelUsageRow label={t('timeline.usage.cached')} value={usage.cachedTokens} tone="normal" />
-          <ModelUsageRow label={t('timeline.usage.input')} value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
-          <ModelUsageRow label={t('timeline.usage.output')} value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
-          {usage.cost !== undefined ? <ModelUsageTextRow label={t('timeline.usage.estimatedCost')} value={formatUsdCost(usage.cost)} /> : null}
-          <ModelUsageTextRow label="API" value={formatDurationSummary(attribution.apiDurationsMs)} />
-          {redaction ? textRedactionRows(redaction).map(([label, value]) => <ModelUsageTextRow key={label} label={label} value={value} />) : null}
-          <ModelUsageTextRow label={t('timeline.usage.time')} value={formatUsageTimes(attribution.timestamps)} />
-          <ModelUsageTextRow label={t('timeline.usage.model')} value={formatUsageModels(attribution.models)} />
-        </> : <>
-          {callCount ? <ModelUsageRow label="×" value={callCount} tone="normal" /> : null}
-          <ModelUsageRow label={t('timeline.usage.cachedShort')} value={usage.cachedTokens} tone="normal" />
-          <ModelUsageRow label={t('timeline.usage.inputShort')} value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
-          <ModelUsageRow label={t('timeline.usage.outputShort')} value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
-          {apiDurationMs !== null ? (
+        {callCount ? <ModelUsageRow label="×" value={callCount} tone="normal" /> : null}
+        <ModelUsageRow label={t('timeline.usage.cachedShort')} value={usage.cachedTokens} tone="normal" />
+        <ModelUsageRow label={t('timeline.usage.inputShort')} value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
+        <ModelUsageRow label={t('timeline.usage.outputShort')} value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
+        {apiDurationMs !== null ? (
+          <span
+            data-usage-timing-summary
+            className="inline-flex items-center gap-2 border-l border-fw-border pl-2"
+          >
             <span
-              data-usage-timing-summary
-              className="inline-flex items-center gap-2 border-l border-fw-border pl-2"
+              data-usage-timing-kind="api"
+              className="inline-flex items-center gap-1 text-fw-text"
+              title={t('timeline.usage.apiResponse', { duration: formatDetailedPhraseDuration(apiDurationMs) })}
             >
-              <span
-                data-usage-timing-kind="api"
-                className="inline-flex items-center gap-1 text-fw-text"
-                title={t('timeline.usage.apiResponse', { duration: formatDetailedPhraseDuration(apiDurationMs) })}
-              >
-                <Cloud aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.8} />
-                <span className="text-[10px] font-semibold tabular-nums">{formatCompactDuration(apiDurationMs)}</span>
-              </span>
+              <Cloud aria-hidden="true" className="h-2.5 w-2.5 shrink-0" strokeWidth={1.8} />
+              <span className="text-[10px] font-semibold tabular-nums">{formatCompactDuration(apiDurationMs)}</span>
             </span>
-          ) : null}
-        </>}
+          </span>
+        ) : null}
       </button>
-      {expanded && (
+      <TimelineUsagePopover open={open} triggerRef={triggerRef} onClose={close} prefer="above" id={panelId} label={t('timeline.usage.label')} focusOnOpen={focusOnOpen}
+        attributes={{ 'data-usage-badge-details': '' }} className="flex flex-col items-stretch gap-1.5 px-2 py-1.5 text-left font-mono leading-none">
+        {callCount ? <ModelUsageRow selectable label={t('timeline.usage.calls')} value={callCount} tone="normal" /> : null}
+        <ModelUsageRow selectable label={t('timeline.usage.cached')} value={usage.cachedTokens} tone="normal" />
+        <ModelUsageRow selectable label={t('timeline.usage.input')} value={usage.inputTokens} tone={usage.inputTokens > 30000 ? 'warning' : 'normal'} />
+        <ModelUsageRow selectable label={t('timeline.usage.output')} value={usage.outputTokens} tone={usage.outputTokens > 3000 ? 'warning' : 'normal'} />
+        {usage.cost !== undefined ? <ModelUsageTextRow label={t('timeline.usage.estimatedCost')} value={formatUsdCost(usage.cost)} /> : null}
+        <ModelUsageTextRow label="API" value={formatDurationSummary(attribution.apiDurationsMs)} />
+        {redaction ? textRedactionRows(redaction).map(([label, value]) => <ModelUsageTextRow key={label} label={label} value={value} />) : null}
+        <ModelUsageTextRow label={t('timeline.usage.time')} value={formatUsageTimes(attribution.timestamps)} />
+        <ModelUsageTextRow label={t('timeline.usage.model')} value={formatUsageModels(attribution.models)} />
         <div data-usage-seq-row className="flex min-w-0 items-center justify-between gap-2 text-fw-text-muted">
           <span className="shrink-0 text-[10px] uppercase tracking-wide opacity-80">{t('timeline.usage.seq')}</span>
-          <span data-usage-seq-value className="ml-auto min-w-0 break-all text-right text-[10px] font-semibold leading-snug tabular-nums">{messageSeq?.label || t('timeline.usage.unavailable')}</span>
-          {reference && (
-            <button
-              type="button"
-              data-usage-seq-copy
-              aria-label={copied ? t('timeline.usage.copiedReference') : t('timeline.usage.copyReference')}
-              title={copied ? t('timeline.usage.copiedReference') : t('timeline.usage.copyReference')}
-              className="shrink-0 rounded p-0.5 text-fw-text-muted hover:bg-fw-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring"
-              onPointerDown={stopUsageBadgeEvent}
-              onClick={copyReference}
-            >
-              {copied ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
-            </button>
-          )}
+          <span data-usage-seq-value className={`ml-auto min-w-0 break-all text-right text-[10px] font-semibold leading-snug tabular-nums ${USAGE_VALUE_CLASS}`}>{messageSeq?.label || t('timeline.usage.unavailable')}</span>
+          {reference && <UsageReferenceCopyButton reference={reference} />}
         </div>
-      )}
-    </div>
+      </TimelineUsagePopover>
+    </>
   )
 })
 
@@ -366,60 +325,11 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   attribution: UsageAttribution
   sessionId: string
 }) {
-  const [expanded, setExpanded] = useState(false)
-  const [expandedClampOffset, setExpandedClampOffset] = useState(0)
-  const anchorRef = useRef<HTMLDivElement>(null)
-  const toggleExpanded = useCallback(() => setExpanded(current => !current), [])
-
-  useLayoutEffect(() => {
-    if (!expanded || isMobile) {
-      setExpandedClampOffset(0)
-      return
-    }
-
-    const anchor = anchorRef.current
-    const timeline = anchor?.closest<HTMLElement>('.foxwarm-chat-timeline')
-    if (!anchor || !timeline) return
-
-    const clampToTimeline = () => {
-      const anchorRect = anchor.getBoundingClientRect()
-      const timelineRight = timeline.getBoundingClientRect().right
-      // The inline offset has already moved this rect left; restore the preferred
-      // external position before calculating the minimum required clamp.
-      const preferredRight = anchorRect.right + expandedClampOffset
-      const nextOffset = Math.max(0, preferredRight - timelineRight)
-      setExpandedClampOffset(current => Math.abs(current - nextOffset) < 0.5 ? current : nextOffset)
-    }
-
-    clampToTimeline()
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(clampToTimeline)
-    observer?.observe(anchor)
-    observer?.observe(timeline)
-    window.addEventListener('resize', clampToTimeline)
-    return () => {
-      observer?.disconnect()
-      window.removeEventListener('resize', clampToTimeline)
-    }
-  }, [expanded, expandedClampOffset, isMobile])
-
-  if (isMobile) {
-    return (
-      <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1">
-        <ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} expanded={expanded} onToggle={toggleExpanded} />
-      </div>
-    )
-  }
-
-  return (
-    <div
-      ref={anchorRef}
-      data-usage-badge-anchor
-      className={`pointer-events-none absolute bottom-0 right-0 z-10 translate-x-[calc(100%+0.5rem)] ${expanded ? 'max-w-full' : ''}`}
-      style={expanded ? { transform: `translateX(calc(100% + 0.5rem - ${expandedClampOffset}px))` } : undefined}
-    >
-      <ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} expanded={expanded} onToggle={toggleExpanded} />
-    </div>
-  )
+  const badge = <ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} />
+  // The details open over the timeline, so the anchor keeps the compact badge's size.
+  return isMobile
+    ? <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1">{badge}</div>
+    : <div data-usage-badge-anchor className="pointer-events-none absolute bottom-0 right-0 z-10 translate-x-[calc(100%+0.5rem)]">{badge}</div>
 })
 
 function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElement>) {
@@ -893,6 +803,28 @@ const WebSearchCitationLinks = memo(function WebSearchCitationLinks({ annotation
   )
 })
 
+/** `<sessionId> msg#<seq>`, the form used to cite a message; only persisted messages have one. */
+const getMessageReference = (sessionId: string, message: Message): string | null => {
+  const seq = message.__meta?.seq
+  if (!sessionId || message.__meta?.queuedPreview || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= 0) return null
+  return `${sessionId} msg#${seq}`
+}
+
+function MessageReferenceButton({ reference }: { reference: string }) {
+  useI18n()
+  const { copied, copy } = useCopiedFeedback('message reference')
+  const label = copied ? t('common.copied') : t('timeline.message.copyReference')
+  return (
+    <IconToggleButton data-message-reference-copy aria-label={label} active={copied} title={label} onClick={(event) => {
+      event.preventDefault()
+      event.stopPropagation()
+      void copy(reference)
+    }}>
+      {copied ? <Check size={12} /> : <Hash size={12} />}
+    </IconToggleButton>
+  )
+}
+
 const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessionId, annotations, onOpenCodeCommit, onOpenCodeFile, searchReveal = false, searchPartIndex, conversation = false, reasoningBadges }: { reasoningBadges?: readonly ReasoningBadgeInfo[]; conversation?: boolean; text: string; message: Message; sessionId: string; annotations?: OpenAIResponsesAnnotation[]; onOpenCodeCommit?: OpenCodeCommitHandler; onOpenCodeFile?: OpenCodeFileHandler; searchReveal?: boolean; searchPartIndex?: number }) {
   useI18n()
   const mobileUi = useMobileChatViewport()
@@ -902,6 +834,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
   const [copied, setCopied] = useState(false)
   const copyResetTimeoutRef = useRef<number | null>(null)
   const [jsonSnapshot, setJsonSnapshot] = useState<string | null>(null)
+  const reference = getMessageReference(sessionId, message)
   const renderedSegments = useMemo(() => {
     let cursor = 0
     return splitCommitMarkers(text).map(segment => {
@@ -952,6 +885,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
       <IconToggleButton onClick={handleCopy} active={copied} title={copied ? t('common.copied') : t('timeline.assistant.copyRaw')}>
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </IconToggleButton>
+      {reference && <MessageReferenceButton reference={reference} />}
       <SentVersionButton targets={sentVersionTargets([{ meta: message.__meta }])} />
     </div>
   )
@@ -961,7 +895,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
       style={message.__meta?.streaming ? { overflowAnchor: 'none' } : undefined}>
       {!mobileUi && actionButtons}
       <div className="flow-root min-w-0 max-w-full">
-        {reasoningBadges?.length ? <div data-search-exclude className="float-right ml-2">
+        {reasoningBadges?.length ? <div data-search-exclude className="foxwarm-reasoning-handoff-float float-right ml-2">
           <ReasoningTokenBadge badges={reasoningBadges} />
         </div> : null}
 
@@ -1129,6 +1063,9 @@ const MessageRow = memo(function MessageRow({
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
   if (surface === 'grouped' && msg.role === 'model' && groupedParts.length === 0 && !msg.parts.some(part => part.functionCall || part.functionResponse)) return null
   const suppressAnchor = groupFirst || (surface === 'grouped' && ordinaryContent)
+  // A user bubble's actions sit beside it, like the assistant card's hover actions (none on phones).
+  const userReference = msg.role === 'user' && !hideMetrics ? getMessageReference(sessionId, msg) : null
+  const userSentVersion = sentVersionAvailable && !msg.__meta?.queuedPreview
 
   return (
     <div
@@ -1137,6 +1074,8 @@ const MessageRow = memo(function MessageRow({
       className={`flex w-full min-w-0 max-w-full ${systemLikeMessage ? 'justify-start' : (msg.role === 'user' ? 'justify-end' : 'justify-start')} ${groupFirst ? '' : marginClass}`}
       data-chat-message-anchor-key={suppressAnchor ? undefined : anchorKey}
       data-context-scrollbar-anchor-key={suppressAnchor ? undefined : scrollbarAnchorKey}
+      // Conversation shows this row's reasoning badge only while the Activity right before it is open (index.css).
+      data-conversation-body={row.conversationPartIndex !== undefined ? '' : undefined}
     >
       <div
         className={`min-w-0 ${surface !== 'all' ? 'w-full' : widthClass} ${
@@ -1151,7 +1090,11 @@ const MessageRow = memo(function MessageRow({
           <>
           <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
-          {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
+          {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
+            {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">
+              {userReference && <MessageReferenceButton reference={userReference} />}
+              {userSentVersion && <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />}
+            </div> : null}
             {textLikeParts.map((part, partIdx) => part.system && isQuestionAnswerMarker(part.system) ? null : isStructuredQuestionAnswer(msg.__meta?.questionAnswer) && (!part.system || isWrappedDirectChannelText(part.system)) ? (
               <QuestionAnswerBubble key={`user-part-${partIdx}`} answer={msg.__meta!.questionAnswer} />
             ) : (
@@ -1167,9 +1110,6 @@ const MessageRow = memo(function MessageRow({
             ))}
           </div>}
           {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
-          {hasUserBody && sentVersionAvailable && !msg.__meta?.queuedPreview ? <div data-search-exclude className="foxwarm-user-action-buttons mt-0.5 flex justify-end opacity-0 transition-opacity">
-            <SentVersionButton targets={sentVersionTargets([{ meta: msg.__meta }])} />
-          </div> : null}
           </>
         ) : (
           <div className={`flex min-w-0 max-w-full flex-col ${usageAnchorRelative ? 'relative' : ''}`}>
@@ -1288,8 +1228,11 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
   sessionId: string
 }) {
   useI18n()
-  const [expanded, setExpanded] = useState(false)
-  const [copied, setCopied] = useState(false)
+  const [open, setOpen] = useState(false)
+  const [focusOnOpen, setFocusOnOpen] = useState(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
+  const panelId = useId()
+  const close = useCallback(() => setOpen(false), [])
   const usage = badge?.usage
   const attribution = badge?.attribution
   const input = usage ? usage.cachedTokens + usage.inputTokens : 0
@@ -1314,18 +1257,17 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
   return <div className="min-w-0 text-xs text-fw-text-muted" data-conversation-usage>
     <div className="foxwarm-conversation-statistics flex min-w-0 items-start justify-between gap-3" data-conversation-statistics>
       {children}
-      {usage && <button type="button" aria-expanded={expanded} aria-label={expanded ? t('timeline.process.hide') : t('timeline.process.show')} className="ml-auto shrink-0 whitespace-nowrap rounded px-2 py-1 text-right tabular-nums hover:bg-fw-hover focus-visible:outline focus-visible:outline-fw-focus-ring"
-      onClick={() => setExpanded(value => !value)}>
+      {usage && <button ref={triggerRef} type="button" data-conversation-usage-toggle aria-expanded={open} aria-haspopup="dialog" aria-controls={open ? panelId : undefined} aria-label={open ? t('timeline.process.hide') : t('timeline.process.show')}
+        className={`ml-auto shrink-0 cursor-pointer whitespace-nowrap rounded px-2 py-1 text-right tabular-nums hover:bg-fw-hover focus-visible:outline focus-visible:outline-fw-focus-ring ${open ? 'bg-fw-hover text-fw-text-strong' : ''}`}
+        onClick={event => { setFocusOnOpen(event.detail === 0); setOpen(value => !value) }}>
         {missingRequests ? t('timeline.process.tokensPartial', { tokens: formatTokenCount(getUsageTotalTokens(usage)) }) : t('timeline.process.tokens', { tokens: formatTokenCount(getUsageTotalTokens(usage)) })}
       </button>}
     </div>
-    {usage && expanded && <div className="flex min-w-0 justify-end"><div className="mt-1 grid w-fit min-w-0 max-w-full gap-1 rounded border border-fw-border px-3 py-2" data-conversation-usage-details>
-      {rows.map(([label, value]) => <div key={label} className="flex min-w-0 justify-between gap-4"><span className="shrink-0">{label}</span><span className="min-w-0 break-words text-right tabular-nums">{value}</span></div>)}
-      <div className="flex items-center justify-between gap-4"><span>{t('timeline.usage.seq')}</span><span className="ml-auto">{seq?.label || t('timeline.usage.unavailable')}</span>{seq && <button type="button" title={t('timeline.usage.copyReference')} aria-label={t('timeline.usage.copyReference')} onClick={async () => {
-        await copyTextToClipboard(`sessionId=${sessionId} msg#${seq.target}`)
-        setCopied(true)
-      }}>{copied ? <Check size={12} /> : <Copy size={12} />}</button>}</div>
-    </div></div>}
+    {usage && <TimelineUsagePopover open={open} triggerRef={triggerRef} onClose={close} prefer="below" id={panelId} label={t('timeline.process.usage')} focusOnOpen={focusOnOpen}
+      attributes={{ 'data-conversation-usage-details': '' }} className="grid min-w-0 gap-1 px-3 py-2 text-xs text-fw-text-muted">
+      {rows.map(([label, value]) => <div key={label} className="flex min-w-0 justify-between gap-4"><span className="shrink-0">{label}</span><span className={`min-w-0 break-words text-right tabular-nums ${USAGE_VALUE_CLASS}`}>{value}</span></div>)}
+      <div className="flex items-center justify-between gap-4"><span>{t('timeline.usage.seq')}</span><span className={`ml-auto tabular-nums ${USAGE_VALUE_CLASS}`}>{seq?.label || t('timeline.usage.unavailable')}</span>{seq && <UsageReferenceCopyButton reference={`sessionId=${sessionId} msg#${seq.target}`} />}</div>
+    </TimelineUsagePopover>}
   </div>
 })
 
