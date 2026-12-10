@@ -58,11 +58,13 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
     if (!file) return
     const controller = new AbortController()
     statNodeFile(file, controller.signal).then(result => { if (!controller.signal.aborted) setStat(result) }, () => {})
-    return () => {
-      controller.abort()
-      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
-    }
+    return () => controller.abort()
   }, [file?.nodeId, file?.path])
+  // Dismissing the menu cancels a download that is still being signed.
+  useEffect(() => () => {
+    request.current?.abort()
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+  }, [])
   const close = useCallback(() => {
     onClose()
     // Keyboard users return to the link; a pointer press elsewhere keeps its own focus.
