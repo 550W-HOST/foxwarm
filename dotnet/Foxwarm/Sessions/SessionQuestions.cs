@@ -19,6 +19,7 @@ internal static class SessionQuestions
     internal const int MaxDescriptionLength = 1000;
     internal const int MaxAnswerTextLength = 8000;
     internal const int MaxNoteLength = 2000;
+    internal const int MaxContextLength = 8000;
     internal const int MaxOpen = 32;
     internal const int RetainedResolved = 20;
 
@@ -198,6 +199,26 @@ internal static class SessionQuestions
         return stored;
     }
 
+    /// <summary>
+    /// Validates the optional Markdown `context` of an ask: what the user weighs before
+    /// answering. Surrounding blank lines and trailing whitespace are dropped; blank is absent.
+    /// </summary>
+    internal static string? ParseContext(JsonNode? node)
+    {
+        if (node is null)
+            return null;
+        if (SessionWait.Text(node) is not { } text)
+            throw new InvalidDataException("context must be a string.");
+        text = Regex.Replace(text.TrimEnd(), @"\A(?:[ \t]*\r?\n)+", "");
+        if (text.Length == 0)
+            return null;
+        if (text.Length > MaxContextLength)
+            throw new InvalidDataException(
+                $"context is longer than {MaxContextLength.ToString(CultureInfo.InvariantCulture)} characters."
+            );
+        return text;
+    }
+
     internal static string? SecretName(JsonObject question) =>
         SessionWait.Text(question["secret"]?["name"]);
 
@@ -212,7 +233,8 @@ internal static class SessionQuestions
         string id,
         JsonArray questions,
         string? toolCallId,
-        bool waiting
+        bool waiting,
+        string? context = null
     )
     {
         if (Open(meta).Length >= MaxOpen)
@@ -226,6 +248,8 @@ internal static class SessionQuestions
             ["createdAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             ["questions"] = questions.DeepClone(),
         };
+        if (context is not null)
+            record["context"] = context;
         if (!string.IsNullOrEmpty(toolCallId))
             record["toolCallId"] = toolCallId;
         if (waiting)
@@ -590,6 +614,9 @@ internal static class SessionQuestions
     {
         var questions = record["questions"]!.AsArray().OfType<JsonObject>().ToArray();
         var builder = new StringBuilder();
+        // The context is Markdown written for the user; it leads, as it does in the WebUI.
+        if (SessionWait.Text(record["context"]) is { Length: > 0 } context)
+            builder.Append(context).Append("\n\n");
         builder.Append(questions.Length == 1 ? "Question:" : "Questions:");
         for (var index = 0; index < questions.Length; index++)
         {
@@ -650,6 +677,7 @@ internal static class SessionQuestions
                 || SessionWait.Text(record["id"]) is not { Length: > 0 } id
                 || !ids.Add(id)
                 || !Statuses.Contains(SessionWait.Text(record["status"]))
+                || record["context"] is { } context && SessionWait.Text(context) is null
                 || record["questions"] is not JsonArray { Count: > 0 } questions
                 || questions.Any(question =>
                     question is not JsonObject value || SessionWait.Text(value["question"]) is null

@@ -47,6 +47,7 @@ const zh: Translation<typeof en> = {
   'questions.pending': '待回答',
   'questions.askFailed': '无法提出该问题。',
   'questions.answerBelow': '在下方回答',
+  'questions.context': '背景说明',
   'questions.dock.approvals': '{count} 个工具调用需要审批',
   'questions.dock.questions': '{count} 个待回答问题',
   'questions.dock.requests': '{count} 个待处理请求',

@@ -33,10 +33,13 @@ public sealed class AskUserTests
             )
         );
 
+    private const string Context = "## Plan\n\n- Keep the schema\n- Move the data in two steps";
+
     private static JsonObject Ask(string? afterAsk = null, bool multi = false)
     {
         var args = new JsonObject
         {
+            ["context"] = "\n\n" + Context + "\n  ",
             ["questions"] = new JsonArray(
                 new JsonObject
                 {
@@ -152,6 +155,8 @@ public sealed class AskUserTests
         var view = h.F.Manager.QuestionsView(owner);
         Assert.Equal(id, SessionWait.Text(view["questions"]![0]!["id"]));
         Assert.Equal("open", SessionWait.Text(view["questions"]![0]!["status"]));
+        // The context is stored with the record, without its surrounding blank lines.
+        Assert.Equal(Context, SessionWait.Text(view["questions"]![0]!["context"]));
         Assert.Equal(new[] { id }, SessionWait.Strings(view["waitingQuestionIds"]));
         await h.F.Manager.AnswerQuestionAsync(owner, id, new JsonObject { ["skip"] = true });
         Assert.Equal(
@@ -162,5 +167,92 @@ public sealed class AskUserTests
             "skipped question " + id,
             owner.Entry.Snapshot().Queue.Single().Parts![0]["system"]!.GetValue<string>()
         );
+        Assert.Equal(
+            Context,
+            SessionWait.Text(SessionQuestions.Find(owner.Entry.Snapshot().Meta, id)!["context"])
+        );
+    }
+
+    [Fact]
+    public async Task Context_is_validated_and_belongs_to_an_ask()
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync();
+        JsonObject Asking(JsonNode? context) =>
+            new()
+            {
+                ["questions"] = new JsonArray(new JsonObject { ["question"] = "Proceed?" }),
+                ["afterAsk"] = "continue",
+                ["context"] = context,
+            };
+        var wrongType = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            f.Manager.AskUserAsync(f.Owner, Asking(JsonValue.Create(3)), "call-type")
+        );
+        Assert.Equal("context must be a string.", wrongType.Message);
+        var tooLong = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            f.Manager.AskUserAsync(
+                f.Owner,
+                Asking(new string('x', SessionQuestions.MaxContextLength + 1)),
+                "call-long"
+            )
+        );
+        Assert.Equal(
+            $"context is longer than {SessionQuestions.MaxContextLength} characters.",
+            tooLong.Message
+        );
+        Assert.Empty(SessionQuestions.Records(f.Owner.Entry.Snapshot().Meta));
+
+        // The limit is inclusive; a blank context is no context.
+        var full = new string('x', SessionQuestions.MaxContextLength);
+        var asked = await f.Manager.AskUserAsync(f.Owner, Asking(full), "call-full");
+        var id = SessionWait.Text(asked.Response["questionId"])!;
+        Assert.Equal(
+            full,
+            SessionWait.Text(SessionQuestions.Find(f.Owner.Entry.Snapshot().Meta, id)!["context"])
+        );
+        var blank = await f.Manager.AskUserAsync(f.Owner, Asking(" \n\n "), "call-blank");
+        Assert.False(
+            SessionQuestions
+                .Find(
+                    f.Owner.Entry.Snapshot().Meta,
+                    SessionWait.Text(blank.Response["questionId"])!
+                )!
+                .ContainsKey("context")
+        );
+
+        var closing = await Assert.ThrowsAsync<InvalidDataException>(() =>
+            f.Manager.AskUserAsync(
+                f.Owner,
+                new JsonObject { ["close"] = id, ["context"] = "Answered in chat." },
+                "call-close"
+            )
+        );
+        Assert.Equal("context applies only when asking questions.", closing.Message);
+        Assert.Equal(
+            "open",
+            SessionQuestions.Status(SessionQuestions.Find(f.Owner.Entry.Snapshot().Meta, id)!)
+        );
+    }
+
+    [Fact]
+    public void Persisted_context_must_be_a_string_and_may_be_absent()
+    {
+        JsonObject Meta(JsonNode? context)
+        {
+            var record = new JsonObject
+            {
+                ["id"] = "q-0123456789",
+                ["status"] = "open",
+                ["questions"] = new JsonArray(new JsonObject { ["question"] = "Proceed?" }),
+            };
+            if (context is not null)
+                record["context"] = context;
+            return new JsonObject
+            {
+                ["questions"] = new JsonObject { ["items"] = new JsonArray(record) },
+            };
+        }
+        SessionQuestions.Validate(Meta(null));
+        SessionQuestions.Validate(Meta(JsonValue.Create("Plan")));
+        Assert.ThrowsAny<Exception>(() => SessionQuestions.Validate(Meta(new JsonObject())));
     }
 }

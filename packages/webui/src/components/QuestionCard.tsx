@@ -21,6 +21,7 @@ import { useSessionQuestionsContext, type SessionQuestionsState } from '../sessi
 import { useQuestionAnswerDraft } from '../questionAnswerDrafts'
 import { questionContentSummary } from '../questionContent'
 import QuestionContent from './QuestionContent'
+import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
 import type { FunctionCall, FunctionResponse } from './chatShared'
 import { ApprovalDecisionForm } from './ApprovalCard'
 import { approvalPlainSummary, approvalToolLabel, type ApprovalDecisionBody, type ToolApprovalRecord } from '../sessionApprovals'
@@ -307,6 +308,22 @@ function QuestionPreview({ questions }: { questions: QuestionItem[] }) {
   )
 }
 
+/**
+ * The asking call's Markdown context, above its questions. It scrolls within its own bounded
+ * height, so a long context never pushes the questions or answer controls out of view; in the
+ * dock (`compact`) it also gives up its room, down to a few lines, to the answer form.
+ */
+export function QuestionContextView({ text, compact = false }: { text?: string; compact?: boolean }) {
+  const { t } = useI18n()
+  if (!text) return null
+  return (
+    <div data-question-context role="region" aria-label={t('questions.context')} tabIndex={0}
+      className={`mb-2 min-w-0 overflow-y-auto overscroll-contain border-b border-fw-border-muted pb-2 outline-none focus-visible:ring-1 focus-visible:ring-fw-focus-ring ${compact ? 'max-h-[min(25vh,11rem)] min-h-[3rem] shrink' : 'max-h-[min(50vh,24rem)]'}`}>
+      <MessageMarkdownSurface><MarkdownContent citations={false} text={text} /></MessageMarkdownSurface>
+    </div>
+  )
+}
+
 const cardClass = (tone: 'open' | 'waiting' | 'resolved') => `my-1 min-w-0 rounded-lg border px-3 py-2.5 ${
   tone === 'resolved' ? 'border-fw-border bg-fw-surface/60' : tone === 'waiting' ? 'border-fw-warning-border bg-fw-warning-surface/40 dark:bg-fw-warning-surface-strong/10' : 'border-fw-accent-border bg-fw-accent-surface/40 dark:bg-fw-accent-surface-strong/10'
 }`
@@ -334,6 +351,8 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
     )
   }
   const asked = Array.isArray(args?.questions) ? (args!.questions as QuestionItem[]).filter(item => item && typeof item.question === 'string') : []
+  // The record's context when it is still kept; otherwise the call's own argument.
+  const context = record ? record.context : typeof args?.context === 'string' ? args.context.trim() : undefined
   const waiting = !!record && questions?.waitingIds.has(record.id)
   const tone = !record || record.status !== 'open' ? 'resolved' : waiting ? 'waiting' : 'open'
   const answerable = tone !== 'resolved' && !questions?.readOnly
@@ -346,6 +365,7 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
       </header>
+      <QuestionContextView text={context} />
       {error ? (
         <><QuestionPreview questions={asked} /><div className="mt-2 text-xs text-fw-danger">{t('questions.askFailed')}</div></>
       ) : record?.status === 'open' && questions ? (
@@ -457,7 +477,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
         <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
-        <div className="max-h-[min(55vh,28rem)] overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
+        <div data-question-dock-body className="flex max-h-[min(55vh,28rem)] flex-col overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
               {items.map((item, index) => (
@@ -480,6 +500,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
           ) : (
             <>
               {!current.waiting && <div className="mb-1 text-xs text-fw-text-muted">{simple ? t('simple.dock.keepsWorking') : t('questions.agentKeepsWorking')}</div>}
+              <QuestionContextView key={`context\n${currentKey}`} text={current.record.context} compact />
               <QuestionAnswerForm key={currentKey} sessionId={current.sessionId} record={current.record} compact={isMobile} sendKeyMode={sendKeyMode} focusToken={itemFocus} onSubmit={body => current.submit ? current.submit(body) : Promise.resolve()} />
             </>
           )}

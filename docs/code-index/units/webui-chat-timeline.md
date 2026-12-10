@@ -3,7 +3,7 @@
 See [artifact rendering](./webui-artifacts.md) for revision-pinned content projected outside Activity.
 
 Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx
-Secondary files: packages/webui/src/components/TimelineUsagePopover.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ImageParts.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/index.css
+Secondary files: packages/webui/src/components/AssistantMarkdown.tsx, packages/webui/src/components/TimelineUsagePopover.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ImageParts.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/index.css
 
 ## Purpose
 
@@ -35,7 +35,7 @@ Row derivation, timing, and thread-card families are documented in [webui-timeli
 | `ModelUsageAnchor` | `ChatTimeline.tsx` | Places the compact badge outside the row's lower right (desktop) or below it (mobile); the panel never changes its size. |
 | `TimelineUsagePopover` / `UsageReferenceCopyButton` / `useCopiedFeedback` | `TimelineUsagePopover.tsx` | Shared usage panel portal of the message badge and the Activity total ([D-webui-timeline-usage-panels](#d-webui-timeline-usage-panels)); the `Seq` copy action; copy with the transient copied state. |
 | `formatMessageReference` / `getMessageReference` / `MessageReferenceButton` | `ChatTimeline.tsx` | The shared `sessionId=<id> msg#<target>` form of every copy action; the reference of a persisted message and its hover action ([D-webui-message-reference-action](#d-webui-message-reference-action)). |
-| `MarkdownContent` | ~138 | Memoized markdown-to-HTML renderer with link handling |
+| `MarkdownContent` / `MessageMarkdownSurface` | `AssistantMarkdown.tsx` | Memoized assistant Markdown renderer (sanitized, with math, Mermaid, artifacts and Code file links) and its message typography surface; shared with the `ask_user` context ([structured user questions](./session-questions.md#webui)). |
 | `InlineMetaPart` | ~143 | Renders system text inline with reduced opacity |
 | `CollapsibleUserText` | ~153 | User message text with expand/collapse for system content |
 | `SystemLikeMessageCard` | ~181 | Compact kind-tagged thread card for heavy system-like messages with a collapsible body |

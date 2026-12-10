@@ -16,7 +16,7 @@ internal sealed partial class SessionManager
         string? toolCallId
     )
     {
-        Keys(args, ["questions", "afterAsk", "close", "closeNote"], []);
+        Keys(args, ["questions", "context", "afterAsk", "close", "closeNote"], []);
         var asking = args.ContainsKey("questions");
         var closing = args.ContainsKey("close");
         if (asking == closing)
@@ -25,6 +25,8 @@ internal sealed partial class SessionManager
         {
             if (args.ContainsKey("afterAsk"))
                 throw new InvalidDataException("afterAsk applies only when asking questions.");
+            if (args.ContainsKey("context"))
+                throw new InvalidDataException("context applies only when asking questions.");
             var target = RequiredString(args, "close").Trim();
             if (target.Length == 0)
                 throw new InvalidDataException("close must name an open question.");
@@ -55,6 +57,7 @@ internal sealed partial class SessionManager
         if (args.ContainsKey("closeNote"))
             throw new InvalidDataException("closeNote applies only with close.");
         var questions = SessionQuestions.ParseQuestions(args["questions"]);
+        var context = SessionQuestions.ParseContext(args["context"]);
         RequireNewSecretNames(
             questions.OfType<JsonObject>().Select(SessionQuestions.SecretName).OfType<string>()
         );
@@ -74,7 +77,9 @@ internal sealed partial class SessionManager
         await owner.Entry.SaveLane.MutateQuestionsAsync(meta =>
         {
             record = (JsonObject)
-                SessionQuestions.Add(meta, id, questions, toolCallId, after == "wait").DeepClone();
+                SessionQuestions
+                    .Add(meta, id, questions, toolCallId, after == "wait", context)
+                    .DeepClone();
             return id;
         });
         if (record is null)

@@ -45,6 +45,7 @@ export default {
   'questions.pending': 'Pending',
   'questions.askFailed': 'The question could not be asked.',
   'questions.answerBelow': 'Answer below',
+  'questions.context': 'Background',
   'questions.dock.approvals': { one: 'Tool call needs approval', other: '{count} tool calls need approval' },
   'questions.dock.questions': { one: 'Open question', other: '{count} open questions' },
   'questions.dock.requests': '{count} open requests',

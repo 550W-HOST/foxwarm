@@ -45,6 +45,8 @@ export interface QuestionRecord {
   createdAt?: number
   resolvedAt?: number
   toolCallId?: string
+  /** Markdown the agent gave for the whole set: what to weigh before answering. */
+  context?: string
   questions: QuestionItem[]
   answer?: { answers?: QuestionAnswerEntry[]; text?: string; note?: string; viaMessage?: true }
   closeNote?: string
