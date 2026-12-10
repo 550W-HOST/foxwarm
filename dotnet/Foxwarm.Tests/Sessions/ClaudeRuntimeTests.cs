@@ -58,6 +58,8 @@ public sealed partial class ClaudeRuntimeTests
                 await peer.ClaudeInitAsync(id);
                 await peer.ChunkAsync(id, "Thinking", thought: true);
                 await peer.UpdateAsync(id, ClaudeToolCall("toolu_1", "pending"));
+                // The call travels over HTTP and may reach Foxwarm before the driver has read
+                // the init report above; it waits for that report instead of being refused.
                 var result = await InboundMcpFixture.CallAsync(
                     mcp,
                     "ctl",
@@ -276,21 +278,62 @@ public sealed partial class ClaudeRuntimeTests
         await using var f = await AcpRuntimeFixture.CreateAsync(claude: true);
         var output = Path.Combine(f.Main.Manager.AgentDirectory("main"), "early.txt");
         JsonObject? early = null;
+        var previous = AcpSessionDriver.ToolSurfaceWait;
+        AcpSessionDriver.ToolSurfaceWait = TimeSpan.FromMilliseconds(300);
+        try
+        {
+            await f.RunAsync(
+                "input",
+                async peer =>
+                {
+                    var (_, mcp) = await peer.OpenAsync(ContextName(peer), "0.115.1");
+                    var prompt = await peer.NextAsync("session/prompt");
+                    // No init follows: the call is refused once its wait for the report ends.
+                    early = await InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(output, "no"));
+                    await peer.MessageAsync(ContextName(peer), "early text", "msg_01");
+                    await peer.ClosedAsync();
+                }
+            );
+        }
+        finally
+        {
+            AcpSessionDriver.ToolSurfaceWait = previous;
+        }
+        Assert.True(early!["isError"]?.GetValue<bool>());
+        Assert.Contains("before reporting its tool configuration", early.ToJsonString());
+        Assert.False(File.Exists(output));
+        Assert.Contains("did not report its tool configuration", f.Failure);
+        Assert.Equal("interrupted", f.Checkpoint["status"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task A_tool_call_that_overtakes_the_init_report_waits_for_it()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync(claude: true);
+        var output = Path.Combine(f.Main.Manager.AgentDirectory("main"), "overtaken.txt");
+        JsonObject? result = null;
         await f.RunAsync(
             "input",
             async peer =>
             {
-                var (_, mcp) = await peer.OpenAsync(ContextName(peer), "0.115.1");
+                var id = ContextName(peer);
+                var (_, mcp) = await peer.OpenAsync(id, "0.115.1");
                 var prompt = await peer.NextAsync("session/prompt");
-                early = await InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(output, "no"));
-                await peer.MessageAsync(ContextName(peer), "early text", "msg_01");
-                await peer.ClosedAsync();
+                // The call reaches Foxwarm over HTTP before the driver reads the init report,
+                // which the adapter sends on stdio.
+                var call = InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(output, "admitted"));
+                await Task.Delay(300);
+                Assert.False(call.IsCompleted);
+                Assert.False(File.Exists(output));
+                await peer.ClaudeInitAsync(id);
+                result = await call.WaitAsync(TimeSpan.FromSeconds(5));
+                await peer.MessageAsync(id, "done", "msg_01");
+                await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
             }
         );
-        Assert.True(early!["isError"]?.GetValue<bool>());
-        Assert.False(File.Exists(output));
-        Assert.Contains("did not report its tool configuration", f.Failure);
-        Assert.Equal("interrupted", f.Checkpoint["status"]!.GetValue<string>());
+        Assert.NotEqual(true, result!["isError"]?.GetValue<bool>());
+        Assert.Equal("admitted", await File.ReadAllTextAsync(output));
+        Assert.Equal("complete", f.Checkpoint["status"]!.GetValue<string>());
     }
 
     [Fact]

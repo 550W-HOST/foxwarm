@@ -77,6 +77,10 @@ internal abstract class ExternalSessionDriver(
     // one marks it interrupted.
     protected abstract Task ExecuteAsync(IReadOnlyList<JsonObject> input);
 
+    // Waits, outside the run lane, for state a tool call's admission depends on that arrives on
+    // another transport than the call itself.
+    protected virtual Task BeforeToolCallAsync(CancellationToken token) => Task.CompletedTask;
+
     // Runtime-specific admission of a Foxwarm tool call: a reason refuses it without effect.
     protected virtual string? ToolCallRefusal() => null;
 
@@ -139,6 +143,7 @@ internal abstract class ExternalSessionDriver(
         run.Definitions = () => manager.RuntimeModelDefinitions(owner);
         run.Call = async (name, args, requestToken) =>
         {
+            await BeforeToolCallAsync(requestToken);
             await run.Lane.WaitAsync(requestToken);
             try
             {
