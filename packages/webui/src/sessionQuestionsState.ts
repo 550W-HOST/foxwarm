@@ -29,7 +29,10 @@ export const useSessionQuestionsContext = () => useContext(SessionQuestionsConte
 
 /**
  * Session-owned question state for the dock and cards. Reloads when the Session state's
- * question projection revision changes, so it does not depend on loaded timeline rows.
+ * question projection changes its revision or its waiting flag, so it does not depend on loaded
+ * timeline rows. The flag changes without a revision when a wait on an open question begins
+ * (after the asking tool batch) or ends without an answer (Stop), and the view's
+ * `waitingQuestionIds` must follow it.
  */
 export function useSessionQuestions(sessionId: string, projection: SessionQuestionsProjection | null | undefined): SessionQuestionsState {
   const [view, setView] = useState<SessionQuestionsView | null>(null)
@@ -37,6 +40,7 @@ export function useSessionQuestions(sessionId: string, projection: SessionQuesti
   const [dockRequest, setDockRequest] = useState<{ questionId: string; nonce: number } | null>(null)
   const viewSessionRef = useRef(sessionId)
   const revision = projection?.revision ?? -1
+  const waiting = !!projection?.waiting
   const hasState = !!projection
   useEffect(() => {
     if (viewSessionRef.current !== sessionId) { viewSessionRef.current = sessionId; setView(null) }
@@ -51,7 +55,7 @@ export function useSessionQuestions(sessionId: string, projection: SessionQuesti
       })
       .catch(error => { if (!controller.signal.aborted) console.error('Failed to load Session questions', error) })
     return () => controller.abort()
-  }, [sessionId, revision, hasState, reloadToken])
+  }, [sessionId, revision, waiting, hasState, reloadToken])
   const reload = useCallback(() => setReloadToken(value => value + 1), [])
   const requestDock = useCallback((questionId: string) => setDockRequest(current => ({ questionId, nonce: (current?.nonce ?? 0) + 1 })), [])
   const submit = useCallback(async (questionId: string, body: QuestionAnswerBody) => {
