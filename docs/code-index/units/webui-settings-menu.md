@@ -1,6 +1,6 @@
 # Unit: webui-settings-menu
 
-Files: packages/webui/src/components/GlobalUiSettingsMenu.tsx, packages/webui/src/components/SessionUiSettingsMenu.tsx, packages/webui/src/chatPreferences.ts, packages/webui/src/contextScrollbarSettings.ts, packages/webui/src/components/menuPositioning.ts
+Files: packages/webui/src/components/GlobalUiSettingsMenu.tsx, packages/webui/src/components/SessionUiSettingsMenu.tsx, packages/webui/src/chatPreferences.ts, packages/webui/src/contextScrollbarSettings.ts, packages/webui/src/components/menuPositioning.ts, packages/webui/test/mainHostMenuDismissal.e2e.mjs
 
 ## Purpose
 
@@ -12,7 +12,7 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 - `SessionUiSettingsMenu` — per-Chat header menu for timeline view, usage badges, Full width, minimap or turn-scrollbar visibility, and, under Advanced, direct-user metadata visibility, the send key and Debug
 - `clampAnchoredMenuHorizontally` — pure preferred-alignment + viewport-gutter clamp helper
 - `readHorizontalViewportBounds` — intersects the layout/body bounds with the current visual viewport
-- `placeAnchoredMenuVertically`, `menuPortalContainer`, `useMenuDismissal` — shared vertical flip/clamp-or-shrink, modal-dialog-aware portal target, and outside-press/frame-focus/Escape/resize/scroll dismissal used by `ContextMenu` and `Select`
+- `placeAnchoredMenuVertically`, `menuPortalContainer`, `useMenuDismissal`, `useAnchorBox` — shared vertical flip/clamp-or-shrink, modal-dialog-aware portal target, outside-press/frame-focus/Escape/resize dismissal, and trigger tracking used by `ContextMenu` and `Select` ([D-webui-menu-anchoring](./webui-small-components.md#d-webui-menu-anchoring))
 - `listenForFocusIntoFrame` — the frame-focus part of that dismissal, also subscribed by every popover with its own outside-press listeners (below) ([webui-small-components](./webui-small-components.md#d-webui-shared-select))
 - Both menus use the existing send-mode union (`'modEnter' | 'enter'`) at their component boundary.
 - `TimelineView` — the single display-mode union shared by every Timeline consumer; `readChatPreferences` defaults to Conversation, reads valid viewport-specific modes before the supported desktop legacy grouping boolean, and `setTimelineView` writes only the current viewport family's key (`foxwarm_timeline_view_v1` or `foxwarm_mobile_timeline_view_v1`). App, popup, embedded and scoped identity Chat roots all use this hook; standalone Chat also defaults to Conversation. See [D-webui-timeline-view](../modules/webui-timeline.md#d-webui-timeline-view).
@@ -29,7 +29,8 @@ Renders the global sidebar settings split button (gear opens Setup; attached dro
 | `placeAnchoredMenuVertically(options)` | (menuPositioning.ts) | Below, else above, else clamped (or, with `shrinkToFit`, limited to the larger side) |
 | `menuPortalContainer(anchor)` | (menuPositioning.ts) | The open modal `<dialog>` containing the anchor, otherwise `document.body` |
 | `listenForFocusIntoFrame(onDismiss)` | (menuPositioning.ts) | Calls `onDismiss` when focus moves into an iframe of the page while the document keeps focus; returns the unsubscribe |
-| `useMenuDismissal(options)` | (menuPositioning.ts) | Closes an anchored menu on outside press, focus moving into a frame, optional Escape, resize and outside scroll (unless `keepOnScroll`; with `scrollAnchor`, only when that element moved) |
+| `useMenuDismissal(options)` | (menuPositioning.ts) | Closes an anchored menu on outside press, focus moving into a frame, optional Escape and resize; never on scroll. Calls the owner's latest `onDismiss` without subscribing again each render |
+| `useAnchorBox(element, active)` | (menuPositioning.ts) | The trigger's viewport box while a menu is open, measured before the first paint and then once per animation frame; a detached or undisplayed trigger keeps its last box |
 
 ## Dependencies
 

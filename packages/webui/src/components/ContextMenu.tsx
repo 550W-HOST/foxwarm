@@ -1,16 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Check, ChevronRight } from 'lucide-react'
-import { MENU_VIEWPORT_GUTTER, placeAnchoredMenuVertically, useMenuDismissal } from './menuPositioning'
-
-export type ContextMenuAnchorRect = {
-  left: number
-  top: number
-  right: number
-  bottom: number
-  width: number
-  height: number
-}
+import { MENU_VIEWPORT_GUTTER, placeAnchoredMenuVertically, useAnchorBox, useMenuDismissal } from './menuPositioning'
 
 export type ContextMenuItem = {
   key: string
@@ -45,8 +36,11 @@ export type ContextMenuEntry =
 interface ContextMenuProps {
   open: boolean
   entries: ContextMenuEntry[]
+  /** Opens at this viewport point and stays there. */
   point?: { x: number; y: number } | null
-  anchorRect?: ContextMenuAnchorRect | null
+  /** Opens below (or above) this trigger and follows it while open; takes precedence over `point`. */
+  anchor?: Element | null
+  /** Horizontal alignment to `anchor`. */
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
   /** Move focus to the first enabled item once the menu is placed, for menus opened from the keyboard. */
   focusOnOpen?: boolean
@@ -64,7 +58,7 @@ export default function ContextMenu({
   open,
   entries,
   point,
-  anchorRect,
+  anchor,
   preferredPlacement = 'point',
   focusOnOpen = false,
   onClose,
@@ -108,23 +102,23 @@ export default function ContextMenu({
     }
   }, [activeSubmenuEntry, openSubmenuKey])
 
-  // A point-anchored context menu has a stable viewport position. Keep it open
-  // when unrelated content (for example, a streaming chat) scrolls underneath
-  // it. Rect-anchored menus still close because their trigger can move with the
-  // scrolled content.
+  // Scrolling and updates underneath never close the menu: an anchored menu
+  // follows its trigger, a point menu stays where it opened.
   useMenuDismissal({
     open,
     menuRef,
     insideRefs: [submenuRef],
     onDismiss: onClose,
-    keepOnScroll: preferredPlacement === 'point',
   })
+  const anchorRect = useAnchorBox(anchor, open)
 
   useLayoutEffect(() => {
     if (!open || !menuRef.current) {
       setPosition(null)
       return
     }
+    // The anchor's first box arrives in the same commit, before paint.
+    if (anchor && !anchorRect) return
 
     const rect = menuRef.current.getBoundingClientRect()
     const viewportWidth = window.innerWidth
@@ -146,7 +140,7 @@ export default function ContextMenu({
     top = Math.min(Math.max(VIEWPORT_PADDING, top), Math.max(VIEWPORT_PADDING, viewportHeight - rect.height - VIEWPORT_PADDING))
 
     setPosition({ left, top })
-  }, [anchorRect, open, point, preferredPlacement, visibleEntries.length])
+  }, [anchor, anchorRect, open, point, preferredPlacement, visibleEntries.length])
 
   const placed = position !== null
   useEffect(() => {

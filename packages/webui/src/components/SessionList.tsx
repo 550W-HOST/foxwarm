@@ -2,7 +2,7 @@ import { ClipboardList, Code2, FileText, Lightbulb, MessageSquare, MoreHorizonta
 import { ProposalCount } from './ProposalCount'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import SessionListCore from './SessionListCore'
 import type { BoundedSessionListPresentationProps, Session } from './SessionListCore'
 import type { SessionIdleNotificationMode } from '../sessionIdleNotifications'
@@ -96,7 +96,7 @@ export default function SessionList({
     {id: 'search' as const, label: t('sidebar.nav.search'), icon: Search},
     {id: 'setup' as const, label: t('sidebar.mobile.settings'), icon: Settings},
   ]
-  const [moreAnchor, setMoreAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
   const [utility, setUtility] = useState<'code' | 'terminal' | null>(null)
   const moreRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -122,7 +122,7 @@ export default function SessionList({
     <div data-mobile-session-home
       className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell fixed inset-x-0 flex flex-col bg-fw-canvas">
       <section id="mobile-panel-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" className="min-h-0 flex-1 flex-col" style={{display: primaryTab === 'sessions' ? 'flex' : 'none'}}>
-      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchorRect={moreAnchor} preferredPlacement="bottom-end"
+      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end"
         onClose={() => { setMoreAnchor(null); if (moreRef.current?.isConnected) moreRef.current.focus() }} />
 
       <div className="relative min-h-0 flex-1">
@@ -131,7 +131,7 @@ export default function SessionList({
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest}
           onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
-          onClick={() => setMoreAnchor(moreRef.current!.getBoundingClientRect())}
+          onClick={() => setMoreAnchor(moreRef.current)}
           className="mobile-header-circle">
           <MoreHorizontal className="h-5 w-5" />
         </button>

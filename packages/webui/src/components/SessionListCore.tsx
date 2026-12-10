@@ -7,7 +7,7 @@ import { SlidersHorizontal, MoreVertical, Plus, Settings, Archive, ArchiveRestor
 import { requestSessionReview } from '../proposals'
 import SessionRowContent from './SessionRowContent'
 import MobilePageHeader from './MobilePageHeader'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import SessionListQuestionHint from './SessionListQuestionHint'
 import SessionListSectionHeader, { SESSION_ROW_PADDING_PX } from './SessionListSectionHeader'
 import { copyTextToClipboard } from './chatShared'
@@ -129,9 +129,10 @@ const PINNED_COLLAPSED_KEY = 'foxwarm_session_list_pinned_collapsed_v1'
 
 interface ContextMenuState {
   sessionId: string
-  x: number
-  y: number
-  anchorRect?: ContextMenuAnchorRect
+  /** Right-click position; the menu stays there. */
+  point?: { x: number; y: number }
+  /** Row or row button the menu opened from; the menu follows it. */
+  anchor?: HTMLElement
   preferredPlacement?: 'point' | 'bottom-start' | 'bottom-end'
   /** Opened from the keyboard: focus moves into the menu and returns to this row when it closes. */
   returnFocus?: HTMLElement
@@ -497,7 +498,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
   const [filterText, setFilterText] = useState('')
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
-  const [mobileViewAnchor, setMobileViewAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [mobileViewAnchor, setMobileViewAnchor] = useState<HTMLElement | null>(null)
   const mobileSearchRef = useRef<HTMLInputElement>(null)
   const mobileViewRef = useRef<HTMLButtonElement>(null)
 
@@ -672,7 +673,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     try { localStorage.setItem(PINNED_COLLAPSED_KEY, value ? '0' : '1') } catch { /* Keep the in-memory choice. */ }
     return !value
   })
-  const [displayAnchor, setDisplayAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [displayAnchor, setDisplayAnchor] = useState<HTMLElement | null>(null)
   const displayButtonRef = useRef<HTMLButtonElement>(null)
 
   // Open questions lift a Session above Pinned; the Agent is waiting on the strongest of them.
@@ -721,10 +722,12 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   }
   // Presentation changes reset disclosure; selection only adds the new active path below.
   useEffect(() => { setExpandedSessions(new Set()) }, [viewMode, filterText])
+  // A row menu or dialog acts on its own Session, so the current Session changing (or its alias resolving
+  // once its row loads) keeps it open; a new presentation closes it.
   useEffect(() => {
     relationGenerationRef.current += 1; setContextMenu(null); setDeleteConfirm(null); setArchiveConfirm(null); setRelationRows(new Map())
     descendantSummaryGenerationRef.current.clear(); setDescendantSummaries(new Map()); setDescendantSummaryLoading(new Set())
-  }, [viewMode, filterText, resolvedCurrentSessionId])
+  }, [viewMode, filterText])
   // Rows arriving or leaving elsewhere in the list keep an open menu or dialog; only its own row leaving closes it.
   useEffect(() => {
     const present = new Set(sessions.map(session => session.id))
@@ -869,8 +872,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     if (performance.now() - keyboardMenuOpenedAtRef.current < 1000) return
     setContextMenu({
       sessionId,
-      x: e.clientX,
-      y: e.clientY,
+      point: { x: e.clientX, y: e.clientY },
       preferredPlacement: 'point',
     })
     void loadDescendantSummary(sessionId)
@@ -885,12 +887,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     e.stopPropagation()
     keyboardMenuOpenedAtRef.current = performance.now()
     const row = e.currentTarget
-    const rect = row.getBoundingClientRect()
     setContextMenu({
       sessionId,
-      x: rect.left,
-      y: rect.bottom,
-      anchorRect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+      anchor: row,
       preferredPlacement: 'bottom-start',
       returnFocus: row,
     })
@@ -901,21 +900,10 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // Handle menu button click (for mobile)
   const handleMenuClick = (e: React.MouseEvent, sessionId: string) => {
     e.stopPropagation()
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    
-    // Position menu below button, right-aligned to prevent overflow on mobile
+    // Below the button, right-aligned to prevent overflow on mobile
     setContextMenu({
       sessionId,
-      x: rect.left,
-      y: rect.bottom,
-      anchorRect: {
-        left: rect.left,
-        top: rect.top,
-        right: rect.right,
-        bottom: rect.bottom,
-        width: rect.width,
-        height: rect.height,
-      },
+      anchor: e.currentTarget as HTMLElement,
       preferredPlacement: 'bottom-end',
     })
     void loadDescendantSummary(sessionId)
@@ -1653,7 +1641,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <div className={`relative flex h-full min-h-0 flex-col ${customMobileHeader ? 'mobile-page-root' : ''}`} data-session-list-density={compact ? 'normal' : 'detailed'} data-session-list-mode={viewMode} data-session-list-mobile={mobileList || undefined}>
         {customMobileHeader ? <MobilePageHeader title={t('sessionList.mobileTitle')} actions={<>
           <button type="button" aria-label={t('sessionList.search')} data-filtered={!!filterText || undefined} aria-expanded={mobileSearchOpen} onClick={() => { setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true})) }} className="mobile-header-circle"><Search size={20} /></button>
-          <button ref={mobileViewRef} type="button" aria-label={t('sessionList.display.label')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current!.getBoundingClientRect())} className="mobile-header-circle"><SlidersHorizontal size={20} /></button>
+          <button ref={mobileViewRef} type="button" aria-label={t('sessionList.display.label')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)} className="mobile-header-circle"><SlidersHorizontal size={20} /></button>
           {mobileHeaderActions}
         </>}>
           {mobileSearchOpen && <div className="relative"><input ref={mobileSearchRef} type="search" aria-label={t('sessionList.filter')} placeholder={t('sessionList.search')} value={filterText} onChange={event => setFilterText(event.target.value)} onKeyDown={event => {if(event.key === 'Escape') {setMobileSearchOpen(false); setFilterText('')}}} className="mobile-header-search w-full pr-10" />{filterText && <button type="button" aria-label={t('sessionList.clearSearch')} onClick={() => setFilterText('')} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center"><X size={16} /></button>}</div>}
@@ -1686,7 +1674,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
             <button
               ref={displayButtonRef}
               type="button"
-              onClick={() => setDisplayAnchor(displayButtonRef.current!.getBoundingClientRect())}
+              onClick={() => setDisplayAnchor(displayButtonRef.current)}
               aria-label={t('sessionList.display.label')}
               aria-haspopup="menu"
               aria-expanded={!!displayAnchor}
@@ -1702,8 +1690,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
         </div>
 
         )}
-        <ContextMenu open={!!displayAnchor} entries={displayEntries} anchorRect={displayAnchor} preferredPlacement="bottom-end" onClose={() => { setDisplayAnchor(null); displayButtonRef.current?.focus({ preventScroll: true }) }} />
-        <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchorRect={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
+        <ContextMenu open={!!displayAnchor} entries={displayEntries} anchor={displayAnchor} preferredPlacement="bottom-end" onClose={() => { setDisplayAnchor(null); displayButtonRef.current?.focus({ preventScroll: true }) }} />
+        <ContextMenu open={!!mobileViewAnchor} entries={displayEntries} anchor={mobileViewAnchor} preferredPlacement="bottom-end" onClose={() => {setMobileViewAnchor(null); mobileViewRef.current?.focus({preventScroll:true})}} />
         <div className="relative flex min-h-0 flex-1 flex-col">
           <SessionListQuestionHint scroller={listScroller} section={questionSection} count={questionRoots.length} />
           <div ref={setListScroller} className="min-h-0 flex-1 touch-pan-y overflow-y-auto" data-session-list-scroll-container>
@@ -1772,8 +1760,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
       <ContextMenu
         open={!!contextMenu}
         entries={contextMenuEntries}
-        point={contextMenu ? { x: contextMenu.x, y: contextMenu.y } : null}
-        anchorRect={contextMenu?.anchorRect || null}
+        point={contextMenu?.point ?? null}
+        anchor={contextMenu?.anchor ?? null}
         preferredPlacement={contextMenu?.preferredPlacement || 'point'}
         focusOnOpen={!!contextMenu?.returnFocus}
         onClose={() => {

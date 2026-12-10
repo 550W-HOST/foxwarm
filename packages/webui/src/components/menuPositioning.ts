@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 
 export type HorizontalViewportBounds = {
   left: number
@@ -136,11 +136,10 @@ export function listenForFocusIntoFrame(onDismiss: () => void): () => void {
 
 /**
  * Shared dismissal for anchored menus: outside pointer presses, focus moving
- * into an iframe, Escape (unless the owner handles keys itself), viewport
- * resize and, unless `keepOnScroll`, scrolling outside the menu, because a
- * scrolled trigger moves away. With `scrollAnchor`, only a scroll that actually
- * moves that element dismisses, so a scroll still settling from before the menu
- * opened does not.
+ * into an iframe, Escape (unless the owner handles keys itself) and viewport
+ * resize. Scrolling never dismisses: a menu anchored to an element follows it
+ * (`useAnchorBox`), and a menu opened at a point stays there, so a streaming
+ * Chat or a list settling underneath doesn't close it.
  */
 export function useMenuDismissal({
   open,
@@ -148,48 +147,87 @@ export function useMenuDismissal({
   insideRefs = [],
   onDismiss,
   escape = true,
-  keepOnScroll = false,
-  scrollAnchor,
 }: {
   open: boolean
   menuRef: RefObject<HTMLElement | null>
   insideRefs?: ReadonlyArray<RefObject<HTMLElement | null>>
   onDismiss: () => void
   escape?: boolean
-  keepOnScroll?: boolean
-  scrollAnchor?: RefObject<HTMLElement | null>
 }) {
+  // Owners pass a new closure every render; the listeners call the latest one
+  // without subscribing again.
+  const dismissRef = useRef(onDismiss)
+  dismissRef.current = onDismiss
   useEffect(() => {
     if (!open) return
+    const dismiss = () => dismissRef.current()
     const inside = (target: EventTarget | null) => target instanceof Node
       && [menuRef, ...insideRefs].some(ref => ref.current?.contains(target))
     const handlePointerDown = (event: MouseEvent | TouchEvent) => {
-      if (!inside(event.target)) onDismiss()
+      if (!inside(event.target)) dismiss()
     }
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (escape && event.key === 'Escape') onDismiss()
-    }
-    const anchorAt = scrollAnchor?.current?.getBoundingClientRect()
-    const handleScroll = (event: Event) => {
-      if (keepOnScroll || inside(event.target)) return
-      const now = scrollAnchor?.current?.getBoundingClientRect()
-      if (anchorAt && now && Math.abs(now.top - anchorAt.top) < 1 && Math.abs(now.left - anchorAt.left) < 1) return
-      onDismiss()
+      if (escape && event.key === 'Escape') dismiss()
     }
     document.addEventListener('mousedown', handlePointerDown)
     document.addEventListener('touchstart', handlePointerDown)
     document.addEventListener('keydown', handleKeyDown)
-    window.addEventListener('resize', onDismiss)
-    window.addEventListener('scroll', handleScroll, true)
-    const stopFrameFocus = listenForFocusIntoFrame(onDismiss)
+    window.addEventListener('resize', dismiss)
+    const stopFrameFocus = listenForFocusIntoFrame(dismiss)
     return () => {
       stopFrameFocus()
       document.removeEventListener('mousedown', handlePointerDown)
       document.removeEventListener('touchstart', handlePointerDown)
       document.removeEventListener('keydown', handleKeyDown)
-      window.removeEventListener('resize', onDismiss)
-      window.removeEventListener('scroll', handleScroll, true)
+      window.removeEventListener('resize', dismiss)
     }
     // insideRefs holds stable ref objects; a new array each render must not re-subscribe.
-  }, [open, onDismiss, escape, keepOnScroll, menuRef])
+  }, [open, escape, menuRef])
+}
+
+export type AnchorBox = {
+  left: number
+  top: number
+  right: number
+  bottom: number
+  width: number
+  height: number
+}
+
+const sameBox = (a: AnchorBox, b: AnchorBox) => Math.abs(a.left - b.left) < 0.5 && Math.abs(a.top - b.top) < 0.5
+  && Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5
+
+/**
+ * The viewport box of `element` while `active`, kept current so an open menu
+ * follows its trigger when the trigger moves: any scroll, rows arriving above
+ * it, a resize of the trigger itself. It is read once per animation frame,
+ * which also covers layout shifts that fire no event. A trigger that has left
+ * the document or isn't rendered (`display: none`) keeps its last box, so the
+ * menu stays where it was. Null while inactive or without an element.
+ */
+export function useAnchorBox(element: Element | null | undefined, active: boolean): AnchorBox | null {
+  const [box, setBox] = useState<AnchorBox | null>(null)
+  useLayoutEffect(() => {
+    if (!active || !element) {
+      setBox(null)
+      return
+    }
+    let last: AnchorBox | null = null
+    const measure = () => {
+      if (last && !element.isConnected) return
+      const { left, top, right, bottom, width, height } = element.getBoundingClientRect()
+      const next = { left, top, right, bottom, width, height }
+      if (last && ((width === 0 && height === 0) || sameBox(last, next))) return
+      last = next
+      setBox(next)
+    }
+    // Measure before paint so the first placement already uses the trigger.
+    measure()
+    let frame = requestAnimationFrame(function track() {
+      measure()
+      frame = requestAnimationFrame(track)
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [active, element])
+  return active && element ? box : null
 }

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { MoreHorizontal } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { formatRelativeTime } from '../i18n'
-import ContextMenu, { type ContextMenuAnchorRect } from './ContextMenu'
+import ContextMenu from './ContextMenu'
 import Select from './Select'
 
 // A literal credential the server keeps without sending it: it stays where it is unless replaced.
@@ -281,7 +281,7 @@ export default function McpServersPanel({ refreshRequest = 0 }: { refreshRequest
   const [rowErrors, setRowErrors] = useState<Record<string, RequestError>>({})
   const [busyRow, setBusyRow] = useState<string | null>(null)
   // The row whose ⋯ menu is open, with the trigger's position.
-  const [rowMenu, setRowMenu] = useState<{ name: string; anchor: ContextMenuAnchorRect; trigger: HTMLButtonElement } | null>(null)
+  const [rowMenu, setRowMenu] = useState<{ name: string; trigger: HTMLButtonElement } | null>(null)
   // Relative times are redrawn every half minute.
   const [, setClock] = useState(0)
   useEffect(() => {
@@ -400,7 +400,7 @@ export default function McpServersPanel({ refreshRequest = 0 }: { refreshRequest
   }
   const editedEntry = editing ? servers.find(entry => entry.name === editing) : undefined
   return <div className="flex flex-col gap-4" data-setup-mcp>
-    <ContextMenu open={!!menuEntry} anchorRect={rowMenu?.anchor ?? null} preferredPlacement="bottom-end" onClose={closeRowMenu} entries={menuEntry ? [
+    <ContextMenu open={!!menuEntry} anchor={rowMenu?.trigger ?? null} preferredPlacement="bottom-end" onClose={closeRowMenu} entries={menuEntry ? [
       { key: 'toggle', label: enabledOf(menuEntry.server) ? 'Disable' : 'Enable', onSelect: () => void toggle(menuEntry) },
       { key: 'delete', label: 'Delete', danger: true, onSelect: () => setConfirming(menuEntry.name) },
     ] : []} />
@@ -447,7 +447,7 @@ export default function McpServersPanel({ refreshRequest = 0 }: { refreshRequest
               {enabled && <button type="button" data-mcp-action="check" className={secondaryButtonClass} disabled={busy || checking.has(entry.name)} onClick={() => void check(entry.name)}>Check</button>}
               <button type="button" data-mcp-action="edit" className={secondaryButtonClass} disabled={busy} onClick={() => openForm(entry.name)}>Edit</button>
               <button type="button" data-mcp-action="more" aria-label={`More actions for ${entry.name}`} aria-haspopup="menu" aria-expanded={rowMenu?.name === entry.name} className={`${secondaryButtonClass} px-2`} disabled={busy}
-                onClick={event => { const trigger = event.currentTarget; setRowMenu({ name: entry.name, anchor: trigger.getBoundingClientRect(), trigger }) }}>
+                onClick={event => setRowMenu({ name: entry.name, trigger: event.currentTarget })}>
                 <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>}

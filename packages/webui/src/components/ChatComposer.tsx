@@ -28,7 +28,7 @@ import ComposerAttachmentGrid from './ComposerAttachmentGrid'
 import { shouldShowImageInputHint } from '../imageInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import {
   clearComposerDraft,
   getPlainComposerDraftText,
@@ -1147,7 +1147,7 @@ const ChatComposer = memo(function ChatComposer({
     }
   }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, sessionMissing])
 
-  const [sendMenuAnchor, setSendMenuAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
     const choice = (delivery: SendDelivery, icon: ReactNode, label: string, description: string) => ({
       key: delivery,
@@ -1731,10 +1731,7 @@ const ChatComposer = memo(function ChatComposer({
           {sendDeliveryChoices && !showStop && <button
             type="button"
             disabled={sessionMissing || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect()
-              setSendMenuAnchor(sendMenuAnchor ? null : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
-            }}
+            onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
             className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
             aria-expanded={!!sendMenuAnchor}
@@ -1745,7 +1742,7 @@ const ChatComposer = memo(function ChatComposer({
           </button>}
           <ContextMenu
             open={!!sendMenuAnchor}
-            anchorRect={sendMenuAnchor}
+            anchor={sendMenuAnchor}
             preferredPlacement="bottom-end"
             onClose={() => setSendMenuAnchor(null)}
             entries={sendMenuEntries}
@@ -1762,8 +1759,7 @@ const ChatComposer = memo(function ChatComposer({
             className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()
-              const rect = event.currentTarget.getBoundingClientRect()
-              setSendMenuAnchor({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
+              setSendMenuAnchor(event.currentTarget)
             } : undefined}
             data-composer-action={showStop ? 'stop' : 'send'}
             aria-label={showStop ? t('composer.stop') : t('composer.send')}
