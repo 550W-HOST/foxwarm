@@ -190,6 +190,9 @@ const formatUsageTimes = (timestamps: UsageAttribution['timestamps']): string =>
   return labels.join(' • ') || t('timeline.usage.unavailable')
 }
 
+/** The form used to cite a message, or a range of messages (`123-130`), of a Session; every copy action uses it. */
+const formatMessageReference = (sessionId: string, target: string) => `sessionId=${sessionId} msg#${target}`
+
 const formatUsageMessageSeq = (seqs: UsageAttribution['messageSeqs']): { label: string; target: string } | null => {
   if (seqs.length === 0) return null
   let first = Infinity
@@ -251,7 +254,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
   const panelId = useId()
   const close = useCallback(() => setOpen(false), [])
   const messageSeq = formatUsageMessageSeq(attribution.messageSeqs)
-  const reference = messageSeq ? `sessionId=${sessionId} msg#${messageSeq.target}` : null
+  const reference = messageSeq ? formatMessageReference(sessionId, messageSeq.target) : null
   const apiDurationMs = summarizeDurationSamples(attribution.apiDurationsMs).totalMs
   const redaction = useMemo(() => summarizeTextRedaction(attribution.textRedaction), [attribution.textRedaction])
 
@@ -803,11 +806,11 @@ const WebSearchCitationLinks = memo(function WebSearchCitationLinks({ annotation
   )
 })
 
-/** `<sessionId> msg#<seq>`, the form used to cite a message; only persisted messages have one. */
+/** `sessionId=<sessionId> msg#<seq>`, the form used to cite a message; only persisted messages have one. */
 const getMessageReference = (sessionId: string, message: Message): string | null => {
   const seq = message.__meta?.seq
   if (!sessionId || message.__meta?.queuedPreview || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq <= 0) return null
-  return `${sessionId} msg#${seq}`
+  return formatMessageReference(sessionId, String(seq))
 }
 
 function MessageReferenceButton({ reference }: { reference: string }) {
@@ -1266,7 +1269,7 @@ const ConversationUsage = memo(function ConversationUsage({ badge, pendingReques
     {usage && <TimelineUsagePopover open={open} triggerRef={triggerRef} onClose={close} prefer="below" id={panelId} label={t('timeline.process.usage')} focusOnOpen={focusOnOpen}
       attributes={{ 'data-conversation-usage-details': '' }} className="grid min-w-0 gap-1 px-3 py-2 text-xs text-fw-text-muted">
       {rows.map(([label, value]) => <div key={label} className="flex min-w-0 justify-between gap-4"><span className="shrink-0">{label}</span><span className={`min-w-0 break-words text-right tabular-nums ${USAGE_VALUE_CLASS}`}>{value}</span></div>)}
-      <div className="flex items-center justify-between gap-4"><span>{t('timeline.usage.seq')}</span><span className={`ml-auto tabular-nums ${USAGE_VALUE_CLASS}`}>{seq?.label || t('timeline.usage.unavailable')}</span>{seq && <UsageReferenceCopyButton reference={`sessionId=${sessionId} msg#${seq.target}`} />}</div>
+      <div className="flex items-center justify-between gap-4"><span>{t('timeline.usage.seq')}</span><span className={`ml-auto tabular-nums ${USAGE_VALUE_CLASS}`}>{seq?.label || t('timeline.usage.unavailable')}</span>{seq && <UsageReferenceCopyButton reference={formatMessageReference(sessionId, seq.target)} />}</div>
     </TimelineUsagePopover>}
   </div>
 })

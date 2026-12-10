@@ -176,7 +176,7 @@ test('message hover actions copy the message reference in Detailed and Conversat
     await mount(view)
     const reply = await rowWith('[data-search-row]', 'ALPHA-REPLY')
     const model = await copyReference(reply, `2-model-hover-actions-${view}-light.png`)
-    assert.equal(model.text, 'fixture/timeline msg#14')
+    assert.equal(model.text, 'sessionId=fixture/timeline msg#14')
     assert.equal(model.after.active, 'true')
     assert.notEqual(model.after.label, model.before)
     assert.equal(model.after.title, model.after.label)
@@ -186,7 +186,7 @@ test('message hover actions copy the message reference in Detailed and Conversat
 
     const user = await rowWith('[data-search-row]', 'Please check beta')
     const copied = await copyReference(user, `2-user-hover-actions-${view}-light.png`)
-    assert.equal(copied.text, 'fixture/timeline msg#15')
+    assert.equal(copied.text, 'sessionId=fixture/timeline msg#15')
     assert.equal(copied.after.active, 'true')
     if (view === 'conversation') await shot('2-user-copied-light.png', user, 8)
 
@@ -230,6 +230,9 @@ test('usage badges and their panels use the pointer only on controls', async () 
   assert.ok(cursors.labels.length >= 6 && cursors.labels.every(cursor => cursor === 'default'), JSON.stringify(cursors))
   assert.ok(cursors.values.length >= 6 && cursors.values.every(cursor => cursor === 'text'), JSON.stringify(cursors))
   assert.equal(cursors.copy, 'pointer')
+  // The Seq copy uses the same reference form as the message action.
+  await (await panel.$('[data-usage-seq-copy]')).click()
+  await page.waitForFunction(() => window.__copied.at(-1) === 'sessionId=fixture/timeline msg#14')
   // The gaps between rows and the panel padding show the default cursor too.
   const box = await panel.boundingBox()
   assert.equal(await cursorAt(box.x + 3, box.y + box.height / 2), 'default')
@@ -303,6 +306,9 @@ test('an Activity usage panel overlays the timeline, follows its trigger and clo
     }))
     assert.equal(cursors.panel, 'default')
     assert.ok(cursors.labels.every(cursor => cursor === 'default') && cursors.values.every(cursor => cursor === 'text') && cursors.copy === 'pointer', JSON.stringify(cursors))
+    // An Activity covering several requests copies their range.
+    await (await panel.$('[data-usage-seq-copy]')).click()
+    await page.waitForFunction(() => window.__copied.at(-1) === 'sessionId=fixture/timeline msg#12-14')
     const panelBox = await panel.boundingBox()
     const activityBox = await activity.boundingBox()
     await shotRect(`4-activity-usage-panel-${theme}.png`, { x: Math.max(0, activityBox.x - 16), y: Math.max(0, activityBox.y - 16), width: activityBox.width + 32, height: panelBox.y + panelBox.height - activityBox.y + 140 })
