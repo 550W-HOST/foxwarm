@@ -203,12 +203,110 @@ public sealed class ChannelPromptTests
             "call-context"
         );
         await Until(() => channels.Text.Count == 1 && channels.Prompts.Count == 1);
-        const string text =
-            "**Plan:** move the data first.\n\n- PostgreSQL is shared\n- SQLite is local\n\nQuestion:\n\nWhich database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite\n\nReply to answer.";
-        Assert.Equal(text, channels.Text.Single());
+        const string context =
+            "**Plan:** move the data first.\n\n- PostgreSQL is shared\n- SQLite is local";
+        const string question =
+            "Question:\n\nWhich database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite\n\nReply to answer.";
+        Assert.Equal(context + "\n\n" + question, channels.Text.Single());
         var prompt = channels.Prompts.Single();
-        Assert.Equal(text, prompt.Text);
+        Assert.Equal(context, prompt.Context);
+        Assert.Equal(question, prompt.Text);
+        Assert.Equal(context + "\n\n" + question, prompt.Message);
         Assert.Equal(2, prompt.Choices.Count);
+    }
+
+    // A channel that declares its message budget receives the question, its options and its
+    // choices whole however long the context is; the context gives way, and only for that channel.
+    [Fact]
+    public async Task A_budgeted_channel_gets_the_whole_question_with_the_context_shortened()
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync();
+        var channels = Attach(f);
+        var budgeted = new ConcurrentQueue<ChannelPrompt>();
+        f.Manager.ChannelRegistry.Register(
+            "small",
+            new RegisteredChannel(
+                "small",
+                (_, _, _, _) => throw new InvalidOperationException("Prompts use SendPrompt."),
+                SendPrompt: (_, prompt, _) =>
+                {
+                    budgeted.Enqueue(prompt);
+                    return Task.CompletedTask;
+                },
+                PromptFits: (conversation, message) => conversation == "1" && message.Length <= 600
+            )
+        );
+        f.Manager.AttachChannel("small:1", f.Owner);
+        // The longest context an ask accepts.
+        var context = string.Join(
+                "\n",
+                Enumerable.Range(1, 400).Select(index => $"Line {index} of the evidence.")
+            )[..SessionQuestions.MaxContextLength]
+            .TrimEnd();
+        await f.Manager.AskUserAsync(
+            f.Owner,
+            new JsonObject { ["context"] = context, ["questions"] = new JsonArray(Question()) },
+            "call-long-context"
+        );
+        await Until(() => budgeted.Count == 1 && channels.Prompts.Count == 1);
+        var prompt = budgeted.Single();
+        Assert.True(prompt.Message.Length <= 600, prompt.Message.Length.ToString());
+        Assert.EndsWith(
+            "Question:\n\nWhich database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite\n\nReply to answer.",
+            prompt.Message
+        );
+        Assert.Equal(2, prompt.Choices.Count);
+        // Cut at a line break, marked, and nothing of the context invented.
+        Assert.StartsWith("Line 1 of the evidence.\nLine 2 of the evidence.", prompt.Context);
+        Assert.EndsWith("of the evidence.\n\n" + ChannelPromptLayout.ShortenedNote, prompt.Context);
+        Assert.StartsWith(
+            prompt.Context![..^(ChannelPromptLayout.ShortenedNote.Length + 2)],
+            context
+        );
+        // A channel without a budget still gets the context whole.
+        Assert.Equal(context, channels.Prompts.Single().Context);
+    }
+
+    [Fact]
+    public void A_shortened_context_closes_its_open_code_fence_and_gives_way_to_a_note_when_needed()
+    {
+        var prompt = new ChannelPrompt(
+            "question",
+            "q-0123456789",
+            "Question:\n\nProceed?\n\nReply to answer.",
+            [],
+            "Log:\n\n```text\n" + string.Concat(Enumerable.Repeat("x", 300)) + "\n```\n\nEnd."
+        );
+        // Fits: unchanged.
+        Assert.Same(prompt, ChannelPromptLayout.Fit(prompt, _ => true));
+        // Cut inside the fence: the fence is closed before the note and the question.
+        var cut = ChannelPromptLayout.Fit(prompt, message => message.Length <= 260);
+        Assert.True(cut.Message.Length <= 260);
+        Assert.Null(ChannelPromptLayout.OpenFence(cut.Context!));
+        Assert.EndsWith("\n```\n\n" + ChannelPromptLayout.ShortenedNote, cut.Context);
+        Assert.EndsWith("Question:\n\nProceed?\n\nReply to answer.", cut.Message);
+        // Too small for any of the context: a note stands for it.
+        var omitted = ChannelPromptLayout.Fit(
+            prompt,
+            message => message.Length <= prompt.Text.Length + 70
+        );
+        Assert.Equal(ChannelPromptLayout.OmittedNote, omitted.Context);
+        // Too small even for the note: the question alone, as without a context.
+        var bare = ChannelPromptLayout.Fit(prompt, message => message.Length <= prompt.Text.Length);
+        Assert.Null(bare.Context);
+        Assert.Equal(prompt.Text, bare.Message);
+        // A cut never splits a surrogate pair.
+        var emoji = prompt with
+        {
+            Context = string.Concat(Enumerable.Repeat("😀", 200)),
+        };
+        var halved = ChannelPromptLayout.Fit(emoji, message => message.Length <= 300);
+        Assert.True(halved.Message.Length <= 300);
+        Assert.StartsWith("😀😀", halved.Context);
+        Assert.DoesNotContain(
+            halved.Context!.EnumerateRunes(),
+            rune => rune == Rune.ReplacementChar
+        );
     }
 
     [Fact]

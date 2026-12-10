@@ -233,6 +233,18 @@ public sealed class AskUserTests
         );
     }
 
+    // The same cases as the WebUI's normalizeQuestionContext (sessionQuestions.test.mjs), which
+    // a card uses for its call's argument once the record is evicted: the first line's
+    // indentation is Markdown (an indented code block) and is kept.
+    [Theory]
+    [InlineData("\n \t\n    *literal*\n\nnext  \n\n ", "    *literal*\n\nnext")]
+    [InlineData("\r\n  - item\r\n", "  - item")]
+    [InlineData("**Plan:** move", "**Plan:** move")]
+    [InlineData(" \n\t \n", null)]
+    [InlineData("", null)]
+    public void Context_keeps_its_first_line_indentation(string value, string? stored) =>
+        Assert.Equal(stored, SessionQuestions.ParseContext(JsonValue.Create(value)));
+
     [Fact]
     public void Persisted_context_must_be_a_string_and_may_be_absent()
     {

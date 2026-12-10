@@ -29,18 +29,20 @@ export const useSessionQuestionsContext = () => useContext(SessionQuestionsConte
 
 /**
  * Session-owned question state for the dock and cards. Reloads when the Session state's
- * question projection changes its revision or its waiting flag, so it does not depend on loaded
- * timeline rows. The flag changes without a revision when a wait on an open question begins
- * (after the asking tool batch) or ends without an answer (Stop), and the view's
- * `waitingQuestionIds` must follow it.
+ * question projection changes its revision, so it does not depend on loaded timeline rows, and
+ * when the questions the Session waits on change (`waitedQuestionIds`, the runtime state's
+ * `waiting.waitQuestionIds`). A wait on an open question begins after the asking tool batch and
+ * can end without an answer when other input resumes the Session; neither changes the revision,
+ * and the view's `waitingQuestionIds` must follow both. The projection's `waiting` flag cannot
+ * serve: it is also set by a pending tool approval, which hides a question wait's changes.
  */
-export function useSessionQuestions(sessionId: string, projection: SessionQuestionsProjection | null | undefined): SessionQuestionsState {
+export function useSessionQuestions(sessionId: string, projection: SessionQuestionsProjection | null | undefined, waitedQuestionIds?: readonly string[]): SessionQuestionsState {
   const [view, setView] = useState<SessionQuestionsView | null>(null)
   const [reloadToken, setReloadToken] = useState(0)
   const [dockRequest, setDockRequest] = useState<{ questionId: string; nonce: number } | null>(null)
   const viewSessionRef = useRef(sessionId)
   const revision = projection?.revision ?? -1
-  const waiting = !!projection?.waiting
+  const waited = waitedQuestionIds?.join('\n') ?? ''
   const hasState = !!projection
   useEffect(() => {
     if (viewSessionRef.current !== sessionId) { viewSessionRef.current = sessionId; setView(null) }
@@ -55,7 +57,7 @@ export function useSessionQuestions(sessionId: string, projection: SessionQuesti
       })
       .catch(error => { if (!controller.signal.aborted) console.error('Failed to load Session questions', error) })
     return () => controller.abort()
-  }, [sessionId, revision, waiting, hasState, reloadToken])
+  }, [sessionId, revision, waited, hasState, reloadToken])
   const reload = useCallback(() => setReloadToken(value => value + 1), [])
   const requestDock = useCallback((questionId: string) => setDockRequest(current => ({ questionId, nonce: (current?.nonce ?? 0) + 1 })), [])
   const submit = useCallback(async (questionId: string, body: QuestionAnswerBody) => {

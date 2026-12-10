@@ -8,6 +8,7 @@ import {
   canSubmitQuestionDraft,
   describeQuestionAnswer,
   isQuestionAnswered,
+  normalizeQuestionContext,
   QuestionAnswerError,
   questionOutcomeLabel,
   storedSecretLabel,
@@ -352,7 +353,7 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
   }
   const asked = Array.isArray(args?.questions) ? (args!.questions as QuestionItem[]).filter(item => item && typeof item.question === 'string') : []
   // The record's context when it is still kept; otherwise the call's own argument.
-  const context = record ? record.context : typeof args?.context === 'string' ? args.context.trim() : undefined
+  const context = record ? record.context : normalizeQuestionContext(args?.context)
   const waiting = !!record && questions?.waitingIds.has(record.id)
   const tone = !record || record.status !== 'open' ? 'resolved' : waiting ? 'waiting' : 'open'
   const answerable = tone !== 'resolved' && !questions?.readOnly

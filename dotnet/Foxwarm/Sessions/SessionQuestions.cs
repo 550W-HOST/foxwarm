@@ -609,14 +609,15 @@ internal static class SessionQuestions
             .ToArray();
     }
 
-    /// <summary>Plain-text rendering for external channels, which have no answer card.</summary>
+    /// <summary>
+    /// Plain-text rendering of the questions for external channels, which have no answer card.
+    /// The ask's context is not part of it: a channel prompt carries it separately, leading the
+    /// message, so that it alone gives way to a channel's message budget.
+    /// </summary>
     internal static string ChannelText(JsonObject record)
     {
         var questions = record["questions"]!.AsArray().OfType<JsonObject>().ToArray();
         var builder = new StringBuilder();
-        // The context is Markdown written for the user; it leads, as it does in the WebUI.
-        if (SessionWait.Text(record["context"]) is { Length: > 0 } context)
-            builder.Append(context).Append("\n\n");
         builder.Append(questions.Length == 1 ? "Question:" : "Questions:");
         for (var index = 0; index < questions.Length; index++)
         {

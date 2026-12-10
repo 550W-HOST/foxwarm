@@ -178,6 +178,54 @@ public sealed class QQBotButtonsTests
         );
     }
 
+    // QQ publishes no length limit and refuses a message it finds too long (40054007/40054018):
+    // the prompt is sent again with a note for its context, keeping the question and buttons.
+    [Theory]
+    [InlineData(40054007L, "c2c:alice")]
+    [InlineData(40054018L, "group:room")]
+    [InlineData(40054007L, "guild:chan")]
+    public async Task A_prompt_refused_as_too_long_is_resent_without_its_context(
+        long code,
+        string conversation
+    )
+    {
+        await using var peer = await QQBotPeer.StartAsync();
+        var (f, adapter) = await Connected(peer);
+        await using var _ = f;
+        peer.Respond = call =>
+            Task.FromResult(Reject(call, body => Text(body).Contains("Evidence"), code));
+        var prompt = Options(("Deploy", true), ("Wait", false)) with
+        {
+            Context = "Evidence:\n\n" + new string('x', 3000),
+        };
+        await adapter.SendPrompt!(conversation, prompt, default);
+        var sent = peer.Sent.ToArray();
+        Assert.Equal(2, sent.Length);
+        Assert.Contains("Evidence", Text(sent[0]));
+        Assert.Equal(
+            ChannelPromptLayout.OmittedNote + "\n\nQuestion:\n\nPick one\n\nReply to answer.",
+            Text(sent[1])
+        );
+        Assert.Equal(conversation != "guild:chan", Buttons(sent[1]) is not null);
+        Assert.NotEqual(
+            sent[0].Body["msg_seq"]?.ToString() ?? "a",
+            sent[1].Body["msg_seq"]?.ToString() ?? "b"
+        );
+
+        // Another rejection, or a prompt without a context, is not resent.
+        peer.Respond = call => Task.FromResult(Reject(call, _ => true, code));
+        await Assert.ThrowsAnyAsync<IOException>(() =>
+            adapter.SendPrompt!(conversation, Options(("Yes", true)), default)
+        );
+        Assert.Equal(3, peer.Sent.Count());
+        peer.Respond = call => Task.FromResult(Reject(call, _ => true, 40034011));
+        await adapter.SendPrompt!("guild:chan", prompt, default).ContinueWith(_ => { });
+        Assert.Equal(4, peer.Sent.Count());
+    }
+
+    private static string Text(JsonObject body) =>
+        SessionWait.Text(body["markdown"]?["content"]) ?? SessionWait.Text(body["content"]) ?? "";
+
     [Fact]
     public async Task Approval_decisions_are_callback_buttons_and_only_approve_asks_for_confirmation()
     {

@@ -52,6 +52,17 @@ export interface QuestionRecord {
   closeNote?: string
 }
 
+/**
+ * The context of an ask as the Session stores it (`SessionQuestions.ParseContext`): leading blank
+ * lines and trailing whitespace dropped, the first line's indentation kept, blank as absent. A
+ * card whose record is no longer kept reads its call's argument through this, so the Markdown
+ * means the same as it did while the record was kept.
+ */
+export function normalizeQuestionContext(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  return value.trimEnd().replace(/^(?:[ \t]*\r?\n)+/, '') || undefined
+}
+
 export interface SessionQuestionsView {
   sessionId?: string
   revision: number

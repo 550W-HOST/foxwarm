@@ -238,9 +238,34 @@ internal sealed class WeWorkStreamAggregator(
         }
     }
 
-    private WeWorkStreamSnapshot Update(State state)
+    // The bytes a text appended now to the conversation's open stream (as default options select
+    // it) may take and still be kept whole: also once the turn's answer is added, which keeps up
+    // to AnswerReserve bytes of the stream for itself, and after earlier progress lines change a
+    // little. Null when the conversation has no open stream.
+    internal int? Room(string conversation)
     {
-        var process = string.Join(
+        lock (gate)
+        {
+            Cleanup();
+            if (conversations.GetValueOrDefault(conversation.Trim()) is not { Finish: false } state)
+                return null;
+            var process = Process(state);
+            var used =
+                Overhead
+                + Encoding.UTF8.GetByteCount(process)
+                + (process.Length > 0 ? 2 : 0)
+                + AnswerReserve
+                + ProgressSlack;
+            return Math.Max(0, limit - used);
+        }
+    }
+
+    private const int AnswerReserve = 1000;
+    private const int ProgressSlack = 256;
+    private static readonly int Overhead = Encoding.UTF8.GetByteCount(Open + Close) + 4;
+
+    private static string Process(State state) =>
+        string.Join(
             "\n\n",
             state
                 .Blocks.Where(block => block is not TextBlock { Final: true })
@@ -249,7 +274,11 @@ internal sealed class WeWorkStreamAggregator(
                 )
                 .Where(value => value.Length > 0)
         );
-        var overhead = Encoding.UTF8.GetByteCount(Open + Close) + 4;
+
+    private WeWorkStreamSnapshot Update(State state)
+    {
+        var process = Process(state);
+        var overhead = Overhead;
         string FitProcess(int budget) =>
             process.Length == 0 || budget <= Encoding.UTF8.GetByteCount(TruncationSuffix)
                 ? ""
@@ -275,7 +304,7 @@ internal sealed class WeWorkStreamAggregator(
             if (string.IsNullOrEmpty(answer))
                 answer = "处理完成。";
             var body = FitProcess(
-                limit - overhead - Math.Min(Encoding.UTF8.GetByteCount(answer), 1000)
+                limit - overhead - Math.Min(Encoding.UTF8.GetByteCount(answer), AnswerReserve)
             );
             state.Content = Truncate(
                 body.Length == 0 ? answer : Open + "\n" + body + "\n" + Close + "\n" + answer,

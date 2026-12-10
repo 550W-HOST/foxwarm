@@ -260,4 +260,76 @@ public sealed class WeWorkCallbackTests
         );
         Assert.Equal(HttpStatusCode.NotFound, (await client.GetAsync("not-callback")).StatusCode);
     }
+
+    // A long ask context gives way to the stream's byte budget, which the turn's earlier text
+    // and its final answer share, and to a webhook message's 4096 bytes; the question stays.
+    [Fact]
+    public async Task A_question_with_a_long_context_keeps_its_question_in_the_stream_and_the_webhook()
+    {
+        await using var peer = await WeWorkPeer.StartAsync();
+        var port = WeWorkPeer.Port();
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new() { ["work"] = peer.Config(port) },
+            dependencies: peer.Dependencies
+        );
+        await f.Manager.ManagedChannels!.ReloadAsync();
+        using var client = new HttpClient { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+        var stream = Id(await Post(client, WeWorkPeer.Text("ask", "check the release")));
+        await TelegramChannelTests.Until(() =>
+            f.Manager.ChannelBinding("work:wrk-chat") is not null
+        );
+        var owner = (
+            await f.Manager.GetExistingAsync(
+                SessionWait.Text(f.Manager.ChannelBinding("work:wrk-chat")!["sessionId"])!,
+                default
+            )
+        )!;
+        await f.Manager.ChannelRegistry.SendAsync("work:wrk-chat", "已检查发布清单。", default);
+        // 7000 CJK characters: within the 8000-character tool limit, over 20000 UTF-8 bytes.
+        var context = string.Join(
+            "\n",
+            Enumerable.Range(0, 70).Select(_ => string.Concat(Enumerable.Repeat("证据", 50)))
+        );
+        JsonObject Ask(string question) =>
+            new()
+            {
+                ["context"] = context,
+                ["questions"] = new JsonArray(new JsonObject { ["question"] = question }),
+                ["afterAsk"] = "continue",
+            };
+        await f.Manager.AskUserAsync(owner, Ask("Proceed?"), "call-stream");
+        const string Tail = "\n\nQuestion:\n\nProceed?\n\nReply to answer.";
+        var open = "";
+        for (var attempt = 0; attempt < 200 && !open.Contains("Proceed?"); attempt++)
+        {
+            await Task.Delay(attempt == 0 ? 0 : 50);
+            open = Content(await Refresh(client, stream));
+        }
+        Assert.True(Encoding.UTF8.GetByteCount(open) <= 20000);
+        Assert.Contains("已检查发布清单。", open);
+        Assert.Contains("证据证据\n\n" + ChannelPromptLayout.ShortenedNote + Tail, open);
+        Assert.DoesNotContain("已截断", open);
+        // The final answer keeps the question too.
+        await f
+            .Manager.ChannelRegistry.Get("work")!
+            .Send("wrk-chat", string.Concat(Enumerable.Repeat("答复", 400)), new(true), default);
+        var finished = await Refresh(client, stream);
+        Assert.True(finished["stream"]!["finish"]!.GetValue<bool>());
+        Assert.Contains(ChannelPromptLayout.ShortenedNote + Tail, Content(finished));
+
+        // No open stream: one webhook Markdown message, at most 4096 bytes.
+        await f.Manager.AskUserAsync(owner, Ask("Ship it?"), "call-webhook");
+        await TelegramChannelTests.Until(() =>
+            peer.Calls.Any(call =>
+                SessionWait.Text(call.Body["markdown"]?["content"])?.Contains("Ship it?") == true
+            )
+        );
+        var markdown = SessionWait.Text(peer.Calls.Last().Body["markdown"]!["content"])!;
+        Assert.True(Encoding.UTF8.GetByteCount(markdown) <= 4096);
+        Assert.StartsWith("证据证据", markdown);
+        Assert.EndsWith(
+            ChannelPromptLayout.ShortenedNote + "\n\nQuestion:\n\nShip it?\n\nReply to answer.",
+            markdown
+        );
+    }
 }

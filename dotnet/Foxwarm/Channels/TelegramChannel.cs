@@ -73,7 +73,8 @@ internal sealed class TelegramChannel : IManagedChannel
             (conversation, text, _, token) => SendAsync(conversation, text, token),
             SendFileAsync,
             TypingAsync,
-            Conversation: (conversation, _) => Chat(conversation).ToJsonText()
+            Conversation: (conversation, _) => Chat(conversation).ToJsonText(),
+            PromptFits: (_, message) => ChannelPromptLayout.FitsTelegram(message)
         );
 
     public async Task StartAsync()

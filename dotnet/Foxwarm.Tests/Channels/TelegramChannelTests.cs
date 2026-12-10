@@ -286,4 +286,44 @@ public sealed partial class TelegramChannelTests
             peer.Sent("a").Count(call => SessionWait.Text(call.Body["text"]) == "failure")
         );
     }
+
+    // The Bot API refuses text over 4096 characters, so a long ask context is shortened and the
+    // question still arrives, in one message.
+    [Fact]
+    public async Task A_question_with_a_long_context_reaches_Telegram_within_its_message_limit()
+    {
+        await using var peer = await TelegramPeer.StartAsync();
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() },
+            dependencies: peer.Dependencies
+        );
+        await f.Manager.ManagedChannels!.ReloadAsync();
+        f.Manager.AttachChannel("alpha:-100", f.Owner);
+        peer.Fail = call =>
+            call.Method == "sendMessage" && SessionWait.Text(call.Body["text"])!.Length > 4096
+                ? (400, "Bad Request: message is too long")
+                : null;
+        var context = new string('a', 4096);
+        await f.Manager.AskUserAsync(
+            f.Owner,
+            new JsonObject
+            {
+                ["context"] = context,
+                ["questions"] = new JsonArray(new JsonObject { ["question"] = "Proceed?" }),
+            },
+            "call-telegram"
+        );
+        await Until(() => peer.Sent("a").Any());
+        await Task.Delay(200);
+        var sent = Assert.Single(peer.Sent("a"));
+        var text = SessionWait.Text(sent.Body["text"])!;
+        Assert.True(text.Length <= 4096, text.Length.ToString());
+        Assert.StartsWith(new string('a', 3000), text);
+        Assert.EndsWith(
+            "\n\n"
+                + ChannelPromptLayout.ShortenedNote
+                + "\n\nQuestion:\n\nProceed?\n\nReply to answer.",
+            text
+        );
+    }
 }

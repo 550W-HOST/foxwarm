@@ -20,7 +20,7 @@ The canonical behavioral reference and decisions are [the QQ unit](./dotnet-qqbo
 | `RouteInboundAsync` / `DispatchAsync` | Actual C2C/group/guild/DM identity, business dedup, group policy and current-trigger-only Router dispatch. |
 | `SendTextAsync` / `SendFinalAsync` / `EnqueueReplyAsync` | Caller-specific passive selection, per-ID serialization, success quota and structured-expiration fallback. |
 | `SendSceneTextAsync` / `QQBotMarkdown.Convert` | C2C/group text as converted Markdown with the plain-text fallback of [D-qqbot-markdown-replies](#d-qqbot-markdown-replies). |
-| `SendPromptAsync` / `QQBotKeyboard.Options` / `InteractionAsync` | Prompt buttons and `INTERACTION_CREATE` presses under [D-qqbot-prompt-buttons](#d-qqbot-prompt-buttons). |
+| `SendPromptAsync` / `QQBotKeyboard.Options` / `InteractionAsync` | Prompt buttons and `INTERACTION_CREATE` presses under [D-qqbot-prompt-buttons](#d-qqbot-prompt-buttons); a prompt refused as too long (40054007/40054018) is resent once without its context ([D-channel-prompts](./dotnet-external-channels.md#d-channel-prompts)). |
 | `AllocateSequence` | One process-lifetime random-seeded nonzero uint32 sequence shared by all QQ instances/text/media/typing, wrapping to one. |
 | `QQBotMedia.Preview` / `MaterializeAsync` | URL-free metadata and deferred current-media acquisition after original Router authorization. |
 | `QQBotRaster.Probe` / `OfficialImage` | Stream/path-based supported-raster metadata and strict coherently sized uncompressed BMP fallback. |

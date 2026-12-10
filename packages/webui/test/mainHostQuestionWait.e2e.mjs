@@ -1,11 +1,13 @@
 // A live ask_user on a real Main with a scripted Responses provider: the dock learns that the
 // Session waits on the question when the wait begins, without a reload, and that it no longer
 // waits once another Session's message ends the wait without answering it; an
-// afterAsk:"continue" ask stays non-blocking.
+// afterAsk:"continue" ask stays non-blocking. A pending tool approval does not hide a later wait
+// on a question, nor its end.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 
 const fixture = await createHostFixture('question-wait', {
@@ -14,6 +16,10 @@ const fixture = await createHostFixture('question-wait', {
   }),
 })
 const failures = []
+// The approval case holds its wait call until the page has shown the question as not waited.
+let releaseWait
+const waitGate = new Promise(resolve => { releaseWait = resolve })
+const askedId = input => /\bq-[0-9a-f]+\b/.exec(JSON.stringify(input.find(row => row.call_id === 'ask-approval' && row.type === 'function_call_output')))?.[0]
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 const text = value => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: value }] }]
 const model = createServer(async (request, response) => {
@@ -22,7 +28,14 @@ const model = createServer(async (request, response) => {
     const input = JSON.parse(raw).input
     const outputs = new Set(input.filter(row => row.type === 'function_call_output').map(row => row.call_id))
     const users = input.filter(row => row.role === 'user').map(row => JSON.stringify(row.content)).join('\n')
-    const output = users.includes('PEER-SEND')
+    const output = users.includes('APPROVAL-WAIT')
+      ? !outputs.has('bg-script') ? [call('bg-script', 'run_script', { summary: 'Write the report', mode: 'background', timeoutSecs: 1, code: 'return call_tool("exec", {"summary": "Write the report", "command": "true"})' })]
+      : !outputs.has('ask-approval') ? [call('ask-approval', 'ask_user', { afterAsk: 'continue', questions: [{ question: 'Ship the release today?' }] })]
+      : !outputs.has('wait-question') ? (await waitGate, [call('wait-question', 'wait', { reason: 'Release decision', waitQuestionIds: [askedId(input)] })])
+      : text('APPROVAL-DONE')
+      : users.includes('NOTIFY-APPROVAL')
+      ? outputs.has('peer-notify') ? text('NOTIFY-DONE') : [call('peer-notify', 'send_to_session', { sessionId: 'question-approval', message: 'Status note from a peer.' })]
+      : users.includes('PEER-SEND')
       ? outputs.has('peer-send') ? text('PEER-DONE') : [call('peer-send', 'send_to_session', { sessionId: 'question-wait', message: 'Status note from a peer.' })]
       : users.includes('ASK-CONTINUE')
       ? outputs.has('ask-continue') ? text('CONTINUE-DONE') : [call('ask-continue', 'ask_user', { afterAsk: 'continue', questions: [{ question: 'Any naming preference?' }] })]
@@ -50,6 +63,8 @@ const shown = (page, question) => page.evaluate(question => {
 
 let failed = false
 try {
+  // Commands need a decision; only the approval case runs one.
+  await writeFile(join(fixture.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-exec\n    action: ask\n    reason: Commands need a decision.\n    tool: {source: node, name: exec}\n')
   await fixture.start()
   const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'question-wait' })
   assert.equal(created.status, 200)
@@ -103,8 +118,43 @@ try {
   assert.doesNotMatch(open.card.text, /Waiting for your answer/)
   assert.deepEqual((await fixture.api('GET', route + '/questions')).body.waitingQuestionIds, [])
 
+  // A pending tool approval (a background script's command) is open while a continue ask
+  // becomes waited and then stops being waited; the card follows both changes live.
+  const approval = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'question-approval' })
+  assert.equal(approval.status, 200)
+  const approvalRoute = '/api/sessions/' + encodeURIComponent(approval.body.sessionId)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), approval.body.sessionId)
+  const SHIP = 'Ship the release today?'
+  assert((await fixture.api('POST', approvalRoute + '/message', { text: 'APPROVAL-WAIT' })).status < 300)
+  await until(async () => {
+    const view = (await fixture.api('GET', approvalRoute + '/questions')).body
+    return view.approvals?.some(item => item.status === 'pending') && view.questions?.some(item => item.status === 'open') && view
+  }, 'pending approval and open question')
+  await until(async () => {
+    const seen = await shown(page, SHIP)
+    return seen.card?.status === 'open' && !seen.card.text.includes('Waiting for your answer') && seen
+  }, 'non-waited question shown').catch(async error => { console.error(JSON.stringify(await shown(page, SHIP))); throw error })
+  releaseWait()
+  await until(async () => (await fixture.api('GET', approvalRoute + '/questions')).body.waitingQuestionIds?.length === 1, 'server-side wait beside the approval')
+  await until(async () => {
+    const seen = await shown(page, SHIP)
+    return seen.card?.status === 'open' && seen.card.text.includes('Waiting for your answer') && seen
+  }, 'live wait beside the approval', 15_000).catch(async error => { console.error(JSON.stringify(await shown(page, SHIP))); throw error })
+  assert((await fixture.api('POST', '/api/sessions/' + encodeURIComponent(peer.body.sessionId) + '/message', { text: 'NOTIFY-APPROVAL' })).status < 300)
+  await until(async () => {
+    const history = (await fixture.api('GET', approvalRoute + '/history')).body
+    return !history.session?.busy && JSON.stringify(history.messages).includes('APPROVAL-DONE')
+  }, 'approval Session resumed')
+  const stillPending = (await fixture.api('GET', approvalRoute + '/questions')).body
+  assert.deepEqual(stillPending.waitingQuestionIds, [])
+  assert(stillPending.approvals.some(item => item.status === 'pending'), 'the approval is still pending')
+  await until(async () => {
+    const seen = await shown(page, SHIP)
+    return seen.card?.status === 'open' && !seen.card.text.includes('Waiting for your answer') && seen
+  }, 'live wait end beside the approval', 15_000).catch(async error => { console.error(JSON.stringify(await shown(page, SHIP))); throw error })
+
   assert.deepEqual(failures, [])
-  console.log(JSON.stringify({ result: 'A waited ask opens the dock live; a peer message ends the wait live; afterAsk continue stays non-blocking.' }))
+  console.log(JSON.stringify({ result: 'A waited ask opens the dock live; a peer message ends the wait live; afterAsk continue stays non-blocking; a pending approval does not hide a question wait or its end.' }))
 } catch (error) {
   failed = true
   console.error('Main output:\n' + (fixture.output ?? ''))
