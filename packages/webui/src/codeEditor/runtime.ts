@@ -37,6 +37,7 @@ import { codeEditorThemeFromSnapshot, type CodeEditorTheme } from '../theme/inte
 import { getThemeSnapshot, THEME_CHANGED_EVENT } from '../theme/runtime'
 import { subscribeLocale } from '../i18n/core'
 import { codeEditorPhrases } from './phrases'
+import { lineBreakOf, normalizeLineBreaks } from './lineBreaks'
 
 /** Marks a parent-driven value replacement, which is not reported back through `onChange`. */
 const controlledValue = Annotation.define<boolean>()
@@ -169,10 +170,6 @@ function countDiagnostics(state: EditorState) {
   return count
 }
 
-/** The editor's text uses `\n`; a value's line break style is kept for what it hands back. */
-const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, '\n')
-const lineBreakOf = (text: string) => text.includes('\r\n') ? '\r\n' : '\n'
-
 export function createCodeEditor(options: CodeEditorOptions) {
   const theme = new Compartment()
   const phrases = new Compartment()
@@ -242,7 +239,7 @@ export function createCodeEditor(options: CodeEditorOptions) {
      * The comparison, the change and the selection all use the editor's LF text.
      */
     setValue(incoming: string) {
-      lineBreak = lineBreakOf(incoming)
+      lineBreak = lineBreakOf(incoming, lineBreak)
       const value = normalizeLineBreaks(incoming)
       const current = view.state.doc.toString()
       if (current === value) return

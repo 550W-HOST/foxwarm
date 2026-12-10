@@ -184,6 +184,18 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     await page.keyboard.type('# edited')
     await page.keyboard.down('Control'); await page.keyboard.press('KeyS'); await page.keyboard.up('Control')
     await until(async () => (await readFile(configPath, 'utf8')) === crlf + '# edited', 'edited config saved with CRLF')
+    // Clearing the document and undoing it keeps CRLF.
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control')
+    await page.keyboard.press('Backspace')
+    await until(async () => (await editorText(page, 'config')) === '', 'config cleared')
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyZ'); await page.keyboard.up('Control')
+    await until(async () => (await editorText(page, 'config')) === configFile + '# edited', 'clear undone')
+    await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
+    await page.keyboard.type(' again')
+    // Typing opens schema completion; close it so no late list stays open in this editor.
+    await page.keyboard.press('Escape')
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyS'); await page.keyboard.up('Control')
+    await until(async () => (await readFile(configPath, 'utf8')) === crlf + '# edited again', 'config saved with CRLF after clear and undo')
 
     // Models: providerType enum with punctuation, the models-specific branch, local keys and
     // provider model IDs.
