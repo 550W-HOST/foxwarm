@@ -45,7 +45,7 @@ const panelState = (page, section) => page.$eval(`[data-setup-section="${section
   loading: !!node.querySelector('[data-setup-loading]'),
   error: !!node.querySelector('[data-setup-load-error] [role="alert"]'),
   retry: !!node.querySelector('[data-setup-load-retry]'),
-  editors: node.querySelectorAll('[data-monaco-model-uri]').length,
+  editors: node.querySelectorAll('[data-editor-model-uri]').length,
   fields: node.querySelectorAll('input, textarea, select').length,
   // Every button other than Retry: Save, view switches, form actions.
   actions: [...node.querySelectorAll('button')].filter(button => !button.matches('[data-setup-load-retry]')).length,
@@ -65,7 +65,7 @@ async function openSection(page, section) {
   await page.waitForSelector(`[data-setup-section="${section}"]`, { visible: true })
 }
 
-const editorText = (page, label) => page.$$eval(`[aria-label="${label}"] .view-line`, lines => lines.map(line => line.textContent).join('\n').replace(/\u00a0/g, ' '))
+const editorText = (page, label) => page.$$eval(`[aria-label="${label}"] .cm-line`, lines => lines.map(line => line.textContent).join('\n').replace(/\u00a0/g, ' '))
 
 async function capture(page, name) {
   if (!shots) return

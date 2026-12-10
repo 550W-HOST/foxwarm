@@ -1,10 +1,15 @@
+import type { CompletionContext, CompletionResult, CompletionSource } from '@codemirror/autocomplete'
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml'
-import { KNOWN_PROVIDER_TYPES, MODELS_YAML_MODEL_URI } from './yamlConfigSchemas'
+import { KNOWN_PROVIDER_TYPES } from './yamlConfigSchemas'
 
-// Monaco and monaco-yaml both derive completion replacement ranges from the language's word
-// pattern. YAML scalar values commonly contain model punctuation such as `gpt-5.6-sol` or `/`;
-// keep that punctuation in the current word while excluding YAML delimiters and comments.
-export const YAML_SCALAR_WORD_PATTERN = /[^\s[\]{},:'"#]+/g
+// The YAML scalar "word" that completion replaces. Scalar values commonly contain model punctuation
+// such as `gpt-5.6-sol` or `/`; keep that punctuation in the current word while excluding YAML
+// delimiters and comments, so accepting a suggestion replaces the whole token instead of appending.
+export const YAML_SCALAR_WORD_PATTERN = /[^\s[\]{},:'"#]+/
+/** The scalar token ending at the cursor, for `CompletionContext.matchBefore`. */
+export const YAML_SCALAR_BEFORE_CURSOR = /[^\s[\]{},:'"#]*$/
+/** Keeps a completion result open while the user types more of the same scalar token. */
+export const YAML_SCALAR_VALID_FOR = /^[^\s[\]{},:'"#]*$/
 
 export const PROVIDER_MODEL_CACHE_TTL_MS = 60_000
 export const PROVIDER_MODEL_FAILURE_TTL_MS = 5_000
@@ -312,8 +317,17 @@ function sanitizeListedModels(value: unknown): string[] {
     .filter(Boolean))]
 }
 
-export function createModelsYamlCompletionProvider(
-  monaco: typeof import('monaco-editor/esm/vs/editor/editor.api.js'),
+/** Characters that open local suggestions without an explicit request, besides typing a word. */
+const LOCAL_TRIGGER_CHARACTERS = new Set([' ', '-', ':'])
+
+/**
+ * The models editor's own completions: model keys for `default`, `targets`, `sameModelAs` and
+ * `sameProviderAs`, and provider model IDs for a concrete provider's models. `source` is a CodeMirror
+ * completion source used beside the YAML language server's; `update`/`remove` follow the editor's
+ * document.
+ */
+export function createModelsYamlCompletionSupport(
+  modelUri: string,
   listProviderModels?: ListProviderModels,
 ) {
   const suggestionsByModel = new Map<string, ModelsYamlSuggestions>()
@@ -384,88 +398,65 @@ export function createModelsYamlCompletionProvider(
     return inflight
   }
 
-  const completionDisposable = monaco.languages.registerCompletionItemProvider('yaml', {
-    triggerCharacters: [' ', '-', ':'],
-    async provideCompletionItems(model, position) {
-      if (model.uri.toString() !== MODELS_YAML_MODEL_URI) return { suggestions: [] }
-      const kind = getModelsCompletionKind(model.getLinesContent(), position.lineNumber - 1)
-      if (kind) {
-        // A completion can be requested before the edit debounce fires. Parse the current valid
-        // document at that explicit interaction boundary; invalid partial YAML still falls back to
-        // the last valid debounced snapshot.
-        const currentValues = parseModelsYamlSuggestions(model.getValue())
-        if (currentValues) suggestionsByModel.set(MODELS_YAML_MODEL_URI, currentValues)
-        const values = currentValues ?? suggestionsByModel.get(MODELS_YAML_MODEL_URI)
-        const keys = kind === 'sameModelAs' ? values?.historyModelKeys
-          : kind === 'sameProviderAs' ? values?.providerKeys
-            : kind === 'targets' ? values?.targetKeys : values?.modelKeys
-        if (!keys?.length) return { suggestions: [] }
-        const word = model.getWordUntilPosition(position)
-        const range = {
-          startLineNumber: position.lineNumber,
-          startColumn: word.startColumn,
-          endLineNumber: position.lineNumber,
-          endColumn: word.endColumn,
-        }
-        return {
-          suggestions: keys.map((key) => ({
-            label: key,
-            kind: monaco.languages.CompletionItemKind.Value,
-            insertText: key,
-            range,
-            detail: kind === 'sameProviderAs' ? 'Configured provider'
-              : kind === 'default' ? 'Configured model' : 'Configured concrete model',
-          })),
-        }
-      }
-
-      const remoteContext = getProviderModelCompletionContext(model.getValue(), model.getOffsetAt(position))
-      if (!remoteContext || !listProviderModels) return { suggestions: [] }
-      const listedModels = await getProviderModels(remoteContext.providerKey, remoteContext.connection)
-      const latestContext = getProviderModelCompletionContext(model.getValue(), model.getOffsetAt(position))
-      if (
-        listedModels.length === 0
-        || !latestContext
-        || latestContext.providerKey !== remoteContext.providerKey
-        || !connectionsEqual(latestContext.connection, remoteContext.connection)
-        || latestContext.replaceStartOffset !== remoteContext.replaceStartOffset
-        || latestContext.replaceEndOffset !== remoteContext.replaceEndOffset
-      ) return { suggestions: [] }
-      const start = model.getPositionAt(remoteContext.replaceStartOffset)
-      const end = model.getPositionAt(remoteContext.replaceEndOffset)
-      const range = {
-        startLineNumber: start.lineNumber,
-        startColumn: start.column,
-        endLineNumber: end.lineNumber,
-        endColumn: end.column,
-      }
+  const source: CompletionSource = async (context: CompletionContext): Promise<CompletionResult | null> => {
+    const { state, pos } = context
+    const token = context.matchBefore(YAML_SCALAR_BEFORE_CURSOR)
+    if (!context.explicit && !token?.text && !LOCAL_TRIGGER_CHARACTERS.has(state.sliceDoc(pos - 1, pos))) return null
+    const line = state.doc.lineAt(pos)
+    const kind = getModelsCompletionKind(state.doc.toJSON(), line.number - 1)
+    if (kind) {
+      // A completion can be requested before the edit debounce fires. Parse the current valid
+      // document at that interaction boundary; invalid partial YAML still falls back to the last
+      // valid debounced snapshot.
+      const currentValues = parseModelsYamlSuggestions(state.doc.toString())
+      if (currentValues) suggestionsByModel.set(modelUri, currentValues)
+      const values = currentValues ?? suggestionsByModel.get(modelUri)
+      const keys = kind === 'sameModelAs' ? values?.historyModelKeys
+        : kind === 'sameProviderAs' ? values?.providerKeys
+          : kind === 'targets' ? values?.targetKeys : values?.modelKeys
+      if (!keys?.length) return null
+      const detail = kind === 'sameProviderAs' ? 'Configured provider'
+        : kind === 'default' ? 'Configured model' : 'Configured concrete model'
       return {
-        suggestions: listedModels.map((modelId) => ({
-          label: modelId,
-          kind: monaco.languages.CompletionItemKind.Value,
-          insertText: modelId,
-          range,
-          detail: 'Provider model',
-        })),
+        from: token?.from ?? pos,
+        to: pos,
+        options: keys.map((key) => ({ label: key, type: 'constant', detail })),
+        validFor: YAML_SCALAR_VALID_FOR,
       }
-    },
-  })
+    }
+
+    const remoteContext = getProviderModelCompletionContext(state.doc.toString(), pos)
+    if (!remoteContext || !listProviderModels) return null
+    const listedModels = await getProviderModels(remoteContext.providerKey, remoteContext.connection)
+    // A closed or superseded completion discards the late list; the cache keeps it for the next one.
+    if (context.aborted || listedModels.length === 0) return null
+    const latestDoc = context.view?.state.doc ?? state.doc
+    const latestContext = latestDoc === state.doc ? remoteContext : getProviderModelCompletionContext(latestDoc.toString(), pos)
+    if (
+      !latestContext
+      || latestContext.providerKey !== remoteContext.providerKey
+      || !connectionsEqual(latestContext.connection, remoteContext.connection)
+      || latestContext.replaceStartOffset !== remoteContext.replaceStartOffset
+      || latestContext.replaceEndOffset !== remoteContext.replaceEndOffset
+    ) return null
+    return {
+      from: remoteContext.replaceStartOffset,
+      to: remoteContext.replaceEndOffset,
+      options: listedModels.map((modelId) => ({ label: modelId, type: 'constant', detail: 'Provider model' })),
+      validFor: YAML_SCALAR_VALID_FOR,
+    }
+  }
 
   return {
-    update,
-    remove(modelUri: string) {
-      const timer = timersByModel.get(modelUri)
-      if (timer) clearTimeout(timer)
-      timersByModel.delete(modelUri)
-      suggestionsByModel.delete(modelUri)
-      if (modelUri === MODELS_YAML_MODEL_URI) abortProviderRequests()
+    source,
+    update(rawYaml: string, immediate = false) {
+      update(modelUri, rawYaml, immediate)
     },
     dispose() {
       for (const timer of timersByModel.values()) clearTimeout(timer)
       timersByModel.clear()
       suggestionsByModel.clear()
       abortProviderRequests()
-      completionDisposable.dispose()
     },
   }
 }

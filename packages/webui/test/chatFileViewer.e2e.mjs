@@ -55,7 +55,7 @@ before(async () => {
     // Under the limit at stat, over it by the time it is read.
     const grown = new Set(['/srv/remote/growing.log'])
     window.__fixture = { codeOpened: [], opened: [], copied: [], downloads: [], requests: [], holdSign: false, releaseSign: null }
-    // Fixtures bundle the plain-text editor fallback; mainHostFileViewer.e2e.mjs covers Monaco.
+    // Fixtures bundle the plain-text editor fallback; mainHostFileViewer.e2e.mjs covers the code editor.
     window.editorText = () => document.querySelector('[data-file-viewer] textarea')?.value ?? ''
     window.open = (url) => { window.__fixture.opened.push(String(url)); return null }
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__fixture.copied.push(text) } } })

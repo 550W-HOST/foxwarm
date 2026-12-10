@@ -14,7 +14,7 @@ Defines the portable, browser-local WebUI theme contract, built-in registry, per
 - `validateThemeManifest`, `parseThemeManifestJson`, and `serializeThemeManifest` validate and canonically serialize the portable file format.
 - `BUILTIN_THEMES` contains eight immutable built-ins in the reserved `foxwarm.*` namespace, with one source file per built-in. The colored console remains `foxwarm.550a`; the achromatic machine-console variant is `foxwarm.550a-mono` (`550A Mono`).
 - `initializeThemeRuntime`, `setThemeSelection`, `subscribeThemeRuntime`, and `getThemeSnapshot` expose the external runtime store; `useTheme` is its React adapter.
-- `themeVariantCssVariables` provides the semantic CSS-variable projection. `terminalThemeFromSnapshot`, `monacoThemeFromSnapshot`, and `mermaidThemeFromSnapshot` adapt the same resolved variant to third-party renderers.
+- `themeVariantCssVariables` provides the semantic CSS-variable projection. `terminalThemeFromSnapshot`, `codeEditorThemeFromSnapshot`, and `mermaidThemeFromSnapshot` adapt the same resolved variant to third-party renderers.
 
 ## Behavior
 
@@ -41,7 +41,7 @@ Defines the portable, browser-local WebUI theme contract, built-in registry, per
 - Console Tool header surfaces use the tone marker on the header itself, not a status class inherited from an enclosing Tool card. An outer neutral group therefore cannot recolor nested success/error headers; integrated and plate header recipes keep their intentional transparent treatment.
 - Timeline hover affordances have direct owners: assistant/tool top actions respond to their own card, thread strokes to their own direct card/button, and image overlays to their own image button. Hovering a nested child still hovers its ancestor and may activate the ancestor’s own affordance, but does not activate unhovered descendants or siblings. Keyboard focus retains the owning controls and visible disclosure; SpecialBlock controls retain their independent hover/focus behavior.
 - `displayEffect` is separate from flat canvas `backgroundPattern`. Its bounded `crt` recipe scopes an above-content raster/mask plus glass layer to the Chat display region, derives textures locally, keeps navigation controls and ContextScrollbar above the overlay, and disables refresh-roll animation under `prefers-reduced-motion`.
-- xterm updates its palette when the runtime theme changes. Monaco redefines and applies its generated theme, including before lazy editor creation. Mermaid receives per-render variables from the active variant.
+- xterm updates its palette when the runtime theme changes. Each CodeMirror editor reconfigures its generated theme (colors, syntax highlighting and code font), and a lazily created editor starts from the current snapshot. Mermaid receives per-render variables from the active variant.
 - Cross-window `storage` events, system color-mode changes, and local changes converge through the same runtime store and theme-change event.
 
 ## Persistence keys

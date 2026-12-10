@@ -192,7 +192,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     }
   }, [])
 
-  // Escape closes the viewer wherever focus is, before Monaco or Chat see the key. Tab from outside
+  // Escape closes the viewer wherever focus is, before the editor or Chat see the key. Tab from outside
   // the dialog (focus dropped to the page) comes back into it; Tab inside wraps at the overlay.
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose

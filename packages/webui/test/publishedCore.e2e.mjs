@@ -127,15 +127,9 @@ try {
   assert.equal(await page.$('#setup-tab-models'), null)
   await page.waitForSelector('[data-setup-first-run] [data-models-view="yaml"]'); await page.click('[data-setup-first-run] [data-models-view="yaml"]')
   const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
-  await page.waitForSelector(editor)
-  await page.evaluate(async value => {
-    const moduleUrl = performance.getEntriesByType('resource').map(entry => entry.name)
-      .find(name => /(?:\/|^)(?:monaco-editor|editor\.main)(?:-[^/]+)?\.js(?:\?|$)/.test(new URL(name).pathname))
-    const imported = await import(moduleUrl), monaco = imported.a ?? imported.default ?? imported
-    const editor = monaco.editor.getEditors().find(candidate => candidate.getModel()?.uri.toString() === 'inmemory://foxwarm/setup/foxwarm-models.yaml')
-    if (!editor) throw Error('Original Models editor is missing')
-    editor.getModel().setValue(value)
-  }, models)
+  await page.waitForSelector(editor); await page.focus(editor)
+  await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+  await page.keyboard.sendCharacter(models)
   const saved = page.waitForResponse(response => response.url().endsWith('/api/setup/models') && response.request().method() === 'POST')
   await page.evaluate(() => [...document.querySelectorAll('[data-setup-first-run] button')].find(button => button.textContent === 'Save and continue')?.click())
   const saveResponse = await saved

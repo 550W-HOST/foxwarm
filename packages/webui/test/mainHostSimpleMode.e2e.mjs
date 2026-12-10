@@ -92,7 +92,7 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
     await page.waitForSelector(editor); await page.focus(editor)
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
-    await page.keyboard.sendCharacter(modelsYaml(baseUrl).replaceAll('\n', '\r\n'))
+    await page.keyboard.sendCharacter(modelsYaml(baseUrl))
     await clickSaveModels(page)
 
     // After the first save: the choice, with Simple preselected. The choice creates the first topic.

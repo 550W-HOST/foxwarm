@@ -8,13 +8,7 @@ import {
 
 export { AGENT_RULES_SCHEMA, APP_CONFIG_SCHEMA, KNOWN_PROVIDER_TYPES, MODELS_CONFIG_SCHEMA, TOOL_AUTHORIZATION_POLICY_SCHEMA }
 
-export const MODELS_YAML_MODEL_URI = 'inmemory://foxwarm/setup/foxwarm-models.yaml'
-export const APP_CONFIG_YAML_MODEL_URI = 'inmemory://foxwarm/setup/foxwarm-config.yaml'
-export const TOOL_AUTHORIZATION_YAML_MODEL_URI = 'inmemory://foxwarm/setup/foxwarm-tool-authorization.yaml'
-
-/** One editor model per Agent, so switching Agents never shares undo history or markers. */
-export const agentRulesYamlModelUri = (agentId: string) => `inmemory://foxwarm/system/agents/${encodeURIComponent(agentId)}/foxwarm-agent-rules.yaml`
-
+// The schemas the YAML language server applies, by document file name (see yamlDocumentUris.ts).
 export const YAML_CONFIG_SCHEMAS = [
   { uri: MODELS_CONFIG_SCHEMA.$id, fileMatch: ['**/foxwarm-models.yaml'], schema: MODELS_CONFIG_SCHEMA },
   { uri: APP_CONFIG_SCHEMA.$id, fileMatch: ['**/foxwarm-config.yaml'], schema: APP_CONFIG_SCHEMA },

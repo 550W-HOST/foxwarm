@@ -7,7 +7,7 @@ import { buildModelSetupYaml, defaultModelsYaml, formFromPreset, readModelSetupF
 import ModelSetupFormPanel from './ModelSetupFormPanel'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
-import { APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlConfigSchemas'
+import { APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
 import ContentHeader from './ContentHeader'
 import { useWorkbenchTabHeader } from './WorkbenchTabHeader'
 import SimpleCodeEditor from './SimpleCodeEditor'
@@ -20,7 +20,7 @@ import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings, { type WebUiBrandingSettingsValue } from './WebUiBrandingSettings'
 import SetupLoadState from './SetupLoadState'
-import { loadYamlMonacoSupport } from '../yamlMonacoSupport'
+import { preloadYamlEditor } from '../codeEditor/loader'
 
 type SetupStatus = {
   oobe: boolean
@@ -290,7 +290,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   useEffect(() => {
     void loadStatus()
     // The editors mount once status arrives; start loading their support meanwhile.
-    void loadYamlMonacoSupport().catch(() => {})
+    preloadYamlEditor()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

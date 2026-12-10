@@ -1,6 +1,6 @@
 // The file-link menu and the shared file viewer against a real Main: Markdown file links in a
 // reply, a file sent with send_file, Code's stat/read routes (including the raw new-tab view)
-// and the Monaco text view, in light and dark. chatFileViewer.e2e.mjs covers the menu and viewer
+// and the code editor's text view, in light and dark. chatFileViewer.e2e.mjs covers the menu and viewer
 // rules in a fixture.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -67,7 +67,9 @@ async function close(page) {
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[data-file-viewer]') && !document.querySelector('[data-image-preview]'), { polling: 100 })
 }
-const monacoText = page => page.evaluate(() => document.querySelector('[data-file-viewer] .view-lines')?.textContent.replaceAll('\u00a0', ' ') ?? '')
+const editorText = page => page.evaluate(() => [...document.querySelectorAll('[data-file-viewer] .cm-line')].map(line => line.textContent).join('\n'))
+// Syntax-highlighted tokens in the viewer: the language for the file loaded.
+const highlightedTokens = page => page.$$eval('[data-file-viewer] .cm-line span[class]', spans => spans.length)
 
 async function pass(page, mode) {
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('VIEWER-DONE'), { polling: 100 })
@@ -80,8 +82,8 @@ async function pass(page, mode) {
   await page.keyboard.press('Escape')
 
   await view(page, 'notes.txt#L2-L3')
-  await page.waitForSelector('[data-file-viewer-kind="text"] [data-editor-ready="true"] .line-numbers')
-  await until(async () => (await monacoText(page)).includes('line 1: a longer line'), 'Monaco text')
+  await page.waitForSelector('[data-file-viewer-kind="text"] [data-editor-ready="true"] .cm-lineNumbers')
+  await until(async () => (await editorText(page)).includes('line 1: a longer line'), 'editor text')
   await shot(page, `viewer-text-${mode}`)
   await close(page)
 
@@ -89,12 +91,13 @@ async function pass(page, mode) {
   await page.waitForSelector('[data-file-viewer-kind="markdown"] [data-file-viewer-rendered] h1')
   await shot(page, `viewer-markdown-${mode}`)
   await page.click('[data-file-viewer-markdown-mode] button[aria-pressed="false"]')
-  await until(async () => (await monacoText(page)).includes('# Tidepool'), 'Markdown source')
+  await until(async () => (await editorText(page)).includes('# Tidepool'), 'Markdown source')
   await close(page)
 
   await view(page, 'data.json')
-  await until(async () => (await monacoText(page)).includes('"name": "tidepool"'), 'pretty JSON')
-  const json = await monacoText(page)
+  await until(async () => (await editorText(page)).includes('"name": "tidepool"'), 'pretty JSON')
+  await until(async () => (await highlightedTokens(page)) > 0, 'JSON highlighting')
+  const json = await editorText(page)
   assert(json.includes('"id": 9007199254740993') && json.includes('"ratio": 1e400'), json)
   await close(page)
 
@@ -158,8 +161,10 @@ try {
   await page.waitForSelector('[data-session-ui-settings-menu] details summary')
   await page.click('[data-session-ui-settings-menu] details summary')
   await (await page.waitForSelector('xpath///button[normalize-space()="Debug info"]')).click()
-  await page.waitForSelector('[data-file-viewer-kind="json"] [data-editor-ready="true"] .line-numbers')
-  await until(async () => (await monacoText(page)).includes('"sessionId"'), 'debug JSON')
+  await page.waitForSelector('[data-file-viewer-kind="json"] [data-editor-ready="true"] .cm-lineNumbers')
+  await until(async () => (await editorText(page)).includes('"sessionId"'), 'debug JSON')
+  // Inspector JSON opens folded to level 2: the outer object and its first-level fields stay visible.
+  assert(await page.$('[data-file-viewer] .cm-foldPlaceholder'), 'debug JSON folded to level 2')
   await shot(page, 'viewer-debug-light')
   await close(page)
 
