@@ -317,13 +317,13 @@ public sealed partial class ClaudeRuntimeTests
             async peer =>
             {
                 var id = ContextName(peer);
-                var (_, mcp) = await peer.OpenAsync(id, "0.115.1");
+                var (session, mcp) = await peer.OpenAsync(id, "0.115.1");
                 var prompt = await peer.NextAsync("session/prompt");
+                var waiting = WaitingCalls(f, session);
                 // The call reaches Foxwarm over HTTP before the driver reads the init report,
                 // which the adapter sends on stdio.
                 var call = InboundMcpFixture.CallAsync(mcp, "ctl", WriteCall(output, "admitted"));
-                await Task.Delay(300);
-                Assert.False(call.IsCompleted);
+                await WaitingAsync(waiting);
                 Assert.False(File.Exists(output));
                 await peer.ClaudeInitAsync(id);
                 result = await call.WaitAsync(TimeSpan.FromSeconds(5));

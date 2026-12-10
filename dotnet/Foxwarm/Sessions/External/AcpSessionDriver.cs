@@ -417,11 +417,14 @@ internal sealed class AcpSessionDriver(
     private void RequireToolSurface()
     {
         if (toolCallBeforeReport || Profile.RequiresToolSurfaceReport && !toolSurfaceReported)
-            throw new ExternalRuntimeException(
-                DisplayName
-                    + " did not report its tool configuration before the model responded. The input outcome is unknown and will not be replayed automatically."
-            );
+            throw ToolSurfaceMissing();
     }
+
+    private ExternalRuntimeException ToolSurfaceMissing() =>
+        new(
+            DisplayName
+                + " did not report its tool configuration before the model responded. The input outcome is unknown and will not be replayed automatically."
+        );
 
     private async Task UpdateAsync(JsonObject update)
     {
@@ -612,6 +615,9 @@ internal sealed class AcpSessionDriver(
                 DisplayName
                     + " cancelled the turn. The input outcome is unknown and will not be replayed automatically."
             );
+        // A refused tool call fails the turn even when no output followed it.
+        if (toolCallBeforeReport)
+            throw ToolSurfaceMissing();
         // Fence admission before result publication and process termination.
         Manager.RuntimeCredentials.Retire(Run);
         await CommitTextAsync();
