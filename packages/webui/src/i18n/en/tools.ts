@@ -52,6 +52,5 @@ export default {
   'tools.exec.showStart': 'Show where it started',
   'tools.exec.notFinished': 'Not finished yet',
   'tools.exec.startNotLoaded': 'Start is not loaded',
-  'tools.openInCode': 'Open {label} in Code',
   'tools.fieldValue': '{label}: {value}',
 } as const

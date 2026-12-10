@@ -15,6 +15,19 @@ interface SimpleCodeEditorProps {
   focusRequest?: number
   ariaLabel?: string
   initialFoldLevel?: number
+  /** Picks the language from this file name when `language` is not given. */
+  fileName?: string
+  wordWrap?: boolean
+}
+
+/** Monaco's language for a file name: by exact file name, then by extension. */
+const languageForFile = (monaco: any, fileName: string | undefined): string | undefined => {
+  if (!fileName) return undefined
+  const name = fileName.toLowerCase()
+  const extension = name.includes('.') ? name.slice(name.lastIndexOf('.')) : ''
+  const languages: Array<{ id: string; extensions?: string[]; filenames?: string[] }> = monaco.languages.getLanguages()
+  return languages.find(language => language.filenames?.some(candidate => candidate.toLowerCase() === name))?.id
+    ?? (extension ? languages.find(language => language.extensions?.some(candidate => candidate.toLowerCase() === extension))?.id : undefined)
 }
 
 const MONACO_THEME_ID = 'foxwarm-active'
@@ -27,7 +40,9 @@ const applyMonacoTheme = (monaco: any) => {
 export default function SimpleCodeEditor({
   value,
   onChange,
-  language = 'plaintext',
+  language,
+  fileName,
+  wordWrap = true,
   height = 280,
   placeholder,
   readOnly = false,
@@ -46,6 +61,8 @@ export default function SimpleCodeEditor({
   const valueRef = useRef(value)
   const placeholderRef = useRef(placeholder)
   const focusRequestRef = useRef(focusRequest)
+  const wordWrapRef = useRef(wordWrap)
+  wordWrapRef.current = wordWrap
   const fallbackRef = useRef<HTMLTextAreaElement | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
 
@@ -78,7 +95,7 @@ export default function SimpleCodeEditor({
       applyMonacoTheme(monaco)
       const uri = modelUri ? monaco.Uri.parse(modelUri) : undefined
       activeModelUri = uri?.toString() || ''
-      const model = monaco.editor.createModel(valueRef.current || placeholderRef.current || '', language, uri)
+      const model = monaco.editor.createModel(valueRef.current || placeholderRef.current || '', language ?? languageForFile(monaco, fileName) ?? 'plaintext', uri)
       const editor = monaco.editor.create(containerRef.current, {
         model,
         automaticLayout: true,
@@ -89,7 +106,9 @@ export default function SimpleCodeEditor({
         scrollBeyondLastLine: false,
         tabSize: 2,
         theme: MONACO_THEME_ID,
-        wordWrap: 'on',
+        wordWrap: wordWrapRef.current ? 'on' : 'off',
+        // Read-only views don't mark every occurrence of the word under the caret.
+        ...(readOnly ? { occurrencesHighlight: 'off', selectionHighlight: false } : {}),
       })
 
       inputArea = editor.getDomNode()?.querySelector<HTMLTextAreaElement>('textarea.inputarea') || null
@@ -176,9 +195,13 @@ export default function SimpleCodeEditor({
   useEffect(() => {
     const monaco = monacoRef.current
     const model = modelRef.current
-    if (!monaco || !model) return
+    if (!monaco || !model || language === undefined) return
     monaco.editor.setModelLanguage(model, language)
   }, [language])
+
+  useEffect(() => {
+    editorRef.current?.updateOptions({ wordWrap: wordWrap ? 'on' : 'off' })
+  }, [wordWrap])
 
   useLayoutEffect(() => {
     const editor = editorRef.current
@@ -223,6 +246,7 @@ export default function SimpleCodeEditor({
             readOnly={readOnly}
             placeholder={placeholder}
             aria-label={ariaLabel ?? t('editor.label')}
+            wrap={wordWrap ? 'soft' : 'off'}
             className="min-h-0 flex-1 resize-none bg-transparent p-3 font-mono text-[13px] leading-5 text-fw-text-strong outline-none dark:text-fw-text-strong"
             spellCheck={false}
           />

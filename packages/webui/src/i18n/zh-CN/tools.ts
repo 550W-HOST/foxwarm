@@ -54,7 +54,6 @@ const zh: Translation<typeof en> = {
   'tools.exec.showStart': '查看开始位置',
   'tools.exec.notFinished': '尚未完成',
   'tools.exec.startNotLoaded': '开始位置尚未加载',
-  'tools.openInCode': '在 Code 中打开 {label}',
   'tools.fieldValue': '{label}：{value}',
 }
 

@@ -269,11 +269,59 @@ internal sealed partial class CodeWorkbench
                             ),
                             CodeFileService.MaxFileBytes
                         );
-                context.Response.ContentType = "application/octet-stream";
                 context.Response.Headers.CacheControl = "no-store";
+                if (context.Request.Query["inline"].FirstOrDefault() == "1")
+                    RawView(context.Response, Target(context), bytes);
+                else
+                    context.Response.ContentType = "application/octet-stream";
                 await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
             }
         );
+
+    // The WebUI's "open in a new browser tab": the file as the browser renders it. Everything but
+    // PDF (whose viewer refuses a sandboxed document) is a sandboxed document with an opaque
+    // origin, so an HTML or SVG file can't act with the WebUI's credentials.
+    private static void RawView(HttpResponse response, string path, byte[] bytes)
+    {
+        var name = path[(path.LastIndexOf('/') + 1)..];
+        var extension = Path.GetExtension(name).ToLowerInvariant();
+        var type = RawViewTypes.GetValueOrDefault(extension);
+        if (type is null && !bytes.AsSpan(0, Math.Min(bytes.Length, 8192)).Contains((byte)0))
+            type = "text/plain; charset=utf-8";
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(
+            type is null ? "attachment" : "inline"
+        );
+        disposition.SetHttpFileName(name.Length == 0 ? "download" : name);
+        response.Headers.ContentDisposition = disposition.ToString();
+        response.Headers.XContentTypeOptions = "nosniff";
+        if (type != "application/pdf")
+            response.Headers.ContentSecurityPolicy =
+                "sandbox allow-scripts allow-popups allow-modals";
+        response.ContentType = type ?? "application/octet-stream";
+    }
+
+    private static readonly Dictionary<string, string> RawViewTypes = new(StringComparer.Ordinal)
+    {
+        [".pdf"] = "application/pdf",
+        [".html"] = "text/html; charset=utf-8",
+        [".htm"] = "text/html; charset=utf-8",
+        [".svg"] = "image/svg+xml",
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".gif"] = "image/gif",
+        [".webp"] = "image/webp",
+        [".avif"] = "image/avif",
+        [".bmp"] = "image/bmp",
+        [".ico"] = "image/x-icon",
+        [".mp4"] = "video/mp4",
+        [".webm"] = "video/webm",
+        [".mp3"] = "audio/mpeg",
+        [".m4a"] = "audio/mp4",
+        [".wav"] = "audio/wav",
+        [".ogg"] = "audio/ogg",
+        [".json"] = "application/json; charset=utf-8",
+    };
 
     internal void Register(WebApplication app)
     {
@@ -650,7 +698,9 @@ internal sealed partial class CodeWorkbench
                         {
                             context.Response.ContentType = "text/html; charset=utf-8";
                             await context.Response.WriteAsync(
-                                PatchPre(await CodeAssets.ReadTextAsync(file, context.RequestAborted)),
+                                PatchPre(
+                                    await CodeAssets.ReadTextAsync(file, context.RequestAborted)
+                                ),
                                 context.RequestAborted
                             );
                         }

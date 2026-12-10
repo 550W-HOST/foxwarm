@@ -1,6 +1,6 @@
 # Unit: WebUI editor
 
-Files: packages/webui/src/components/JsonInspectorDialog.tsx, packages/webui/src/components/SimpleCodeEditor.tsx, packages/webui/src/components/DiffPreview.tsx, packages/webui/src/yamlMonacoSupport.ts, packages/webui/src/yamlConfigSchemas.ts, packages/webui/src/modelsYamlCompletions.ts, packages/webui/src/workers/yaml.worker.ts, packages/webui/test/configEditor.test.mjs, packages/webui/test/browserFixtureBundle.mjs
+Files: packages/webui/src/components/SimpleCodeEditor.tsx, packages/webui/src/components/DiffPreview.tsx, packages/webui/src/yamlMonacoSupport.ts, packages/webui/src/yamlConfigSchemas.ts, packages/webui/src/modelsYamlCompletions.ts, packages/webui/src/workers/yaml.worker.ts, packages/webui/test/configEditor.test.mjs, packages/webui/test/browserFixtureBundle.mjs
 Secondary files: packages/shared/src/configSchemas.ts
 
 ## Purpose
@@ -9,8 +9,7 @@ Provides reusable code editing, JSON inspection dialogs, and diff visualization 
 
 ## Key exports
 
-- `JsonInspectorDialog` — body-portaled read-only JSON inspector with full-text Copy, optional Refresh/status, Escape, focus restoration, and a bounded editor surface.
-- `SimpleCodeEditor` — Monaco wrapper with explicit model URIs, focus requests, read-only/language/value synchronization, and advisory marker state.
+- `SimpleCodeEditor` — Monaco wrapper with explicit model URIs, focus requests, read-only/language/value synchronization, a `wordWrap` switch, a language picked from `fileName` (Monaco's file names, then extensions) when `language` is absent, and advisory marker state. Read-only inspection is the [shared file viewer](./webui-file-viewer.md).
 - `loadYamlMonacoSupport` — lazy singleton that installs Monaco editor/YAML/JSON workers, registers static schemas, and owns current-document model completions.
 - Shared `MODELS_CONFIG_SCHEMA` / `APP_CONFIG_SCHEMA` objects plus WebUI-local distinct in-memory model URIs and file-match wrappers.
 - `parseModelsYamlSuggestions`, `getProviderModelCompletionContext`, and `createModelsYamlCompletionProvider` — derive local routing completions and exact provider-model completion context from unsaved YAML, then own the editor-lifetime provider-list cache.
@@ -34,7 +33,7 @@ Provides reusable code editing, JSON inspection dialogs, and diff visualization 
 
 ## Integration
 
-- Debug info and assistant/tool JSON controls share `JsonInspectorDialog`; snapshot data/lifecycle stays with the caller. [Chat diagnostic captures](./webui-chat.md) remain explicit and cancelable. Timeline entry points serialize only on user open and retain their rendered/raw choice, card disclosure, and scroll state. Ordinary structured tool output, code fences, and per-block Raw controls are unchanged.
+- Debug info and assistant/tool JSON controls use the [shared file viewer](./webui-file-viewer.md) (`FileViewerDialog`, which replaced `JsonInspectorDialog`); snapshot data/lifecycle stays with the caller. [Chat diagnostic captures](./webui-chat.md) remain explicit and cancelable. Timeline entry points serialize only on user open and retain their rendered/raw choice, card disclosure, and scroll state. Ordinary structured tool output, code fences, and per-block Raw controls are unchanged.
 - `SimpleCodeEditor.initialFoldLevel` runs Monaco's public fold-level action once after model creation. Inspector snapshots use level 2; an explicit Debug refresh gives the editor a new snapshot key, while ordinary rerenders, streaming, and theme changes preserve manual folding. Anonymous Monaco model URIs keep concurrent inspectors distinct, and closing disposes each editor/model/listener.
 - The shared editor fixture uses Vite's runner config loader, keeping configuration evaluation independent of writable dependency directories while retaining the real worker/asset pipeline.
 
@@ -56,4 +55,4 @@ Controlled parent value updates must preserve Monaco's complete selection state,
 
 ### D-editor-json-inspection
 
-[2026-10-14] Debug info and Timeline JSON inspection use one shared, read-only Monaco dialog rather than inline JSON modes. Opening or explicitly refreshing captures the complete JSON without truncation; level-2 initial folding keeps the outer object and first-layer fields readable while deeper content remains available through Monaco folding, Find, and full-text Copy. Ordinary stream/theme updates do not recapture or reset manual folding. Assistant Rendered/Raw choices remain meaningful; Tool cards have one formatted body with a JSON action and no Default mode toggle. Opening and closing the inspector do not alter Timeline disclosure, card identity, or viewport state. The dialog portals to the page overlay boundary and owns only presentation/copy/editor resources, not Session fetching or authorization.
+[2026-10-14] Debug info and Timeline JSON inspection use one shared, read-only Monaco dialog rather than inline JSON modes. Opening or explicitly refreshing captures the complete JSON without truncation; level-2 initial folding keeps the outer object and first-layer fields readable while deeper content remains available through Monaco folding, Find, and full-text Copy. Ordinary stream/theme updates do not recapture or reset manual folding. Assistant Rendered/Raw choices remain meaningful; Tool cards have one formatted body with a JSON action and no Default mode toggle. Opening and closing the inspector do not alter Timeline disclosure, card identity, or viewport state. The dialog portals to the page overlay boundary and owns only presentation/copy/editor resources, not Session fetching or authorization. [2026-12-10] The dialog is now the [shared file viewer](./webui-file-viewer.md#d-webui-file-viewer), which keeps these rules for in-memory JSON.

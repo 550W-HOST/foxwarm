@@ -163,6 +163,7 @@ const zh: Translation<typeof en> = {
   'timeline.files.file': '文件',
   'timeline.files.preview': '预览 {name}',
   'timeline.files.download': '下载 {name}',
+  'timeline.files.view': '查看 {name}',
   'timeline.files.open': '打开 {name}',
   'timeline.files.downloadImage': '下载图片附件',
   'timeline.files.fileUnavailable': '文件不可用',

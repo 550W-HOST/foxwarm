@@ -28,7 +28,7 @@ import {
 } from './chatShared'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import { toolActivitySummary, toolActivityTarget } from '../../../shared/src/toolActivity'
 import { shouldUseStreamingToolPlaceholder } from '../../../shared/src/webuiToolRendering'
 import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
@@ -40,6 +40,7 @@ import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
 import { withLeadingExecLink } from './execLinks'
 import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
+import { useCodeLinkMenu } from './CodeLinkMenu'
 import ThreadLineButton from './ThreadLineButton'
 import { formatCompactDuration } from '../usageTiming'
 import type { SessionSearchMatch } from './chatSessionSearch'
@@ -364,8 +365,9 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
 }) {
   useI18n()
   const pathFade = useThreadCardOverflowFade<HTMLSpanElement>('right', collapsed)
+  const codeLinks = useCodeLinkMenu(onOpenCodeFile)
   const displayPath = typeof filePath === 'string' ? filePath : t('tools.pathUnavailable')
-  const canOpenCode = !collapsed && typeof filePath === 'string' && !!onOpenCodeFile && (!!target || !!normalizeCodePath(filePath))
+  const canOpenCode = !collapsed && typeof filePath === 'string' && !!codeLinks.activate && (!!target || !!normalizeCodePath(filePath))
   const layoutClass = collapsed
     ? 'foxwarm-tool-code-path-collapsed min-w-0 max-w-full truncate whitespace-nowrap'
     : 'min-w-0 max-w-full whitespace-normal break-words'
@@ -379,7 +381,8 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
   return (
     <span className={layoutClass}>
       {prefix}
-      <CodeFileLink label={displayPath} lines={definedLines} target={target} onOpen={onOpenCodeFile} className={pathClass}>{displayPath}</CodeFileLink>
+      <CodeFileLink label={displayPath} lines={definedLines} target={target} onActivate={codeLinks.activate!} className={pathClass}>{displayPath}</CodeFileLink>
+      {codeLinks.element}
     </span>
   )
 })
@@ -1085,7 +1088,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           )}
         </div>
       )}
-      {jsonSnapshot !== null && <JsonInspectorDialog text={jsonSnapshot} onClose={() => setJsonSnapshot(null)} />}
+      {jsonSnapshot !== null && <FileViewerDialog title="JSON" content={{ kind: 'text', text: jsonSnapshot, language: 'json' }} onClose={() => setJsonSnapshot(null)} />}
     </div>
   )
 })

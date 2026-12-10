@@ -49,7 +49,7 @@ import WebSearchCard from './WebSearchCard'
 import { uniqueWebSearchCitations } from './webSearchCitations'
 import { getPartWebSearchAction, type WebSearchAction } from '../webSearchAction'
 import ContextBlockCard, { getContextBlockMetaFromMessage } from './ContextBlockCard'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import { useThreadCardOverflowFade } from './useThreadCardOverflowFade'
 import { useThreadCardHeightTransition } from './useThreadCardHeightTransition'
 import CommitMarkerCard, { type OpenCodeCommitHandler } from './CommitMarkerCard'
@@ -62,6 +62,7 @@ import {
   type OpenCodeFileHandler,
 } from './ToolTimelineItems'
 import { CodeLinkBaseProvider, useCodeLinkBase, useHasCodeLinkBases } from './CodeFileLink'
+import { useCodeLinkMenu } from './CodeLinkMenu'
 import { withLeadingExecLink } from './execLinks'
 import ThreadLineButton from './ThreadLineButton'
 import PastedTextBlock from './PastedTextBlock'
@@ -788,6 +789,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
   useI18n()
   const mobileUi = useMobileChatViewport()
   const linkBase = useCodeLinkBase(message)
+  const codeLinks = useCodeLinkMenu(onOpenCodeFile)
   const [viewMode, setViewMode] = useState<ViewMode>('rendered')
   const displayedViewMode = searchReveal ? 'rendered' : viewMode
   const [copied, setCopied] = useState(false)
@@ -868,7 +870,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
                 artifactSessionId={sessionId}
                 streaming={!!message.__meta?.streaming}
                 linkBase={linkBase}
-                onOpenCodeFile={onOpenCodeFile}
+                onCodeLink={codeLinks.activate}
               />
             ) : segment.kind === 'commit' ? (
               <div key={`commit-${index}-${segment.target.commitId}`} data-search-exclude className="contents"><CommitMarkerCard target={segment.target} onOpen={onOpenCodeCommit} /></div>
@@ -883,7 +885,8 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
           <pre className="foxwarm-assistant-message-raw max-w-full whitespace-pre-wrap break-words font-mono text-sm text-fw-text-strong">{text}</pre>
         )}
       </div>
-      {jsonSnapshot !== null && <JsonInspectorDialog text={jsonSnapshot} onClose={() => setJsonSnapshot(null)} />}
+      {jsonSnapshot !== null && <FileViewerDialog title="JSON" content={{ kind: 'text', text: jsonSnapshot, language: 'json' }} onClose={() => setJsonSnapshot(null)} />}
+      {codeLinks.element}
     </div>
   )
 })

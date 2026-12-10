@@ -161,6 +161,7 @@ export default {
   'timeline.files.file': 'File',
   'timeline.files.preview': 'Preview {name}',
   'timeline.files.download': 'Download {name}',
+  'timeline.files.view': 'View {name}',
   'timeline.files.open': 'Open {name}',
   'timeline.files.downloadImage': 'Download image attachment',
   'timeline.files.fileUnavailable': 'File unavailable',

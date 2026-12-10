@@ -78,6 +78,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Fact promotion | 事实提升 | User decision, 2026-12-07 |
 | Stale (a proposal that no longer applies) | 已过期 | User decision, 2026-12-07 |
 | Accept (a proposal) / accepted | 接受 / 已接受 | Proposed |
+| View (a file) / Rendered, Source (Markdown views) | 查看 / 渲染、源码 | Coordinator decision |
+| Open in new tab | 在新标签页中打开 | Coordinator decision |
 | Reject (a proposal) / rejected | 驳回 / 已驳回 | Proposed, as for approval requests |
 | Note (a proposal kind handed off as a Task) | 备忘 | Proposed |
 | Agent family (Agents linked by inheritance) | Agent 家族 | Proposed |

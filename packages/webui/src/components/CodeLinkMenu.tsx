@@ -1,0 +1,135 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Check, Code2, Copy, Download, ExternalLink, Eye } from 'lucide-react'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import FileViewerDialog from './FileViewerDialog'
+import { copyTextToClipboard } from './chatShared'
+import { readCodeLink, type CodeLinkActivate, type CodeLinkData, type OpenCodeFileHandler } from './CodeFileLink'
+import { downloadNodeFile, fileBaseName, nativeFilePath, nodeFileUrl, statNodeFile, type NodeFileRef, type NodeFileStat } from '../nodeFiles'
+import { normalizeCodePath } from '../vscodeWeb'
+import { useI18n } from '../i18n/react'
+
+const stopPropagation = (event: { stopPropagation: () => void }) => event.stopPropagation()
+
+type OpenMenu = { anchor: HTMLElement; link: CodeLinkData; file: NodeFileRef | null; keyboard: boolean }
+
+const fileOf = (link: CodeLinkData): NodeFileRef | null => {
+  const path = link.target ? normalizeCodePath(link.target.resolvedPath) : null
+  return link.target && path ? { nodeId: link.target.nodeId, path } : null
+}
+
+/**
+ * The file-link menu shared by reply file links and expanded tool paths
+ * ([D-webui-file-link-menu]): View, Open in Code, Download, Copy path and Open in a new tab for a
+ * file; Open in Code and Copy path for a directory. `activate` is undefined without an app Code
+ * handler; `element` renders the menu and the viewer it opens.
+ */
+export function useCodeLinkMenu(onOpen: OpenCodeFileHandler | undefined): { activate: CodeLinkActivate | undefined; element: ReactNode } {
+  const [menu, setMenu] = useState<OpenMenu | null>(null)
+  const [viewing, setViewing] = useState<{ file: NodeFileRef; size?: number; anchor: HTMLElement } | null>(null)
+  const activate = useCallback<CodeLinkActivate>((anchor, keyboard) => {
+    const link = readCodeLink(anchor)
+    if (link) setMenu({ anchor, link, file: fileOf(link), keyboard })
+  }, [])
+  // The menu and viewer are portaled; their clicks must not reach the card or reply around the link.
+  const element = (menu || viewing) && <span className="contents" onClick={stopPropagation}>
+    {menu && <CodeLinkMenu key={`${menu.link.target?.nodeId}\n${menu.link.target?.resolvedPath}\n${menu.link.label}`} menu={menu} onOpen={onOpen}
+      onView={(file, size) => setViewing({ file, size, anchor: menu.anchor })}
+      onClose={() => setMenu(null)} />}
+    {viewing && <NodeFileViewer file={viewing.file} size={viewing.size} returnFocus={viewing.anchor} onClose={() => setViewing(null)} />}
+  </span>
+  return { activate: onOpen ? activate : undefined, element }
+}
+
+function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
+  menu: OpenMenu
+  onOpen: OpenCodeFileHandler | undefined
+  onView: (file: NodeFileRef, size?: number) => void
+  onClose: () => void
+}) {
+  const { t } = useI18n()
+  const { anchor, link, file, keyboard } = menu
+  // Until the Node answers, file actions are present but disabled; a directory drops them.
+  const [stat, setStat] = useState<NodeFileStat | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [download, setDownload] = useState<'idle' | 'pending' | string>('idle')
+  const request = useRef<AbortController | null>(null)
+  const closeTimer = useRef<number | null>(null)
+  useEffect(() => {
+    if (!file) return
+    const controller = new AbortController()
+    statNodeFile(file, controller.signal).then(result => { if (!controller.signal.aborted) setStat(result) }, () => {})
+    return () => {
+      controller.abort()
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current)
+    }
+  }, [file?.nodeId, file?.path])
+  const close = useCallback(() => {
+    onClose()
+    // Keyboard users return to the link; a pointer press elsewhere keeps its own focus.
+    const active = document.activeElement
+    if (anchor.isConnected && (!active || active === document.body || active.closest('[role="menu"]'))) anchor.focus({ preventScroll: true })
+  }, [anchor, onClose])
+  const path = file ? nativeFilePath(file.path) : /^(?:\/|[A-Za-z]:[\\/])/.test(link.label) ? link.label : null
+  const isDirectory = stat?.kind === 'directory'
+  const pending = !!file && stat === null
+  const entries = useMemo<ContextMenuEntry[]>(() => {
+    const fileEntries = (key: 'view' | 'download' | 'newTab'): ContextMenuEntry[] => !file || isDirectory ? [] : key === 'view'
+      ? [{ key, label: t('fileViewer.link.view'), icon: <Eye size={15} />, disabled: pending, onSelect: () => onView(file, stat?.size) }]
+      : key === 'download'
+        ? [{
+            key, icon: <Download size={15} />, keepOpen: true, danger: download !== 'idle' && download !== 'pending',
+            label: download === 'pending' ? t('fileViewer.link.downloading') : download !== 'idle' ? download : t('fileViewer.link.download'),
+            disabled: pending || download === 'pending',
+            onSelect: () => {
+              const controller = new AbortController()
+              request.current = controller
+              setDownload('pending')
+              downloadNodeFile(file, controller.signal).then(() => { if (!controller.signal.aborted) close() }, error => {
+                if (!controller.signal.aborted) setDownload(error instanceof Error && error.message ? error.message : t('timeline.files.downloadUnavailable'))
+              })
+            },
+          }]
+        : [{ key, label: t('fileViewer.link.newTab'), icon: <ExternalLink size={15} />, disabled: pending, onSelect: () => { window.open(nodeFileUrl(file, { inline: true }), '_blank', 'noopener,noreferrer') } }]
+    return [
+      ...fileEntries('view'),
+      { key: 'code', label: t('fileViewer.link.openInCode'), icon: <Code2 size={15} />, disabled: !onOpen, onSelect: () => onOpen?.(link.label, link.lines, link.target) },
+      ...fileEntries('download'),
+      ...(path ? [{
+        key: 'copy', keepOpen: true, icon: copied ? <Check size={15} /> : <Copy size={15} />,
+        label: copied ? t('common.copied') : t('fileViewer.link.copyPath'),
+        onSelect: () => {
+          void copyTextToClipboard(path).then(() => {
+            setCopied(true)
+            closeTimer.current = window.setTimeout(close, 700)
+          }, () => {})
+        },
+      }] : []),
+      ...fileEntries('newTab'),
+    ]
+  }, [file, isDirectory, pending, stat, download, copied, path, link, onOpen, onView, close, t])
+  return <ContextMenu open anchor={anchor} preferredPlacement="bottom-start" focusOnOpen={keyboard} entries={entries} onClose={close} />
+}
+
+/** The shared viewer for a file on a Node, reached through Code's read route. */
+export function NodeFileViewer({ file, size, returnFocus, onClose }: { file: NodeFileRef; size?: number; returnFocus?: HTMLElement | null; onClose: () => void }) {
+  const [download, setDownload] = useState<{ pending: boolean; error: string }>({ pending: false, error: '' })
+  const { t } = useI18n()
+  const request = useRef<AbortController | null>(null)
+  useEffect(() => () => request.current?.abort(), [])
+  const onDownload = () => {
+    if (request.current) return
+    const controller = new AbortController()
+    request.current = controller
+    setDownload({ pending: true, error: '' })
+    downloadNodeFile(file, controller.signal).then(() => {
+      if (!controller.signal.aborted) setDownload({ pending: false, error: '' })
+    }, error => {
+      if (!controller.signal.aborted) setDownload({ pending: false, error: error instanceof Error && error.message ? error.message : t('timeline.files.downloadUnavailable') })
+    }).finally(() => { if (request.current === controller) request.current = null })
+  }
+  const url = nodeFileUrl(file)
+  return <FileViewerDialog title={fileBaseName(file.path)} subtitle={nativeFilePath(file.path)} returnFocus={returnFocus}
+    content={{ kind: 'file', url, size }}
+    openHref={nodeFileUrl(file, { inline: true })}
+    onDownload={onDownload} downloadPending={download.pending} downloadError={download.error} onClose={onClose} />
+}

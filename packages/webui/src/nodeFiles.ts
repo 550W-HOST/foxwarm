@@ -1,0 +1,55 @@
+import { API_BASE_PATH } from './config'
+import { normalizeCodePath } from './vscodeWeb'
+import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './components/downloadShared'
+
+/**
+ * A file or directory on a Node, as the file-link menu and the file viewer reach it: through the
+ * administrator's Code file routes (`/api/vscode-web/fs/*`), which take the slash form of a path
+ * (`/C:/dir` for a Windows drive path).
+ */
+export type NodeFileRef = { nodeId: string; path: string }
+
+export type NodeFileStat = { kind: 'file' | 'directory' | 'unknown'; size?: number }
+
+const query = (file: NodeFileRef, extra?: Record<string, string>) =>
+  new URLSearchParams({ nodeId: file.nodeId, path: normalizeCodePath(file.path) ?? file.path, ...extra }).toString()
+
+/** The file's bytes; `inline` asks for the browser-rendered raw view (new tab). */
+export const nodeFileUrl = (file: NodeFileRef, options?: { inline?: boolean }) =>
+  `${API_BASE_PATH}/vscode-web/fs/read-file?${query(file, options?.inline ? { inline: '1' } : undefined)}`
+
+/** File, directory or unknown (unreadable, missing, or an answer without a type). */
+export async function statNodeFile(file: NodeFileRef, signal?: AbortSignal): Promise<NodeFileStat> {
+  try {
+    const response = await fetch(`${API_BASE_PATH}/vscode-web/fs/stat?${query(file)}`, { credentials: 'same-origin', signal })
+    if (!response.ok) return { kind: 'unknown' }
+    const stat = await response.json().catch(() => null) as { type?: unknown; size?: unknown } | null
+    const type = typeof stat?.type === 'number' ? stat.type : 0
+    const size = typeof stat?.size === 'number' && Number.isFinite(stat.size) ? stat.size : undefined
+    return { kind: type & 2 ? 'directory' : type & 1 ? 'file' : 'unknown', ...(size !== undefined ? { size } : {}) }
+  } catch (error) {
+    if (signal?.aborted) throw error
+    return { kind: 'unknown' }
+  }
+}
+
+/** A path as its own platform writes it: `/C:/dir/file` is `C:\dir\file`. */
+export const nativeFilePath = (path: string): string =>
+  /^\/[A-Za-z]:(?:\/|$)/.test(path) ? (path.slice(1).replaceAll('/', '\\') || path) : path
+
+export const fileBaseName = (path: string): string => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path
+
+/**
+ * Downloads a Node file. A file on the Main server takes the signed download route, which streams
+ * any size; other Nodes go through the Code read route (cookie-authenticated, Code's size limit).
+ */
+export async function downloadNodeFile(file: NodeFileRef, signal?: AbortSignal): Promise<void> {
+  const fileName = fileBaseName(file.path)
+  if (file.nodeId === 'master') {
+    const native = /^\/[A-Za-z]:(?:\/|$)/.test(file.path) ? file.path.slice(1) : file.path
+    const signed = await requestPathDownloadUrl(buildPathDownloadUrl(native, { fileName }), signal)
+    if (!signal?.aborted) triggerBrowserDownload(signed, fileName)
+    return
+  }
+  triggerBrowserDownload(nodeFileUrl(file), fileName)
+}

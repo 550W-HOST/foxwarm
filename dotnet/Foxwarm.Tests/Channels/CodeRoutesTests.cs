@@ -117,4 +117,53 @@ public sealed class CodeRoutesTests
             (await f.Client.GetAsync("/vscode-web/static/missing.js")).StatusCode
         );
     }
+
+    [Fact]
+    public async Task Inline_read_serves_a_sandboxed_document_typed_by_extension()
+    {
+        await using var f = await Fixture.Create();
+        var html = Path.Combine(f.Work, "report.html");
+        await File.WriteAllTextAsync(html, "<script>document.title='x'</script>");
+        var pdf = Path.Combine(f.Work, "paper.pdf");
+        await File.WriteAllTextAsync(pdf, "%PDF-1.4");
+        var notes = Path.Combine(f.Work, "notes.unknownext");
+        await File.WriteAllTextAsync(notes, "plain words");
+        var binary = Path.Combine(f.Work, "data.bin");
+        await File.WriteAllBytesAsync(binary, [1, 0, 2, 3]);
+        using var anonymous = new HttpClient { BaseAddress = f.Client.BaseAddress };
+        Assert.Equal(
+            HttpStatusCode.Unauthorized,
+            (await anonymous.GetAsync(f.Fs("read-file", html) + "&inline=1")).StatusCode
+        );
+
+        async Task<HttpResponseMessage> Inline(string path)
+        {
+            var response = await f.Client.GetAsync(f.Fs("read-file", path) + "&inline=1");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("nosniff", response.Headers.GetValues("X-Content-Type-Options").Single());
+            return response;
+        }
+
+        using var page = await Inline(html);
+        Assert.Equal("text/html", page.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("inline", page.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.StartsWith("sandbox", page.Headers.GetValues("Content-Security-Policy").Single());
+        Assert.DoesNotContain(
+            "allow-same-origin",
+            page.Headers.GetValues("Content-Security-Policy").Single()
+        );
+        using var document = await Inline(pdf);
+        Assert.Equal("application/pdf", document.Content.Headers.ContentType!.MediaType);
+        Assert.False(document.Headers.Contains("Content-Security-Policy"));
+        using var text = await Inline(notes);
+        Assert.Equal("text/plain", text.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("inline", text.Content.Headers.ContentDisposition!.DispositionType);
+        using var other = await Inline(binary);
+        Assert.Equal("application/octet-stream", other.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", other.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal([1, 0, 2, 3], await other.Content.ReadAsByteArrayAsync());
+        using var plain = await f.Client.GetAsync(f.Fs("read-file", html));
+        Assert.Equal("application/octet-stream", plain.Content.Headers.ContentType!.MediaType);
+        Assert.Null(plain.Content.Headers.ContentDisposition);
+    }
 }

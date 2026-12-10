@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { BookOpen, ChevronDown, ChevronRight, ExternalLink, FileText, FolderOpen, Pencil, Save, ShieldCheck } from 'lucide-react'
 import YAML from 'yaml'
 import SimpleCodeEditor from './SimpleCodeEditor'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import { API_BASE_PATH } from '../config'
 import { agentRulesYamlModelUri } from '../yamlConfigSchemas'
 import type { AgentMemoryFile, AgentRegistryEntry } from './SystemAgents'
@@ -109,7 +109,7 @@ export function FrameworkPromptDialog({ agentId, onClose }: { agentId: string; o
     : prompt && prompt.text === null ? <p className="shrink-0 px-4 py-2 text-xs text-fw-text-muted">{t('systemAgents.framework.none')}</p>
     : prompt?.modelDependent ? <p data-framework-prompt-model={prompt.model || ''} className="shrink-0 border-b border-fw-border-muted px-4 py-2 text-xs text-fw-text-muted">{rich('systemAgents.framework.modelDependent', { model: <span className="font-mono text-fw-text-strong">{prompt.model || prompt.defaultModel || t('systemAgents.framework.noModel')}</span> })}</p>
     : null
-  return <JsonInspectorDialog title={t('systemAgents.framework.title')} text={prompt?.text || ''} language="markdown" loading={!prompt && !error} status={status} onClose={onClose} />
+  return <FileViewerDialog title={t('systemAgents.framework.title')} content={{ kind: 'text', text: prompt?.text || '', language: 'markdown', loading: !prompt && !error }} status={status} onClose={onClose} />
 }
 
 /** The order an Agent's system prompt is built in. Files open in Code. */
