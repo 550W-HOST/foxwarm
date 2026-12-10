@@ -143,11 +143,14 @@ export function NodeFileViewer({ file, size, returnFocus, onClose }: { file: Nod
       if (!controller.signal.aborted) setDownload({ pending: false, error: error instanceof Error && error.message ? error.message : t('timeline.files.downloadUnavailable') })
     }).finally(() => { if (request.current === controller) request.current = null })
   }
+  // The read route's own 413 counts like a stat over the limit: the file may have grown since.
+  const [readTooLarge, setReadTooLarge] = useState(false)
   const url = nodeFileUrl(file)
   const tooLarge = overReadLimit(size)
+  const downloadBlocked = file.nodeId !== 'master' && (readTooLarge || tooLarge)
   return <FileViewerDialog title={fileBaseName(file.path)} subtitle={nativeFilePath(file.path)} returnFocus={returnFocus}
     content={{ kind: 'file', url, size, overReadLimit: tooLarge }}
-    openHref={rawFileViewAvailable() && !tooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
+    openHref={rawFileViewAvailable() && !tooLarge && !readTooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
     onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
-    downloadUnavailable={nodeDownloadOverLimit(file, size) ? overLimitReason(t) : undefined} onClose={onClose} />
+    downloadUnavailable={downloadBlocked ? overLimitReason(t) : undefined} onReadTooLarge={() => setReadTooLarge(true)} onClose={onClose} />
 }

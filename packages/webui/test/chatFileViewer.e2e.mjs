@@ -37,7 +37,12 @@ before(async () => {
       '/work/demo/README.md': '# Read me\\n\\nSome **bold** text and a list:\\n\\n- one\\n- two\\n',
       '/work/demo/data.json': '{"name":"demo","id":9007199254740993,"n":1e400,"items":[1,2,3],"nested":{"ok":true}}',
       '/work/demo/paper.pdf': '%PDF-1.4\\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\ntrailer << /Root 1 0 R >>\\n%%EOF\\n',
-      '/work/demo/scan.dat': 'junk\\n%PDF-1.4\\n1 0 obj << >> endobj\\n%%EOF\\n',
+      '/work/demo/scan.dat': '%PDF-1.4\\n1 0 obj << >> endobj\\n%%EOF\\n',
+      // Text that mentions a signature, and a text file under a binary-sounding name.
+      '/work/demo/header-guide.json': '{"format":"PDF","prefix":"%PDF-"}',
+      '/work/demo/libm.so': '/* GNU ld script */\\nOUTPUT_FORMAT(elf64-x86-64)\\nGROUP ( /lib/x86_64-linux-gnu/libm.so.6 AS_NEEDED ( /lib/x86_64-linux-gnu/libmvec.so.1 ) )\\n',
+      // Nesting whose indented form would be many times its size.
+      '/work/demo/deep.json': '['.repeat(3000) + ']'.repeat(3000),
       '/work/demo/chart.png': image,
       '/work/demo/archive.zip': new Uint8Array([80, 75, 3, 4, 0, 0, 0, 0, 1, 2]),
       '/work/demo/big.log': big,
@@ -46,7 +51,9 @@ before(async () => {
     }
     const directories = new Set(['/work/demo/src'])
     // A file on another Node, over Code's 50 MiB read limit.
-    const remote = { '/srv/remote/huge.iso': 60 * 1024 * 1024 }
+    const remote = { '/srv/remote/huge.iso': 60 * 1024 * 1024, '/srv/remote/growing.log': 50 * 1024 * 1024 }
+    // Under the limit at stat, over it by the time it is read.
+    const grown = new Set(['/srv/remote/growing.log'])
     window.__fixture = { codeOpened: [], opened: [], copied: [], downloads: [], requests: [], holdSign: false, releaseSign: null }
     // Fixtures bundle the plain-text editor fallback; mainHostFileViewer.e2e.mjs covers Monaco.
     window.editorText = () => document.querySelector('[data-file-viewer] textarea')?.value ?? ''
@@ -60,10 +67,10 @@ before(async () => {
       row('user', [{ text: 'Show me the files.' }]),
       row('model', [{ functionCall: { id: 'read-1', name: 'read', args: { filePath: 'notes.txt', startLine: 2, endLine: 3 } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-1', name: 'read', response: { content: 'line 2\\nline 3' }, __meta: { resolvedPaths: [{ raw: 'notes.txt', resolved: '/work/demo/notes.txt', nodeId: 'master' }], placementAfter: { node: 'master', cwd: '/work/demo' } } } }]),
-      row('model', [{ text: 'Files: [notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat) and [the sources](src).' }]),
+      row('model', [{ text: 'Files: [notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat), [guide](header-guide.json), [libm](libm.so), [deep](deep.json), [missing](missing.pdf) and [the sources](src).' }]),
       row('model', [{ functionCall: { id: 'read-2', name: 'read', args: { filePath: '/srv/remote/huge.iso', node: 'remote' } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-2', name: 'read', response: { content: 'binary' }, __meta: { resolvedPaths: [{ raw: '/srv/remote/huge.iso', resolved: '/srv/remote/huge.iso', nodeId: 'remote' }], placementAfter: { node: 'remote', cwd: '/srv/remote' } } } }]),
-      row('model', [{ text: 'The disk image is [huge.iso](/srv/remote/huge.iso) on the other Node.' }]),
+      row('model', [{ text: 'The disk image is [huge.iso](/srv/remote/huge.iso) and the log [growing.log](/srv/remote/growing.log) on the other Node.' }]),
       row('model', [{ functionCall: { id: 'send-1', name: 'send_file', args: { filePath: '/srv/out/report.md' } } }, { functionCall: { id: 'send-2', name: 'send_file', args: { filePath: '/srv/out/bundle.bin' } } }]),
       row('tool', [
         { functionResponse: { tool_use_id: 'send-1', name: 'send_file', response: { fileDelivery: delivery('d-report', 'report.md', 'text/markdown', '/srv/out/report.md') } } },
@@ -83,13 +90,15 @@ before(async () => {
         if (path in files) return Response.json({ type: 1, size: (typeof files[path] === 'string' ? new TextEncoder().encode(files[path]) : files[path]).length })
         return Response.json({ error: 'missing' }, { status: 404 })
       }
+      if (url.pathname.endsWith('/vscode-web/fs/read-file') && url.searchParams.get('nodeId') === 'remote' && grown.has(path)) return Response.json({ error: 'File is too large' }, { status: 413 })
       if (url.pathname.endsWith('/vscode-web/fs/read-file') || url.pathname.endsWith('/download')) return path in files ? body(files[path]) : Response.json({ error: 'missing' }, { status: 404 })
       if (url.pathname.endsWith('/download/sign')) {
         if (window.__fixture.holdSign) await new Promise(resolve => { window.__fixture.releaseSign = resolve })
         return Response.json({ url: '/download?signed=1&path=' + encodeURIComponent(JSON.parse(init.body).path) })
       }
       if (url.pathname.endsWith('/framework-prompt')) return Response.json({ text: '# Framework prompt\\n\\nYou are **helpful**.', modelDependent: false, model: null, defaultModel: null })
-      if (url.pathname.endsWith('/debug-file')) return new Response('{"resolvedPath":"/data/fixture.json","payload":{"note":"debug payload","counter":9007199254740993,"history":[]}}', { headers: { 'Content-Type': 'application/json' } })
+      // The stored first row carries a value the client's copy (parsed from JSON) can't hold.
+      if (url.pathname.endsWith('/debug-file')) return new Response('{"resolvedPath":"/data/fixture.json","payload":{"note":"debug payload","counter":9007199254740993,"history":[{"role":"user","parts":[{"text":"Show me the files."}],"__meta":{"seq":1,"timestamp":1700000001000,"invoiceId":9007199254740993}}]}}', { headers: { 'Content-Type': 'application/json' } })
       return Response.json(url.pathname.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.pathname.includes('/models') ? { models: [] }
         : url.pathname.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -327,20 +336,64 @@ test('System › Agents and Debug info use the shared viewer', async () => {
   assert.match(copied, /\n {4}"counter": 9007199254740993,\n/)
   assert.match(copied, /"resolvedSessionFilePath": "\/data\/fixture.json"/)
   assert.match(copied, /\n {4}"history": \[\n/)
+  // History keeps the client's rows; a row the file has is its stored text.
+  assert.match(copied, /"invoiceId": 9007199254740993/)
+  assert.match(copied, /"text": "Reference answer"/)
   await closeViewer()
 })
 
-test('PDF and other binary formats go to the download page, also when their bytes are ASCII', async () => {
+test('the content decides text or binary: an ASCII PDF is binary, text that mentions a signature or has a binary-sounding name is text', async () => {
   await load()
-  const before = (await fixture()).requests.filter(request => request.includes('read-file') && request.includes('paper.pdf')).length
   await viewFile('paper.pdf')
   await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback] [data-file-viewer-new-tab]')
-  // Known by its extension: not read at all.
-  assert.equal((await fixture()).requests.filter(request => request.includes('read-file') && request.includes('paper.pdf')).length, before)
   await closeViewer()
-  // Known by its signature, whatever its name.
+  // The signature at offset 0 decides, whatever the name.
   await viewFile('scan.dat')
   await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback]')
+  await closeViewer()
+  await viewFile('header-guide.json')
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-kind="json"]') && editorText().includes('"prefix": "%PDF-"'))
+  await closeViewer()
+  await viewFile('libm.so')
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-kind="text"]') && editorText().startsWith('/* GNU ld script */'))
+  await closeViewer()
+})
+
+test('a missing file reads as unavailable, whatever its extension', async () => {
+  await load()
+  await page.$eval(replyLink('missing.pdf'), element => element.scrollIntoView({ block: 'center' }))
+  await page.click(replyLink('missing.pdf'))
+  // The stat fails, so the file actions stay available and View reports the read.
+  await page.waitForFunction(() => { const view = document.querySelector('[role="menu"] [data-context-menu-key="view"]'); return view && !view.disabled })
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  await page.waitForSelector('[data-file-viewer-kind="error"] [data-file-viewer-fallback]')
+  assert.equal(await page.$eval('[data-file-viewer-fallback] [role="alert"]', element => element.textContent), 'File unavailable')
+  assert.ok((await fixture()).requests.some(request => request.includes('read-file') && request.includes('missing.pdf')))
+  await closeViewer()
+})
+
+test('JSON whose indented form would exceed the budget shows its source text', async () => {
+  await load()
+  await viewFile('deep.json')
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-kind="json"]') && editorText().length > 0)
+  assert.equal(await page.evaluate(() => editorText()), '['.repeat(3000) + ']'.repeat(3000))
+  await page.click('[data-file-viewer-copy]')
+  await page.waitForFunction(() => window.__fixture.copied.at(-1)?.length === 6000)
+  await closeViewer()
+})
+
+test('a read that answers 413 disables a remote Download like a stat over the limit', async () => {
+  await load()
+  const link = replyLink('/srv/remote/growing.log')
+  await openMenu(link)
+  // 50 MiB at stat: not over the limit yet.
+  assert.deepEqual((await menuKeys()).filter(item => item.disabled), [])
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  await page.waitForSelector('[data-file-viewer-kind="error"] [data-file-viewer-fallback]')
+  assert.equal(await page.$eval('[data-file-viewer-fallback] [role="alert"]', element => element.textContent), 'This file is too large to preview.')
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-fallback] [data-file-viewer-download]')?.disabled === true)
+  assert.equal(await page.$eval('[data-file-viewer-download-unavailable]', element => element.textContent), 'Over the 50 MB limit')
+  assert.equal(await page.$('[data-file-viewer-new-tab]'), null)
   await closeViewer()
 })
 

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 const bundle = await build({ entryPoints: [new URL('../src/jsonFormat.ts', import.meta.url).pathname], bundle: true, platform: 'node', format: 'esm', write: false })
-const { formatJson, jsonObjectMembers, jsonObjectText } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
+const { formatJson, formatBudget, jsonArrayElements, jsonObjectMembers, jsonObjectText } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString('base64')}`)
 
 test('formatting keeps every number, string and literal as written', () => {
   const source = '{"id":9007199254740993,"n":1e400,"z":-0,"f":1.50,"s":"a\\u00e9\\"b","e":[],"o":{},"l":[true,null,{"x":0.1E-2}]}'
@@ -46,4 +46,22 @@ test('object members keep their source text and compose back without loss', () =
   assert.equal(jsonObjectMembers('{"a":'), null)
   assert.deepEqual([...jsonObjectMembers('{"a":1,"b":2,"a":3}')], [['a', '3'], ['b', '2']])
   assert.equal(jsonObjectText([['a"b', '9007199254740993'], ['c', '{}']]), '{"a\\"b":9007199254740993,"c":{}}')
+})
+
+test('formatting stops at its output budget instead of growing with the square of the depth', () => {
+  const deep = '['.repeat(3000) + ']'.repeat(3000)
+  assert.equal(formatJson(deep), null)
+  // Shallow documents stay well inside the default budget.
+  const wide = JSON.stringify(Array.from({ length: 20000 }, (_, index) => ({ id: index, name: 'item ' + index })))
+  const formatted = formatJson(wide)
+  assert.ok(formatted && formatted.length < formatBudget(wide.length))
+  assert.equal(formatJson('[[1]]', 2, 8), null)
+  assert.equal(formatJson('[[1]]', 2, 100), '[\n  [\n    1\n  ]\n]')
+})
+
+test('array elements keep their source text', () => {
+  assert.deepEqual(jsonArrayElements('[ {"seq":1,"n":9007199254740993} , [1,[2]], "a,]" ,null]'), ['{"seq":1,"n":9007199254740993}', '[1,[2]]', '"a,]"', 'null'])
+  assert.deepEqual(jsonArrayElements('[]'), [])
+  assert.equal(jsonArrayElements('{"a":1}'), null)
+  assert.equal(jsonArrayElements('[1,'), null)
 })

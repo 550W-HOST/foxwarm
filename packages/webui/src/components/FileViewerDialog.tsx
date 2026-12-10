@@ -34,7 +34,7 @@ export type FileViewerContent =
 
 type Loaded =
   | { state: 'loading' }
-  | { state: 'error'; message: string }
+  | { state: 'error'; message: string; tooLarge?: boolean }
   | { state: 'binary'; size?: number }
   | { state: 'text'; text: string; shownBytes: number; size?: number; truncated: boolean }
 
@@ -47,27 +47,13 @@ const extensionOf = (name: string) => /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCa
 export const fileImageMime = (name: string, mimeType?: string): string | null =>
   isSafeImagePreviewMime(mimeType) ? mimeType!.toLowerCase() : !mimeType || mimeType === 'application/octet-stream' ? RASTER_EXTENSIONS[extensionOf(name)] ?? null : null
 
-// Formats that are never text, whatever their bytes look like: a PDF without compressed streams,
-// for one, is valid ASCII. These go straight to the download (and new tab) page.
-const BINARY_EXTENSIONS = new Set([
-  'pdf', 'zip', 'gz', 'tgz', 'bz2', 'xz', 'zst', '7z', 'rar', 'tar', 'jar', 'war', 'apk', 'ipa', 'whl', 'nupkg', 'deb', 'rpm', 'dmg', 'iso',
-  'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub', 'doc', 'xls', 'ppt',
-  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi',
-  'avif', 'bmp', 'ico', 'tif', 'tiff', 'heic', 'psd', 'woff', 'woff2', 'ttf', 'otf',
-  'exe', 'dll', 'so', 'dylib', 'o', 'a', 'class', 'wasm', 'pyc', 'sqlite', 'db',
-])
-const BINARY_MIME_TYPES = new Set(['application/pdf', 'application/zip', 'application/gzip', 'application/x-tar', 'application/x-7z-compressed', 'application/vnd.rar', 'application/x-rar-compressed', 'application/x-bzip2', 'application/x-xz', 'application/wasm'])
-const isBinaryFormat = (name: string, mimeType?: string) => {
-  const mime = mimeType?.toLowerCase().split(';')[0].trim()
-  return BINARY_EXTENSIONS.has(extensionOf(name)) || (!!mime && (BINARY_MIME_TYPES.has(mime) || /^(audio|video|font)\//.test(mime) || (mime.startsWith('image/') && mime !== 'image/svg+xml')))
-}
 const ascii = (value: string) => Array.from(value, char => char.charCodeAt(0))
-const PDF_SIGNATURE = ascii('%PDF-')
-const ZIP_SIGNATURES = [ascii('PK\x03\x04'), ascii('PK\x05\x06')]
-const startsWith = (bytes: Uint8Array, signature: number[], at = 0) => signature.every((byte, index) => bytes[at + index] === byte)
-/** Signatures of binary formats that can pass the text check. A PDF header may follow up to 1 KiB of junk. */
-const hasBinarySignature = (bytes: Uint8Array) => ZIP_SIGNATURES.some(signature => startsWith(bytes, signature))
-  || Array.from({ length: Math.min(bytes.length, 1024) }, (_, at) => at).some(at => bytes[at] === 0x25 && startsWith(bytes, PDF_SIGNATURE, at))
+// Binary formats whose leading bytes can still pass the text check: a PDF without compressed
+// streams is valid ASCII. Only a signature at the start of the file counts; text may mention one.
+const BINARY_SIGNATURES = [ascii('%PDF-'), ascii('PK\x03\x04'), ascii('PK\x05\x06')]
+const startsWith = (bytes: Uint8Array, signature: number[]) => signature.every((byte, index) => bytes[index] === byte)
+/** A file is binary by its content: a NUL byte in its first 8 KiB, or a binary signature at offset 0. */
+const looksBinary = (bytes: Uint8Array) => bytes.subarray(0, SNIFF_BYTES).includes(0) || BINARY_SIGNATURES.some(signature => startsWith(bytes, signature))
 
 const textKind = (name: string, mimeType?: string): 'markdown' | 'json' | 'text' => {
   const extension = extensionOf(name)
@@ -76,28 +62,46 @@ const textKind = (name: string, mimeType?: string): 'markdown' | 'json' | 'text'
   return 'text'
 }
 
-async function failure(response: Response): Promise<string> {
-  if (response.status === 404) return translate('timeline.files.fileUnavailable')
-  if (response.status === 413) return translate('fileViewer.tooLarge')
+async function failure(response: Response): Promise<Loaded> {
+  if (response.status === 404) return { state: 'error', message: translate('timeline.files.fileUnavailable') }
+  if (response.status === 413) return { state: 'error', message: translate('fileViewer.tooLarge'), tooLarge: true }
   const payload = await response.json().catch(() => null) as { error?: unknown } | null
-  return typeof payload?.error === 'string' && payload.error ? payload.error : translate('fileViewer.loadFailed')
+  return { state: 'error', message: typeof payload?.error === 'string' && payload.error ? payload.error : translate('fileViewer.loadFailed') }
 }
 
-/** Reads at most `TEXT_PREVIEW_BYTES` of the file and decides whether it is UTF-8 text. */
+const concat = (chunks: Uint8Array[], limit: number) => {
+  const bytes = new Uint8Array(Math.min(limit, chunks.reduce((sum, chunk) => sum + chunk.length, 0)))
+  let offset = 0
+  for (const chunk of chunks) {
+    if (offset >= bytes.length) break
+    const part = chunk.subarray(0, bytes.length - offset)
+    bytes.set(part, offset)
+    offset += part.length
+  }
+  return bytes
+}
+
+/** Reads at most `TEXT_PREVIEW_BYTES` of the file and decides from its content whether it is UTF-8 text. */
 async function readTextPrefix(url: string, size: number | undefined, signal: AbortSignal): Promise<Loaded> {
   const response = await fetch(url, { credentials: 'same-origin', signal })
-  if (!response.ok) return { state: 'error', message: await failure(response) }
+  if (!response.ok) return failure(response)
   const length = Number(response.headers.get('Content-Length'))
   const chunks: Uint8Array[] = []
   let total = 0
   let ended = false
   if (response.body) {
     const reader = response.body.getReader()
+    let sniffed = false
     while (total <= TEXT_PREVIEW_BYTES) {
       const { done, value } = await reader.read()
       if (done) { ended = true; break }
       chunks.push(value)
       total += value.length
+      // A binary file is known from its first 8 KiB; the rest isn't read.
+      if (!sniffed && total >= SNIFF_BYTES) {
+        sniffed = true
+        if (looksBinary(chunks.length === 1 ? chunks[0] : concat(chunks, SNIFF_BYTES))) break
+      }
     }
     if (!ended) void reader.cancel().catch(() => {})
   } else {
@@ -107,17 +111,10 @@ async function readTextPrefix(url: string, size: number | undefined, signal: Abo
     ended = true
   }
   const shownBytes = Math.min(total, TEXT_PREVIEW_BYTES)
-  const bytes = new Uint8Array(shownBytes)
-  let offset = 0
-  for (const chunk of chunks) {
-    if (offset >= shownBytes) break
-    const part = chunk.subarray(0, shownBytes - offset)
-    bytes.set(part, offset)
-    offset += part.length
-  }
+  const bytes = concat(chunks, shownBytes)
   const truncated = !ended || total > TEXT_PREVIEW_BYTES
   const known = size ?? (Number.isFinite(length) && length > 0 ? length : ended ? total : undefined)
-  if (bytes.subarray(0, SNIFF_BYTES).includes(0) || hasBinarySignature(bytes)) return { state: 'binary', size: known }
+  if (looksBinary(bytes)) return { state: 'binary', size: known }
   try {
     // A cut inside a multi-byte character is not an error: `stream` leaves it pending.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated })
@@ -146,6 +143,8 @@ interface Props {
   downloadError?: string
   /** The raw file for the browser to render itself. */
   openHref?: string
+  /** The read route answered 413: the file is over its size limit (it may have grown since a stat). */
+  onReadTooLarge?: () => void
   /** Where focus returns on close, when the element that opened the viewer is gone (a menu item). */
   returnFocus?: HTMLElement | null
 }
@@ -167,7 +166,7 @@ export default function FileViewerDialog(props: Props) {
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus }: Props) {
+function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -217,27 +216,26 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     return () => document.removeEventListener('keydown', keydown, true)
   }, [])
 
-  const binaryFormat = content.kind === 'file' && isBinaryFormat(title, content.mimeType)
   const overLimit = content.kind === 'file' && !!content.overReadLimit
+  const onReadTooLargeRef = useRef(onReadTooLarge)
+  onReadTooLargeRef.current = onReadTooLarge
   useEffect(() => {
     if (fileUrl === null) return
     if (overLimit) {
       setLoaded({ state: 'error', message: translate('fileViewer.tooLarge') })
       return
     }
-    if (binaryFormat) {
-      setLoaded({ state: 'binary', size: fileSize })
-      return
-    }
     const controller = new AbortController()
     setLoaded({ state: 'loading' })
     readTextPrefix(fileUrl, fileSize, controller.signal).then(result => {
-      if (!controller.signal.aborted) setLoaded(result)
+      if (controller.signal.aborted) return
+      setLoaded(result)
+      if (result.state === 'error' && result.tooLarge) onReadTooLargeRef.current?.()
     }, error => {
       if (!controller.signal.aborted) setLoaded({ state: 'error', message: error instanceof Error && error.message ? error.message : translate('fileViewer.loadFailed') })
     })
     return () => controller.abort()
-  }, [fileUrl, fileSize, binaryFormat, overLimit, snapshotVersion])
+  }, [fileUrl, fileSize, overLimit, snapshotVersion])
 
   const memoryText = content.kind === 'text' ? content.text : null
   useEffect(() => { if (memoryText !== null) setLoaded({ state: 'text', text: memoryText, shownBytes: 0, truncated: false }) }, [memoryText])

@@ -32,35 +32,53 @@ const isValid = (text: string) => {
   try { JSON.parse(text); return true } catch { return false }
 }
 
+/** The default output budget: indentation grows with depth, so deep nesting can multiply the size. */
+export const formatBudget = (length: number) => 3 * length + 64 * 1024
+
 /**
  * Indents JSON text without changing any value: every string, number and literal keeps its exact
- * source spelling. Returns null for text that isn't valid JSON.
+ * source spelling. Returns null, and never throws, for text that isn't valid JSON or whose
+ * indented form would exceed `budget` characters; callers then show the source text.
  */
-export function formatJson(text: string, indent = 2): string | null {
-  if (!isValid(text)) return null
-  const list = tokens(text)
-  const pad = (depth: number) => '\n' + ' '.repeat(depth * indent)
-  let out = ''
-  let depth = 0
-  for (let index = 0; index < list.length; index++) {
-    const token = list[index].text
-    if (token === '{' || token === '[') {
-      const next = list[index + 1]?.text
-      if (next === (token === '{' ? '}' : ']')) { out += token + next; index++; continue }
-      depth++
-      out += token + pad(depth)
-    } else if (token === '}' || token === ']') {
-      depth--
-      out += pad(depth) + token
-    } else if (token === ',') {
-      out += ',' + pad(depth)
-    } else if (token === ':') {
-      out += ': '
-    } else {
-      out += token
+export function formatJson(text: string, indent = 2, budget = formatBudget(text.length)): string | null {
+  try {
+    if (!isValid(text)) return null
+    const list = tokens(text)
+    const out: string[] = []
+    let length = 0
+    let depth = 0
+    const push = (value: string) => { out.push(value); length += value.length }
+    const pad = () => {
+      push('\n')
+      push(' '.repeat(depth * indent))
     }
+    for (let index = 0; index < list.length; index++) {
+      const token = list[index].text
+      if (token === '{' || token === '[') {
+        const next = list[index + 1]?.text
+        if (next === (token === '{' ? '}' : ']')) { push(token + next); index++ } else {
+          depth++
+          push(token)
+          pad()
+        }
+      } else if (token === '}' || token === ']') {
+        depth--
+        pad()
+        push(token)
+      } else if (token === ',') {
+        push(',')
+        pad()
+      } else if (token === ':') {
+        push(': ')
+      } else {
+        push(token)
+      }
+      if (length > budget) return null
+    }
+    return out.join('')
+  } catch {
+    return null
   }
-  return out
 }
 
 /**
@@ -90,6 +108,30 @@ export function jsonObjectMembers(text: string): Map<string, string> | null {
     if (list[index]?.text === ',') index++
   }
   return members
+}
+
+/** The exact source text of each element of a JSON array, or null when the text isn't one. */
+export function jsonArrayElements(text: string): string[] | null {
+  if (!isValid(text)) return null
+  const list = tokens(text)
+  if (list[0]?.text !== '[') return null
+  const elements: string[] = []
+  let index = 1
+  while (index < list.length && list[index].text !== ']') {
+    const first = list[index]
+    let depth = 0
+    let last = first
+    for (; index < list.length; index++) {
+      const token = list[index]
+      if (token.punct && depth === 0 && (token.text === ',' || token.text === ']')) break
+      if (token.text === '{' || token.text === '[') depth++
+      else if (token.text === '}' || token.text === ']') depth--
+      last = token
+    }
+    elements.push(text.slice(first.start, last.end))
+    if (list[index]?.text === ',') index++
+  }
+  return elements
 }
 
 /**

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import type { Message } from './chatShared'
 import FileViewerDialog from './FileViewerDialog'
-import { formatJson, jsonObjectMembers, jsonObjectText } from '../jsonFormat'
+import { formatJson, jsonArrayElements, jsonObjectMembers, jsonObjectText } from '../jsonFormat'
 import { useI18n } from '../i18n/react'
 
 export type SessionDebugSource = {
@@ -53,11 +53,34 @@ async function fetchSessionFilePayload(sessionId: string, signal: AbortSignal): 
   }
 }
 
+/** A stored message's `__meta.seq`, read from its source text. */
+const storedSeq = (row: string): number | null => {
+  const meta = jsonObjectMembers(row)?.get('__meta')
+  const seq = meta ? jsonObjectMembers(meta)?.get('seq') : undefined
+  return seq !== undefined && /^\d+$/.test(seq) ? Number(seq) : null
+}
+
+/**
+ * The rows the client holds, in its order. A row the Session file also has (same `__meta.seq`)
+ * is that row's stored text; the others (not yet stored, or without a seq) are serialized.
+ */
+function historyText(messages: Message[], stored: string | undefined): string {
+  const rows = new Map<number, string>()
+  for (const row of (stored ? jsonArrayElements(stored) : null) ?? []) {
+    const seq = storedSeq(row)
+    if (seq !== null) rows.set(seq, row)
+  }
+  return '[' + messages.map(message => {
+    const seq = message.__meta?.seq
+    return (typeof seq === 'number' ? rows.get(seq) : undefined) ?? JSON.stringify(message)
+  }).join(',') + ']'
+}
+
 // Composed as JSON text rather than one object: a parse/serialize round trip of the Session file
 // would change values it can't represent (large integers, out-of-range numbers).
 function buildSessionDebugSnapshotText(source: SessionDebugSource, fileData: SessionFileData): string {
   const payload = new Map(fileData.payload ?? [])
-  payload.set('history', JSON.stringify(source.messages))
+  payload.set('history', historyText(source.messages, payload.get('history')))
   const text = jsonObjectText([
     ['sessionId', JSON.stringify(source.sessionId)],
     ['sessionDisplayName', JSON.stringify(source.sessionDisplayName || null)],
