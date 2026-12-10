@@ -19,8 +19,13 @@ import {
 } from '../modelsYamlCompletions'
 import { MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
 
-/** Milliseconds before a language-server request is given up; the first one waits for the worker to start. */
-const REQUEST_TIMEOUT_MS = 10_000
+/**
+ * Milliseconds before a language-server request is given up. lsp-client applies the same limit to
+ * its `initialize` request, which also waits for the worker's script to download and start; a
+ * timed-out initialize leaves assistance off for the page, so the limit allows a slow connection.
+ * A live server answers in milliseconds.
+ */
+const REQUEST_TIMEOUT_MS = 60_000
 
 let client: LSPClient | null = null
 

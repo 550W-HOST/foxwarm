@@ -386,5 +386,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
 
 const ignoreChange = () => {}
 
-const focusableIn = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], textarea, input, [tabindex="0"]'))
-  .filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0)
+// The code editor's text is its contenteditable content element, which Tab reaches although its
+// `tabIndex` property reads -1.
+const focusableIn = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], textarea, input, [tabindex="0"], [contenteditable]:not([contenteditable="false"])'))
+  .filter(element => (element.tabIndex >= 0 || (element.isContentEditable && !element.hasAttribute('tabindex'))) && element.getClientRects().length > 0)

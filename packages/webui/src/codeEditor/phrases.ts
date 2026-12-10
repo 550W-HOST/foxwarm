@@ -22,6 +22,8 @@ export function codeEditorPhrases(): Record<string, string> {
     go: t('editor.phrase.go'),
     'Folded lines': t('editor.phrase.foldedLines'),
     'Unfolded lines': t('editor.phrase.unfoldedLines'),
+    // Between the line numbers of a folded range: "Folded lines 3 to 10."
+    to: t('editor.phrase.to'),
     'Fold line': t('editor.phrase.foldLine'),
     'Unfold line': t('editor.phrase.unfoldLine'),
     'folded code': t('editor.phrase.foldedCode'),

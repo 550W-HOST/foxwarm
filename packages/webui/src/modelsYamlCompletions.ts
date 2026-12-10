@@ -430,14 +430,18 @@ export function createModelsYamlCompletionSupport(
     const listedModels = await getProviderModels(remoteContext.providerKey, remoteContext.connection)
     // A closed or superseded completion discards the late list; the cache keeps it for the next one.
     if (context.aborted || listedModels.length === 0) return null
-    const latestDoc = context.view?.state.doc ?? state.doc
-    const latestContext = latestDoc === state.doc ? remoteContext : getProviderModelCompletionContext(latestDoc.toString(), pos)
+    // Typing may have continued while the list loaded. The result stays in the request's
+    // coordinates: the completion state maps it through the later edits and filters it by
+    // `validFor`. It is dropped only when the cursor is no longer in the same provider's scalar.
+    const latestState = context.view?.state ?? state
+    const latestContext = latestState.doc === state.doc
+      ? remoteContext
+      : getProviderModelCompletionContext(latestState.doc.toString(), latestState.selection.main.head)
     if (
       !latestContext
       || latestContext.providerKey !== remoteContext.providerKey
       || !connectionsEqual(latestContext.connection, remoteContext.connection)
       || latestContext.replaceStartOffset !== remoteContext.replaceStartOffset
-      || latestContext.replaceEndOffset !== remoteContext.replaceEndOffset
     ) return null
     return {
       from: remoteContext.replaceStartOffset,

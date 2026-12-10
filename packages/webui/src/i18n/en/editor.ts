@@ -23,6 +23,7 @@ export default {
   'editor.phrase.go': 'go',
   'editor.phrase.foldedLines': 'Folded lines',
   'editor.phrase.unfoldedLines': 'Unfolded lines',
+  'editor.phrase.to': 'to',
   'editor.phrase.foldLine': 'Fold line',
   'editor.phrase.unfoldLine': 'Unfold line',
   'editor.phrase.foldedCode': 'folded code',

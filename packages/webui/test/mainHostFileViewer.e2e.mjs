@@ -84,6 +84,15 @@ async function pass(page, mode) {
   await view(page, 'notes.txt#L2-L3')
   await page.waitForSelector('[data-file-viewer-kind="text"] [data-editor-ready="true"] .cm-lineNumbers')
   await until(async () => (await editorText(page)).includes('line 1: a longer line'), 'editor text')
+  // Tab runs through the toolbar and the text: from Close into the editor, then around.
+  const focused = selector => page.evaluate(selector => !!document.activeElement?.matches(selector), selector)
+  await page.focus('[data-file-viewer] button[aria-label="Close"]')
+  await page.keyboard.press('Tab')
+  assert(await focused('[data-file-viewer] .cm-content'), 'Tab from Close reaches the text')
+  await page.keyboard.press('Tab')
+  assert(await focused('[data-file-viewer] [data-file-viewer-wrap]'), 'Tab from the text wraps to the first control')
+  await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
+  assert(await focused('[data-file-viewer] .cm-content'), 'Shift+Tab from the first control reaches the text')
   await shot(page, `viewer-text-${mode}`)
   await close(page)
 
@@ -165,6 +174,16 @@ try {
   await until(async () => (await editorText(page)).includes('"sessionId"'), 'debug JSON')
   // Inspector JSON opens folded to level 2: the outer object and its first-level fields stay visible.
   assert(await page.$('[data-file-viewer] .cm-foldPlaceholder'), 'debug JSON folded to level 2')
+  // The folding covers the whole snapshot, not only the part parsed first: no deeper line shows,
+  // at the top or at the end.
+  const deepLines = () => page.$$eval('[data-file-viewer] .cm-line', lines => lines.filter(line => /^ {3,}/.test(line.textContent)).map(line => line.textContent.slice(0, 60)))
+  assert.deepEqual(await deepLines(), [], 'only the outer object and its fields show')
+  await page.focus('[data-file-viewer] .cm-content')
+  await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
+  await until(async () => (await page.$$eval('[data-file-viewer] .cm-line', lines => lines.at(-1)?.textContent)) === '}', 'end of the snapshot')
+  assert.deepEqual(await deepLines(), [], 'deep content near the end is folded too')
+  const lastLine = await page.$$eval('[data-file-viewer] .cm-lineNumbers .cm-gutterElement', items => Math.max(...items.map(item => Number(item.textContent) || 0)))
+  assert(lastLine > 150, 'a realistic snapshot: ' + lastLine + ' lines')
   await shot(page, 'viewer-debug-light')
   await close(page)
 

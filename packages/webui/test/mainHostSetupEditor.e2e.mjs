@@ -6,7 +6,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
@@ -93,10 +93,12 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
   const provider = createServer((request, response) => {
     listRequests.push(`${request.method} ${request.url}`)
     response.setHeader('content-type', 'application/json')
-    response.end(JSON.stringify({ object: 'list', data: ['gpt-6.1-terra', 'gpt-6.2-sol', 'o9-mini'].map(id => ({ id, object: 'model' })) }))
+    // Under /slow/ the list takes long enough to keep typing while it loads.
+    setTimeout(() => response.end(JSON.stringify({ object: 'list', data: ['gpt-6.1-terra', 'gpt-6.2-sol', 'o9-mini'].map(id => ({ id, object: 'model' })) })), request.url.startsWith('/slow/') ? 800 : 0)
   })
   provider.listen(0, '127.0.0.1'); await once(provider, 'listening')
   const baseUrl = `http://127.0.0.1:${provider.address().port}/v1`
+  const slowBaseUrl = `http://127.0.0.1:${provider.address().port}/slow/v1`
   const fixture = await createHostFixture('setup-editor', {
     onPage: page => page.evaluateOnNewDocument(light => {
       if (!localStorage.getItem('foxwarm_theme_selection_v3')) localStorage.setItem('foxwarm_theme_selection_v3', light)
@@ -167,6 +169,22 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     await page.keyboard.press('Escape')
     await page.waitForFunction(label => !document.querySelector(`[aria-label="${label}"] .cm-search`), {}, LABEL.config)
 
+    // A config file with Windows line endings: Refresh loads it over a longer draft with the cursor
+    // past its LF length, the editor shows it without extra lines, and an edit saves with CRLF.
+    const configPath = join(fixture.data, 'state/config.yaml')
+    const configFile = (await readFile(configPath, 'utf8')).replace(/\r\n/g, '\n')
+    assert(configFile.endsWith('\n') && configFile.split('\n').length > 3, configFile)
+    await setDocument(page, 'config', configFile + '#\n|')
+    const crlf = configFile.replace(/\n/g, '\r\n')
+    await writeFile(configPath, crlf)
+    await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Refresh')?.click())
+    await until(async () => (await editorText(page, 'config')) === configFile, 'CRLF file shown as its lines')
+    await page.focus(textbox('config'))
+    await page.keyboard.down('Control'); await page.keyboard.press('End'); await page.keyboard.up('Control')
+    await page.keyboard.type('# edited')
+    await page.keyboard.down('Control'); await page.keyboard.press('KeyS'); await page.keyboard.up('Control')
+    await until(async () => (await readFile(configPath, 'utf8')) === crlf + '# edited', 'edited config saved with CRLF')
+
     // Models: providerType enum with punctuation, the models-specific branch, local keys and
     // provider model IDs.
     await openSection(page, 'models')
@@ -198,6 +216,21 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     await until(async () => (await diagnostics(page, 'models')).length === 2, 'models diagnostics')
     await sleep(300)
     assert.equal(await markerCount(page, 'models'), 2)
+
+    // Typing on while the provider's model list loads still gets the listed models, filtered.
+    listRequests.length = 0
+    await setDocument(page, 'models', `providers:\n  slow:\n    providerType: openai-responses\n    baseUrl: ${slowBaseUrl}\n    apiKey: synthetic-key\n    models:\n      - |`)
+    await page.keyboard.type('g')
+    await sleep(150)
+    await page.keyboard.type('pt')
+    const typedOn = await until(async () => {
+      const labels = await page.$$eval('.cm-tooltip-autocomplete li', rows => rows.map(row => row.querySelector('.cm-completionLabel')?.textContent.trim()))
+      return labels.includes('gpt-6.1-terra') && labels
+    }, 'provider models after typing on', 15000)
+    // Schema keys of a model object may match `gpt` too; the provider's list is filtered by it.
+    assert(typedOn.includes('gpt-6.2-sol') && !typedOn.includes('o9-mini'), typedOn.join())
+    assert.deepEqual(listRequests, ['GET /slow/v1/models'])
+    await dismiss(page)
 
     // The first key replaces a bottom-to-top selection.
     await setDocument(page, 'models', 'providers:\n  alpha: beta\n  gamma: delta|')

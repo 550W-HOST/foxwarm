@@ -24,6 +24,7 @@ const zh: Translation<typeof en> = {
   'editor.phrase.go': '转到',
   'editor.phrase.foldedLines': '已折叠行',
   'editor.phrase.unfoldedLines': '已展开行',
+  'editor.phrase.to': '至',
   'editor.phrase.foldLine': '折叠此行',
   'editor.phrase.unfoldLine': '展开此行',
   'editor.phrase.foldedCode': '已折叠的代码',

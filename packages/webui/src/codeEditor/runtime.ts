@@ -16,11 +16,11 @@ import {
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
 import {
   bracketMatching,
-  ensureSyntaxTree,
   foldable,
   foldEffect,
   foldGutter,
   foldKeymap,
+  forceParsing,
   HighlightStyle,
   indentOnInput,
   indentUnit,
@@ -128,8 +128,10 @@ export async function loadEditorLanguage(language: string | undefined, fileName:
 
 /** Folds every foldable range at nesting `level` (1 = outermost), like Monaco's fold-level action. */
 function foldToLevel(view: EditorView, level: number) {
+  // Parse the whole document into the view's state first: the initial parse stops after the
+  // visible part, and `foldable` reads the tree stored in the state it is given.
+  forceParsing(view, view.state.doc.length, 5000)
   const { state } = view
-  ensureSyntaxTree(state, state.doc.length, 5000)
   const effects = []
   const openEnds: number[] = []
   for (let number = 1; number <= state.doc.lines; number += 1) {
@@ -167,6 +169,10 @@ function countDiagnostics(state: EditorState) {
   return count
 }
 
+/** The editor's text uses `\n`; a value's line break style is kept for what it hands back. */
+const normalizeLineBreaks = (text: string) => text.replace(/\r\n?/g, '\n')
+const lineBreakOf = (text: string) => text.includes('\r\n') ? '\r\n' : '\n'
+
 export function createCodeEditor(options: CodeEditorOptions) {
   const theme = new Compartment()
   const phrases = new Compartment()
@@ -174,6 +180,8 @@ export function createCodeEditor(options: CodeEditorOptions) {
   const wrapping = new Compartment()
   const language = new Compartment()
   let diagnostics = 0
+  // A file with Windows line endings is edited as LF text and handed back with CRLF, as it came.
+  let lineBreak = lineBreakOf(options.value)
 
   const editingExtensions = (readOnly: boolean): Extension => readOnly
     ? EditorState.readOnly.of(true)
@@ -210,7 +218,7 @@ export function createCodeEditor(options: CodeEditorOptions) {
         options.extensions ?? [],
         EditorView.updateListener.of((update) => {
           if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(controlledValue))) {
-            options.onChange(update.state.doc.toString())
+            options.onChange(update.state.doc.sliceString(0, update.state.doc.length, lineBreak))
           }
           const count = countDiagnostics(update.state)
           if (count !== diagnostics) {
@@ -231,8 +239,11 @@ export function createCodeEditor(options: CodeEditorOptions) {
     /**
      * A parent-driven value: the changed span and the complete previous selection (each range's
      * anchor and head, clamped to the new length) in one transaction ([D-editor-controlled-selection]).
+     * The comparison, the change and the selection all use the editor's LF text.
      */
-    setValue(value: string) {
+    setValue(incoming: string) {
+      lineBreak = lineBreakOf(incoming)
+      const value = normalizeLineBreaks(incoming)
       const current = view.state.doc.toString()
       if (current === value) return
       const shorter = Math.min(current.length, value.length)
