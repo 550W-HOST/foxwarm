@@ -29,6 +29,13 @@ internal sealed record PreviewItem(
     // A label shared by a run of adjacent items, shown once before the run with the
     // run's sequence range (for example the blocks covering those messages).
     string? Section = null,
+    // Section with long block chains elided, used when the full label would crowd
+    // out the item's text.
+    string? CompactSection = null,
+    // Navigation lines shown after the heading (blocks around a search hit), complete
+    // and elided; the renderer drops them before it drops the item's text.
+    string? Navigation = null,
+    string? CompactNavigation = null,
     // A list entry whose clipped body is expected (block summaries in a navigation
     // list) ends with an ellipsis only, without a truncation notice line.
     bool QuietTruncation = false

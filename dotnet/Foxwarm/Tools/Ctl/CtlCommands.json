@@ -1399,7 +1399,7 @@
           "name": "previewLength",
           "type": "number",
           "kind": "flag",
-          "help": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
+          "help": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. An opened B#N shows its own summary in full outside this budget. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
         },
         {
           "name": "contentFilter",

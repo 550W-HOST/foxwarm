@@ -89,7 +89,7 @@ public sealed class RecallActiveExclusionTests
         Assert.Contains("violet archived decision", session);
         // The raw hit spans msg 1-3; msg 3 is still in the active history and is dropped.
         Assert.Contains("full hit msg#1-3; selected msg#1-2; omitted 1 message(s)]", session);
-        Assert.Contains("[msg#1-2 covered by B#1 (L1, in context)]", session);
+        Assert.Contains("[msg#1-2 in raw span of B#1 (L1, in context)]", session);
         Assert.DoesNotContain("violet active tail", session);
         // The block summary itself is in the active history.
         Assert.DoesNotContain("violet block summary already in context", session);

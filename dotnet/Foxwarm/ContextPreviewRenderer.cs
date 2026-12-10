@@ -152,9 +152,45 @@ internal sealed partial class ContextPreviewRenderer
             && (exclude is null || !exclude.IsMatch(search));
     }
 
-    private string? RenderItem(PreviewItem item, int max)
+    /// <summary>Whether text passes this renderer's content filters; true without filters.</summary>
+    internal bool Passes(string text) => Matches(text);
+
+    // Navigation lines (a run label before the item, block labels after its heading)
+    // give way to the body: complete, then with long chains elided, then left out.
+    private string? RenderItem(
+        PreviewItem item,
+        int max,
+        string? lead = null,
+        string? compactLead = null
+    )
     {
-        var prefix = item.Heading.Length > 0 ? item.Heading + "\n" : "";
+        if (lead is null && item.Navigation is null)
+            return RenderItem(item, max, "", "", Math.Min(20, item.Body.Length));
+        var wanted = Math.Min(item.Body.Length, Math.Max(120, max * 2 / 5));
+        return RenderItem(item, max, lead ?? "", item.Navigation ?? "", wanted)
+            ?? RenderItem(
+                item,
+                max,
+                compactLead ?? lead ?? "",
+                item.CompactNavigation ?? item.Navigation ?? "",
+                wanted
+            )
+            // A run label stays: without it the item would read as part of the previous run.
+            ?? RenderItem(item, max, compactLead ?? lead ?? "", "", Math.Min(20, item.Body.Length));
+    }
+
+    private string? RenderItem(
+        PreviewItem item,
+        int max,
+        string lead,
+        string navigation,
+        int minBody
+    )
+    {
+        var prefix =
+            (lead.Length > 0 ? lead + "\n" : "")
+            + (item.Heading.Length > 0 ? item.Heading + "\n" : "")
+            + (navigation.Length > 0 ? navigation + "\n" : "");
         var folded = detail != "full" && !string.IsNullOrEmpty(item.OmittedTools);
         var toolMatch = Active && folded && Matches(item.OmittedTools!);
         string Notice(bool truncated) =>
@@ -175,7 +211,7 @@ internal sealed partial class ContextPreviewRenderer
             usable = max - prefix.Length - note.Length - 1;
         }
         // Keep an explicit omission notice rather than presenting a budget excerpt as the full body.
-        if (usable < Math.Min(20, item.Body.Length))
+        if (usable < minBody)
             return null;
         var body = truncated
             ? (Active ? Snippet(item.Body, usable) : Clip(item.Body, usable))
@@ -421,61 +457,85 @@ internal sealed partial class ContextPreviewRenderer
         }
         var prefix = Prefix(242);
         var output = prefix.Length > 0 ? prefix + "\n\n" : "";
-        string Omission(PreviewItem[] rows)
+        string Omission(IReadOnlyList<PreviewItem> rows)
         {
-            var first = rows[0];
-            var last = rows[^1];
+            var seqs = rows.Select(row => row.Sequence).ToArray();
+            // A trailing run keeps its range; items skipped in between are listed.
+            var trailing =
+                matched.Length >= rows.Count && matched[^rows.Count..].SequenceEqual(rows);
             var range =
-                first.Sequence is { } seq && last.Sequence is { } end ? $" (#{seq}–#{end})" : "";
-            return $"[{rows.Length} item(s){range} not displayed: previewLength budget {budget}.]";
+                seqs.Any(seq => seq is null) ? ""
+                : trailing ? $" (#{seqs[0]}–#{seqs[^1]})"
+                : " ("
+                    + string.Join(", ", seqs.Take(6).Select(seq => $"#{seq}"))
+                    + (seqs.Length > 6 ? ", …" : "")
+                    + ")";
+            return $"[{rows.Count} item(s){range} not displayed: previewLength budget {budget}.]";
         }
-        string? Section(int index)
+        // A run label is printed before the first displayed item of its run.
+        (string Full, string Compact)? Section(int index, string? previous)
         {
             var label = matched[index].Section;
-            if (label is null || index > 0 && matched[index - 1].Section == label)
+            if (label is null || label == previous)
                 return null;
+            var compact = matched[index].CompactSection ?? label;
             var run = matched
                 .Skip(index)
                 .TakeWhile(item => item.Section == label)
                 .Select(item => item.Sequence)
                 .OfType<long>()
                 .ToArray();
-            return run.Length == 0 ? $"[{label}]" : $"[{SeqRange(run.Min(), run.Max())} {label}]";
+            return run.Length == 0
+                ? ($"[{label}]", $"[{compact}]")
+                : (
+                    $"[{SeqRange(run.Min(), run.Max())} {label}]",
+                    $"[{SeqRange(run.Min(), run.Max())} {compact}]"
+                );
         }
-        var omitted = 0;
+        // An item that does not fit is skipped; later, shorter items are still tried.
+        var skipped = new List<PreviewItem>();
+        var tail = 0;
+        var shown = -1;
         for (var index = 0; index < matched.Length; index++)
         {
             var remaining = matched.Length - index;
             var available = contentBudget - output.Length;
             if (available <= 120)
             {
-                omitted = remaining;
+                tail = remaining;
                 break;
             }
-            var reserve = remaining > 1 ? Omission(matched[(index + 1)..]).Length + 2 : 0;
-            var section = Section(index);
+            var pending = skipped.Concat(matched[(index + 1)..]).ToArray();
+            var reserve = pending.Length > 0 ? Omission(pending).Length + 2 : 0;
+            // After a skipped item the run label is repeated, so the next item is not
+            // read as part of the range named above it.
+            var section = Section(
+                index,
+                shown >= 0 && shown == index - 1 ? matched[shown].Section : null
+            );
             var separator =
-                index == 0 ? ""
+                shown < 0 ? ""
                 : section is null
                 && detail == "names"
-                && matched[index - 1].ToolOnly
+                && matched[shown].ToolOnly
                 && matched[index].ToolOnly
                     ? "\n"
                 : "\n\n";
-            var lead = section is null ? "" : section + "\n";
             var max = available - separator.Length - reserve;
-            var itemBudget = Math.Min(max, Math.Max(320, max / remaining)) - lead.Length;
-            var item = RenderItem(matched[index], itemBudget);
+            var itemBudget = Math.Min(max, Math.Max(320, max / remaining));
+            var item = RenderItem(matched[index], itemBudget, section?.Full, section?.Compact);
             if (item is null)
             {
-                omitted = remaining;
-                break;
+                skipped.Add(matched[index]);
+                continue;
             }
-            output += separator + lead + item;
+            output += separator + item;
+            shown = index;
         }
-        if (omitted > 0)
+        var notShown = skipped.Concat(matched[^tail..]).ToArray();
+        if (notShown.Length > 0)
         {
-            var note = "\n\n" + Omission(matched[^omitted..]);
+            var note = "\n\n" + Omission(notShown);
             output = Clip(output, contentBudget - note.Length) + note;
         }
         return Clip(output, contentBudget).TrimEnd() + "\n\n" + footer;

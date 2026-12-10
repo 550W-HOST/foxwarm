@@ -37,6 +37,19 @@ internal sealed class ArchiveContextReader(SqliteArchiveMessageStore archive)
     internal ArchiveBlockRecord? Block(long id) =>
         archive.ReadEffectiveBlocksRange(id, id).FirstOrDefault();
 
+    /// <summary>The blocks with these IDs, in the given order. Many IDs are read with one
+    /// range query instead of one query each.</summary>
+    internal IReadOnlyList<ArchiveBlockRecord> Blocks(IReadOnlyList<long> ids)
+    {
+        if (ids.Count <= 32)
+            return ids.Select(Block).OfType<ArchiveBlockRecord>().ToArray();
+        var rows = archive
+            .ReadEffectiveBlocksRange(ids.Min(), ids.Max())
+            .GroupBy(row => row.Id)
+            .ToDictionary(group => group.Key, group => group.First());
+        return ids.Select(id => rows.GetValueOrDefault(id)).OfType<ArchiveBlockRecord>().ToArray();
+    }
+
     internal IReadOnlyList<ArchiveMessageRecord> Messages(long first, long last) =>
         archive.ReadEffectiveMessagesRange(first, last);
 

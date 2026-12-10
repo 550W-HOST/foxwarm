@@ -56,7 +56,7 @@ internal static class ArchiveRecallTool
                       },
                       "previewLength": {
                         "type": "number",
-                        "description": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
+                        "description": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. An opened B#N shows its own summary in full outside this budget. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
                       },
                       "contentFilter": {
                         "type": "string",
@@ -340,7 +340,13 @@ internal static class ArchiveRecallTool
                             sourceAllowed: id =>
                                 manager.VectorCanonicalSourceAllowed(id, scope.Options),
                             filterSources: true,
-                            strict: true
+                            strict: true,
+                            // Labels only: the window already holds the rows selected
+                            // outside the caller's active context.
+                            navigation: new RecallNavigation(
+                                manager.ArchiveReader,
+                                RecallActiveContext.For(source)
+                            )
                         );
                         if (selected.Sources.Count != page.Length)
                             throw new InvalidDataException(
@@ -547,26 +553,26 @@ internal static class ArchiveRecallTool
             }
             if (target.Kind == "blocks")
             {
-                var topology = reader.Topology();
-                var parentOf = ArchiveCoverage.Parents(topology);
-                var frontier = topology.Where(row => !parentOf.ContainsKey(row.Id)).ToArray();
-                var items = frontier
-                    .Select(row =>
-                        reader.Block(row.Id) is { } frontierBlock
-                            ? ArchiveCoverage.ListItem(
-                                ArchiveContextReader.HydrateBlock(owner.Archive, frontierBlock),
-                                ArchiveCoverage.Interleaved(row, topology, parentOf)
+                var index = new ArchiveTopologyIndex(reader.Topology());
+                var frontier = index.Frontier;
+                var items = reader
+                    .Blocks(frontier.Select(row => row.Id).ToArray())
+                    .Select(frontierBlock =>
+                        ArchiveCoverage.ListItem(
+                            ArchiveContextReader.HydrateBlock(owner.Archive, frontierBlock),
+                            index.Interleaved(
+                                index.Row(frontierBlock.Id)
+                                    ?? ArchiveCoverage.Topology(frontierBlock)
                             )
-                            : null
+                        )
                     )
-                    .OfType<PreviewItem>()
                     .ToArray();
                 return Output(
                     BlockListRenderer(args, items.Length)
                         .RenderItems(
                             items,
                             $"Current CTX-BLOCK frontier for session `{id}`, sorted by message range.",
-                            matched => $"{matched} of {frontier.Length} top-level blocks:",
+                            matched => $"{matched} of {frontier.Count} top-level blocks:",
                             "No current CTX-BLOCK frontier blocks matched this lookup.",
                             [Advice("overview")]
                         )
@@ -594,22 +600,14 @@ internal static class ArchiveRecallTool
                 if (target.Kind == "raw-block")
                     target = new("messages", block.RawStartSeq, block.RawEndSeq);
             }
-            // Coverage names the caller's own active context only when it reads its own history.
-            var active = ReferenceEquals(owner, source) || owner.Id == source.Id
-                ? RecallActiveContext.For(source)
-                : null;
-            var coverage = new ArchiveCoverage(owner.Archive, active);
+            // The caller's active context maps through its own lineage caps, so reading a
+            // parent names the inherited rows the caller still has in context.
+            var coverage = new ArchiveCoverage(owner.Archive, RecallActiveContext.For(source));
             if (target.Kind == "block" && block is not null)
             {
-                var topology = reader.Topology();
-                var parentOf = ArchiveCoverage.Parents(topology);
+                var index = new ArchiveTopologyIndex(reader.Topology());
                 IReadOnlyList<ArchiveBlockTopology> Interleaved(ArchiveBlockRecord value) =>
-                    ArchiveCoverage.Interleaved(
-                        topology.FirstOrDefault(row => row.Id == value.Id)
-                            ?? ArchiveCoverage.Topology(value),
-                        topology,
-                        parentOf
-                    );
+                    index.Interleaved(index.Row(value.Id) ?? ArchiveCoverage.Topology(value));
                 var own = ArchiveContextReader.HydrateBlock(owner.Archive, block);
                 // The block's own summary is always complete; the preview budget covers its children.
                 var lead =
@@ -650,7 +648,8 @@ internal static class ArchiveRecallTool
                         + renderer.RenderItems(
                             messages.Select(record => renderer.ArchivedMessage(record, id)).ToArray(),
                             "",
-                            matched => $"Showing {matched} of {messages.Count} source messages:",
+                            matched =>
+                                $"Showing {matched} of {messages.Count} messages in its raw span:",
                             "No source messages matched the requested filters.",
                             [Advice($"msg:B#{block.Id}")]
                         )
@@ -668,18 +667,27 @@ internal static class ArchiveRecallTool
             var available = reader.Stats();
             var labels = coverage.MessageLabels(records);
             if (programmatic)
-                return StructuredExact(id, target, records, available, coverage.Summary(records));
+                return StructuredExact(
+                    id,
+                    target,
+                    records,
+                    available,
+                    coverage.Summary(records, labels)?.Full
+                );
             var header =
                 $"Archived messages for session `{id}` at msg#{target.First}-{target.Last}.";
             if (block is not null)
-                header = $"Messages covered by CTX-BLOCK B#{block.Id}. " + header;
+                header =
+                    $"Raw span of CTX-BLOCK B#{block.Id}; other blocks' messages can interleave. "
+                    + header;
             return Output(
                 renderer.RenderItems(
                     records
                         .Select(record =>
                             renderer.ArchivedMessage(record, id) with
                             {
-                                Section = labels.GetValueOrDefault(record.Seq),
+                                Section = labels.GetValueOrDefault(record.Seq)?.Full,
+                                CompactSection = labels.GetValueOrDefault(record.Seq)?.Compact,
                             }
                         )
                         .ToArray(),
@@ -759,7 +767,7 @@ internal static class ArchiveRecallTool
                 newest ??= record.Seq;
                 oldest = record.Seq;
                 upper = record.Seq - 1;
-                var inContext = active?.HasMessage(record.SessionId, record.Seq) == true;
+                var inContext = active?.HasMessage(record) == true;
                 if (inContext)
                     skipped++;
                 else
@@ -808,7 +816,8 @@ internal static class ArchiveRecallTool
                 hits.Select(hit =>
                         hit.Item with
                         {
-                            Section = labels.GetValueOrDefault(hit.Record.Seq),
+                            Section = labels.GetValueOrDefault(hit.Record.Seq)?.Full,
+                            CompactSection = labels.GetValueOrDefault(hit.Record.Seq)?.Compact,
                         }
                     )
                     .ToArray(),

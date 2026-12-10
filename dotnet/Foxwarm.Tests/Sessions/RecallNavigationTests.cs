@@ -36,20 +36,42 @@ public sealed partial class RecallNavigationTests
 
         var coverage = new ArchiveCoverage(archive, RecallActiveContext.For(f.Owner));
         var labels = coverage.MessageLabels(archive.ReadEffectiveMessagesRange(1, 40));
-        Assert.Equal("covered by B#1 (L1) < B#3 (L2) < B#8 (L3, in context)", labels[1]);
-        Assert.Equal("covered by B#5 (L1) < B#8 (L3, in context)", labels[23]);
-        Assert.Equal("covered by B#4 (L1, in context)", labels[13]);
-        Assert.Equal("covered by B#4 (L1, in context); message in your active context", labels[12]);
-        Assert.Equal("covered by B#6 (L1) < B#7 (L2, in context)", labels[17]);
-        Assert.Equal("in your active context", labels[35]);
+        Assert.Equal("in raw span of B#1 (L1) < B#3 (L2) < B#8 (L3, in context)", labels[1].Full);
+        Assert.Equal("in raw span of B#5 (L1) < B#8 (L3, in context)", labels[23].Full);
+        Assert.Equal("in raw span of B#4 (L1, in context)", labels[13].Full);
+        Assert.Equal(
+            "in raw span of B#4 (L1, in context); message in your active context",
+            labels[12].Full
+        );
+        Assert.Equal("in raw span of B#6 (L1) < B#7 (L2, in context)", labels[17].Full);
+        Assert.Equal("in your active context", labels[35].Full);
 
         var range = await Recall(f.Manager, f.Owner, Target("msg#9-17", 20000));
-        Assert.Contains("[msg#9-10 covered by B#2 (L1) < B#3 (L2) < B#8 (L3, in context)]", range);
-        Assert.Contains("[msg#11 covered by B#4 (L1, in context)]", range);
-        Assert.Contains("[msg#13-15 covered by B#4 (L1, in context)]", range);
-        Assert.Contains("[msg#16-17 covered by B#6 (L1) < B#7 (L2, in context)]", range);
+        Assert.Contains(
+            "[msg#9-10 in raw span of B#2 (L1) < B#3 (L2) < B#8 (L3, in context)]",
+            range
+        );
+        Assert.Contains("[msg#11 in raw span of B#4 (L1, in context)]", range);
+        Assert.Contains("[msg#13-15 in raw span of B#4 (L1, in context)]", range);
+        Assert.Contains("[msg#16-17 in raw span of B#6 (L1) < B#7 (L2, in context)]", range);
         // One label per contiguous group, not per message.
         Assert.Single(System.Text.RegularExpressions.Regex.Matches(range, @"\[msg#16"));
+        // Under the default budget a shown message keeps its own run label.
+        // A message shown after a gap (a skipped item) starts with its run label.
+        var tight = await Recall(f.Manager, f.Owner, Target("msg#9-17"));
+        var lines = tight.Split('\n');
+        long? last = null;
+        for (var index = 0; index < lines.Length; index++)
+        {
+            var match = System.Text.RegularExpressions.Regex.Match(lines[index], @"^\[#(\d+) ");
+            if (!match.Success)
+                continue;
+            var seq = long.Parse(match.Groups[1].Value);
+            if (last is null || seq != last + 1)
+                Assert.StartsWith($"[msg#{seq}", lines[index - 1]);
+            last = seq;
+        }
+        Assert.NotNull(last);
 
         var blocks = await Recall(f.Manager, f.Owner, Target("blocks"));
         Assert.Contains("B#8 L3 raw#1-25 (span; interleaved: B#4, B#7) ", blocks);
@@ -72,14 +94,14 @@ public sealed partial class RecallNavigationTests
         await using var f = await MainToolScriptTests.Fixture.Create();
         await SeedAsync(f.Owner);
         var own = await Recall(f.Manager, f.Owner, Target("msg#29-32", 20000));
-        Assert.Contains("[msg#29-30 covered by B#9 (L1, in context)]", own);
+        Assert.Contains("[msg#29-30 in raw span of B#9 (L1, in context)]", own);
         Assert.Contains("[msg#31-32 in your active context]", own);
 
         var other = await f.Manager.CreateNamedAsync("main", "reader", null, null);
         var read = Target("msg#29-32", 20000);
         read["sessionId"] = f.Owner.Id;
         var foreign = await Recall(f.Manager, other, read);
-        Assert.Contains("[msg#29-30 covered by B#9 (L1)]", foreign);
+        Assert.Contains("[msg#29-30 in raw span of B#9 (L1)]", foreign);
         Assert.Contains("[msg#31-32 in no block]", foreign);
         Assert.DoesNotContain("in context", foreign);
         read["target"] = "B#8";
@@ -89,7 +111,7 @@ public sealed partial class RecallNavigationTests
         var fork = await f.Manager.ForkAsync(f.Owner, "nav-fork");
         var inherited = await Recall(f.Manager, fork, Target("msg#1-2", 20000));
         Assert.Contains(
-            "[msg#1-2 covered by B#1 (L1) < B#3 (L2) < B#8 (L3, in context)]",
+            "[msg#1-2 in raw span of B#1 (L1) < B#3 (L2) < B#8 (L3, in context)]",
             inherited
         );
     }
@@ -102,7 +124,7 @@ public sealed partial class RecallNavigationTests
         var own = await Recall(f.Manager, f.Owner, new JsonObject { ["text_query"] = "needle" });
         Assert.Contains("[Left out 2 result(s) already in your active context.]", own);
         Assert.Contains("skipped 11 in your active context", own);
-        Assert.Contains("[msg#23 covered by B#5 (L1) < B#8 (L3, in context)]", own);
+        Assert.Contains("[msg#23 in raw span of B#5 (L1) < B#8 (L3, in context)]", own);
         Assert.DoesNotContain("[#35 ", own);
         Assert.DoesNotContain("[#38 ", own);
 

@@ -3,28 +3,45 @@ using System.Text.Json;
 
 namespace Foxwarm.Sessions;
 
+/// <summary>Whether an archived message is in the caller's active context.</summary>
+internal enum ActivePresence
+{
+    None,
+
+    /// <summary>The active copy has the archived content: the model can already see it.</summary>
+    Same,
+
+    /// <summary>The active copy was shortened (pruned or truncated) since it was archived.</summary>
+    Changed,
+}
+
 /// <summary>
 /// The caller's own active context, as Archive identities: model-visible raw rows
 /// by sequence and CTX-BLOCK rows by block ID. Effective lineage caps decide which
 /// physical Archive rows those identities name, so a fork's inherited rows count
-/// and a parent's later rows with colliding numbers do not.
+/// and a parent's later rows with colliding numbers do not. A raw row counts as in
+/// context only while its active content equals the archived content.
 /// </summary>
 internal sealed class RecallActiveContext
 {
-    private readonly HashSet<long> seqs;
+    private readonly Dictionary<long, JsonElement> messages;
     private readonly HashSet<long> blocks;
     private readonly Dictionary<string, (long? Messages, long? Blocks)> lineage;
 
     private RecallActiveContext(
-        HashSet<long> seqs,
+        string callerId,
+        Dictionary<long, JsonElement> messages,
         HashSet<long> blocks,
         Dictionary<string, (long?, long?)> lineage
     )
     {
-        this.seqs = seqs;
+        CallerId = callerId;
+        this.messages = messages;
         this.blocks = blocks;
         this.lineage = lineage;
     }
+
+    internal string CallerId { get; }
 
     internal static RecallActiveContext For(SessionOwner caller) =>
         From(caller.HistorySnapshot(), caller.Id, caller.Archive.VectorLineage());
@@ -35,7 +52,7 @@ internal sealed class RecallActiveContext
         IReadOnlyList<ArchiveVectorScope> lineage
     )
     {
-        var seqs = new HashSet<long>();
+        var messages = new Dictionary<long, JsonElement>();
         var blocks = new HashSet<long>();
         foreach (var row in history)
         {
@@ -56,7 +73,7 @@ internal sealed class RecallActiveContext
                 continue;
             }
             if (row.Sequence is long seq)
-                seqs.Add(seq);
+                messages[seq] = row.Data;
         }
         var parts = lineage.ToDictionary(
             part => part.SessionId,
@@ -64,23 +81,94 @@ internal sealed class RecallActiveContext
             StringComparer.Ordinal
         );
         parts.TryAdd(sessionId, (null, null));
-        return new(seqs, blocks, parts);
+        return new(sessionId, messages, blocks, parts);
     }
 
-    internal bool HasMessage(string sourceSessionId, long seq) =>
+    /// <summary>Whether the physical row is part of the caller's own effective history.</summary>
+    internal bool InLineage(string sourceSessionId, long seq) =>
         lineage.TryGetValue(sourceSessionId, out var caps)
-        && (caps.Messages is null || seq <= caps.Messages)
-        && seqs.Contains(seq);
+        && (caps.Messages is null || seq <= caps.Messages);
+
+    internal bool InBlockLineage(string sourceSessionId, long id) =>
+        lineage.TryGetValue(sourceSessionId, out var caps)
+        && (caps.Blocks is null || id <= caps.Blocks);
+
+    internal ActivePresence Presence(ArchiveMessageRecord record)
+    {
+        if (
+            !InLineage(record.SessionId, record.Seq)
+            || !messages.TryGetValue(record.Seq, out var active)
+        )
+            return ActivePresence.None;
+        return SameContent(active, record) ? ActivePresence.Same : ActivePresence.Changed;
+    }
+
+    internal bool HasMessage(ArchiveMessageRecord record) =>
+        Presence(record) == ActivePresence.Same;
 
     internal bool HasBlock(string sourceSessionId, long id) =>
-        lineage.TryGetValue(sourceSessionId, out var caps)
-        && (caps.Blocks is null || id <= caps.Blocks)
-        && blocks.Contains(id);
+        InBlockLineage(sourceSessionId, id) && blocks.Contains(id);
+
+    // Content is the message's role and parts; __meta bookkeeping at any depth is ignored.
+    private static bool SameContent(JsonElement active, ArchiveMessageRecord record)
+    {
+        if (HistoryMessage.Text(active, "role") != record.Role)
+            return false;
+        var archived = record.Message["parts"];
+        if (!active.TryGetProperty("parts", out var parts))
+            return archived is null;
+        return archived is not null && Same(parts, JsonData.SerializeToElement(archived));
+    }
+
+    private static bool Same(JsonElement left, JsonElement right)
+    {
+        if (left.ValueKind != right.ValueKind)
+            return false;
+        switch (left.ValueKind)
+        {
+            case JsonValueKind.Object:
+                var rightCount = 0;
+                foreach (var property in right.EnumerateObject())
+                    if (property.Name != "__meta")
+                        rightCount++;
+                var leftCount = 0;
+                foreach (var property in left.EnumerateObject())
+                {
+                    if (property.Name == "__meta")
+                        continue;
+                    leftCount++;
+                    if (
+                        !right.TryGetProperty(property.Name, out var other)
+                        || !Same(property.Value, other)
+                    )
+                        return false;
+                }
+                return leftCount == rightCount;
+            case JsonValueKind.Array:
+                if (left.GetArrayLength() != right.GetArrayLength())
+                    return false;
+                using (var a = left.EnumerateArray())
+                using (var b = right.EnumerateArray())
+                    while (a.MoveNext() && b.MoveNext())
+                        if (!Same(a.Current, b.Current))
+                            return false;
+                return true;
+            default:
+                return JsonElement.DeepEquals(left, right);
+        }
+    }
+}
+
+/// <summary>A navigation label in two lengths: complete, and with long chains elided.</summary>
+internal sealed record CoverageLabel(string Full, string Compact)
+{
+    internal static CoverageLabel Same(string text) => new(text, text);
 }
 
 /// <summary>
-/// Per-call recall search helper: leaves out sources already in the caller's active
-/// context, counts them, and names the blocks covering the sources it keeps.
+/// Per-call recall search helper: decides which sources are already in the caller's
+/// active context, counts the ones left out, and names the blocks around the sources
+/// it keeps using the tree the caller can navigate.
 /// </summary>
 internal sealed class RecallNavigation(
     Func<string, SqliteArchiveMessageStore> archiveReader,
@@ -92,49 +180,66 @@ internal sealed class RecallNavigation(
     internal bool Excludes => active is not null;
     internal int OmittedActive { get; private set; }
 
-    internal ArchiveCoverage For(string readId)
+    internal ArchiveCoverage For(string sessionId)
     {
-        if (!coverage.TryGetValue(readId, out var value))
-            coverage[readId] = value = new(archiveReader(readId), active);
+        if (!coverage.TryGetValue(sessionId, out var value))
+            coverage[sessionId] = value = new(archiveReader(sessionId), active);
         return value;
     }
 
-    internal bool SkipBlock(string sourceSessionId, long id)
-    {
-        if (active?.HasBlock(sourceSessionId, id) != true)
-            return false;
-        OmittedActive++;
-        return true;
-    }
-
-    internal IReadOnlyList<ArchiveMessageRecord> Outside(
+    // The tree of the searched Session when the scope names one; otherwise the caller's
+    // own tree for rows the caller inherits (a fork's parent rows), else the source's tree.
+    internal ArchiveCoverage ForMessages(
+        string? resolvedSessionId,
+        string sourceId,
         IReadOnlyList<ArchiveMessageRecord> records
     ) =>
-        active is null
-            ? records
-            : records.Where(record => !active.HasMessage(record.SessionId, record.Seq)).ToArray();
+        For(
+            resolvedSessionId
+                ?? (
+                    active is not null
+                    && records.Count > 0
+                    && records.All(record => active.InLineage(record.SessionId, record.Seq))
+                        ? active.CallerId
+                        : sourceId
+                )
+        );
 
-    internal bool SkipMessages(IReadOnlyList<ArchiveMessageRecord> records)
-    {
-        if (
-            active is null
-            || records.Count == 0
-            || !records.All(record => active.HasMessage(record.SessionId, record.Seq))
-        )
-            return false;
-        OmittedActive++;
-        return true;
-    }
+    internal ArchiveCoverage ForBlock(
+        string? resolvedSessionId,
+        string sourceId,
+        ArchiveBlockRecord block
+    ) =>
+        For(
+            resolvedSessionId
+                ?? (
+                    active?.InBlockLineage(block.SessionId, block.Id) == true
+                        ? active.CallerId
+                        : sourceId
+                )
+        );
+
+    internal bool IsActive(ArchiveMessageRecord record) => active?.HasMessage(record) == true;
+
+    internal bool IsActiveBlock(string sourceSessionId, long id) =>
+        active?.HasBlock(sourceSessionId, id) == true;
+
+    internal void CountOmitted() => OmittedActive++;
 
     internal static string? Notice(int omitted) =>
         omitted == 0 ? null : $"[Left out {omitted} result(s) already in your active context.]";
 }
 
 /// <summary>
-/// Names where Archive rows sit in a Session's CTX-BLOCK tree: the L1 block covering a
-/// message and each parent up to the frontier. Uses one bounded lookup per block,
-/// memoized for the call.
+/// Names where Archive rows sit in a Session's CTX-BLOCK tree: the L1 block whose raw
+/// span contains a message and each parent up to the frontier. Uses one bounded lookup
+/// per block, memoized for the call.
 /// </summary>
+/// <remarks>
+/// A block stores only the endpoints of its source range, and rows inside it can be
+/// rows the block never summarized (deleted before compaction, lifecycle boundaries).
+/// Labels therefore say a message is in a block's raw span, not that the block covers it.
+/// </remarks>
 internal sealed class ArchiveCoverage(
     SqliteArchiveMessageStore archive,
     RecallActiveContext? active
@@ -143,10 +248,11 @@ internal sealed class ArchiveCoverage(
     // A range wider than this many L1 blocks labels only the first ones; the preview
     // budget shows far fewer messages than that anyway.
     internal const int LeafLimit = 64;
-    private const int DepthLimit = 32;
+    internal const int DepthLimit = 32;
     private readonly Dictionary<long, ArchiveBlockTopology?> parents = [];
 
     internal const string InContext = "in your active context";
+    internal const string ShortenedInContext = "shortened copy in your active context";
 
     private ArchiveBlockTopology? Parent(ArchiveBlockTopology block)
     {
@@ -155,18 +261,23 @@ internal sealed class ArchiveCoverage(
         return parent;
     }
 
-    /// <summary>The parents of <paramref name="block"/>, nearest first, up to the frontier.</summary>
-    internal IReadOnlyList<ArchiveBlockTopology> Ancestors(ArchiveBlockTopology block)
+    /// <summary>The parents of <paramref name="block"/>, nearest first, up to the frontier
+    /// or <see cref="DepthLimit"/>; <c>Truncated</c> when the last one has a parent too.</summary>
+    internal (IReadOnlyList<ArchiveBlockTopology> Chain, bool Truncated) Ancestors(
+        ArchiveBlockTopology block
+    )
     {
         var chain = new List<ArchiveBlockTopology>();
         var seen = new HashSet<long> { block.Id };
         var current = block;
-        while (chain.Count < DepthLimit && Parent(current) is { } parent && seen.Add(parent.Id))
+        while (Parent(current) is { } parent && seen.Add(parent.Id))
         {
+            if (chain.Count == DepthLimit)
+                return (chain, true);
             chain.Add(parent);
             current = parent;
         }
-        return chain;
+        return (chain, false);
     }
 
     internal bool Active(ArchiveBlockTopology block) =>
@@ -175,24 +286,34 @@ internal sealed class ArchiveCoverage(
     internal string Name(ArchiveBlockTopology block) =>
         $"B#{block.Id} (L{block.Level}{(Active(block) ? ", in context" : "")})";
 
-    internal string Chain(IEnumerable<ArchiveBlockTopology> blocks) =>
-        string.Join(" < ", blocks.Select(Name));
-
-    /// <summary>Short placement label for a block search hit.</summary>
-    internal string ParentLabel(ArchiveBlockRecord block)
+    /// <summary>A chain of blocks, lowest first. The compact form keeps the first and the
+    /// last block; a truncated chain ends with a marker naming where to continue.</summary>
+    internal CoverageLabel Chain(IReadOnlyList<ArchiveBlockTopology> blocks, bool truncated)
     {
-        var row = Topology(block);
-        var ancestors = Ancestors(row);
-        return ancestors.Count > 0 ? "parent " + Chain(ancestors) : "frontier";
+        var names = blocks.Select(Name).ToArray();
+        var tail = truncated ? $" < … (more parents; open B#{blocks[^1].Id})" : "";
+        var full = string.Join(" < ", names) + tail;
+        var compact = names.Length > 2 ? names[0] + " < … < " + names[^1] + tail : full;
+        return new(full, compact);
+    }
+
+    /// <summary>Placement of a block search hit: its parent chain, or that it is a frontier block.</summary>
+    internal CoverageLabel ParentLabel(ArchiveBlockRecord block)
+    {
+        var (ancestors, truncated) = Ancestors(Topology(block));
+        if (ancestors.Count == 0)
+            return CoverageLabel.Same("frontier");
+        var chain = Chain(ancestors, truncated);
+        return new("parent " + chain.Full, "parent " + chain.Compact);
     }
 
     /// <summary>Header line for an opened block: its parent chain, or that it is a frontier block.</summary>
     internal string Placement(ArchiveBlockRecord block)
     {
         var row = Topology(block);
-        var ancestors = Ancestors(row);
+        var (ancestors, truncated) = Ancestors(row);
         if (ancestors.Count > 0)
-            return "Parent: " + Chain(ancestors);
+            return "Parent: " + Chain(ancestors, truncated).Full;
         return Active(row) ? "Frontier block, " + InContext + "." : "Frontier block.";
     }
 
@@ -211,13 +332,16 @@ internal sealed class ArchiveCoverage(
         );
 
     /// <summary>
-    /// One label per message sequence: the covering chain, whether the message is
-    /// still in the caller's active context, or neither. Sequences in a range wider
-    /// than <see cref="LeafLimit"/> L1 blocks past the last listed block get no label.
+    /// One label per message sequence: the L1 raw span containing it and that block's
+    /// parents, whether the message is still in the caller's active context, or
+    /// neither. Sequences in a range wider than <see cref="LeafLimit"/> L1 blocks past
+    /// the last listed block get no label.
     /// </summary>
-    internal Dictionary<long, string> MessageLabels(IReadOnlyList<ArchiveMessageRecord> records)
+    internal Dictionary<long, CoverageLabel> MessageLabels(
+        IReadOnlyList<ArchiveMessageRecord> records
+    )
     {
-        var labels = new Dictionary<long, string>();
+        var labels = new Dictionary<long, CoverageLabel>();
         if (records.Count == 0)
             return labels;
         var first = records.Min(record => record.Seq);
@@ -225,7 +349,7 @@ internal sealed class ArchiveCoverage(
         var leaves = archive.EffectiveLeafBlocksCovering(first, last, LeafLimit);
         var limitEnd =
             leaves.Count == LeafLimit ? leaves.Max(leaf => Math.Max(leaf.First, leaf.Last)) : last;
-        var chains = new Dictionary<long, string>();
+        var chains = new Dictionary<long, CoverageLabel>();
         foreach (var record in records)
         {
             if (record.Seq > limitEnd)
@@ -234,33 +358,53 @@ internal sealed class ArchiveCoverage(
                 record.Seq >= Math.Min(row.First, row.Last)
                 && record.Seq <= Math.Max(row.First, row.Last)
             );
-            var inContext = active?.HasMessage(record.SessionId, record.Seq) == true;
-            string label;
+            var presence = active?.Presence(record) ?? ActivePresence.None;
+            var state = presence switch
+            {
+                ActivePresence.Same => InContext,
+                ActivePresence.Changed => ShortenedInContext,
+                _ => null,
+            };
+            CoverageLabel label;
             if (leaf is null)
-                label = inContext ? InContext : "in no block";
+                label = CoverageLabel.Same(state ?? "in no block");
             else
             {
                 if (!chains.TryGetValue(leaf.Id, out var chain))
-                    chains[leaf.Id] = chain = Chain(new[] { leaf }.Concat(Ancestors(leaf)));
-                label = "covered by " + chain + (inContext ? "; message " + InContext : "");
+                {
+                    var (ancestors, truncated) = Ancestors(leaf);
+                    chains[leaf.Id] = chain = Chain([leaf, .. ancestors], truncated);
+                }
+                var suffix = state is null ? "" : "; message " + state;
+                label = new(
+                    "in raw span of " + chain.Full + suffix,
+                    "in raw span of " + chain.Compact + suffix
+                );
             }
             labels[record.Seq] = label;
         }
         return labels;
     }
 
-    /// <summary>Compact coverage lines for a contiguous selection, one per run of equal labels.</summary>
-    internal string? Summary(IReadOnlyList<ArchiveMessageRecord> records)
+    /// <summary>Navigation lines for a selection, one per run of equal labels.</summary>
+    internal CoverageLabel? Summary(
+        IReadOnlyList<ArchiveMessageRecord> records,
+        IReadOnlyDictionary<long, CoverageLabel>? labels = null
+    )
     {
-        var labels = MessageLabels(records);
-        var lines = new List<string>();
-        string? label = null;
+        labels ??= MessageLabels(records);
+        var full = new List<string>();
+        var compact = new List<string>();
+        CoverageLabel? label = null;
         long start = 0,
             end = 0;
         void Flush()
         {
-            if (label is not null)
-                lines.Add($"[{ContextPreviewRenderer.SeqRange(start, end)} {label}]");
+            if (label is null)
+                return;
+            var range = ContextPreviewRenderer.SeqRange(start, end);
+            full.Add($"[{range} {label.Full}]");
+            compact.Add($"[{range} {label.Compact}]");
         }
         foreach (var record in records.OrderBy(record => record.Seq))
         {
@@ -274,48 +418,13 @@ internal sealed class ArchiveCoverage(
             (label, start, end) = (current, record.Seq, record.Seq);
         }
         Flush();
-        return lines.Count == 0 ? null : string.Join('\n', lines);
-    }
-
-    /// <summary>
-    /// The topmost blocks whose raw span lies inside or reaches into <paramref name="block"/>'s
-    /// raw span and that are neither its descendants nor its ancestors, computed from one
-    /// topology read. Their presence means the raw span is not contiguous coverage. A
-    /// block whose span encloses the whole span does not count; its descendants inside may.
-    /// </summary>
-    internal static IReadOnlyList<ArchiveBlockTopology> Interleaved(
-        ArchiveBlockTopology block,
-        IReadOnlyList<ArchiveBlockTopology> topology,
-        IReadOnlyDictionary<long, long> parentOf
-    )
-    {
-        var children = parentOf.ToLookup(pair => pair.Value, pair => pair.Key);
-        var excluded = new HashSet<long> { block.Id };
-        var pending = new Stack<long>([block.Id]);
-        while (pending.Count > 0)
-            foreach (var child in children[pending.Pop()])
-                if (excluded.Add(child))
-                    pending.Push(child);
-        for (
-            var id = block.Id;
-            parentOf.TryGetValue(id, out var parent) && excluded.Add(parent);
-            id = parent
-        ) { }
-        var overlapping = topology
-            .Where(row =>
-                !excluded.Contains(row.Id)
-                && row.RawFirst <= block.RawLast
-                && row.RawLast >= block.RawFirst
-                && !(row.RawFirst <= block.RawFirst && row.RawLast >= block.RawLast)
-            )
-            .ToDictionary(row => row.Id);
-        return overlapping
-            .Values.Where(row =>
-                !parentOf.TryGetValue(row.Id, out var parent) || !overlapping.ContainsKey(parent)
-            )
-            .OrderBy(row => row.RawFirst)
-            .ThenBy(row => row.Id)
-            .ToArray();
+        if (full.Count == 0)
+            return null;
+        // The compact form is one line: the first run, elided, and how many follow.
+        return new(
+            string.Join('\n', full),
+            compact[0] + (compact.Count > 1 ? $" (+{compact.Count - 1} more)" : "")
+        );
     }
 
     /// <summary>
