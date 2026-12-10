@@ -89,6 +89,26 @@ const cards = () => page.$$eval('[data-chat-timeline="committed"] .foxwarm-tool-
   images: card.querySelectorAll('.foxwarm-image-item img').length,
 })))
 
+// An expanded card grows through the shared height transition after its content commits, and its
+// images load into it, moving every card below. Clicking the next header before that finishes can
+// land on the growing card instead. Settled: no card holds a transition height, and the timeline
+// keeps its size for several frames.
+const settled = () => page.waitForFunction(() => new Promise(resolve => {
+  const timeline = document.querySelector('[data-chat-timeline="committed"]')
+  let last = ''
+  let stable = 0
+  const tick = () => {
+    const box = timeline.getBoundingClientRect()
+    const key = `${box.top}:${box.height}`
+    const moving = [...timeline.querySelectorAll('.foxwarm-tool-card')].some(card => card.style.height)
+    stable = key === last && !moving ? stable + 1 : 0
+    last = key
+    if (stable >= 3) resolve(true)
+    else requestAnimationFrame(tick)
+  }
+  requestAnimationFrame(tick)
+}))
+
 test('ToolScript runs in every call form show their images when expanded and mark them when collapsed', async () => {
   await page.setViewport({ width: 1000, height: 1400 })
   await page.goto(fixtureUrl, { waitUntil: 'load' })
@@ -113,6 +133,7 @@ test('ToolScript runs in every call form show their images when expanded and mar
       const card = document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-tool-card')[index]
       return card?.querySelector('.foxwarm-tool-expanded-content') && [...card.querySelectorAll('.foxwarm-image-item img')].every(image => image.naturalWidth === 30)
     }, {}, index)
+    await settled()
     const card = (await cards())[index]
     assert.equal(card.images, form === 'ctl-script' ? 2 : 1, form)
     assert.equal(card.indicator, null, form)
