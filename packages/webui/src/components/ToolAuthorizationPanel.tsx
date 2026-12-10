@@ -4,6 +4,7 @@ import YAML from 'yaml'
 import { API_BASE_PATH } from '../config'
 import { TOOL_AUTHORIZATION_YAML_MODEL_URI } from '../yamlConfigSchemas'
 import SimpleCodeEditor from './SimpleCodeEditor'
+import SetupLoadState from './SetupLoadState'
 import { RuleList, pill } from './SystemAgentLayers'
 
 type PolicyState = {
@@ -237,9 +238,11 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
         {policy?.error && (
           <p role="alert" data-authorization-invalid className="mt-2 text-sm text-fw-danger">The saved policy is invalid, so Agents can’t respond and no tool can run until it’s fixed: {policy.error}</p>
         )}
-        {loadError && <p role="alert" className="mt-2 text-sm text-fw-danger">{loadError}</p>}
+        {policy && loadError && <p role="alert" className="mt-2 text-sm text-fw-danger">{loadError}</p>}
       </div>
 
+      {/* Nothing editable until the policy has loaded once: an empty editor would read as "no policy". */}
+      {!policy ? <div className="mt-4 flex flex-1 flex-col"><SetupLoadState error={loadError} onRetry={() => void load(false)} /></div> : <>
       <div className="mt-4 min-h-72 flex-1" onKeyDownCapture={handleSaveShortcut}>
         <SimpleCodeEditor value={text} onChange={updateText} language="yaml" height="100%" modelUri={TOOL_AUTHORIZATION_YAML_MODEL_URI} ariaLabel="Tool authorization YAML editor" />
       </div>
@@ -287,6 +290,7 @@ export default function ToolAuthorizationPanel({ active, refreshRequest }: ToolA
           )}
         </div>
       )}
+      </>}
     </div>
   )
 }

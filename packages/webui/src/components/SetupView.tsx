@@ -19,6 +19,8 @@ import SecretsPanel from './SecretsPanel'
 import ToolAuthorizationPanel from './ToolAuthorizationPanel'
 import McpServersPanel from './McpServersPanel'
 import WebUiBrandingSettings, { type WebUiBrandingSettingsValue } from './WebUiBrandingSettings'
+import SetupLoadState from './SetupLoadState'
+import { loadYamlMonacoSupport } from '../yamlMonacoSupport'
 
 type SetupStatus = {
   oobe: boolean
@@ -176,6 +178,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     void loadStatus()
   }
 
+  // The defaults are the starting text only when the server reports the file absent or empty:
+  // Models and Config render nothing editable until the first status load succeeds.
   const [rawModelsYaml, setRawModelsYaml] = useState(DEFAULT_MODELS_YAML)
   const [configYaml, setConfigYaml] = useState(DEFAULT_CONFIG_YAML)
   const [savingModels, setSavingModels] = useState(false)
@@ -285,6 +289,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
 
   useEffect(() => {
     void loadStatus()
+    // The editors mount once status arrives; start loading their support meanwhile.
+    void loadYamlMonacoSupport().catch(() => {})
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -582,10 +588,9 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           )}
           <h1 id="setup-first-run-title" className={`${showBrand ? 'mt-6' : ''} text-2xl font-semibold text-fw-text-strong`}>Connect a model</h1>
           <p className="mt-2 text-sm text-fw-text">Choose a service and add your API key. You can change this later in Setup.</p>
-          {loading && !status && <div className="mt-6 text-sm text-fw-text-muted">Loading…</div>}
-          {error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger">{error}</div>}
+          {status && error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger">{error}</div>}
           <section ref={modelsSectionRef} id="setup-panel-models" aria-labelledby="setup-first-run-title" data-setup-section="models" className="mt-6 flex flex-col">
-            {modelsBody}
+            {status ? modelsBody : <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />}
           </section>
         </div>
       </div>
@@ -634,8 +639,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="flex min-h-0 w-full flex-1 flex-col">
-          {loading && !status && <div className="rounded-xl border border-fw-border bg-fw-surface p-4 text-sm text-fw-text dark:border-fw-border-muted dark:text-fw-text">Loading setup status…</div>}
-          {error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/30 dark:text-fw-danger">{error}</div>}
+          {/* Before the first status load, Models and Config show its progress or failure themselves. */}
+          {status && error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/30 dark:text-fw-danger">{error}</div>}
 
           <div className="foxwarm-setup-body flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="foxwarm-setup-navigation shrink-0 border-b border-fw-border px-2 pt-2 dark:border-fw-border-muted">
@@ -776,7 +781,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
             </section>
 
             <section ref={modelsSectionRef} id="setup-panel-models" role="tabpanel" aria-labelledby="setup-tab-models" data-setup-section="models" hidden={activeTab !== 'models'} className={`${activeTab === 'models' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto scroll-mt-4 p-4 md:p-5`}>
-              {modelsBody}
+              {status ? modelsBody : <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />}
             </section>
 
             <section id="setup-panel-mcp" role="tabpanel" aria-labelledby="setup-tab-mcp" data-setup-section="mcp" hidden={activeTab !== 'mcp'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
@@ -799,6 +804,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
             </section>
 
             <section id="setup-panel-config" role="tabpanel" aria-labelledby="setup-tab-config" data-setup-section="config" hidden={activeTab !== 'config'} className={`${activeTab === 'config' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-5`}>
+              {!status ? <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} /> : <>
               <div className="foxwarm-setup-editor-section">
                 <div className="shrink-0">
                   <h2 className="text-base font-semibold text-fw-text-strong">App and channel settings</h2>
@@ -844,6 +850,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
                 {weixinMessage && <div className="mt-3 text-sm text-fw-text">{weixinMessage}</div>}
                 {weixinQrSrc && <img src={weixinQrSrc} alt="Weixin login QR code" className="mt-4 h-56 w-56 rounded-lg border border-fw-border bg-fw-surface object-contain p-2 dark:border-fw-border" />}
               </details>}
+              </>}
             </section>
 
             <section id="setup-panel-authorization" role="tabpanel" aria-labelledby="setup-tab-authorization" data-setup-section="authorization" hidden={activeTab !== 'authorization'} className={`${activeTab === 'authorization' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-5`}>
