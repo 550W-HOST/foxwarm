@@ -59,20 +59,8 @@ internal sealed class ArchiveContextReader(SqliteArchiveMessageStore archive)
         IReadOnlyList<ArchiveBlockTopology> topology
     )
     {
-        var parents = topology.Where(row => row.Kind == "block").ToArray();
-        return topology
-            .Where(row =>
-                !parents.Any(parent =>
-                    parent.Id != row.Id
-                    && (
-                        parent.Children.Length > 0
-                            ? parent.Children.Contains(row.Id)
-                            : row.Id >= Math.Min(parent.First, parent.Last)
-                                && row.Id <= Math.Max(parent.First, parent.Last)
-                    )
-                )
-            )
-            .ToArray();
+        var parents = ArchiveCoverage.Parents(topology);
+        return topology.Where(row => !parents.ContainsKey(row.Id)).ToArray();
     }
 
     internal static PreviewItem BlockItem(ArchiveBlockRecord block, string? ownerId = null)

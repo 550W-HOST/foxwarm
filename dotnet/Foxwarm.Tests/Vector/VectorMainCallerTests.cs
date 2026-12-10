@@ -107,6 +107,8 @@ public sealed class VectorMainCallerTests
             new() { ["vector_query"] = "violet", ["sessionId"] = source.Id }
         );
         Assert.NotNull(denied["error"]);
+        // The fork copied the row into its active history; recall leaves those out.
+        await RecallNavigationTests.ClearActiveAsync(fork);
         var inherited = await Recall(
             manager,
             fork,

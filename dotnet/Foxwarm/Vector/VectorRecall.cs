@@ -10,7 +10,8 @@ internal sealed record StructuredVectorRecall(
     string SearchLabel,
     int HitCount,
     IReadOnlyList<string> Notices,
-    IReadOnlyList<JsonObject>? Candidates = null
+    IReadOnlyList<JsonObject>? Candidates = null,
+    int OmittedActive = 0
 );
 
 internal static class VectorRecall
@@ -83,12 +84,14 @@ internal static class VectorRecall
         bool bounded = false,
         Action<JsonObject>? fallbackWarning = null,
         Func<string, bool>? sourceAllowed = null,
-        bool filterSources = false
+        bool filterSources = false,
+        RecallNavigation? navigation = null
     )
     {
         if (Trim(query).Length == 0)
             throw new InvalidDataException("Search query must be non-empty.");
-        var candidateLimit = Math.Max(limit * 4, 20);
+        // Leaving out active-context sources consumes candidates; keep some headroom.
+        var candidateLimit = Math.Max(limit * 4, 20) + (navigation?.Excludes == true ? 20 : 0);
         VectorSearchResult detailed;
         var unavailable = false;
         try
@@ -159,7 +162,8 @@ internal static class VectorRecall
             bounded,
             fallbackWarning,
             sourceAllowed,
-            filterSources
+            filterSources,
+            navigation: navigation
         );
         return selected with { SearchLabel = labelText };
     }
@@ -176,7 +180,8 @@ internal static class VectorRecall
         Action<JsonObject>? fallbackWarning = null,
         Func<string, bool>? sourceAllowed = null,
         bool filterSources = false,
-        bool strict = false
+        bool strict = false,
+        RecallNavigation? navigation = null
     )
     {
         var renderer = new ContextPreviewRenderer(filters ?? new(), 1000);
@@ -213,6 +218,7 @@ internal static class VectorRecall
             var range = Range(hit);
             PreviewItem? item = null;
             JsonObject? source = null;
+            Func<bool>? inActiveContext = null;
             var reason = "legacy-source-identity-unavailable";
             var key = Text(hit["source_family"] ?? hit["id"]);
             if (kind == "block" || modernFact)
@@ -227,6 +233,10 @@ internal static class VectorRecall
                 {
                     var block = ArchiveContextReader.HydrateBlock(archive, stored);
                     var own = ArchiveContextReader.BlockItem(block, readId);
+                    inActiveContext = () => navigation!.SkipBlock(block.SessionId, block.Id);
+                    var placement = navigation is null
+                        ? ""
+                        : " [" + navigation.For(readId).ParentLabel(block) + "]";
                     var facts =
                         (hit["matched_facts"] as JsonArray)?.OfType<JsonObject>().Take(3).ToArray()
                         ?? [];
@@ -250,7 +260,7 @@ internal static class VectorRecall
                     );
                     item = own with
                     {
-                        Heading = $"[vector source session:{sourceId}] " + own.Heading,
+                        Heading = $"[vector source session:{sourceId}] " + own.Heading + placement,
                         Body = own.Body + (factText.Length == 0 ? "" : "\n\n" + factText),
                         Search =
                             own.Search
@@ -330,16 +340,34 @@ internal static class VectorRecall
                             Text(hit["chunk_text"])
                         )
                         : VectorRawWindow.Select(records, query, Text(hit["chunk_text"]), filters);
+                if (navigation is not null && window.Records.Count > 0)
+                {
+                    // Messages already in the caller's context are not shown again; a hit
+                    // with nothing else left is left out as a whole below.
+                    var kept = navigation.Outside(window.Records);
+                    if (kept.Count > 0 && kept.Count < window.Records.Count)
+                        window = window with
+                        {
+                            Records = kept,
+                            FirstSeq = kept[0].Seq,
+                            LastSeq = kept[^1].Seq,
+                            OmittedCount = window.OmittedCount + window.Records.Count - kept.Count,
+                        };
+                }
                 if (window.Records.Count > 0)
                 {
                     var messageItems = window
                         .Records.Select(record => renderer.ArchivedMessage(record, readId))
                         .ToArray();
+                    var selectedRecords = window.Records;
+                    inActiveContext = () => navigation!.SkipMessages(selectedRecords);
+                    var coverage = navigation?.For(readId).Summary(selectedRecords);
                     key = Text(hit["source_family"]);
                     if (key.Length == 0)
                         key = $"vector:raw:{sourceId}:{rawRange.First}-{rawRange.Last}";
                     item = new(
-                        $"[vector source session:{sourceId}; full hit msg#{rawRange.First}-{rawRange.Last}; selected msg#{window.FirstSeq}-{window.LastSeq}; omitted {window.OmittedCount} message(s)]",
+                        $"[vector source session:{sourceId}; full hit msg#{rawRange.First}-{rawRange.Last}; selected msg#{window.FirstSeq}-{window.LastSeq}; omitted {window.OmittedCount} message(s)]"
+                            + (coverage is null ? "" : "\n" + coverage),
                         string.Join(
                             "\n\n",
                             renderer
@@ -380,6 +408,8 @@ internal static class VectorRecall
                                 .ToArray()
                         ),
                     };
+                    if (coverage is not null)
+                        source["coverage"] = coverage;
                 }
                 else if (reason != "archive-block-source-missing")
                     reason = "archive-message-source-missing";
@@ -432,6 +462,9 @@ internal static class VectorRecall
             }
             if (!seen.Add(key))
                 continue;
+            // The caller already has this source in its context; count it instead.
+            if (navigation is not null && inActiveContext?.Invoke() == true)
+                continue;
             items.Add(item);
             candidates.Add(hit);
             if (bounded)
@@ -479,6 +512,14 @@ internal static class VectorRecall
             for (var index = 0; index < sources.Count; index++)
                 sources[index]!["rank"] = index + 1;
         }
-        return new(items, sources, "", hits.Count, notices, candidates);
+        return new(
+            items,
+            sources,
+            "",
+            hits.Count,
+            notices,
+            candidates,
+            navigation?.OmittedActive ?? 0
+        );
     }
 }

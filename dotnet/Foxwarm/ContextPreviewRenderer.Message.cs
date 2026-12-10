@@ -25,7 +25,13 @@ internal sealed record PreviewItem(
     string? UnfoldedBody = null,
     long? Sequence = null,
     string ActivityTime = "",
-    string ActivityLocator = ""
+    string ActivityLocator = "",
+    // A label shared by a run of adjacent items, shown once before the run with the
+    // run's sequence range (for example the blocks covering those messages).
+    string? Section = null,
+    // A list entry whose clipped body is expected (block summaries in a navigation
+    // list) ends with an ellipsis only, without a truncation notice line.
+    bool QuietTruncation = false
 );
 
 internal sealed partial class ContextPreviewRenderer

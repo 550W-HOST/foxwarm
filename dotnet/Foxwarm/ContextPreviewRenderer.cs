@@ -1,7 +1,7 @@
 using System.Text.Json.Nodes;
-using Foxwarm.Tools;
 using System.Text.RegularExpressions;
 using Foxwarm.Sessions;
+using Foxwarm.Tools;
 
 namespace Foxwarm;
 
@@ -158,7 +158,8 @@ internal sealed partial class ContextPreviewRenderer
         var folded = detail != "full" && !string.IsNullOrEmpty(item.OmittedTools);
         var toolMatch = Active && folded && Matches(item.OmittedTools!);
         string Notice(bool truncated) =>
-            truncated
+            truncated && item.QuietTruncation && !toolMatch ? ""
+            : truncated
                 ? "[Truncated preview"
                     + (item.ToolOnly ? "; " + item.ActivityLocator : "")
                     + (toolMatch ? "; match in omitted tool content" : "")
@@ -211,6 +212,9 @@ internal sealed partial class ContextPreviewRenderer
     }
 
     internal int Budget => budget;
+
+    internal static string SeqRange(long first, long last) =>
+        first == last ? $"msg#{first}" : $"msg#{first}-{last}";
 
     internal PreviewItem ArchivedMessage(ArchiveMessageRecord record, string? ownerId = null)
     {
@@ -381,7 +385,10 @@ internal sealed partial class ContextPreviewRenderer
                     notice.Contains("recall(", StringComparison.Ordinal)
                     || notice.Contains("view_session(", StringComparison.Ordinal)
                     || notice.Contains(CtlCommandText.Prefix("recall"), StringComparison.Ordinal)
-                    || notice.Contains(CtlCommandText.Prefix("view_session"), StringComparison.Ordinal)
+                    || notice.Contains(
+                        CtlCommandText.Prefix("view_session"),
+                        StringComparison.Ordinal
+                    )
                     || notice.Contains("foxwarm_session(", StringComparison.Ordinal);
                 if (action && notice.Length + 1 > remaining)
                     Append(
@@ -422,6 +429,19 @@ internal sealed partial class ContextPreviewRenderer
                 first.Sequence is { } seq && last.Sequence is { } end ? $" (#{seq}–#{end})" : "";
             return $"[{rows.Length} item(s){range} not displayed: previewLength budget {budget}.]";
         }
+        string? Section(int index)
+        {
+            var label = matched[index].Section;
+            if (label is null || index > 0 && matched[index - 1].Section == label)
+                return null;
+            var run = matched
+                .Skip(index)
+                .TakeWhile(item => item.Section == label)
+                .Select(item => item.Sequence)
+                .OfType<long>()
+                .ToArray();
+            return run.Length == 0 ? $"[{label}]" : $"[{SeqRange(run.Min(), run.Max())} {label}]";
+        }
         var omitted = 0;
         for (var index = 0; index < matched.Length; index++)
         {
@@ -433,19 +453,25 @@ internal sealed partial class ContextPreviewRenderer
                 break;
             }
             var reserve = remaining > 1 ? Omission(matched[(index + 1)..]).Length + 2 : 0;
+            var section = Section(index);
             var separator =
                 index == 0 ? ""
-                : detail == "names" && matched[index - 1].ToolOnly && matched[index].ToolOnly ? "\n"
+                : section is null
+                && detail == "names"
+                && matched[index - 1].ToolOnly
+                && matched[index].ToolOnly
+                    ? "\n"
                 : "\n\n";
+            var lead = section is null ? "" : section + "\n";
             var max = available - separator.Length - reserve;
-            var itemBudget = Math.Min(max, Math.Max(320, max / remaining));
+            var itemBudget = Math.Min(max, Math.Max(320, max / remaining)) - lead.Length;
             var item = RenderItem(matched[index], itemBudget);
             if (item is null)
             {
                 omitted = remaining;
                 break;
             }
-            output += separator + item;
+            output += separator + lead + item;
         }
         if (omitted > 0)
         {

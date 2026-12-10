@@ -25,6 +25,8 @@ public sealed class LiteralRecallTests
             f.Owner,
             VectorFixture.Message("script literal evidence")
         );
+        // Literal search leaves out rows still in the caller's own active context.
+        await RecallNavigationTests.ClearActiveAsync(f.Owner);
         var args = Args("literal");
         var direct = await f.Call("recall", args);
         var unified = await f.Call(

@@ -1,6 +1,6 @@
 # Unit: Archive branches, blocks, and reservations
 
-Files: `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBlocks.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBranches.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveReservations.cs`
+Files: `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBlocks.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBranches.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveCoverage.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveReservations.cs`
 
 ## Purpose
 
@@ -10,6 +10,7 @@ Stores immutable compaction blocks, branch/fork caps, and committed Session-ID r
 
 - Branch helpers create/read/rollback one owned branch with parent identity, message cap, and block cap.
 - Block helpers write/read exact block summaries and source ranges, expose effective block high-water, and roll back only newly inserted owned blocks after a failed authority precommit.
+- Coverage lookups serve recall navigation through effective lineage: `EffectiveLeafBlocksCovering` returns the L1 blocks overlapping a message range (bounded count) and `EffectiveParentBlock` the one block that names a block as its source, by `source_block_ids_json` when present and otherwise by the legacy `source_start..source_end` ID range. Each is one exact query per lineage part over that part's capped block rows (parents only among later IDs); neither reads messages or walks the tree. No index or column was added.
 - Reservation helpers maintain SQLite identity mappings mirrored by `CommittedArchiveIdentity`; conflicting mappings and cycles fail closed.
 
 Callers: `SessionSaveLane.CommitCompactionAsync`, `SessionManager.ForkAsync`, `ArchiveContextReader`, `CommittedArchiveIdentity`, and Archive lineage tests.
