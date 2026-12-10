@@ -6,7 +6,6 @@ import {
 import { useEffect, useMemo, useState } from 'react'
 import { AlertTriangle, Check, ChevronRight, Code2, Copy, ExternalLink, MessageSquare, Webhook } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
-import { fetchJsonMemberText } from '../jsonFormat'
 import { formatTimerTime } from '../systemTimers'
 import {
   WEBHOOK_OUTCOME_LABELS, isLocalWebhookUrl, orderWebhooks, webhookActionLabel, webhookDeliveryTitle, webhookNeedsAttention,
@@ -97,8 +96,8 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
   const openRun = async (runId: string) => {
     setRun({ runId, text: '', loading: true })
     try {
-      const text = await fetchJsonMemberText(`${API_BASE_PATH}/webhooks/${encodeURIComponent(webhook.id)}/runs/${encodeURIComponent(runId)}`, 'run', status => t('systemWebhooks.error.request', { status }))
-      setRun(current => current?.runId === runId ? { runId, text, loading: false } : current)
+      const payload = await webhookRequest<{ run: unknown }>(`/webhooks/${encodeURIComponent(webhook.id)}/runs/${encodeURIComponent(runId)}`)
+      setRun(current => current?.runId === runId ? { runId, text: JSON.stringify(payload.run, null, 2), loading: false } : current)
     } catch (cause) {
       setRun(current => current?.runId === runId ? { runId, text: JSON.stringify({ error: cause instanceof Error ? cause.message : String(cause) }, null, 2), loading: false } : current)
     }
