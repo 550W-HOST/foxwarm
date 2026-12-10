@@ -189,6 +189,8 @@ test('first run waits for its status, retries a failure and then offers the defa
 
     // Retry: the server reports no models file, so the default template is offered with Save.
     loads.mode = 'pass'
+    // The failure can show while the entry splash still covers the page after the reload.
+    await waitForWebUiReady(page)
     await page.click('[data-setup-load-retry]')
     await page.waitForSelector('[data-setup-first-run] [data-models-view]')
     const state = await panelState(page, 'models')
