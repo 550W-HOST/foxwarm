@@ -1347,7 +1347,7 @@
           "name": "target",
           "type": "string",
           "kind": "positional",
-          "help": "What to open: overview (default), blocks, B#126, msg:B#126 or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Results name the blocks that cover a message and a block's parent. Omit with --text-query or --vector-query."
+          "help": "What to open: overview (default), blocks, B#126, msg:B#126 or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Results name blocks whose raw span has a message, and each parent. Omit with --text-query or --vector-query."
         },
         {
           "name": "sessionId",

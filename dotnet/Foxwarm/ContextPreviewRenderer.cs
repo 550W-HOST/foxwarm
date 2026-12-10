@@ -457,43 +457,85 @@ internal sealed partial class ContextPreviewRenderer
         }
         var prefix = Prefix(242);
         var output = prefix.Length > 0 ? prefix + "\n\n" : "";
-        string Omission(IReadOnlyList<PreviewItem> rows)
+        // Items not displayed: skipped ones (at most the first six sequence numbers are
+        // kept) followed by the remaining tail from `from`. Constant work per call.
+        var skippedCount = 0;
+        var skippedSeqs = new List<long?>(6);
+        string Omission(int from)
         {
-            var seqs = rows.Select(row => row.Sequence).ToArray();
-            // A trailing run keeps its range; items skipped in between are listed.
-            var trailing =
-                matched.Length >= rows.Count && matched[^rows.Count..].SequenceEqual(rows);
-            var range =
-                seqs.Any(seq => seq is null) ? ""
-                : trailing ? $" (#{seqs[0]}–#{seqs[^1]})"
-                : " ("
-                    + string.Join(", ", seqs.Take(6).Select(seq => $"#{seq}"))
-                    + (seqs.Length > 6 ? ", …" : "")
-                    + ")";
-            return $"[{rows.Count} item(s){range} not displayed: previewLength budget {budget}.]";
+            var tailCount = matched.Length - from;
+            var count = skippedCount + tailCount;
+            string range;
+            if (skippedCount == 0)
+            {
+                // A trailing run keeps its range.
+                var first = matched[from].Sequence;
+                var last = matched[^1].Sequence;
+                range = first is null || last is null ? "" : $" (#{first}–#{last})";
+            }
+            else
+            {
+                // Items skipped in between are listed.
+                var seqs = skippedSeqs
+                    .Concat(
+                        Enumerable
+                            .Range(from, Math.Min(tailCount, 6))
+                            .Select(index => matched[index].Sequence)
+                    )
+                    .Take(6)
+                    .ToArray();
+                range = seqs.Any(seq => seq is null)
+                    ? ""
+                    : " ("
+                        + string.Join(", ", seqs.Select(seq => $"#{seq}"))
+                        + (count > 6 ? ", …" : "")
+                        + ")";
+            }
+            return $"[{count} item(s){range} not displayed: previewLength budget {budget}.]";
+        }
+        // A run is adjacent items with the same label and consecutive sequence numbers,
+        // ascending or descending; a gap starts a new run with its own range.
+        var runEnd = new int[matched.Length];
+        var linked = new bool[matched.Length];
+        for (var index = matched.Length - 1; index >= 0; index--)
+        {
+            runEnd[index] = index;
+            if (index + 1 >= matched.Length || matched[index].Section is null)
+                continue;
+            var (current, next) = (matched[index], matched[index + 1]);
+            var step = current.Sequence is long a && next.Sequence is long b ? b - a : (long?)null;
+            var nextStep =
+                index + 2 < matched.Length
+                && linked[index + 1]
+                && next.Sequence is long c
+                && matched[index + 2].Sequence is long d
+                    ? d - c
+                    : (long?)null;
+            linked[index] =
+                next.Section == current.Section
+                && (
+                    current.Sequence is null && next.Sequence is null
+                    || step is 1 or -1 && (nextStep is null || nextStep == step)
+                );
+            if (linked[index])
+                runEnd[index] = runEnd[index + 1];
         }
         // A run label is printed before the first displayed item of its run.
-        (string Full, string Compact)? Section(int index, string? previous)
+        (string Full, string Compact)? Section(int index, bool continues)
         {
             var label = matched[index].Section;
-            if (label is null || label == previous)
+            if (label is null || continues)
                 return null;
             var compact = matched[index].CompactSection ?? label;
-            var run = matched
-                .Skip(index)
-                .TakeWhile(item => item.Section == label)
-                .Select(item => item.Sequence)
-                .OfType<long>()
-                .ToArray();
-            return run.Length == 0
-                ? ($"[{label}]", $"[{compact}]")
-                : (
-                    $"[{SeqRange(run.Min(), run.Max())} {label}]",
-                    $"[{SeqRange(run.Min(), run.Max())} {compact}]"
-                );
+            if (
+                matched[index].Sequence is not long first
+                || matched[runEnd[index]].Sequence is not long last
+            )
+                return ($"[{label}]", $"[{compact}]");
+            var range = SeqRange(Math.Min(first, last), Math.Max(first, last));
+            return ($"[{range} {label}]", $"[{range} {compact}]");
         }
         // An item that does not fit is skipped; later, shorter items are still tried.
-        var skipped = new List<PreviewItem>();
         var tail = 0;
         var shown = -1;
         for (var index = 0; index < matched.Length; index++)
@@ -505,14 +547,11 @@ internal sealed partial class ContextPreviewRenderer
                 tail = remaining;
                 break;
             }
-            var pending = skipped.Concat(matched[(index + 1)..]).ToArray();
-            var reserve = pending.Length > 0 ? Omission(pending).Length + 2 : 0;
+            var reserve =
+                skippedCount > 0 || index + 1 < matched.Length ? Omission(index + 1).Length + 2 : 0;
             // After a skipped item the run label is repeated, so the next item is not
             // read as part of the range named above it.
-            var section = Section(
-                index,
-                shown >= 0 && shown == index - 1 ? matched[shown].Section : null
-            );
+            var section = Section(index, shown >= 0 && shown == index - 1 && linked[shown]);
             var separator =
                 shown < 0 ? ""
                 : section is null
@@ -526,16 +565,17 @@ internal sealed partial class ContextPreviewRenderer
             var item = RenderItem(matched[index], itemBudget, section?.Full, section?.Compact);
             if (item is null)
             {
-                skipped.Add(matched[index]);
+                if (skippedCount < 6)
+                    skippedSeqs.Add(matched[index].Sequence);
+                skippedCount++;
                 continue;
             }
             output += separator + item;
             shown = index;
         }
-        var notShown = skipped.Concat(matched[^tail..]).ToArray();
-        if (notShown.Length > 0)
+        if (skippedCount + tail > 0)
         {
-            var note = "\n\n" + Omission(notShown);
+            var note = "\n\n" + Omission(matched.Length - tail);
             output = Clip(output, contentBudget - note.Length) + note;
         }
         return Clip(output, contentBudget).TrimEnd() + "\n\n" + footer;

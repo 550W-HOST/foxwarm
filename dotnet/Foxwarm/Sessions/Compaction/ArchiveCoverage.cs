@@ -409,7 +409,8 @@ internal sealed class ArchiveCoverage(
         foreach (var record in records.OrderBy(record => record.Seq))
         {
             var current = labels.GetValueOrDefault(record.Seq);
-            if (current == label && label is not null)
+            // A run needs consecutive sequence numbers: a gap may hold a row with another label.
+            if (current == label && label is not null && record.Seq == end + 1)
             {
                 end = record.Seq;
                 continue;

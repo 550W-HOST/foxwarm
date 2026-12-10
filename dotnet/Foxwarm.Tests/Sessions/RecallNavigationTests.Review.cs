@@ -272,6 +272,104 @@ public sealed partial class RecallNavigationTests
         Assert.DoesNotContain("interleaved", list);
     }
 
+    // Many items that each just miss the remaining budget: skipping stays linear.
+    [Fact]
+    public void Skipping_items_that_do_not_fit_is_linear()
+    {
+        var body = new string('m', 200);
+        PreviewItem Item(long seq) =>
+            new($"[#{seq}] user:", body, body, null, Sequence: seq, Section: "in no block");
+        string Render(int count)
+        {
+            var items = Enumerable.Range(1, count).Select(seq => Item(seq)).ToArray();
+            return new ContextPreviewRenderer(new(), 1000).RenderItems(
+                items,
+                "",
+                matched => $"showing {matched}",
+                "empty"
+            );
+        }
+        Render(50);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var output = Render(2000);
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Contains("[#1] user:", output);
+        Assert.Matches(
+            @"\[(\d+) item\(s\) \(#\d+(, #\d+)*(, …)?\) not displayed|\[\d+ item\(s\) \(#\d+–#2000\) not displayed",
+            output
+        );
+        Assert.True(output.Length <= 1000);
+        // Quadratic rescanning allocated over 200 MB here.
+        Assert.True(allocated < 20_000_000, $"allocated {allocated} B");
+    }
+
+    [Fact]
+    public async Task Run_labels_merge_only_consecutive_sequence_numbers()
+    {
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        var owner = f.Owner;
+        await ForkClearLifecycleTests.AppendAsync(
+            owner,
+            VectorFixture.Message("needle one"),
+            VectorFixture.Message("plain two", "model"),
+            VectorFixture.Message("needle three")
+        );
+        owner.Archive.WriteBlocks([Block(owner.Id, 1, 1, 2, 2, 2, 2, "middle")]);
+        await ClearActiveAsync(owner);
+
+        // Literal hits arrive newest first: #3, then #1; #2 is in B#1 between them.
+        var literal = await Recall(f.Manager, owner, new() { ["text_query"] = "needle" });
+        Assert.Contains("[msg#3 in no block]", literal);
+        Assert.Contains("[msg#1 in no block]", literal);
+        Assert.DoesNotContain("msg#1-3", literal);
+
+        var records = owner.Archive.ReadEffectiveMessagesRange(1, 3);
+        var summary = new ArchiveCoverage(owner.Archive, null).Summary([records[0], records[2]]);
+        Assert.Equal("[msg#1 in no block]\n[msg#3 in no block]", summary!.Full);
+
+        // A consecutive descending run still merges into one label.
+        var descending = new ContextPreviewRenderer(new(), 20000).RenderItems(
+            new long[] { 5, 4, 3, 1 }
+                .Select(seq => new PreviewItem(
+                    $"[#{seq}] user:",
+                    "text",
+                    "text",
+                    null,
+                    Sequence: seq,
+                    Section: "in no block"
+                ))
+                .ToArray(),
+            "",
+            matched => $"showing {matched}",
+            "empty"
+        );
+        Assert.Contains("[msg#3-5 in no block]\n[#5] user:", descending);
+        Assert.Contains("[msg#1 in no block]\n[#1] user:", descending);
+        Assert.DoesNotContain("[#4] user:\ntext\n\n[msg", descending);
+
+        var exact = await Recall(
+            f.Manager,
+            owner,
+            new() { ["target"] = "msg#1-3", ["previewLength"] = 20000 }
+        );
+        Assert.Contains("[msg#2 in raw span of B#1 (L1)]", exact);
+    }
+
+    [Fact]
+    public async Task Literal_left_out_count_applies_the_result_filters()
+    {
+        await using var f = await MainToolScriptTests.Fixture.Create();
+        await ForkClearLifecycleTests.AppendAsync(f.Owner, VectorFixture.Message("active marker"));
+        var filtered = await Recall(
+            f.Manager,
+            f.Owner,
+            new() { ["text_query"] = "active marker", ["includeRegex"] = "UNMATCHABLE" }
+        );
+        Assert.DoesNotContain("Left out", filtered);
+        var plain = await Recall(f.Manager, f.Owner, new() { ["text_query"] = "active marker" });
+        Assert.Contains("[Left out 1 result(s) already in your active context.]", plain);
+    }
+
     // Writes timings for the reviewer's cost shapes when FOXWARM_RECALL_COST names a
     // file; otherwise does nothing.
     [Fact]
@@ -328,6 +426,19 @@ public sealed partial class RecallNavigationTests
                 $"wide (4,250 blocks, 2,125 top-level) interleaving only: {clock.ElapsedMilliseconds} ms, {GC.GetAllocatedBytesForCurrentThread() - before} B allocated"
             );
             await Measure(f, "wide (4,250 blocks, 2,125 top-level)", "blocks");
+        }
+        await using (var f = await MainToolScriptTests.Fixture.Create())
+        {
+            // Plain 207-character messages read at the default budget.
+            await ForkClearLifecycleTests.AppendAsync(
+                f.Owner,
+                Enumerable
+                    .Range(1, 2000)
+                    .Select(seq => VectorFixture.Message($"{seq:D6} " + new string('p', 200)))
+                    .ToArray()
+            );
+            foreach (var target in new[] { "msg#1-500", "msg#1-1000", "msg#1-2000" })
+                await Measure(f, "plain messages", target);
         }
         File.WriteAllLines(path, log);
     }

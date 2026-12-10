@@ -376,11 +376,12 @@ internal static class VectorRecall
                     // Filters, the selected window and the left-out count all use the
                     // rows outside the caller's active context. A source whose matching
                     // content is only in active rows is left out, not shown without it.
-                    var active = records.Where(navigation!.IsActive).ToArray();
+                    var split = records.ToLookup(navigation!.IsActive);
+                    var active = split[true].ToArray();
                     activeCount = active.Length;
                     if (active.Length > 0)
                     {
-                        var kept = records.Where(record => !navigation.IsActive(record)).ToArray();
+                        var kept = split[false].ToArray();
                         var keptMatches =
                             kept.Length > 0
                             && renderer.Passes(

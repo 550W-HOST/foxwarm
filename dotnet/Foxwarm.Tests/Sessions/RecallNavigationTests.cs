@@ -137,7 +137,9 @@ public sealed partial class RecallNavigationTests
         Assert.DoesNotContain("Left out", foreign);
         Assert.Contains("[#35 ", foreign);
         Assert.Contains("[#38 ", foreign);
-        Assert.Contains("[msg#35-38 in no block]", foreign);
+        // #35 and #38 are not consecutive: each gets its own label.
+        Assert.Contains("[msg#38 in no block]", foreign);
+        Assert.Contains("[msg#35 in no block]", foreign);
     }
 
     [Fact]

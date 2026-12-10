@@ -24,7 +24,7 @@ internal static class ArchiveRecallTool
                       },
                       "target": {
                         "type": "string",
-                        "description": "What to open: overview (default), blocks, B#126, msg:B#126 or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Results name the blocks that cover a message and a block's parent. Omit with text_query or vector_query."
+                        "description": "What to open: overview (default), blocks, B#126, msg:B#126 or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Results name blocks whose raw span has a message, and each parent. Omit with text_query or vector_query."
                       },
                       "vector_query": {
                         "type": "string",
@@ -779,10 +779,11 @@ internal static class ArchiveRecallTool
                         .Contains(query, StringComparison.OrdinalIgnoreCase)
                 )
                 {
-                    if (inContext)
-                        omitted++;
-                    else
+                    // Only an active hit the result filters would keep counts as left out.
+                    if (!inContext)
                         hits.Add((item, record));
+                    else if (renderer.Passes(item.Search.Length == 0 ? item.Body : item.Search))
+                        omitted++;
                 }
                 if (hits.Count == limit || scanned == 100)
                     break;
