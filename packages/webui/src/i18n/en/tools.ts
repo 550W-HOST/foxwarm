@@ -47,6 +47,7 @@ export default {
   'tools.expand': 'Expand {name} tool',
   'tools.collapse': 'Collapse {name} tool',
   'tools.running': 'Running...',
+  'tools.images': { one: '{count} image', other: '{count} images' },
   'tools.exec.showFinish': 'Show when it finished',
   'tools.exec.showStart': 'Show where it started',
   'tools.exec.notFinished': 'Not finished yet',

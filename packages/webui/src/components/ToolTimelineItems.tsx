@@ -1,7 +1,7 @@
 import { memo, useCallback, useContext, useMemo, useState } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
 import type { ReactNode } from 'react'
-import { FileJson, Download, Timer, Copy, Check } from 'lucide-react'
+import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon } from 'lucide-react'
 import {
   IconToggleButton,
   copyTextToClipboard,
@@ -821,6 +821,17 @@ const renderToolScriptResultContent = (resp: FunctionResponse, expanded: boolean
   )
 }
 
+/** Collapsed-header mark for a result that carries images; the count is in its label. */
+const ToolImageIndicator = ({ count }: { count: number }) => {
+  const label = t('tools.images', { count })
+  return (
+    <span data-tool-image-indicator={count} role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] tabular-nums text-fw-text-muted">
+      <ImageIcon aria-hidden="true" size={11} />
+      {count > 1 && <span aria-hidden="true">{count}</span>}
+    </span>
+  )
+}
+
 const ToolCallResponseItem = memo(function ToolCallResponseItem({
   call: storedCall,
   responses: storedResponses,
@@ -939,7 +950,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       return previewNode
     }
     if (imageParts.length > 0) {
-      return <div>{imageParts.length} image{imageParts.length > 1 ? 's' : ''}</div>
+      return <div>{t('tools.images', { count: imageParts.length })}</div>
     }
     return null
   }, [call, hideCollapsedContent, imageParts.length, responses])
@@ -990,6 +1001,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
             : renderToolCallPreview(call, { partial: partialToolCall, purposeOnly: hideCollapsedContent, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths })}</div>}
           {viewButtons}
         </div>
+        {!expanded && imageParts.length > 0 && <ToolImageIndicator count={imageParts.length} />}
         {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('tools.duration')}><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
         <ReasoningTokenBadge badges={reasoningBadges} />
       </div>
@@ -1063,6 +1075,10 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
                       </div>
                     ) : null
                   })}
+
+                  {imageParts.length > 0 && (
+                    <ImageParts imageParts={imageParts} keyPrefix={`tool-pair-${call?.id || primaryName}`} />
+                  )}
                 </div>
               )}
             </div>

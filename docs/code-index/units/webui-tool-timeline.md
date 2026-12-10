@@ -50,6 +50,7 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 | `ToolCallResponseItem({ call, responses, ... })` | `ToolTimelineItems.tsx` | Single call/result card with optional Timeline-controlled manual disclosure and standalone local fallback. |
 | `toolCallDisclosureKey(call, index)` | `ToolTimelineItems.tsx` | Uses a call ID or message-scoped ID-less call index consistently in pending and paired blocks. |
 | `ToolScriptSubCallsSection({ subCalls })` | ~30 | Renders nested sub-call progress items for tool scripts |
+| `ToolImageIndicator({ count })` | `ToolTimelineItems.tsx` | Collapsed-header image mark with its count; see [Tool result images](#tool-result-images) |
 | `getGroupedToolEntries(msg, nextMsg, prefix)` | ~60 | Groups function calls with matching responses/images by toolUseId |
 | `InterleavedToolGroup({ msg, nextMsg, ... })` | ~10 | Memo wrapper rendering grouped tool entries |
 | `ToolCallsBlock({ msg })` | ~8 | Renders all function calls from a message |
@@ -98,7 +99,7 @@ Unified `edit` patch calls use the existing patch summaries, hunks and Code acti
 - Inter-session tool responses link session ids in output text. `send_to_session` renders its literal `To` prefix as ordinary inherited tool-call text, links concrete target session ids from call args, and renders special aliases `<main>` / `<parent>` as monospace text rather than session links; `create_child_session` output such as `Child session created: \`...\`` is linkified in the response preview/body.
 - The `create_child_session` card shows the caller's turn action from `currentSessionTurnAction`, falling back to `afterSend` for calls persisted before the rename; the recorded value is shown as written. Activity summaries count an awaited initial delivery for `wait`/`end_turn` and the persisted `wait`/`finish` values alike.
 - `session` tool calls have a concise custom preview (`session status` or `session list start=N count=M`) and use compact raw-args rendering when expanded.
-- `getGroupedToolEntries` correlates function calls with their responses and image parts by `toolUseId`, handling orphaned responses and unmatched images
+- `getGroupedToolEntries` correlates function calls with their responses and image parts by `toolUseId`, handling orphaned responses and unmatched images. See [Tool result images](#tool-result-images).
 - `ExecCommandText` parses shell commands to detect heredoc blocks and applies per-language syntax highlighting to heredoc bodies
 - `ExecOutputText` infers output language from command context or content heuristics (JSON detection, import patterns, HTML tags)
 - ToolScript subcalls use live `ToolScriptProgressContext` events and persisted `FunctionResponse.__meta.toolScriptSubCalls` for completed/reloaded direct and unified executions. Older `response.subCalls` remains readable; script-owned nested result fields are not removed. See [D-dispatch-toolscript-execution-projection](../threads/tool-dispatch-node-execution.md#d-dispatch-toolscript-execution-projection). A `ctl skill run` call (`run_skill`) starts an ordinary run and shows its subcalls the same way.
@@ -179,6 +180,16 @@ One link. Reply links and expanded tool paths are the same `a.foxwarm-code-link`
 ### Exec ID links
 
 A leading `[execId]` of an exec receipt (also as a ToolScript result) or of a `background-process-finished` completion event renders as `ExecIdLink` to its counterpart in the same timeline ([receipt format](./tools-local-io.md#d-exec-id-first-receipts)). Only that position links, so earlier history without the header stays plain text. A click jumps to and highlights the counterpart through Chat's controller and never toggles the card. Without a loaded counterpart the ID stays undecorated with the tooltip `Not finished yet` (receipt) or `Start is not loaded` (completion), and a click does nothing visible. Outside Chat, with no controller, it is plain text.
+
+### Tool result images
+
+**User request (2026-12-10).** A tool call's result images are the sibling image parts of its tool message whose `toolUseId` is the call ID (`inlineDataRef`, `inlineData` or `inlineDataUnavailable`), whatever the tool: `read`, screenshot tools, MCP and Node tools, `ctl` and ToolScript runs, whose promoted `inlineData`, `inlineDataItems` and reference `parts` arrive the same way ([promotion](./toolscript.md)). History pages and live `message` events carry the same parts, so reloaded and live cards render alike. The WebUI identifies an image by its message part and `blobId`; the `imageId` fields of `inlineDataRef` and `imageMeta` (which differ for a promoted ToolScript image) are not used for its URL, keys or the full-screen gallery.
+
+- Expanded: every card shows its images after its result text, including a ToolScript card with sub-calls, below the sub-call list and its `ToolScript result` text. Tool images join the timeline's full-screen gallery as before.
+- Collapsed: the header row shows `ToolImageIndicator` (`data-tool-image-indicator=<count>`) before the duration, in Detailed, Grouped and Conversation cards alike: the image icon alone for one image, the icon and the count for more; its tooltip and accessible label state the count in every case. It is muted, non-shrinking and no taller than the header line, so the card's height and summary don't move; there are no thumbnails while collapsed. An expanded card shows the images instead of the mark.
+- A card whose only result is images keeps its collapsed preview line with the localized image count.
+
+Tests: `packages/webui/test/mainHostToolImages.e2e.mjs` runs a real `run_script` with a nested call that returns images and real `read` calls, checking the live turn, a reload, both color modes and Conversation; `packages/webui/test/chatToolImages.e2e.mjs` covers the `ctl`, historical `call_tool` and direct ToolScript call forms.
 
 ### Collapsed native card hit area
 
