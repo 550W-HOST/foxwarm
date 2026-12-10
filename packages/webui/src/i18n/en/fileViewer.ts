@@ -13,6 +13,7 @@ export default {
   'fileViewer.unsupported': "This file can't be previewed.",
   'fileViewer.tooLarge': 'This file is too large to preview.',
   'fileViewer.loadFailed': "Couldn't load this file.",
+  'fileViewer.overLimit': 'Over the {limit} limit',
   'fileViewer.partial': 'Showing the first {shown} of {total}.',
   'fileViewer.partialUnknown': 'Showing the first {shown}.',
 } as const

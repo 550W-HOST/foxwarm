@@ -280,12 +280,18 @@ internal sealed partial class CodeWorkbench
 
     // The WebUI's "open in a new browser tab": the file as the browser renders it. Everything but
     // PDF (whose viewer refuses a sandboxed document) is a sandboxed document with an opaque
-    // origin, so an HTML or SVG file can't act with the WebUI's credentials.
+    // origin, so an HTML or SVG file can't act with the WebUI's credentials. A `.pdf` file goes
+    // unsandboxed only when it carries the PDF header; anything else under that name downloads.
     private static void RawView(HttpResponse response, string path, byte[] bytes)
     {
         var name = path[(path.LastIndexOf('/') + 1)..];
         var extension = Path.GetExtension(name).ToLowerInvariant();
         var type = RawViewTypes.GetValueOrDefault(extension);
+        if (type == "application/pdf" && !IsPdf(bytes))
+        {
+            RawAttachment(response, name);
+            return;
+        }
         if (type is null && !bytes.AsSpan(0, Math.Min(bytes.Length, 8192)).Contains((byte)0))
             type = "text/plain; charset=utf-8";
         var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(
@@ -298,6 +304,22 @@ internal sealed partial class CodeWorkbench
             response.Headers.ContentSecurityPolicy =
                 "sandbox allow-scripts allow-popups allow-modals";
         response.ContentType = type ?? "application/octet-stream";
+    }
+
+    // PDF readers accept the header within the first kilobyte.
+    private static bool IsPdf(byte[] bytes) =>
+        bytes.AsSpan(0, Math.Min(bytes.Length, 1024)).IndexOf("%PDF-"u8) >= 0;
+
+    private static void RawAttachment(HttpResponse response, string name)
+    {
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(
+            "attachment"
+        );
+        disposition.SetHttpFileName(name.Length == 0 ? "download" : name);
+        response.Headers.ContentDisposition = disposition.ToString();
+        response.Headers.XContentTypeOptions = "nosniff";
+        response.Headers.ContentSecurityPolicy = "sandbox";
+        response.ContentType = "application/octet-stream";
     }
 
     private static readonly Dictionary<string, string> RawViewTypes = new(StringComparer.Ordinal)

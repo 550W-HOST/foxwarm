@@ -4,11 +4,20 @@ import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import FileViewerDialog from './FileViewerDialog'
 import { copyTextToClipboard } from './chatShared'
 import { readCodeLink, type CodeLinkActivate, type CodeLinkData, type OpenCodeFileHandler } from './CodeFileLink'
-import { downloadNodeFile, fileBaseName, nativeFilePath, nodeFileUrl, statNodeFile, type NodeFileRef, type NodeFileStat } from '../nodeFiles'
+import { CODE_READ_LIMIT_BYTES, downloadNodeFile, fileBaseName, nativeFilePath, nodeDownloadOverLimit, nodeFileUrl, overReadLimit, rawFileViewAvailable, statNodeFile, type NodeFileRef, type NodeFileStat } from '../nodeFiles'
+import { formatCount } from '../i18n/format'
 import { normalizeCodePath } from '../vscodeWeb'
 import { useI18n } from '../i18n/react'
 
 const stopPropagation = (event: { stopPropagation: () => void }) => event.stopPropagation()
+
+/** The reason an action over Code's read limit is unavailable. */
+const overLimitReason = (t: ReturnType<typeof useI18n>['t']) => t('fileViewer.overLimit', { limit: `${formatCount(CODE_READ_LIMIT_BYTES / 1024 / 1024)} MB` })
+
+/** A menu label with the reason its item is disabled under it. */
+const withReason = (label: string, reason: string | null) => reason
+  ? <span className="flex min-w-0 flex-col"><span>{label}</span><span className="text-xs text-fw-text-muted" data-context-menu-reason>{reason}</span></span>
+  : label
 
 type OpenMenu = { anchor: HTMLElement; link: CodeLinkData; file: NodeFileRef | null; keyboard: boolean }
 
@@ -74,14 +83,18 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
   const path = file ? nativeFilePath(file.path) : /^(?:\/|[A-Za-z]:[\\/])/.test(link.label) ? link.label : null
   const isDirectory = stat?.kind === 'directory'
   const pending = !!file && stat === null
+  // Over Code's read limit, Download on another Node and Open in new tab would fail: they stay
+  // in the menu, disabled, with the reason.
+  const downloadBlocked = !!file && nodeDownloadOverLimit(file, stat?.size) ? overLimitReason(t) : null
+  const newTabBlocked = overReadLimit(stat?.size) ? overLimitReason(t) : null
   const entries = useMemo<ContextMenuEntry[]>(() => {
     const fileEntries = (key: 'view' | 'download' | 'newTab'): ContextMenuEntry[] => !file || isDirectory ? [] : key === 'view'
       ? [{ key, label: t('fileViewer.link.view'), icon: <Eye size={15} />, disabled: pending, onSelect: () => onView(file, stat?.size) }]
       : key === 'download'
         ? [{
             key, icon: <Download size={15} />, keepOpen: true, danger: download !== 'idle' && download !== 'pending',
-            label: download === 'pending' ? t('fileViewer.link.downloading') : download !== 'idle' ? download : t('fileViewer.link.download'),
-            disabled: pending || download === 'pending',
+            label: download === 'pending' ? t('fileViewer.link.downloading') : download !== 'idle' ? download : withReason(t('fileViewer.link.download'), downloadBlocked),
+            disabled: pending || download === 'pending' || !!downloadBlocked,
             onSelect: () => {
               const controller = new AbortController()
               request.current = controller
@@ -91,7 +104,8 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
               })
             },
           }]
-        : [{ key, label: t('fileViewer.link.newTab'), icon: <ExternalLink size={15} />, disabled: pending, onSelect: () => { window.open(nodeFileUrl(file, { inline: true }), '_blank', 'noopener,noreferrer') } }]
+        : !rawFileViewAvailable() ? []
+        : [{ key, label: withReason(t('fileViewer.link.newTab'), newTabBlocked), icon: <ExternalLink size={15} />, disabled: pending || !!newTabBlocked, onSelect: () => { window.open(nodeFileUrl(file, { inline: true }), '_blank', 'noopener,noreferrer') } }]
     return [
       ...fileEntries('view'),
       { key: 'code', label: t('fileViewer.link.openInCode'), icon: <Code2 size={15} />, disabled: !onOpen, onSelect: () => onOpen?.(link.label, link.lines, link.target) },
@@ -108,7 +122,7 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
       }] : []),
       ...fileEntries('newTab'),
     ]
-  }, [file, isDirectory, pending, stat, download, copied, path, link, onOpen, onView, close, t])
+  }, [file, isDirectory, pending, stat, download, downloadBlocked, newTabBlocked, copied, path, link, onOpen, onView, close, t])
   return <ContextMenu open anchor={anchor} preferredPlacement="bottom-start" focusOnOpen={keyboard} entries={entries} onClose={close} />
 }
 
@@ -130,8 +144,10 @@ export function NodeFileViewer({ file, size, returnFocus, onClose }: { file: Nod
     }).finally(() => { if (request.current === controller) request.current = null })
   }
   const url = nodeFileUrl(file)
+  const tooLarge = overReadLimit(size)
   return <FileViewerDialog title={fileBaseName(file.path)} subtitle={nativeFilePath(file.path)} returnFocus={returnFocus}
-    content={{ kind: 'file', url, size }}
-    openHref={nodeFileUrl(file, { inline: true })}
-    onDownload={onDownload} downloadPending={download.pending} downloadError={download.error} onClose={onClose} />
+    content={{ kind: 'file', url, size, overReadLimit: tooLarge }}
+    openHref={rawFileViewAvailable() && !tooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
+    onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
+    downloadUnavailable={nodeDownloadOverLimit(file, size) ? overLimitReason(t) : undefined} onClose={onClose} />
 }

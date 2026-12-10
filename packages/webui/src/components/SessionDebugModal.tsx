@@ -3,13 +3,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import type { Message } from './chatShared'
 import FileViewerDialog from './FileViewerDialog'
+import { formatJson, jsonObjectMembers, jsonObjectText } from '../jsonFormat'
 import { useI18n } from '../i18n/react'
-
-type SessionFilePayload = {
-  history?: Message[]
-  persistentMemorySnapshot?: string
-  [key: string]: any
-}
 
 export type SessionDebugSource = {
   sessionId: string
@@ -37,37 +32,39 @@ type SessionDebugModalProps = {
   onClose: () => void
 }
 
-async function fetchSessionFilePayload(sessionId: string, signal: AbortSignal): Promise<{ resolvedPath: string | null; payload: SessionFilePayload | null }> {
+type SessionFileData = {
+  resolvedPath: string | null
+  /** The source text of each member of the Session file, so its values are shown as stored. */
+  payload: Map<string, string> | null
+}
+
+async function fetchSessionFilePayload(sessionId: string, signal: AbortSignal): Promise<SessionFileData> {
   const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/debug-file`, { signal })
   if (!response.ok) {
     return { resolvedPath: null, payload: null }
   }
 
-  const data = await response.json()
+  const members = jsonObjectMembers(await response.text())
+  const resolvedPath = members?.get('resolvedPath')
+  const payload = members?.get('payload')
   return {
-    resolvedPath: typeof data?.resolvedPath === 'string' ? data.resolvedPath : null,
-    payload: data?.payload && typeof data.payload === 'object' ? data.payload as SessionFilePayload : null,
+    resolvedPath: resolvedPath?.startsWith('"') ? JSON.parse(resolvedPath) as string : null,
+    payload: payload ? jsonObjectMembers(payload) : null,
   }
 }
 
-function buildSessionDebugSnapshotText(
-  source: SessionDebugSource,
-  fileData: { resolvedPath: string | null; payload: SessionFilePayload | null },
-): string {
-  return JSON.stringify({
-    sessionId: source.sessionId,
-    sessionDisplayName: source.sessionDisplayName || null,
-    sessionRecord: source.sessionRecord,
-    resolvedSessionFilePath: fileData.resolvedPath,
-    sessionPayload: fileData.payload
-      ? {
-          ...fileData.payload,
-          history: source.messages,
-        }
-      : {
-          history: source.messages,
-        },
-    clientState: {
+// Composed as JSON text rather than one object: a parse/serialize round trip of the Session file
+// would change values it can't represent (large integers, out-of-range numbers).
+function buildSessionDebugSnapshotText(source: SessionDebugSource, fileData: SessionFileData): string {
+  const payload = new Map(fileData.payload ?? [])
+  payload.set('history', JSON.stringify(source.messages))
+  const text = jsonObjectText([
+    ['sessionId', JSON.stringify(source.sessionId)],
+    ['sessionDisplayName', JSON.stringify(source.sessionDisplayName || null)],
+    ['sessionRecord', JSON.stringify(source.sessionRecord)],
+    ['resolvedSessionFilePath', JSON.stringify(fileData.resolvedPath)],
+    ['sessionPayload', jsonObjectText(payload)],
+    ['clientState', JSON.stringify({
       connectionState: source.connectionState,
       reconnectCountdown: source.reconnectCountdown,
       sessionMissing: source.sessionMissing,
@@ -82,8 +79,9 @@ function buildSessionDebugSnapshotText(
       asrAvailable: source.asrAvailable,
       modelBusy: source.modelBusy,
       streamingAssistantDraft: source.streamingAssistantDraft,
-    },
-  }, null, 2)
+    })],
+  ])
+  return formatJson(text) ?? text
 }
 
 export default function SessionDebugModal({ source, onClose }: SessionDebugModalProps) {

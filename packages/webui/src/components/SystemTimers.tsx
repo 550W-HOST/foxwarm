@@ -6,6 +6,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlarmClock, Bot, ChevronRight, Code2, ExternalLink, ListFilter, MessageSquare, Pause, Pencil, Play, Search, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
+import { fetchJsonMemberText } from '../jsonFormat'
 import FileViewerDialog from './FileViewerDialog'
 import Select from './Select'
 import {
@@ -178,8 +179,8 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
   const openRun = async (runId: string) => {
     setRun({ runId, text: '', loading: true })
     try {
-      const payload = await timerRequest<{ run: unknown }>(`/timers/${encodeURIComponent(timer.id)}/runs/${encodeURIComponent(runId)}?sessionId=${encodeURIComponent(timer.sessionId)}`)
-      setRun(current => current?.runId === runId ? { runId, text: JSON.stringify(payload.run, null, 2), loading: false } : current)
+      const text = await fetchJsonMemberText(`${API_BASE_PATH}/timers/${encodeURIComponent(timer.id)}/runs/${encodeURIComponent(runId)}?sessionId=${encodeURIComponent(timer.sessionId)}`, 'run', status => t('systemTimers.error.request', { status }))
+      setRun(current => current?.runId === runId ? { runId, text, loading: false } : current)
     } catch (cause) {
       setRun(current => current?.runId === runId ? { runId, text: JSON.stringify({ error: cause instanceof Error ? cause.message : String(cause) }, null, 2), loading: false } : current)
     }

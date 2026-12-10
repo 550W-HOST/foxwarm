@@ -24,7 +24,7 @@ const failures = []
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 // The Session has no recorded cwd, so the reply links name absolute paths on the read call's Node.
 const at = name => join(fixture.work, name)
-const reply = `Here they are: [notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [page](${at('page.html')}) and [the sources](${at('src')}). VIEWER-DONE`
+const reply = `Here they are: [notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}) and [the sources](${at('src')}). VIEWER-DONE`
 const model = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk
@@ -41,7 +41,9 @@ model.listen(0, '127.0.0.1'); await once(model, 'listening')
 await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'] } } }))
 await writeFile(join(fixture.work, 'notes.txt'), Array.from({ length: 60 }, (_, index) => `line ${index + 1}: ${index % 7 === 0 ? 'a longer line that keeps going so the wrap toggle has something to fold when the viewer is narrow' : 'notes'}`).join('\n') + '\n')
 await writeFile(join(fixture.work, 'README.md'), '# Tidepool\n\nA small **demo** project.\n\n- Fast\n- Simple\n\n```js\nconsole.log("hello")\n```\n')
-await writeFile(join(fixture.work, 'data.json'), JSON.stringify({ name: 'tidepool', version: 3, tags: ['a', 'b'], nested: { enabled: true, limits: { cpu: 2 } } }))
+await writeFile(join(fixture.work, 'data.json'), '{"name":"tidepool","id":9007199254740993,"ratio":1e400,"tags":["a","b"],"nested":{"enabled":true,"limits":{"cpu":2}}}')
+// A valid PDF without compressed streams: every byte is ASCII.
+await writeFile(join(fixture.work, 'paper.pdf'), '%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n')
 await writeFile(join(fixture.work, 'chart.png'), await sharp({ create: { width: 320, height: 200, channels: 3, background: '#0ea5e9' } }).png().toBuffer())
 await writeFile(join(fixture.work, 'archive.zip'), Buffer.from([80, 75, 3, 4, 20, 0, 0, 0, 8, 0, 0, 0, 1, 2, 3]))
 await writeFile(join(fixture.work, 'page.html'), '<!doctype html><title>Report</title><h1>Report</h1>')
@@ -92,6 +94,12 @@ async function pass(page, mode) {
 
   await view(page, 'data.json')
   await until(async () => (await monacoText(page)).includes('"name": "tidepool"'), 'pretty JSON')
+  const json = await monacoText(page)
+  assert(json.includes('"id": 9007199254740993') && json.includes('"ratio": 1e400'), json)
+  await close(page)
+
+  await view(page, 'paper.pdf')
+  await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback] [data-file-viewer-new-tab]')
   await close(page)
 
   await view(page, 'chart.png')

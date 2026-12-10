@@ -11,6 +11,20 @@ export type NodeFileRef = { nodeId: string; path: string }
 
 export type NodeFileStat = { kind: 'file' | 'directory' | 'unknown'; size?: number }
 
+/** Code's read route serves files up to this size (`CodeFileOperations.MaxFileBytes`) and answers 413 above it. */
+export const CODE_READ_LIMIT_BYTES = 50 * 1024 * 1024
+
+/** Whether Code's read route (View, Open in new tab, and Download on other Nodes) refuses the file. */
+export const overReadLimit = (size: number | undefined) => size !== undefined && size > CODE_READ_LIMIT_BYTES
+
+/** Download on the Main server is the signed path download, which has no size limit; other Nodes use Code's read route. */
+export const nodeDownloadOverLimit = (file: NodeFileRef, size: number | undefined) => file.nodeId !== 'master' && overReadLimit(size)
+
+let rawViewAvailable = true
+/** Whether Open in new tab can reach the raw view; the static demo has no server for it to open. */
+export const rawFileViewAvailable = () => rawViewAvailable
+export const disableRawFileView = () => { rawViewAvailable = false }
+
 const query = (file: NodeFileRef, extra?: Record<string, string>) =>
   new URLSearchParams({ nodeId: file.nodeId, path: normalizeCodePath(file.path) ?? file.path, ...extra }).toString()
 

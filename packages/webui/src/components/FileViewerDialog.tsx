@@ -8,6 +8,7 @@ import SimpleCodeEditor from './SimpleCodeEditor'
 import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { t as translate } from '../i18n/core'
+import { formatJson } from '../jsonFormat'
 
 /** Text beyond this many bytes is not loaded; the viewer shows the beginning and offers the download. */
 export const TEXT_PREVIEW_BYTES = 1024 * 1024
@@ -27,6 +28,8 @@ export type FileViewerContent =
       mimeType?: string
       /** Image source when it differs from `url` (a raster preview of the same file). */
       imageUrl?: string
+      /** The read route refuses the file for its size; the viewer says so without requesting it. */
+      overReadLimit?: boolean
     }
 
 type Loaded =
@@ -43,6 +46,28 @@ const extensionOf = (name: string) => /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCa
 /** The raster MIME type the image viewer shows this file as, if any. */
 export const fileImageMime = (name: string, mimeType?: string): string | null =>
   isSafeImagePreviewMime(mimeType) ? mimeType!.toLowerCase() : !mimeType || mimeType === 'application/octet-stream' ? RASTER_EXTENSIONS[extensionOf(name)] ?? null : null
+
+// Formats that are never text, whatever their bytes look like: a PDF without compressed streams,
+// for one, is valid ASCII. These go straight to the download (and new tab) page.
+const BINARY_EXTENSIONS = new Set([
+  'pdf', 'zip', 'gz', 'tgz', 'bz2', 'xz', 'zst', '7z', 'rar', 'tar', 'jar', 'war', 'apk', 'ipa', 'whl', 'nupkg', 'deb', 'rpm', 'dmg', 'iso',
+  'docx', 'xlsx', 'pptx', 'odt', 'ods', 'odp', 'epub', 'doc', 'xls', 'ppt',
+  'mp3', 'm4a', 'aac', 'wav', 'flac', 'ogg', 'oga', 'opus', 'mp4', 'm4v', 'mov', 'webm', 'mkv', 'avi',
+  'avif', 'bmp', 'ico', 'tif', 'tiff', 'heic', 'psd', 'woff', 'woff2', 'ttf', 'otf',
+  'exe', 'dll', 'so', 'dylib', 'o', 'a', 'class', 'wasm', 'pyc', 'sqlite', 'db',
+])
+const BINARY_MIME_TYPES = new Set(['application/pdf', 'application/zip', 'application/gzip', 'application/x-tar', 'application/x-7z-compressed', 'application/vnd.rar', 'application/x-rar-compressed', 'application/x-bzip2', 'application/x-xz', 'application/wasm'])
+const isBinaryFormat = (name: string, mimeType?: string) => {
+  const mime = mimeType?.toLowerCase().split(';')[0].trim()
+  return BINARY_EXTENSIONS.has(extensionOf(name)) || (!!mime && (BINARY_MIME_TYPES.has(mime) || /^(audio|video|font)\//.test(mime) || (mime.startsWith('image/') && mime !== 'image/svg+xml')))
+}
+const ascii = (value: string) => Array.from(value, char => char.charCodeAt(0))
+const PDF_SIGNATURE = ascii('%PDF-')
+const ZIP_SIGNATURES = [ascii('PK\x03\x04'), ascii('PK\x05\x06')]
+const startsWith = (bytes: Uint8Array, signature: number[], at = 0) => signature.every((byte, index) => bytes[at + index] === byte)
+/** Signatures of binary formats that can pass the text check. A PDF header may follow up to 1 KiB of junk. */
+const hasBinarySignature = (bytes: Uint8Array) => ZIP_SIGNATURES.some(signature => startsWith(bytes, signature))
+  || Array.from({ length: Math.min(bytes.length, 1024) }, (_, at) => at).some(at => bytes[at] === 0x25 && startsWith(bytes, PDF_SIGNATURE, at))
 
 const textKind = (name: string, mimeType?: string): 'markdown' | 'json' | 'text' => {
   const extension = extensionOf(name)
@@ -92,7 +117,7 @@ async function readTextPrefix(url: string, size: number | undefined, signal: Abo
   }
   const truncated = !ended || total > TEXT_PREVIEW_BYTES
   const known = size ?? (Number.isFinite(length) && length > 0 ? length : ended ? total : undefined)
-  if (bytes.subarray(0, SNIFF_BYTES).includes(0)) return { state: 'binary', size: known }
+  if (bytes.subarray(0, SNIFF_BYTES).includes(0) || hasBinarySignature(bytes)) return { state: 'binary', size: known }
   try {
     // A cut inside a multi-byte character is not an error: `stream` leaves it pending.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes, { stream: truncated })
@@ -116,6 +141,8 @@ interface Props {
   snapshotVersion?: number
   onDownload?: () => void
   downloadPending?: boolean
+  /** Why the download can't be offered (the file is over a route's limit); the button stays disabled. */
+  downloadUnavailable?: string
   downloadError?: string
   /** The raw file for the browser to render itself. */
   openHref?: string
@@ -131,7 +158,7 @@ interface Props {
 export default function FileViewerDialog(props: Props) {
   const { content, title } = props
   const image = content.kind === 'file' ? fileImageMime(title, content.mimeType) : null
-  if (content.kind === 'file' && image) {
+  if (content.kind === 'file' && image && !content.overReadLimit) {
     return <ImagePreviewDialog src={content.imageUrl ?? content.url} mimeType={image} title={title} onClose={props.onClose}
       onDownload={props.onDownload} downloadPending={props.downloadPending} downloadError={props.downloadError} />
   }
@@ -140,7 +167,7 @@ export default function FileViewerDialog(props: Props) {
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadError, openHref, returnFocus }: Props) {
+function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -166,23 +193,42 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     }
   }, [])
 
-  // Escape closes the viewer wherever focus is, also after a disabled button dropped it to the
-  // page, and before Monaco or Chat see the key.
+  // Escape closes the viewer wherever focus is, before Monaco or Chat see the key. Tab from outside
+  // the dialog (focus dropped to the page) comes back into it; Tab inside wraps at the overlay.
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   useEffect(() => {
-    const escape = (event: KeyboardEvent) => {
+    const keydown = (event: KeyboardEvent) => {
+      if (event.key === 'Tab') {
+        const dialog = dialogRef.current
+        const active = document.activeElement
+        if (!dialog || (active instanceof Node && dialog.contains(active))) return
+        event.preventDefault()
+        const focusable = focusableIn(dialog)
+        ;(event.shiftKey ? focusable[focusable.length - 1] : focusable[0])?.focus({ preventScroll: true })
+        return
+      }
       if (event.key !== 'Escape' || event.isComposing) return
       event.preventDefault()
       event.stopPropagation()
       onCloseRef.current()
     }
-    document.addEventListener('keydown', escape, true)
-    return () => document.removeEventListener('keydown', escape, true)
+    document.addEventListener('keydown', keydown, true)
+    return () => document.removeEventListener('keydown', keydown, true)
   }, [])
 
+  const binaryFormat = content.kind === 'file' && isBinaryFormat(title, content.mimeType)
+  const overLimit = content.kind === 'file' && !!content.overReadLimit
   useEffect(() => {
     if (fileUrl === null) return
+    if (overLimit) {
+      setLoaded({ state: 'error', message: translate('fileViewer.tooLarge') })
+      return
+    }
+    if (binaryFormat) {
+      setLoaded({ state: 'binary', size: fileSize })
+      return
+    }
     const controller = new AbortController()
     setLoaded({ state: 'loading' })
     readTextPrefix(fileUrl, fileSize, controller.signal).then(result => {
@@ -191,7 +237,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
       if (!controller.signal.aborted) setLoaded({ state: 'error', message: error instanceof Error && error.message ? error.message : translate('fileViewer.loadFailed') })
     })
     return () => controller.abort()
-  }, [fileUrl, fileSize, snapshotVersion])
+  }, [fileUrl, fileSize, binaryFormat, overLimit, snapshotVersion])
 
   const memoryText = content.kind === 'text' ? content.text : null
   useEffect(() => { if (memoryText !== null) setLoaded({ state: 'text', text: memoryText, shownBytes: 0, truncated: false }) }, [memoryText])
@@ -199,10 +245,11 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
 
   const kind = content.kind === 'text' ? content.language ?? 'text' : textKind(title, content.mimeType)
   const text = loaded.state === 'text' ? loaded.text : ''
-  // A complete JSON file is shown pretty-printed; in-memory JSON is already formatted.
+  // A complete JSON file is shown indented, each value spelled as in the file; in-memory JSON is
+  // already formatted.
   const shownText = useMemo(() => {
     if (kind !== 'json' || content.kind !== 'file' || loaded.state !== 'text' || loaded.truncated) return text
-    try { return JSON.stringify(JSON.parse(text), null, 2) } catch { return text }
+    return formatJson(text) ?? text
   }, [kind, content.kind, loaded, text])
   const loading = content.kind === 'text' ? !!content.loading : loaded.state === 'loading'
   const viewKind = loaded.state === 'text' ? kind : loaded.state === 'binary' ? 'unsupported' : loaded.state
@@ -223,10 +270,13 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     }
   }
 
+  // While a download is being signed the button stays focusable (aria-disabled): a disabled
+  // button would drop keyboard focus to the page behind the modal.
+  const download = () => { if (!downloadPending && !downloadUnavailable) onDownload?.() }
   const downloadButton = (primary: boolean) => onDownload ? (
-    <button type="button" onClick={onDownload} disabled={downloadPending} data-file-viewer-download
-      className={primary ? 'inline-flex items-center gap-1.5 rounded-md bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50' : toolButton}
-      title={t('fileViewer.link.download')} aria-label={t('fileViewer.link.download')}>
+    <button type="button" onClick={download} disabled={!!downloadUnavailable} aria-disabled={downloadPending || undefined} data-file-viewer-download
+      className={primary ? 'inline-flex items-center gap-1.5 rounded-md bg-fw-accent px-3 py-1.5 text-xs font-medium text-fw-accent-text hover:opacity-90 disabled:opacity-50 aria-disabled:opacity-50' : `${toolButton} aria-disabled:opacity-50`}
+      title={downloadUnavailable || t('fileViewer.link.download')} aria-label={t('fileViewer.link.download')}>
       <Download size={14} />{primary ? t('fileViewer.link.download') : null}
     </button>
   ) : null
@@ -245,9 +295,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
       onKeyDown={(event) => {
         // Portal events still bubble through the owning card/Chat. Keep editor Find local.
         event.stopPropagation()
-        if (event.key !== 'Tab') return
-        const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], textarea, input, [tabindex="0"]') || [])
-          .filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0)
+        if (event.key !== 'Tab' || !dialogRef.current) return
+        const focusable = focusableIn(dialogRef.current)
         if (!focusable.length) return
         const first = focusable[0]
         const last = focusable[focusable.length - 1]
@@ -307,7 +356,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         {loaded.state === 'text' && loaded.truncated ? (
           <div role="status" data-file-viewer-partial className="flex shrink-0 flex-wrap items-center gap-2 border-b border-fw-border-muted bg-fw-neutral-surface px-4 py-1.5 text-xs text-fw-text-muted">
             <span>{loaded.size !== undefined ? t('fileViewer.partial', { shown: formatFileSize(loaded.shownBytes), total: formatFileSize(loaded.size) }) : t('fileViewer.partialUnknown', { shown: formatFileSize(loaded.shownBytes) })}</span>
-            {onDownload ? <button type="button" onClick={onDownload} disabled={downloadPending} className="font-medium text-fw-accent hover:underline disabled:opacity-50">{t('fileViewer.link.download')}</button> : null}
+            {onDownload && !downloadUnavailable ? <button type="button" onClick={download} aria-disabled={downloadPending || undefined} className="font-medium text-fw-accent hover:underline aria-disabled:opacity-50">{t('fileViewer.link.download')}</button> : null}
           </div>
         ) : null}
         {downloadError ? <div role="alert" className="shrink-0 border-b border-fw-danger-border bg-fw-danger-surface px-4 py-1.5 text-xs text-fw-danger">{downloadError}</div> : null}
@@ -328,6 +377,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
               {loaded.state === 'binary' && loaded.size !== undefined ? <div className="text-xs text-fw-text-muted">{formatFileSize(loaded.size)}</div> : null}
               <p role={loaded.state === 'error' ? 'alert' : undefined} className={`text-sm ${loaded.state === 'error' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{loaded.state === 'error' ? loaded.message : t('fileViewer.unsupported')}</p>
               <div className="flex flex-wrap items-center justify-center gap-2">{downloadButton(true)}{loaded.state === 'binary' ? newTabLink(true) : null}</div>
+              {onDownload && downloadUnavailable ? <p className="text-xs text-fw-text-muted" data-file-viewer-download-unavailable>{downloadUnavailable}</p> : null}
             </div>
           ) : null}
         </div>
@@ -337,3 +387,6 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
 }
 
 const ignoreChange = () => {}
+
+const focusableIn = (root: HTMLElement) => Array.from(root.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], textarea, input, [tabindex="0"]'))
+  .filter(element => element.tabIndex >= 0 && element.getClientRects().length > 0)

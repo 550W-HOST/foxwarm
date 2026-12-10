@@ -15,6 +15,7 @@ const zh: Translation<typeof en> = {
   'fileViewer.unsupported': '无法预览此文件。',
   'fileViewer.tooLarge': '文件太大，无法预览。',
   'fileViewer.loadFailed': '无法加载此文件。',
+  'fileViewer.overLimit': '超过 {limit} 上限',
   'fileViewer.partial': '仅显示前 {shown}（共 {total}）。',
   'fileViewer.partialUnknown': '仅显示前 {shown}。',
 }

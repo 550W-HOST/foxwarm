@@ -126,6 +126,8 @@ public sealed class CodeRoutesTests
         await File.WriteAllTextAsync(html, "<script>document.title='x'</script>");
         var pdf = Path.Combine(f.Work, "paper.pdf");
         await File.WriteAllTextAsync(pdf, "%PDF-1.4");
+        var fakePdf = Path.Combine(f.Work, "fake.pdf");
+        await File.WriteAllTextAsync(fakePdf, "<h1>not a pdf</h1>");
         var notes = Path.Combine(f.Work, "notes.unknownext");
         await File.WriteAllTextAsync(notes, "plain words");
         var binary = Path.Combine(f.Work, "data.bin");
@@ -155,6 +157,10 @@ public sealed class CodeRoutesTests
         using var document = await Inline(pdf);
         Assert.Equal("application/pdf", document.Content.Headers.ContentType!.MediaType);
         Assert.False(document.Headers.Contains("Content-Security-Policy"));
+        using var fake = await Inline(fakePdf);
+        Assert.Equal("application/octet-stream", fake.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("attachment", fake.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.StartsWith("sandbox", fake.Headers.GetValues("Content-Security-Policy").Single());
         using var text = await Inline(notes);
         Assert.Equal("text/plain", text.Content.Headers.ContentType!.MediaType);
         Assert.Equal("inline", text.Content.Headers.ContentDisposition!.DispositionType);

@@ -35,7 +35,9 @@ before(async () => {
     const files = {
       '/work/demo/notes.txt': notes,
       '/work/demo/README.md': '# Read me\\n\\nSome **bold** text and a list:\\n\\n- one\\n- two\\n',
-      '/work/demo/data.json': '{"name":"demo","items":[1,2,3],"nested":{"ok":true}}',
+      '/work/demo/data.json': '{"name":"demo","id":9007199254740993,"n":1e400,"items":[1,2,3],"nested":{"ok":true}}',
+      '/work/demo/paper.pdf': '%PDF-1.4\\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\\ntrailer << /Root 1 0 R >>\\n%%EOF\\n',
+      '/work/demo/scan.dat': 'junk\\n%PDF-1.4\\n1 0 obj << >> endobj\\n%%EOF\\n',
       '/work/demo/chart.png': image,
       '/work/demo/archive.zip': new Uint8Array([80, 75, 3, 4, 0, 0, 0, 0, 1, 2]),
       '/work/demo/big.log': big,
@@ -43,7 +45,9 @@ before(async () => {
       '/srv/out/bundle.bin': new Uint8Array([0, 1, 2, 3, 0, 0]),
     }
     const directories = new Set(['/work/demo/src'])
-    window.__fixture = { codeOpened: [], opened: [], copied: [], downloads: [], requests: [] }
+    // A file on another Node, over Code's 50 MiB read limit.
+    const remote = { '/srv/remote/huge.iso': 60 * 1024 * 1024 }
+    window.__fixture = { codeOpened: [], opened: [], copied: [], downloads: [], requests: [], holdSign: false, releaseSign: null }
     // Fixtures bundle the plain-text editor fallback; mainHostFileViewer.e2e.mjs covers Monaco.
     window.editorText = () => document.querySelector('[data-file-viewer] textarea')?.value ?? ''
     window.open = (url) => { window.__fixture.opened.push(String(url)); return null }
@@ -56,7 +60,10 @@ before(async () => {
       row('user', [{ text: 'Show me the files.' }]),
       row('model', [{ functionCall: { id: 'read-1', name: 'read', args: { filePath: 'notes.txt', startLine: 2, endLine: 3 } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-1', name: 'read', response: { content: 'line 2\\nline 3' }, __meta: { resolvedPaths: [{ raw: 'notes.txt', resolved: '/work/demo/notes.txt', nodeId: 'master' }], placementAfter: { node: 'master', cwd: '/work/demo' } } } }]),
-      row('model', [{ text: 'Files: [notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log) and [the sources](src).' }]),
+      row('model', [{ text: 'Files: [notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat) and [the sources](src).' }]),
+      row('model', [{ functionCall: { id: 'read-2', name: 'read', args: { filePath: '/srv/remote/huge.iso', node: 'remote' } } }]),
+      row('tool', [{ functionResponse: { tool_use_id: 'read-2', name: 'read', response: { content: 'binary' }, __meta: { resolvedPaths: [{ raw: '/srv/remote/huge.iso', resolved: '/srv/remote/huge.iso', nodeId: 'remote' }], placementAfter: { node: 'remote', cwd: '/srv/remote' } } } }]),
+      row('model', [{ text: 'The disk image is [huge.iso](/srv/remote/huge.iso) on the other Node.' }]),
       row('model', [{ functionCall: { id: 'send-1', name: 'send_file', args: { filePath: '/srv/out/report.md' } } }, { functionCall: { id: 'send-2', name: 'send_file', args: { filePath: '/srv/out/bundle.bin' } } }]),
       row('tool', [
         { functionResponse: { tool_use_id: 'send-1', name: 'send_file', response: { fileDelivery: delivery('d-report', 'report.md', 'text/markdown', '/srv/out/report.md') } } },
@@ -72,13 +79,17 @@ before(async () => {
       const path = url.searchParams.get('path')
       if (url.pathname.endsWith('/vscode-web/fs/stat')) {
         if (directories.has(path)) return Response.json({ type: 2, size: 0 })
+        if (url.searchParams.get('nodeId') === 'remote' && path in remote) return Response.json({ type: 1, size: remote[path] })
         if (path in files) return Response.json({ type: 1, size: (typeof files[path] === 'string' ? new TextEncoder().encode(files[path]) : files[path]).length })
         return Response.json({ error: 'missing' }, { status: 404 })
       }
       if (url.pathname.endsWith('/vscode-web/fs/read-file') || url.pathname.endsWith('/download')) return path in files ? body(files[path]) : Response.json({ error: 'missing' }, { status: 404 })
-      if (url.pathname.endsWith('/download/sign')) return Response.json({ url: '/download?signed=1&path=' + encodeURIComponent(JSON.parse(init.body).path) })
+      if (url.pathname.endsWith('/download/sign')) {
+        if (window.__fixture.holdSign) await new Promise(resolve => { window.__fixture.releaseSign = resolve })
+        return Response.json({ url: '/download?signed=1&path=' + encodeURIComponent(JSON.parse(init.body).path) })
+      }
       if (url.pathname.endsWith('/framework-prompt')) return Response.json({ text: '# Framework prompt\\n\\nYou are **helpful**.', modelDependent: false, model: null, defaultModel: null })
-      if (url.pathname.endsWith('/debug-file')) return Response.json({ resolvedPath: '/data/fixture.json', payload: { note: 'debug payload' } })
+      if (url.pathname.endsWith('/debug-file')) return new Response('{"resolvedPath":"/data/fixture.json","payload":{"note":"debug payload","counter":9007199254740993,"history":[]}}', { headers: { 'Content-Type': 'application/json' } })
       return Response.json(url.pathname.includes('/history') ? { session, messages, queuedMessages: [], queueLength: 0, historyVersion: 1 }
         : url.pathname.includes('/models') ? { models: [] }
         : url.pathname.includes('/asr/status') ? { configured: false, available: false } : {})
@@ -226,6 +237,10 @@ test('View shows text with a wrap toggle, Markdown rendered and as source, prett
 
     await viewFile('data.json')
     await page.waitForFunction(() => document.querySelector('[data-file-viewer-kind="json"]') && editorText().includes('  "name": "demo"'))
+    // Indented without a parse round trip: values JavaScript can't hold keep their spelling.
+    assert.match(await page.evaluate(() => editorText()), /\n {2}"id": 9007199254740993,\n {2}"n": 1e400,\n/)
+    await page.click('[data-file-viewer-copy]')
+    await page.waitForFunction(() => window.__fixture.copied.some(text => text.includes('"id": 9007199254740993') && text.includes('"n": 1e400')))
     await closeViewer()
 
     await viewFile('chart.png')
@@ -307,5 +322,73 @@ test('System › Agents and Debug info use the shared viewer', async () => {
   await page.waitForFunction(count => window.__fixture.requests.filter(request => request.includes('/debug-file')).length > count, {}, before)
   await page.click('[data-file-viewer-copy]')
   await page.waitForFunction(() => window.__fixture.copied.some(text => text.includes('"sessionId": "fixture/files"')))
+  // The Session file's own values are shown as stored.
+  const copied = (await fixture()).copied.at(-1)
+  assert.match(copied, /\n {4}"counter": 9007199254740993,\n/)
+  assert.match(copied, /"resolvedSessionFilePath": "\/data\/fixture.json"/)
+  assert.match(copied, /\n {4}"history": \[\n/)
+  await closeViewer()
+})
+
+test('PDF and other binary formats go to the download page, also when their bytes are ASCII', async () => {
+  await load()
+  const before = (await fixture()).requests.filter(request => request.includes('read-file') && request.includes('paper.pdf')).length
+  await viewFile('paper.pdf')
+  await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback] [data-file-viewer-new-tab]')
+  // Known by its extension: not read at all.
+  assert.equal((await fixture()).requests.filter(request => request.includes('read-file') && request.includes('paper.pdf')).length, before)
+  await closeViewer()
+  // Known by its signature, whatever its name.
+  await viewFile('scan.dat')
+  await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback]')
+  await closeViewer()
+})
+
+test('a file on another Node over the read limit offers no Download or new tab, with the reason', async () => {
+  await load()
+  const link = replyLink('/srv/remote/huge.iso')
+  await page.$eval(link, element => element.scrollIntoView({ block: 'center' }))
+  await page.click(link)
+  // The reasons appear once the Node answers the stat.
+  await page.waitForSelector('[role="menu"] [data-context-menu-reason]')
+  const items = await page.$$eval('[role="menu"] [data-context-menu-key]', items => Object.fromEntries(items.map(item => [item.dataset.contextMenuKey, { disabled: item.disabled, reason: item.querySelector('[data-context-menu-reason]')?.textContent ?? null }])))
+  assert.deepEqual(items.download, { disabled: true, reason: 'Over the 50 MB limit' })
+  assert.deepEqual(items.newTab, { disabled: true, reason: 'Over the 50 MB limit' })
+  assert.equal(items.view.disabled, false)
+  await shot('menu-over-limit')
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  await page.waitForSelector('[data-file-viewer-kind="error"] [data-file-viewer-fallback]')
+  assert.equal(await page.$eval('[data-file-viewer-fallback] [data-file-viewer-download]', element => element.disabled), true)
+  assert.equal(await page.$eval('[data-file-viewer-download-unavailable]', element => element.textContent), 'Over the 50 MB limit')
+  assert.equal(await page.$('[data-file-viewer-new-tab]'), null)
+  assert.ok(!(await fixture()).requests.some(request => request.includes('read-file') && request.includes('huge.iso')), 'the viewer does not request a file it knows is refused')
+  await closeViewer()
+})
+
+test('focus stays in the viewer while a download is being signed', async () => {
+  await load()
+  await page.click('[data-delivery-id="d-bundle"] .reply-file-main')
+  await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-download]')
+  await page.evaluate(() => { window.__fixture.holdSign = true })
+  await page.focus('[data-file-viewer-fallback] [data-file-viewer-download]')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-fallback] [data-file-viewer-download]')?.getAttribute('aria-disabled') === 'true')
+  const inside = () => page.evaluate(() => !!document.activeElement?.closest('[data-file-viewer]'))
+  assert.equal(await inside(), true)
+  for (const shift of [false, false, true, true, true]) {
+    if (shift) await page.keyboard.down('Shift')
+    await page.keyboard.press('Tab')
+    if (shift) await page.keyboard.up('Shift')
+    assert.equal(await inside(), true)
+  }
+  // Even with focus on the page behind (a disabled control drops it there), Tab comes back in.
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.keyboard.press('Tab')
+  assert.equal(await inside(), true)
+  // A second activation while pending does nothing.
+  await page.focus('[data-file-viewer-fallback] [data-file-viewer-download]')
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => { window.__fixture.holdSign = false; window.__fixture.releaseSign?.() })
+  await page.waitForFunction(() => window.__fixture.downloads.filter(item => item.download === 'bundle.bin').length === 1)
   await closeViewer()
 })
