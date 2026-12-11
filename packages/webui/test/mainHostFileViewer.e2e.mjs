@@ -24,7 +24,8 @@ const failures = []
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 // The Session has no recorded cwd, so the reply links name absolute paths on the read call's Node.
 const at = name => join(fixture.work, name)
-const reply = `Here they are: [notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}), [the guide](${at('docs/guide.md')}) and [the sources](${at('src')}). VIEWER-DONE`
+// The links start on the second line, clear of the hover actions over the end of the first.
+const reply = `Here they are:\n\n[notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}), [the guide](${at('docs/guide.md')}) and [the sources](${at('src')}). VIEWER-DONE`
 const model = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk
@@ -55,9 +56,27 @@ await mkdir(join(fixture.work, 'src'), { recursive: true }); await writeFile(joi
 const link = name => `[data-chat-timeline="committed"] a.foxwarm-code-link[data-code-label="${at(name)}"]`
 const menuKeys = page => page.$$eval('[role="menu"] [data-context-menu-key]', items => items.map(item => item.dataset.contextMenuKey))
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) }
+// A real mouse click on a point of the link that the link itself receives. A reply's hover
+// actions overlay the top-right corner of its card (hit-testable while transparent), so the
+// centre of a link at the end of the first line, or of a link that wraps, may not be the link.
+async function clickLink(page, selector) {
+  await page.$eval(selector, element => element.scrollIntoView({ block: 'center' }))
+  const point = await page.$eval(selector, element => {
+    for (const rect of element.getClientRects()) {
+      const y = rect.top + rect.height / 2
+      for (let step = 1; step < 8; step++) {
+        const x = rect.left + rect.width * step / 8
+        const hit = document.elementFromPoint(x, y)
+        if (hit && element.contains(hit)) return { x, y }
+      }
+    }
+    return null
+  })
+  assert.ok(point, `no visible point on ${selector}`)
+  await page.mouse.click(point.x, point.y)
+}
 async function openMenu(page, label) {
-  await page.$eval(link(label), element => element.scrollIntoView({ block: 'center' }))
-  await page.click(link(label))
+  await clickLink(page, link(label))
   await page.waitForSelector('[role="menu"] [data-context-menu-key="code"]')
   await page.waitForFunction(() => ![...document.querySelectorAll('[role="menu"] [data-context-menu-key]')].some(item => item.disabled), { polling: 100 })
 }
@@ -197,7 +216,7 @@ try {
   const nested = '[data-file-viewer-rendered] a.foxwarm-code-link[data-code-label="../notes.txt#L2"]'
   assert.equal(await page.$eval(nested, element => [element.dataset.codeNode, element.dataset.codePath].join(' ')), 'master ' + at('notes.txt'))
   const openNested = async () => {
-    await page.click(nested)
+    await clickLink(page, nested)
     await page.waitForFunction(() => { const view = document.querySelector('[role="menu"] [data-context-menu-key="view"]'); return view && !view.disabled }, { polling: 100 })
   }
   await openNested()

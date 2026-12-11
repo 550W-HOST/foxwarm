@@ -71,7 +71,9 @@ before(async () => {
       row('user', [{ text: 'Show me the files.' }]),
       row('model', [{ functionCall: { id: 'read-1', name: 'read', args: { filePath: 'notes.txt', startLine: 2, endLine: 3 } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-1', name: 'read', response: { content: 'line 2\\nline 3' }, __meta: { resolvedPaths: [{ raw: 'notes.txt', resolved: '/work/demo/notes.txt', nodeId: 'master' }], placementAfter: { node: 'master', cwd: '/work/demo' } } } }]),
-      row('model', [{ text: 'Files: [notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat), [guide](header-guide.json), [libm](libm.so), [deep](deep.json), [missing](missing.pdf), [the guide](docs/guide.md) and [the sources](src).' }]),
+      // The links start on the second line: a Detailed reply's hover actions overlay the end of its
+      // first line, where a link can't be clicked with the mouse.
+      row('model', [{ text: 'Files:\\n\\n[notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat), [guide](header-guide.json), [libm](libm.so), [deep](deep.json), [missing](missing.pdf), [the guide](docs/guide.md) and [the sources](src).' }]),
       row('model', [{ functionCall: { id: 'read-2', name: 'read', args: { filePath: '/srv/remote/huge.iso', node: 'remote' } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-2', name: 'read', response: { content: 'binary' }, __meta: { resolvedPaths: [{ raw: '/srv/remote/huge.iso', resolved: '/srv/remote/huge.iso', nodeId: 'remote' }], placementAfter: { node: 'remote', cwd: '/srv/remote' } } } }]),
       row('model', [{ text: 'The disk image is [huge.iso](/srv/remote/huge.iso) and the log [growing.log](/srv/remote/growing.log) on the other Node.' }]),
@@ -153,9 +155,28 @@ async function load(mode = 'light') {
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('Reference answer'))
 }
 
-async function openMenu(selector) {
+// A real mouse click on a point of the link that the link itself receives. A reply's hover
+// actions overlay the top-right corner of its card (hit-testable while transparent), so the
+// centre of a link at the end of the first line, or of a link that wraps, may not be the link.
+async function clickLink(selector) {
   await page.$eval(selector, element => element.scrollIntoView({ block: 'center' }))
-  await page.click(selector)
+  const point = await page.$eval(selector, element => {
+    for (const rect of element.getClientRects()) {
+      const y = rect.top + rect.height / 2
+      for (let step = 1; step < 8; step++) {
+        const x = rect.left + rect.width * step / 8
+        const hit = document.elementFromPoint(x, y)
+        if (hit && element.contains(hit)) return { x, y }
+      }
+    }
+    return null
+  })
+  assert.ok(point, `no visible point on ${selector}`)
+  await page.mouse.click(point.x, point.y)
+}
+
+async function openMenu(selector) {
+  await clickLink(selector)
   await page.waitForSelector('[role="menu"] [data-context-menu-key="code"]')
   // File actions wait for the Node's answer.
   await page.waitForFunction(() => ![...document.querySelectorAll('[role="menu"] [data-context-menu-key]')].some(item => item.disabled))
@@ -356,8 +377,7 @@ test('the content decides text or binary: an ASCII PDF is binary, text that ment
 
 test('a missing file reads as unavailable, whatever its extension', async () => {
   await load()
-  await page.$eval(replyLink('missing.pdf'), element => element.scrollIntoView({ block: 'center' }))
-  await page.click(replyLink('missing.pdf'))
+  await clickLink(replyLink('missing.pdf'))
   // The stat fails, so the file actions stay available and View reports the read.
   await page.waitForFunction(() => { const view = document.querySelector('[role="menu"] [data-context-menu-key="view"]'); return view && !view.disabled })
   await page.click('[role="menu"] [data-context-menu-key="view"]')
@@ -505,7 +525,7 @@ test('links in a viewed Markdown file resolve against its directory and open the
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), '../notes.txt#L2')
-  await page.click(inViewer('../notes.txt#L2'))
+  await clickLink(inViewer('../notes.txt#L2'))
   await page.waitForSelector('[role="menu"]')
   await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
   assert.equal(await searchFocused(), false)
