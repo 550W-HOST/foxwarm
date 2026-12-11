@@ -2,6 +2,7 @@ import test, { before, after } from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
 import sharp from 'sharp'
 import { build } from './browserFixtureBundle.mjs'
 import puppeteer from 'puppeteer-core'
@@ -71,8 +72,6 @@ before(async () => {
       row('user', [{ text: 'Show me the files.' }]),
       row('model', [{ functionCall: { id: 'read-1', name: 'read', args: { filePath: 'notes.txt', startLine: 2, endLine: 3 } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-1', name: 'read', response: { content: 'line 2\\nline 3' }, __meta: { resolvedPaths: [{ raw: 'notes.txt', resolved: '/work/demo/notes.txt', nodeId: 'master' }], placementAfter: { node: 'master', cwd: '/work/demo' } } } }]),
-      // The links start on the second line: a Detailed reply's hover actions overlay the end of its
-      // first line, where a link can't be clicked with the mouse.
       row('model', [{ text: 'Files:\\n\\n[notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat), [guide](header-guide.json), [libm](libm.so), [deep](deep.json), [missing](missing.pdf), [the guide](docs/guide.md) and [the sources](src).' }]),
       row('model', [{ functionCall: { id: 'read-2', name: 'read', args: { filePath: '/srv/remote/huge.iso', node: 'remote' } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-2', name: 'read', response: { content: 'binary' }, __meta: { resolvedPaths: [{ raw: '/srv/remote/huge.iso', resolved: '/srv/remote/huge.iso', nodeId: 'remote' }], placementAfter: { node: 'remote', cwd: '/srv/remote' } } } }]),
@@ -82,6 +81,8 @@ before(async () => {
         { functionResponse: { tool_use_id: 'send-1', name: 'send_file', response: { fileDelivery: delivery('d-report', 'report.md', 'text/markdown', '/srv/out/report.md') } } },
         { functionResponse: { tool_use_id: 'send-2', name: 'send_file', response: { fileDelivery: delivery('d-bundle', 'bundle.bin', 'application/octet-stream', '/srv/out/bundle.bin') } } },
       ]),
+      // Its first line ends in a link, under the corner a Detailed reply's toolbar used to cover.
+      row('model', [{ text: 'The first line ends in [the notes on each of the files in the list above, with a label that is long enough to run to the end of the first line and then wrap on to the next one in a wide pane](notes.txt#L1)\\n\\nA second paragraph closes the reply.' }]),
       row('model', [{ text: 'Reference answer' }]),
     ]
     const session = { id: 'fixture/files', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
@@ -156,9 +157,8 @@ async function load(mode = 'light') {
 }
 
 // A real mouse click on a point of the link that the link itself receives, once the link holds
-// still. A reply's hover actions overlay the top-right corner of its card (hit-testable while
-// transparent), so the centre of a link at the end of the first line, or of a link that wraps,
-// may not be the link.
+// still. A shown reply toolbar sits over the top edge of its card and of the row above, so the
+// centre of a link next to it, or of a link that wraps, may not be the link.
 async function clickLink(selector) {
   await page.$eval(selector, async element => {
     element.scrollIntoView({ block: 'nearest' })
@@ -239,6 +239,74 @@ test('a reply file link opens the menu; directories offer only Code and the path
   assert.deepEqual((await menuKeys()).map(item => item.key), ['code', 'copy'])
   await page.keyboard.press('Escape')
   await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+})
+
+test("a Detailed reply's toolbar straddles the card's top edge and leaves the first line to the pointer", async () => {
+  await load()
+  const link = replyLink('notes.txt#L1')
+  await page.$eval(link, element => element.scrollIntoView({ block: 'center' }))
+  const geometry = () => page.$eval(link, element => {
+    const card = element.closest('.foxwarm-assistant-message-card')
+    const toolbar = card.querySelector(':scope > .foxwarm-assistant-action-buttons')
+    const box = element => { const rect = element.getBoundingClientRect(); return { left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom } }
+    const first = element.getClientRects()[0]
+    return { card: box(card), toolbar: box(toolbar), opacity: getComputedStyle(toolbar).opacity, end: { x: first.right - 6, y: first.top + first.height / 2 } }
+  })
+  const hidden = await geometry()
+  // The link's first line ends under the toolbar's column, the corner the toolbar used to cover.
+  assert.ok(hidden.end.x > hidden.toolbar.left && hidden.end.x < hidden.toolbar.right, JSON.stringify(hidden))
+  const hits = point => page.evaluate(({ x, y }, selector) => {
+    const hit = document.elementFromPoint(x, y)
+    return { link: !!hit && document.querySelector(selector).contains(hit), toolbar: !!hit?.closest('.foxwarm-assistant-action-buttons') }
+  }, point, link)
+
+  // Hovering the reply shows it; the end of the first line is still the link, and a real click
+  // opens the file-link menu.
+  await page.mouse.move(hidden.end.x, hidden.end.y)
+  await page.waitForFunction(selector => getComputedStyle(document.querySelector(selector).closest('.foxwarm-assistant-message-card').querySelector(':scope > .foxwarm-assistant-action-buttons')).opacity === '1', {}, link)
+  assert.deepEqual(await hits(hidden.end), { link: true, toolbar: false })
+  await page.mouse.click(hidden.end.x, hidden.end.y)
+  await page.waitForSelector('[role="menu"] [data-context-menu-key="code"]')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+
+  // It is centred on the card's top border. Hidden, it takes no pointer: a point on it belongs to
+  // what lies underneath.
+  assert.ok(Math.abs((hidden.toolbar.top + hidden.toolbar.bottom) / 2 - hidden.card.top) <= 1, 'centred on the top border')
+  const onToolbar = { x: (hidden.toolbar.left + hidden.toolbar.right) / 2, y: hidden.toolbar.top + 2 }
+  // (Closing the menu put focus back on the link, which shows the toolbar like hover does.)
+  await page.evaluate(() => document.activeElement?.blur())
+  await page.mouse.move(0, 0)
+  await sleep(250)
+  assert.equal((await hits(onToolbar)).toolbar, false)
+
+  // Moving onto the part outside the card keeps it shown, and it takes the pointer there.
+  await page.mouse.move(hidden.end.x, hidden.end.y)
+  await page.mouse.move(onToolbar.x, hidden.card.top - 2, { steps: 4 })
+  await sleep(250)
+  assert.equal((await geometry()).opacity, '1')
+  assert.equal((await hits({ x: onToolbar.x, y: hidden.card.top - 2 })).toolbar, true)
+
+  // The toolbar of the reply below, shown, doesn't reach the text of this reply.
+  const below = await page.$eval(link, element => {
+    const card = element.closest('.foxwarm-assistant-message-card')
+    const next = [...document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-assistant-message-card')].find(other => other.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING)
+    const last = card.querySelector('p:last-of-type').getClientRects()
+    const line = last[last.length - 1]
+    const rect = next.getBoundingClientRect()
+    return { hover: { x: rect.left + 20, y: rect.top + rect.height / 2 }, text: { bottom: line.bottom, x: next.querySelector(':scope > .foxwarm-assistant-action-buttons').getBoundingClientRect().left + 4 } }
+  })
+  await page.mouse.move(below.hover.x, below.hover.y)
+  await sleep(250)
+  const lowerToolbar = await page.$eval(link, element => {
+    const card = element.closest('.foxwarm-assistant-message-card')
+    const next = [...document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-assistant-message-card')].find(other => other.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_PRECEDING)
+    const toolbar = next.querySelector(':scope > .foxwarm-assistant-action-buttons')
+    return { top: toolbar.getBoundingClientRect().top, opacity: getComputedStyle(toolbar).opacity }
+  })
+  assert.equal(lowerToolbar.opacity, '1')
+  assert.ok(lowerToolbar.top >= below.text.bottom, JSON.stringify({ lowerToolbar, below }))
+  await page.mouse.move(0, 0)
 })
 
 test('modifier clicks keep the native Code link; Enter opens the menu with focus on an item', async () => {

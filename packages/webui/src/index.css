@@ -1202,6 +1202,15 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   opacity: 1;
 }
 
+/* A Detailed reply's toolbar straddles the card's top edge. Hidden, it lets the pointer through to
+ * the text below it; it stays in the Tab order, and focus inside it shows it. */
+.foxwarm-assistant-action-toolbar {
+  pointer-events: none;
+}
+.foxwarm-assistant-message-card:is(:hover, :focus-within) > .foxwarm-assistant-action-toolbar {
+  pointer-events: auto;
+}
+
 @media (hover: none) {
   .foxwarm-user-action-buttons {
     opacity: 1;

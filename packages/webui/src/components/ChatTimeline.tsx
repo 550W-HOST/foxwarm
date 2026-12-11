@@ -833,7 +833,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
   }, [text])
 
   const actionButtons = (
-    <div className={`foxwarm-assistant-action-buttons ${conversation ? 'order-last mt-1 self-start' : 'absolute right-1 top-1 z-10'} flex shrink-0 gap-0.5 opacity-0 transition-opacity`}>
+    <div className={`foxwarm-assistant-action-buttons ${conversation ? 'order-last mt-1 self-start' : 'foxwarm-assistant-action-toolbar absolute right-2 top-0 z-10 -translate-y-1/2 rounded-md border border-fw-border bg-fw-surface p-px shadow-sm'} flex shrink-0 gap-0.5 opacity-0 transition-opacity`}>
       <IconToggleButton onClick={() => setViewMode('rendered')} active={displayedViewMode === 'rendered'} title={t('timeline.assistant.rendered')}>
         <Eye size={12} />
       </IconToggleButton>
@@ -856,7 +856,7 @@ const AssistantTextCard = memo(function AssistantTextCard({ text, message, sessi
       style={message.__meta?.streaming ? { overflowAnchor: 'none' } : undefined}>
       {!mobileUi && actionButtons}
       <div className="flow-root min-w-0 max-w-full">
-        {reasoningBadges?.length ? <div data-search-exclude className="foxwarm-reasoning-handoff-float float-right ml-2">
+        {reasoningBadges?.length ? <div data-search-exclude className={`foxwarm-reasoning-handoff-float float-right ml-2 ${conversation ? '' : 'mt-1'}`}>
           <ReasoningTokenBadge badges={reasoningBadges} />
         </div> : null}
 
