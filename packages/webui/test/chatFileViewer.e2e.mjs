@@ -155,11 +155,25 @@ async function load(mode = 'light') {
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('Reference answer'))
 }
 
-// A real mouse click on a point of the link that the link itself receives. A reply's hover
-// actions overlay the top-right corner of its card (hit-testable while transparent), so the
-// centre of a link at the end of the first line, or of a link that wraps, may not be the link.
+// A real mouse click on a point of the link that the link itself receives, once the link holds
+// still. A reply's hover actions overlay the top-right corner of its card (hit-testable while
+// transparent), so the centre of a link at the end of the first line, or of a link that wraps,
+// may not be the link.
 async function clickLink(selector) {
-  await page.$eval(selector, element => element.scrollIntoView({ block: 'center' }))
+  await page.$eval(selector, async element => {
+    element.scrollIntoView({ block: 'nearest' })
+    // The timeline may still be moving it (a card's expand transition, the follow-bottom scroll
+    // that answers it): wait until its box holds still for a few frames.
+    const box = () => { const rect = element.getBoundingClientRect(); return `${rect.left},${rect.top},${rect.width},${rect.height}` }
+    let last = box()
+    let still = 0
+    for (let frame = 0; frame < 120 && still < 4; frame++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const next = box()
+      still = next === last ? still + 1 : 0
+      last = next
+    }
+  })
   const point = await page.$eval(selector, element => {
     for (const rect of element.getClientRects()) {
       const y = rect.top + rect.height / 2

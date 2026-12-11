@@ -56,11 +56,25 @@ await mkdir(join(fixture.work, 'src'), { recursive: true }); await writeFile(joi
 const link = name => `[data-chat-timeline="committed"] a.foxwarm-code-link[data-code-label="${at(name)}"]`
 const menuKeys = page => page.$$eval('[role="menu"] [data-context-menu-key]', items => items.map(item => item.dataset.contextMenuKey))
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) }
-// A real mouse click on a point of the link that the link itself receives. A reply's hover
-// actions overlay the top-right corner of its card (hit-testable while transparent), so the
-// centre of a link at the end of the first line, or of a link that wraps, may not be the link.
+// A real mouse click on a point of the link that the link itself receives, once the link holds
+// still. A reply's hover actions overlay the top-right corner of its card (hit-testable while
+// transparent), so the centre of a link at the end of the first line, or of a link that wraps,
+// may not be the link.
 async function clickLink(page, selector) {
-  await page.$eval(selector, element => element.scrollIntoView({ block: 'center' }))
+  await page.$eval(selector, async element => {
+    element.scrollIntoView({ block: 'nearest' })
+    // The timeline may still be moving it (a card's expand transition, the follow-bottom scroll
+    // that answers it): wait until its box holds still for a few frames.
+    const box = () => { const rect = element.getBoundingClientRect(); return `${rect.left},${rect.top},${rect.width},${rect.height}` }
+    let last = box()
+    let still = 0
+    for (let frame = 0; frame < 120 && still < 4; frame++) {
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      const next = box()
+      still = next === last ? still + 1 : 0
+      last = next
+    }
+  })
   const point = await page.$eval(selector, element => {
     for (const rect of element.getClientRects()) {
       const y = rect.top + rect.height / 2
@@ -209,8 +223,17 @@ try {
   await shot(page, 'viewer-debug-light')
   await close(page)
 
+  await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
+  await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
+  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true)
+  await sleep(200)
+  await pass(page, 'dark')
+
   // Links in a viewed Markdown file resolve against its directory and open the same menu; View
-  // layers a second viewer; Escape closes the top layer; Open in Code closes the viewers.
+  // layers a second viewer; Escape closes the top layer; Open in Code closes the viewers. It runs
+  // last: the theme reload would restore the Code tab it opens, hidden, and that workbench takes
+  // focus when it finishes loading, which closes menus and takes the keys of a later pass.
   await view(page, 'docs/guide.md')
   await page.waitForSelector('[data-file-viewer-rendered] a.foxwarm-code-link[data-code-label="../notes.txt#L2"]')
   const nested = '[data-file-viewer-rendered] a.foxwarm-code-link[data-code-label="../notes.txt#L2"]'
@@ -229,13 +252,6 @@ try {
   await openNested()
   await page.click('[role="menu"] [data-context-menu-key="code"]')
   await page.waitForFunction(() => !document.querySelector('[data-file-viewer]') && !!document.querySelector('iframe[src*="vscode-web"]'), { polling: 100, timeout: 20000 })
-
-  await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
-  await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
-  await page.evaluate(id => window.foxwarmTest.switchToSession(id), sessionId)
-  assert.equal(await page.evaluate(() => document.documentElement.classList.contains('dark')), true)
-  await sleep(200)
-  await pass(page, 'dark')
 
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ result: 'File links open the menu; View shows text, Markdown, JSON, images and the download fallback from a real Main, light and dark.' }))
