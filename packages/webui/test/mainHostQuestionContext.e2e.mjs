@@ -53,6 +53,8 @@ const model = createServer(async (request, response) => {
     const last = JSON.stringify(input.filter(row => row.role === 'user').at(-1)?.content ?? '')
     const output = last.includes('OUTCOME-ASK')
       ? outputs.has('ask-outcome') ? text('OUTCOME-DONE') : [call('ask-outcome', 'ask_user', { afterAsk: 'continue', questions: OUTCOME_QUESTIONS })]
+      : last.includes('PARTIAL-ASK')
+        ? outputs.has('ask-partial') ? text('PARTIAL-DONE') : [call('ask-partial', 'ask_user', { afterAsk: 'continue', questions: OUTCOME_QUESTIONS })]
       : last.includes('SKIP-ASK')
         ? outputs.has('ask-skip') ? text('SKIP-DONE') : [call('ask-skip', 'ask_user', { afterAsk: 'continue', questions: [OUTCOME_QUESTIONS[0]] })]
       : users.includes('PLAIN-ASK')
@@ -262,6 +264,13 @@ try {
   assertContext(await card(page), 'answered', 'conversation')
   await screenshot(page, 'answered-conversation-light', CARD)
 
+  // (Last, so the context card above stays within the mounted rows.) A submitted set that leaves a choice question unanswered says so under its options.
+  const partialId = await ask('PARTIAL-ASK', 'PARTIAL-DONE', OUTCOME_QUESTIONS[0].question)
+  await resolve(partialId, { answers: [{}, { selected: ['Errors'] }] })
+  const partial = await until(async () => { const value = await outcome(partialId, 'answered'); return value?.rows.length && value }, 'expanded partial card')
+  assert.deepEqual(partial.rows.filter(row => row.checked).map(row => row.label), ['Errors'])
+  assert.equal(partial.text.split('No answer').length - 1, 1, 'No answer under the unanswered choice question only')
+  assert.equal(answered.text.includes('No answer'), false)
   assert.equal(await page.evaluate(() => window.__contextInjected), undefined)
   assert.deepEqual(failures, [])
   console.log(JSON.stringify({ result: 'ask_user context shows in full above the questions in the card, pending, answered, reloaded and in Conversation; the dock shows only the form. Expanded resolved cards show every option read-only with the choice marked.' }))

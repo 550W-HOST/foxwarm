@@ -283,7 +283,7 @@ export function QuestionOutcome({ record }: { record: QuestionRecord }) {
             const options = !!question.options?.length
             const text = record.status !== 'answered' ? ''
               : record.answer?.viaMessage || entry?.secret || !options ? describeQuestionAnswer(record, index) || t('questions.noAnswer')
-                : entry?.text || ''
+                : entry?.text || (entry?.selected?.length ? '' : t('questions.noAnswer'))
             return (
               <div key={index} className="min-w-0">
                 <dt className="mb-2 font-medium text-fw-text-strong"><QuestionContent text={question.question} /></dt>
