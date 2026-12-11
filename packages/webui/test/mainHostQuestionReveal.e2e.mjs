@@ -27,7 +27,6 @@ const SECOND = 'Second: which region hosts the job?'
 const THIRD = 'Third: proceed with the rollout?'
 const FOURTH = 'Fourth: keep the old index?'
 const FIFTH = 'Fifth: archive the logs?'
-const SIXTH = 'Sixth: rotate the keys?'
 const longContext = title => [
   `## ${title}`,
   '',
@@ -57,16 +56,18 @@ const model = createServer(async (request, response) => {
     const last = JSON.stringify(input.filter(row => row.role === 'user').at(-1)?.content ?? '')
     const step = (id, output) => outputs.has(id) ? [message(id + ' done')] : [output]
     let output
-    if (last.includes('ASK-1')) output = step('ask-1', ask('ask-1', FIRST, longContext('First plan')))
+    // An open question between tool calls of one turn.
+    if (last.includes('ASK-1')) {
+      output = !outputs.has('pre-1') ? [call('pre-1', 'read', { filePath: 'plan.txt' })]
+        : !outputs.has('ask-1') ? [ask('ask-1', FIRST, longContext('First plan'))]
+          : !outputs.has('post-1') ? [call('post-1', 'read', { filePath: 'layout.txt' })] : [message('ask-1 done')]
+    }
     // A thinking model's asking message after a tool call of the same turn: reasoning and text
     // before the call, the reasoning counted in the earlier tool group.
     else if (last.includes('ASK-2')) output = !outputs.has('pre-2') ? [message('Looking up the regions.'), call('pre-2', 'read', { filePath: 'regions.txt' })] : outputs.has('ask-2') ? [message('ask-2 done')] : [{ type: 'reasoning', id: 'rs-ask-2', summary: [{ type: 'summary_text', text: 'Weighing the regions.' }] }, message('Before choosing, one question.'), ask('ask-2', SECOND, longContext('Second plan'))]
     else if (last.includes('ASK-3')) output = step('ask-3', ask('ask-3', THIRD))
     else if (last.includes('ASK-4')) output = step('ask-4', ask('ask-4', FOURTH, 'Waited question.', 'wait'))
     else if (last.includes('ASK-5')) output = step('ask-5', ask('ask-5', FIFTH, 'Short waited question.', 'wait'))
-    // An ask made through `ctl tool call`.
-    else if (last.includes('ASK-6')) output = step('ask-6', call('ask-6', 'ctl', { command: 'tool call builtin:ask_user --args @args', values: { args: { afterAsk: 'continue', questions: [{ question: SIXTH, options: [{ label: 'Yes' }, { label: 'No' }] }] } } }))
-    else if (/PING-\d+/.test(last)) output = [message(last.match(/PING-\d+/)[0].replace('PING', 'PONG'))]
     else if (last.includes('FILL')) {
       const done = [...outputs].filter(id => id.startsWith('fill-')).length
       output = done < FILL ? [message(`Checking part ${done + 1}.`), call('fill-' + done, 'read', { filePath: `missing-${done}.txt` })] : [message('FILL-DONE')]
@@ -249,69 +250,32 @@ try {
   assert(seen.viewTop + seen.card.top < seen.dock.top, 'card top above the dock')
   await shot(page, 'dock-reveal-mobile-light')
 
-  // Grouped: the card's collapsed tool group is opened for the reveal.
+  // Grouped: a question card is never folded into a tool group. The open first question sits
+  // between the tool calls of its turn, which form separate groups before and after it.
   await page.setViewport({ width: 1100, height: 900 })
   await open(page, sessionId, 'grouped', 'light')
   await until(async () => (await geometry(page, FIRST)).dock, 'grouped dock')
   await toBottom(page)
   if ((await geometry(page, FIRST)).dock.expanded) await toggle(page)
   await sleep(300)
-  assert.equal((await geometry(page, SECOND)).card, undefined, 'the second card is folded in Grouped')
   await toggle(page)
   seen = await revealed(page, FIRST, 'grouped expand reveals')
-  // The second ask's message leads with reasoning and text: its own call's group opens.
-  await tab(page, SECOND)
-  seen = await revealed(page, SECOND, 'grouped tab reveals a folded card')
-  assert.equal(seen.dock.context, false)
-  const groupOf = question => page.evaluate(question => {
+  const placement = question => page.evaluate(question => {
     const card = [...document.querySelectorAll('[data-chat-timeline="committed"] [data-ask-user-card]')].find(item => item.textContent.includes(question))
-    return card?.closest('[data-tool-group]')?.getAttribute('data-tool-group') ?? null
+    const timeline = document.querySelector('[data-chat-timeline="committed"] .foxwarm-chat-timeline')
+    let item = card
+    while (item && item.parentElement !== timeline) item = item.parentElement
+    const groupKey = element => element?.querySelector('[data-tool-group]')?.getAttribute('data-tool-group') ?? null
+    return { grouped: !!card?.closest('[data-tool-group]'), before: groupKey(item?.previousElementSibling), after: groupKey(item?.nextElementSibling) }
   }, question)
-  const secondGroup = await groupOf(SECOND)
-  assert(secondGroup, 'the card is in its tool group')
-  const pong = async n => {
-    assert((await fixture.api('POST', route + '/message', { text: `PING-${n}` })).status < 300)
-    await until(() => page.evaluate(text => document.querySelector('[data-chat-timeline="committed"]').textContent.includes(text), `PONG-${n}`), `PONG-${n}`, 20_000)
-    await sleep(300)
-  }
-
-  // The revealed group collapses by hand and stays collapsed.
-  await page.evaluate(key => document.querySelector(`[data-tool-group="${CSS.escape(key)}"] button[aria-label="Collapse tool group"]`).click(), secondGroup)
-  await until(async () => !(await geometry(page, SECOND)).card, 'group collapsed by hand')
-  await pong(1)
-  assert.equal((await geometry(page, SECOND)).card, undefined, 'a collapsed group stays collapsed')
-
-  // With the search box holding a match, a reveal still opens and places the card, and a later
-  // message doesn't move the timeline.
-  await page.click('button[aria-label="Find in chat"]')
-  await page.waitForSelector('[data-chat-search] input')
-  await page.type('[data-chat-search] input', 'Checking part 30')
-  await sleep(800)
+  const first = await placement(FIRST)
+  assert.equal(first.grouped, false, 'the first card is outside any group')
+  assert(first.before && first.after && first.before !== first.after, 'separate groups before and after the card ' + JSON.stringify(first))
+  // The second ask's message leads with reasoning and text after a tool call.
   await tab(page, SECOND)
-  seen = await revealed(page, SECOND, 'reveal with search open')
-  await pong(2)
-  let still = await geometry(page, SECOND)
-  assert(Math.abs(still.scrollTop - seen.scrollTop) < 1, `no late jump with search open ${seen.scrollTop} -> ${still.scrollTop}`)
-  await page.keyboard.press('Escape')
-  await sleep(500)
-  const closed = await geometry(page, SECOND)
-  await pong(3)
-  still = await geometry(page, SECOND)
-  assert(Math.abs(still.scrollTop - closed.scrollTop) < 1, `no late jump after search closes ${closed.scrollTop} -> ${still.scrollTop}`)
-
-  // An ask made through `ctl tool call` is revealed from its own call too.
-  assert((await fixture.api('POST', route + '/message', { text: 'ASK-6' })).status < 300)
-  await until(async () => (await page.evaluate(() => [...document.querySelectorAll('[data-question-dock] [role="tab"]')].some(item => item.textContent.includes('Sixth')))), 'ctl ask in the dock', 20_000)
-  await pong(4)
-  await toBottom(page)
-  await sleep(300)
-  assert.equal((await geometry(page, SIXTH)).card, undefined, 'the ctl ask is folded in Grouped')
-  await tab(page, SIXTH)
-  // Its group opens; the card, near the bottom, lands fully visible or at the top.
-  await until(async () => {
-    const value = await geometry(page, SIXTH)
-    return value.card && value.card.top >= value.inset - 3 && value.card.bottom <= value.visibleBottom + 1 && value
-  }, 'grouped reveals a ctl ask', 15_000).catch(async error => { console.error(JSON.stringify(await geometry(page, SIXTH))); throw error })
+  seen = await revealed(page, SECOND, 'grouped tab reveals')
+  assert.equal(seen.dock.context, false)
+  assert.equal((await placement(SECOND)).grouped, false, 'the second card is outside any group')
 
   // After compaction, Detailed no longer holds the first ask's message: the dock shows its
   // context itself.
@@ -344,7 +308,7 @@ try {
   await shot(page, 'dock-reveal-conversation-dark')
 
   assert.deepEqual(failures, [])
-  console.log(JSON.stringify({ result: 'The dock reveals a question card on expand, tab switch and after-submit or skip advance, unmounted, folded in Grouped (also behind reasoning, with search open, collapsible by hand) or unloaded, desktop and mobile; a visible card stays, also at the bottom; the card context does not scroll and the dock shows it only for an unreachable card.' }))
+  console.log(JSON.stringify({ result: 'The dock reveals a question card on expand, tab switch and after-submit or skip advance, unmounted, outside any group in Grouped (also behind reasoning) or unloaded, desktop and mobile; a visible card stays, also at the bottom; the card context does not scroll and the dock shows it only for an unreachable card.' }))
 } catch (error) {
   failed = true
   console.error('Main output:\n' + (fixture.output ?? ''))

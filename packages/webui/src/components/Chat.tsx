@@ -1698,8 +1698,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [captureCurrentViewportState, findQuestionCard, leaveBottomFollow])
   // The card is placed two frames after the request: the dock's resize reaches the Composer
   // offset and the timeline's bottom spacer through ResizeObservers, and an attached reader is
-  // pinned to the new bottom before the card is judged. A card not mounted yet (a Grouped group
-  // opening, a window mounting) is looked for again over the next frames. In active history the
+  // pinned to the new bottom before the card is judged. A card not mounted yet (a window
+  // mounting) is looked for again over the next frames. In active history the
   // reveal ends if the card hasn't mounted within a few seconds (mounting the full timeline can
   // take many frames), so it can't fire later on an unrelated update; Conversation keeps waiting
   // for its Archive load.
@@ -1718,10 +1718,6 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     })
   }, [historyMode, placeQuestionCard])
   useEffect(() => () => { if (questionRevealFrameRef.current !== null) window.cancelAnimationFrame(questionRevealFrameRef.current) }, [])
-  // Grouped view: the collapsed tool group holding the asking call is opened once, through
-  // ChatTimeline's own expanded groups, as the user's expansion would be.
-  const [questionCallGroup, setQuestionCallGroup] = useState<{ callId: string; nonce: number } | null>(null)
-  useLayoutEffect(() => { setQuestionCallGroup(null) }, [sessionId])
   const questionMessageIndex = useCallback((record: QuestionRecord) => messages.findIndex(message => record.callSeq !== undefined
     ? message.__meta?.seq === record.callSeq
     : !!record.toolCallId && !!message.parts?.some(part => part.functionCall?.id === record.toolCallId)), [messages])
@@ -1743,15 +1739,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         leaveBottomFollow()
         showTimelineAround(messages[index])
         if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
-        // The record's call, direct or through `ctl tool call`, holds the card.
-        const callId = record.toolCallId
-        if (timelineView === 'grouped' && callId) setQuestionCallGroup(previous => ({ callId, nonce: (previous?.nonce ?? 0) + 1 }))
       }
     }
     pendingQuestionRevealRef.current = record.id
     questionRevealDeadlineRef.current = performance.now() + 3000
     if (historyMode !== 'continuous' || findQuestionCard(record.id)) scheduleQuestionPlacement(record.id)
-  }, [findQuestionCard, handleTurnNavigate, historyMode, leaveBottomFollow, messages, questionMessageIndex, scheduleQuestionPlacement, showFullTimeline, showTimelineAround, timelineView])
+  }, [findQuestionCard, handleTurnNavigate, historyMode, leaveBottomFollow, messages, questionMessageIndex, scheduleQuestionPlacement, showFullTimeline, showTimelineAround])
   useLayoutEffect(() => {
     const questionId = pendingQuestionRevealRef.current
     if (!questionId || pendingTurnNavigationRef.current || !findQuestionCard(questionId)) return
@@ -2260,7 +2253,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
                 <ToolCallActivityContext.Provider value={!displayingLatest ? NO_RUNNING_TOOL_CALLS : toolCallActivity?.runningCallIds ?? (sessionRecord?.runtimeState?.perCallToolActivity ? NO_RUNNING_TOOL_CALLS : undefined)}>
                 <ToolScriptProgressContext.Provider value={toolScriptProgress}>
                 <SentVersionContext.Provider value={sentVersion}>
-                  <ExecLinkContext.Provider value={execLinkController}><ChatTimeline sessionId={sessionId} historyMessages={messages} currentHistoryMessages={activeMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execJump?.target ?? null} openCallGroup={questionCallGroup} renderMessageFooter={displayingLatest && queueFooterCount > 0 && queuedMessages.length === 0 ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></ExecLinkContext.Provider>
+                  <ExecLinkContext.Provider value={execLinkController}><ChatTimeline sessionId={sessionId} historyMessages={messages} currentHistoryMessages={activeMessages} runtimeState={displayingLatest ? sessionRecord?.runtimeState : undefined} busyStartedAt={displayingLatest ? sessionRecord?.busyStartedAt : undefined} isRunningTool={displayingLatest && sessionRecord?.runtimeState?.state === 'running-tool'} messages={timelineMessages} isMobile={isMobile} timelineView={timelineView} showInterAgentMessages={showInterAgentMessages} showCommentary={showCommentary} showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata} onOpenCodeFile={onOpenCodeFile} onOpenCodeCommit={onOpenCodeCommit} searchTarget={searchOpen && selectedSearchMatch?.id === searchMatchId ? selectedSearchMatch : execJump?.target ?? null} renderMessageFooter={displayingLatest && queueFooterCount > 0 && queuedMessages.length === 0 ? renderQueuedFooter : undefined} liveTiming={!pendingSend} renderWindow={timelineWindow} renderWindowState={timelineWindowStateRef} /></ExecLinkContext.Provider>
                 </SentVersionContext.Provider>
                 </ToolScriptProgressContext.Provider>
                 </ToolCallActivityContext.Provider>

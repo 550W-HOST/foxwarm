@@ -335,10 +335,13 @@ const conversationRequests = (history: readonly Message[], visible: readonly Mes
 }
 
 /** Ordinary model output breaks a tool run; tool-linked images stay with their tool response. */
+/** An `ask_user` call that asks (not one that closes): its question card is content, not a tool. */
+const isQuestionCall = (call: FunctionCall | undefined): boolean => !!call && isAskUserCall(call) && typeof askUserArgs(call)?.close !== 'string'
+
 export const getGroupContentPartIndex = (msg: Message): number => msg.parts.findIndex((part) => (
   (part.text && part.text.trim()) || (part.system && String(part.system).trim()) ||
   (msg.role === 'model' && !part.toolUseId && !part.functionResponse &&
-    (part.inlineData || part.inlineDataRef || part.inlineDataUnavailable))
+    (part.inlineData || part.inlineDataRef || part.inlineDataUnavailable || isQuestionCall(part.functionCall)))
 ))
 
 const hasToolCalls = (msg: Message): boolean => msg.parts.some((part) => part.functionCall)
@@ -360,6 +363,15 @@ const precedingPairedModelCallIndex = (messages: Message[], index: number): numb
   return previousIndex >= 0 && messages[previousIndex].role === 'model' && hasToolCalls(messages[previousIndex])
     ? previousIndex
     : -1
+}
+
+/**
+ * A model message asking the user, and the response its card renders, stand outside tool runs: the
+ * asking call is a content break like model text, and its row is never a group member.
+ */
+const isQuestionRow = (messages: Message[], index: number): boolean => {
+  const owner = messages[index].role === 'tool' ? precedingPairedModelCallIndex(messages, index) : index
+  return owner !== -1 && messages[owner].role === 'model' && messages[owner].parts.some(part => isQuestionCall(part.functionCall))
 }
 
 /** A tool response that the preceding model call already renders stays in that call's card. */
@@ -940,7 +952,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
         const foldedText = hasConversationText(part) && !textBody
         const image = hasConversationImage(part)
         const call = part.functionCall
-        if (call && isAskUserCall(call) && typeof askUserArgs(call)?.close !== 'string' && !msg.__meta?.queuedPreview) {
+        if (call && isQuestionCall(call) && !msg.__meta?.queuedPreview) {
           flushActivity()
           emitRow(index, null, false, null, { key: `${messageKeys[index]}-question-${call.id || partIndex}`, partIndex, question: call })
           return
@@ -1037,8 +1049,9 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
   }
   let cursor = 0
   while (cursor < messages.length) {
-    if (!isToolGroupableMessage(messages[cursor])) {
-      emitDetailedRow(cursor, null, false, null)
+    if (!isToolGroupableMessage(messages[cursor]) || isQuestionRow(messages, cursor)) {
+      // Thinking before an asking call stays folded with the group its break ended.
+      emitDetailedRow(cursor, null, false, isQuestionRow(messages, cursor) ? foldedThinkingOwnerKey : null)
       foldedThinkingOwnerKey = null
       cursor += 1
       continue
