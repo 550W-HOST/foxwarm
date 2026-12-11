@@ -40,7 +40,15 @@ export function useCodeLinkMenu(onOpen: OpenCodeFileHandler | undefined): { acti
     if (link) setMenu({ anchor, link, file: fileOf(link), keyboard })
   }, [])
   // The menu and viewer are portaled; their clicks must not reach the card or reply around the link.
-  const element = (menu || viewing) && <span className="contents" onClick={stopPropagation}>
+  // Tab leaves a menu opened over a file viewer for the link, as menus do, instead of moving focus
+  // to the page behind the viewer.
+  const leaveMenuOnTab = (event: React.KeyboardEvent) => {
+    if (event.key !== 'Tab' || !menu?.anchor.closest('[data-file-viewer]') || !(event.target as Element).closest?.('[role="menu"]')) return
+    event.preventDefault()
+    setMenu(null)
+    menu.anchor.focus({ preventScroll: true })
+  }
+  const element = (menu || viewing) && <span className="contents" onClick={stopPropagation} onKeyDown={leaveMenuOnTab}>
     {menu && <CodeLinkMenu key={`${menu.link.target?.nodeId}\n${menu.link.target?.resolvedPath}\n${menu.link.label}`} menu={menu} onOpen={onOpen}
       onView={(file, size) => setViewing({ file, size, anchor: menu.anchor })}
       onClose={() => setMenu(null)} />}

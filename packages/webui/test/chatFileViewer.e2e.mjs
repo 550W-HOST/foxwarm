@@ -483,6 +483,36 @@ test('links in a viewed Markdown file resolve against its directory and open the
   assert.equal(await page.$$eval('[data-file-viewer]', viewers => viewers.length), 1)
   assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), '../notes.txt#L2')
 
+  // From the keyboard: Tab leaves the menu for the link and stays in the viewer; the find
+  // shortcut doesn't reach the Chat behind it, from the menu or from the viewer.
+  const searchFocused = () => page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Search messages')
+  const inViewer1 = () => page.evaluate(() => !!document.activeElement?.closest('[data-file-viewer]'))
+  await page.focus(inViewer('../notes.txt#L2'))
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]'))
+  await page.keyboard.press('End')
+  await page.keyboard.press('Tab')
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), '../notes.txt#L2')
+  await page.keyboard.press('Tab')
+  assert.equal(await inViewer1(), true)
+  await page.focus(inViewer('../notes.txt#L2'))
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(() => document.activeElement?.closest('[role="menu"]'))
+  await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
+  assert.equal(await searchFocused(), false)
+  assert.equal(await page.evaluate(() => !!document.activeElement?.closest('[role="menu"]')), true)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), '../notes.txt#L2')
+  await page.click(inViewer('../notes.txt#L2'))
+  await page.waitForSelector('[role="menu"]')
+  await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
+  assert.equal(await searchFocused(), false)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+  assert.equal(await page.$$eval('[data-file-viewer]', viewers => viewers.length), 1)
+
   // View opens a second viewer above the first; Tab stays in it; Escape closes only it and
   // returns focus to the link in the first.
   await openMenu(inViewer('./other.md#setup'))

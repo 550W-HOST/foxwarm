@@ -304,8 +304,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
       className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay/50 p-2 sm:p-4"
       onClick={(event) => { event.stopPropagation(); onClose() }}
       onKeyDown={(event) => {
-        // A layer above (the file-link menu) handles its own keys at the document.
-        if (!isTopLayer(overlayRef.current)) return
+        // A menu open above this viewer dismisses itself on Escape at the document.
+        if (event.key === 'Escape' && !isTopLayer(overlayRef.current)) return
         // Portal events still bubble through the owning card/Chat. Keep editor Find local.
         event.stopPropagation()
         if (event.key !== 'Tab' || !dialogRef.current) return
@@ -396,7 +396,11 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         </div>
       </div>
     </div>
-    {overlays}
+    {overlays ? (
+      // Keys in the layers above (the link menu, a further viewer) don't reach Chat either; Escape
+      // goes on to the document, where the menu dismisses itself.
+      <span className="contents" onKeyDown={(event) => { if (event.key !== 'Escape') event.stopPropagation() }}>{overlays}</span>
+    ) : null}
   </>, document.body,
   )
 }
