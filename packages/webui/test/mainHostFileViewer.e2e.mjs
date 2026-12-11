@@ -24,7 +24,6 @@ const failures = []
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 // The Session has no recorded cwd, so the reply links name absolute paths on the read call's Node.
 const at = name => join(fixture.work, name)
-// The links start on the second line, clear of the hover actions over the end of the first.
 const reply = `Here they are:\n\n[notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}), [the guide](${at('docs/guide.md')}) and [the sources](${at('src')}). VIEWER-DONE`
 const model = createServer(async (request, response) => {
   try {
@@ -57,9 +56,7 @@ const link = name => `[data-chat-timeline="committed"] a.foxwarm-code-link[data-
 const menuKeys = page => page.$$eval('[role="menu"] [data-context-menu-key]', items => items.map(item => item.dataset.contextMenuKey))
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: join(shots, name + '.png') }) }
 // A real mouse click on a point of the link that the link itself receives, once the link holds
-// still. A reply's hover actions overlay the top-right corner of its card (hit-testable while
-// transparent), so the centre of a link at the end of the first line, or of a link that wraps,
-// may not be the link.
+// still. The centre of a link that wraps may not be on the link.
 async function clickLink(page, selector) {
   await page.$eval(selector, async element => {
     element.scrollIntoView({ block: 'nearest' })
