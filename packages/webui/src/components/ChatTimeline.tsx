@@ -115,6 +115,12 @@ interface ChatTimelineProps {
   onOpenCodeCommit?: OpenCodeCommitHandler
   nestedDepth?: number
   searchTarget?: SessionSearchMatch | null
+  /**
+   * Top-level Grouped only: open the collapsed tool group that holds this call's row, once per
+   * `nonce`, as the user's own expansion would (it can be collapsed again). Applied when the row
+   * is among the derived rows.
+   */
+  openCallGroup?: { callId: string; nonce: number } | null
   renderMessageFooter?: (alignment: 'left' | 'right') => ReactNode
   /** Top-level only: mount this window of the derived rows. Omitted mounts every row. */
   renderWindow?: TimelineRenderWindow
@@ -1377,7 +1383,7 @@ function buildTimelineImageGallery(messages: readonly Message[], groupedRows: re
   return { entries, keys }
 }
 
-const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState }: ChatTimelineProps) {
+const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, reasoningPresentation, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers = true, showUserMessageMetadata = false, onOpenCodeFile, onOpenCodeCommit, nestedDepth = 0, searchTarget, openCallGroup, historyMessages, currentHistoryMessages, activityDetails, runtimeState, busyStartedAt, liveTiming = true, renderMessageFooter, renderWindow, renderWindowState }: ChatTimelineProps) {
   const { locale } = useI18n()
   const hideMetrics = useMobileChatViewport()
   const [expandedToolGroups, setExpandedToolGroups] = useState<Set<string>>(new Set())
@@ -1485,6 +1491,15 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
       return next
     })
   }, [])
+
+  const openedCallGroupRef = useRef(0)
+  useLayoutEffect(() => {
+    if (!openCallGroup || openCallGroup.nonce === openedCallGroupRef.current || timelineView !== 'grouped' || nestedDepth !== 0) return
+    const row = rows.find(candidate => candidate.group && candidate.msg.parts.some(part => part.functionCall?.id === openCallGroup.callId))
+    if (!row) return
+    openedCallGroupRef.current = openCallGroup.nonce
+    if (row.collapsedGroup) handleGroupToggle(row.group!.key, true)
+  }, [handleGroupToggle, nestedDepth, openCallGroup, rows, timelineView])
 
   const handleToolToggle = useCallback<ToolToggleHandler>((messageKey, toolKey, expanded, groupKey) => {
     setExpandedTools(previous => {

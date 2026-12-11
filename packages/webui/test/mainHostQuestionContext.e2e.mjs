@@ -1,6 +1,7 @@
 // The Markdown context of an ask_user call on a real Main with a scripted Responses provider:
-// above the questions in the timeline card and the dock while pending, after the answer, after a
-// reload and in Conversation; sanitized, scrolling within its own bounds, absent when not given.
+// above the questions in the timeline card while pending, after the answer, after a reload and in
+// Conversation; in full, with no scroll of its own; sanitized; absent when not given. The dock
+// shows only the question form for the Session's own asks.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
@@ -70,8 +71,7 @@ const card = page => page.evaluate(selector => {
       code: context.querySelector('code')?.textContent,
       items: context.querySelectorAll('li').length,
       unsafe: !!context.querySelector('script, [onerror]'),
-      scrolls: context.scrollHeight > context.clientHeight + 4,
-      height: context.clientHeight,
+      scrolls: context.scrollHeight > context.clientHeight + 1 || ['auto', 'scroll'].includes(getComputedStyle(context).overflowY) || ['auto', 'scroll'].includes(getComputedStyle(element).overflowY),
       label: context.getAttribute('aria-label'),
       // The context precedes the questions or the outcome.
       first: !question || !!(context.compareDocumentPosition(question) & Node.DOCUMENT_POSITION_FOLLOWING),
@@ -89,8 +89,7 @@ function assertContext(seen, status, label) {
   assert.equal(seen.context.code, 'jobs/report.log', label)
   assert.equal(seen.context.items, 24, label)
   assert.equal(seen.context.unsafe, false, label + ': sanitized')
-  assert.equal(seen.context.scrolls, true, label + ': long context scrolls within its bounds')
-  assert(seen.context.height <= 24 * 16 + 1, label + ': bounded height ' + seen.context.height)
+  assert.equal(seen.context.scrolls, false, label + ': the context reads in full, without a scroll of its own')
   assert.equal(seen.context.label, 'Background', label)
   assert.equal(seen.context.first, true, label + ': above the questions')
 }
@@ -138,19 +137,11 @@ try {
   assert.equal(view.questions[0].context, CONTEXT)
   await until(async () => (await card(page))?.status === 'open', 'live open card')
   assertContext(await card(page), 'open', 'pending live')
-  // The card's answer button expands the dock on its question.
+  // The card's answer button expands the dock on its question, which shows only the form: the
+  // context is in the card.
   await page.$eval(CARD + ' [data-question-answer-open]', button => button.click())
-  await page.waitForSelector('[data-question-dock][data-question-dock-expanded="true"] [data-question-context]')
-  const dock = await page.evaluate(() => {
-    const element = document.querySelector('[data-question-dock] [data-question-context]')
-    const submit = [...document.querySelectorAll('[data-question-dock] button')].find(button => button.textContent === 'Submit')
-    const box = submit.getBoundingClientRect(), body = document.querySelector('[data-question-dock-body]').getBoundingClientRect()
-    return { scrolls: element.scrollHeight > element.clientHeight + 4, height: element.clientHeight, heading: element.querySelector('h2')?.textContent, submitVisible: box.bottom <= Math.min(innerHeight, body.bottom) && box.top >= body.top }
-  })
-  assert.equal(dock.heading, 'Migration plan')
-  assert.equal(dock.scrolls, true, 'dock context scrolls')
-  assert(dock.height <= 11 * 16 + 1, 'dock context height ' + dock.height)
-  assert.equal(dock.submitVisible, true, 'the answer controls stay in view ' + JSON.stringify(dock))
+  await page.waitForSelector('[data-question-dock][data-question-dock-expanded="true"] [data-question-form]')
+  assert.equal(await page.$('[data-question-dock] [data-question-context]'), null, 'no dock context for an own ask')
   await screenshot(page, 'pending-light', CARD)
   await screenshot(page, 'dock-pending-light', '[data-question-dock]')
 
@@ -158,7 +149,8 @@ try {
   await open(page, sessionId, 'detailed', 'dark')
   await until(async () => (await card(page))?.context, 'reloaded pending context')
   assertContext(await card(page), 'open', 'pending reload')
-  await page.waitForSelector('[data-question-dock] [data-question-context]')
+  await page.waitForSelector('[data-question-dock] [data-question-form]')
+  assert.equal(await page.$('[data-question-dock] [data-question-context]'), null)
   await screenshot(page, 'pending-dark', CARD)
   await screenshot(page, 'dock-pending-dark', '[data-question-dock]')
 
@@ -198,7 +190,7 @@ try {
 
   assert.equal(await page.evaluate(() => window.__contextInjected), undefined)
   assert.deepEqual(failures, [])
-  console.log(JSON.stringify({ result: 'ask_user context shows above the questions in the card and dock, pending, answered, reloaded and in Conversation.' }))
+  console.log(JSON.stringify({ result: 'ask_user context shows in full above the questions in the card, pending, answered, reloaded and in Conversation; the dock shows only the form.' }))
 } catch (error) {
   failed = true
   console.error('Main output:\n' + (fixture.output ?? ''))

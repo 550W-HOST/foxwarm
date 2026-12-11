@@ -1224,7 +1224,13 @@ internal sealed partial class SessionToolExecutor(
     {
         try
         {
-            var asked = await sessions.AskUserAsync(hosted, args, CurrentCallId);
+            // A direct call's batch message holds its timeline card; a script's ask has none.
+            var asked = await sessions.AskUserAsync(
+                hosted,
+                args,
+                CurrentCallId,
+                Programmatic ? null : foregroundBatch
+            );
             if (asked.WaitQuestionId is not { } questionId)
                 return asked.Response;
             // afterAsk "wait" is the same terminal control as wait({ waitQuestionIds: [id] }).

@@ -45,6 +45,8 @@ export interface QuestionRecord {
   createdAt?: number
   resolvedAt?: number
   toolCallId?: string
+  /** Seq of the history message holding the asking ask_user call (its timeline card); absent for a ToolScript's ask. */
+  callSeq?: number
   /** Markdown the agent gave for the whole set: what to weigh before answering. */
   context?: string
   questions: QuestionItem[]

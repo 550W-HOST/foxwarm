@@ -157,6 +157,14 @@ public sealed class AskUserTests
         Assert.Equal("open", SessionWait.Text(view["questions"]![0]!["status"]));
         // The context is stored with the record, without its surrounding blank lines.
         Assert.Equal(Context, SessionWait.Text(view["questions"]![0]!["context"]));
+        // The record names the history message holding the asking call, where its card is.
+        var asking = owner
+            .Entry.Snapshot()
+            .History.Single(message =>
+                message.Data.GetRawText().Contains("\"functionCall\"")
+                && message.Data.GetRawText().Contains("\"id\":\"ask\"")
+            );
+        Assert.Equal(asking.Sequence, view["questions"]![0]!["callSeq"]!.GetValue<long>());
         Assert.Equal(new[] { id }, SessionWait.Strings(view["waitingQuestionIds"]));
         await h.F.Manager.AnswerQuestionAsync(owner, id, new JsonObject { ["skip"] = true });
         Assert.Equal(

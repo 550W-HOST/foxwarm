@@ -13,7 +13,8 @@ internal sealed partial class SessionManager
     internal async Task<AskUserResult> AskUserAsync(
         SessionOwner owner,
         JsonObject args,
-        string? toolCallId
+        string? toolCallId,
+        long? callSeq = null
     )
     {
         Keys(args, ["questions", "context", "afterAsk", "close", "closeNote"], []);
@@ -78,7 +79,7 @@ internal sealed partial class SessionManager
         {
             record = (JsonObject)
                 SessionQuestions
-                    .Add(meta, id, questions, toolCallId, after == "wait", context)
+                    .Add(meta, id, questions, toolCallId, after == "wait", context, callSeq)
                     .DeepClone();
             return id;
         });

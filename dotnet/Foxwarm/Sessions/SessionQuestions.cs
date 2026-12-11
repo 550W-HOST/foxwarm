@@ -234,7 +234,8 @@ internal static class SessionQuestions
         JsonArray questions,
         string? toolCallId,
         bool waiting,
-        string? context = null
+        string? context = null,
+        long? callSeq = null
     )
     {
         if (Open(meta).Length >= MaxOpen)
@@ -252,6 +253,10 @@ internal static class SessionQuestions
             record["context"] = context;
         if (!string.IsNullOrEmpty(toolCallId))
             record["toolCallId"] = toolCallId;
+        // The history message holding the asking ask_user call, where its timeline card is;
+        // absent for an ask from a ToolScript, which has no card of its own.
+        if (callSeq is not null)
+            record["callSeq"] = callSeq;
         if (waiting)
             record["afterAsk"] = "wait";
         Container(meta)["items"]!.AsArray().Add(record);
