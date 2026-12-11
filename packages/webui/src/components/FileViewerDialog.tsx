@@ -4,6 +4,8 @@ import { Check, Copy, Download, ExternalLink, File as FileIcon, RefreshCw, WrapT
 import { copyTextToClipboard } from './chatShared'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
+import type { CodeLinkActivate } from './CodeFileLink'
+import type { CodeLinkBase } from '../codeFileLinks'
 import SimpleCodeEditor from './SimpleCodeEditor'
 import { formatCount } from '../i18n/format'
 import { useI18n } from '../i18n/react'
@@ -147,6 +149,13 @@ interface Props {
   onReadTooLarge?: () => void
   /** Where focus returns on close, when the element that opened the viewer is gone (a menu item). */
   returnFocus?: HTMLElement | null
+  /**
+   * File links in the rendered Markdown: they resolve against `base` (the file's directory on its
+   * Node) and open the file-link menu through `activate`.
+   */
+  markdownLinks?: { base: CodeLinkBase; activate: CodeLinkActivate | undefined }
+  /** Layers the viewer opens above itself (the file-link menu, a further viewer). */
+  overlays?: ReactNode
 }
 
 /**
@@ -166,10 +175,11 @@ export default function FileViewerDialog(props: Props) {
 
 const toolButton = 'inline-flex h-8 min-w-8 items-center justify-center gap-1 rounded-md border border-fw-border px-2 text-xs text-fw-text hover:bg-fw-hover disabled:cursor-not-allowed disabled:opacity-50'
 
-function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge }: Props) {
+function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snapshotVersion = 0, onDownload, downloadPending, downloadUnavailable, downloadError, openHref, returnFocus, onReadTooLarge, markdownLinks, overlays }: Props) {
   const { t } = useI18n()
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
+  const overlayRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
   const copyTimeoutRef = useRef<number | null>(null)
   const mountedRef = useRef(false)
@@ -193,11 +203,13 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   }, [])
 
   // Escape closes the viewer wherever focus is, before the editor or Chat see the key. Tab from outside
-  // the dialog (focus dropped to the page) comes back into it; Tab inside wraps at the overlay.
+  // the dialog (focus dropped to the page) comes back into it; Tab inside wraps at the overlay. Both
+  // only while the viewer is the top layer: a menu or another viewer opened above it handles its own.
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
   useEffect(() => {
     const keydown = (event: KeyboardEvent) => {
+      if (!isTopLayer(overlayRef.current)) return
       if (event.key === 'Tab') {
         const dialog = dialogRef.current
         const active = document.activeElement
@@ -285,12 +297,15 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     </a>
   ) : null
 
-  return createPortal(
+  return createPortal(<>
     <div
+      ref={overlayRef}
       data-file-viewer-overlay
       className="fixed inset-0 z-50 flex items-center justify-center bg-fw-overlay/50 p-2 sm:p-4"
       onClick={(event) => { event.stopPropagation(); onClose() }}
       onKeyDown={(event) => {
+        // A layer above (the file-link menu) handles its own keys at the document.
+        if (!isTopLayer(overlayRef.current)) return
         // Portal events still bubble through the owning card/Chat. Keep editor Find local.
         event.stopPropagation()
         if (event.key !== 'Tab' || !dialogRef.current) return
@@ -362,7 +377,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         <div data-file-viewer-content className="flex min-h-0 flex-1 flex-col">
           {loaded.state === 'text' && kind === 'markdown' && markdownMode === 'rendered' ? (
             <div data-file-viewer-rendered className="min-h-0 flex-1 overflow-auto px-4 py-3 sm:px-6">
-              <div className="mx-auto max-w-3xl"><MessageMarkdownSurface><MarkdownContent text={shownText} citations={false} /></MessageMarkdownSurface></div>
+              <div className="mx-auto max-w-3xl"><MessageMarkdownSurface><MarkdownContent text={shownText} citations={false} linkBase={markdownLinks?.base} onCodeLink={markdownLinks?.activate} /></MessageMarkdownSurface></div>
             </div>
           ) : showEditor && (shownText || content.kind === 'file') ? (
             <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}
@@ -380,11 +395,21 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
           ) : null}
         </div>
       </div>
-    </div>, document.body,
+    </div>
+    {overlays}
+  </>, document.body,
   )
 }
 
 const ignoreChange = () => {}
+
+// The layers that can stack over a viewer, all portaled to the end of the body in the order they open.
+const LAYER_SELECTOR = '[data-file-viewer-overlay], [role="menu"], dialog[open]'
+const isTopLayer = (overlay: HTMLElement | null) => {
+  const layers = document.querySelectorAll(LAYER_SELECTOR)
+  return !!overlay && layers[layers.length - 1] === overlay
+}
+
 
 // The code editor's text is its contenteditable content element, which Tab reaches although its
 // `tabIndex` property reads -1.

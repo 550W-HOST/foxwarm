@@ -24,7 +24,7 @@ const failures = []
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 // The Session has no recorded cwd, so the reply links name absolute paths on the read call's Node.
 const at = name => join(fixture.work, name)
-const reply = `Here they are: [notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}) and [the sources](${at('src')}). VIEWER-DONE`
+const reply = `Here they are: [notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}), [the guide](${at('docs/guide.md')}) and [the sources](${at('src')}). VIEWER-DONE`
 const model = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk
@@ -40,6 +40,8 @@ const model = createServer(async (request, response) => {
 model.listen(0, '127.0.0.1'); await once(model, 'listening')
 await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'] } } }))
 await writeFile(join(fixture.work, 'notes.txt'), Array.from({ length: 60 }, (_, index) => `line ${index + 1}: ${index % 7 === 0 ? 'a longer line that keeps going so the wrap toggle has something to fold when the viewer is narrow' : 'notes'}`).join('\n') + '\n')
+await mkdir(join(fixture.work, 'docs'), { recursive: true })
+await writeFile(join(fixture.work, 'docs/guide.md'), '# Guide\n\nSee [the notes](../notes.txt#L2) and [the readme](../README.md).\n')
 await writeFile(join(fixture.work, 'README.md'), '# Tidepool\n\nA small **demo** project.\n\n- Fast\n- Simple\n\n```js\nconsole.log("hello")\n```\n')
 await writeFile(join(fixture.work, 'data.json'), '{"name":"tidepool","id":9007199254740993,"ratio":1e400,"tags":["a","b"],"nested":{"enabled":true,"limits":{"cpu":2}}}')
 // A valid PDF without compressed streams: every byte is ASCII.
@@ -152,6 +154,7 @@ try {
 
   await pass(page, 'light')
 
+
   // The raw new-tab view: typed by extension, sandboxed except for PDF, administrator cookie only.
   const raw = await page.evaluate(async () => {
     const link = document.querySelector('a.foxwarm-code-link[data-code-label$="/page.html"]')
@@ -186,6 +189,27 @@ try {
   assert(lastLine > 150, 'a realistic snapshot: ' + lastLine + ' lines')
   await shot(page, 'viewer-debug-light')
   await close(page)
+
+  // Links in a viewed Markdown file resolve against its directory and open the same menu; View
+  // layers a second viewer; Escape closes the top layer; Open in Code closes the viewers.
+  await view(page, 'docs/guide.md')
+  await page.waitForSelector('[data-file-viewer-rendered] a.foxwarm-code-link[data-code-label="../notes.txt#L2"]')
+  const nested = '[data-file-viewer-rendered] a.foxwarm-code-link[data-code-label="../notes.txt#L2"]'
+  assert.equal(await page.$eval(nested, element => [element.dataset.codeNode, element.dataset.codePath].join(' ')), 'master ' + at('notes.txt'))
+  const openNested = async () => {
+    await page.click(nested)
+    await page.waitForFunction(() => { const view = document.querySelector('[role="menu"] [data-context-menu-key="view"]'); return view && !view.disabled }, { polling: 100 })
+  }
+  await openNested()
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  await page.waitForFunction(() => document.querySelectorAll('[data-file-viewer]').length === 2, { polling: 100 })
+  await until(async () => (await page.evaluate(() => [...document.querySelectorAll('[data-file-viewer]')].at(-1).querySelector('.cm-content')?.textContent ?? '')).includes('line 1:'), 'nested viewer text')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-file-viewer]').length === 1, { polling: 100 })
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), '../notes.txt#L2')
+  await openNested()
+  await page.click('[role="menu"] [data-context-menu-key="code"]')
+  await page.waitForFunction(() => !document.querySelector('[data-file-viewer]') && !!document.querySelector('iframe[src*="vscode-web"]'), { polling: 100, timeout: 20000 })
 
   await page.evaluate(selection => localStorage.setItem('foxwarm_theme_selection_v3', selection), theme('dark'))
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)

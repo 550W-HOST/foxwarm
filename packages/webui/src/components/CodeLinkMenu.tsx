@@ -44,7 +44,7 @@ export function useCodeLinkMenu(onOpen: OpenCodeFileHandler | undefined): { acti
     {menu && <CodeLinkMenu key={`${menu.link.target?.nodeId}\n${menu.link.target?.resolvedPath}\n${menu.link.label}`} menu={menu} onOpen={onOpen}
       onView={(file, size) => setViewing({ file, size, anchor: menu.anchor })}
       onClose={() => setMenu(null)} />}
-    {viewing && <NodeFileViewer file={viewing.file} size={viewing.size} returnFocus={viewing.anchor} onClose={() => setViewing(null)} />}
+    {viewing && <NodeFileViewer file={viewing.file} size={viewing.size} returnFocus={viewing.anchor} onOpenCodeFile={onOpen} onClose={() => setViewing(null)} />}
   </span>
   return { activate: onOpen ? activate : undefined, element }
 }
@@ -126,8 +126,20 @@ function CodeLinkMenu({ menu, onOpen, onView, onClose }: {
   return <ContextMenu open anchor={anchor} preferredPlacement="bottom-start" focusOnOpen={keyboard} entries={entries} onClose={close} />
 }
 
-/** The shared viewer for a file on a Node, reached through Code's read route. */
-export function NodeFileViewer({ file, size, returnFocus, onClose }: { file: NodeFileRef; size?: number; returnFocus?: HTMLElement | null; onClose: () => void }) {
+/**
+ * The shared viewer for a file on a Node, reached through Code's read route. File links in its
+ * rendered Markdown resolve against the file's directory and open the same menu, whose View opens
+ * a further viewer above this one; Open in Code closes the viewers so Code is in view.
+ */
+export function NodeFileViewer({ file, size, returnFocus, onOpenCodeFile, onClose }: { file: NodeFileRef; size?: number; returnFocus?: HTMLElement | null; onOpenCodeFile?: OpenCodeFileHandler; onClose: () => void }) {
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
+  const openInCode = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((label, lines, target) => {
+    onOpenCodeFile(label, lines, target)
+    onCloseRef.current()
+  }), [onOpenCodeFile])
+  const links = useCodeLinkMenu(openInCode)
+  const base = useMemo(() => ({ nodeId: file.nodeId, cwd: file.path.replace(/\/[^/]*$/, '') || '/' }), [file.nodeId, file.path])
   const [download, setDownload] = useState<{ pending: boolean; error: string }>({ pending: false, error: '' })
   const { t } = useI18n()
   const request = useRef<AbortController | null>(null)
@@ -152,5 +164,6 @@ export function NodeFileViewer({ file, size, returnFocus, onClose }: { file: Nod
     content={{ kind: 'file', url, size, overReadLimit: tooLarge }}
     openHref={rawFileViewAvailable() && !tooLarge && !readTooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
     onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
-    downloadUnavailable={downloadBlocked ? overLimitReason(t) : undefined} onReadTooLarge={() => setReadTooLarge(true)} onClose={onClose} />
+    downloadUnavailable={downloadBlocked ? overLimitReason(t) : undefined} onReadTooLarge={() => setReadTooLarge(true)}
+    markdownLinks={{ base, activate: links.activate }} overlays={links.element} onClose={onClose} />
 }

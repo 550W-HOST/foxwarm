@@ -47,6 +47,9 @@ before(async () => {
       '/work/demo/archive.zip': new Uint8Array([80, 75, 3, 4, 0, 0, 0, 0, 1, 2]),
       '/work/demo/big.log': big,
       '/srv/out/report.md': '# Weekly report\\n\\nAll green.',
+      // A Markdown file whose links resolve against its own directory.
+      '/work/demo/docs/guide.md': ['# Guide', '', 'See [the other page](./other.md#setup), [the notes](../notes.txt#L2), [the sources](../src), [an absolute path](/work/demo/README.md), [the site](https://example.com/) and [the details](#more-details).', '', ...Array.from({ length: 80 }, (_, index) => 'Filler line ' + index + '.'), '', '## More details', '', 'The end.'].join('\\n'),
+      '/work/demo/docs/other.md': '# Other page\\n\\nBack to [the guide](guide.md).',
       '/srv/out/bundle.bin': new Uint8Array([0, 1, 2, 3, 0, 0]),
     }
     const directories = new Set(['/work/demo/src'])
@@ -58,6 +61,7 @@ before(async () => {
     // Fixtures bundle the plain-text editor fallback; mainHostFileViewer.e2e.mjs covers the code editor.
     window.editorText = () => document.querySelector('[data-file-viewer] textarea')?.value ?? ''
     window.open = (url) => { window.__fixture.opened.push(String(url)); return null }
+    window.confirm = (message) => { window.__fixture.confirmed = (window.__fixture.confirmed || []).concat(String(message)); return false }
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__fixture.copied.push(text) } } })
     HTMLAnchorElement.prototype.click = function () { window.__fixture.downloads.push({ href: this.href, download: this.download }) }
     let seq = 0
@@ -67,7 +71,7 @@ before(async () => {
       row('user', [{ text: 'Show me the files.' }]),
       row('model', [{ functionCall: { id: 'read-1', name: 'read', args: { filePath: 'notes.txt', startLine: 2, endLine: 3 } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-1', name: 'read', response: { content: 'line 2\\nline 3' }, __meta: { resolvedPaths: [{ raw: 'notes.txt', resolved: '/work/demo/notes.txt', nodeId: 'master' }], placementAfter: { node: 'master', cwd: '/work/demo' } } } }]),
-      row('model', [{ text: 'Files: [notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat), [guide](header-guide.json), [libm](libm.so), [deep](deep.json), [missing](missing.pdf) and [the sources](src).' }]),
+      row('model', [{ text: 'Files: [notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat), [guide](header-guide.json), [libm](libm.so), [deep](deep.json), [missing](missing.pdf), [the guide](docs/guide.md) and [the sources](src).' }]),
       row('model', [{ functionCall: { id: 'read-2', name: 'read', args: { filePath: '/srv/remote/huge.iso', node: 'remote' } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-2', name: 'read', response: { content: 'binary' }, __meta: { resolvedPaths: [{ raw: '/srv/remote/huge.iso', resolved: '/srv/remote/huge.iso', nodeId: 'remote' }], placementAfter: { node: 'remote', cwd: '/srv/remote' } } } }]),
       row('model', [{ text: 'The disk image is [huge.iso](/srv/remote/huge.iso) and the log [growing.log](/srv/remote/growing.log) on the other Node.' }]),
@@ -434,5 +438,92 @@ test('focus stays in the viewer while a download is being signed', async () => {
   await page.keyboard.press('Enter')
   await page.evaluate(() => { window.__fixture.holdSign = false; window.__fixture.releaseSign?.() })
   await page.waitForFunction(() => window.__fixture.downloads.filter(item => item.download === 'bundle.bin').length === 1)
+  await closeViewer()
+})
+
+test('links in a viewed Markdown file resolve against its directory and open the same menu, layered over the viewer', async () => {
+  await load()
+  await viewFile('docs/guide.md')
+  await page.waitForSelector('[data-file-viewer-kind="markdown"] [data-file-viewer-rendered] h1')
+  const inViewer = label => `[data-file-viewer-rendered] a.foxwarm-code-link[data-code-label="${label}"]`
+  const resolved = await page.$$eval('[data-file-viewer-rendered] a.foxwarm-code-link', links => links.map(link => [link.dataset.codeLabel, link.dataset.codeNode, link.dataset.codePath]))
+  assert.deepEqual(resolved, [
+    ['./other.md#setup', 'master', '/work/demo/docs/other.md'],
+    ['../notes.txt#L2', 'master', '/work/demo/notes.txt'],
+    ['../src', 'master', '/work/demo/src'],
+    ['/work/demo/README.md', 'master', '/work/demo/README.md'],
+  ])
+  // URLs keep their ordinary handling: a confirmation before a new tab.
+  await page.click('[data-file-viewer-rendered] a[href="https://example.com/"]')
+  assert.equal((await fixture()).confirmed?.length, 1)
+  assert.ok(await page.$('[data-file-viewer]'))
+
+  // A same-document anchor renders without a destination (the shared Markdown sanitizer drops
+  // it): clicking does nothing and leaves the app route alone.
+  const hash = await page.evaluate(() => location.hash)
+  const anchor = await page.evaluateHandle(() => [...document.querySelectorAll('[data-file-viewer-rendered] a')].find(link => link.textContent === 'the details'))
+  assert.equal(await anchor.evaluate(link => link.getAttribute('href')), null)
+  await anchor.click()
+  assert.equal(await page.evaluate(() => location.hash), hash)
+  assert.equal((await fixture()).confirmed.length, 1)
+  assert.ok(await page.$('[data-file-viewer]'))
+
+  // A directory gets Open in Code and Copy path; the path is the resolved one.
+  await openMenu(inViewer('../src'))
+  assert.deepEqual((await menuKeys()).map(item => item.key), ['code', 'copy'])
+  await page.click('[role="menu"] [data-context-menu-key="copy"]')
+  await page.waitForFunction(() => window.__fixture.copied.at(-1) === '/work/demo/src')
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+
+  // Escape closes the menu first; the viewer stays.
+  await openMenu(inViewer('../notes.txt#L2'))
+  await shot('menu-in-viewer-light')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+  assert.equal(await page.$$eval('[data-file-viewer]', viewers => viewers.length), 1)
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), '../notes.txt#L2')
+
+  // View opens a second viewer above the first; Tab stays in it; Escape closes only it and
+  // returns focus to the link in the first.
+  await openMenu(inViewer('./other.md#setup'))
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  await page.waitForFunction(() => document.querySelectorAll('[data-file-viewer]').length === 2)
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-file-viewer]')].at(-1).querySelector('[data-file-viewer-rendered] h1')?.textContent === 'Other page')
+  const inTop = () => page.evaluate(() => !!document.activeElement?.closest('[data-file-viewer]') && document.activeElement.closest('[data-file-viewer]') === [...document.querySelectorAll('[data-file-viewer]')].at(-1))
+  for (let step = 0; step < 6; step++) {
+    await page.keyboard.press('Tab')
+    assert.equal(await inTop(), true)
+  }
+  // The second viewer's links resolve against its own directory.
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-file-viewer]')].at(-1).querySelector('a.foxwarm-code-link')?.dataset.codePath), '/work/demo/docs/guide.md')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-file-viewer]').length === 1)
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), './other.md#setup')
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-file-viewer]'))
+
+  // Open in Code from inside a viewer receives the resolved Node and path and closes the viewers.
+  await viewFile('docs/guide.md')
+  await page.waitForSelector('[data-file-viewer-rendered] h1')
+  await openMenu(inViewer('../notes.txt#L2'))
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  await page.waitForFunction(() => document.querySelectorAll('[data-file-viewer]').length === 2)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => document.querySelectorAll('[data-file-viewer]').length === 1)
+  await openMenu(inViewer('../notes.txt#L2'))
+  await page.click('[role="menu"] [data-context-menu-key="code"]')
+  await page.waitForFunction(() => !document.querySelector('[data-file-viewer]') && !document.querySelector('[role="menu"]'))
+  assert.deepEqual((await fixture()).codeOpened.at(-1), { label: '../notes.txt#L2', lines: { startLine: 2 }, target: { nodeId: 'master', resolvedPath: '/work/demo/notes.txt' } })
+  assert.equal(await page.evaluate(() => location.hash), hash)
+})
+
+test('the menu inside a viewed Markdown file, dark', async () => {
+  if (!shots) return
+  await load('dark')
+  await viewFile('docs/guide.md')
+  await page.waitForSelector('[data-file-viewer-rendered] h1')
+  await openMenu('[data-file-viewer-rendered] a.foxwarm-code-link[data-code-label="../notes.txt#L2"]')
+  await shot('menu-in-viewer-dark')
+  await page.keyboard.press('Escape')
   await closeViewer()
 })
