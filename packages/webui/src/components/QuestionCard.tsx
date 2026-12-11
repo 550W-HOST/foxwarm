@@ -162,37 +162,7 @@ function QuestionBody({ question, entry, onChange, otherId, compact, disabled }:
   return (
     <fieldset className="min-w-0" disabled={disabled}>
       <legend className={`mb-2 whitespace-pre-wrap break-words font-medium text-fw-text-strong ${compact ? 'text-sm' : 'text-[15px]'}`}>{question.question}</legend>
-      {question.multiSelect && options.length > 0 && <div className="-mt-1 mb-2 text-xs text-fw-text-muted">{t('questions.chooseMany')}</div>}
-      {options.length > 0 && (
-        <div role={question.multiSelect ? 'group' : 'radiogroup'} className="flex flex-col gap-1">
-          {options.map((option, index) => {
-            const selected = entry.selected.includes(option.label)
-            return (
-              <button
-                key={option.label}
-                type="button"
-                role={question.multiSelect ? 'checkbox' : 'radio'}
-                aria-checked={selected}
-                data-question-option={option.label}
-                onClick={() => onChange(toggleQuestionOption(question, entry, option.label))}
-                className={`flex min-w-0 items-start gap-2.5 rounded-md border px-2.5 py-2 text-left transition ${selected ? 'border-fw-accent-border bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : 'border-fw-border hover:bg-fw-hover'}`}
-              >
-                <span aria-hidden="true" className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center border ${question.multiSelect ? 'rounded' : 'rounded-full'} ${selected ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-border-strong'}`}>
-                  {selected && (question.multiSelect ? <Check size={12} strokeWidth={3} /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />)}
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex flex-wrap items-center gap-1.5 text-sm text-fw-text-strong">
-                    <span className="break-words">{option.label}</span>
-                    {option.recommended && <span className="rounded bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('questions.recommended')}</span>}
-                  </span>
-                  {option.description && <span className="mt-0.5 block break-words text-xs text-fw-text-muted">{option.description}</span>}
-                </span>
-                {!compact && <kbd aria-hidden="true" className="hidden shrink-0 rounded border border-fw-border px-1 text-[10px] text-fw-text-muted sm:inline">{index + 1}</kbd>}
-              </button>
-            )
-          })}
-        </div>
-      )}
+      <QuestionOptionRows question={question} selected={entry.selected} onToggle={label => onChange(toggleQuestionOption(question, entry, label))} compact={compact} />
       <label htmlFor={otherId} className={`block text-xs text-fw-text-muted ${options.length ? 'mt-2' : ''}`}>{options.length ? t('questions.other') : t('questions.yourAnswer')}</label>
       <textarea
         id={otherId}
@@ -203,6 +173,54 @@ function QuestionBody({ question, entry, onChange, otherId, compact, disabled }:
         className={`mt-1 block max-h-40 w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none [field-sizing:content] placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring ${options.length ? '' : 'min-h-[3.375rem]'}`}
       />
     </fieldset>
+  )
+}
+
+/**
+ * A question's options as the answer form shows them: label, recommended mark, description and
+ * the selection. Without `onToggle` the rows are read-only, as in a resolved card.
+ */
+function QuestionOptionRows({ question, selected, onToggle, compact }: {
+  question: QuestionItem
+  selected: readonly string[]
+  onToggle?: (label: string) => void
+  compact: boolean
+}) {
+  const { t } = useI18n()
+  const options = question.options || []
+  if (!options.length) return null
+  return (
+    <>
+      {question.multiSelect && <div className="-mt-1 mb-2 text-xs text-fw-text-muted">{t('questions.chooseMany')}</div>}
+      <div role={question.multiSelect ? 'group' : 'radiogroup'} aria-readonly={onToggle ? undefined : true} className="flex flex-col gap-1">
+        {options.map((option, index) => {
+          const checked = selected.includes(option.label)
+          const Row = onToggle ? 'button' : 'div'
+          return (
+            <Row
+              key={option.label}
+              {...(onToggle ? { type: 'button' as const, onClick: () => onToggle(option.label) } : {})}
+              role={question.multiSelect ? 'checkbox' : 'radio'}
+              aria-checked={checked}
+              data-question-option={option.label}
+              className={`flex min-w-0 items-start gap-2.5 rounded-md border px-2.5 py-2 text-left transition ${checked ? 'border-fw-accent-border bg-fw-accent-surface dark:bg-fw-accent-surface-strong/30' : `border-fw-border ${onToggle ? 'hover:bg-fw-hover' : ''}`}`}
+            >
+              <span aria-hidden="true" className={`mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center border ${question.multiSelect ? 'rounded' : 'rounded-full'} ${checked ? 'border-fw-accent bg-fw-accent text-fw-accent-text' : 'border-fw-border-strong'}`}>
+                {checked && (question.multiSelect ? <Check size={12} strokeWidth={3} /> : <span className="h-1.5 w-1.5 rounded-full bg-current" />)}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="flex flex-wrap items-center gap-1.5 text-sm text-fw-text-strong">
+                  <span className="break-words">{option.label}</span>
+                  {option.recommended && <span className="rounded bg-fw-accent-surface px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-fw-accent dark:bg-fw-accent-surface-strong/40">{t('questions.recommended')}</span>}
+                </span>
+                {option.description && <span className="mt-0.5 block break-words text-xs text-fw-text-muted">{option.description}</span>}
+              </span>
+              {onToggle && !compact && <kbd aria-hidden="true" className="hidden shrink-0 rounded border border-fw-border px-1 text-[10px] text-fw-text-muted sm:inline">{index + 1}</kbd>}
+            </Row>
+          )
+        })}
+      </div>
+    </>
   )
 }
 
@@ -257,13 +275,26 @@ export function QuestionOutcome({ record }: { record: QuestionRecord }) {
         <ChevronDown size={14} aria-hidden="true" className={`ml-auto shrink-0 text-fw-text-muted ${expanded ? 'rotate-180' : ''}`} />
       </button>
       {expanded && (
-        <dl className="mt-2 flex flex-col gap-2 text-sm">
-          {record.questions.map((question, index) => (
-            <div key={index} className="min-w-0">
-              <dt className="mb-1 text-fw-text-muted"><QuestionContent text={question.question} /></dt>
-              {record.status === 'answered' && <dd className="min-w-0 rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={describeQuestionAnswer(record, index) || t('questions.noAnswer')} viaMessage={record.answer?.viaMessage} /></dd>}
-            </div>
-          ))}
+        <dl className="mt-2 flex flex-col gap-3 text-sm">
+          {record.questions.map((question, index) => {
+            // The options read as they did in the answer form, with what was chosen marked; a
+            // free-text, Other, secret or by-message answer follows in its own box.
+            const entry = record.status === 'answered' && !record.answer?.viaMessage ? record.answer?.answers?.[index] : undefined
+            const options = !!question.options?.length
+            const text = record.status !== 'answered' ? ''
+              : record.answer?.viaMessage || entry?.secret || !options ? describeQuestionAnswer(record, index) || t('questions.noAnswer')
+                : entry?.text || ''
+            return (
+              <div key={index} className="min-w-0">
+                <dt className="mb-2 font-medium text-fw-text-strong"><QuestionContent text={question.question} /></dt>
+                <QuestionOptionRows question={question} selected={entry?.selected || []} compact />
+                {text && <dd className="mt-2 min-w-0">
+                  {options && entry?.text && <div className="mb-1 text-xs text-fw-text-muted">{t('questions.other')}</div>}
+                  <div className="rounded-md border border-fw-border-muted bg-fw-surface-sunken/50 px-2.5 py-1.5"><QuestionContent text={text} viaMessage={record.answer?.viaMessage} /></div>
+                </dd>}
+              </div>
+            )
+          })}
           {record.answer?.note && <div className="text-fw-text-muted"><span className="text-xs">{t('questions.note')}</span><QuestionContent text={record.answer.note} /></div>}
           {record.status === 'closed' && record.closeNote && <div className="text-fw-text-muted"><QuestionContent text={record.closeNote} /></div>}
         </dl>
