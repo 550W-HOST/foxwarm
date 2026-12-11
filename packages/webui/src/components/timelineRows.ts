@@ -248,10 +248,6 @@ const getGroupableSystemKind = (msg: Message): 'event' | 'goal-reminder' | 'task
   return wrapper.slice(opening.length).trimEnd().endsWith('</foxwarm-system>') ? kind : null
 }
 
-const systemKindLabel = (kind: 'event' | 'goal-reminder' | 'task-reminder') => (
-  kind === 'event' ? t('timeline.group.event') : kind === 'goal-reminder' ? t('timeline.group.goalReminder') : t('timeline.group.taskReminder')
-)
-
 const isGroupableSystemMessage = (msg: Message): boolean => getGroupableSystemKind(msg) !== null
 
 const isToolGroupableMessage = (msg: Message): boolean => (!getSessionNotice(msg) || !!getLlmErrorMessageDetails(msg)) && (msg.role === 'model' || msg.role === 'tool' || isGroupableSystemMessage(msg))
@@ -483,7 +479,8 @@ const deriveGroup = (messages: Message[], scan: GroupScan, requestTimings: Deriv
         items.push({ name: 'system-llm-error', label: t('timeline.group.llmError'), tone: 'system' })
       }
     } else if (systemKind) {
-      items.push({ name: `system-${systemKind}`, label: systemKindLabel(systemKind), tone: 'system' })
+      // The kind's protocol name, as the card's tag shows it, untranslated like tool names.
+      items.push({ name: `system-${systemKind}`, label: systemKind, tone: 'system' })
     }
     const parts = index === start ? msg.parts.slice(startPartFrom) : msg.parts
     parts.forEach((part) => {
