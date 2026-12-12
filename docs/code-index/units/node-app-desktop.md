@@ -21,7 +21,7 @@ The descriptions in `DesktopToolCopy` are model-facing copy owned by the coordin
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `desktop_status` | none | `platform`, `enabled` (the toggle), `ready`, and when not ready `reason` (`off`, `no_interactive_desktop`, `disconnected`, `locked`, `secure_desktop`) with `message`; unless off, `displays[]` with `id`, `primary`, `left`, `top`, `width`, `height` in screen pixels. |
+| `desktop_status` | none | `platform`, `enabled` (the toggle), `ready` (false also when no display is present, reported as `no_interactive_desktop`), and when not ready `reason` (`off`, `no_interactive_desktop`, `disconnected`, `locked`, `secure_desktop`) with `message`; unless off, `displays[]` with `id`, `primary`, `left`, `top`, `width`, `height` in screen pixels. |
 | `desktop_screenshot` | `display?` (default the primary, `d1`), `delayMs?` 0–1000 | The image carrier (`output`, `mimeType`, `inlineData`) plus `frame`, `display`, `width`, `height` of the image and `cursor` in image pixels when the pointer is on that display. |
 | `desktop_action` | `frame`, `actions[]` (1–8) | `frame` and `performed` (the number of actions completed). No implicit screenshot. |
 
@@ -37,10 +37,10 @@ Frames have random IDs (`f` and six hex digits); the last eight stay usable. An 
 
 ## Execution
 
-- **Validation first.** `DesktopActions.Parse` checks the whole group (fields per type, ranges, points inside the frame, key names the driver can press, text) and raises `invalid_arguments` naming the first bad `actions[i]` before any input. `Plan` turns each action into low-level steps (moves, button and key transitions, wheel notches, text chunks of at most 16 UTF-16 units that never split a surrogate pair) with short pauses between them.
+- **Validation first.** `DesktopActions.Parse` checks the whole group (fields per type, ranges, points inside the frame, key names the driver can press, text) and raises `invalid_arguments` naming the first bad `actions[i]` before any input. An optional field defaults only when absent; any other type, including null, is an error. `Plan` turns each action into low-level steps (moves, button and key transitions, wheel notches, text chunks of at most 16 UTF-16 units that never split a surrogate pair) with short pauses between them.
 - **One lane.** Screenshots and action groups share one `SemaphoreSlim`; a second call waits, so input never interleaves. Status doesn't take the lane.
 - **Readiness** (`Off`, then the driver's `Check()`) is checked inside the lane before capture or the first input.
-- **Failure and release.** A refused event stops the group with `input_blocked`, naming the action and the actions already performed. Whatever ends a group (success, refusal, cancellation, the toggle), buttons and keys it still holds are released.
+- **Failure and release.** A refused event stops the group with `input_blocked`, naming the action and the actions already performed. Whatever ends a group (success, refusal, cancellation, the toggle), buttons and keys it still holds are released; a refused key-down counts as held, since the driver may have inserted part of it (the shift a layout character needs).
 - **Cancellation.** The core links Main's `tool_call_cancel`, Pause and the connection's close into the call token; the toggle adds its own. A cancelled call ends as a cancellation; the toggle ends a group with `desktop_off` and the count already performed.
 - **Errors** are `NodeFileException` codes, delivered as `code: message`: `desktop_off`, `desktop_unavailable`, `desktop_disconnected`, `desktop_locked`, `secure_desktop`, `invalid_arguments`, `frame_expired`, `display_changed`, `input_blocked`.
 
@@ -52,7 +52,7 @@ While a desktop call runs, the tray tooltip reads "An Agent is using the desktop
 
 - **State.** Session 0 (`ProcessIdToSessionId`) is `NoInteractiveDesktop`. `WTSQuerySessionInformation(WTSSessionInfoEx)` gives `Disconnected` for a session that isn't active and `Locked` for the lock flag. An input desktop that can't be opened or isn't `Default` is `SecureDesktop` (UAC, sign-in or lock screens).
 - **Capture.** GDI `BitBlt` (with `CAPTUREBLT`) of the monitor from the screen DC into a 32-bit top-down DIB, converted to 24-bit BGR; WIC scales with Fant interpolation and encodes PNG, falling back to JPEG at decreasing quality when the PNG exceeds 2 MiB. WIC is called through vtable slots, since NativeAOT has no built-in COM interop. Protected content may capture black.
-- **Input.** `SendInput`. Absolute moves are normalized over the whole virtual screen with a rounding that lands on the intended pixel; the position is verified and corrected with `SetCursorPos` once the move has been processed. Named keys map to virtual keys (extended where Windows requires) with their scan codes; a single character uses `VkKeyScanW` on the current layout and presses the shift, ctrl or alt state it needs. Text is sent as `KEYEVENTF_UNICODE` packets, one down and up per UTF-16 unit, in one `SendInput` call per chunk. A short write is a refusal: UIPI drops input to windows of higher integrity (an elevated app) without any other indication.
+- **Input.** `SendInput`. Absolute moves are normalized over the whole virtual screen with a rounding that lands on the intended pixel; the position is verified and corrected with `SetCursorPos` once the move has been processed, and a pointer that still isn't there (confined by `ClipCursor`) fails the move as a refusal, so no button event follows. Named keys map to virtual keys (extended where Windows requires) with their scan codes; a single character uses `VkKeyScanW` on the current layout and presses the shift, ctrl or alt state it needs. Text is sent as `KEYEVENTF_UNICODE` packets, one down and up per UTF-16 unit, in one `SendInput` call per chunk. A short write is a refusal: UIPI drops input to windows of higher integrity (an elevated app) without any other indication.
 
 The app keeps `asInvoker` and `uiAccess=false`; UAC prompts, sign-in and unlock are left to the person.
 

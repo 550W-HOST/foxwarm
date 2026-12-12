@@ -249,7 +249,8 @@ internal sealed unsafe class WindowsDesktop : IDesktopDriver
     // Absolute moves are normalized to 0..65535 across the whole virtual screen; Windows maps
     // n to floor(n * width / 65536), so the ceiling below lands on the intended pixel. The
     // result is checked, and a pixel off by rounding is corrected with SetCursorPos once the
-    // move has been processed (no button events are pending at that point).
+    // move has been processed (no button events are pending at that point). A pointer that
+    // still isn't there (ClipCursor confines it) fails the move, so no click lands elsewhere.
     private static bool Move(int x, int y)
     {
         var left = GetSystemMetrics(SM_XVIRTUALSCREEN);
@@ -269,8 +270,7 @@ internal sealed unsafe class WindowsDesktop : IDesktopDriver
                 return true;
             Thread.Sleep(2);
         }
-        SetCursorPos(x, y);
-        return true;
+        return SetCursorPos(x, y) && GetCursorPos(&point) && point.X == x && point.Y == y;
     }
 
     internal static long Normalize(long offset, long size) => Math.Clamp((offset * 65536 + size - 1) / size, 0, 65535);

@@ -84,7 +84,7 @@ internal static class DesktopActions
             foreach (var (key, _) in item)
                 if (!Fields.Contains(key))
                     throw new DesktopArgumentException(label + " has an unknown field '" + key + "'.");
-            var type = Text(item, "type") ?? throw new DesktopArgumentException(label + ".type is required: one of " + string.Join(", ", TypeNames) + ".");
+            var type = Text(item, "type", label) ?? throw new DesktopArgumentException(label + ".type is required: one of " + string.Join(", ", TypeNames) + ".");
             var action = type switch
             {
                 "move" => new DesktopAction(DesktopActionType.Move),
@@ -123,7 +123,7 @@ internal static class DesktopActions
             if (action.Type is DesktopActionType.Click or DesktopActionType.DoubleClick or DesktopActionType.Drag)
                 action = action with
                 {
-                    Button = Text(item, "button") switch
+                    Button = Text(item, "button", label) switch
                     {
                         null or "left" => DesktopButton.Left,
                         "right" => DesktopButton.Right,
@@ -136,7 +136,7 @@ internal static class DesktopActions
             switch (action.Type)
             {
                 case DesktopActionType.Scroll:
-                    var direction = Text(item, "direction") ?? throw new DesktopArgumentException(label + ".direction is required: up, down, left or right.");
+                    var direction = Text(item, "direction", label) ?? throw new DesktopArgumentException(label + ".direction is required: up, down, left or right.");
                     if (direction is not ("up" or "down" or "left" or "right"))
                         throw new DesktopArgumentException(label + ".direction '" + direction + "' is not up, down, left or right.");
                     var amount = DefaultScroll;
@@ -358,8 +358,16 @@ internal static class DesktopActions
         }
     }
 
-    private static string? Text(JsonObject item, string key) =>
-        item[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+    // A string field: null only when the field is absent. Any other JSON type, including null,
+    // is an argument error, so a wrong-typed optional field never falls back to its default.
+    private static string? Text(JsonObject item, string key, string label)
+    {
+        if (!item.ContainsKey(key))
+            return null;
+        if (item[key] is JsonValue value && value.GetValueKind() == System.Text.Json.JsonValueKind.String)
+            return value.GetValue<string>();
+        throw new DesktopArgumentException(label + "." + key + " must be a string.");
+    }
 
     internal static bool Number(JsonNode? node, out double result)
     {

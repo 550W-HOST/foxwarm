@@ -169,6 +169,17 @@ public sealed class DesktopToolsTests
         Assert.Equal("secure_desktop", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
         Assert.Empty(driver.Captures);
 
+        // No display: not ready, consistent with the screenshot's error.
+        driver.State = DesktopUnavailable.None;
+        var monitors = driver.Displays;
+        driver.Displays = [];
+        status = await Call(tools, DesktopToolCopy.Status);
+        Assert.False(status["ready"]!.GetValue<bool>());
+        Assert.Equal("no_interactive_desktop", status["reason"]!.ToString());
+        Assert.Empty(status["displays"]!.AsArray());
+        Assert.Equal("desktop_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+        driver.Displays = monitors;
+
         driver.State = DesktopUnavailable.None;
         tools.Enabled = false;
         status = await Call(tools, DesktopToolCopy.Status);
@@ -265,6 +276,11 @@ public sealed class DesktopToolsTests
             new JsonObject { ["type"] = "wait", ["ms"] = 5000 },
             new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1, ["text"] = "stray" },
             new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1, ["button"] = "fourth" },
+            // A wrong-typed optional field is an error, never its default.
+            new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1, ["button"] = 2 },
+            new JsonObject { ["type"] = "drag", ["x"] = 1, ["y"] = 1, ["toX"] = 2, ["toY"] = 2, ["button"] = null },
+            new JsonObject { ["type"] = "scroll", ["x"] = 1, ["y"] = 1, ["direction"] = 1 },
+            new JsonObject { ["type"] = 3 },
             new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1, ["modifiers"] = new JsonArray("a") },
             new JsonObject { ["type"] = "teleport" },
         };
@@ -319,6 +335,14 @@ public sealed class DesktopToolsTests
         Assert.Contains("No earlier action was performed.", error.Message);
         Assert.Equal(DesktopInput.KeyUp("ctrl"), driver.Events[^1]);
         Assert.DoesNotContain(driver.Events, input => input.Kind == DesktopInputKind.Text);
+
+        // A refused key-down may have been partly inserted (the shift a character needs), so it
+        // is released too: events are ctrl down, ? down (refused).
+        driver.Sent.Clear();
+        driver.RefuseAt = 1;
+        error = await Fails(tools, DesktopToolCopy.Action, Action(frame, new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("ctrl", "?") }));
+        Assert.Equal("input_blocked", error.Code);
+        Assert.Equal([DesktopInput.KeyDown("ctrl"), DesktopInput.KeyUp("?"), DesktopInput.KeyUp("ctrl")], driver.Events);
     }
 
     [Fact]

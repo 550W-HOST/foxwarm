@@ -89,20 +89,29 @@ internal sealed class DesktopTools : INodeHostTools
         }
     }
 
+    private const string NoDisplay = "No display is available on this computer.";
+
     private JsonObject Status()
     {
         var result = new JsonObject { ["platform"] = driver.Platform, ["enabled"] = Enabled };
         var state = Enabled ? driver.Check() : DesktopUnavailable.Off;
-        result["ready"] = state == DesktopUnavailable.None;
+        IReadOnlyList<DesktopDisplay> displays = state == DesktopUnavailable.Off ? [] : DesktopDisplays.Assign(driver.Monitors());
+        // Without a display nothing can be captured: not ready, as the screenshot reports.
+        var noDisplay = state == DesktopUnavailable.None && displays.Count == 0;
+        result["ready"] = state == DesktopUnavailable.None && !noDisplay;
         if (state != DesktopUnavailable.None)
         {
             result["reason"] = Reason(state);
             result["message"] = Message(state);
         }
+        else if (noDisplay)
+        {
+            result["reason"] = Reason(DesktopUnavailable.NoInteractiveDesktop);
+            result["message"] = NoDisplay;
+        }
         if (state != DesktopUnavailable.Off)
             result["displays"] = new JsonArray(
-                DesktopDisplays
-                    .Assign(driver.Monitors())
+                displays
                     .Select(display => (JsonNode)new JsonObject
                     {
                         ["id"] = display.Id,
@@ -134,7 +143,7 @@ internal sealed class DesktopTools : INodeHostTools
             Ready();
             var displays = DesktopDisplays.Assign(driver.Monitors());
             if (displays.Count == 0)
-                throw new NodeFileException("desktop_unavailable", "No display is available on this computer.");
+                throw new NodeFileException("desktop_unavailable", NoDisplay);
             var display = requested is null
                 ? displays[0]
                 : displays.FirstOrDefault(candidate => candidate.Id == requested)
@@ -210,12 +219,18 @@ internal sealed class DesktopTools : INodeHostTools
                         continue;
                     }
                     if (!driver.Send(input))
+                    {
+                        // A refused key may have been partly inserted, such as the shift a layout
+                        // character needs; releasing it again is harmless if it wasn't.
+                        if (input.Kind == DesktopInputKind.KeyDown)
+                            pressedKeys.Add(input.Key);
                         throw new NodeFileException(
                             "input_blocked",
                             "This computer didn't accept the input of actions[" + index + "] (" + TypeName(actions[index]) + "). "
                                 + Performed(index)
                                 + " A window running as administrator may be in front, or a secure screen may be showing. Take a screenshot before trying again."
                         );
+                    }
                     Track(input, pressedKeys, pressedButtons);
                 }
                 performed = index + 1;

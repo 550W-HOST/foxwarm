@@ -128,7 +128,8 @@ internal static unsafe class DesktopNative
     internal static extern uint MapVirtualKey(uint code, uint mapType);
 
     [DllImport("user32.dll", EntryPoint = "VkKeyScanW")]
-    internal static extern short VkKeyScan(char character);
+    // ushort, not char: a char parameter marshals as ANSI under the default CharSet.
+    internal static extern short VkKeyScan(ushort character);
 
     [DllImport("user32.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
