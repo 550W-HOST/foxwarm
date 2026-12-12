@@ -125,7 +125,7 @@ internal sealed partial class NodeProviderRegistry
         await using var output = new PrimitiveWriteStream(operations, path, overwrite);
         var sha = await TransferStream.CopyAsync(input, output, length, token, progress);
         await output.CompleteAsync(token);
-        return (NodePathText.Absolute(path, sessionCwd) ?? path, sha);
+        return (NodePathText.Absolute(path, operations.RecordingBasis) ?? path, sha);
     }
 }
 

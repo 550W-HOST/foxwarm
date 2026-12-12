@@ -10,6 +10,13 @@ internal sealed class ProviderFileOperations(
     string? cwd
 ) : ITargetFileOperations
 {
+    /// <summary>
+    /// The absolute directory relative paths resolve against on the Node, for recording where a
+    /// file went: the request's cwd, else the Node's absolute default directory; null when
+    /// neither is known. It never changes a request.
+    /// </summary>
+    internal string? RecordingBasis { get; init; }
+
     private Task<JsonNode?> CallAsync(
         string operation,
         string path,

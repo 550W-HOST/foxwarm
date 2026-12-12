@@ -6,8 +6,8 @@ namespace Foxwarm.Tests;
 public sealed partial class ProviderFileConsumerTests
 {
     // write and edit on a Provider Node record the target path the Provider resolved, on that
-    // Node, as a remote Node's result does; a relative path against an unknown default directory
-    // records none.
+    // Node, as a remote Node's result does; a relative path against an unknown (opaque) default
+    // directory, or a `~` path, records none.
     [Fact]
     public async Task Provider_write_and_edit_record_absolute_target_paths_on_their_Node()
     {
@@ -59,12 +59,59 @@ public sealed partial class ProviderFileConsumerTests
                 "write",
                 new JsonObject
                 {
+                    ["filePath"] = "~/home.txt",
+                    ["content"] = "x",
+                    ["createDirs"] = true,
+                }
+            )
+        );
+        Assert.Null(
+            await Paths(
+                "write",
+                new JsonObject
+                {
                     ["filePath"] = "relative.txt",
                     ["content"] = "x",
                     ["createDirs"] = true,
                 }
             )
         );
+    }
+
+    // With no Session cwd (selecting a Node clears it) a relative path resolves in the Node's
+    // default directory, which the descriptor names; the request still carries no cwd.
+    [Fact]
+    public async Task Provider_relative_paths_without_a_Session_cwd_record_the_Node_default_directory()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        Directory.CreateDirectory(f.Target);
+        await File.WriteAllTextAsync(Path.Combine(f.Target, "default-cwd"), "/home/agent");
+        Success(await f.Manager.SelectNodeAsync(f.Owner, f.Node));
+        var execution = await f.Tools.ExecuteAttributedAsync(
+            new JsonObject
+            {
+                ["id"] = "relative-write",
+                ["name"] = "write",
+                ["args"] = new JsonObject
+                {
+                    ["filePath"] = "out/../report.txt",
+                    ["content"] = "x",
+                    ["createDirs"] = true,
+                },
+            },
+            default
+        );
+        Success(execution.Response!.AsObject());
+        Assert.Equal(
+            "/home/agent/report.txt",
+            Assert.Single(execution.ResolvedPaths!.OfType<JsonObject>())["resolved"]!.GetValue<string>()
+        );
+        // The fixture keeps the Node's filesystem under fs/.
+        Assert.True(File.Exists(Path.Combine(f.Target, "fs", "home", "agent", "report.txt")));
+        var write = (await f.Requests()).Last(call => call["operation"]?.GetValue<string>() == "filesystem");
+        Assert.Null(write["request"]!["context"]!["cwd"]);
     }
 
     [Fact]
@@ -76,6 +123,11 @@ public sealed partial class ProviderFileConsumerTests
         Assert.False(NodePathText.IsAbsolute("work/a.txt"));
         Assert.False(NodePathText.IsAbsolute("C:a.txt"));
         Assert.Equal("/srv/a.txt", NodePathText.Absolute("/srv/a.txt", null));
+        Assert.Equal("/work/out.txt", NodePathText.Absolute("/work/sub/../out.txt", null));
+        Assert.Equal("/work/out.txt", NodePathText.Absolute("/work//./out.txt", null));
+        Assert.Equal("C:\\work\\out.txt", NodePathText.Absolute("C:/work/sub/../out.txt", null));
+        Assert.Null(NodePathText.Absolute("~/home.txt", "/work"));
+        Assert.Null(NodePathText.Absolute("~", "/work"));
         Assert.Equal("/srv/out/a.txt", NodePathText.Absolute("./out/../out/a.txt", "/srv/"));
         Assert.Equal("C:\\work\\b\\a.txt", NodePathText.Absolute("b/a.txt", "C:\\work"));
         Assert.Null(NodePathText.Absolute("a.txt", null));
