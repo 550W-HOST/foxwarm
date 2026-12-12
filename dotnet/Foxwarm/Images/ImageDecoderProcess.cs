@@ -5,7 +5,11 @@ using static Foxwarm.Images.DecoderProtocol;
 
 namespace Foxwarm.Images;
 
-internal sealed class ImageProcessingException(string message) : ImageInputException(message);
+internal sealed class ImageProcessingException(bool busy = false)
+    : ImageInputException(busy ? DecoderProtocol.Busy : DecoderProtocol.Failed)
+{
+    internal bool IsBusy { get; } = busy;
+}
 
 internal sealed class ImageDecoderProcess(string executable, Action<string> diagnostic)
 {
@@ -198,7 +202,7 @@ internal sealed class ImageDecoderProcess(string executable, Action<string> diag
     private ImageProcessingException Failure(string cause)
     {
         diagnostic("Image decoder: " + cause + ".");
-        return new(Failed);
+        return new();
     }
 
     private static string ExitCause(int code) =>

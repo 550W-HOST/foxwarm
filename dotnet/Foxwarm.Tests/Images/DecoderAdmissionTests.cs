@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Foxwarm.Images;
 
 namespace Foxwarm.Tests;
@@ -133,6 +134,50 @@ public sealed class DecoderAdmissionTests
         cancel.Cancel();
         foreach (var task in waiting.Skip(1).Append(fitsNow))
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task);
+    }
+
+    [Fact]
+    public async Task Worker_failure_degrades_only_the_stored_image_and_a_later_request_can_send_it()
+    {
+        using var temp = new TempDirectory();
+        var originals = new ImageBlobStore(temp.Path);
+        var bytes = ImageCodecTests.Raster(SkiaSharp.SKEncodedImageFormat.Png);
+        var reference = await originals.PutAsync(bytes, "image/png", "photo");
+        var message = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(
+                new JsonObject { ["inlineDataRef"] = reference },
+                new JsonObject { ["text"] = "next question" }
+            ),
+        };
+        var before = message.ToJsonString();
+        var log = new List<string>();
+        var missing = new ImageDecoderProcess(Path.Combine(temp.Path, "missing-decoder"), log.Add);
+        var queue = new DecoderAdmission();
+        var store = new ImageBlobStore(temp.Path, decoder: new TenantImageDecoder(1, missing, queue));
+        var prepared = (await store.HydrateAsync([message], "responses")).Single();
+        var parts = prepared["parts"]!.AsArray();
+        Assert.Single(log);
+        Assert.Contains("could not be processed", parts[0]!["text"]!.ToString());
+        Assert.Contains("photo", parts[0]!["text"]!.ToString());
+        Assert.Null(parts[0]!["inlineData"]);
+        Assert.Null(parts[0]!["inlineDataRef"]);
+        Assert.Equal("next question", parts[1]!["text"]!.ToString());
+        Assert.Equal(before, message.ToJsonString());
+        var retry = (await originals.HydrateAsync([message], "responses")).Single();
+        Assert.Equal(Convert.ToBase64String(bytes), retry["parts"]![0]!["inlineData"]!["data"]!.ToString());
+
+        // A full queue is a request-level retry, even for the same stored part.
+        using var active = await queue.EnterAsync(1, 0, default);
+        using var stop = new CancellationTokenSource();
+        var waiting = queue.EnterAsync(1, 2L * DecoderProtocol.MaxBytes, stop.Token);
+        var busy = await Assert.ThrowsAsync<ImageProcessingException>(() =>
+            store.HydrateAsync([message], "responses")
+        );
+        Assert.Equal(DecoderProtocol.Busy, busy.Message);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => waiting);
     }
 
     [Fact]

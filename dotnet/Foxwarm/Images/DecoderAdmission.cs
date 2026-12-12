@@ -61,7 +61,7 @@ internal sealed class DecoderAdmission
                     || ticket.Charge > ReplicaLimit - pendingBytes
                 )
             )
-                throw new ImageProcessingException(DecoderProtocol.Busy);
+                throw new ImageProcessingException(busy: true);
             if (existing is null)
                 tenants.Add(key, tenant = new(key));
             else
@@ -91,7 +91,7 @@ internal sealed class DecoderAdmission
             if (error is OperationCanceledException)
                 throw;
             MainLog.Diagnostic("Image decoder: wait deadline expired.", failure: true);
-            throw new ImageProcessingException(DecoderProtocol.Busy);
+            throw new ImageProcessingException(busy: true);
         }
     }
 

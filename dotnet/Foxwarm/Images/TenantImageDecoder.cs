@@ -167,7 +167,7 @@ internal sealed class TenantImageDecoder(
         var bytes = new byte[length];
         await source.ReadExactlyAsync(bytes, token);
         if (source.Length != length)
-            throw new ImageProcessingException(DecoderProtocol.Failed);
+            throw new ImageProcessingException();
         try
         {
             var probe = await worker.RunAsync(DecodeOperation.Probe, bytes, mime, token: token);

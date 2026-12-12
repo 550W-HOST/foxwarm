@@ -114,11 +114,15 @@ internal sealed partial class ImageBlobStore
                 var variant = new RasterCodec.Variant(bytes, mime);
                 if (!nativeReplay && !nonvisual)
                 {
+                    void AsFile(string reason)
+                    {
+                        var file = AppendFileFallback(parts, part, mime, reason);
+                        if (SessionWait.Text(message["role"]) == "tool")
+                            toolFiles.Add((file, SessionWait.Text(part["toolUseId"])));
+                    }
                     if (!ImageInputPolicy.IsProviderImage(mime))
                     {
-                        var unsupported = AppendFileFallback(parts, part, mime, true);
-                        if (SessionWait.Text(message["role"]) == "tool")
-                            toolFiles.Add((unsupported, SessionWait.Text(part["toolUseId"])));
+                        AsFile(mime + " is not a supported image input format.");
                         continue;
                     }
                     try
@@ -129,13 +133,23 @@ internal sealed partial class ImageBlobStore
                                 && await ImageInputPolicy.IsOversizedAsync(Decoder, bytes, mime, token)
                         )
                         {
-                            var fallback = AppendFileFallback(parts, part, mime);
-                            if (SessionWait.Text(message["role"]) == "tool")
-                                toolFiles.Add((fallback, SessionWait.Text(part["toolUseId"])));
+                            AsFile("it exceeds the image input limit.");
                             continue;
                         }
                         variant = await OptimizeAsync(bytes, mime, outputFormat, token);
                         ProviderImageParts.SetSentDimensions(part, variant.Width, variant.Height);
+                    }
+                    catch (ImageProcessingException error) when (reference is not null && !error.IsBusy)
+                    {
+                        // The original was verified above. A failed worker must not block every
+                        // later turn that includes this image. Shared conversions outlive callers.
+                        token.ThrowIfCancellationRequested();
+                        MainLog.Diagnostic(
+                            "Image decoder: sending a file reference after provider image processing failed.",
+                            failure: true
+                        );
+                        AsFile("the image could not be processed.");
+                        continue;
                     }
                     catch (ImageInputException error)
                         when (error is not ImageProcessingException
@@ -245,7 +259,7 @@ internal sealed partial class ImageBlobStore
         List<JsonObject> parts,
         JsonObject part,
         string mime,
-        bool unsupported = false
+        string reason
     )
     {
         var own = FileDescriptor(SessionWait.Text(part["text"]), mime);
@@ -278,13 +292,7 @@ internal sealed partial class ImageBlobStore
                 new[]
                 {
                     SessionWait.Text(part["text"]),
-                    (
-                        unsupported
-                            ? "Image content was not sent because "
-                                + mime
-                                + " is not a supported image input format. "
-                            : "Image content was not sent because it exceeds the image input limit. "
-                    )
+                    "Image content was not sent because " + reason + " "
                         + (
                             imageId is not null
                                 ? "The original is retained as image "
