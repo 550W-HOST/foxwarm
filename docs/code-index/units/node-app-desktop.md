@@ -1,0 +1,68 @@
+# Unit: Node app desktop tools
+
+Files: `dotnet/Foxwarm.NodeCore/NodeHostTools.cs`, `dotnet/Foxwarm.NodeApp.Shared/Desktop/DesktopDriver.cs`, `dotnet/Foxwarm.NodeApp.Shared/Desktop/DesktopGeometry.cs`, `dotnet/Foxwarm.NodeApp.Shared/Desktop/DesktopKeys.cs`, `dotnet/Foxwarm.NodeApp.Shared/Desktop/DesktopActions.cs`, `dotnet/Foxwarm.NodeApp.Shared/Desktop/DesktopTools.cs`, `dotnet/Foxwarm.NodeApp.Shared/Desktop/DesktopToolCopy.cs`, `dotnet/Foxwarm.NodeApp/WindowsDesktop.cs`, `dotnet/Foxwarm.NodeApp/WindowsImageEncoder.cs`, `dotnet/Foxwarm.NodeApp/DesktopNative.cs`
+Tests: `dotnet/Foxwarm.Tests/NodeApp/DesktopToolsTests.cs`
+
+## Purpose and boundaries
+
+The Foxwarm Node app lets Agents observe and operate the desktop of the computer it runs on through three ordinary Node tools: `desktop_status`, `desktop_screenshot` and `desktop_action`. They are discoverable, default-hidden Node capabilities called as `node:<id>/desktop_*`, normally from `run_script`, so one script can act and return the next screenshot in the same model turn. Nothing changes in Main: authorization is the generic custom Node tool operation (`env.tool`), images use the ordinary tool image carrier, and default tool declarations, ToolScript's bare-name list, the CLI and `master` are untouched. For a web page, the tab-scoped `browser_*` tools remain the better fit.
+
+- The Node core owns the seam: `INodeHostTools` (definitions, `Handles`, `Execute`) supplied through `NodeClientOptions.HostTools`; see the [Node core](./dotnet-node-core.md#host-options).
+- The shared layer (`DesktopTools`) owns the tool contract, validation, frames, the input lane, cancellation and the menu toggle. It is platform-neutral and tested on Linux with a fake driver.
+- A host supplies an `IDesktopDriver` (OS state, monitors, capture, input) through `NodeAppOptions.Desktop`. Windows does; macOS does not yet, so it advertises no desktop tools and shows no toggle.
+
+## D-node-app-desktop-control
+
+[2026-12-12] User decision. Desktop tools are on by default, like the rest of the app's full access; pairing already lets Agents run arbitrary commands on the computer. The tray menu has one toggle, **Allow desktop control** (checked by default, persisted as `desktopControl` in `settings.json`), that turns off only these tools, for when the person wants to use the computer undisturbed. Global Pause is unchanged and also stops them. There are no View/Control modes, operator lease, automatic revocation on disconnect, lock or session switch, floating stop strip or emergency shortcut, per-step focus checks or approval-staleness machinery. Correctness requirements stay: frames that carry the image-to-screen transform, whole-group validation before the first input, serialized input, cancellation through the normal tool cancel, and honest status and errors when there is no usable desktop.
+
+## Tools
+
+The descriptions in `DesktopToolCopy` are model-facing copy owned by the coordinator; names and schemas are the contract. Definitions are registered at every connection whether the toggle is on or not, so the advertised schema never depends on local state; readiness is reported per call.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `desktop_status` | none | `platform`, `enabled` (the toggle), `ready`, and when not ready `reason` (`off`, `no_interactive_desktop`, `disconnected`, `locked`, `secure_desktop`) with `message`; unless off, `displays[]` with `id`, `primary`, `left`, `top`, `width`, `height` in screen pixels. |
+| `desktop_screenshot` | `display?` (default the primary, `d1`), `delayMs?` 0–1000 | The image carrier (`output`, `mimeType`, `inlineData`) plus `frame`, `display`, `width`, `height` of the image and `cursor` in image pixels when the pointer is on that display. |
+| `desktop_action` | `frame`, `actions[]` (1–8) | `frame` and `performed` (the number of actions completed). No implicit screenshot. |
+
+Actions: `move {x,y}`; `click` and `double_click {x,y,button?,modifiers?}`; `drag {x,y,toX,toY,button?,modifiers?}`; `scroll {x,y,direction,amount?}` (wheel notches 1–20, default 3); `keypress {keys}` (1–5 names, modifiers first, only the last may be a non-modifier; pressed in order, released in reverse); `type {text}` (literal Unicode, at most 1,024 UTF-16 units per group, no control characters: Enter and Tab are keypresses); `wait {ms}` (1–2,000, at most 5,000 per group). Modifiers are `ctrl`, `alt`, `shift`, `win`; `DesktopKeys` lists the named keys and aliases, and a single printable character names the key that produces it on the current layout.
+
+Display IDs are `d1`, `d2`, … in the order primary, then left to right and top to bottom; they are short-lived and only meaningful against the current layout.
+
+## Frames and coordinates
+
+A screenshot is reduced, never enlarged, to at most 1,600 pixels on the long edge and 1.6 MP (`DesktopImageSize`), keeping the aspect ratio. The exact delivered image is the coordinate space: zero-based, origin top left, fractional input floored. `DesktopFrame` maps image pixel (x, y) to the screen pixel under its center, `left + floor((x + 0.5) × W / w)` and likewise for y, with W the display's width in screen pixels and w the image's. No DPI factor is guessed. Points outside the image are rejected.
+
+Frames have random IDs (`f` and six hex digits); the last eight stay usable. An action group checks before any input that its frame's display still exists with the same device, rectangle and primary flag (`display_changed` otherwise). Turning the toggle off forgets all frames.
+
+## Execution
+
+- **Validation first.** `DesktopActions.Parse` checks the whole group (fields per type, ranges, points inside the frame, key names the driver can press, text) and raises `invalid_arguments` naming the first bad `actions[i]` before any input. `Plan` turns each action into low-level steps (moves, button and key transitions, wheel notches, text chunks of at most 16 UTF-16 units that never split a surrogate pair) with short pauses between them.
+- **One lane.** Screenshots and action groups share one `SemaphoreSlim`; a second call waits, so input never interleaves. Status doesn't take the lane.
+- **Readiness** (`Off`, then the driver's `Check()`) is checked inside the lane before capture or the first input.
+- **Failure and release.** A refused event stops the group with `input_blocked`, naming the action and the actions already performed. Whatever ends a group (success, refusal, cancellation, the toggle), buttons and keys it still holds are released.
+- **Cancellation.** The core links Main's `tool_call_cancel`, Pause and the connection's close into the call token; the toggle adds its own. A cancelled call ends as a cancellation; the toggle ends a group with `desktop_off` and the count already performed.
+- **Errors** are `NodeFileException` codes, delivered as `code: message`: `desktop_off`, `desktop_unavailable`, `desktop_disconnected`, `desktop_locked`, `secure_desktop`, `invalid_arguments`, `frame_expired`, `display_changed`, `input_blocked`.
+
+While a desktop call runs, the tray tooltip reads "An Agent is using the desktop" instead of the state line (the activity snapshot already lists the call). The app log records only toggle changes, never pixels, typed text or window titles.
+
+## Windows driver
+
+`WindowsDesktop` relies on the app's PerMonitorV2 manifest: monitor rectangles (`EnumDisplayMonitors`/`GetMonitorInfo`), the cursor and absolute input are physical pixels of the virtual screen, including negative origins.
+
+- **State.** Session 0 (`ProcessIdToSessionId`) is `NoInteractiveDesktop`. `WTSQuerySessionInformation(WTSSessionInfoEx)` gives `Disconnected` for a session that isn't active and `Locked` for the lock flag. An input desktop that can't be opened or isn't `Default` is `SecureDesktop` (UAC, sign-in or lock screens).
+- **Capture.** GDI `BitBlt` (with `CAPTUREBLT`) of the monitor from the screen DC into a 32-bit top-down DIB, converted to 24-bit BGR; WIC scales with Fant interpolation and encodes PNG, falling back to JPEG at decreasing quality when the PNG exceeds 2 MiB. WIC is called through vtable slots, since NativeAOT has no built-in COM interop. Protected content may capture black.
+- **Input.** `SendInput`. Absolute moves are normalized over the whole virtual screen with a rounding that lands on the intended pixel; the position is verified and corrected with `SetCursorPos` once the move has been processed. Named keys map to virtual keys (extended where Windows requires) with their scan codes; a single character uses `VkKeyScanW` on the current layout and presses the shift, ctrl or alt state it needs. Text is sent as `KEYEVENTF_UNICODE` packets, one down and up per UTF-16 unit, in one `SendInput` call per chunk. A short write is a refusal: UIPI drops input to windows of higher integrity (an elevated app) without any other indication.
+
+The app keeps `asInvoker` and `uiAccess=false`; UAC prompts, sign-in and unlock are left to the person.
+
+## Validation
+
+`DesktopToolsTests` cover image sizes, display ordering, pixel-center mapping across negative origins and scaled frames, key normalization, status for each unavailable state without capture, the screenshot carrier and cursor mapping, planning of every action type through a frame on a second display, rejection of invalid groups before any input, expired frames and layout changes, refused input with release of held modifiers, the toggle stopping a running group, cancellation releasing a held button, serialized concurrent groups, stable definitions, registration and dispatch through the Node core with `tool_call_cancel`, and the persisted menu toggle.
+
+The Windows driver is qualified on a real interactive desktop by driving Main's `run_script` against a purpose-built window that records the text, clicks, key chords and scroll position it received, with the returned screenshots checked for the window's visible state, and by toggling Allow desktop control from the tray menu.
+
+## Open Questions
+
+- An OpenAI-native `computer` adapter and the macOS driver are later phases.
+- Region recapture at native resolution, if small text on large displays proves unreadable at 1,600 pixels.
