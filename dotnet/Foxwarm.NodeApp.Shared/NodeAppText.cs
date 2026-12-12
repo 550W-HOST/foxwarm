@@ -29,6 +29,7 @@ internal static partial class NodeAppText
         [FailureOther] = "connection failed",
 
         [Tooltip] = "Foxwarm Node — {state}",
+        [TooltipDesktopInUse] = "An Agent is using the desktop",
 
         [MenuPastePairingCode] = "Paste pairing code",
         [MenuHowToConnect] = "How to connect…",
@@ -52,6 +53,7 @@ internal static partial class NodeAppText
         [MenuUpdateAvailable] = "Update available ({version})",
         [MenuForget] = "Forget this connection…",
         [MenuQuit] = "Quit Foxwarm Node",
+        [MenuDesktopControl] = "Allow desktop control",
 
         [DurationUnderMinute] = "under 1 min",
         [DurationMinutes] = "{minutes} min",
@@ -137,6 +139,7 @@ internal static partial class NodeAppText
         [FailureOther] = "连接失败",
 
         [Tooltip] = "Foxwarm Node：{state}",
+        [TooltipDesktopInUse] = "Agent 正在使用桌面",
 
         [MenuPastePairingCode] = "粘贴配对码",
         [MenuHowToConnect] = "如何连接…",
@@ -160,6 +163,7 @@ internal static partial class NodeAppText
         [MenuUpdateAvailable] = "有可用更新（{version}）",
         [MenuForget] = "忘记此连接…",
         [MenuQuit] = "退出 Foxwarm Node",
+        [MenuDesktopControl] = "允许控制桌面",
 
         [DurationUnderMinute] = "不到 1 分钟",
         [DurationMinutes] = "{minutes} 分钟",

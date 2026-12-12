@@ -1,0 +1,365 @@
+using System.Text.Json.Nodes;
+using Foxwarm.CliNode;
+
+namespace Foxwarm.NodeApp;
+
+// The desktop_status, desktop_screenshot and desktop_action Node tools over a platform
+// driver. On by default like the rest of the app's access; the menu's toggle turns off only
+// these tools and stops a running action. Screenshots and input share one lane, so input
+// never interleaves; an action group is validated completely before its first input, and
+// pressed buttons and keys are released when it ends for any reason.
+internal sealed class DesktopTools : INodeHostTools
+{
+    internal const int MaxDelay = 1000;
+    internal const int MaxImageBytes = 2 * 1024 * 1024;
+    // Screenshots whose frames stay usable; older ones must be taken again.
+    internal const int KeptFrames = 8;
+    // Pause after each action so the application can react before the next one.
+    internal const int Settle = 50;
+
+    private readonly IDesktopDriver driver;
+    private readonly SemaphoreSlim lane = new(1, 1);
+    private readonly object gate = new();
+    private readonly LinkedList<DesktopFrame> frames = new();
+    private bool enabled = true;
+    // Cancelled when desktop control is turned off.
+    private CancellationTokenSource enabledToken = new();
+
+    internal DesktopTools(IDesktopDriver driver)
+    {
+        this.driver = driver;
+    }
+
+    // Test hook: replaces Task.Delay between input steps.
+    internal Func<int, CancellationToken, Task> Delay { get; init; } = Task.Delay;
+
+    internal bool Enabled
+    {
+        get
+        {
+            lock (gate)
+                return enabled;
+        }
+        set
+        {
+            CancellationTokenSource? stopped = null;
+            lock (gate)
+            {
+                if (enabled == value)
+                    return;
+                enabled = value;
+                if (!value)
+                {
+                    stopped = enabledToken;
+                    enabledToken = new();
+                    frames.Clear();
+                }
+            }
+            stopped?.Cancel();
+            stopped?.Dispose();
+        }
+    }
+
+    public JsonArray Definitions() => DesktopToolCopy.Definitions();
+
+    public bool Handles(string tool) =>
+        tool is DesktopToolCopy.Status or DesktopToolCopy.Screenshot or DesktopToolCopy.Action;
+
+    public async Task<JsonNode> Execute(string tool, JsonObject? args, CancellationToken token)
+    {
+        args ??= new JsonObject();
+        try
+        {
+            return tool switch
+            {
+                DesktopToolCopy.Status => Status(),
+                DesktopToolCopy.Screenshot => await Screenshot(args, token),
+                DesktopToolCopy.Action => await Act(args, token),
+                _ => throw new NodeFileException("unknown_tool", "Unknown desktop tool " + tool),
+            };
+        }
+        catch (DesktopArgumentException error)
+        {
+            throw new NodeFileException("invalid_arguments", error.Message);
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            // Turned off from the menu while the call waited or captured.
+            throw Unavailable(DesktopUnavailable.Off);
+        }
+    }
+
+    private JsonObject Status()
+    {
+        var result = new JsonObject { ["platform"] = driver.Platform, ["enabled"] = Enabled };
+        var state = Enabled ? driver.Check() : DesktopUnavailable.Off;
+        result["ready"] = state == DesktopUnavailable.None;
+        if (state != DesktopUnavailable.None)
+        {
+            result["reason"] = Reason(state);
+            result["message"] = Message(state);
+        }
+        if (state != DesktopUnavailable.Off)
+            result["displays"] = new JsonArray(
+                DesktopDisplays
+                    .Assign(driver.Monitors())
+                    .Select(display => (JsonNode)new JsonObject
+                    {
+                        ["id"] = display.Id,
+                        ["primary"] = display.Primary,
+                        ["left"] = display.Left,
+                        ["top"] = display.Top,
+                        ["width"] = display.Width,
+                        ["height"] = display.Height,
+                    })
+                    .ToArray()
+            );
+        return result;
+    }
+
+    private async Task<JsonObject> Screenshot(JsonObject args, CancellationToken token)
+    {
+        string? requested = null;
+        if (args["display"] is { } displayValue && (displayValue is not JsonValue text || !text.TryGetValue(out requested) || requested.Length == 0))
+            throw new DesktopArgumentException("display must be a display ID such as d1.");
+        var delay = 0;
+        if (args["delayMs"] is { } delayValue && (!DesktopActions.Integer(delayValue, out delay) || delay < 0 || delay > MaxDelay))
+            throw new DesktopArgumentException("delayMs must be an integer from 0 to " + MaxDelay + ".");
+        using var call = Call(token);
+        await lane.WaitAsync(call.Token);
+        try
+        {
+            if (delay > 0)
+                await Delay(delay, call.Token);
+            Ready();
+            var displays = DesktopDisplays.Assign(driver.Monitors());
+            if (displays.Count == 0)
+                throw new NodeFileException("desktop_unavailable", "No display is available on this computer.");
+            var display = requested is null
+                ? displays[0]
+                : displays.FirstOrDefault(candidate => candidate.Id == requested)
+                    ?? throw new DesktopArgumentException(
+                        "display '" + requested + "' doesn't exist; displays are " + string.Join(", ", displays.Select(candidate => candidate.Id)) + "."
+                    );
+            var (width, height) = DesktopImageSize.For(display.Width, display.Height);
+            var image = driver.Capture(display.Monitor, width, height, MaxImageBytes);
+            call.Token.ThrowIfCancellationRequested();
+            var frame = Remember(display, image.Width, image.Height);
+            var result = new JsonObject
+            {
+                ["output"] = "[Screenshot " + frame.Id + " of display " + display.Id + ", " + image.Width + "×" + image.Height + "]",
+                ["frame"] = frame.Id,
+                ["display"] = display.Id,
+                ["width"] = image.Width,
+                ["height"] = image.Height,
+            };
+            if (driver.Cursor() is { } cursor && frame.ToImage(cursor.X, cursor.Y) is { } pointer)
+                result["cursor"] = new JsonObject { ["x"] = pointer.X, ["y"] = pointer.Y };
+            result["mimeType"] = image.MimeType;
+            result["inlineData"] = new JsonObject
+            {
+                ["mimeType"] = image.MimeType,
+                ["data"] = Convert.ToBase64String(image.Data),
+            };
+            return result;
+        }
+        finally
+        {
+            lane.Release();
+        }
+    }
+
+    private async Task<JsonObject> Act(JsonObject args, CancellationToken token)
+    {
+        if (!Enabled)
+            throw Unavailable(DesktopUnavailable.Off);
+        var id = args["frame"] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+        if (string.IsNullOrEmpty(id))
+            throw new DesktopArgumentException("frame is required: the frame of a desktop_screenshot result.");
+        var frame = Find(id)
+            ?? throw new NodeFileException(
+                "frame_expired",
+                "Screenshot frame '" + id + "' is unknown or too old. Take a new screenshot and use its frame."
+            );
+        var actions = DesktopActions.Parse(args["actions"], frame, driver.CanPress);
+        var plans = actions.Select(action => DesktopActions.Plan(action, frame)).ToArray();
+        using var call = Call(token);
+        await lane.WaitAsync(call.Token);
+        var performed = 0;
+        var pressedKeys = new List<string>();
+        var pressedButtons = new List<DesktopButton>();
+        try
+        {
+            Ready();
+            var current = DesktopDisplays.Assign(driver.Monitors());
+            if (!current.Any(display => display.Monitor == frame.Display.Monitor))
+                throw new NodeFileException(
+                    "display_changed",
+                    "The display layout changed since screenshot " + frame.Id + ". Take a new screenshot."
+                );
+            for (var index = 0; index < plans.Length; index++)
+            {
+                if (index > 0)
+                    await Delay(Settle, call.Token);
+                foreach (var step in plans[index])
+                {
+                    call.Token.ThrowIfCancellationRequested();
+                    if (step.Input is not { } input)
+                    {
+                        await Delay(step.Delay, call.Token);
+                        continue;
+                    }
+                    if (!driver.Send(input))
+                        throw new NodeFileException(
+                            "input_blocked",
+                            "This computer didn't accept the input of actions[" + index + "] (" + TypeName(actions[index]) + "). "
+                                + Performed(index)
+                                + " A window running as administrator may be in front, or a secure screen may be showing. Take a screenshot before trying again."
+                        );
+                    Track(input, pressedKeys, pressedButtons);
+                }
+                performed = index + 1;
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        {
+            // Turned off from the menu while the group ran.
+            throw new NodeFileException(
+                "desktop_off",
+                "Desktop control was turned off on this computer during this action. " + Performed(performed)
+            );
+        }
+        finally
+        {
+            Release(pressedKeys, pressedButtons);
+            lane.Release();
+        }
+        return new JsonObject { ["frame"] = frame.Id, ["performed"] = performed };
+    }
+
+    private static string Performed(int count) =>
+        count switch
+        {
+            0 => "No earlier action was performed.",
+            1 => "actions[0] was performed.",
+            _ => "actions[0] to actions[" + (count - 1) + "] were performed.",
+        };
+
+    private static string TypeName(DesktopAction action) => DesktopActions.TypeNames[(int)action.Type];
+
+    private static void Track(DesktopInput input, List<string> keys, List<DesktopButton> buttons)
+    {
+        switch (input.Kind)
+        {
+            case DesktopInputKind.KeyDown:
+                keys.Add(input.Key);
+                break;
+            case DesktopInputKind.KeyUp:
+                keys.Remove(input.Key);
+                break;
+            case DesktopInputKind.ButtonDown:
+                buttons.Add(input.Button);
+                break;
+            case DesktopInputKind.ButtonUp:
+                buttons.Remove(input.Button);
+                break;
+        }
+    }
+
+    // Releases what this group still holds, buttons first, keys in reverse order.
+    private void Release(List<string> keys, List<DesktopButton> buttons)
+    {
+        foreach (var button in buttons.AsEnumerable().Reverse())
+            TrySend(DesktopInput.Up(button));
+        foreach (var key in keys.AsEnumerable().Reverse())
+            TrySend(DesktopInput.KeyUp(key));
+    }
+
+    private void TrySend(DesktopInput input)
+    {
+        try
+        {
+            driver.Send(input);
+        }
+        catch (Exception) { }
+    }
+
+    private void Ready()
+    {
+        if (!Enabled)
+            throw Unavailable(DesktopUnavailable.Off);
+        var state = driver.Check();
+        if (state != DesktopUnavailable.None)
+            throw Unavailable(state);
+    }
+
+    private CancellationTokenSource Call(CancellationToken token)
+    {
+        lock (gate)
+        {
+            if (!enabled)
+                throw Unavailable(DesktopUnavailable.Off);
+            return CancellationTokenSource.CreateLinkedTokenSource(token, enabledToken.Token);
+        }
+    }
+
+    private DesktopFrame Remember(DesktopDisplay display, int width, int height)
+    {
+        lock (gate)
+        {
+            string id;
+            do
+                id = "f" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(3)).ToLowerInvariant();
+            while (frames.Any(frame => frame.Id == id));
+            var frame = new DesktopFrame(id, display, width, height);
+            frames.AddFirst(frame);
+            while (frames.Count > KeptFrames)
+                frames.RemoveLast();
+            return frame;
+        }
+    }
+
+    private DesktopFrame? Find(string id)
+    {
+        lock (gate)
+            return frames.FirstOrDefault(frame => frame.Id == id);
+    }
+
+    internal static string Reason(DesktopUnavailable state) =>
+        state switch
+        {
+            DesktopUnavailable.Off => "off",
+            DesktopUnavailable.NoInteractiveDesktop => "no_interactive_desktop",
+            DesktopUnavailable.Disconnected => "disconnected",
+            DesktopUnavailable.Locked => "locked",
+            DesktopUnavailable.SecureDesktop => "secure_desktop",
+            _ => "ready",
+        };
+
+    internal static string Message(DesktopUnavailable state) =>
+        state switch
+        {
+            DesktopUnavailable.Off =>
+                "Desktop control is turned off on this computer. The person using it can turn it on again in the Foxwarm Node menu.",
+            DesktopUnavailable.NoInteractiveDesktop =>
+                "This Node has no interactive desktop: it runs in a service session or without a signed-in user.",
+            DesktopUnavailable.Disconnected => "The user's session on this computer is disconnected.",
+            DesktopUnavailable.Locked => "This computer is locked. Only the person at the computer can unlock it.",
+            DesktopUnavailable.SecureDesktop =>
+                "This computer is showing a secure screen, such as an administrator prompt or the sign-in screen. Only the person at the computer can answer it.",
+            _ => "",
+        };
+
+    private static NodeFileException Unavailable(DesktopUnavailable state) =>
+        new(
+            state switch
+            {
+                DesktopUnavailable.Off => "desktop_off",
+                DesktopUnavailable.Locked => "desktop_locked",
+                DesktopUnavailable.Disconnected => "desktop_disconnected",
+                DesktopUnavailable.SecureDesktop => "secure_desktop",
+                _ => "desktop_unavailable",
+            },
+            Message(state)
+        );
+}

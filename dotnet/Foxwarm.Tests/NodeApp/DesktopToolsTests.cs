@@ -1,0 +1,532 @@
+using System.Text.Json.Nodes;
+using Foxwarm.CliNode;
+using Foxwarm.NodeApp;
+
+namespace Foxwarm.Tests;
+
+// The shared desktop tools over a fake driver: geometry, validation, input planning,
+// serialization, the menu toggle and cancellation. The Windows driver itself is qualified on
+// a real desktop.
+public sealed class DesktopToolsTests
+{
+    internal sealed class FakeDriver : IDesktopDriver
+    {
+        private readonly object gate = new();
+        internal List<DesktopMonitor> Displays { get; set; } =
+            [
+                new("\\\\.\\DISPLAY1", 0, 0, 3840, 2160, true),
+                new("\\\\.\\DISPLAY2", -1920, -200, 1920, 1080, false),
+            ];
+        internal DesktopUnavailable State { get; set; }
+        internal (int X, int Y)? Pointer { get; set; } = (1920, 1080);
+        internal List<DesktopInput> Sent { get; } = [];
+        internal List<(DesktopMonitor Monitor, int Width, int Height)> Captures { get; } = [];
+        // Refuses the send with this zero-based index.
+        internal int? RefuseAt { get; set; }
+        internal Action<DesktopInput>? OnSend { get; set; }
+
+        public string Platform => "windows";
+
+        public DesktopUnavailable Check() => State;
+
+        public IReadOnlyList<DesktopMonitor> Monitors() => Displays.ToArray();
+
+        public (int X, int Y)? Cursor() => Pointer;
+
+        public bool CanPress(string key) => DesktopKeys.NamedKeys.Contains(key) || key.Length == 1 && key[0] < 0x80;
+
+        public DesktopImage Capture(DesktopMonitor monitor, int width, int height, int maxBytes)
+        {
+            lock (gate)
+                Captures.Add((monitor, width, height));
+            return new DesktopImage([0x89, 0x50, 0x4E, 0x47], "image/png", width, height);
+        }
+
+        public bool Send(DesktopInput input)
+        {
+            OnSend?.Invoke(input);
+            lock (gate)
+            {
+                if (RefuseAt == Sent.Count)
+                {
+                    RefuseAt = null;
+                    return false;
+                }
+                Sent.Add(input);
+                return true;
+            }
+        }
+
+        internal DesktopInput[] Events
+        {
+            get
+            {
+                lock (gate)
+                    return Sent.ToArray();
+            }
+        }
+    }
+
+    private static DesktopTools Tools(FakeDriver driver, Func<int, CancellationToken, Task>? delay = null) =>
+        new(driver)
+        {
+            Delay = delay ?? ((_, token) => token.IsCancellationRequested ? Task.FromCanceled(token) : Task.CompletedTask),
+        };
+
+    private static async Task<JsonObject> Call(DesktopTools tools, string tool, JsonObject? args = null, CancellationToken token = default) =>
+        (JsonObject)await tools.Execute(tool, args ?? new JsonObject(), token);
+
+    private static async Task<NodeFileException> Fails(DesktopTools tools, string tool, JsonObject args) =>
+        await Assert.ThrowsAsync<NodeFileException>(() => tools.Execute(tool, args, default));
+
+    private static JsonObject Action(string frame, params JsonObject[] actions) =>
+        new() { ["frame"] = frame, ["actions"] = new JsonArray(actions) };
+
+    [Theory]
+    [InlineData(3840, 2160, 1600, 900)]
+    [InlineData(1920, 1080, 1600, 900)]
+    [InlineData(1280, 720, 1280, 720)]
+    [InlineData(3440, 1440, 1600, 670)]
+    [InlineData(1080, 1920, 900, 1600)]
+    [InlineData(2560, 2048, 1414, 1131)]
+    [InlineData(1600, 1000, 1600, 1000)]
+    public void Screenshot_size_keeps_aspect_never_enlarges_and_stays_within_bounds(int width, int height, int expectedWidth, int expectedHeight)
+    {
+        var (w, h) = DesktopImageSize.For(width, height);
+        Assert.Equal((expectedWidth, expectedHeight), (w, h));
+        Assert.True(Math.Max(w, h) <= DesktopImageSize.MaxEdge);
+        Assert.True((long)w * h <= DesktopImageSize.MaxPixels);
+    }
+
+    [Fact]
+    public void Displays_list_the_primary_first_and_image_pixels_map_to_pixel_centers()
+    {
+        var displays = DesktopDisplays.Assign(new FakeDriver().Displays.AsEnumerable().Reverse());
+        Assert.Equal(["d1", "d2"], displays.Select(display => display.Id));
+        Assert.True(displays[0].Primary);
+        // A 1920 × 1080 display left of and above the primary, shown at 1600 × 900.
+        var left = new DesktopFrame("f1", displays[1], 1600, 900);
+        Assert.Equal((-1920, -200), left.ToScreen(0, 0));
+        Assert.Equal((-1, 879), left.ToScreen(1599, 899));
+        Assert.Equal((-1920 + 960, -200 + 540), left.ToScreen(800, 450));
+        Assert.Equal(left.ToScreen(10, 10), left.ToScreen(10.9, 10.2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => left.ToScreen(1600, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => left.ToScreen(-1, 0));
+        // A 4K primary at 2.4 screen pixels per image pixel.
+        var primary = new DesktopFrame("f2", displays[0], 1600, 900);
+        Assert.Equal((1921, 1081), primary.ToScreen(800, 450));
+        Assert.Equal((3838, 2158), primary.ToScreen(1599, 899));
+        Assert.Equal((800, 450), primary.ToImage(1920, 1080));
+        Assert.Null(primary.ToImage(-5, 10));
+        // An unscaled frame is the identity on its display.
+        var exact = new DesktopFrame("f3", displays[1], 1920, 1080);
+        Assert.Equal((-1920 + 37, -200 + 41), exact.ToScreen(37, 41));
+    }
+
+    [Theory]
+    [InlineData("Ctrl", "ctrl")]
+    [InlineData("control", "ctrl")]
+    [InlineData("ESC", "escape")]
+    [InlineData("Return", "enter")]
+    [InlineData("PgDn", "pagedown")]
+    [InlineData("ArrowLeft", "left")]
+    [InlineData("F12", "f12")]
+    [InlineData("A", "a")]
+    [InlineData("/", "/")]
+    [InlineData(" ", "space")]
+    [InlineData("meta", "win")]
+    [InlineData("hyper", null)]
+    [InlineData("\n", null)]
+    [InlineData("", null)]
+    public void Key_names_normalize_case_insensitively(string name, string? expected) =>
+        Assert.Equal(expected, DesktopKeys.Normalize(name));
+
+    [Fact]
+    public async Task Status_reports_displays_and_unavailable_states_without_capturing()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var status = await Call(tools, DesktopToolCopy.Status);
+        Assert.True(status["ready"]!.GetValue<bool>());
+        Assert.True(status["enabled"]!.GetValue<bool>());
+        Assert.Equal("windows", status["platform"]!.ToString());
+        var displays = status["displays"]!.AsArray();
+        Assert.Equal(2, displays.Count);
+        Assert.Equal("d2", displays[1]!["id"]!.ToString());
+        Assert.Equal(-1920, displays[1]!["left"]!.GetValue<int>());
+
+        driver.State = DesktopUnavailable.Locked;
+        status = await Call(tools, DesktopToolCopy.Status);
+        Assert.False(status["ready"]!.GetValue<bool>());
+        Assert.Equal("locked", status["reason"]!.ToString());
+        Assert.Equal("desktop_locked", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+
+        driver.State = DesktopUnavailable.NoInteractiveDesktop;
+        Assert.Equal("no_interactive_desktop", (await Call(tools, DesktopToolCopy.Status))["reason"]!.ToString());
+        Assert.Equal("desktop_unavailable", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+
+        driver.State = DesktopUnavailable.SecureDesktop;
+        Assert.Equal("secure_desktop", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+        Assert.Empty(driver.Captures);
+
+        driver.State = DesktopUnavailable.None;
+        tools.Enabled = false;
+        status = await Call(tools, DesktopToolCopy.Status);
+        Assert.False(status["enabled"]!.GetValue<bool>());
+        Assert.Equal("off", status["reason"]!.ToString());
+        Assert.Null(status["displays"]);
+        Assert.Equal("desktop_off", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject())).Code);
+        Assert.Empty(driver.Captures);
+    }
+
+    [Fact]
+    public async Task Screenshot_returns_a_frame_with_the_image_carrier_and_cursor_in_image_pixels()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var shot = await Call(tools, DesktopToolCopy.Screenshot);
+        Assert.Equal("d1", shot["display"]!.ToString());
+        Assert.Equal(1600, shot["width"]!.GetValue<int>());
+        Assert.Equal(900, shot["height"]!.GetValue<int>());
+        Assert.Matches("^f[0-9a-f]{6}$", shot["frame"]!.ToString());
+        Assert.Equal(800, shot["cursor"]!["x"]!.GetValue<int>());
+        Assert.Equal("image/png", shot["inlineData"]!["mimeType"]!.ToString());
+        Assert.Equal(Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47]), shot["inlineData"]!["data"]!.ToString());
+        Assert.Equal((driver.Displays[0], 1600, 900), driver.Captures[0]);
+
+        var second = await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d2", ["delayMs"] = 200 });
+        Assert.Equal("d2", second["display"]!.ToString());
+        Assert.Null(second["cursor"]);
+        Assert.Equal(driver.Displays[1], driver.Captures[1].Monitor);
+
+        Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d9" })).Code);
+        Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Screenshot, new JsonObject { ["delayMs"] = 5000 })).Code);
+    }
+
+    [Fact]
+    public async Task Actions_map_through_their_frame_and_release_what_they_press()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot, new JsonObject { ["display"] = "d2" }))["frame"]!.ToString();
+        var receipt = await Call(
+            tools,
+            DesktopToolCopy.Action,
+            Action(
+                frame,
+                new JsonObject { ["type"] = "click", ["x"] = 800, ["y"] = 450, ["modifiers"] = new JsonArray("ctrl") },
+                new JsonObject { ["type"] = "type", ["text"] = "中文输入 and an emoji 🦊 at the chunk edge" },
+                new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("Ctrl", "Shift", "T") },
+                new JsonObject { ["type"] = "scroll", ["x"] = 0, ["y"] = 0, ["direction"] = "down", ["amount"] = 2 },
+                new JsonObject { ["type"] = "drag", ["x"] = 0, ["y"] = 0, ["toX"] = 1599, ["toY"] = 899, ["button"] = "right" }
+            )
+        );
+        Assert.Equal(5, receipt["performed"]!.GetValue<int>());
+        var events = driver.Events;
+        Assert.Equal(DesktopInput.MoveTo(-960, 340), events[0]);
+        Assert.Equal(
+            [DesktopInput.KeyDown("ctrl"), DesktopInput.Down(DesktopButton.Left), DesktopInput.Up(DesktopButton.Left), DesktopInput.KeyUp("ctrl")],
+            events[1..5]
+        );
+        var text = events.Where(input => input.Kind == DesktopInputKind.Text).Select(input => input.Text).ToArray();
+        Assert.Equal("中文输入 and an emoji 🦊 at the chunk edge", string.Concat(text));
+        Assert.All(text, chunk => Assert.False(char.IsHighSurrogate(chunk[^1])));
+        Assert.All(text, chunk => Assert.True(chunk.Length <= DesktopActions.TextChunk));
+        var keys = events.Where(input => input.Kind is DesktopInputKind.KeyDown or DesktopInputKind.KeyUp).Skip(2).Take(6).ToArray();
+        Assert.Equal(
+            [
+                DesktopInput.KeyDown("ctrl"), DesktopInput.KeyDown("shift"), DesktopInput.KeyDown("t"),
+                DesktopInput.KeyUp("t"), DesktopInput.KeyUp("shift"), DesktopInput.KeyUp("ctrl"),
+            ],
+            keys
+        );
+        Assert.Equal(2, events.Count(input => input == DesktopInput.Wheel(-1, false)));
+        Assert.Equal(DesktopInput.MoveTo(-1, 879), events.Last(input => input.Kind == DesktopInputKind.Move));
+        Assert.Equal(DesktopInput.Up(DesktopButton.Right), events[^1]);
+    }
+
+    [Fact]
+    public async Task An_invalid_group_is_rejected_before_any_input()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        JsonObject Click() => new() { ["type"] = "click", ["x"] = 10, ["y"] = 10 };
+        var invalid = new[]
+        {
+            new JsonObject { ["type"] = "click", ["x"] = 1600, ["y"] = 10 },
+            new JsonObject { ["type"] = "type", ["text"] = "two\nlines" },
+            new JsonObject { ["type"] = "type", ["text"] = "\ud83e" },
+            new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("s", "ctrl") },
+            new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("hyper") },
+            new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("é") },
+            new JsonObject { ["type"] = "scroll", ["x"] = 1, ["y"] = 1, ["direction"] = "sideways" },
+            new JsonObject { ["type"] = "scroll", ["x"] = 1, ["y"] = 1, ["direction"] = "up", ["amount"] = 50 },
+            new JsonObject { ["type"] = "wait", ["ms"] = 5000 },
+            new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1, ["text"] = "stray" },
+            new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1, ["button"] = "fourth" },
+            new JsonObject { ["type"] = "click", ["x"] = 1, ["y"] = 1, ["modifiers"] = new JsonArray("a") },
+            new JsonObject { ["type"] = "teleport" },
+        };
+        foreach (var action in invalid)
+        {
+            var error = await Fails(tools, DesktopToolCopy.Action, Action(frame, Click(), action));
+            Assert.Equal("invalid_arguments", error.Code);
+            Assert.Contains("actions[1]", error.Message);
+        }
+        Assert.Equal("invalid_arguments", (await Fails(tools, DesktopToolCopy.Action, Action(frame))).Code);
+        Assert.Equal(
+            "invalid_arguments",
+            (await Fails(tools, DesktopToolCopy.Action, Action(frame, Enumerable.Range(0, 9).Select(_ => Click()).ToArray()))).Code
+        );
+        var longText = new string('x', 600);
+        Assert.Equal(
+            "invalid_arguments",
+            (await Fails(
+                tools,
+                DesktopToolCopy.Action,
+                Action(frame, new JsonObject { ["type"] = "type", ["text"] = longText }, new JsonObject { ["type"] = "type", ["text"] = longText })
+            )).Code
+        );
+        Assert.Empty(driver.Events);
+        Assert.Equal("frame_expired", (await Fails(tools, DesktopToolCopy.Action, Action("f000000", Click()))).Code);
+
+        // A layout change invalidates frames taken before it.
+        driver.Displays[0] = driver.Displays[0] with { Width = 2560, Height = 1440 };
+        Assert.Equal("display_changed", (await Fails(tools, DesktopToolCopy.Action, Action(frame, Click()))).Code);
+        Assert.Empty(driver.Events);
+    }
+
+    [Fact]
+    public async Task Refused_input_stops_the_group_names_what_ran_and_releases_held_keys()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver);
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        // Events: move, ctrl down, left down (refused).
+        driver.RefuseAt = 2;
+        var error = await Fails(
+            tools,
+            DesktopToolCopy.Action,
+            Action(
+                frame,
+                new JsonObject { ["type"] = "click", ["x"] = 5, ["y"] = 5, ["modifiers"] = new JsonArray("ctrl") },
+                new JsonObject { ["type"] = "type", ["text"] = "never" }
+            )
+        );
+        Assert.Equal("input_blocked", error.Code);
+        Assert.Contains("actions[0] (click)", error.Message);
+        Assert.Contains("No earlier action was performed.", error.Message);
+        Assert.Equal(DesktopInput.KeyUp("ctrl"), driver.Events[^1]);
+        Assert.DoesNotContain(driver.Events, input => input.Kind == DesktopInputKind.Text);
+    }
+
+    [Fact]
+    public async Task Turning_desktop_control_off_stops_a_running_group_and_cancellation_releases_buttons()
+    {
+        var driver = new FakeDriver();
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tools = Tools(
+            driver,
+            async (milliseconds, token) =>
+            {
+                if (milliseconds == 1500)
+                {
+                    held.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+            }
+        );
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        var running = tools.Execute(
+            DesktopToolCopy.Action,
+            Action(
+                frame,
+                new JsonObject { ["type"] = "keypress", ["keys"] = new JsonArray("enter") },
+                new JsonObject { ["type"] = "wait", ["ms"] = 1500 },
+                new JsonObject { ["type"] = "type", ["text"] = "never" }
+            ),
+            default
+        );
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        tools.Enabled = false;
+        var error = await Assert.ThrowsAsync<NodeFileException>(() => running);
+        Assert.Equal("desktop_off", error.Code);
+        Assert.Contains("actions[0] was performed.", error.Message);
+        Assert.DoesNotContain(driver.Events, input => input.Kind == DesktopInputKind.Text);
+        // Frames end with the toggle.
+        tools.Enabled = true;
+        Assert.Equal("frame_expired", (await Fails(tools, DesktopToolCopy.Action, Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 1 }))).Code);
+
+        // Main's Stop mid-drag: the button that is down is released.
+        frame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        using var stop = new CancellationTokenSource();
+        driver.OnSend = input =>
+        {
+            if (input.Kind == DesktopInputKind.ButtonDown)
+                stop.Cancel();
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => tools.Execute(
+                DesktopToolCopy.Action,
+                Action(frame, new JsonObject { ["type"] = "drag", ["x"] = 1, ["y"] = 1, ["toX"] = 100, ["toY"] = 100 }),
+                stop.Token
+            )
+        );
+        Assert.Equal(DesktopInput.Up(DesktopButton.Left), driver.Events[^1]);
+    }
+
+    [Fact]
+    public async Task Concurrent_groups_never_interleave()
+    {
+        var driver = new FakeDriver();
+        var tools = Tools(driver, (_, token) => Task.Delay(1, token));
+        var frame = (await Call(tools, DesktopToolCopy.Screenshot))["frame"]!.ToString();
+        var groups = new[] { "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+            .Select(text => tools.Execute(DesktopToolCopy.Action, Action(frame, new JsonObject { ["type"] = "type", ["text"] = text }), default))
+            .ToArray();
+        await Task.WhenAll(groups);
+        var typed = string.Concat(driver.Events.Select(input => input.Text));
+        Assert.Matches("^(a+b+|b+a+)$", typed);
+    }
+
+    [Fact]
+    public async Task The_client_advertises_host_tools_dispatches_them_and_honors_tool_call_cancel()
+    {
+        using var root = new TempDirectory();
+        await using var peer = await NodeCorePeer.Start();
+        var driver = new FakeDriver();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tools = Tools(
+            driver,
+            async (milliseconds, token) =>
+            {
+                if (milliseconds == 2000)
+                {
+                    started.TrySetResult();
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+            }
+        );
+        await using var client = new NodeCoreClient(peer.Url, root.Path, options => options with { HostTools = tools }).Start();
+        var socket = await peer.Accept();
+        var registration = await socket.Register();
+        var names = registration["capabilities"]!["tools"]!.AsArray().Select(tool => tool!["name"]!.ToString()).ToArray();
+        Assert.Contains("desktop_status", names);
+        Assert.Contains("desktop_action", names);
+        Assert.Contains("read", names);
+
+        await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c1", ["tool"] = "desktop_screenshot", ["args"] = new JsonObject(), ["agentName"] = "main" });
+        var shot = await socket.Next("tool_call_response");
+        Assert.Equal("c1", shot["callId"]!.ToString());
+        var frame = shot["result"]!["frame"]!.ToString();
+
+        await socket.Send(
+            new JsonObject
+            {
+                ["type"] = "tool_call",
+                ["callId"] = "c2",
+                ["tool"] = "desktop_action",
+                ["args"] = Action(frame, new JsonObject { ["type"] = "wait", ["ms"] = 2000 }),
+                ["agentName"] = "main",
+            }
+        );
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await socket.Send(new JsonObject { ["type"] = "tool_call_cancel", ["callId"] = "c2" });
+        var cancelled = await socket.Next("tool_call_error");
+        Assert.Equal("c2", cancelled["callId"]!.ToString());
+
+        await socket.Send(new JsonObject { ["type"] = "tool_call", ["callId"] = "c3", ["tool"] = "desktop_action", ["args"] = Action("f000000", new JsonObject { ["type"] = "wait", ["ms"] = 1 }), ["agentName"] = "main" });
+        var expired = await socket.Next("tool_call_error");
+        Assert.Equal("frame_expired", expired["error"]!["code"]!.ToString());
+        Assert.StartsWith("frame_expired: ", expired["error"]!["message"]!.ToString());
+    }
+
+    [Fact]
+    public async Task The_menu_toggle_is_checked_by_default_and_persists_off()
+    {
+        using var root = new TempDirectory();
+        var paths = NodeAppPaths.Under(root.Path);
+        using var log = new NodeAppLog(paths.Logs);
+        var options = new NodeAppOptions(
+            paths,
+            new NodeCredentialFile(Path.Combine(paths.State, "credential.json")),
+            new NoLoginStart(),
+            NodeAppPlatform.Windows,
+            NodeAppStrings.English,
+            log
+        )
+        {
+            Desktop = new FakeDriver(),
+        };
+        await using (var app = new NodeAppController(options))
+        {
+            await app.Start();
+            Assert.True(app.DesktopControl);
+            var settings = NodeAppMenu.Build(
+                NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"),
+                null,
+                new NodeAppMenuOptions("1.0") { DesktopControl = app.DesktopControl },
+                NodeAppStrings.English,
+                DateTimeOffset.UtcNow
+            );
+            var toggle = Assert.Single(settings, item => item.Command == NodeAppCommand.DesktopControl);
+            Assert.True(toggle.Checked);
+            Assert.Equal(NodeAppStrings.English[NodeAppText.MenuDesktopControl], toggle.Text);
+            app.SetDesktopControl(false);
+            Assert.False(app.Desktop!.Enabled);
+        }
+        await using (var reopened = new NodeAppController(options))
+        {
+            await reopened.Start();
+            Assert.False(reopened.DesktopControl);
+            Assert.Equal(
+                "desktop_off",
+                (await Assert.ThrowsAsync<NodeFileException>(() => reopened.Desktop!.Execute(DesktopToolCopy.Screenshot, null, default))).Code
+            );
+            reopened.SetDesktopControl(true);
+        }
+        Assert.True(NodeAppSettings.Load(paths.Settings).DesktopControl);
+        // Without a driver there are no desktop tools and no toggle.
+        await using var plain = new NodeAppController(options with { Desktop = null });
+        Assert.Null(plain.DesktopControl);
+        Assert.DoesNotContain(
+            NodeAppMenu.Build(
+                NodeAppState.For(NodeAppStatus.Connected, "http://127.0.0.1:1", "one"),
+                null,
+                new NodeAppMenuOptions("1.0"),
+                NodeAppStrings.SimplifiedChinese,
+                DateTimeOffset.UtcNow
+            ),
+            item => item.Command == NodeAppCommand.DesktopControl
+        );
+        Assert.NotEmpty(NodeAppStrings.SimplifiedChinese[NodeAppText.MenuDesktopControl]);
+    }
+
+    private sealed class NoLoginStart : INodeAppLoginStart
+    {
+        public bool IsEnabled => false;
+        public void SetEnabled(bool value) { }
+        public void ApplyDefault() { }
+    }
+
+    [Fact]
+    public void Definitions_are_stable_schemas_for_the_three_tools()
+    {
+        var tools = Tools(new FakeDriver());
+        var definitions = tools.Definitions();
+        Assert.Equal(
+            ["desktop_status", "desktop_screenshot", "desktop_action"],
+            definitions.Select(definition => definition!["name"]!.ToString())
+        );
+        Assert.All(definitions, definition => Assert.Equal("object", definition!["parameters"]!["type"]!.ToString()));
+        var action = definitions[2]!["parameters"]!;
+        Assert.Equal(["frame", "actions"], action["required"]!.AsArray().Select(name => name!.ToString()));
+        Assert.Equal(
+            DesktopActions.TypeNames,
+            action["properties"]!["actions"]!["items"]!["properties"]!["type"]!["enum"]!.AsArray().Select(name => name!.ToString())
+        );
+        tools.Enabled = false;
+        Assert.Equal(definitions.ToJsonString(), tools.Definitions().ToJsonString());
+    }
+}

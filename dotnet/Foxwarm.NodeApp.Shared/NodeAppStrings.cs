@@ -131,6 +131,7 @@ internal static partial class NodeAppText
     internal const string FailureOther = "failure.other";
 
     internal const string Tooltip = "tooltip";
+    internal const string TooltipDesktopInUse = "tooltip.desktopInUse";
 
     internal const string MenuPastePairingCode = "menu.pastePairingCode";
     internal const string MenuHowToConnect = "menu.howToConnect";
@@ -154,6 +155,7 @@ internal static partial class NodeAppText
     internal const string MenuUpdateAvailable = "menu.updateAvailable";
     internal const string MenuForget = "menu.forget";
     internal const string MenuQuit = "menu.quit";
+    internal const string MenuDesktopControl = "menu.desktopControl";
 
     internal const string DurationUnderMinute = "duration.underMinute";
     internal const string DurationMinutes = "duration.minutes";

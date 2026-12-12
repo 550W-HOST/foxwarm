@@ -1,0 +1,174 @@
+using System.Text.Json.Nodes;
+
+namespace Foxwarm.NodeApp;
+
+// Definitions of the desktop_* tools: names and parameter schemas are the contract; the
+// descriptions are model-facing copy owned by the coordinator (draft until approved).
+internal static class DesktopToolCopy
+{
+    internal const string Status = "desktop_status";
+    internal const string Screenshot = "desktop_screenshot";
+    internal const string Action = "desktop_action";
+
+    internal const string StatusDescription =
+        "Report whether this computer's desktop can be observed and controlled now, and list its displays. Returns platform, enabled (desktop control is on in the Foxwarm Node menu), ready, and when not ready a reason: off, no_interactive_desktop, disconnected, locked or secure_desktop. Each display has an id (d1 is the primary display), its position and its size in screen pixels.";
+
+    internal const string ScreenshotDescription =
+        "Capture one display of this computer's desktop as an image. Returns the image with frame (pass it to desktop_action), display, the image's width and height, and cursor (the pointer's position in image pixels, when it is on this display). Large displays are scaled down to at most 1600 pixels on the long edge; desktop_action coordinates are pixels of this image. In run_script, return the result, or a dict containing it, to see the image.";
+
+    internal const string ScreenshotDisplay =
+        "Display ID from desktop_status. Defaults to the primary display, d1.";
+
+    internal const string ScreenshotDelay =
+        "Milliseconds to wait before capturing, 0 to 1000, for example to let a window finish drawing. Defaults to 0.";
+
+    internal const string ActionDescription =
+        "Send mouse and keyboard input to this computer's desktop: one ordered group of 1 to 8 actions on the display a screenshot shows. Coordinates are pixels of that screenshot, origin at the top left. The whole group is checked before the first input; then the actions run in order and stop at the first failure, whose error says which actions were performed. Nothing is undone or retried, and no screenshot is taken: call desktop_screenshot to see the result. Before typing, make sure a screenshot shows the right field focused.";
+
+    internal const string ActionFrame =
+        "frame of the desktop_screenshot whose pixels the coordinates refer to. A frame stops working when the display layout changes; take a new screenshot.";
+
+    internal const string ActionList =
+        "Actions in order, each with a type: move {x, y}; click and double_click {x, y, button?, modifiers?}; drag {x, y, toX, toY, button?, modifiers?} from (x, y) to (toX, toY); scroll {x, y, direction, amount?}; keypress {keys}; type {text}; wait {ms}. Up to 1024 characters of text per group.";
+
+    internal const string ActionType = "The kind of action.";
+    internal const string ActionX = "Horizontal position in screenshot pixels.";
+    internal const string ActionY = "Vertical position in screenshot pixels.";
+    internal const string ActionToX = "drag: horizontal end position in screenshot pixels.";
+    internal const string ActionToY = "drag: vertical end position in screenshot pixels.";
+    internal const string ActionButton = "Mouse button for click, double_click and drag. Defaults to left.";
+    internal const string ActionModifiers = "Keys held during a click, double_click, drag or scroll.";
+    internal const string ActionDirection = "scroll: the direction to scroll the content under (x, y).";
+    internal const string ActionAmount = "scroll: wheel notches, 1 to 20. Defaults to 3.";
+
+    internal const string ActionKeys =
+        "keypress: one key or a chord, modifiers first, such as [\"enter\"] or [\"ctrl\", \"shift\", \"t\"]. Keys are pressed in order and released in reverse. Names: ctrl, alt, shift, win, enter, escape, tab, space, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right, f1 to f24, capslock, menu, printscreen, or a single letter, digit or punctuation character.";
+
+    internal const string ActionText =
+        "type: literal text, any Unicode including CJK and emoji. No line breaks or tabs: press enter or tab with keypress.";
+
+    internal const string ActionWait = "wait: milliseconds to pause, 1 to 2000; at most 5000 per group.";
+
+    internal static JsonArray Definitions() =>
+        [
+            new JsonObject
+            {
+                ["name"] = Status,
+                ["description"] = StatusDescription,
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject(),
+                    ["required"] = new JsonArray(),
+                },
+            },
+            new JsonObject
+            {
+                ["name"] = Screenshot,
+                ["description"] = ScreenshotDescription,
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["display"] = new JsonObject { ["type"] = "string", ["description"] = ScreenshotDisplay },
+                        ["delayMs"] = new JsonObject
+                        {
+                            ["type"] = "integer",
+                            ["minimum"] = 0,
+                            ["maximum"] = DesktopTools.MaxDelay,
+                            ["description"] = ScreenshotDelay,
+                        },
+                    },
+                    ["required"] = new JsonArray(),
+                },
+            },
+            new JsonObject
+            {
+                ["name"] = Action,
+                ["description"] = ActionDescription,
+                ["parameters"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["frame"] = new JsonObject { ["type"] = "string", ["description"] = ActionFrame },
+                        ["actions"] = new JsonObject
+                        {
+                            ["type"] = "array",
+                            ["minItems"] = 1,
+                            ["maxItems"] = DesktopActions.MaxActions,
+                            ["description"] = ActionList,
+                            ["items"] = ActionSchema(),
+                        },
+                    },
+                    ["required"] = new JsonArray("frame", "actions"),
+                },
+            },
+        ];
+
+    private static JsonObject ActionSchema()
+    {
+        static JsonObject Number(string description) => new() { ["type"] = "number", ["description"] = description };
+        static JsonArray Names(IEnumerable<string> names) => new(names.Select(name => (JsonNode?)JsonValue.Create(name)).ToArray());
+        return new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["type"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["enum"] = Names(DesktopActions.TypeNames),
+                    ["description"] = ActionType,
+                },
+                ["x"] = Number(ActionX),
+                ["y"] = Number(ActionY),
+                ["toX"] = Number(ActionToX),
+                ["toY"] = Number(ActionToY),
+                ["button"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["enum"] = Names(["left", "right", "middle"]),
+                    ["description"] = ActionButton,
+                },
+                ["modifiers"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["items"] = new JsonObject { ["type"] = "string", ["enum"] = Names(DesktopKeys.Modifiers) },
+                    ["description"] = ActionModifiers,
+                },
+                ["direction"] = new JsonObject
+                {
+                    ["type"] = "string",
+                    ["enum"] = Names(["up", "down", "left", "right"]),
+                    ["description"] = ActionDirection,
+                },
+                ["amount"] = new JsonObject
+                {
+                    ["type"] = "integer",
+                    ["minimum"] = 1,
+                    ["maximum"] = DesktopActions.MaxScroll,
+                    ["description"] = ActionAmount,
+                },
+                ["keys"] = new JsonObject
+                {
+                    ["type"] = "array",
+                    ["items"] = new JsonObject { ["type"] = "string" },
+                    ["minItems"] = 1,
+                    ["maxItems"] = DesktopActions.MaxKeys,
+                    ["description"] = ActionKeys,
+                },
+                ["text"] = new JsonObject { ["type"] = "string", ["description"] = ActionText },
+                ["ms"] = new JsonObject
+                {
+                    ["type"] = "integer",
+                    ["minimum"] = 1,
+                    ["maximum"] = DesktopActions.MaxWait,
+                    ["description"] = ActionWait,
+                },
+            },
+            ["required"] = new JsonArray("type"),
+        };
+    }
+}
