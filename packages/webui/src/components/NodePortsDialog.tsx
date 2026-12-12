@@ -95,7 +95,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
   const openButton = (port: number) => (
     <button type="button" className={buttonClass} disabled={pending === `open:${port}`} onClick={() => open(port)}
       aria-label={t('previews.openPort', { port })} title={t('previews.openNew')} data-node-port-open={port}>
-      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t('workbench.status.open')}
+      <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />{t('previews.open')}
     </button>
   )
 
@@ -119,7 +119,7 @@ export default function NodePortsDialog({ node, onClose }: { node: WebUiNodeTarg
       </label>
       <button type="submit" className="inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3 py-2 text-sm font-medium text-fw-accent-text disabled:opacity-50"
         disabled={!!pending?.startsWith('open:')} title={t('previews.openNew')}>
-        <ExternalLink className="h-4 w-4" aria-hidden="true" />{t('workbench.status.open')}
+        <ExternalLink className="h-4 w-4" aria-hidden="true" />{t('previews.open')}
       </button>
     </form>
     {error ? <p role="alert" className="mt-2 text-sm text-fw-danger">{t(error)}</p> : null}

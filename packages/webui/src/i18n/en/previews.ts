@@ -2,6 +2,7 @@ export default {
   'previews.ports': 'Ports',
   'previews.portsOn': 'Ports on {node}',
   'previews.port': 'Port',
+  'previews.open': 'Open',
   'previews.openNew': 'Open in a new window',
   'previews.openPort': 'Open port {port} in a new window',
   'previews.close': 'Close ports',

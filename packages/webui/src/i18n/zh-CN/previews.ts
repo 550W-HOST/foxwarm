@@ -5,6 +5,7 @@ const zh: Translation<typeof en> = {
   'previews.ports': '端口',
   'previews.portsOn': '{node} 上的端口',
   'previews.port': '端口',
+  'previews.open': '打开',
   'previews.openNew': '在新窗口中打开',
   'previews.openPort': '在新窗口中打开端口 {port}',
   'previews.close': '关闭端口列表',
