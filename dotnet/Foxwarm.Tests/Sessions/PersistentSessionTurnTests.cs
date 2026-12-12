@@ -127,6 +127,60 @@ public sealed class PersistentSessionTurnTests
     }
 
     [Fact]
+    public async Task Timer_can_wake_the_same_session_after_reply_and_release_writes_fail()
+    {
+        using var temp = new TempDirectory();
+        var rejectWrites = false;
+        var store = new PersistentSessionAuthorityStore(
+            temp.Path,
+            "s",
+            authorityStageHook: stage =>
+            {
+                if (rejectWrites && stage == AtomicJsonWriteStage.BeforeRename)
+                    throw new IOException("Storage full");
+            }
+        );
+        var chat = new ControlledChat();
+        chat.QueueAwaitingResult();
+        chat.QueueResult("recovered");
+        var registry = new SessionRegistry(store, chat);
+        var entry = registry.Add("s");
+        entry.State.Queue.Add(QueueItem.UserText("initial"));
+        var turn = registry.Runner.ProcessQueueAsync("s");
+        await chat.WaitForStarted("s").WaitAsync(TimeSpan.FromSeconds(5));
+        rejectWrites = true;
+        chat.Complete("uncommitted");
+        await Assert.ThrowsAsync<IOException>(() => turn);
+
+        // The last durable checkpoint still belongs to startup recovery. The live turn ended.
+        var saved = await store.LoadAsync("s");
+        Assert.True(saved!.Busy);
+        Assert.Single(saved.History);
+        var live = entry.Snapshot();
+        Assert.False(live.Busy);
+        Assert.Null(live.BusyStartedAt);
+        Assert.Single(chat.Calls);
+
+        rejectWrites = false;
+        Task? wake = null;
+        registry.TriggerOverride = id => wake = registry.Runner.ProcessQueueAsync(id);
+        await registry.Ingress.EnqueueTimerAsync(
+            "s",
+            new QueueItem(QueueItemType.Background, [new JsonObject { ["system"] = "timer" }])
+        );
+        Assert.NotNull(wake);
+        await wake.WaitAsync(TimeSpan.FromSeconds(5));
+        var recovered = await store.LoadAsync("s");
+        Assert.False(recovered!.Busy);
+        Assert.Empty(recovered.Queue);
+        Assert.Equal(2, chat.Calls.Count);
+        var rows = recovered.History.Materialize();
+        Assert.Equal(3, rows.Length);
+        Assert.Equal("timer", rows[1]["parts"]![0]!["system"]!.GetValue<string>());
+        Assert.Equal("recovered", MessageText(rows[2]));
+    }
+
+    [Fact]
     public async Task ExactArchiveReplayIsNotDeletedWhenAuthorityPrecommitFails()
     {
         using var temp = new TempDirectory();

@@ -608,25 +608,19 @@ public sealed partial class LocalSessionTurnHost
     public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
-        var beforeBusy = false;
         var beforeLlmFailed = false;
         var markedLlmFailed = false;
-        long? beforeBusyStartedAt = null;
-        object? beforeToken = null;
         List<QueueItem>? beforeQueue = null;
         var changed = entry.WithState(state =>
         {
             if (!state.Busy && state.BusyStartedAt is null)
                 return false;
-            beforeBusy = state.Busy;
             beforeLlmFailed = state.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (llmFailed && !state.Stopping && !entry.ShutdownCancellationRequested)
             {
                 state.Meta["llmFailed"] = true;
                 markedLlmFailed = true;
             }
-            beforeBusyStartedAt = state.BusyStartedAt;
-            beforeToken = state.RequestToken;
             if (releaseHeld && !state.Stopping && state.Queue.Any(item => item.Held))
             {
                 beforeQueue = state.Queue.ToList();
@@ -647,25 +641,23 @@ public sealed partial class LocalSessionTurnHost
         {
             await entry.SaveLane.SaveStrictAsync().ConfigureAwait(false);
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not AuthorityCommittedException)
         {
-            if (error is not AuthorityCommittedException)
-                entry.WithState(state =>
-                {
-                    if (!state.Busy && state.BusyStartedAt is null)
-                    {
-                        if (!beforeLlmFailed)
-                            state.Meta.Remove("llmFailed");
-                        state.Busy = beforeBusy;
-                        state.BusyStartedAt = beforeBusyStartedAt;
-                        state.RequestToken = beforeToken;
-                        if (beforeQueue is not null)
-                            RestoreHeld(state.Queue, beforeQueue);
-                    }
-                });
+            // The processor is exiting even if the busy checkpoint remains on disk.
+            // Roll back only the uncommitted outcome and delivery changes.
+            entry.WithState(state =>
+            {
+                if (markedLlmFailed && !beforeLlmFailed)
+                    state.Meta.Remove("llmFailed");
+                if (beforeQueue is not null)
+                    RestoreHeld(state.Queue, beforeQueue);
+            });
             throw;
         }
-        releaseForeground?.Invoke();
+        finally
+        {
+            releaseForeground?.Invoke();
+        }
         entry.InvokeCommitted(entry.Snapshot());
         if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
             await turnFailed().ConfigureAwait(false);
