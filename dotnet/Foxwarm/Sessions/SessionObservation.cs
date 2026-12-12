@@ -517,7 +517,7 @@ internal sealed partial class SessionManager
         var catalog = models.Capture();
         var leaf = catalog.All.Count == 0 ? null : catalog.Resolve(meta.Model);
         var summary = statusTarget.ContextSummary(
-            Foxwarm.Models.ProviderAudioParts.TokensPerSecondForProvider(leaf?.ProviderType)
+            Foxwarm.Models.ProviderAudioParts.TokensPerSecondForModel(catalog, leaf)
         );
         var children = administrator
             ? CatalogMetadataOffset(0, 10, parent: statusTarget.Id).Page

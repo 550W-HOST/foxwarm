@@ -39,8 +39,6 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
         return estimate > leaf.ContextLimit * .95;
     }
 
-    internal static long EstimatedTokens(JsonObject row) => EstimatedTokens(row, 32);
-
     internal static long EstimatedTokens(JsonObject row, int audioTokensPerSecond)
     {
         if (!CanonicalMessage.IsVisible(row))

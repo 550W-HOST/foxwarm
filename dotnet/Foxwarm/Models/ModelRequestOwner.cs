@@ -813,7 +813,8 @@ internal sealed class ModelRequestOwner(
                             instructions,
                             requestDefaults.Instructions,
                             requestDefaults.Tools,
-                            history
+                            history,
+                            ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
                     await RecordFailedAttemptAsync(
                         "failure",

@@ -93,6 +93,35 @@ public sealed class AudioClipTests
     }
 
     [Fact]
+    public void Audio_estimates_use_the_target_rate_and_a_virtual_entry_its_targets_highest()
+    {
+        var catalog = Foxwarm.Models.HostModels.Parse(
+            System
+                .Text.Json.Nodes.JsonNode.Parse(
+                    """
+                    {"providers":{
+                    "a":{"providerType":"anthropic","models":["a"]},
+                    "r":{"providerType":"openai-responses","models":["m"]},
+                    "s":{"providerType":"openai-ws","models":["s"]},
+                    "route":{"providerType":"failover","targets":["r/m","s/s"]},
+                    "mixed":{"providerType":"failover","targets":["r/m","a/a"]}}}
+                    """
+                )!
+                .AsObject(),
+            new()
+        );
+        int Rate(string key) =>
+            Foxwarm.Models.ProviderAudioParts.TokensPerSecondForModel(
+                catalog,
+                catalog.Resolve(key)
+            );
+        Assert.Equal(10, Rate("r/m"));
+        Assert.Equal(32, Rate("a/a"));
+        Assert.Equal(10, Rate("route"));
+        Assert.Equal(32, Rate("mixed"));
+    }
+
+    [Fact]
     public void Wav_duration_follows_the_data_chunk_and_byte_rate()
     {
         Assert.Equal(new AudioClip.Probe("audio/wav", 1500), AudioClip.Inspect(Wav(1.5)));

@@ -46,6 +46,16 @@ internal static class ProviderAudioParts
             providerType is "openai" or "openai-responses" or "openai-ws" ? "responses" : "other"
         );
 
+    // A configured model's rate. A virtual entry takes its targets' highest rate, as its
+    // context limit takes their lowest.
+    internal static int TokensPerSecondForModel(HostModels catalog, ConcreteHostModel? model) =>
+        model is null ? TokensPerSecond("other")
+        : model.IsVirtual
+            ? model.Targets.Max(target =>
+                TokensPerSecondForProvider(catalog.Resolve(target).ProviderType)
+            )
+        : TokensPerSecondForProvider(model.ProviderType);
+
     internal static string Label(JsonObject part)
     {
         var reference = part["audioRef"] as JsonObject ?? new JsonObject();
