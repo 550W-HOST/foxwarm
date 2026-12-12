@@ -22,8 +22,8 @@ interface ProcessingStatusProps {
   controlFeedback?: SessionControlFeedback | null
   failure?: { title: string; details?: string } | null
   onContinue?: () => void
-  /** Ends a pending retry wait; resolves false when the request didn't reach the server. */
-  onRetryNow?: () => Promise<boolean>
+  /** Ends the named retry wait; resolves false when the request didn't reach the server. */
+  onRetryNow?: (waitId: string) => Promise<boolean>
   onCancelCompaction?: () => void
   /** Background-command control shown in the same row, also while idle. */
   backgroundControl?: ReactNode
@@ -47,12 +47,11 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [retry?.retryAt])
-  // The wait Retry now was requested for: the button stays disabled until the owner reports a new state.
-  const [retryRequestedFor, setRetryRequestedFor] = useState<number | null>(null)
-  const retryNow = async () => {
-    const requested = retry?.retryAt ?? null
-    setRetryRequestedFor(requested)
-    if (!await onRetryNow?.()) setRetryRequestedFor(current => current === requested ? null : current)
+  // The wait Retry now was requested for: the button stays disabled until the owner reports another.
+  const [retryRequestedFor, setRetryRequestedFor] = useState<string | null>(null)
+  const retryNow = async (waitId: string) => {
+    setRetryRequestedFor(waitId)
+    if (!await onRetryNow?.(waitId)) setRetryRequestedFor(current => current === waitId ? null : current)
   }
 
   let view: RuntimeStatusView | null = getRuntimeStatusView(runtimeState, sessionBusy, now)
@@ -120,7 +119,7 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
           {caption}
         </button> : <div data-runtime-caption className={`inline-flex min-h-8 min-w-0 max-w-full items-center gap-2.5 ${view.secondary ? 'text-sm' : 'text-lg'} leading-7 ${toneClasses[view.tone]}`}>{caption}</div>}
         {continuable && onContinue && <button type="button" disabled={!!pendingControl} onClick={onContinue} className={`${controlButtonClass} h-8 text-sm`}>{t('status.continue')}</button>}
-        {view.retryPending && onRetryNow && <button type="button" data-retry-now disabled={retryRequestedFor === (retry?.retryAt ?? null)} onClick={() => { void retryNow() }} className={`${controlButtonClass} h-8 text-sm`}>{t('status.retryNow')}</button>}
+        {view.retryWaitId && onRetryNow && <button type="button" data-retry-now disabled={retryRequestedFor === view.retryWaitId} onClick={() => { void retryNow(view!.retryWaitId!) }} className={`${controlButtonClass} h-8 text-sm`}>{t('status.retryNow')}</button>}
       </div>}
       {backgroundControl}
       {controlFeedback && controlFeedback.status !== 'accepted' && <div role={controlFeedback.status === 'error' ? 'alert' : 'status'} data-control-feedback className={`w-full text-xs ${controlFeedback.status === 'error' ? 'text-fw-danger' : 'text-fw-text-muted'}`}>{controlFeedback.message}{controlFeedback.details && <details className="mt-1 text-fw-text-muted"><summary className="w-fit cursor-pointer">{t('timeline.notice.details')}</summary><p className="mt-1 whitespace-pre-wrap break-words">{controlFeedback.details}</p></details>}</div>}

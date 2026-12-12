@@ -9,13 +9,13 @@ export interface RuntimeStatusView {
   label: string
   playful?: boolean
   secondary?: boolean
-  /** A failed request waits for its next attempt: Retry now can end the wait. */
-  retryPending?: boolean
+  /** The shown retry wait, while Retry now can end it. */
+  retryWaitId?: string
   details: Array<[string, string]>
 }
 
-function retryPending(retry: SessionRuntimeRetryDetails | undefined, now: number): boolean {
-  return !!retry && !retry.final && (retry.retryAt || 0) > now
+function retryWaitId(retry: SessionRuntimeRetryDetails | undefined, now: number): string | undefined {
+  return retry && !retry.final && (retry.retryAt || 0) > now ? retry.waitId : undefined
 }
 
 export function retryLabel(retry: SessionRuntimeRetryDetails, now = Date.now()): string {
@@ -102,12 +102,12 @@ export function getRuntimeStatusView(runtime: SessionRuntimeState | undefined, f
   if (runtime?.stopping) return { kind: 'stopping', tone: 'warning', label: t('runtimeStatus.stopping'), details }
   if (runtime?.active?.phase === 'compaction') {
     const retry = compact?.retry
-    return { kind: retry ? 'retry' : 'compact', tone: retry ? 'warning' : 'accent', retryPending: retryPending(retry, now), label: retry ? t('runtimeStatus.compactingRetry', { retry: retryLabel(retry, now) }) : compact?.phase === 'committing' ? t('runtimeStatus.compactionApplying') : compact?.phase === 'ready' || compact?.phase === 'enqueueing' ? t('runtimeStatus.compactionWaiting') : t('runtimeStatus.compacting'), details }
+    return { kind: retry ? 'retry' : 'compact', tone: retry ? 'warning' : 'accent', retryWaitId: retryWaitId(retry, now), label: retry ? t('runtimeStatus.compactingRetry', { retry: retryLabel(retry, now) }) : compact?.phase === 'committing' ? t('runtimeStatus.compactionApplying') : compact?.phase === 'ready' || compact?.phase === 'enqueueing' ? t('runtimeStatus.compactionWaiting') : t('runtimeStatus.compacting'), details }
   }
   if (runtime?.retry) {
     if (runtime.retry.final) return { kind: 'error', tone: 'danger', label: t('runtimeStatus.failed'), details: [...details, ...(runtime.retry.reason ? [[t('runtimeStatus.detail.error'), runtime.retry.reason] as [string,string]] : [])] }
     if (runtime.retry.reason) details.push([t('runtimeStatus.detail.lastError'), runtime.retry.reason])
-    return { kind: 'retry', tone: 'warning', label: retryLabel(runtime.retry, now), retryPending: retryPending(runtime.retry, now), details }
+    return { kind: 'retry', tone: 'warning', label: retryLabel(runtime.retry, now), retryWaitId: retryWaitId(runtime.retry, now), details }
   }
   if (state === 'requesting-model') return !runtime || runtime.active?.phase === 'unknown'
     ? { kind: 'unknown', tone: 'muted', label: t('runtimeStatus.running'), details }

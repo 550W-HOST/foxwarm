@@ -890,6 +890,8 @@ internal sealed class ModelRequestOwner(
                         attempt,
                         retryIntervals?.Invoke(captured.RouteKey) ?? route.RetryIntervalsMs
                     );
+                // Armed before the notice, so Retry now also ends a wait that hasn't started yet.
+                using var backoff = final ? null : retryWake?.Arm(cancellationToken);
                 var value = new ModelRetryEvent(
                     attempt,
                     maxAttempts,
@@ -902,10 +904,9 @@ internal sealed class ModelRequestOwner(
                     final ? null : retryDelay,
                     final,
                     cause,
-                    explanation
+                    explanation,
+                    backoff?.Id
                 );
-                // Armed before the notice, so Retry now also ends a wait that hasn't started yet.
-                using var backoff = final ? null : retryWake?.Arm(cancellationToken);
                 var delivered = false;
                 if (retry is not null)
                 {

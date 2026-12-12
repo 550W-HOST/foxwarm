@@ -1874,10 +1874,10 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     void sendSessionCommand('/continue')
   }, [sendSessionCommand])
 
-  // Ends the pending retry wait; without one the owner reports a harmless no-op.
-  const handleRetryNow = useCallback(async () => {
+  // Ends the shown retry wait; a wait that already ended is a harmless no-op.
+  const handleRetryNow = useCallback(async (waitId: string) => {
     try {
-      return (await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/retry-now`, { method: 'POST' })).ok
+      return (await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/retry-now`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ waitId }) })).ok
     } catch {
       return false
     }

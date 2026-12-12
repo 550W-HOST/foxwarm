@@ -257,6 +257,7 @@ internal sealed partial class SessionOwner
             ["retryAt"] = value.DelayMs is { } delay
                 ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + Math.Max(0, delay)
                 : null,
+            ["waitId"] = value.Final ? null : value.WaitId,
             ["reason"] = Bound(
                 System.Text.RegularExpressions.Regex.Replace(value.Reason, @"\s+", " ").Trim(),
                 1024
@@ -270,15 +271,18 @@ internal sealed partial class SessionOwner
     internal Foxwarm.Models.RetryBackoffWake RetryWake { get; } = new();
 
     /// <summary>
-    /// Retry now: ends the pending backoff so the waiting request starts its next attempt at once.
-    /// False, changing nothing, when no request is waiting to retry.
+    /// Retry now: ends the backoff the projection named <paramref name="waitId"/>, so its request
+    /// starts the next attempt at once. False, changing nothing, when that wait isn't pending.
     /// </summary>
-    internal bool RetryNow()
+    internal bool RetryNow(string waitId)
     {
-        if (!RetryWake.Wake())
+        if (!RetryWake.Wake(waitId))
             return false;
         lock (runtimeGate)
-            if (foregroundRuntime?["retry"] is JsonObject retry && retry["final"] is null)
+            if (
+                foregroundRuntime?["retry"] is JsonObject retry
+                && SessionWait.Text(retry["waitId"]) == waitId
+            )
                 retry["retryAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         PublishStateChanged();
         return true;

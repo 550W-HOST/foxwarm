@@ -68,18 +68,21 @@ try {
     await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
   }
 
+  const waitId = (await host.api('GET', route + '/history')).body.session.runtimeState.retry.waitId
+  assert.ok(waitId)
   const answer = page.waitForResponse(response => response.url().endsWith(route + '/retry-now'))
   await page.click('[data-retry-now]')
   const result = await answer
   assert.equal(result.status(), 200)
+  assert.deepEqual(JSON.parse(result.request().postData()), { waitId })
   assert.deepEqual(await result.json(), { retried: true })
   await until(() => requests.length === 2, 'the second attempt', 10000)
   await until(async () => !(await host.api('GET', route + '/history')).body.session.busy, 'the recovered turn', 10000)
   await page.waitForFunction(() => !document.querySelector('[data-retry-now]'))
   const history = (await host.api('GET', route + '/history')).body.messages
   assert.ok(history.some(row => row.role === 'model' && row.parts?.some(part => part.text === 'Recovered')))
-  // The wait already ended: another request is a harmless no-op and starts nothing.
-  assert.deepEqual((await host.api('POST', route + '/retry-now')).body, { retried: false })
+  // The wait already ended: a late request for it is a harmless no-op and starts nothing.
+  assert.deepEqual((await host.api('POST', route + '/retry-now', { waitId })).body, { retried: false })
   assert.equal(requests.length, 2)
   assert.deepEqual(errors, [])
   await host.stop()
