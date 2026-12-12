@@ -130,6 +130,16 @@ internal sealed partial class MainToolScript
                         context.RunSubCallOrdinal = previousRunOrdinal;
                     }
                     budget.JsonValue(result);
+                    // The same bounded effect facts a direct call's response gives the activity
+                    // index, kept because a subcall's result is not persisted.
+                    if (
+                        Foxwarm.Sessions.ArchiveToolEffects.ResultEffect(
+                            Text((subcall["target"] as JsonObject)?["name"]) ?? toolName,
+                            result
+                        )
+                        is { } effect
+                    )
+                        subcall["effect"] = effect;
                     (
                         record["executedTools"] as JsonArray
                         ?? throw new InvalidDataException("Missing ToolScript tool history.")

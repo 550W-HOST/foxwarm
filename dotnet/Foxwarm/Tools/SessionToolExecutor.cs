@@ -143,39 +143,52 @@ internal sealed partial class SessionToolExecutor(
                 is not ("write_memory" or "edit_memory" or "delete_memory" or "apply_patch_memory")
         )
             return null;
-        IEnumerable<string> paths;
+        // Each file once, under the name the memory tools resolve it to; for a patch, whether the
+        // file's last operation deleted it.
+        var files = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var order = new List<string>();
+        void Note(string? name, bool deleted)
+        {
+            if (name is not { Length: <= 500 })
+                return;
+            if (!files.ContainsKey(name))
+                order.Add(name);
+            files[name] = deleted;
+        }
         if (resolved.Name == "apply_patch_memory")
         {
             try
             {
-                paths = WorkspacePatch
-                    .Parse(SessionWait.Text(resolved.Args["input"]) ?? "")
-                    .Select(operation => operation.Path);
+                foreach (
+                    var operation in WorkspacePatch.Parse(
+                        SessionWait.Text(resolved.Args["input"]) ?? ""
+                    )
+                )
+                    Note(
+                        MemoryTools.RelativeName(operation.Path, patch: true),
+                        operation.Action == "delete"
+                    );
             }
             catch (Exception)
             {
                 return null;
             }
         }
-        else
-            paths = SessionWait.Text(resolved.Args["filePath"]) is { } path ? [path] : [];
-        var list = new JsonArray(
-            paths
-                .Where(path => path.Length is > 0 and <= 500)
-                .Distinct(StringComparer.Ordinal)
-                .Take(20)
-                .Select(path => (JsonNode?)path)
-                .ToArray()
-        );
-        if (list.Count == 0)
+        else if (SessionWait.Text(resolved.Args["filePath"]) is { } path)
+            Note(MemoryTools.RelativeName(path), resolved.Name == "delete_memory");
+        var names = order.Take(20).ToArray();
+        if (names.Length == 0)
             return null;
         var memory = new JsonObject
         {
             ["agent"] = SessionWait.Text(resolved.Args["agentName"]) ?? agent,
-            ["paths"] = list,
+            ["paths"] = new JsonArray(names.Select(name => (JsonNode?)name).ToArray()),
         };
-        if (resolved.Name == "delete_memory")
-            memory["deleted"] = true;
+        var deletedNames = names.Where(name => files[name]).ToArray();
+        if (deletedNames.Length > 0)
+            memory["deletedPaths"] = new JsonArray(
+                deletedNames.Select(name => (JsonNode?)name).ToArray()
+            );
         return memory;
     }
 
@@ -388,7 +401,7 @@ internal sealed partial class SessionToolExecutor(
                     item is not JsonObject path
                     || SessionWait.Text(path["raw"]) is not string original
                     || SessionWait.Text(path["resolved"]) is not string remotePath
-                    || !remotePath.StartsWith('/')
+                    || !NodePathText.IsAbsolute(remotePath)
                     || remotePath.Contains('\0')
                     || remotePath.Length > 4096
                 )

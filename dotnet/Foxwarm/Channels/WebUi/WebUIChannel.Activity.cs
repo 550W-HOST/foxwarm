@@ -211,14 +211,15 @@ internal sealed partial class WebUIChannel
                 // The directory the Session's relative paths start from, for showing paths
                 // relative to it: its own, else on master its Agent directory.
                 var row = sessions.Catalog.Get(root);
+                var cwdNode = SessionCatalog.Text(row?["currentNode"]) ?? "master";
                 result["cwd"] =
                     SessionCatalog.Text(row?["cwd"])
                     ?? (
-                        (SessionCatalog.Text(row?["currentNode"]) ?? "master") == "master"
-                        && SessionCatalog.Text(row?["agent"]) is { } agent
+                        cwdNode == "master" && SessionCatalog.Text(row?["agent"]) is { } agent
                             ? sessions.AgentDirectory(agent)
                             : null
                     );
+                result["cwdNode"] = cwdNode;
                 return Results.Json(result);
             }
         );

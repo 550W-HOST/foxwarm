@@ -330,6 +330,47 @@ internal static class ArchiveToolEffects
             : (name, null, null);
     }
 
+    /// <summary>
+    /// The bounded facts a file tool's result states about its effect, one rule for direct
+    /// calls and ToolScript subcalls: the file an image export or a finished copy wrote (with
+    /// the copy's target Node) and the file `send_file` delivered (the copy on master the
+    /// download serves: the original for a master file, the staged copy for another Node's).
+    /// </summary>
+    internal static JsonObject? ResultEffect(string? tool, JsonNode? response)
+    {
+        if (response is not JsonObject result)
+            return null;
+        if (
+            tool is "image_write_to_file" or "copy_between_nodes"
+            && Text(result["fullPath"]) is { Length: > 0 and <= MaxPath } written
+        )
+        {
+            var effect = new JsonObject { ["written"] = written };
+            if (
+                tool == "copy_between_nodes"
+                && Text(result["targetNode"]) is { Length: <= MaxText } copyNode
+            )
+                effect["node"] = copyNode;
+            return effect;
+        }
+        if (
+            tool == "send_file"
+            && result["fileDelivery"] is JsonObject delivery
+            && Text(delivery["downloadPath"]) is { Length: <= MaxPath } sentPath
+            && Text(delivery["fileName"]) is { Length: <= MaxText } sentName
+        )
+            return new JsonObject
+            {
+                ["sent"] = new JsonObject
+                {
+                    ["name"] = sentName,
+                    ["path"] = sentPath,
+                    ["node"] = Text(delivery["downloadNodeId"]) ?? "master",
+                },
+            };
+        return null;
+    }
+
     private static string? Refs(
         JsonObject? meta,
         JsonObject? subcall,
@@ -367,58 +408,52 @@ internal static class ArchiveToolEffects
             && memory["paths"] is JsonArray memoryPaths
         )
         {
-            var files = new JsonArray(
-                memoryPaths
+            string[] Names(JsonArray? names) =>
+                (names ?? [])
                     .Select(path => Text(path))
                     .OfType<string>()
                     .Where(path => path.Length <= MaxText)
                     .Take(20)
-                    .Select(path => (JsonNode?)path)
-                    .ToArray()
-            );
-            if (files.Count > 0)
+                    .ToArray();
+            var files = Names(memoryPaths);
+            if (files.Length > 0)
             {
-                var value = new JsonObject { ["agent"] = memoryAgent, ["paths"] = files };
-                if (
-                    memory["deleted"] is JsonValue deleted
-                    && deleted.TryGetValue<bool>(out var gone)
-                    && gone
-                )
-                    value["deleted"] = true;
+                var value = new JsonObject
+                {
+                    ["agent"] = memoryAgent,
+                    ["paths"] = new JsonArray(files.Select(path => (JsonNode?)path).ToArray()),
+                };
+                var deleted = Names(memory["deletedPaths"] as JsonArray)
+                    .Where(files.Contains)
+                    .ToArray();
+                if (deleted.Length > 0)
+                    value["deletedPaths"] = new JsonArray(
+                        deleted.Select(path => (JsonNode?)path).ToArray()
+                    );
                 refs["memory"] = value;
             }
         }
-        // Tools that report their written file in the result: an image export, and a finished
-        // copy (on its target Node, which can differ from the call's).
+        // What the call's result says it wrote or delivered: recorded on a ToolScript subcall
+        // when it ran, read from the response of a direct call.
+        var effect = subcall is not null
+            ? subcall["effect"] as JsonObject
+            : ResultEffect(tool, response);
         if (
             !refs.ContainsKey("paths")
-            && tool is "image_write_to_file" or "copy_between_nodes"
-            && (response as JsonObject)?["fullPath"] is JsonValue written
-            && written.TryGetValue<string>(out var fullPath)
-            && fullPath.Length is > 0 and <= MaxPath
+            && Text(effect?["written"]) is { Length: > 0 and <= MaxPath } written
         )
         {
-            refs["paths"] = new JsonArray((JsonNode?)fullPath);
-            if (
-                tool == "copy_between_nodes"
-                && Text((response as JsonObject)?["targetNode"]) is { Length: <= MaxText } copyNode
-            )
-                refs["node"] = copyNode;
+            // A path the execution could not make absolute is kept apart: it names no file
+            // anyone can open.
+            if (NodePathText.IsAbsolute(written))
+                refs["paths"] = new JsonArray((JsonNode?)written);
+            else
+                refs["relativePath"] = written;
+            if (Text(effect?["node"]) is { Length: <= MaxText } writtenNode)
+                refs["node"] = writtenNode;
         }
-        // The delivered copy on master: the original for a master file, the staged copy for a
-        // file sent from another Node.
-        if (
-            tool == "send_file"
-            && (response as JsonObject)?["fileDelivery"] is JsonObject fileDelivery
-            && Text(fileDelivery["downloadPath"]) is { Length: <= MaxPath } sentPath
-            && Text(fileDelivery["fileName"]) is { Length: <= MaxText } sentName
-        )
-            refs["sent"] = new JsonObject
-            {
-                ["name"] = sentName,
-                ["path"] = sentPath,
-                ["node"] = Text(fileDelivery["downloadNodeId"]) ?? "master",
-            };
+        if (effect?["sent"] is JsonObject sent)
+            refs["sent"] = sent.DeepClone();
         var exec = (subcall ?? meta)?["exec"] as JsonObject;
         if (Text(exec?["execId"]) is { } execId)
             refs["execId"] = execId;

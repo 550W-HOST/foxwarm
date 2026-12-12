@@ -472,17 +472,34 @@ internal sealed partial class NodeProviderRegistry
             throw new InvalidOperationException("Primitive file tools require a Session owner.");
         if (name is not ("read" or "write" or "edit"))
             throw new InvalidOperationException("Tool is unavailable on this Node: " + name);
-        var operations = await FileOperationsAsync(
-            node,
-            name != "read",
-            currentNode == node ? cwd : null,
-            token
-        );
+        var basis = currentNode == node ? cwd : null;
+        var operations = await FileOperationsAsync(node, name != "read", basis, token);
         var workspace = new WorkspaceTools(operations, pending, sessionId, agent, owner)
         {
             Programmatic = programmatic,
             ScriptBudget = budget,
         };
+        // The target paths reach the caller the way a remote Node's result reports them: absolute
+        // against the cwd the Provider resolved them with, and left out when that is unknown.
+        if (pathMetadata is not null)
+            workspace.ResolvedPaths = paths =>
+            {
+                var resolved = new JsonArray();
+                foreach (var path in paths.OfType<JsonObject>())
+                    if (
+                        SessionWait.Text(path["resolved"]) is { } target
+                        && NodePathText.Absolute(target, basis) is { } absolute
+                    )
+                        resolved.Add(
+                            new JsonObject
+                            {
+                                ["raw"] = path["raw"]?.DeepClone(),
+                                ["resolved"] = absolute,
+                            }
+                        );
+                if (resolved.Count > 0)
+                    pathMetadata(new JsonObject { ["__foxwarmResolvedToolPaths"] = resolved });
+            };
         return await workspace.ExecuteAsync(
             new JsonObject { ["name"] = name, ["args"] = args.DeepClone() },
             token
@@ -585,6 +602,9 @@ internal sealed partial class NodeProviderRegistry
         owner.Entry.RequireIdentityAuthority();
         var operations = await FileOperationsAsync(node, true, sessionCwd, token);
         await TargetFileContent.WriteAsync(operations, path, bytes, overwrite, token);
-        return new JsonObject { ["filePath"] = path, ["sizeBytes"] = bytes.Length };
+        var written = new JsonObject { ["filePath"] = path, ["sizeBytes"] = bytes.Length };
+        if (NodePathText.Absolute(path, sessionCwd) is { } absolute)
+            written["absolutePath"] = absolute;
+        return written;
     }
 }

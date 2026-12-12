@@ -168,7 +168,9 @@ internal sealed class TaskService : IDisposable
                 && ownerString.TryGetValue<string>(out var ownerId)
             )
                 normalizedArgs["ownerSessionId"] = resolveSessionId(ownerId) ?? ownerId;
-            var selectedAnchor = actor is null ? null : anchor ?? anchorSeq(actor);
+            // A list never uses the anchor, and reading it loads the actor's whole Session.
+            var selectedAnchor =
+                actor is null || action == "list" ? null : anchor ?? anchorSeq(actor);
             IReadOnlyList<string>? scopeIds = null;
             if (action == "list" && Text(args["scope"]) is string scope && scope != "all")
             {
@@ -177,20 +179,23 @@ internal sealed class TaskService : IDisposable
                         "TASK_SESSION_REQUIRED",
                         "A current Session is required for this task list scope."
                     );
-                var agent =
-                    resolveSessionAgent(actor)
-                    ?? throw new TaskError(
-                        "TASK_SESSION_NOT_FOUND",
-                        "The current Session Agent could not be resolved for this task list scope.",
-                        404
-                    );
-                scopeIds = scope is "current-session" or "owned"
-                    ? new[] { actor }
-                    : manager
+                if (scope is "current-session" or "owned")
+                    scopeIds = [actor];
+                else
+                {
+                    var agent =
+                        resolveSessionAgent(actor)
+                        ?? throw new TaskError(
+                            "TASK_SESSION_NOT_FOUND",
+                            "The current Session Agent could not be resolved for this task list scope.",
+                            404
+                        );
+                    scopeIds = manager
                         .Catalog.List()
                         .Where(row => Text(row["agent"]) == agent)
                         .Select(row => Text(row["id"])!)
                         .ToArray();
+                }
             }
             result = store.Execute(
                 normalizedArgs,

@@ -113,8 +113,9 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
     internal MainNativePaths Paths { get; private set; } = null!;
     internal Action<JsonArray>? ResolvedPaths { get; set; }
 
+    // On a Provider Node the paths are that Node's; the caller's capture names the Node.
     private void ReportPaths(params (string Raw, string Path)[] paths) =>
-        (targetFiles is null ? ResolvedPaths : null)?.Invoke(
+        ResolvedPaths?.Invoke(
             new JsonArray(
                 paths
                     .Select(pair =>

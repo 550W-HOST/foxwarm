@@ -17,6 +17,7 @@ export interface SubtreeSession {
   parentSessionId?: string | null
   displayName?: string | null
   lastMessageTime?: number
+  messageCount?: number
   busy?: boolean
   busyStartedAt?: number | null
   queueLength?: number

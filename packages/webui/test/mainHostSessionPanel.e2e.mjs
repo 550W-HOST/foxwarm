@@ -18,8 +18,11 @@ const final = text => [{ type: 'message', role: 'assistant', content: [{ type: '
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
 
 function mockProvider() {
-  const held = [], failures = []
+  const held = [], failures = [], gates = {}
   let sequence = 0
+  // A named point a turn waits at, until the test opens it.
+  const gate = name => (gates[name] ??= { open: false, waiting: [] })
+  const waitAt = (name, resume) => { if (gate(name).open) return resume(); gate(name).waiting.push(resume) }
   const server = createServer(async (request, response) => {
     try {
       let raw = ''; for await (const chunk of request) raw += chunk
@@ -42,11 +45,13 @@ function mockProvider() {
           functionCall('f-memory', 'write_memory', { filePath: 'notes/report-plan.md', content: 'plan' }),
           functionCall('f-task', 'task', { action: 'create', title: 'Review the draft' }),
         ])
-        if (!outputs.has('f-edit')) return complete([
+        // The turn stops between its tool rounds and before its reply until the test opens
+        // each point.
+        if (!outputs.has('f-edit')) return waitAt('files-edit', () => complete([
           functionCall('f-edit', 'edit', { filePath: 'drafts/report.md', oldText: 'draft', newText: 'final' }),
           functionCall('f-send', 'send_file', { filePath: 'drafts/report.md' }),
-        ])
-        return complete(final('DONE-files'))
+        ]))
+        return waitAt('files-reply', () => complete(final('DONE-files')))
       }
       if (key === 'child-files') {
         if (!outputs.has('c-write')) return complete([functionCall('c-write', 'write', { filePath: 'drafts/sources.md', content: 'sources', createDirs: true })])
@@ -63,7 +68,8 @@ function mockProvider() {
     failures,
     async start() { server.listen(0, '127.0.0.1'); await once(server, 'listening'); return 'http://127.0.0.1:' + server.address().port },
     release() { held.released = true; while (held.length) held.shift()() },
-    async stop() { this.release(); await new Promise(done => server.close(done)) },
+    open(name) { gate(name).open = true; while (gate(name).waiting.length) gate(name).waiting.shift()() },
+    async stop() { this.release(); for (const name of Object.keys(gates)) this.open(name); await new Promise(done => server.close(done)) },
   }
 }
 
@@ -378,9 +384,7 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
     const work = await create('report', 'Write the report')
     const helper = await create('report-sources', 'Collect report sources', work)
     assert.equal((await fixture.api('POST', route(helper) + '/message', { text: 'SP-TASK:child-files Collect' })).status, 202)
-    assert.equal((await fixture.api('POST', route(work) + '/message', { text: 'SP-TASK:files Write' })).status, 202)
     await said(helper, 'DONE-child-files')
-    await said(work, 'DONE-files')
     // A Task the user created and handed to this Session, and an unrelated one.
     const publish = await fixture.api('POST', '/api/tasks', { title: 'Publish the report' })
     assert.equal(publish.status, 201, JSON.stringify(publish.body))
@@ -388,15 +392,31 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
     assert.ok(assigned.status < 300, JSON.stringify(assigned.body))
     assert.equal((await fixture.api('POST', '/api/tasks', { title: 'Someone else\'s task' })).status, 201)
 
+    // The panel is open, and has read the Session's empty Files, before the turn starts.
     const page = await fixture.openApp()
     await page.setViewport({ width: 1440, height: 900 })
     await page.evaluate(id => window.foxwarmTest.switchToSession(id), work)
     await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${work}"]`)
     await page.click(statusButton)
     await page.waitForSelector(`[data-session-panel="${work}"]`)
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-section="files"]')?.textContent.includes('No files changed or sent'), { timeout: 20_000 })
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 1, { timeout: 20_000 })
+
+    // The turn writes, then edits and sends, and creates a Task. Files follows each round while
+    // the turn is still running; Tasks reads again when it ends, without a reload or the
+    // minute-long refresh.
+    assert.equal((await fixture.api('POST', route(work) + '/message', { text: 'SP-TASK:files Write' })).status, 202)
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-files="changed"]')?.textContent.includes('1 edit'), { timeout: 20_000 })
+    await sleep(4_000)
+    provider.open('files-edit')
+    await page.waitForSelector('[data-session-panel-files="sent"]', { timeout: 8_000 })
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-files="changed"]')?.textContent.includes('2 edits'), { timeout: 8_000 })
+    assert.equal(await page.$$eval('[data-session-panel-task]', rows => rows.length), 1)
+    provider.open('files-reply')
+    await said(work, 'DONE-files')
 
     // Tasks: the one this Session created and the one it owns, each with its owner line.
-    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 2, { timeout: 20_000 })
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 2, { timeout: 8_000 })
     const tasks = await page.$$eval('[data-session-panel-task]', rows => rows.map(row => row.textContent))
     assert.ok(tasks.some(text => text.includes('Review the draft') && text.includes('Unassigned')), tasks.join(' | '))
     assert.ok(tasks.some(text => text.includes('Publish the report') && text.includes('Owned by this session')), tasks.join(' | '))

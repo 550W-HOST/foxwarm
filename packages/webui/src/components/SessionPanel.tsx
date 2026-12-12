@@ -152,8 +152,8 @@ function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile 
       </li>
     )
   }
-  const pathLabel = (path: string, deleted?: boolean) => {
-    const { folder, name } = panelPath(path, files.cwd)
+  const pathLabel = (path: string, sameNode: boolean, deleted?: boolean) => {
+    const { folder, name } = panelPath(path, files.cwd, sameNode)
     return <span className={`min-w-0 truncate ${deleted ? 'line-through' : ''}`} title={path}><span className="text-fw-text-muted">{folder}</span><span className="text-fw-text-strong">{name}</span></span>
   }
   const otherNode = (nodeId: string) => normalizeNodeId(nodeId) !== node ? normalizeNodeId(nodeId) : null
@@ -161,7 +161,7 @@ function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile 
     <div className="pb-1">
       {empty && muted(t('sessionPanel.noFiles'))}
       <FileGroup id="changed" title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
-        render={file => row(file, `${file.nodeId}\n${file.path}`, pathLabel(file.path), t('sessionPanel.files.edits', { count: file.count }), { nodeId: file.nodeId, resolvedPath: file.path }, otherNode(file.nodeId))} />
+        render={file => row(file, `${file.nodeId}\n${file.located ? '' : '\n'}${file.path}`, pathLabel(file.path, normalizeNodeId(file.nodeId) === normalizeNodeId(files.cwdNode)), t('sessionPanel.files.edits', { count: file.count }), file.located ? { nodeId: file.nodeId, resolvedPath: file.path } : null, otherNode(file.nodeId))} />
       <FileGroup id="memory" title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
         render={file => row(file, `${file.agent}\n${file.path}`, <span className={`min-w-0 truncate text-fw-text-strong ${file.deleted ? 'line-through' : ''}`} title={file.fullPath || file.path}>{file.path}</span>,
           file.deleted ? t('sessionPanel.files.deleted') : t('sessionPanel.files.edits', { count: file.count }),
@@ -275,9 +275,21 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, sen
   const ownFirst = own?.approvals[0]?.id ?? own?.questions[0]?.id
 
   // The latest message time in the Files scope: Files read again when it moves.
-  const activity = Math.max(subtree?.root?.lastMessageTime ?? 0, ...(preference.filesTree ? (sessions ?? []).map(session => session.lastMessageTime ?? 0) : []))
-  const tasks = useSessionTasks(sessionId, subtree)
-  const files = useSessionFiles(sessionId, preference.filesTree, activity)
+  // What moves when a Session in the Files scope appends rows or starts or ends a turn. Model
+  // and tool rows leave the last message time alone, so it counts messages instead.
+  const filesChange = [subtree?.root, ...(preference.filesTree ? sessions ?? [] : [])]
+    .map(session => session ? `${session.id}:${session.messageCount ?? 0}:${session.busy ? 1 : 0}:${session.lastMessageTime ?? 0}` : '')
+    .join('\n')
+  // Tasks read again when this Session's turn ends; Task changes elsewhere have no event.
+  const rootBusy = subtree?.root?.busy === true
+  const [turnsEnded, setTurnsEnded] = useState(0)
+  const wasBusy = useRef(rootBusy)
+  useEffect(() => {
+    if (wasBusy.current && !rootBusy) setTurnsEnded(count => count + 1)
+    wasBusy.current = rootBusy
+  }, [rootBusy])
+  const tasks = useSessionTasks(sessionId, turnsEnded)
+  const files = useSessionFiles(sessionId, preference.filesTree, filesChange)
   const openFile = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((path, lines, target) => { onOpenCodeFile(path, lines, target); afterNavigate() }), [onOpenCodeFile, afterNavigate])
 
   const openChild = (session: SubtreeSession) => {

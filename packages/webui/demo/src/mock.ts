@@ -270,7 +270,7 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     }
     if (/^\/sessions\/[^/]+\/files$/.test(path)) {
       const empty = { items: [], total: 0 }
-      return json({ changed: empty, memory: empty, sent: empty, coverage: { complete: true }, cwd: null })
+      return json({ changed: empty, memory: empty, sent: empty, coverage: { complete: true }, cwd: null, cwdNode: 'master' })
     }
     const proposals = quietProposals(path)
     if (proposals) return json(proposals)

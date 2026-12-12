@@ -407,6 +407,11 @@ public sealed class WebUiStartupTests
             HttpStatusCode.BadRequest,
             (await h.Client.GetAsync("/api/tasks?sessionId=")).StatusCode
         );
+        // After a restart, before anything opens the Session again.
+        await h.Stop();
+        h.Start();
+        await h.Ready();
+        Assert.Equal([taskId], await SessionTasks(ownerId));
 
         // The Session panel's files: groups and coverage for one Session or its subtree.
         foreach (var query in new[] { "", "?tree=1" })

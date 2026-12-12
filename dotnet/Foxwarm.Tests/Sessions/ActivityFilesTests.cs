@@ -64,9 +64,14 @@ public sealed class ActivityFilesTests
             definitions.Add(definition?.DeepClone());
         foreach (var definition in MainLocalToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
+        foreach (var definition in FileDeliveryDefinitions.Definitions())
+            definitions.Add(definition?.DeepClone());
         var registry = SessionToolExecutor.CreateRegistry(definitions, mcp, _ => work);
         var root = await manager.CreateNamedAsync("main", "files-root", null, null);
         root.Registry.TriggerOverride = _ => Task.CompletedTask;
+        // send_file needs somewhere to deliver.
+        manager.AttachWebUi(root.Id, root);
+        manager.RegisterWebUiFileDelivery((_, _, _) => { });
         var child = await manager.CreateNamedAsync(
             "main",
             "files-child",
@@ -93,6 +98,14 @@ public sealed class ActivityFilesTests
                     "write_memory",
                     new JsonObject { ["filePath"] = "notes/plan.md", ["content"] = "plan" }
                 ),
+                Call(
+                    "memory-add",
+                    "apply_patch_memory",
+                    new JsonObject
+                    {
+                        ["input"] = "*** Begin Patch\n*** Add File: gone.md\n+x\n*** End Patch",
+                    }
+                ),
             },
             new[]
             {
@@ -107,13 +120,24 @@ public sealed class ActivityFilesTests
                     }
                 ),
                 Call(
+                    "memory-delete",
+                    "apply_patch_memory",
+                    new JsonObject
+                    {
+                        ["input"] = "*** Begin Patch\n*** Delete File: gone.md\n*** End Patch",
+                    }
+                ),
+                Call(
                     "script",
                     "run_script",
                     new JsonObject
                     {
                         ["code"] =
                             "call_tool('write', {'filePath': 'sub/b.txt', 'content': 'b', 'createDirs': True})\n"
-                            + "call_tool('edit_memory', {'filePath': 'notes/plan.md', 'oldText': 'plan', 'newText': 'done'})\n"
+                            // The same memory file under its `memory/` alias.
+                            + "call_tool('edit_memory', {'filePath': 'memory/notes/plan.md', 'oldText': 'plan', 'newText': 'done'})\n"
+                            + "call_tool('builtin:send_file', {'filePath': 'a.txt'})\n"
+                            + "call_tool('builtin:copy_between_nodes', {'sourceNode': 'master', 'sourcePath': 'a.txt', 'targetNode': 'master', 'targetPath': 'copied.txt'})\n"
                             + "return 1\n",
                     }
                 ),
@@ -131,19 +155,27 @@ public sealed class ActivityFilesTests
         var changed = Group(own, "changed");
         string Rel(JsonObject item) => Path.GetRelativePath(work, Text(item["path"])!);
         Assert.Equal(
-            new[] { "sub/b.txt", "a.txt", "two.txt", "one.txt" }.Order(),
+            new[] { "copied.txt", "sub/b.txt", "a.txt", "two.txt", "one.txt" }.Order(),
             changed.Select(Rel).Order()
         );
-        // Newest first; a.txt counts its write and its edit; reads and denials are left out.
-        Assert.Equal("sub/b.txt", Rel(changed[0]));
+        // Newest first (the script's files); a.txt counts its write and its edit; reads and
+        // denials are left out. The copy's target comes from the ToolScript subcall's result.
+        Assert.Contains(Rel(changed[0]), new[] { "copied.txt", "sub/b.txt" });
         var a = changed.Single(item => Rel(item) == "a.txt");
         Assert.Equal(2, a["edits"]!.GetValue<int>());
         Assert.Equal("master", Text(a["nodeId"]));
         Assert.Equal(root.Id, Text(a["sessionId"]));
         Assert.True(a["lastSeq"]!.GetValue<long>() > 0);
         Assert.DoesNotContain(changed, item => Rel(item) == "secret.txt");
-        // The memory file, changed directly and from a ToolScript run.
-        var memory = Assert.Single(Group(own, "memory"));
+        // The memory file, changed directly and from a ToolScript run under its `memory/`
+        // alias, is one file; a patch that deleted a file marks it deleted.
+        var memories = Group(own, "memory");
+        Assert.Equal(2, memories.Length);
+        var gone = memories.Single(item => Text(item["path"]) == "gone.md");
+        Assert.True(gone["deleted"]!.GetValue<bool>());
+        Assert.Equal(2, gone["edits"]!.GetValue<int>());
+        var memory = memories.Single(item => Text(item["path"]) == "notes/plan.md");
+        Assert.Null(memory["deleted"]);
         Assert.Equal("main", Text(memory["agent"]));
         Assert.Equal("notes/plan.md", Text(memory["path"]));
         Assert.Equal(2, memory["edits"]!.GetValue<int>());
@@ -152,14 +184,17 @@ public sealed class ActivityFilesTests
             Text(memory["fullPath"])
         );
         Assert.True(File.Exists(Text(memory["fullPath"])));
-        Assert.Empty(Group(own, "sent"));
+        // send_file inside the script: the file the download serves.
+        var sent = Assert.Single(Group(own, "sent"));
+        Assert.Equal("a.txt", Text(sent["name"]));
+        Assert.Equal(Path.Combine(work, "a.txt"), Text(sent["path"]));
         Assert.NotNull(own["coverage"]);
 
         // The subtree adds the child's file, attributed to the child.
         var tree = manager.Activity.Files(manager.Activity.TreeSessions(root.Id));
         var fromChild = Group(tree, "changed").Single(item => Rel(item) == "child.txt");
         Assert.Equal(child.Id, Text(fromChild["sessionId"]));
-        Assert.Equal(5, tree["changed"]!["total"]!.GetValue<int>());
+        Assert.Equal(6, tree["changed"]!["total"]!.GetValue<int>());
 
         // An index of the previous version is rebuilt with what this one records.
         using (
@@ -181,8 +216,9 @@ public sealed class ActivityFilesTests
         Assert.Empty(Group(manager.Activity.Files([root.Id]), "changed"));
         await manager.Activity.BackfillAsync(CancellationToken.None);
         var rebuilt = manager.Activity.Files([root.Id]);
-        Assert.Equal(4, Group(rebuilt, "changed").Length);
-        Assert.Single(Group(rebuilt, "memory"));
+        Assert.Equal(5, Group(rebuilt, "changed").Length);
+        Assert.Equal(2, Group(rebuilt, "memory").Length);
+        Assert.Single(Group(rebuilt, "sent"));
         Assert.True(rebuilt["coverage"]!["complete"]!.GetValue<bool>());
     }
 
@@ -242,6 +278,19 @@ public sealed class ActivityFilesTests
             )
         );
         Assert.Equal("worker", Text(copy["node"]));
+        // A target the execution could not make absolute, or a Windows drive path.
+        var relative = Refs(
+            ToolRow(
+                "copy_between_nodes",
+                new JsonObject { ["fullPath"] = "out/copy.bin", ["targetNode"] = "worker" }
+            )
+        );
+        Assert.Null(relative["paths"]);
+        Assert.Equal("out/copy.bin", Text(relative["relativePath"]));
+        var windows = Refs(
+            ToolRow("image_write_to_file", new JsonObject { ["fullPath"] = "C:\\out\\img.png" })
+        );
+        Assert.Equal(["C:\\out\\img.png"], windows["paths"]!.AsArray().Select(Text));
 
         // Up to 50 whole paths; a path too long to keep whole is left out, never cut.
         var many = new JsonArray(

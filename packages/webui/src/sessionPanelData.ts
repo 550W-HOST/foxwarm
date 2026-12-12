@@ -16,6 +16,8 @@ const FINISHED_SHOWN = 5
 const TASK_POLL_MS = 60_000
 // Files re-read on the Session's activity, at most this often while it keeps changing.
 const FILES_MIN_INTERVAL_MS = 3_000
+// While the index backfill has not covered older activity, Files checks again this often.
+const FILES_COVERAGE_RECHECK_MS = 15_000
 
 const text = (value: unknown) => typeof value === 'string' && value ? value : null
 
@@ -57,9 +59,9 @@ export async function fetchSessionTasks(sessionId: string, signal: AbortSignal):
 }
 
 /**
- * A Session's Tasks, read again when `refreshKey` changes (the panel passes its subtree, which
- * reloads on the Session's list deltas), when Tasks change on this page, and every minute while
- * the page is visible. Tasks have no realtime events of their own.
+ * A Session's Tasks, read again when `refreshKey` changes (the panel passes a count of the
+ * Session's finished turns), when Tasks change on this page, when the page becomes visible and
+ * every minute while it is. Tasks have no realtime events of their own.
  */
 export function useSessionTasks(sessionId: string, refreshKey: unknown) {
   const [state, setState] = useState<{ sessionId: string; tasks: PanelTask[]; total: number; failed: boolean } | null>(null)
@@ -95,6 +97,8 @@ export interface PanelFile {
   /** Sent: the delivered file name. */
   name?: string
   deleted?: boolean
+  /** False for a path the execution could not make absolute: listed, but it opens nothing. */
+  located: boolean
 }
 
 export interface PanelFileGroup { items: PanelFile[]; total: number }
@@ -105,6 +109,8 @@ export interface SessionFiles {
   complete: boolean
   /** Where the Session's relative paths start: its cwd, or on master its Agent directory. */
   cwd: string | null
+  /** The Node that directory is on. */
+  cwdNode: string
 }
 
 function parseGroup(value: unknown, count: 'edits' | 'sends'): PanelFileGroup {
@@ -125,6 +131,7 @@ function parseGroup(value: unknown, count: 'edits' | 'sends'): PanelFileGroup {
       ...('fullPath' in row ? { fullPath: text(row.fullPath) } : {}),
       ...(text(row.name) ? { name: text(row.name)! } : {}),
       ...(row.deleted === true ? { deleted: true } : {}),
+      located: row.located !== false,
     }]
   })
   return { items, total: typeof group.total === 'number' ? group.total : items.length }
@@ -133,28 +140,36 @@ function parseGroup(value: unknown, count: 'edits' | 'sends'): PanelFileGroup {
 export function parseSessionFiles(value: unknown): SessionFiles {
   const data = value && typeof value === 'object' ? value as Record<string, unknown> : {}
   const coverage = data.coverage && typeof data.coverage === 'object' ? data.coverage as { complete?: unknown } : {}
-  return { changed: parseGroup(data.changed, 'edits'), memory: parseGroup(data.memory, 'edits'), sent: parseGroup(data.sent, 'sends'), complete: coverage.complete !== false, cwd: text(data.cwd) }
+  return { changed: parseGroup(data.changed, 'edits'), memory: parseGroup(data.memory, 'edits'), sent: parseGroup(data.sent, 'sends'), complete: coverage.complete !== false, cwd: text(data.cwd), cwdNode: text(data.cwdNode) || 'master' }
 }
 
 /**
- * The files a Session (or with `tree` its subtree) changed or sent, read again when
- * `activity` changes (the latest message time in scope), at most every few seconds.
+ * The files a Session (or with `tree` its subtree) changed or sent. It reads again when `change`
+ * changes (the panel passes the message counts and busy states in scope, which move with every
+ * row a turn appends), at most every few seconds and always once after the last change, and
+ * now and then while the index is still covering older activity.
  */
-export function useSessionFiles(sessionId: string, tree: boolean, activity: number) {
+export function useSessionFiles(sessionId: string, tree: boolean, change: string) {
   const [state, setState] = useState<{ key: string; files: SessionFiles | null; failed: boolean } | null>(null)
   const lastRead = useRef(0)
   const [due, setDue] = useState(0)
   const key = `${sessionId}\n${tree ? 1 : 0}`
-  const seenActivity = useRef(activity)
+  const seenChange = useRef(change)
   useEffect(() => {
-    // The first read follows the key; later activity reads again.
-    if (seenActivity.current === activity) return
-    seenActivity.current = activity
+    // The first read follows the key; later changes read again.
+    if (seenChange.current === change) return
+    seenChange.current = change
     const wait = FILES_MIN_INTERVAL_MS - (Date.now() - lastRead.current)
     if (wait <= 0) { setDue(value => value + 1); return }
     const timer = window.setTimeout(() => setDue(value => value + 1), wait)
     return () => window.clearTimeout(timer)
-  }, [activity])
+  }, [change])
+  const incomplete = state?.key === key && state.files?.complete === false
+  useEffect(() => {
+    if (!incomplete) return
+    const timer = window.setTimeout(() => setDue(value => value + 1), FILES_COVERAGE_RECHECK_MS)
+    return () => window.clearTimeout(timer)
+  }, [incomplete, state])
   useEffect(() => {
     const controller = new AbortController()
     lastRead.current = Date.now()
@@ -171,9 +186,12 @@ export function useSessionFiles(sessionId: string, tree: boolean, activity: numb
   return state?.key === key ? state : null
 }
 
-/** A path as the panel shows it: relative to the Session's cwd when inside it, split into folder and name. */
-export function panelPath(path: string, cwd: string | null | undefined): { folder: string; name: string } {
-  const base = cwd ? cwd.replace(/\/+$/, '') : ''
+/**
+ * A path as the panel shows it, split into folder and name: relative to the Session's cwd when
+ * the file is inside it on the same Node (`sameNode`), otherwise in full.
+ */
+export function panelPath(path: string, cwd: string | null | undefined, sameNode = true): { folder: string; name: string } {
+  const base = cwd && sameNode ? cwd.replace(/\/+$/, '') : ''
   const shown = base && path.startsWith(base + '/') ? path.slice(base.length + 1) : path
   const slash = shown.lastIndexOf('/')
   return slash < 0 ? { folder: '', name: shown } : { folder: shown.slice(0, slash + 1), name: shown.slice(slash + 1) }

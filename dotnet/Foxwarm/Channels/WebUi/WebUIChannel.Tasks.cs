@@ -43,9 +43,22 @@ internal sealed partial class WebUIChannel
                     string? sessionId = null;
                     if (request.Query.TryGetValue("sessionId", out var rawSession))
                     {
-                        sessionId = rawSession.ToString().Trim();
-                        if (sessionId.Length == 0)
+                        var requested = rawSession.ToString().Trim();
+                        if (requested.Length == 0)
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
+                        // Through the catalog, so a Session nobody has opened since a restart
+                        // resolves too.
+                        var resolution = sessions.Catalog.Resolve(requested);
+                        sessionId =
+                            SessionCatalog.Text(resolution["kind"]) is "exact" or "alias"
+                                ? SessionCatalog.Text(resolution["sessionId"])
+                                : null;
+                        if (sessionId is null)
+                            throw new TaskError(
+                                "TASK_SESSION_NOT_FOUND",
+                                "Target Session was not found.",
+                                404
+                            );
                         args["scope"] = "current-session";
                     }
                     int? limit = null;

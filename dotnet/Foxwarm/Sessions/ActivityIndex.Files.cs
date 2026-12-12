@@ -145,10 +145,10 @@ internal sealed partial class ActivityIndex
                     if (refs["memory"] is JsonObject files)
                     {
                         var agent = SessionWait.Text(files["agent"]) ?? "";
-                        var deleted =
-                            files["deleted"] is JsonValue flag
-                            && flag.TryGetValue<bool>(out var gone)
-                            && gone;
+                        var deleted = (files["deletedPaths"] as JsonArray ?? [])
+                            .Select(SessionWait.Text)
+                            .OfType<string>()
+                            .ToHashSet(StringComparer.Ordinal);
                         foreach (
                             var file in (files["paths"] as JsonArray ?? [])
                                 .Select(SessionWait.Text)
@@ -163,7 +163,7 @@ internal sealed partial class ActivityIndex
                                     ["path"] = file,
                                     ["fullPath"] = MemoryFile(agent, file),
                                 },
-                                deleted
+                                deleted.Contains(file)
                             );
                         continue;
                     }
@@ -177,6 +177,19 @@ internal sealed partial class ActivityIndex
                             changed,
                             nodeId + "\n" + file,
                             () => new JsonObject { ["nodeId"] = nodeId, ["path"] = file }
+                        );
+                    // A path the execution could not make absolute: listed, but it opens nothing.
+                    if (SessionWait.Text(refs["relativePath"]) is { } relative)
+                        Count(
+                            changed,
+                            nodeId + "\n\n" + relative,
+                            () =>
+                                new JsonObject
+                                {
+                                    ["nodeId"] = nodeId,
+                                    ["path"] = relative,
+                                    ["located"] = false,
+                                }
                         );
                 }
             }
