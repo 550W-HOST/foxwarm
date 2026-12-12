@@ -9,7 +9,7 @@
 # `${TURN_ID}` is stable for one session turn, including its tool loop, and changes
 # when a later session turn starts.
 
-default: openai/gpt-6-astra
+default: openai/gpt-6.3-astra
 # Concrete provider settings override defaults; individual model object entries
 # override their provider. The three limit/image-format fields also fall back to
 # legacy config.yaml llm settings when omitted.
@@ -74,8 +74,9 @@ providers:
     # extraHeaders:
     #   x-provider-default: enabled
     models:
-      - gpt-6-astra
-      - gpt-6.1-sol
+      - id: gpt-6.3-astra
+        audioInput: true
+      - gpt-6.2-sol
       - id: gpt-6.1-terra
         # asyncCompact: false
         # idleCompactMinutes: 0  # Disable idle compaction for this model.
@@ -146,10 +147,10 @@ providers:
   #   apiKey: your-secondary-key
   #   sameProviderAs: openai
   #   models:
-  #     - gpt-6-astra
+  #     - gpt-6.3-astra
   #     - id: local-variant
-  #       upstreamModelId: gpt-6-astra
-  #       sameModelAs: openai/gpt-6-astra
+  #       upstreamModelId: gpt-6.3-astra
+  #       sameModelAs: openai/gpt-6.3-astra
 
   anthropic:
     providerType: anthropic

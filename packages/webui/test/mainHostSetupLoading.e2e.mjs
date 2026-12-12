@@ -13,7 +13,7 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 const shots = process.env.FOXWARM_SETUP_LOADING_SCREENSHOTS
 const savedModels = 'default: loadprobe/probe-model\nproviders:\n  loadprobe:\n    providerType: openai-completions\n    baseUrl: http://127.0.0.1:1/v1\n    apiKey: synthetic-setup-loading\n    models: [probe-model]\n'
 // A model of the default template; it must never stand in for the saved file.
-const templateModel = 'gpt-6-astra'
+const templateModel = 'gpt-6.3-astra'
 
 // Holds or fails GET /api/setup/status and /api/setup/authorization. With `setupViewOnly`, only
 // requests the Setup view's own chunk starts are affected, so the page root's and App's first-run
