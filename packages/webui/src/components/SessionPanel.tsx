@@ -1,6 +1,6 @@
 // The Session panel: an optional right side bar for the context Session. Its sections show the
 // requests waiting on the user across the Session's subtree and the Session's child Sessions.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronDown, ChevronRight, MessageCircleQuestion, Network, PanelRight, X } from 'lucide-react'
 import { QuestionDockView, type DockItem } from './QuestionCard'
@@ -12,9 +12,13 @@ import { resolveDetailedRowStatus } from '../sessionListFields'
 import { SESSION_PANEL_GAP, clampSessionPanelWidth, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId } from '../nodeTargets'
+import { listenForFocusIntoFrame } from './menuPositioning'
 import type { SendKeyMode } from '../chatPreferences'
 import { formatAge } from '../i18n/format'
 import { useI18n } from '../i18n/react'
+
+/** Closes a floating panel once it has opened a Chat, so the Chat isn't left underneath it. */
+const AfterNavigateContext = createContext<() => void>(() => {})
 
 const sessionName = (session: SubtreeSession | undefined, fallback: string) => session ? progressCardName(session, fallback) : fallback
 
@@ -112,6 +116,7 @@ export interface SessionPanelProps {
 export default function SessionPanel({ sessionId, title, sendKeyMode, onOpenSession, onClose }: SessionPanelProps) {
   const { t } = useI18n()
   const { subtree, reload } = useSessionSubtree(sessionId)
+  const afterNavigate = useContext(AfterNavigateContext)
   const [memory, setMemory] = useState<CardMemory>(() => loadCardMemory(sessionId))
   useEffect(() => setMemory(loadCardMemory(sessionId)), [sessionId])
   const sessions = subtree?.sessions
@@ -130,6 +135,7 @@ export default function SessionPanel({ sessionId, title, sendKeyMode, onOpenSess
     setMemory(next)
     storeCardMemory(sessionId, next)
     onOpenSession(session.id)
+    afterNavigate()
   }
 
   return (
@@ -150,7 +156,7 @@ export default function SessionPanel({ sessionId, title, sendKeyMode, onOpenSess
                 <div data-session-panel-own-requests className="mb-1.5 flex min-w-0 items-center gap-2 rounded-lg px-2 py-1 text-xs text-fw-text">
                   <MessageCircleQuestion className="h-3.5 w-3.5 shrink-0 text-fw-warning" aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate">{t('sessionPanel.ownRequests', { count: ownCount })}</span>
-                  <button type="button" onClick={() => { onOpenSession(sessionId); requestSessionDock(sessionId, ownFirst) }}
+                  <button type="button" onClick={() => { onOpenSession(sessionId); requestSessionDock(sessionId, ownFirst); afterNavigate() }}
                     className="shrink-0 rounded-md px-2 py-0.5 font-medium text-fw-accent hover:bg-fw-hover">{t('sessionPanel.showInDock')}</button>
                 </div>
               )}
@@ -182,9 +188,11 @@ export function SessionPanelFrame({ row, width, onWidthChange, onClose, children
 }) {
   const { t } = useI18n()
   const [box, setBox] = useState<RowBox | null>(null)
-  const [dragWidth, setDragWidth] = useState<number | null>(null)
+  // While dragging, the width follows the pointer but the mode stays the one the drag started
+  // in: switching would unmount the separator that holds the pointer capture.
+  const [drag, setDrag] = useState<{ width: number; mode: 'docked' | 'overlay' } | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
-  const current = dragWidth ?? width
+  const current = drag?.width ?? width
   useLayoutEffect(() => {
     if (!row) return
     const measure = () => {
@@ -198,7 +206,7 @@ export function SessionPanelFrame({ row, width, onWidthChange, onClose, children
     window.addEventListener('resize', measure)
     return () => { observer.disconnect(); window.removeEventListener('resize', measure) }
   }, [row])
-  const mode = box ? sessionPanelMode(box.width, current) : 'docked'
+  const mode = drag?.mode ?? (box ? sessionPanelMode(box.width, current) : 'docked')
   const closeRef = useRef(onClose)
   closeRef.current = onClose
   useEffect(() => {
@@ -215,8 +223,11 @@ export function SessionPanelFrame({ row, width, onWidthChange, onClose, children
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     document.addEventListener('keydown', onKeyDown)
-    return () => { document.removeEventListener('pointerdown', onPointerDown, true); document.removeEventListener('keydown', onKeyDown) }
+    // Presses inside an iframe (Code) never reach this document; its taking focus stands in.
+    const stopFrameFocus = listenForFocusIntoFrame(() => closeRef.current())
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', onPointerDown, true); document.removeEventListener('keydown', onKeyDown) }
   }, [mode])
+  const afterNavigate = useCallback(() => { if (mode === 'overlay') closeRef.current() }, [mode])
 
   const startResize = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return
@@ -224,19 +235,26 @@ export function SessionPanelFrame({ row, width, onWidthChange, onClose, children
     const handle = event.currentTarget
     const startX = event.clientX
     const startWidth = current
+    const startMode = mode
     let latest = startWidth
     handle.setPointerCapture(event.pointerId)
-    const move = (next: PointerEvent) => { latest = clampSessionPanelWidth(startWidth + startX - next.clientX); setDragWidth(latest) }
+    setDrag({ width: startWidth, mode: startMode })
+    const move = (next: PointerEvent) => { latest = clampSessionPanelWidth(startWidth + startX - next.clientX); setDrag({ width: latest, mode: startMode }) }
+    let ended = false
     const end = () => {
+      if (ended) return
+      ended = true
       handle.removeEventListener('pointermove', move)
       handle.removeEventListener('pointerup', end)
       handle.removeEventListener('pointercancel', end)
-      setDragWidth(null)
+      handle.removeEventListener('lostpointercapture', end)
+      setDrag(null)
       onWidthChange(latest)
     }
     handle.addEventListener('pointermove', move)
     handle.addEventListener('pointerup', end)
     handle.addEventListener('pointercancel', end)
+    handle.addEventListener('lostpointercapture', end)
   }
   const resizeByKey = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const step = event.key === 'ArrowLeft' ? 16 : event.key === 'ArrowRight' ? -16 : 0
@@ -253,11 +271,11 @@ export function SessionPanelFrame({ row, width, onWidthChange, onClose, children
   if (mode === 'overlay' && box) return createPortal(
     <div ref={panelRef} data-session-panel-frame="overlay" className="fixed z-40 rounded-[10px] shadow-2xl"
       style={{ top: box.top, left: box.right - current, width: current, height: box.height }}>
-      {handle}{children}
+      {handle}<AfterNavigateContext.Provider value={afterNavigate}>{children}</AfterNavigateContext.Provider>
     </div>, document.body)
   return (
     <div ref={panelRef} data-session-panel-frame="docked" className="relative h-full shrink-0" style={{ width: current, marginLeft: SESSION_PANEL_GAP }}>
-      {handle}{children}
+      {handle}<AfterNavigateContext.Provider value={afterNavigate}>{children}</AfterNavigateContext.Provider>
     </div>
   )
 }

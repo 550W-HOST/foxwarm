@@ -197,6 +197,39 @@ test('the Session panel follows the context Session and shows its requests and c
     }), coord)
     assert.ok(edges.chat <= edges.panel, JSON.stringify(edges))
 
+    // A drag that crosses the docking threshold keeps its mode until release, in both directions.
+    const rowWidth = () => page.$eval('[data-session-panel-frame="docked"]', frame => frame.parentElement.getBoundingClientRect().width)
+    const chrome = 1440 - await rowWidth()
+    await page.focus('[data-session-panel-resize]')
+    await page.keyboard.press('ArrowRight')
+    await page.keyboard.press('ArrowRight')
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-session-panel-frame]').getBoundingClientRect().width) === 340)
+    await page.setViewport({ width: Math.round(1015 + chrome), height: 900 })
+    await page.waitForFunction(() => Math.abs(document.querySelector('[data-session-panel-frame="docked"]')?.parentElement.getBoundingClientRect().width - 1015) <= 2, { timeout: 5000 })
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_session_panel_v1')).width)
+    const frameState = () => page.$eval('[data-session-panel-frame]', frame => ({ mode: frame.dataset.sessionPanelFrame, width: Math.round(frame.getBoundingClientRect().width) }))
+    async function drag(dx) {
+      const handle = await page.$eval('[data-session-panel-resize]', element => { const rect = element.getBoundingClientRect(); return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 } })
+      await page.mouse.move(handle.x, handle.y)
+      await page.mouse.down()
+      for (let step = 1; step <= 10; step++) await page.mouse.move(handle.x + dx * step / 10, handle.y)
+      const during = await frameState()
+      await page.mouse.up()
+      return during
+    }
+    assert.deepEqual(await drag(-100), { mode: 'docked', width: 440 }, 'docked until release')
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame === 'overlay')
+    assert.deepEqual([await frameState(), await stored()], [{ mode: 'overlay', width: 440 }, 440])
+    assert.deepEqual(await drag(100), { mode: 'overlay', width: 340 }, 'floating until release')
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame === 'docked')
+    assert.deepEqual([await frameState(), await stored()], [{ mode: 'docked', width: 340 }, 340])
+    // Screen and storage stay in step for the next keyboard resize.
+    await page.focus('[data-session-panel-resize]')
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-session-panel-frame]').getBoundingClientRect().width) === 356)
+    assert.equal(await stored(), 356)
+    await page.setViewport({ width: 1440, height: 900 })
+
     // Split panes: the panel follows the Chat the user works in.
     await page.evaluate((left, right) => {
       const key = 'foxwarm_workbench_state_v4'
@@ -267,6 +300,38 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.click(`.foxwarm-chat-root[data-chat-session-id="${coord}"] .foxwarm-chat-messages`)
     await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
     assert.equal(await page.$eval(statusButton, button => button.getAttribute('aria-pressed')), 'false')
+
+    // Focus moving into an iframe (as a press inside Code does) closes it too.
+    await page.evaluate(() => {
+      const frame = document.createElement('iframe')
+      frame.id = 'panel-frame-probe'
+      frame.srcdoc = '<button id="inside">Inside</button>'
+      frame.style.cssText = 'position:fixed;left:300px;top:300px;width:160px;height:60px;z-index:20'
+      document.querySelector('#root').append(frame)
+    })
+    const probe = await (await page.waitForSelector('#panel-frame-probe')).contentFrame()
+    await probe.waitForSelector('#inside')
+    await page.click(statusButton)
+    await page.waitForSelector(PANEL)
+    await probe.click('#inside')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await page.evaluate(() => document.getElementById('panel-frame-probe').remove())
+
+    // Opening a Chat from the floating panel closes it, so the Chat isn't left underneath:
+    // Show on this Session's own request, then a child row.
+    const ownDock = `.foxwarm-chat-root[data-chat-session-id="${coord}"] [data-question-dock]`
+    await page.evaluate(selector => { const dock = document.querySelector(selector); if (dock.dataset.questionDockExpanded === 'true') dock.querySelector('button[aria-expanded]').click() }, ownDock)
+    await page.waitForFunction(selector => document.querySelector(selector)?.dataset.questionDockExpanded === 'false', {}, ownDock)
+    await page.click(statusButton)
+    await page.waitForSelector('[data-session-panel-own-requests] button')
+    await page.click('[data-session-panel-own-requests] button')
+    await page.waitForFunction(selector => !document.querySelector('[data-session-panel]') && document.querySelector(selector)?.dataset.questionDockExpanded === 'true', {}, ownDock)
+    assert.ok(await page.$eval(ownDock, dock => { const rect = dock.getBoundingClientRect(); return dock.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + 12)) }), 'the dock is in view')
+    await page.click(statusButton)
+    await page.waitForSelector(`[data-session-panel-child="${research}"]`)
+    await page.click(`[data-session-panel-child="${research}"]`)
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await page.waitForFunction(id => decodeURIComponent(location.hash) === `#tab/chat:${id}`, {}, research)
 
     provider.release()
     assert.deepEqual(provider.failures, [])

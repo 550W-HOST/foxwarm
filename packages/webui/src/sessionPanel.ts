@@ -134,17 +134,20 @@ export function sessionPanelChildRows(subtree: TopicSubtree, memory: CardMemory,
   return { rows, finished }
 }
 
-type ShortcutKey = Pick<KeyboardEvent, 'type' | 'code' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey' | 'repeat'> & { getModifierState?: (key: string) => boolean }
+type ShortcutKey = Pick<KeyboardEvent, 'type' | 'code' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey' | 'repeat'>
+  & Partial<Pick<KeyboardEvent, 'defaultPrevented' | 'isComposing' | 'keyCode'>> & { getModifierState?: (key: string) => boolean }
 
 /**
  * Ctrl+Alt+B on every platform (Control+Option+B on macOS). Cmd+Option+B is Chrome's Bookmark
  * Manager on macOS, and Ctrl/Cmd+Shift+B the bookmarks bar, so neither is used. AltGr reports
  * Ctrl+Alt on Windows and types characters on some layouts (AltGr+B is `{` on Hungarian), so a
- * press with AltGraph held is left to the keyboard.
+ * press with AltGraph held is left to the keyboard. It works everywhere, including the composer,
+ * except for a key something already handled or one that is part of IME composition.
  */
 export function isSessionPanelShortcut(event: ShortcutKey): boolean {
   return event.type === 'keydown' && event.code === 'KeyB' && event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey
     && !event.repeat && !event.getModifierState?.('AltGraph')
+    && !event.defaultPrevented && !event.isComposing && event.keyCode !== 229
 }
 
 /** The shortcut as the platform names its keys. */

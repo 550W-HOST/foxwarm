@@ -9,8 +9,8 @@ const POLL_MS = 15_000
 /**
  * A Session's subtree: its descendants and the open requests of the whole subtree, for simple
  * mode's progress cards and dock and for the Session panel. It reads again when the realtime list
- * stream reports a change to the Session or any listed descendant, or any catalog change (a new
- * child), and every so often while the page is visible.
+ * stream reports a change to the Session or any listed descendant, and every so often while the
+ * page is visible, which also finds new children.
  */
 export function useSessionSubtree(sessionId: string | null): { subtree: TopicSubtree | null; reload: () => void } {
   const [subtree, setSubtree] = useState<TopicSubtree | null>(null)
@@ -38,7 +38,7 @@ export function useSessionSubtree(sessionId: string | null): { subtree: TopicSub
     if (!watched.length) return
     return webUiRealtime.subscribeSessionList(watched, {
       onMessage: message => {
-        if (message.type === 'session-list-delta' || message.type === 'sessions-updated') reload()
+        if (message.type === 'session-list-delta') reload()
       },
       onOpen: () => reload(),
     })
