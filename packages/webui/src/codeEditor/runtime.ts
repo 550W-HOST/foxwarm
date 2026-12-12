@@ -56,7 +56,7 @@ function themeExtension(theme: CodeEditorTheme): Extension {
     EditorView.theme({
       '&': { height: '100%', backgroundColor: color.background, color: color.foreground, fontSize: '13px' },
       '&.cm-focused': { outline: 'none' },
-      '.cm-scroller': { fontFamily: theme.fontFamily, lineHeight: '20px' },
+      '.cm-scroller': { fontFamily: theme.fontFamily, lineHeight: '20px', overflow: 'auto' },
       '.cm-content': { caretColor: color.caret },
       '.cm-cursor, .cm-dropCursor': { borderLeftColor: color.caret },
       '&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-content ::selection': { backgroundColor: color.selection },

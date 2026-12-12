@@ -39,7 +39,8 @@ const model = createServer(async (request, response) => {
 })
 model.listen(0, '127.0.0.1'); await once(model, 'listening')
 await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${model.address().port}`, models: ['wire'] } } }))
-await writeFile(join(fixture.work, 'notes.txt'), Array.from({ length: 60 }, (_, index) => `line ${index + 1}: ${index % 7 === 0 ? 'a longer line that keeps going so the wrap toggle has something to fold when the viewer is narrow' : 'notes'}`).join('\n') + '\n')
+// Taller than the viewer, with one line far wider than it (line 5), so the editor scrolls on both axes.
+await writeFile(join(fixture.work, 'notes.txt'), Array.from({ length: 60 }, (_, index) => `line ${index + 1}: ${index % 7 === 0 ? 'a longer line that keeps going so the wrap toggle has something to fold when the viewer is narrow' : index === 4 ? 'wide-'.repeat(120) + 'end' : 'notes'}`).join('\n') + '\n')
 await mkdir(join(fixture.work, 'docs'), { recursive: true })
 await writeFile(join(fixture.work, 'docs/guide.md'), '# Guide\n\nSee [the notes](../notes.txt#L2) and [the readme](../README.md).\n')
 await writeFile(join(fixture.work, 'README.md'), '# Tidepool\n\nA small **demo** project.\n\n- Fast\n- Simple\n\n```js\nconsole.log("hello")\n```\n')
@@ -103,6 +104,30 @@ const editorText = page => page.evaluate(() => [...document.querySelectorAll('[d
 // Syntax-highlighted tokens in the viewer: the language for the file loaded.
 const highlightedTokens = page => page.$$eval('[data-file-viewer] .cm-line span[class]', spans => spans.length)
 
+// The text scrolls inside the editor's own scroller, vertically and, with wrap off, horizontally;
+// the dialog and the page stay put.
+const viewerGeometry = page => page.evaluate(() => {
+  const scroller = document.querySelector('[data-file-viewer] .cm-scroller'), dialog = document.querySelector('[data-file-viewer]')
+  const box = scroller.getBoundingClientRect(), frame = dialog.getBoundingClientRect()
+  return { scrollTop: scroller.scrollTop, scrollLeft: scroller.scrollLeft, scrollHeight: scroller.scrollHeight, clientHeight: scroller.clientHeight, scrollWidth: scroller.scrollWidth, clientWidth: scroller.clientWidth,
+    x: (box.left + box.right) / 2, y: (box.top + box.bottom) / 2, inside: box.bottom <= frame.bottom + 1 && box.bottom <= innerHeight, page: document.scrollingElement.scrollTop + document.scrollingElement.scrollLeft }
+})
+async function checkViewerScrolling(page) {
+  const start = await viewerGeometry(page)
+  assert(start.scrollHeight > start.clientHeight + 200 && start.inside, 'viewer editor bounded by the dialog: ' + JSON.stringify(start))
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.wheel({ deltaY: 400 })
+  await until(async () => (await viewerGeometry(page)).scrollTop > 0, 'wheel scrolls the viewer text')
+  await page.mouse.wheel({ deltaY: -2000 })
+  await until(async () => (await viewerGeometry(page)).scrollTop === 0, 'wheel back to the top')
+  await page.click('[data-file-viewer] [data-file-viewer-wrap]')
+  await until(async () => { const now = await viewerGeometry(page); return now.scrollWidth > now.clientWidth + 500 }, 'unwrapped long line overflows the scroller')
+  await page.mouse.move(start.x, start.y)
+  await page.mouse.wheel({ deltaX: 400 })
+  await until(async () => (await viewerGeometry(page)).scrollLeft > 0, 'horizontal wheel scrolls the viewer text')
+  assert.equal((await viewerGeometry(page)).page, 0, 'page not scrolled')
+}
+
 async function pass(page, mode) {
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('VIEWER-DONE'), { polling: 100 })
   await openMenu(page, 'notes.txt#L2-L3')
@@ -126,6 +151,7 @@ async function pass(page, mode) {
   await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
   assert(await focused('[data-file-viewer] .cm-content'), 'Shift+Tab from the first control reaches the text')
   await shot(page, `viewer-text-${mode}`)
+  await checkViewerScrolling(page)
   await close(page)
 
   await view(page, 'README.md')
