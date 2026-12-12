@@ -85,7 +85,8 @@ const ImageParts = memo(function ImageParts({ imageParts, keyPrefix }: { imagePa
     <div className="flex flex-wrap gap-2 mt-2">
       {imageParts.map((part, idx) => {
         return (
-          <ImageItem key={`${keyPrefix}-${part.inlineDataRef?.blobId || idx}`} part={part} label={t('timeline.attachments.image', { number: idx + 1 })} />
+          // A result may return the same content-addressed blob more than once.
+          <ImageItem key={`${keyPrefix}-${idx}-${part.inlineDataRef?.blobId || ''}`} part={part} label={t('timeline.attachments.image', { number: idx + 1 })} />
         )
       })}
     </div>

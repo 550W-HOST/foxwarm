@@ -2,7 +2,7 @@ import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayo
 import { createPortal } from 'react-dom'
 import { ChevronDown } from 'lucide-react'
 import { MENU_SURFACE_CLASS, SelectionMark } from './ContextMenu'
-import { clampAnchoredMenuHorizontally, menuPortalContainer, placeAnchoredMenuVertically, readHorizontalViewportBounds, useMenuDismissal } from './menuPositioning'
+import { clampAnchoredMenuHorizontally, menuPortalContainer, placeAnchoredMenuVertically, readHorizontalViewportBounds, useAnchorBox, useMenuDismissal } from './menuPositioning'
 import { reduceSelectKey, type SelectKeyInput } from './selectKeyboard'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 
@@ -172,13 +172,13 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
   useEffect(() => () => { if (typeaheadTimer.current !== null) window.clearTimeout(typeaheadTimer.current) }, [])
   useEffect(() => { if (disabled && open) close() }, [close, disabled, open])
 
-  useMenuDismissal({ open, menuRef: listRef, insideRefs: [triggerRef], onDismiss: close, escape: false, scrollAnchor: triggerRef })
+  useMenuDismissal({ open, menuRef: listRef, insideRefs: [triggerRef], onDismiss: close, escape: false })
+  // The list follows its trigger while open, for example when the page scrolls underneath.
+  const anchor = useAnchorBox(triggerRef.current, open)
 
   useLayoutEffect(() => {
-    const trigger = triggerRef.current
     const list = listRef.current
-    if (!open || !trigger || !list) return
-    const anchor = trigger.getBoundingClientRect()
+    if (!open || !anchor || !list) return
     const viewport = readHorizontalViewportBounds()
     const naturalWidth = Math.max(anchor.width, list.scrollWidth)
     const horizontal = clampAnchoredMenuHorizontally({ anchorLeft: anchor.left, anchorRight: anchor.right, menuWidth: naturalWidth, viewport, align: 'start' })
@@ -191,13 +191,14 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
       maxWidth: horizontal.maxWidth,
       maxHeight: Math.min(LIST_MAX_HEIGHT, vertical.maxHeight ?? LIST_MAX_HEIGHT),
     })
-    // Measure once per opening; the list keeps its place while it is open.
-  }, [open, triggerRef])
+  }, [open, anchor])
 
   // Keep the active option visible: centered when the list opens, nearest edge afterwards.
+  // Following the trigger doesn't scroll the list back to the active option.
+  const placed = placement !== null
   useLayoutEffect(() => {
     const list = listRef.current
-    if (!open || !placement || !list || active < 0) return
+    if (!open || !placed || !list || active < 0) return
     const option = list.querySelector<HTMLElement>(`[data-select-index="${active}"]`)
     if (!option) return
     if (scrollOnOpen.current) {
@@ -207,7 +208,7 @@ function SelectList({ triggerRef, triggerClass, content, variant, value, options
     }
     if (option.offsetTop < list.scrollTop) list.scrollTop = option.offsetTop
     else if (option.offsetTop + option.offsetHeight > list.scrollTop + list.clientHeight) list.scrollTop = option.offsetTop + option.offsetHeight - list.clientHeight
-  }, [active, open, placement])
+  }, [active, open, placed])
 
   const handleKey = (event: KeyboardEvent<HTMLButtonElement>) => {
     if (disabled) return

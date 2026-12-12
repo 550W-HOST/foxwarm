@@ -3,11 +3,9 @@ import { Download, File, Image as ImageIcon } from 'lucide-react'
 import { buildAgentFileDownloadUrl, buildPathDownloadUrl, requestAgentFileDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import type { ReplyFile } from './replyFiles'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
+import FileViewerDialog, { formatFileSize } from './FileViewerDialog'
 import type { ImageGalleryEntry } from './imageGallery'
 import { useI18n } from '../i18n/react'
-import { formatCount } from '../i18n/format'
-
-const sizeLabel = (size?: number) => size === undefined ? '' : size < 1024 ? `${formatCount(size)} B` : size < 1024 * 1024 ? `${formatCount(Math.round(size / 1024))} KB` : `${formatCount(size / 1024 / 1024, { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`
 
 /** Key of a delivered image in the Session's image gallery. */
 export const replyFileGalleryKey = (file: ReplyFile) => `reply:${file.deliveryId}`
@@ -69,14 +67,16 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
   const type = file.fileName.split('.').length > 1 ? file.fileName.split('.').at(-1)!.slice(0, 8).toUpperCase() : t('timeline.files.file')
   const Icon = image ? ImageIcon : File
   return <div role="listitem" className="reply-file-tile" data-delivery-id={file.deliveryId}>
-    <button type="button" className="reply-file-main" disabled={!image && pending} title={file.fileName} aria-label={image ? t('timeline.files.preview', { name: file.fileName }) : t('timeline.files.download', { name: file.fileName })} onClick={() => { if (image) setPreview(true); else void download() }}>
+    <button type="button" className="reply-file-main" title={file.fileName} aria-label={image ? t('timeline.files.preview', { name: file.fileName }) : t('timeline.files.view', { name: file.fileName })} onClick={() => setPreview(true)}>
       <span className="reply-file-thumbnail">{image && (file.sizeBytes === undefined || file.sizeBytes <= 8 * 1024 * 1024) && !previewFailed ? <img src={previewUrl} alt="" loading="lazy" onError={() => setPreviewFailed(true)} /> : <Icon size={28} className="text-fw-text-muted" />}</span>
       <span className="block truncate px-2 pt-1 text-xs text-fw-text-strong">{file.fileName}</span>
-      <span className="block truncate px-2 pb-1.5 pt-0.5 text-[11px] text-fw-text-muted">{[type, sizeLabel(file.sizeBytes)].filter(Boolean).join(' · ')}</span>
+      <span className="block truncate px-2 pb-1.5 pt-0.5 text-[11px] text-fw-text-muted">{[type, formatFileSize(file.sizeBytes)].filter(Boolean).join(' · ')}</span>
     </button>
-    {image ? <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} onClick={() => { void download() }}><Download size={15} /></button> : <Download size={14} className="pointer-events-none absolute right-2 top-2 text-fw-text-muted" aria-hidden="true" />}
+    <button type="button" disabled={pending} className="reply-file-download reply-file-icon-button" aria-label={t('timeline.files.download', { name: file.fileName })} title={t('timeline.files.download', { name: file.fileName })} onClick={() => { void download() }}><Download size={15} /></button>
     {error && <div role="alert" className="px-2 pb-2 text-[11px] text-fw-warning">{error}</div>}
-    {preview && <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />}
+    {preview && (image
+      ? <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />
+      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url, size: file.sizeBytes, mimeType: file.mimeType }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />)}
   </div>
 }
 

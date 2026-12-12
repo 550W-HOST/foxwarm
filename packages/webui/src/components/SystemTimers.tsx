@@ -6,7 +6,7 @@ import {
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { AlarmClock, Bot, ChevronRight, Code2, ExternalLink, ListFilter, MessageSquare, Pause, Pencil, Play, Search, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import Select from './Select'
 import {
   TIMER_OUTCOME_LABELS, TIMER_STATE_OPTIONS, buildTimerUpdate, filterTimers, formatTimerTime, lastTimerRun, orderTimers, timerAction,
@@ -263,7 +263,7 @@ function TimerInspector({ timer, owner, now, onInspectSession, onOpenSession, on
           </ol>
         ) : <p className="mt-2 text-xs text-fw-text-muted">{timer.mode === 'cron' ? t('systemTimers.inspector.notFired') : t('systemTimers.inspector.onceRemoved')}</p>}
       </section>
-      {run ? <JsonInspectorDialog title={t('systemTimers.inspector.scriptRun', { run: run.runId })} text={run.text} loading={run.loading} onClose={() => setRun(null)} /> : null}
+      {run ? <FileViewerDialog title={t('systemTimers.inspector.scriptRun', { run: run.runId })} content={{ kind: 'text', text: run.text, language: 'json', loading: run.loading }} onClose={() => setRun(null)} /> : null}
     </aside>
   )
 }

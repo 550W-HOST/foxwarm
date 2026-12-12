@@ -105,6 +105,8 @@ internal sealed partial class SessionOwner
     public IReadOnlyList<JsonObject> History() =>
         Entry.WithState(state => state.History.Snapshot()).Materialize();
 
+    internal SessionHistory HistorySnapshot() => Entry.WithState(state => state.History.Snapshot());
+
     public void EnableCommittedNotifications()
     {
         Compactor?.AttachIdleScheduling();

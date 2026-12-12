@@ -66,6 +66,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `chat` | The Chat frame: header, connection and history notices, find in chat, Code launch, usage totals, the sent version and debug dialogs |
 | `timeline` | Timeline cards: messages and their actions, time separators, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks |
 | `tools` | Tool cards, exec and file links, diffs and tool results |
+| `fileViewer` | The [file viewer](./webui-file-viewer.md) and the file-link menu |
 | `questions`, `approvals` | The question and approval dock, question cards and answer bubbles, approval state on tool cards |
 | `composer` | Input, attachments, speech input, slash commands, the model and effort selector, the execution Node picker |
 | `status` | Chat's status row: send and control progress, queued messages, running commands, the rotating playful captions |

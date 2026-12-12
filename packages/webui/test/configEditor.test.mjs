@@ -23,6 +23,7 @@ async function loadModule(entry, outfile) {
 }
 
 const schemas = await loadModule('src/yamlConfigSchemas.ts', 'schemas.cjs')
+const documentUris = await loadModule('src/yamlDocumentUris.ts', 'document-uris.cjs')
 const sharedSchemas = await loadModule(path.resolve(webuiRoot, '../shared/src/configSchemas.ts'), 'shared-schemas.cjs')
 
 after(async () => {
@@ -85,5 +86,5 @@ test('Agent rule layer schema accepts policy rules without caller selectors', ()
     [{ id: 'x', tool: 'exec', match: { sessionPattern: 'main/*' }, action: 'deny' }],
   ]
   for (const document of invalid) assert.equal(validate(document), false, JSON.stringify(document))
-  assert.equal(schemas.agentRulesYamlModelUri('docs writer'), 'inmemory://foxwarm/system/agents/docs%20writer/foxwarm-agent-rules.yaml')
+  assert.equal(documentUris.agentRulesYamlModelUri('docs writer'), 'inmemory://foxwarm/system/agents/docs%20writer/foxwarm-agent-rules.yaml')
 })

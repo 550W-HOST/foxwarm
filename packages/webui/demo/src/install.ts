@@ -1,4 +1,5 @@
 // Installs the demo fetch, WebSocket and image-source shims before the WebUI boots.
+import { disableRawFileView } from '../../src/nodeFiles'
 import { createDemoServer, showReadOnlyNotice, type DemoServer, type DemoSnapshot } from './mock'
 
 type Listener = (event: any) => void
@@ -117,6 +118,9 @@ export function installDemo(snapshot: DemoSnapshot): DemoServer {
   } as unknown as typeof WebSocket
   Object.assign(DemoWebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 })
   window.WebSocket = DemoWebSocket
+
+  // Open in new tab navigates to the raw file on the server, which the static site doesn't have.
+  disableRawFileView()
 
   // Images, file previews and other element sources do not go through fetch.
   const rewrite = (value: unknown) => typeof value === 'string' ? server.resourceUrl(value) ?? value : value

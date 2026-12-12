@@ -37,7 +37,7 @@ test('first-run welcome opens at its start and later rows rejoin bottom follow',
     const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
     await page.waitForSelector(editor); await page.focus(editor)
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
-    await page.keyboard.sendCharacter(raw.replaceAll('\n', '\r\n'))
+    await page.keyboard.sendCharacter(raw)
     await clickSaveModels(page)
     await until(async () => (await readFile(fixture.modelPath, 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === raw, 'first-run Models saved')
     // The mode choice creates the welcome; until then there is no Session.

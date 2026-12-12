@@ -130,6 +130,29 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
       await phone.close()
     }
 
+    // A file link's menu answers from the recorded files. Open in new tab would leave the
+    // recorded data for the static site, so the demo doesn't offer it.
+    await page.evaluate(() => localStorage.setItem('foxwarm_timeline_view_v1', 'detailed'))
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.evaluate(() => { location.hash = '#tab/chat:gallery/files' })
+    const fileLink = '[data-chat-timeline="committed"] a.foxwarm-code-link[data-code-label$="revenue-by-plan.png"]'
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-tool-card')].some(card => card.textContent.includes('revenue-by-plan.png')), { timeout: 15000 })
+    if (!await page.$(fileLink)) {
+      const card = await page.evaluateHandle(() => [...document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-tool-card')].find(card => card.textContent.includes('revenue-by-plan.png')))
+      await card.evaluate(element => element.scrollIntoView({ block: 'center' }))
+      await (await card.$('.foxwarm-tool-header-toggle')).click()
+    }
+    await page.waitForSelector(fileLink, { visible: true })
+    await page.$eval(fileLink, element => element.scrollIntoView({ block: 'center' }))
+    await page.click(fileLink)
+    await page.waitForFunction(() => { const view = document.querySelector('[role="menu"] [data-context-menu-key="view"]'); return view && !view.disabled }, { timeout: 5000 })
+    const menuKeys = await page.$$eval('[role="menu"] [data-context-menu-key]', items => items.map(item => item.dataset.contextMenuKey))
+    assert.deepEqual(menuKeys, ['view', 'code', 'download', 'copy'])
+    await page.click('[role="menu"] [data-context-menu-key="view"]')
+    await page.waitForFunction(() => document.querySelector('[data-image-preview] img')?.naturalWidth > 0, { timeout: 10000 })
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[data-image-preview]'))
+
     // A write action is refused with the read-only notice and changes nothing.
     await page.evaluate(() => { location.hash = '#tab/chat:gallery/markdown' })
     await page.waitForSelector('[role="textbox"][aria-label="Message"]')

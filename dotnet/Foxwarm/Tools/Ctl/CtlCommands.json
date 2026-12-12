@@ -529,7 +529,7 @@
           "type": "string",
           "kind": "rest",
           "required": true,
-          "help": "Message text: the rest of the command, with quotes kept."
+          "help": "Message text: the rest of the command. One quoted string is unquoted; other text is sent as written."
         },
         {
           "name": "allowReply",
@@ -1347,7 +1347,7 @@
           "name": "target",
           "type": "string",
           "kind": "positional",
-          "help": "What to open: overview (default), blocks, B#126, msg:B#126 or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Omit with --text-query or --vector-query."
+          "help": "What to open: overview (default), blocks, B#126, msg:B#126 or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Results name blocks whose raw span has a message, and each parent. Omit with --text-query or --vector-query."
         },
         {
           "name": "sessionId",
@@ -1359,7 +1359,7 @@
           "name": "vector_query",
           "type": "string",
           "kind": "flag",
-          "help": "Search earlier context by meaning and return matching source messages or block summaries."
+          "help": "Search earlier context by meaning and return matching source messages or block summaries. Items already in your active context are left out."
         },
         {
           "name": "limit",
@@ -1399,7 +1399,7 @@
           "name": "previewLength",
           "type": "number",
           "kind": "flag",
-          "help": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
+          "help": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. An opened B#N shows its own summary in full outside this budget. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
         },
         {
           "name": "contentFilter",
@@ -1440,7 +1440,7 @@
           "name": "text_query",
           "type": "string",
           "kind": "flag",
-          "help": "Literal text to find in archived messages of one Session, ignoring case. Reads a bounded range and reports its extent and older continuation. Do not combine with <target> or --vector-query."
+          "help": "Literal text to find in archived messages of one Session, ignoring case. Reads a bounded range and reports its extent and older continuation. Do not combine with <target> or --vector-query. Items already in your active context are left out."
         },
         {
           "name": "beforeSeq",
@@ -2981,7 +2981,7 @@
           "type": "string",
           "kind": "rest",
           "required": true,
-          "help": "Describe the image to generate or the edit to make."
+          "help": "Describe the image to generate or the edit to make: the rest of the command. One quoted string is unquoted; other text is used as written."
         },
         {
           "name": "imageIds",
@@ -3155,7 +3155,7 @@
           "type": "string",
           "kind": "rest",
           "required": true,
-          "help": "Message to deliver."
+          "help": "Message to deliver: the rest of the command. One quoted string is unquoted; other text is sent as written."
         }
       ]
     },
@@ -3490,7 +3490,7 @@
           "name": "message",
           "type": "string",
           "kind": "rest",
-          "help": "Message delivered on each trigger with `--action message` (the default)."
+          "help": "Message delivered on each trigger with `--action message` (the default): the rest of the command. One quoted string is unquoted; other text is kept as written."
         },
         {
           "name": "newSession",

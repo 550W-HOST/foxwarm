@@ -39,7 +39,8 @@ import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
 import { SessionQuestionsContext, useSessionQuestions } from '../sessionQuestionsState'
-import { QuestionDock } from './QuestionCard'
+import { QuestionCardRevealContext, QuestionDock } from './QuestionCard'
+import type { QuestionRecord } from '../sessionQuestions'
 import {
   CHAT_BOTTOM_FOLLOW_REJOIN_THRESHOLD_PX,
   CHAT_MESSAGE_ANCHOR_SELECTOR,
@@ -368,12 +369,18 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // its window was already requested and `loading` that Archive pages around it are loading.
   const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean } | null>(null)
   const pendingScrollToTrueTopRef = useRef(false)
+  // A question card to place once the turn navigation toward its message has mounted it.
+  const pendingQuestionRevealRef = useRef<string | null>(null)
+  // The pending reveal navigated to its card (it wasn't mounted). Like an exec-link jump, the card
+  // is placed in the commit that mounts it.
+  const questionRevealNavigatedRef = useRef(false)
   const modelRequestGateRef = useRef(createLatestRequestGate())
 
   useEffect(() => {
     pendingContextScrollbarNavigationRef.current = null
     pendingTurnNavigationRef.current = null
     pendingScrollToTrueTopRef.current = false
+    pendingQuestionRevealRef.current = null
   }, [sessionId])
 
   useEffect(() => {
@@ -711,6 +718,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     currentViewportGeometryRef.current = null
     // Reader input supersedes an exec-link jump still waiting for its counterpart.
     execJumpPendingRef.current = false
+    pendingQuestionRevealRef.current = null
   }, [])
 
   const handleBottomNavigation = useCallback(() => {
@@ -1249,9 +1257,11 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       return
     }
     // A detached reader's first mounted item stays mounted while later rows arrive, so rows
-    // above the reader are never removed under it.
+    // above the reader are never removed under it. A target window queued in the same commit
+    // (the question dock reveals from its own layout effect, before this one) wins.
     if (!shouldAutoScrollRef.current && timelineWindow.key === null && mounted.firstKey) {
-      setTimelineWindow({ key: mounted.firstKey, before: 0 })
+      const firstKey = mounted.firstKey
+      setTimelineWindow(current => current.key === null ? { key: firstKey, before: 0 } : current)
       return
     }
     if (!mounted.hiddenBefore && !mounted.hiddenAfter) return
@@ -1661,6 +1671,93 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }, 120)
   }, [historyMode, loadArchivePage, messages, scrollToTurn, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
 
+  // A question's timeline card, for the dock: left alone when fully visible, otherwise its top
+  // goes to the top of the visible timeline, below an overlaying header (the container's
+  // scroll-padding-top). The composer, with the dock, overlays the timeline's bottom. An
+  // attached reader is judged where the dock's resize is about to pin it. False when the card
+  // is not mounted.
+  const findQuestionCard = useCallback((questionId: string) => committedTimelineRef.current?.querySelector<HTMLElement>(`[data-ask-user-card="${CSS.escape(questionId)}"]`) ?? null, [])
+  const placeQuestionCard = useCallback((questionId: string): boolean => {
+    const container = messagesContainerRef.current
+    const card = findQuestionCard(questionId)
+    if (!container || !card) return false
+    const viewportTop = container.getBoundingClientRect().top
+    const offset = card.getBoundingClientRect().top - viewportTop
+    const inset = Math.max(8, parseFloat(getComputedStyle(container).scrollPaddingTop) || 0)
+    const composer = chatRootRef.current?.querySelector<HTMLElement>('.foxwarm-chat-composer')
+    const visibleBottom = composer
+      ? Math.min(container.clientHeight, composer.getBoundingClientRect().top + (parseFloat(getComputedStyle(composer).paddingTop) || 0) - viewportTop)
+      : container.clientHeight
+    const pinned = shouldAutoScrollRef.current ? Math.max(0, container.scrollHeight - container.clientHeight - container.scrollTop) : 0
+    if (offset - pinned >= inset && offset - pinned + card.offsetHeight <= visibleBottom) return true
+    leaveBottomFollow()
+    container.scrollTop += offset - inset
+    currentViewportGeometryRef.current = null
+    captureCurrentViewportState()
+    return true
+  }, [captureCurrentViewportState, findQuestionCard, leaveBottomFollow])
+  // The card is placed two frames after the request: the dock's resize reaches the Composer
+  // offset and the timeline's bottom spacer through ResizeObservers, and an attached reader is
+  // pinned to the new bottom before the card is judged. A card not mounted yet (a window
+  // mounting) is looked for again over the next frames. In active history the
+  // reveal ends if the card hasn't mounted within a few seconds (mounting the full timeline can
+  // take many frames), so it can't fire later on an unrelated update; Conversation keeps waiting
+  // for its Archive load.
+  const questionRevealFrameRef = useRef<number | null>(null)
+  const questionRevealDeadlineRef = useRef(0)
+  const scheduleQuestionPlacement = useCallback((questionId: string, attempts = 10) => {
+    if (questionRevealFrameRef.current !== null) window.cancelAnimationFrame(questionRevealFrameRef.current)
+    questionRevealFrameRef.current = window.requestAnimationFrame(() => {
+      questionRevealFrameRef.current = window.requestAnimationFrame(() => {
+        questionRevealFrameRef.current = null
+        if (pendingQuestionRevealRef.current !== questionId) return
+        if (!pendingTurnNavigationRef.current && placeQuestionCard(questionId)) pendingQuestionRevealRef.current = null
+        else if (historyMode === 'continuous' ? attempts > 0 : performance.now() < questionRevealDeadlineRef.current) scheduleQuestionPlacement(questionId, attempts - 1)
+        else if (historyMode !== 'continuous') pendingQuestionRevealRef.current = null
+      })
+    })
+  }, [historyMode, placeQuestionCard])
+  useEffect(() => () => { if (questionRevealFrameRef.current !== null) window.cancelAnimationFrame(questionRevealFrameRef.current) }, [])
+  const questionMessageIndex = useCallback((record: QuestionRecord) => messages.findIndex(message => record.callSeq !== undefined
+    ? message.__meta?.seq === record.callSeq
+    : !!record.toolCallId && !!message.parts?.some(part => part.functionCall?.id === record.toolCallId)), [messages])
+  // A card outside the mounted rows is reached the way the turn rail and exec links reach a
+  // row: continuous history navigates to its message's seq (loading Archive pages around it
+  // when needed); active history mounts the loaded message. The card is placed once mounted;
+  // reader input before then cancels it.
+  const revealQuestionCard = useCallback((record: QuestionRecord) => {
+    pendingQuestionRevealRef.current = null
+    questionRevealNavigatedRef.current = !findQuestionCard(record.id)
+    if (questionRevealNavigatedRef.current) {
+      const index = questionMessageIndex(record)
+      const seq = record.callSeq ?? messages[index]?.__meta?.seq
+      if (historyMode === 'continuous') {
+        if (typeof seq !== 'number') return
+        handleTurnNavigate(seq)
+      } else {
+        if (index < 0) return
+        leaveBottomFollow()
+        showTimelineAround(messages[index])
+        if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
+      }
+    }
+    pendingQuestionRevealRef.current = record.id
+    questionRevealDeadlineRef.current = performance.now() + 3000
+    if (historyMode !== 'continuous' || findQuestionCard(record.id)) scheduleQuestionPlacement(record.id)
+  }, [findQuestionCard, handleTurnNavigate, historyMode, leaveBottomFollow, messages, questionMessageIndex, scheduleQuestionPlacement, showFullTimeline, showTimelineAround])
+  useLayoutEffect(() => {
+    const questionId = pendingQuestionRevealRef.current
+    if (!questionId || pendingTurnNavigationRef.current || !findQuestionCard(questionId)) return
+    if (questionRevealNavigatedRef.current) {
+      if (placeQuestionCard(questionId)) pendingQuestionRevealRef.current = null
+    } else if (questionRevealFrameRef.current === null) scheduleQuestionPlacement(questionId)
+  }, [findQuestionCard, placeQuestionCard, scheduleQuestionPlacement, showFullTimeline, timelineMessages, timelineWindow, turnNavigationRevision])
+  const questionCards = useMemo(() => ({
+    // Active history after compaction no longer holds the asking message.
+    reachable: (record: QuestionRecord) => record.callSeq !== undefined && (historyMode === 'continuous' || questionMessageIndex(record) >= 0),
+    reveal: revealQuestionCard,
+  }), [historyMode, questionMessageIndex, revealQuestionCard])
+
   useEffect(() => {
     const content = messagesContentRef.current
     const container = messagesContainerRef.current
@@ -1940,6 +2037,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   return (
     <SessionQuestionsContext.Provider value={readOnlyQuestions ?? sessionQuestions}>
+    <QuestionCardRevealContext.Provider value={questionCards}>
     <ReviewBlockContext.Provider value={reviewBlock}>
     <div ref={chatRootRef} data-chat-session-id={sessionId} data-chat-surface={workbench ? undefined : surface} style={readOnly ? { ['--chat-composer-offset' as string]: '3rem' } : undefined} data-mobile-chat-ui={mobileUi || undefined} data-chat-connection-state={connectionState} data-compact-composer={compactComposer ? "true" : undefined} className="foxwarm-chat-root relative flex h-full flex-col overflow-hidden">
       {searchOpen && <style>{`::highlight(${searchHighlightName}) { background-color: #facc15; color: #171717; }`}</style>}
@@ -2295,6 +2393,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       )}
     </div>
     </ReviewBlockContext.Provider>
+    </QuestionCardRevealContext.Provider>
     </SessionQuestionsContext.Provider>
   )
 }, (prev, next) => (

@@ -44,6 +44,8 @@ export default function SimpleApp() {
   const [openChild, setOpenChild] = useState<SubtreeSession | null>(null)
   const [setupNonce, setSetupNonce] = useState(0)
   const [branding, setBranding] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
+  // Setup edits the browser name and icon only once the saved values are known.
+  const [brandingLoaded, setBrandingLoaded] = useState(false)
   const { subtree, reload } = useTopicSubtree(topicId)
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
   useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
@@ -92,7 +94,7 @@ export default function SimpleApp() {
   useEffect(() => {
     let active = true
     fetch(`${API_BASE_PATH}/webui/settings`).then(response => response.ok ? response.json() : null)
-      .then(data => { if (active && data) setBranding(normalizeWebUiBranding(data.settings)) }).catch(() => {})
+      .then(data => { if (active && data) { setBranding(normalizeWebUiBranding(data.settings)); setBrandingLoaded(true) } }).catch(() => {})
     return () => { active = false }
   }, [])
 
@@ -162,7 +164,7 @@ export default function SimpleApp() {
           </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             <Suspense fallback={<div className="flex h-full items-center justify-center text-sm text-fw-text-muted">{t('common.loading')}</div>}>
-              <SetupView tabRequest={setupRequest} webUiSettings={branding}
+              <SetupView tabRequest={setupRequest} webUiSettings={brandingLoaded ? branding : undefined}
                 onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setBranding)}
                 onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setBranding)} />
             </Suspense>

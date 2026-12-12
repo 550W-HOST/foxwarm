@@ -85,6 +85,12 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       return path ? `path:${path}` : null
     }
     if (!url.pathname.startsWith(`${apiBase}/`)) return null
+    // The file viewer and file-link menu read Node files through Code's read route; the demo
+    // has the recorded downloads of the Main server.
+    if (url.pathname === `${apiBase}/vscode-web/fs/read-file`) {
+      const path = url.searchParams.get('path')
+      return path ? `path:${path}` : null
+    }
     let path = url.pathname.slice(apiBase.length).replace(/\/download$/, '')
     const scoped = /^\/sessions\/[^/]+(\/blobs\/.+)$/.exec(path)
     if (scoped) path = scoped[1]
@@ -209,6 +215,12 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(query))
       return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(0, limit), hasMore: matches.length > limit })
     }
+    // A recorded file is a file; anything else is unavailable, which the file-link menu and viewer show.
+    if (path === '/vscode-web/fs/stat') {
+      const entry = snapshot.binary[`path:${url.searchParams.get('path') ?? ''}`]
+      return entry ? json({ type: 1, ctime: 0, mtime: 0, size: Math.floor(entry.base64.length * 3 / 4) }) : json({ error: 'File unavailable' }, 404)
+    }
+    if (path === '/vscode-web/fs/read-file') return json({ error: 'File unavailable' }, 404)
     const state = /^\/sessions\/([^/]+)\/state$/.exec(path)
     if (state) {
       const row = snapshot.rows[decodeURIComponent(state[1])]

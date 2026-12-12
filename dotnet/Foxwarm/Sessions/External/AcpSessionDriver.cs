@@ -17,6 +17,9 @@ internal sealed class AcpSessionDriver(
     // How long the agent may take to fetch the Foxwarm tools after its context opens.
     internal static TimeSpan ToolsTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
+    // How long a Foxwarm tool call waits for a required tool-surface report before it is refused.
+    internal static TimeSpan ToolSurfaceWait { get; set; } = TimeSpan.FromSeconds(10);
+
     // Replaces the profile budget in tests.
     internal static int? ToolBudgetOverride { get; set; }
 
@@ -26,6 +29,9 @@ internal sealed class AcpSessionDriver(
     private string? home;
     private string? contextId;
     private bool toolSurfaceReported;
+    private readonly TaskCompletionSource toolSurface = new(
+        TaskCreationOptions.RunContinuationsAsynchronously
+    );
     private bool toolCallBeforeReport;
     private int echoStart = -1;
     private string? lastMessageId;
@@ -82,6 +88,22 @@ internal sealed class AcpSessionDriver(
     }
 
     protected override void PrepareCheckpoint() => Checkpoint["contextId"] ??= ExternalId;
+
+    // The tool-surface report arrives on the agent's stdio, a tool call over HTTP; nothing orders
+    // the two, so a call can reach Foxwarm before the driver has read a report the agent already
+    // sent. The call waits outside the run lane, which the report's observation needs, until the
+    // report is accepted or the wait ends. Claude Code reports before its first model request, so a
+    // real call follows the report by at least a model round trip.
+    protected override async Task BeforeToolCallAsync(CancellationToken token)
+    {
+        if (!Profile.RequiresToolSurfaceReport || toolSurface.Task.IsCompleted)
+            return;
+        try
+        {
+            await toolSurface.Task.WaitAsync(ToolSurfaceWait, token);
+        }
+        catch (TimeoutException) { }
+    }
 
     // A Foxwarm tool call is admitted only after the agent reported an accepted tool surface.
     // A refused call also fails the turn at the next update.
@@ -359,7 +381,10 @@ internal sealed class AcpSessionDriver(
             await ObserveAsync(() =>
             {
                 if (Profile.ObserveNotification(method, parameters, Checkpoint))
+                {
                     toolSurfaceReported = true;
+                    toolSurface.TrySetResult();
+                }
                 return Task.CompletedTask;
             });
     }
@@ -392,11 +417,14 @@ internal sealed class AcpSessionDriver(
     private void RequireToolSurface()
     {
         if (toolCallBeforeReport || Profile.RequiresToolSurfaceReport && !toolSurfaceReported)
-            throw new ExternalRuntimeException(
-                DisplayName
-                    + " did not report its tool configuration before the model responded. The input outcome is unknown and will not be replayed automatically."
-            );
+            throw ToolSurfaceMissing();
     }
+
+    private ExternalRuntimeException ToolSurfaceMissing() =>
+        new(
+            DisplayName
+                + " did not report its tool configuration before the model responded. The input outcome is unknown and will not be replayed automatically."
+        );
 
     private async Task UpdateAsync(JsonObject update)
     {
@@ -587,6 +615,9 @@ internal sealed class AcpSessionDriver(
                 DisplayName
                     + " cancelled the turn. The input outcome is unknown and will not be replayed automatically."
             );
+        // A refused tool call fails the turn even when no output followed it.
+        if (toolCallBeforeReport)
+            throw ToolSurfaceMissing();
         // Fence admission before result publication and process termination.
         Manager.RuntimeCredentials.Retire(Run);
         await CommitTextAsync();

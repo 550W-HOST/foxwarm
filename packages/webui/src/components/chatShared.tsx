@@ -402,8 +402,10 @@ export const handleMarkdownLinkClick = (e: MouseEvent<HTMLDivElement>) => {
   }
 }
 
-export const IconToggleButton = ({ active, title, onClick, children }: { active: boolean; title: string; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) => (
+export const IconToggleButton = ({ active, title, onClick, children, ...attributes }: { active: boolean; title: string; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode; 'aria-label'?: string } & { [data: `data-${string}`]: string | boolean | undefined }) => (
   <button
+    type="button"
+    {...attributes}
     onClick={onClick}
     title={title}
     data-active={active}

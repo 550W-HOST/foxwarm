@@ -19,6 +19,7 @@ internal static class SessionQuestions
     internal const int MaxDescriptionLength = 1000;
     internal const int MaxAnswerTextLength = 8000;
     internal const int MaxNoteLength = 2000;
+    internal const int MaxContextLength = 8000;
     internal const int MaxOpen = 32;
     internal const int RetainedResolved = 20;
 
@@ -198,6 +199,26 @@ internal static class SessionQuestions
         return stored;
     }
 
+    /// <summary>
+    /// Validates the optional Markdown `context` of an ask: what the user weighs before
+    /// answering. Surrounding blank lines and trailing whitespace are dropped; blank is absent.
+    /// </summary>
+    internal static string? ParseContext(JsonNode? node)
+    {
+        if (node is null)
+            return null;
+        if (SessionWait.Text(node) is not { } text)
+            throw new InvalidDataException("context must be a string.");
+        text = Regex.Replace(text.TrimEnd(), @"\A(?:[ \t]*\r?\n)+", "");
+        if (text.Length == 0)
+            return null;
+        if (text.Length > MaxContextLength)
+            throw new InvalidDataException(
+                $"context is longer than {MaxContextLength.ToString(CultureInfo.InvariantCulture)} characters."
+            );
+        return text;
+    }
+
     internal static string? SecretName(JsonObject question) =>
         SessionWait.Text(question["secret"]?["name"]);
 
@@ -212,7 +233,9 @@ internal static class SessionQuestions
         string id,
         JsonArray questions,
         string? toolCallId,
-        bool waiting
+        bool waiting,
+        string? context = null,
+        long? callSeq = null
     )
     {
         if (Open(meta).Length >= MaxOpen)
@@ -226,8 +249,14 @@ internal static class SessionQuestions
             ["createdAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
             ["questions"] = questions.DeepClone(),
         };
+        if (context is not null)
+            record["context"] = context;
         if (!string.IsNullOrEmpty(toolCallId))
             record["toolCallId"] = toolCallId;
+        // The history message holding the asking ask_user call, where its timeline card is;
+        // absent for an ask from a ToolScript, which has no card of its own.
+        if (callSeq is not null)
+            record["callSeq"] = callSeq;
         if (waiting)
             record["afterAsk"] = "wait";
         Container(meta)["items"]!.AsArray().Add(record);
@@ -262,7 +291,12 @@ internal static class SessionQuestions
             ? $"Question {id} is no longer open; it was {Status(record)}."
             : $"Question {id} does not exist in this Session.";
 
-    /// <summary>Bounded list/catalog projection: open count, waiting flag and change revision.</summary>
+    /// <summary>
+    /// Bounded list/catalog projection: open count, waiting flag, change revision and the
+    /// question IDs the current wait lists (`waitingQuestionIds`, as the questions view reports
+    /// them). The IDs change whenever a question wait is declared or ends, including inside a
+    /// busy tool batch, where neither the revision nor the runtime state's wait changes.
+    /// </summary>
     internal static JsonObject? Projection(JsonObject meta)
     {
         if (meta["questions"] is not JsonObject)
@@ -280,6 +314,10 @@ internal static class SessionQuestions
             result["approvals"] = approvals;
         if (approvals > 0 || open.Any(record => waited.Contains(SessionWait.Text(record["id"]))))
             result["waiting"] = true;
+        if (waited.Length > 0)
+            result["waitingQuestionIds"] = new JsonArray(
+                waited.Take(MaxOpen).Select(id => (JsonNode?)JsonValue.Create(id)).ToArray()
+            );
         return result;
     }
 
@@ -590,6 +628,9 @@ internal static class SessionQuestions
     {
         var questions = record["questions"]!.AsArray().OfType<JsonObject>().ToArray();
         var builder = new StringBuilder();
+        // The context is Markdown written for the user; it leads, as it does in the WebUI.
+        if (SessionWait.Text(record["context"]) is { Length: > 0 } context)
+            builder.Append(context).Append("\n\n");
         builder.Append(questions.Length == 1 ? "Question:" : "Questions:");
         for (var index = 0; index < questions.Length; index++)
         {
@@ -650,6 +691,7 @@ internal static class SessionQuestions
                 || SessionWait.Text(record["id"]) is not { Length: > 0 } id
                 || !ids.Add(id)
                 || !Statuses.Contains(SessionWait.Text(record["status"]))
+                || record["context"] is { } context && SessionWait.Text(context) is null
                 || record["questions"] is not JsonArray { Count: > 0 } questions
                 || questions.Any(question =>
                     question is not JsonObject value || SessionWait.Text(value["question"]) is null

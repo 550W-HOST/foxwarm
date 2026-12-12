@@ -11,7 +11,7 @@ import {
   WEBHOOK_OUTCOME_LABELS, isLocalWebhookUrl, orderWebhooks, webhookActionLabel, webhookDeliveryTitle, webhookNeedsAttention,
   webhookOutcomeTone, webhookVerifyLabel, type WebhookDelivery, type WebhookRow,
 } from '../systemWebhooks'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import { copyTextToClipboard } from './chatShared'
 import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
@@ -181,7 +181,7 @@ function WebhookInspector({ webhook, now, onInspectSession, onOpenSession }: {
           </ol>
         ) : <p className="mt-2 text-xs text-fw-text-muted">{t('systemWebhooks.inspector.nothing')}</p>}
       </section>
-      {run ? <JsonInspectorDialog title={t('systemTimers.inspector.scriptRun', { run: run.runId })} text={run.text} loading={run.loading} onClose={() => setRun(null)} /> : null}
+      {run ? <FileViewerDialog title={t('systemTimers.inspector.scriptRun', { run: run.runId })} content={{ kind: 'text', text: run.text, language: 'json', loading: run.loading }} onClose={() => setRun(null)} /> : null}
     </aside>
   )
 }

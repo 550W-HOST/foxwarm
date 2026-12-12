@@ -33,7 +33,7 @@ function mockProvider() {
       if (key === 'fail') { response.writeHead(400, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: 'Synthetic invalid request.', type: 'invalid_request_error' } })); return }
       if (key === 'hold' && !held.released) { held.push(() => complete(final('DONE-hold'))); return }
       if (key === 'ask') {
-        if (!outputs.has('ask-colour')) return complete([functionCall('ask-colour', 'ask_user', { questions: [{ question: 'Which colour should the report use?', options: [{ label: 'Blue', recommended: true }, { label: 'Green' }] }] })])
+        if (!outputs.has('ask-colour')) return complete([functionCall('ask-colour', 'ask_user', { context: '**Brand guide:** blue is the house colour.', questions: [{ question: 'Which colour should the report use?', options: [{ label: 'Blue', recommended: true }, { label: 'Green' }] }] })])
         if (users.includes('Blue')) return complete(final('DONE-ask Blue'))
         return complete(final('waiting'))
       }
@@ -92,7 +92,7 @@ test('first run offers the mode choice, and the menu switches modes both ways', 
     const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
     await page.waitForSelector(editor); await page.focus(editor)
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
-    await page.keyboard.sendCharacter(modelsYaml(baseUrl).replaceAll('\n', '\r\n'))
+    await page.keyboard.sendCharacter(modelsYaml(baseUrl))
     await clickSaveModels(page)
 
     // After the first save: the choice, with Simple preselected. The choice creates the first topic.
@@ -331,6 +331,8 @@ test('topics, progress cards and one dock for the whole topic', async () => {
     // Answer the child's question from the topic's dock.
     await page.click(`[data-dock-item="question"][data-dock-item-session="${colour}"]`)
     assert.match(await page.$eval('[data-dock-item-owner]', element => element.textContent), /Asked by Pick a colour/)
+    // The child's card is in another Session, so its context stays in the topic's dock.
+    assert.match(await page.$eval('[data-question-dock] [data-question-context]', element => element.textContent), /Brand guide: blue is the house colour\./)
     await page.click('[data-question-dock] [data-question-option="Blue"]')
     await page.evaluate(() => [...document.querySelectorAll('[data-question-dock] button')].find(button => button.textContent === 'Submit')?.click())
     await said(colour, 'DONE-ask Blue')

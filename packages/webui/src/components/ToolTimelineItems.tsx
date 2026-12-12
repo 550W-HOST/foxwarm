@@ -2,7 +2,7 @@ import { memo, useCallback, useContext, useMemo, useState } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
 import { isAgentFolderNode } from '../codeFileLinks'
 import type { ReactNode } from 'react'
-import { FileJson, Download, Timer, Copy, Check } from 'lucide-react'
+import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon } from 'lucide-react'
 import {
   IconToggleButton,
   copyTextToClipboard,
@@ -29,7 +29,7 @@ import {
 } from './chatShared'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import { toolActivitySummary, toolActivityTarget } from '../../../shared/src/toolActivity'
 import { shouldUseStreamingToolPlaceholder } from '../../../shared/src/webuiToolRendering'
 import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
@@ -42,6 +42,7 @@ import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
 import { withLeadingExecLink } from './execLinks'
 import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
+import { useCodeLinkMenu } from './CodeLinkMenu'
 import ThreadLineButton from './ThreadLineButton'
 import { formatCompactDuration } from '../usageTiming'
 import type { SessionSearchMatch } from './chatSessionSearch'
@@ -345,8 +346,9 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
 }) {
   useI18n()
   const pathFade = useThreadCardOverflowFade<HTMLSpanElement>('right', collapsed)
+  const codeLinks = useCodeLinkMenu(onOpenCodeFile)
   const displayPath = typeof filePath === 'string' ? filePath : t('tools.pathUnavailable')
-  const canOpenCode = !collapsed && target !== null && typeof filePath === 'string' && !!onOpenCodeFile && (!!target || !!normalizeCodePath(filePath))
+  const canOpenCode = !collapsed && target !== null && typeof filePath === 'string' && !!codeLinks.activate && (!!target || !!normalizeCodePath(filePath))
   const layoutClass = collapsed
     ? 'foxwarm-tool-code-path-collapsed min-w-0 max-w-full truncate whitespace-nowrap'
     : 'min-w-0 max-w-full whitespace-normal break-words'
@@ -360,7 +362,8 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
   return (
     <span className={layoutClass}>
       {prefix}
-      <CodeFileLink label={displayPath} lines={definedLines} target={target ?? undefined} onOpen={onOpenCodeFile} className={pathClass}>{displayPath}</CodeFileLink>
+      <CodeFileLink label={displayPath} lines={definedLines} target={target} onActivate={codeLinks.activate!} className={pathClass}>{displayPath}</CodeFileLink>
+      {codeLinks.element}
     </span>
   )
 })
@@ -802,6 +805,17 @@ const renderToolScriptResultContent = (resp: FunctionResponse, expanded: boolean
   )
 }
 
+/** Collapsed-header mark for a result that carries images; the count is in its label. */
+const ToolImageIndicator = ({ count }: { count: number }) => {
+  const label = t('tools.images', { count })
+  return (
+    <span data-tool-image-indicator={count} role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] tabular-nums text-fw-text-muted">
+      <ImageIcon aria-hidden="true" size={11} />
+      {count > 1 && <span aria-hidden="true">{count}</span>}
+    </span>
+  )
+}
+
 const ToolCallResponseItem = memo(function ToolCallResponseItem({
   call: storedCall,
   responses: storedResponses,
@@ -920,7 +934,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       return previewNode
     }
     if (imageParts.length > 0) {
-      return <div>{imageParts.length} image{imageParts.length > 1 ? 's' : ''}</div>
+      return <div>{t('tools.images', { count: imageParts.length })}</div>
     }
     return null
   }, [call, hideCollapsedContent, imageParts.length, responses])
@@ -971,6 +985,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
             : renderToolCallPreview(call, { partial: partialToolCall, purposeOnly: hideCollapsedContent, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths })}</div>}
           {viewButtons}
         </div>
+        {!expanded && imageParts.length > 0 && <ToolImageIndicator count={imageParts.length} />}
         {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('tools.duration')}><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
         <ReasoningTokenBadge badges={reasoningBadges} />
       </div>
@@ -1044,13 +1059,17 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
                       </div>
                     ) : null
                   })}
+
+                  {imageParts.length > 0 && (
+                    <ImageParts imageParts={imageParts} keyPrefix={`tool-pair-${call?.id || primaryName}`} />
+                  )}
                 </div>
               )}
             </div>
           )}
         </div>
       )}
-      {jsonSnapshot !== null && <JsonInspectorDialog text={jsonSnapshot} onClose={() => setJsonSnapshot(null)} />}
+      {jsonSnapshot !== null && <FileViewerDialog title="JSON" content={{ kind: 'text', text: jsonSnapshot, language: 'json' }} onClose={() => setJsonSnapshot(null)} />}
     </div>
   )
 })

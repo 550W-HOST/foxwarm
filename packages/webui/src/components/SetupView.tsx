@@ -1,5 +1,5 @@
 import MobilePageHeader from './MobilePageHeader'
-import ContextMenu, {type ContextMenuAnchorRect} from './ContextMenu'
+import ContextMenu from './ContextMenu'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Bell, Bot, CheckCircle2, KeyRound, Palette, Plug, RefreshCw, Settings, ShieldCheck, SlidersHorizontal, XCircle } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
@@ -7,7 +7,7 @@ import { buildModelSetupYaml, defaultModelsYaml, formFromPreset, readModelSetupF
 import ModelSetupFormPanel from './ModelSetupFormPanel'
 import { FoxwarmMark } from './FoxwarmMark'
 import { refreshModelOptions } from '../modelOptionsLoader'
-import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlConfigSchemas'
+import { APP_CONFIG_YAML_MODEL_URI, HOSTED_APP_CONFIG_YAML_MODEL_URI, MODELS_YAML_MODEL_URI } from '../yamlDocumentUris'
 import ContentHeader from './ContentHeader'
 import { useWorkbenchTabHeader } from './WorkbenchTabHeader'
 import SimpleCodeEditor from './SimpleCodeEditor'
@@ -22,6 +22,8 @@ import WebUiBrandingSettings, { type WebUiBrandingSettingsValue } from './WebUiB
 import PlatformModelsSection from './PlatformModelsSection'
 import { loadPlatformUsage, type PlatformUsage } from '../platformUsage'
 import { useI18n } from '../i18n/react'
+import SetupLoadState from './SetupLoadState'
+import { preloadYamlEditor } from '../codeEditor/loader'
 
 type SetupStatus = {
   oobe: boolean
@@ -154,7 +156,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   // MCP loads on first open and then stays mounted, keeping an open form across tab switches.
   const [mcpOpened, setMcpOpened] = useState(false)
   useEffect(() => { if (activeTab === 'mcp') setMcpOpened(true) }, [activeTab])
-  const [mobileOptions, setMobileOptions] = useState<ContextMenuAnchorRect | null>(null)
+  const [mobileOptions, setMobileOptions] = useState<HTMLElement | null>(null)
   const mobileOptionsRef = useRef<HTMLButtonElement>(null)
 
   const setupRootRef = useRef<HTMLDivElement | null>(null)
@@ -187,6 +189,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     void loadStatus()
   }
 
+  // The defaults are the starting text only when the server reports the file absent or empty:
+  // Models and Config render nothing editable until the first status load succeeds.
   const [rawModelsYaml, setRawModelsYaml] = useState(DEFAULT_MODELS_YAML)
   const [configYaml, setConfigYaml] = useState(DEFAULT_CONFIG_YAML)
   const [savingModels, setSavingModels] = useState(false)
@@ -312,6 +316,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
 
   useEffect(() => {
     void loadStatus()
+    // The editors mount once status arrives; start loading their support meanwhile.
+    preloadYamlEditor()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -610,10 +616,9 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           )}
           <h1 id="setup-first-run-title" className={`${showBrand ? 'mt-6' : ''} text-2xl font-semibold text-fw-text-strong`}>Connect a model</h1>
           <p className="mt-2 text-sm text-fw-text">Choose a service and add your API key. You can change this later in Setup.</p>
-          {loading && !status && <div className="mt-6 text-sm text-fw-text-muted">Loading…</div>}
-          {error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger">{error}</div>}
+          {status && error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger">{error}</div>}
           <section ref={modelsSectionRef} id="setup-panel-models" aria-labelledby="setup-first-run-title" data-setup-section="models" className="mt-6 flex flex-col">
-            {modelsBody}
+            {status ? modelsBody : <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />}
           </section>
         </div>
       </div>
@@ -622,7 +627,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
 
   return (
     <div ref={setupRootRef} className={`foxwarm-setup-root flex h-full min-h-0 flex-col bg-fw-canvas ${mobileHome ? 'mobile-page-root mobile-setup-page' : ''}`}>
-      {mobileHome ? <MobilePageHeader title="Settings" actions={<button ref={mobileOptionsRef} type="button" className="mobile-header-circle" aria-label="Settings sections" aria-haspopup="menu" aria-expanded={!!mobileOptions} onClick={() => setMobileOptions(mobileOptionsRef.current!.getBoundingClientRect())}><SlidersHorizontal size={20} /></button>} /> : (
+      {mobileHome ? <MobilePageHeader title="Settings" actions={<button ref={mobileOptionsRef} type="button" className="mobile-header-circle" aria-label="Settings sections" aria-haspopup="menu" aria-expanded={!!mobileOptions} onClick={() => setMobileOptions(mobileOptionsRef.current)}><SlidersHorizontal size={20} /></button>} /> : (
       <ContentHeader
         icon={<Settings className="h-5 w-5" />}
         title="Foxwarm Setup"
@@ -649,7 +654,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         }
       />
       )}
-      <ContextMenu open={!!mobileOptions} anchorRect={mobileOptions} preferredPlacement="bottom-end" onClose={() => {setMobileOptions(null);mobileOptionsRef.current?.focus({preventScroll:true})}} entries={[
+      <ContextMenu open={!!mobileOptions} anchor={mobileOptions} preferredPlacement="bottom-end" onClose={() => {setMobileOptions(null);mobileOptionsRef.current?.focus({preventScroll:true})}} entries={[
         {key:'appearance',label:'Appearance',checked:activeTab==='appearance',selection:'radio',icon:<Palette size={16}/>,onSelect:()=>activateTab('appearance')},
         {key:'models',label:'Models',checked:activeTab==='models',selection:'radio',icon:<Bot size={16}/>,onSelect:()=>activateTab('models')},
         {key:'config',label:'Config',checked:activeTab==='config',selection:'radio',icon:<SlidersHorizontal size={16}/>,onSelect:()=>activateTab('config')},
@@ -662,8 +667,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
 
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="flex min-h-0 w-full flex-1 flex-col">
-          {loading && !status && <div className="rounded-xl border border-fw-border bg-fw-surface p-4 text-sm text-fw-text dark:border-fw-border-muted dark:text-fw-text">Loading setup status…</div>}
-          {error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/30 dark:text-fw-danger">{error}</div>}
+          {/* Before the first status load, Models and Config show its progress or failure themselves. */}
+          {status && error && <div className="mt-4 rounded-xl border border-fw-danger-border bg-fw-danger-surface p-4 text-sm text-fw-danger dark:border-fw-danger-border/60 dark:bg-fw-danger-surface-strong/30 dark:text-fw-danger">{error}</div>}
 
           <div className="foxwarm-setup-body flex min-h-0 flex-1 flex-col overflow-hidden">
             <div className="foxwarm-setup-navigation shrink-0 border-b border-fw-border px-2 pt-2 dark:border-fw-border-muted">
@@ -806,7 +811,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
             <section ref={modelsSectionRef} id="setup-panel-models" role="tabpanel" aria-labelledby="setup-tab-models" data-setup-section="models" hidden={activeTab !== 'models'} className={`${activeTab === 'models' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto scroll-mt-4 p-4 md:p-5`}>
               {platform && <PlatformModelsSection usage={platform} />}
               {platformFailed && !platform && <div role="alert" className="mb-6 shrink-0 rounded-lg border border-fw-danger-border bg-fw-danger-surface p-3 text-sm text-fw-danger">{t('platformModels.loadFailed')}</div>}
-              {modelsBody}
+              {status ? modelsBody : <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} />}
             </section>
 
             <section id="setup-panel-mcp" role="tabpanel" aria-labelledby="setup-tab-mcp" data-setup-section="mcp" hidden={activeTab !== 'mcp'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
@@ -829,6 +834,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
             </section>
 
             <section id="setup-panel-config" role="tabpanel" aria-labelledby="setup-tab-config" data-setup-section="config" hidden={activeTab !== 'config'} className={`${activeTab === 'config' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-5`}>
+              {!status ? <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} /> : <>
               <div className="foxwarm-setup-editor-section">
                 <div className="shrink-0">
                   <h2 className="text-base font-semibold text-fw-text-strong">App and channel settings</h2>
@@ -874,6 +880,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
                 {weixinMessage && <div className="mt-3 text-sm text-fw-text">{weixinMessage}</div>}
                 {weixinQrSrc && <img src={weixinQrSrc} alt="Weixin login QR code" className="mt-4 h-56 w-56 rounded-lg border border-fw-border bg-fw-surface object-contain p-2 dark:border-fw-border" />}
               </details>}
+              </>}
             </section>
 
             <section id="setup-panel-authorization" role="tabpanel" aria-labelledby="setup-tab-authorization" data-setup-section="authorization" hidden={activeTab !== 'authorization'} className={`${activeTab === 'authorization' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-5`}>

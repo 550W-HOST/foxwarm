@@ -76,9 +76,9 @@ try {
     await page.focus(editor)
     await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
     await page.keyboard.press('Backspace')
-    await page.keyboard.sendCharacter(text.replaceAll('\n', '\r\n'))
+    await page.keyboard.sendCharacter(text)
     await page.waitForFunction(expected => {
-      const lines = [...document.querySelectorAll('[aria-label="Tool authorization YAML editor"] .view-line')]
+      const lines = [...document.querySelectorAll('[aria-label="Tool authorization YAML editor"] .cm-line')]
       return lines.length > 0 && lines.map(line => line.textContent).join('\n').replace(/\u00a0/g, ' ').trim() === expected.trim()
     }, { timeout: 10000 }, text)
   }
@@ -131,7 +131,7 @@ try {
 
   // Reload replaces the edits with the active policy, and a save from it is accepted.
   await page.click('[data-authorization-reload]')
-  await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="Tool authorization YAML editor"] .view-line')].some(line => line.textContent?.replace(/\u00a0/g, ' ').includes('installed by an Agent')), { timeout: 10000 })
+  await page.waitForFunction(() => [...document.querySelectorAll('[aria-label="Tool authorization YAML editor"] .cm-line')].some(line => line.textContent?.replace(/\u00a0/g, ' ').includes('installed by an Agent')), { timeout: 10000 })
   assert.equal(await page.$('[data-save-feedback="authorization"]'), null)
   const reopened = tightened.replace('defaultAction: deny', 'defaultAction: allow')
   await replaceEditorText(reopened)

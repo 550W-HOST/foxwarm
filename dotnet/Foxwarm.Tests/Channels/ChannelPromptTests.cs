@@ -188,6 +188,30 @@ public sealed class ChannelPromptTests
     }
 
     [Fact]
+    public async Task Question_context_leads_the_channel_text_and_keeps_the_choices()
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync();
+        var channels = Attach(f);
+        await f.Manager.AskUserAsync(
+            f.Owner,
+            new JsonObject
+            {
+                ["context"] =
+                    "**Plan:** move the data first.\n\n- PostgreSQL is shared\n- SQLite is local",
+                ["questions"] = new JsonArray(Question()),
+            },
+            "call-context"
+        );
+        await Until(() => channels.Text.Count == 1 && channels.Prompts.Count == 1);
+        const string text =
+            "**Plan:** move the data first.\n\n- PostgreSQL is shared\n- SQLite is local\n\nQuestion:\n\nWhich database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite\n\nReply to answer.";
+        Assert.Equal(text, channels.Text.Single());
+        var prompt = channels.Prompts.Single();
+        Assert.Equal(text, prompt.Text);
+        Assert.Equal(2, prompt.Choices.Count);
+    }
+
+    [Fact]
     public void Secret_and_free_text_questions_have_no_choices()
     {
         JsonObject Record(JsonObject question) =>

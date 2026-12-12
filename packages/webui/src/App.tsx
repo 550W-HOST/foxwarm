@@ -514,6 +514,8 @@ function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true')
   const { sendKeyMode, setSendKeyMode, timelineView, setTimelineView, showUsageBadge, setShowUsageBadge, showUserMessageMetadata, setShowUserMessageMetadata, showInterAgentMessages, setShowInterAgentMessages, showCommentary, setShowCommentary, fullWidth, setFullWidth } = useChatPreferences()
   const [webUiSettings, setWebUiSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
+  // Setup edits the browser name and icon only once the saved values are known, never the empty defaults.
+  const [webUiSettingsLoaded, setWebUiSettingsLoaded] = useState(false)
   const codeFrames = useCodeFrames(request => {
     void requestEmbeddedCode(request, request).catch(error => {
       if (error instanceof Error && error.name === 'AbortError') return
@@ -654,6 +656,7 @@ function App() {
       }
       const data = await res.json()
       setWebUiSettings(normalizeWebUiBranding(data?.settings))
+      setWebUiSettingsLoaded(true)
     } catch (error) {
       console.warn('Failed to load WebUI settings', error)
     }
@@ -1895,7 +1898,7 @@ function App() {
             focusModelsRequest={focusModelsRequest}
             tabRequest={setupTabRequest}
             onFocusModelsRequestHandled={handleFocusModelsRequestHandled}
-            webUiSettings={webUiSettings}
+            webUiSettings={webUiSettingsLoaded ? webUiSettings : undefined}
             onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setWebUiSettings)}
             onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setWebUiSettings)}
           />

@@ -1202,10 +1202,45 @@ html[data-foxwarm-component-treatment="console"] .foxwarm-tool-header[data-tool-
   opacity: 1;
 }
 
+/* A Detailed reply's toolbar straddles the card's top edge. Hidden, it lets the pointer through to
+ * the text below it; it stays in the Tab order, and focus inside it shows it. */
+.foxwarm-assistant-action-toolbar {
+  pointer-events: none;
+}
+.foxwarm-assistant-message-card:is(:hover, :focus-within) > .foxwarm-assistant-action-toolbar {
+  pointer-events: auto;
+}
+
 @media (hover: none) {
   .foxwarm-user-action-buttons {
     opacity: 1;
   }
+
+  /* Sent version stays visible on touch; the message reference appears with a tap on the row. */
+  [data-search-row]:not(:hover, :focus-within) .foxwarm-user-action-buttons [data-message-reference-copy] {
+    visibility: hidden;
+  }
+}
+
+/* Conversation: the reasoning badge of a reply shows only while the Activity right before
+ * it is open. Both are sibling rows of one timeline, so the Activity's own disclosure
+ * attribute decides it without React state. Reply rows set the value for their subtree and
+ * every timeline resets it, so a timeline nested in a reply (CTX-BLOCK) decides for itself
+ * and Detailed/Grouped rows keep their badges. */
+.foxwarm-chat-timeline {
+  --foxwarm-conversation-reasoning-badge: initial;
+}
+
+[data-conversation-body] {
+  --foxwarm-conversation-reasoning-badge: none;
+}
+
+[data-timeline-activity][data-activity-expanded="true"] + [data-conversation-body] {
+  --foxwarm-conversation-reasoning-badge: block;
+}
+
+.foxwarm-reasoning-handoff-float {
+  display: var(--foxwarm-conversation-reasoning-badge, block);
 }
 
 :is(.foxwarm-tool-card, .foxwarm-context-block-card, [data-model-thread-card], .foxwarm-system-message-card):hover > .foxwarm-thread-line-button > .foxwarm-thread-line-stroke,
@@ -2431,13 +2466,13 @@ html .foxwarm-composer-attachment-chip[data-composer-block-selected] {
 
 /* Text-entry controls and the Select trigger share compact, legible workbench typography. The code
  * editor and its fallback retain their independent code-font contract. */
-html[data-foxwarm-theme] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea, .foxwarm-select):not(.monaco-editor *):not([data-editor-fallback] *) {
+html[data-foxwarm-theme] :is(input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]), select, textarea, .foxwarm-select):not(.foxwarm-code-editor *):not([data-editor-fallback] *) {
   border-radius: min(4px, var(--foxwarm-control-radius-px)) !important;
   font-size: var(--foxwarm-control-font-size-px) !important;
   font-weight: 400;
   color: var(--foxwarm-color-text) !important;
 }
-html[data-foxwarm-theme] :is(input, textarea):not(.monaco-editor *):not([data-editor-fallback] *)::placeholder {
+html[data-foxwarm-theme] :is(input, textarea):not(.foxwarm-code-editor *):not([data-editor-fallback] *)::placeholder {
   color: var(--foxwarm-color-text-muted) !important;
   opacity: 1;
 }
@@ -2446,7 +2481,7 @@ html[data-foxwarm-theme] .foxwarm-chat-composer-textarea {
   color: var(--foxwarm-color-text) !important;
 }
 @media (pointer: coarse) {
-  html[data-foxwarm-theme] :is(input, select, textarea, .foxwarm-chat-composer-textarea):not(.monaco-editor *):not([data-editor-fallback] *) { font-size: max(16px, var(--foxwarm-control-font-size-px)) !important; }
+  html[data-foxwarm-theme] :is(input, select, textarea, .foxwarm-chat-composer-textarea):not(.foxwarm-code-editor *):not([data-editor-fallback] *) { font-size: max(16px, var(--foxwarm-control-font-size-px)) !important; }
 }
 
 .foxwarm-select-sizer::before { content: attr(data-label); }

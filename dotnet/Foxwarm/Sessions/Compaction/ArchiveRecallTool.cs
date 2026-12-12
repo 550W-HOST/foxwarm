@@ -24,11 +24,11 @@ internal static class ArchiveRecallTool
                       },
                       "target": {
                         "type": "string",
-                        "description": "What to open: overview (default), blocks, B#126, msg:B#126, or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Omit when using text_query or vector_query."
+                        "description": "What to open: overview (default), blocks, B#126, msg:B#126 or msg#10637-10680. block#126 is also accepted. Message numbers are Archive sequences, not active-history indices. Results name blocks whose raw span has a message, and each parent. Omit with text_query or vector_query."
                       },
                       "vector_query": {
                         "type": "string",
-                        "description": "Search earlier context by meaning and return matching source messages or block summaries."
+                        "description": "Search earlier context by meaning and return matching source messages or block summaries. Items already in your active context are left out."
                       },
                       "limit": {
                         "type": "number",
@@ -56,7 +56,7 @@ internal static class ArchiveRecallTool
                       },
                       "previewLength": {
                         "type": "number",
-                        "description": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
+                        "description": "Total character budget for preview text. Omit or use 0 for the default; other values are bounded to 1,000–20,000. An opened B#N shows its own summary in full outside this budget. ToolScript exact-message reads return complete canonical JSON within ToolScript data limits."
                       },
                       "contentFilter": {
                         "type": "string",
@@ -85,7 +85,7 @@ internal static class ArchiveRecallTool
                       },
                       "text_query": {
                         "type": "string",
-                        "description": "Literal text to find in archived messages of one Session, ignoring case. Reads a bounded range and reports its extent and older continuation. Do not combine with target or vector_query."
+                        "description": "Literal text to find in archived messages of one Session, ignoring case. Reads a bounded range and reports its extent and older continuation. Do not combine with target or vector_query. Items already in your active context are left out."
                       },
                       "beforeSeq": {
                         "type": "number",
@@ -173,10 +173,11 @@ internal static class ArchiveRecallTool
         string id,
         Target target,
         IReadOnlyList<ArchiveMessageRecord> records,
-        ArchiveStats stats
+        ArchiveStats stats,
+        string? coverage
     )
     {
-        return new JsonObject
+        var result = new JsonObject
         {
             ["kind"] = "exact-archive-messages",
             ["sessionId"] = id,
@@ -204,6 +205,10 @@ internal static class ArchiveRecallTool
                 ["count"] = stats.Count,
             },
         };
+        // One line per run of messages with the same covering blocks.
+        if (coverage is not null)
+            result["coverage"] = coverage;
+        return result;
     }
 
     public static async Task<JsonObject> ExecuteAsync(
@@ -335,7 +340,13 @@ internal static class ArchiveRecallTool
                             sourceAllowed: id =>
                                 manager.VectorCanonicalSourceAllowed(id, scope.Options),
                             filterSources: true,
-                            strict: true
+                            strict: true,
+                            // Labels only: the window already holds the rows selected
+                            // outside the caller's active context.
+                            navigation: new RecallNavigation(
+                                manager.ArchiveReader,
+                                RecallActiveContext.For(source)
+                            )
                         );
                         if (selected.Sources.Count != page.Length)
                             throw new InvalidDataException(
@@ -357,7 +368,11 @@ internal static class ArchiveRecallTool
                             bounded: true,
                             sourceAllowed: id =>
                                 manager.VectorCanonicalSourceAllowed(id, scope.Options),
-                            filterSources: true
+                            filterSources: true,
+                            navigation: new RecallNavigation(
+                                manager.ArchiveReader,
+                                RecallActiveContext.For(source)
+                            )
                         );
                         window = source.RecallWindows.Add(
                             fingerprint,
@@ -396,6 +411,8 @@ internal static class ArchiveRecallTool
                         ["fullAvailable"] = false,
                         ["bounded"] = true,
                     };
+                    if (args["cursor"] is null)
+                        response["omittedActive"] = selected.OmittedActive;
                     if (!windowComplete)
                         response["nextCursor"] = RecallWindowStore.Cursor(
                             window,
@@ -415,16 +432,23 @@ internal static class ArchiveRecallTool
                     scope.SessionId,
                     args,
                     args["preferBlocks"]?.GetValue<bool>() == true,
-                    sourceAllowed: id => manager.VectorCanonicalSourceAllowed(id, scope.Options)
+                    sourceAllowed: id => manager.VectorCanonicalSourceAllowed(id, scope.Options),
+                    navigation: new RecallNavigation(
+                        manager.ArchiveReader,
+                        RecallActiveContext.For(source)
+                    )
                 );
+                var omitted = RecallNavigation.Notice(result.OmittedActive);
                 return Output(
                     semanticRenderer.RenderItems(
                         result.Items,
                         "",
                         matched =>
                             $"Recall {result.SearchLabel} for `{query}` ({scope.Scope}; source archive ranges loaded before preview) - showing {matched} unique source group(s) from {result.HitCount} ranked source group(s).",
-                        "No archived source messages or blocks found for this vector_query.",
-                        result.Notices,
+                        omitted is null
+                            ? "No archived source messages or blocks found for this vector_query."
+                            : "No archived source messages or blocks outside your active context found for this vector_query.",
+                        omitted is null ? result.Notices : [omitted, .. result.Notices],
                         maxItems: pageSize
                     )
                 );
@@ -447,7 +471,13 @@ internal static class ArchiveRecallTool
                     throw new InvalidOperationException(
                         "Archive identity changed; retry the lookup."
                     );
-                var result = Literal(archive, existing.Id, args, cancellationToken);
+                var result = Literal(
+                    archive,
+                    existing.Id,
+                    args,
+                    RecallActiveContext.For(source),
+                    cancellationToken
+                );
                 await manager.AuthorizeToolAsync(
                     source,
                     new("recall", "builtin", "recall", args),
@@ -523,20 +553,29 @@ internal static class ArchiveRecallTool
             }
             if (target.Kind == "blocks")
             {
-                var frontier = reader.Frontier(reader.Topology());
-                var items = frontier
-                    .Select(row => reader.Block(row.Id))
-                    .OfType<ArchiveBlockRecord>()
-                    .Select(block => ArchiveContextReader.BlockItem(block, id))
+                var index = new ArchiveTopologyIndex(reader.Topology());
+                var frontier = index.Frontier;
+                var items = reader
+                    .Blocks(frontier.Select(row => row.Id).ToArray())
+                    .Select(frontierBlock =>
+                        ArchiveCoverage.ListItem(
+                            ArchiveContextReader.HydrateBlock(owner.Archive, frontierBlock),
+                            index.Interleaved(
+                                index.Row(frontierBlock.Id)
+                                    ?? ArchiveCoverage.Topology(frontierBlock)
+                            )
+                        )
+                    )
                     .ToArray();
                 return Output(
-                    renderer.RenderItems(
-                        items,
-                        $"Current CTX-BLOCK frontier for session `{id}`, sorted by message range.",
-                        matched => $"{matched} of {frontier.Count} top-level blocks.",
-                        "No current CTX-BLOCK frontier blocks matched this lookup.",
-                        [Advice("overview")]
-                    )
+                    BlockListRenderer(args, items.Length)
+                        .RenderItems(
+                            items,
+                            $"Current CTX-BLOCK frontier for session `{id}`, sorted by message range.",
+                            matched => $"{matched} of {frontier.Count} top-level blocks:",
+                            "No current CTX-BLOCK frontier blocks matched this lookup.",
+                            [Advice("overview")]
+                        )
                 );
             }
             ArchiveBlockRecord? block = null;
@@ -561,45 +600,59 @@ internal static class ArchiveRecallTool
                 if (target.Kind == "raw-block")
                     target = new("messages", block.RawStartSeq, block.RawEndSeq);
             }
+            // The caller's active context maps through its own lineage caps, so reading a
+            // parent names the inherited rows the caller still has in context.
+            var coverage = new ArchiveCoverage(owner.Archive, RecallActiveContext.For(source));
             if (target.Kind == "block" && block is not null)
             {
-                var own = ArchiveContextReader.BlockItem(block, id);
-                var context =
-                    $"CTX-BLOCK B#{block.Id} L{block.Level} for session `{id}`. Raw range msg#{block.RawStartSeq}-{block.RawEndSeq}.";
+                var index = new ArchiveTopologyIndex(reader.Topology());
+                IReadOnlyList<ArchiveBlockTopology> Interleaved(ArchiveBlockRecord value) =>
+                    index.Interleaved(index.Row(value.Id) ?? ArchiveCoverage.Topology(value));
+                var own = ArchiveContextReader.HydrateBlock(owner.Archive, block);
+                // The block's own summary is always complete; the preview budget covers its children.
+                var lead =
+                    ArchiveCoverage.ListItem(own, Interleaved(own)).Heading.TrimEnd(':')
+                    + (own.FrictionScore is int score ? $" frictionScore={score}" : "")
+                    + (block.SessionId != id ? $" (inherited from `{block.SessionId}`)" : "")
+                    + $" in session `{id}`.\n"
+                    + coverage.Placement(block)
+                    + "\n\n"
+                    + block.Summary
+                    + "\n\n";
                 if (block.SourceKind == "block")
                 {
                     var children = reader.Children(block);
-                    var max = Math.Max(1, 20000 / renderer.Budget);
-                    var shown = children.Take(max).ToArray();
-                    var notices = new List<string> { Advice($"msg:B#{block.Id}", "blocks") };
-                    if (shown.Length < children.Count)
-                        notices.Add(
-                            $"Child list capped at {shown.Length} of {children.Count}: count × previewLength exceeds 20000. Open a child B#N or lower previewLength."
-                        );
-                    var items = new[] { own }
-                        .Concat(shown.Select(block => ArchiveContextReader.BlockItem(block, id)))
+                    var items = children
+                        .Select(child =>
+                            ArchiveCoverage.ListItem(
+                                ArchiveContextReader.HydrateBlock(owner.Archive, child),
+                                Interleaved(child)
+                            )
+                        )
                         .ToArray();
                     return Output(
-                        renderer.RenderItems(
-                            items,
-                            context,
-                            _ => "Block summary and immediate child blocks (source order):",
-                            "No block summaries matched the requested filters.",
-                            notices
-                        )
+                        lead
+                            + BlockListRenderer(args, items.Length)
+                                .RenderItems(
+                                    items,
+                                    "",
+                                    _ => $"{children.Count} child blocks, source order:",
+                                    "No child blocks matched the requested filters.",
+                                    [Advice($"msg:B#{block.Id}")]
+                                )
                     );
                 }
                 var messages = reader.Messages(block.SourceStart, block.SourceEnd);
                 return Output(
-                    renderer.RenderItems(
-                        new[] { own }
-                            .Concat(messages.Select(record => renderer.ArchivedMessage(record, id)))
-                            .ToArray(),
-                        context,
-                        _ => $"Block summary and {messages.Count} source messages:",
-                        "No selected context matched the requested filters.",
-                        [Advice($"msg:B#{block.Id}", "blocks")]
-                    )
+                    lead
+                        + renderer.RenderItems(
+                            messages.Select(record => renderer.ArchivedMessage(record, id)).ToArray(),
+                            "",
+                            matched =>
+                                $"Showing {matched} of {messages.Count} messages in its raw span:",
+                            "No source messages matched the requested filters.",
+                            [Advice($"msg:B#{block.Id}")]
+                        )
                 );
             }
             if (block is null)
@@ -612,15 +665,32 @@ internal static class ArchiveRecallTool
                 );
             var records = reader.Messages(target.First, target.Last);
             var available = reader.Stats();
+            var labels = coverage.MessageLabels(records);
             if (programmatic)
-                return StructuredExact(id, target, records, available);
+                return StructuredExact(
+                    id,
+                    target,
+                    records,
+                    available,
+                    coverage.Summary(records, labels)?.Full
+                );
             var header =
                 $"Archived messages for session `{id}` at msg#{target.First}-{target.Last}.";
             if (block is not null)
-                header = $"Messages covered by CTX-BLOCK B#{block.Id}. " + header;
+                header =
+                    $"Raw span of CTX-BLOCK B#{block.Id}; other blocks' messages can interleave. "
+                    + header;
             return Output(
                 renderer.RenderItems(
-                    records.Select(record => renderer.ArchivedMessage(record, id)).ToArray(),
+                    records
+                        .Select(record =>
+                            renderer.ArchivedMessage(record, id) with
+                            {
+                                Section = labels.GetValueOrDefault(record.Seq)?.Full,
+                                CompactSection = labels.GetValueOrDefault(record.Seq)?.Compact,
+                            }
+                        )
+                        .ToArray(),
                     header,
                     matched => $"Showing {matched} of {records.Count} selected messages.",
                     $"No archived messages matched this lookup. Available message log: {(available.Count == 0 ? "none" : $"msg#{available.First}-{available.Last}")}.",
@@ -651,6 +721,7 @@ internal static class ArchiveRecallTool
         IArchiveSession archive,
         string id,
         JsonObject args,
+        RecallActiveContext? active,
         CancellationToken token
     )
     {
@@ -675,30 +746,54 @@ internal static class ArchiveRecallTool
         if (!options.ContainsKey("contentFilter"))
             options["contentFilter"] = query;
         var renderer = new ContextPreviewRenderer(options, 1000);
-        // One native effective Archive page bounds message decoding and matching.
+        // 100 examined messages outside the caller's active context bound decoding and
+        // matching; active rows are skipped without counting, within a fixed page cap.
         // Stop examination at the hit limit so older hits are reachable next time.
-        var candidates = archive.ReadEffectiveMessagesPage(null, before - 1, 100, descending: true);
-        var hits = new List<PreviewItem>();
+        var hits = new List<(PreviewItem Item, ArchiveMessageRecord Record)>();
         long? newest = null;
         long? oldest = null;
         var scanned = 0;
-        foreach (var record in candidates)
+        var skipped = 0;
+        var omitted = 0;
+        long? upper = before - 1;
+        for (var page = 0; page < LiteralPageLimit && scanned < 100 && hits.Count < limit; page++)
         {
-            token.ThrowIfCancellationRequested();
-            newest ??= record.Seq;
-            oldest = record.Seq;
-            scanned++;
-            var item = renderer.ArchivedMessage(record, id);
-            if (
-                !ContextPreviewRenderer
-                    .NormalizeSearch(item.Search)
-                    .Contains(query, StringComparison.OrdinalIgnoreCase)
-            )
-                continue;
-            hits.Add(item);
-            if (hits.Count == limit)
+            var candidates = archive.ReadEffectiveMessagesPage(null, upper, 100, descending: true);
+            if (candidates.Count == 0)
+                break;
+            foreach (var record in candidates)
+            {
+                token.ThrowIfCancellationRequested();
+                newest ??= record.Seq;
+                oldest = record.Seq;
+                upper = record.Seq - 1;
+                var inContext = active?.HasMessage(record) == true;
+                if (inContext)
+                    skipped++;
+                else
+                    scanned++;
+                var item = renderer.ArchivedMessage(record, id);
+                if (
+                    ContextPreviewRenderer
+                        .NormalizeSearch(item.Search)
+                        .Contains(query, StringComparison.OrdinalIgnoreCase)
+                )
+                {
+                    // Only an active hit the result filters would keep counts as left out.
+                    if (!inContext)
+                        hits.Add((item, record));
+                    else if (renderer.Passes(item.Search.Length == 0 ? item.Body : item.Search))
+                        omitted++;
+                }
+                if (hits.Count == limit || scanned == 100)
+                    break;
+            }
+            if (active is null)
                 break;
         }
+        var labels = new ArchiveCoverage(archive, active).MessageLabels(
+            hits.Select(hit => hit.Record).ToArray()
+        );
         var remaining =
             oldest is { } last && archive.ReadEffectiveMessagesPage(null, last - 1, 1).Count > 0;
         var next = (JsonObject)args.DeepClone();
@@ -708,22 +803,45 @@ internal static class ArchiveRecallTool
             ? "Older literal search: " + CtlCommandText.For("recall", next)
             : "No older messages remain in this Session's accessible Archive range.";
         var extent =
-            scanned == 0
+            scanned + skipped == 0
                 ? "No messages examined in the requested range."
-                : $"Examined {scanned} archived messages at seq #{oldest}–#{newest} (newest first).";
+                : $"Examined {scanned} archived messages at seq #{oldest}–#{newest} (newest first"
+                    + (skipped > 0 ? $"; skipped {skipped} in your active context" : "")
+                    + ").";
+        var notices = new List<string>();
+        if (RecallNavigation.Notice(omitted) is { } notice)
+            notices.Add(notice);
+        notices.Add(continuation);
         return Output(
             renderer.RenderItems(
-                hits,
+                hits.Select(hit =>
+                        hit.Item with
+                        {
+                            Section = labels.GetValueOrDefault(hit.Record.Seq)?.Full,
+                            CompactSection = labels.GetValueOrDefault(hit.Record.Seq)?.Compact,
+                        }
+                    )
+                    .ToArray(),
                 $"Literal Archive lookup in Session `{id}`. {extent}",
                 matched =>
                     $"{matched} matching source record(s) from {hits.Count} literal hit(s) in this bounded range.",
                 hits.Count == 0
-                    ? "No literal matches in the examined range."
+                    ? omitted > 0
+                        ? "No literal matches outside your active context in the examined range."
+                        : "No literal matches in the examined range."
                     : "Literal hits were excluded by the result filters.",
-                [continuation]
+                notices
             )
         );
     }
 
     private static JsonObject Output(string text) => new() { ["output"] = text };
+
+    // Bounds the pages a literal search reads while skipping the caller's active rows.
+    private const int LiteralPageLimit = 20;
+
+    // A block list's default budget shows each block's ID, level, spans and the start
+    // of its summary, so navigation needs no larger previewLength at each step.
+    private static ContextPreviewRenderer BlockListRenderer(JsonObject args, int count) =>
+        new(args, Math.Clamp(count * 320 + 400, 1000, 20000));
 }

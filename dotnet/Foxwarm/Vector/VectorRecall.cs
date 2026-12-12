@@ -10,7 +10,8 @@ internal sealed record StructuredVectorRecall(
     string SearchLabel,
     int HitCount,
     IReadOnlyList<string> Notices,
-    IReadOnlyList<JsonObject>? Candidates = null
+    IReadOnlyList<JsonObject>? Candidates = null,
+    int OmittedActive = 0
 );
 
 internal static class VectorRecall
@@ -59,6 +60,19 @@ internal static class VectorRecall
         return message;
     }
 
+    // The candidate kept in a cursor window remembers which rows this source showed.
+    private static JsonObject WithSelection(
+        JsonObject hit,
+        IReadOnlyList<ArchiveMessageRecord> rows
+    )
+    {
+        var copy = (JsonObject)hit.DeepClone();
+        copy["selected_seqs"] = new JsonArray(
+            rows.Select(row => (JsonNode?)JsonValue.Create(row.Seq)).ToArray()
+        );
+        return copy;
+    }
+
     private static JsonObject BlockSource(ArchiveBlockRecord block)
     {
         var message = block.ToMessage();
@@ -83,12 +97,14 @@ internal static class VectorRecall
         bool bounded = false,
         Action<JsonObject>? fallbackWarning = null,
         Func<string, bool>? sourceAllowed = null,
-        bool filterSources = false
+        bool filterSources = false,
+        RecallNavigation? navigation = null
     )
     {
         if (Trim(query).Length == 0)
             throw new InvalidDataException("Search query must be non-empty.");
-        var candidateLimit = Math.Max(limit * 4, 20);
+        // Leaving out active-context sources consumes candidates; keep some headroom.
+        var candidateLimit = Math.Max(limit * 4, 20) + (navigation?.Excludes == true ? 20 : 0);
         VectorSearchResult detailed;
         var unavailable = false;
         try
@@ -160,7 +176,8 @@ internal static class VectorRecall
             bounded,
             fallbackWarning,
             sourceAllowed,
-            filterSources
+            filterSources,
+            navigation: navigation
         );
         return selected with { SearchLabel = labelText };
     }
@@ -177,10 +194,14 @@ internal static class VectorRecall
         Action<JsonObject>? fallbackWarning = null,
         Func<string, bool>? sourceAllowed = null,
         bool filterSources = false,
-        bool strict = false
+        bool strict = false,
+        RecallNavigation? navigation = null
     )
     {
         var renderer = new ContextPreviewRenderer(filters ?? new(), 1000);
+        // A cursor page reuses its window's selection; only a new search leaves out
+        // the caller's active context.
+        var excluding = navigation?.Excludes == true && !strict;
         var items = new List<PreviewItem>();
         var sources = new JsonArray();
         var candidates = new List<JsonObject>();
@@ -214,6 +235,11 @@ internal static class VectorRecall
             var range = Range(hit);
             PreviewItem? item = null;
             JsonObject? source = null;
+            // In the caller's active context: counted as left out instead of shown.
+            var leftOut = false;
+            JsonObject? remembered = null;
+            // Not a match once the active rows are set aside, and not shown.
+            var dropped = false;
             var reason = "legacy-source-identity-unavailable";
             var key = Text(hit["source_family"] ?? hit["id"]);
             if (kind == "block" || modernFact)
@@ -228,6 +254,15 @@ internal static class VectorRecall
                 {
                     var block = ArchiveContextReader.HydrateBlock(archive, stored);
                     var own = ArchiveContextReader.BlockItem(block, readId);
+                    if (excluding && navigation!.IsActiveBlock(block.SessionId, block.Id))
+                    {
+                        // Only a block the filters would keep counts as left out.
+                        leftOut = renderer.Passes(own.Search);
+                        dropped = !leftOut;
+                    }
+                    var placement = navigation
+                        ?.ForBlock(resolvedSessionId, sourceId, block)
+                        .ParentLabel(block);
                     var facts =
                         (hit["matched_facts"] as JsonArray)?.OfType<JsonObject>().Take(3).ToArray()
                         ?? [];
@@ -252,6 +287,10 @@ internal static class VectorRecall
                     item = own with
                     {
                         Heading = $"[vector source session:{sourceId}] " + own.Heading,
+                        Navigation = placement is null ? null : "[" + placement.Full + "]",
+                        CompactNavigation = placement is null
+                            ? null
+                            : "[" + placement.Compact + "]",
                         Body = own.Body + (factText.Length == 0 ? "" : "\n\n" + factText),
                         Search =
                             own.Search
@@ -271,6 +310,7 @@ internal static class VectorRecall
                             ["startSeq"] = block.RawStartSeq,
                             ["endSeq"] = block.RawEndSeq,
                         },
+                        ["placement"] = placement?.Full,
                         ["messages"] = new JsonArray(BlockSource(block)),
                         ["matchedFacts"] = new JsonArray(
                             facts
@@ -321,8 +361,46 @@ internal static class VectorRecall
                         );
                     continue;
                 }
+                var activeCount = 0;
+                if (hit["selected_seqs"] is JsonArray chosen)
+                {
+                    // A cursor page shows the rows this window selected, nothing else.
+                    var seqs = chosen
+                        .Select(value => SessionWait.Number(value))
+                        .OfType<double>()
+                        .Select(value => (long)value)
+                        .ToHashSet();
+                    records = records.Where(record => seqs.Contains(record.Seq)).ToArray();
+                }
+                else if (excluding && records.Count > 0)
+                {
+                    // Filters, the selected window and the left-out count all use the
+                    // rows outside the caller's active context. A source whose matching
+                    // content is only in active rows is left out, not shown without it.
+                    var split = records.ToLookup(navigation!.IsActive);
+                    var active = split[true].ToArray();
+                    activeCount = active.Length;
+                    if (active.Length > 0)
+                    {
+                        var kept = split[false].ToArray();
+                        var keptMatches =
+                            kept.Length > 0
+                            && renderer.Passes(
+                                string.Join("\n\n", kept.Select(VectorRawWindow.SearchText))
+                            );
+                        if (!keptMatches)
+                        {
+                            leftOut = renderer.Passes(
+                                string.Join("\n\n", active.Select(VectorRawWindow.SearchText))
+                            );
+                            dropped = !leftOut && kept.Length == 0;
+                        }
+                        records = kept;
+                    }
+                }
                 var window =
-                    bounded && !filterSources
+                    leftOut || dropped ? new VectorRawSelection([], 0, 0, 0, [])
+                    : bounded && !filterSources
                         ? VectorRawWindow.Bounded(
                             archive,
                             rawRange.First,
@@ -330,12 +408,19 @@ internal static class VectorRecall
                             query,
                             Text(hit["chunk_text"])
                         )
-                        : VectorRawWindow.Select(records, query, Text(hit["chunk_text"]), filters);
+                    : hit["selected_seqs"] is JsonArray && records.Count > 0
+                        ? new VectorRawSelection(records, records[0].Seq, records[^1].Seq, 0, [])
+                    : VectorRawWindow.Select(records, query, Text(hit["chunk_text"]), filters);
+                if (activeCount > 0)
+                    window = window with { OmittedCount = window.OmittedCount + activeCount };
                 if (window.Records.Count > 0)
                 {
                     var messageItems = window
                         .Records.Select(record => renderer.ArchivedMessage(record, readId))
                         .ToArray();
+                    var coverage = navigation
+                        ?.ForMessages(resolvedSessionId, sourceId, window.Records)
+                        .Summary(window.Records);
                     key = Text(hit["source_family"]);
                     if (key.Length == 0)
                         key = $"vector:raw:{sourceId}:{rawRange.First}-{rawRange.Last}";
@@ -363,7 +448,9 @@ internal static class VectorRecall
                         DrillDown: ContextPreviewRenderer.ArchiveDrill(
                             readId,
                             $"msg#{window.FirstSeq}-{window.LastSeq}"
-                        )
+                        ),
+                        Navigation: coverage?.Full,
+                        CompactNavigation: coverage?.Compact
                     );
                     source = new()
                     {
@@ -381,9 +468,25 @@ internal static class VectorRecall
                                 .ToArray()
                         ),
                     };
+                    if (coverage is not null)
+                        source["coverage"] = coverage.Full;
+                    if (bounded)
+                        remembered = WithSelection(hit, window.Records);
+                }
+                else if (leftOut || dropped)
+                {
+                    key = Text(hit["source_family"]);
+                    if (key.Length == 0)
+                        key = $"vector:raw:{sourceId}:{rawRange.First}-{rawRange.Last}";
                 }
                 else if (reason != "archive-block-source-missing")
                     reason = "archive-message-source-missing";
+            }
+            if (leftOut || dropped)
+            {
+                if (seen.Add(key) && leftOut)
+                    navigation!.CountOmitted();
+                continue;
             }
             if (item is null)
             {
@@ -434,7 +537,7 @@ internal static class VectorRecall
             if (!seen.Add(key))
                 continue;
             items.Add(item);
-            candidates.Add(hit);
+            candidates.Add(remembered ?? hit);
             if (bounded)
             {
                 if (source is not null)
@@ -480,6 +583,14 @@ internal static class VectorRecall
             for (var index = 0; index < sources.Count; index++)
                 sources[index]!["rank"] = index + 1;
         }
-        return new(items, sources, "", hits.Count, notices, candidates);
+        return new(
+            items,
+            sources,
+            "",
+            hits.Count,
+            notices,
+            candidates,
+            navigation?.OmittedActive ?? 0
+        );
     }
 }

@@ -147,6 +147,7 @@ public sealed class QQBotButtonsTests
             f.Owner,
             new JsonObject
             {
+                ["context"] = "**Release 2** is staged.\n\n- Tests passed\n- Rollback is ready",
                 ["questions"] = new JsonArray(
                     new JsonObject
                     {
@@ -162,7 +163,15 @@ public sealed class QQBotButtonsTests
         );
         await Until(() => peer.Sent.Any(call => Buttons(call) is not null));
         var sent = peer.Sent.Single(call => Buttons(call) is not null);
-        Assert.Contains("Deploy now?", Text(sent));
+        // One Markdown message: the context, then the question, with the option buttons.
+        Assert.Equal("2", sent.Body["msg_type"]!.ToString());
+        var markdown = Text(sent);
+        Assert.StartsWith("**Release 2** is staged.", markdown);
+        Assert.Contains("- Rollback is ready", markdown);
+        Assert.True(
+            markdown.IndexOf("Rollback is ready", StringComparison.Ordinal)
+                < markdown.IndexOf("Deploy now?", StringComparison.Ordinal)
+        );
         Assert.Equal(
             new[] { "Deploy", "Wait" },
             Buttons(sent)!.Select(button => button!["action"]!["data"]!.GetValue<string>())
