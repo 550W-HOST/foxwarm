@@ -17,6 +17,7 @@ function replyFileResource(file: ReplyFile) {
     : buildPathDownloadUrl(file.downloadPath, { fileName: file.fileName, preview })
   const url = build(false)
   return {
+    url,
     previewUrl: build(true),
     sign: (signal?: AbortSignal) => file.location ? requestAgentFileDownloadUrl(url, signal) : requestPathDownloadUrl(url, signal),
   }
@@ -76,7 +77,7 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
     {error && <div role="alert" className="px-2 pb-2 text-[11px] text-fw-warning">{error}</div>}
     {preview && (image
       ? <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />
-      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url, size: file.sizeBytes, mimeType: file.mimeType }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />)}
+      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url: resource.url, size: file.sizeBytes, mimeType: file.mimeType }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />)}
   </div>
 }
 

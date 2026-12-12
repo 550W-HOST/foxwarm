@@ -95,7 +95,13 @@ public sealed class HostedWebUiFileDeliveryProcessTests
                             Call("report", "send_file", new() { ["filePath"] = "report.pdf" }),
                             Call("chart", "send_file", new() { ["filePath"] = "chart.png" }),
                             Call("vector", "send_file", new() { ["filePath"] = "vector.svg" }),
-                            Call("large", "send_file", new() { ["filePath"] = "large.bin" })
+                            Call("large", "send_file", new() { ["filePath"] = "large.bin" }),
+                            Call("render", "run_script", new()
+                            {
+                                ["summary"] = "Render the chart",
+                                ["code"] = "return {'inlineData': {'mimeType': 'image/png', 'data': args['png']}}",
+                                ["args"] = new JsonObject { ["png"] = Convert.ToBase64String(Png) },
+                            })
                         ),
                         _ => new JsonArray(
                             new JsonObject
@@ -158,10 +164,13 @@ public sealed class HostedWebUiFileDeliveryProcessTests
             await Task.Delay(200);
             history = JsonNode.Parse(await http.GetStringAsync("api/sessions/chat/history"))!.AsObject();
         }
-        var responses = history["messages"]!
+        var parts = history["messages"]!
             .AsArray()
             .OfType<JsonObject>()
             .SelectMany(message => message["parts"]?.AsArray().OfType<JsonObject>() ?? [])
+            .ToArray();
+        Assert.Contains(parts, part => (string?)part["toolUseId"] == "render" && part["inlineDataRef"] is JsonObject);
+        var responses = parts
             .Select(part => part["functionResponse"] as JsonObject)
             .OfType<JsonObject>()
             .Where(response => SessionWait.Text(response["name"]) == "send_file")
@@ -302,7 +311,7 @@ public sealed class HostedWebUiFileDeliveryProcessTests
                 var tiles = browser[view]!.AsArray().Select(tile => tile!.AsObject()).ToArray();
                 Assert.Equal(ids, tiles.Select(tile => (string)tile["id"]!).Order().ToArray());
                 Assert.Contains(tiles, tile => (string?)tile["label"] == "Preview chart.png" && tile["thumbnail"]!.AsArray().Any(width => (int)width! > 0));
-                Assert.Contains(tiles, tile => (string?)tile["label"] == "Download vector.svg");
+                Assert.Contains(tiles, tile => (string?)tile["label"] == "View vector.svg");
             }
             Assert.Equal(report, Convert.FromBase64String((string)browser["downloaded"]!));
             Assert.Empty(browser["errors"]!.AsArray());

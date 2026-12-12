@@ -43,6 +43,7 @@ try {
     return response.status
   }, input.token)
   if (status !== 200) throw new Error('Sign-in failed: ' + status)
+  await page.evaluate(() => localStorage.setItem('foxwarm_timeline_view_v1', 'detailed'))
 
   const open = async () => {
     await page.goto(input.origin + '/', { waitUntil: 'domcontentloaded' })
@@ -61,6 +62,35 @@ try {
   output.after = await open()
   await page.screenshot({ path: input.screenshot + '-after-reload.png' })
 
+  // A ToolScript image is a hosted blob, separate from the sent file's Agent-store thumbnail.
+  const script = '.foxwarm-tool-card:has([data-tool-image-indicator="1"]) .foxwarm-tool-header-toggle'
+  await page.waitForSelector(script)
+  await page.click(script)
+  await page.waitForFunction(() => {
+    const image = document.querySelector('.foxwarm-tool-card .foxwarm-image-item img')
+    return image?.naturalWidth > 0 && new URL(image.src).origin === location.origin
+  })
+
+  // Both source text and the binary fallback read the unsigned Agent file after reload.
+  await page.click('[data-reply-files] [aria-label="View vector.svg"]')
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer] .cm-content')?.textContent.includes('<svg'))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-file-viewer]', { hidden: true })
+  await page.click(`[data-reply-files] [aria-label="View ${input.download}"]`)
+  await page.waitForSelector('[data-file-viewer-kind="unsupported"]')
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-file-viewer]', { hidden: true })
+
+  // Simulate a preview refused by the front. The signed download is independent of this read.
+  await page.setRequestInterception(true)
+  const intercept = request => new URL(request.url()).pathname === '/api/agents/main/files'
+    ? request.respond({ status: 413 }) : request.continue()
+  page.on('request', intercept)
+  await page.click(`[data-reply-files] [aria-label="View ${input.download}"]`)
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-fallback]')?.textContent.includes('too large to preview'))
+  await page.setRequestInterception(false)
+  page.off('request', intercept)
+
   // The native download is the browser's own request: its URL comes from the download event.
   const cdp = await browser.target().createCDPSession()
   cdp.on('Browser.downloadWillBegin', event => {
@@ -69,7 +99,7 @@ try {
   })
   await cdp.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: input.downloads, eventsEnabled: true })
   requests.length = 0
-  await page.click(`[data-reply-files] [aria-label="Download ${input.download}"]`)
+  await page.click('[data-file-viewer-download]')
   await until(async () => (await readdir(input.downloads)).includes(input.download), 'the native download')
   output.downloaded = (await readFile(`${input.downloads}/${input.download}`)).toString('base64')
   output.downloadRequests = requests.slice()

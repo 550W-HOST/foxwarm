@@ -11,7 +11,7 @@ Projects delivered assistant files into visible, input-bounded reply grids indep
 
 - `buildReplyFileGroups(messages, sessionId)` — bounded receipt extraction, exact-target/success filtering, replay deduplication, legacy paired-intent compatibility, and source-span ownership. Recognizes direct/unified calls and structured ToolScript returns without reading stdout strings.
 - `ReplyFile`, `ReplyFileGroup` — display records; legacy size is absent rather than fabricated.
-- `ReplyFileGrid` — fixed-footprint, wrapping output file tiles, safe raster thumbnails/preview, and View for other files in the [shared file viewer](./webui-file-viewer.md) (reading the unsigned `/download?path` URL like the thumbnails); every tile has a Download button.
+- `ReplyFileGrid` — fixed-footprint, wrapping output file tiles, safe raster thumbnails/preview, and View for other files in the [shared file viewer](./webui-file-viewer.md) (reading the unsigned resource selected by `replyFileResource`, without the raster preview flag); every tile has a Download button.
 - `ReplyFileTile` — per-delivery thumbnail/error/download state; aborts pending signing requests on unmount and reports missing downloads without navigation.
 - `buildPathDownloadUrl` / `requestPathDownloadUrl` / `triggerBrowserDownload` — deployment-prefixed canonical resource URLs, action-time authenticated signature issuance, and native browser handoff.
 - `buildAgentFileDownloadUrl` / `requestAgentFileDownloadUrl` — the same for a version-2 store location: `/api/agents/{agent}/files?path=...` and issuance at its `/download` sibling. `replyFileResource` picks the pair from the receipt, so tiles, gallery entries and the expanded `send_file` download action render both receipt versions.
