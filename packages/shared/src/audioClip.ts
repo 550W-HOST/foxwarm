@@ -81,7 +81,7 @@ function wav(head: Uint8Array, length: number): number | undefined {
 const MPEG1_BITRATES = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
 const MPEG2_BITRATES = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
 
-function mp3(head: Uint8Array, tail: Uint8Array, length: number): AudioProbe | undefined {
+function mp3(head: Uint8Array, length: number): AudioProbe | undefined {
   let at = 0
   const tagged = head.length >= 10 && ascii(head, 0, 'ID3')
   if (tagged) {
@@ -330,7 +330,7 @@ export function inspectAudio(head: Uint8Array, tail: Uint8Array, length: number)
     if (ascii(head, 0, 'OggS')) return ogg(head, tail)
     if (ascii(head, 4, 'ftyp')) return mp4(head, tail, length)
     if (head[0] === 0x1a) return webm(head, tail)
-    return mp3(head, tail, length)
+    return mp3(head, length)
   } catch (error) {
     if (error instanceof RangeError) return undefined
     throw error

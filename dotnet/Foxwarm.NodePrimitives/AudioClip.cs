@@ -58,7 +58,7 @@ internal static class AudioClip
                 return Mp4(head, tail, length);
             if (head[..4].SequenceEqual(new byte[] { 0x1a, 0x45, 0xdf, 0xa3 }))
                 return WebM(head, tail, length);
-            return Mp3(head, tail, length);
+            return Mp3(head, length);
         }
         catch (Exception error)
             when (error
@@ -195,7 +195,7 @@ internal static class AudioClip
         return (bitrate, rate, samples, frame, mpeg1, bytes[at + 3] >> 6 == 3);
     }
 
-    private static Probe? Mp3(ReadOnlySpan<byte> head, ReadOnlySpan<byte> tail, long length)
+    private static Probe? Mp3(ReadOnlySpan<byte> head, long length)
     {
         var at = 0;
         var tagged = head.Length >= 10 && head[..3].SequenceEqual("ID3"u8);
