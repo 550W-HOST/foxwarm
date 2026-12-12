@@ -133,6 +133,7 @@ If models are configured and WebUI is open, the user can ask:
 | Connect outbound/inbound MCP, discover/call tools, or set up explicit instance replies | `mcp-management` |
 | Pair/bootstrap a Node, add disposable container Nodes, or run delegated development work on a Node | `node-setup` |
 | Coordinate dependent tool calls | `toolscript-automation` |
+| Operate desktop applications on a computer paired through the Foxwarm Node app | `desktop-control` |
 
 These skills own different workflows; their cross-links provide navigation rather than another copy of the same rules. Ask the agent to load the named skill, or run `ctl skill load access-control`.
 

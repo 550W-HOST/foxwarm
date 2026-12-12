@@ -17,7 +17,7 @@ The Foxwarm Node app lets Agents observe and operate the desktop of the computer
 
 ## Tools
 
-The descriptions in `DesktopToolCopy` are model-facing copy owned by the coordinator; names and schemas are the contract. Definitions are registered at every connection whether the toggle is on or not, so the advertised schema never depends on local state; readiness is reported per call.
+The descriptions in `DesktopToolCopy` are model-facing copy owned by the coordinator (approved 2026-12-12); names and schemas are the contract. The global skill `skills/desktop-control` teaches models the discovery and the `run_script` look-act-look loop. Definitions are registered at every connection whether the toggle is on or not, so the advertised schema never depends on local state; readiness is reported per call.
 
 | Tool | Arguments | Result |
 |---|---|---|

@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 namespace Foxwarm.NodeApp;
 
 // Definitions of the desktop_* tools: names and parameter schemas are the contract; the
-// descriptions are model-facing copy owned by the coordinator (draft until approved).
+// descriptions are model-facing copy owned by the coordinator (approved 2026-12-12).
 internal static class DesktopToolCopy
 {
     internal const string Status = "desktop_status";
@@ -26,7 +26,7 @@ internal static class DesktopToolCopy
         "Send mouse and keyboard input to this computer's desktop: one ordered group of 1 to 8 actions on the display a screenshot shows. Coordinates are pixels of that screenshot, origin at the top left. The whole group is checked before the first input; then the actions run in order and stop at the first failure, whose error says which actions were performed. Nothing is undone or retried, and no screenshot is taken: call desktop_screenshot to see the result. Before typing, make sure a screenshot shows the right field focused.";
 
     internal const string ActionFrame =
-        "frame of the desktop_screenshot whose pixels the coordinates refer to. A frame stops working when the display layout changes; take a new screenshot.";
+        "The frame of the desktop_screenshot whose pixels the coordinates refer to. A frame stops working when the display layout changes; take a new screenshot.";
 
     internal const string ActionList =
         "Actions in order, each with a type: move {x, y}; click and double_click {x, y, button?, modifiers?}; drag {x, y, toX, toY, button?, modifiers?} from (x, y) to (toX, toY); scroll {x, y, direction, amount?}; keypress {keys}; type {text}; wait {ms}. Up to 1024 characters of text per group.";
