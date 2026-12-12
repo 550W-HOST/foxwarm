@@ -163,6 +163,24 @@ try {
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('AUDIO-DONE'))
   await checkTimeline(page, 'dark')
 
+  // Two 11-minute clips pass the 20-minute request budget: the older clips get their omission
+  // marker, and the open page shows it without a reload.
+  const sendClip = async name => {
+    const clipPath = join(fixture.root, name); await writeFile(clipPath, wav(11 * 60, 4000))
+    const before = requests.length
+    await (await page.$('#file-upload')).uploadFile(clipPath)
+    await page.waitForSelector('[data-attachment-preview-ref][data-attachment-audio]')
+    await page.click('button[data-composer-action="send"]')
+    await until(async () => requests.length > before && !(await fixture.api('GET', route + '/history')).body.session?.busy, name + ' turn')
+  }
+  await sendClip('first-long.wav')
+  assert.equal(await page.$('[data-chat-timeline="committed"] [data-audio-omitted]'), null)
+  await sendClip('second-long.wav')
+  const omitted = () => page.evaluate(() => [...document.querySelectorAll('[data-chat-timeline="committed"] [data-audio-card]')]
+    .filter(card => card.querySelector('[data-audio-omitted]')).map(card => card.querySelector('.foxwarm-audio-card-name')?.textContent))
+  await until(async () => (await omitted()).includes('first-long.wav') && (await omitted()).includes('memo.wav'), 'omission marker on the open page')
+  assert(!(await omitted()).includes('second-long.wav'))
+
   // A model without audio input: the composer says the clip won't reach it.
   await fixture.save(models(false))
   await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
@@ -177,7 +195,7 @@ try {
   }
 
   assert.deepEqual(failures, [])
-  console.log(JSON.stringify({ result: 'Composer audio reaches the provider as input_audio, read audio returns in its tool result, and both play from audio cards, light and dark.' }))
+  console.log(JSON.stringify({ result: 'Composer audio reaches the provider as input_audio, read audio returns in its tool result, and both play from audio cards, light and dark; budget markers reach the open page.' }))
 } catch (error) {
   failed = true
   console.error('Main output:\n' + (fixture.output ?? ''))

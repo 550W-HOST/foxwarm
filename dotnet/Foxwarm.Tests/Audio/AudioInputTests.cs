@@ -537,9 +537,16 @@ public sealed class AudioInputTests
         // Twelve minutes each, at 100 bytes per second: two exceed the 20-minute budget.
         var first = AudioClipTests.Wav(720, rate: 100);
         var second = AudioClipTests.Wav(720, rate: 50);
+        long Version() => owner.Entry.WithState(state => state.HistoryVersion);
         await Turn(owner, Attachment("first.wav", first));
+        var appended = Version();
         await Turn(owner, Attachment("second.wav", second));
+        // Marking an already-published row is a history rewrite for observers; pure appends
+        // keep the version.
+        var marked = Version();
+        Assert.Equal(appended + 1, marked);
         await Turn(owner);
+        Assert.Equal(marked, Version());
 
         var requests = new List<JsonObject>();
         for (var index = 0; index < 3; index++)

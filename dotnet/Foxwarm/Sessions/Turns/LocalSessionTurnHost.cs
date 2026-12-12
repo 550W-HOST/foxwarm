@@ -933,7 +933,10 @@ public sealed partial class LocalSessionTurnHost
         if (updateLastMessageTime)
             stagedMeta["lastMessageTime"] = clock();
         stagedMeta["messageCount"] = stagedHistory.Count;
-        var stagedHistoryVersion = capturedHistoryVersion;
+        // Replacing already-published rows is a history rewrite: the new version tells observers
+        // that holding earlier seqs isn't enough. A pure append keeps the version.
+        var stagedHistoryVersion =
+            budgetMarks.Count > 0 ? capturedHistoryVersion + 1 : capturedHistoryVersion;
         var staged = new SessionSnapshot(
             state.Id,
             stagedHistory,
