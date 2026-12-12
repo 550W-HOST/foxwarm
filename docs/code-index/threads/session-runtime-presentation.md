@@ -16,7 +16,7 @@ A logical model request can contain several physical provider attempts. Retry co
 | Tool execution | Special-color working fox; Chat shows an eligible live caption when available, with resolved tool identity and Node in its accessible label and details |
 | Foreground compaction | Accent maintenance pose and planning/application phase |
 | Background compaction | Secondary maintenance detail; never replaces active foreground work |
-| Retry backoff | Warning retry pose and countdown/attempt count |
+| Retry backoff | Warning retry pose and countdown/attempt count, with [Retry now](#d-session-retry-now) beside it |
 | Final request failure | Danger/static failure pose |
 | Explicit wait | Warning sleeping fox and the remaining dependency kind/count |
 | Waiting on an `ask_user` question | Warning sleeping fox labelled as waiting for the user's answer, with the question IDs in details |
@@ -51,6 +51,14 @@ The .NET exact owner publishes transient `runtimeState.processing: true` while i
 
 Controls retain their existing permissions. Stop belongs to the composer action; queue count/Run queued belong after the final visible message. Ordinary input and attachment drafts remain independent of command feedback.
 
+### D-session-retry-now
+
+[2026-12-12] **Directly requested.** While a failed model request waits for its next attempt, the status row shows **Retry now** to the right of `Retrying in {seconds}s`; it replaces the former Stop-then-Continue workaround. It only shortens the current backoff: the attempt count, the retry limit, the retry interval settings and everything else are unchanged, nothing is persisted, and it never starts a request of its own.
+
+- **Owner.** Each `SessionOwner` holds one `RetryBackoffWake`. `ModelRequestOwner.RequestAsync` arms it for a non-final failed attempt before the retry notice is delivered and retires it when the backoff ends, so a click during notice delivery still ends the coming wait. Stop and Run queued cancel the request token as before and win over a wake. The turn request and the compaction planner request pass the Session's wake; other side requests (titles, BTW, reviews) don't. A wake ends every backoff pending in that Session at that moment; each request then starts only its own next attempt.
+- **Route.** `POST /api/sessions/{id}/retry-now` resolves the exact owner like Session Stop and answers `{ retried }`. `retried: false` is the no-op for an idle Session or a wait that already ended, not an error. Like Stop it is administrator WebUI only: scoped WebUI identities have no Stop, and the route isn't in their browser allowlist. A wake sets the turn projection's `retry.retryAt` to now and republishes, so the countdown gives way to `Retrying` until the attempt starts.
+- **Presentation.** `getRuntimeStatusView` marks `retryPending` when the shown retry (the turn's, or a foreground compaction planner's) is non-final with a future `retryAt`; `ProcessingStatus` shows the button only then, in every Chat timeline view, and keeps it disabled from the click until the owner reports a different retry. A background planner retry that is only a details row gets no button. Session rows and the System inspector show the label as passive text without controls, like Stop.
+
 ## D-session-system-events
 
 [2026-10-17] Operational failures use identifiable system-event blocks with a short title/cause and collapsed original diagnostics. Title and summary share one naturally wrapping line, with a semibold title and colon followed by regular-weight summary text; expandable Details remain below without truncating the summary or diagnostics. They remain distinct from assistant prose and native tool results. Only explicit first-party metadata establishes event identity; an `Error:` prefix, arbitrary JSON, or model-authored wording does not.
@@ -65,4 +73,5 @@ External system-event cards participate in pane-local Search through their displ
 
 - Notice/control tests cover metadata validation, Session-scoped deduplication and non-WebUI compatibility.
 - Turn runner, delivery and streaming-timeout integration tests cover error/fence/compaction boundaries and physical-attempt hooks.
+- Retry now: `LlmFailureStateTests` (wake, unchanged count, no second request, no-op, Stop still wins), `WebUiRetryNowRouteTests` (exact owner, administrator only, no-op), `runtimeStatusRetry.test.mjs` and `mainHostRetryNow.e2e.mjs` (a ten-minute retry delay ends at once with one second attempt).
 - Native browser fixtures cover status poses/colors, details focus/Escape, reduced motion, correlated Stop transitions, queue/composer geometry, and system-event rendering/search in all timeline modes.

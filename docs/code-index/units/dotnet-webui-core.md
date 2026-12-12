@@ -10,6 +10,8 @@ Registers the .NET WebUI route surface and defines shared request/response/event
 
 Session creation accepts the creation-only `runtime` selector. Hot and snapshot Session DTOs share the [external runtime presentation](./session-claude-runtime.md), showing the observed CLI model/source, source-labeled usage estimate and Continue capability rather than a Foxwarm model default.
 
+`POST /api/sessions/{id}/retry-now` asks the exact owner to end its pending retry backoff ([Retry now](../threads/session-runtime-presentation.md#d-session-retry-now)) and answers `{ retried }`; with Session Stop's route resolution, administrator only.
+
 `WebUIChannel.Execs` serves a Session's [running background commands](./webui-running-commands.md#running-background-commands) (`GET /api/sessions/{id}/execs`, `POST .../execs/{execId}/stop`) with Session Stop's route resolution; they are browser routes for full WebUI access only, and the Session DTO's `runningExecs` count tells the WebUI when to use them.
 
 `WebUIChannel.Register` composes route groups and injects `SessionManager`, `SessionRuntime`, `TaskService`, `ImageBlobStore`, `TerminalRegistry`, `CodeWorkbench`, and realtime publisher dependencies. `WebUiContract` owns parsing/serialization helpers and bounded pagination/operation results consumed by all partial route units and React WebUI units.

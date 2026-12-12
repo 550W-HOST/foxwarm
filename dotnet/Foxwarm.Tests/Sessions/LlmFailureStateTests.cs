@@ -109,7 +109,8 @@ public sealed partial class LlmFailureStateTests
 
         internal Provider(
             Func<int, HttpResponseMessage> response,
-            Action<AtomicJsonWriteStage, string>? stage = null
+            Action<AtomicJsonWriteStage, string>? stage = null,
+            Func<int, CancellationToken, Task>? delay = null
         )
         {
             this.response = response;
@@ -126,10 +127,10 @@ public sealed partial class LlmFailureStateTests
                 http,
                 options,
                 new ModelRouting(),
-                (delay, _) =>
+                (milliseconds, token) =>
                 {
-                    Delays.Add(delay);
-                    return Task.CompletedTask;
+                    Delays.Add(milliseconds);
+                    return delay?.Invoke(milliseconds, token) ?? Task.CompletedTask;
                 }
             );
             var agents = new AgentCatalog(temp.Path, Path.Combine(temp.Path, "work"));

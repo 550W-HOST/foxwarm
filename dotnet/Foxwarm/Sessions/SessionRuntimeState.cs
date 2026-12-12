@@ -266,6 +266,24 @@ internal sealed partial class SessionOwner
     internal static string Bound(string value, int max) =>
         value.Length > max ? value[..max] : value;
 
+    /// <summary>The backoff waits of this Session's turn and compaction planner requests.</summary>
+    internal Foxwarm.Models.RetryBackoffWake RetryWake { get; } = new();
+
+    /// <summary>
+    /// Retry now: ends the pending backoff so the waiting request starts its next attempt at once.
+    /// False, changing nothing, when no request is waiting to retry.
+    /// </summary>
+    internal bool RetryNow()
+    {
+        if (!RetryWake.Wake())
+            return false;
+        lock (runtimeGate)
+            if (foregroundRuntime?["retry"] is JsonObject retry && retry["final"] is null)
+                retry["retryAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        PublishStateChanged();
+        return true;
+    }
+
     internal void SetModelRetry(Foxwarm.Models.ModelRetryEvent value)
     {
         lock (runtimeGate)

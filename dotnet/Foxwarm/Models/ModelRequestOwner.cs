@@ -196,7 +196,8 @@ internal sealed class ModelRequestOwner(
         CompactPlannerHistory? plannerHistory = null,
         SessionSteering? steering = null,
         Func<bool>? steeringSettingsUnchanged = null,
-        Func<ChatResult, bool>? steeringNeedsSafePoint = null
+        Func<ChatResult, bool>? steeringNeedsSafePoint = null,
+        RetryBackoffWake? retryWake = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -903,6 +904,8 @@ internal sealed class ModelRequestOwner(
                     cause,
                     explanation
                 );
+                // Armed before the notice, so Retry now also ends a wait that hasn't started yet.
+                using var backoff = final ? null : retryWake?.Arm(cancellationToken);
                 var delivered = false;
                 if (retry is not null)
                 {
@@ -931,10 +934,17 @@ internal sealed class ModelRequestOwner(
                     {
                         TerminalNoticeDelivered = delivered,
                     };
-                if (delay is null)
-                    await Task.Delay(retryDelay, cancellationToken);
-                else
-                    await delay(retryDelay, cancellationToken);
+                try
+                {
+                    // Yield, so Retry now's caller never runs the next attempt inline.
+                    await (delay ?? Task.Delay)(retryDelay, backoff?.Token ?? cancellationToken)
+                        .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // Retry now ended the backoff.
+                }
+                backoff?.Dispose();
                 cancellationToken.ThrowIfCancellationRequested();
                 // Semantic owner preparation is awaited outside provider failure/health handling.
                 if (scope == ModelRequestScope.Canonical && prepareRetry is not null)

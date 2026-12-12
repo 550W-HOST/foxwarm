@@ -1874,6 +1874,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     void sendSessionCommand('/continue')
   }, [sendSessionCommand])
 
+  // Ends the pending retry wait; without one the owner reports a harmless no-op.
+  const handleRetryNow = useCallback(async () => {
+    try {
+      return (await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/retry-now`, { method: 'POST' })).ok
+    } catch {
+      return false
+    }
+  }, [sessionId])
+
   const handleCreateStreamingTranscriber = useCallback(async ({
     signal,
     draftText,
@@ -2293,6 +2302,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onCancelCompaction={noControls ? undefined : handleCancelCompaction}
               isMobile={isMobile}
               onContinue={noControls ? undefined : handleContinue}
+              onRetryNow={noControls ? undefined : handleRetryNow}
               backgroundControl={!webUiIdentityMode && workbench && (sessionRecord?.runningExecs ?? 0) > 0 ? <RunningCommands sessionId={sessionId} count={sessionRecord!.runningExecs!} /> : undefined}
             />}
             {displayingLatest && queuedMessages.length > 0 && (

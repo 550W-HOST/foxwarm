@@ -574,6 +574,17 @@ internal sealed partial class WebUIChannel(
                 }
             }
         );
+        // Retry now: the exact owner ends its pending retry backoff. Without one it's a no-op.
+        app.MapPost(
+            "/api/sessions/{id}/retry-now",
+            async (string id, HttpRequest request) =>
+            {
+                var hosted = await FindRouteAsync(request, id);
+                if (hosted is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                return Results.Ok(new JsonObject { ["retried"] = hosted.RetryNow() });
+            }
+        );
         // A user's own queued WebUI message: change its delivery (POST {delivery}) or remove it.
         async Task<IResult> ChangeQueued(
             string id,
