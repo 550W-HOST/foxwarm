@@ -156,6 +156,27 @@ internal sealed class VectorFixture : IAsyncDisposable
         return fixture;
     }
 
+    // Synthetic compaction must publish the block frontier that ForceVectorIndexAsync requests.
+    internal static Task ReplaceActiveAsync(SessionOwner owner, params JsonObject[] rows)
+    {
+        var nextBlockId = owner.Archive.EffectiveBlockHighWater() + 1;
+        return owner.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+        {
+            var history = SessionHistory.FromJson(rows);
+            var envelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
+            envelope["nextBlockId"] = nextBlockId;
+            return new CanonicalAppendPreparation(
+                state.Snapshot() with { History = history, AuthorityEnvelope = envelope },
+                [],
+                live =>
+                {
+                    live.History.Reset(history);
+                    live.AuthorityEnvelope["nextBlockId"] = nextBlockId;
+                }
+            );
+        });
+    }
+
     internal async Task<SessionManager> ManagerAsync(
         bool child = false,
         bool lexical = false,

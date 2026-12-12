@@ -261,6 +261,15 @@ public abstract class ArchiveStoreContractTests
             nested.VectorLineage().Select(scope => (scope.SessionId, scope.MaxMessageSeq, scope.MaxBlockId))
         );
         Assert.Equal(3, nested.EffectiveBlockHighWater());
+        Assert.Equal(
+            ["parent", "child"],
+            nested.EffectiveLeafBlocksCovering(4, 6, 3).Select(row => row.SourceSessionId)
+        );
+        Assert.Equal(1, Assert.Single(nested.EffectiveLeafBlocksCovering(4, 6, 1)).Id);
+        Assert.Empty(nested.EffectiveLeafBlocksCovering(6, 6, 1));
+        Assert.Equal("parent", nested.EffectiveParentBlock(1)!.SourceSessionId);
+        Assert.Null(zero.EffectiveParentBlock(1));
+        Assert.Empty(zero.EffectiveLeafBlocksCovering(1, 4, 1));
         Assert.Equal(0, zero.EffectiveBlockHighWater());
         Assert.Empty(zero.ReadEffectiveMessagesRange(1, 9));
         Assert.Empty(zero.ReadEffectiveBlocksRange(1, 9));

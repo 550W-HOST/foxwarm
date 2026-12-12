@@ -443,16 +443,48 @@ internal sealed class PgArchiveSession(TenantDb database, string sessionId, Acti
         database.Read(
             tx =>
                 Lineage(tx, sessionId)
-                    .SelectMany(part =>
-                        Topology(tx, part.SessionId)
-                            .Where(row => row.Id <= part.Blocks)
-                            .Select(row => row with { SourceSessionId = part.SessionId })
-                    )
+                    .SelectMany(part => Topology(tx, part.SessionId, part.Blocks))
                     .OrderBy(row => row.RawFirst)
                     .ThenBy(row => row.RawLast)
                     .ThenBy(row => row.StartTime ?? 0)
                     .ThenBy(row => row.Id)
                     .ToArray(),
+            snapshot: true
+        );
+
+    public IReadOnlyList<ArchiveBlockTopology> EffectiveLeafBlocksCovering(long first, long last, int limit) =>
+        database.Read(
+            tx => Lineage(tx, sessionId)
+                .Where(part => part.Blocks > 0)
+                .SelectMany(part => Topology(
+                    tx, part.SessionId, part.Blocks,
+                    "AND source_kind = 'message' AND source_start <= $3 AND source_end >= $4",
+                    "source_start, id LIMIT $5", last, first, limit
+                ))
+                .DistinctBy(row => row.Id)
+                .OrderBy(row => row.First)
+                .ThenBy(row => row.Id)
+                .Take(limit)
+                .ToArray(),
+            snapshot: true
+        );
+
+    public ArchiveBlockTopology? EffectiveParentBlock(long childId) =>
+        database.Read(
+            tx => Lineage(tx, sessionId)
+                .Where(part => part.Blocks > childId)
+                .SelectMany(part => Topology(
+                    tx, part.SessionId, part.Blocks,
+                    """
+                    AND id > $3 AND source_kind = 'block' AND (CASE
+                      WHEN jsonb_array_length(source_block_ids_json::jsonb) > 0
+                        THEN source_block_ids_json::jsonb @> jsonb_build_array($3)
+                      ELSE $3 BETWEEN least(source_start, source_end) AND greatest(source_start, source_end)
+                    END)
+                    """,
+                    "id LIMIT 1", childId
+                ))
+                .MinBy(row => row.Id),
             snapshot: true
         );
 

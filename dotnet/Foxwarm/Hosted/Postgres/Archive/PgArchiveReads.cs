@@ -134,13 +134,20 @@ internal static class PgArchiveReads
         );
     }
 
-    internal static List<ArchiveBlockTopology> Topology(PgTx tx, string canonical)
+    internal static List<ArchiveBlockTopology> Topology(
+        PgTx tx,
+        string canonical,
+        long? cap = null,
+        string where = "",
+        string order = "raw_start_seq, raw_end_seq, coalesce(raw_start_timestamp, 0), id",
+        params object?[] parameters
+    )
     {
+        PgTx.ValidateParameterList(parameters);
         using var command = tx.Command(
             "SELECT id, level, source_kind, source_start, source_end, source_block_ids_json, raw_start_seq, raw_end_seq,"
-                + " raw_start_timestamp FROM archive_blocks WHERE session_id = $1"
-                + " ORDER BY raw_start_seq, raw_end_seq, coalesce(raw_start_timestamp, 0), id",
-            canonical
+                + $" raw_start_timestamp FROM archive_blocks WHERE session_id = $1 AND id <= $2 {where} ORDER BY {order}",
+            [canonical, cap ?? long.MaxValue, .. parameters]
         );
         using var reader = command.ExecuteReader();
         var result = new List<ArchiveBlockTopology>();
@@ -160,7 +167,8 @@ internal static class PgArchiveReads
                             ?? [],
                     reader.GetInt64(6),
                     reader.GetInt64(7),
-                    reader.IsDBNull(8) ? null : reader.GetDouble(8)
+                    reader.IsDBNull(8) ? null : reader.GetDouble(8),
+                    cap is null ? null : canonical
                 )
             );
         return result;

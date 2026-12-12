@@ -108,6 +108,11 @@ public sealed partial class SqliteArchiveMessageStore : IArchiveSession
     IReadOnlyList<ArchiveBlockTopology> IArchiveSession.EffectiveBlockTopology() =>
         EffectiveBlockTopology();
 
+    IReadOnlyList<ArchiveBlockTopology> IArchiveSession.EffectiveLeafBlocksCovering(long first, long last, int limit) =>
+        EffectiveLeafBlocksCovering(first, last, limit);
+
+    ArchiveBlockTopology? IArchiveSession.EffectiveParentBlock(long childId) => EffectiveParentBlock(childId);
+
     long IArchiveSession.EffectiveBlockHighWater() => EffectiveBlockHighWater();
 
     IReadOnlyList<ArchiveVectorScope> IArchiveSession.VectorLineage() => VectorLineage();

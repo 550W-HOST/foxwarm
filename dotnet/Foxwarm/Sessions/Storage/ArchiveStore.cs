@@ -85,6 +85,8 @@ internal interface IArchiveSession
     long? EffectiveLastMessageSeq();
     ArchiveStats EffectiveMessageStats(long first = 1, long last = 9007199254740991);
     IReadOnlyList<ArchiveBlockTopology> EffectiveBlockTopology();
+    IReadOnlyList<ArchiveBlockTopology> EffectiveLeafBlocksCovering(long first, long last, int limit);
+    ArchiveBlockTopology? EffectiveParentBlock(long childId);
     long EffectiveBlockHighWater();
 
     /// <summary>The Archive scopes of this Session's lineage, for Vector search filters.</summary>
