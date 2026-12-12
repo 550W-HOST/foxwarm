@@ -85,8 +85,8 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     const errors = []; page.on('pageerror', error => errors.push(error.message))
     page.on('response', response => {
       if (response.status() !== 429) return
-      const asset = /^\/vscode-web\/(static|extensions|webview)\//.exec(new URL(response.url()).pathname)
-      if (asset) errors.push('Code asset rate limited: ' + asset[1])
+      const asset = /^\/(assets|vscode-web\/(?:static|extensions|webview))\//.exec(new URL(response.url()).pathname)
+      if (asset) errors.push('Deployment asset rate limited: ' + asset[1])
     })
     page.on('dialog', dialog => { errors.push('dialog: ' + dialog.message()); console.error(errors.at(-1)); void dialog.dismiss() })
     await page.goto(origin, { waitUntil: 'networkidle0' })
@@ -160,6 +160,27 @@ test('hosted Code opens Agent files and Node files and runs a Node terminal with
     assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
     await page.screenshot({ path: join(process.env.FOXWARM_TEST_ARTIFACT_DIR || root, 'hosted-code.png') }).catch(() => {})
     await checkHostedAgentFiles(page, api, env)
+
+    // Same-origin worker, through the non-owner replica. The hosted schema rejects local runtimes.
+    const worker = page.waitForResponse(response => new URL(response.url()).pathname.startsWith('/assets/yamlLanguageServer.worker-'))
+    await page.evaluate(() => { location.hash = 'setup' })
+    await page.waitForSelector('#setup-tab-config')
+    await page.click('#setup-tab-config')
+    const config = '[data-editor-model-uri$="/foxwarm-hosted-config.yaml"]'
+    const editor = `${config} .cm-content`
+    await page.waitForSelector(editor, { visible: true })
+    assert((await worker).ok())
+    await page.focus(editor)
+    await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+    await page.keyboard.press('Backspace')
+    await page.keyboard.down('Control'); await page.keyboard.press('Space'); await page.keyboard.up('Control')
+    await page.waitForSelector('.cm-tooltip-autocomplete .cm-completionLabel')
+    const keys = await page.$$eval('.cm-tooltip-autocomplete .cm-completionLabel', labels => labels.map(label => label.textContent.trim()))
+    assert(keys.includes('channels'), keys.join())
+    assert(!keys.includes('claudeCode') && !keys.includes('acpRuntimes'), keys.join())
+    await page.keyboard.press('Escape')
+    await page.keyboard.sendCharacter('claudeCode: {}')
+    await page.waitForFunction(selector => Number(document.querySelector(selector).dataset.markerCount) > 0, {}, config)
     assert.deepEqual(errors, [])
     console.log(JSON.stringify({ result: 'passed', owner, edge, node, terminal: terminal.id, workspaceEntries: Object.keys(stored.workspaces) }))
   } finally {

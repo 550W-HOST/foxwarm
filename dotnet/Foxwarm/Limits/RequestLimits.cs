@@ -6,7 +6,7 @@ namespace Foxwarm.Limits;
 
 /// <summary>
 /// The tenant's request rate and open WebSockets at owner admission (plan P2 §7.2): the first
-/// middleware after preview dispatch in the tenant's pipeline. Deployment Code assets are
+/// middleware after preview dispatch in the tenant's pipeline. Deployment Code and WebUI assets are
 /// exempt from the request rate. Over the rate, a request is answered
 /// 429 with <c>Retry-After</c>; one WebSocket over the limit is refused the same way before it
 /// is accepted.

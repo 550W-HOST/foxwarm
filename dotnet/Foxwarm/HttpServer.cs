@@ -411,6 +411,12 @@ internal sealed class HttpServer
         {
             var dist = new HttpAssets(Path.GetDirectoryName(distRoot)!);
             var prefix = Path.GetFileName(distRoot) + "/";
+            // A cold WebUI loads its chunks and editor workers independently of tenant API traffic.
+            app.MapMethods(
+                "/assets/{**path}",
+                ["GET", "HEAD"],
+                (HttpContext context) => dist.ServeAsync(context, prefix + context.Request.Path.Value!.TrimStart('/'))
+            ).DisableRateLimiting();
             app.Use(async (context, next) =>
             {
                 var path = context.Request.Path;
@@ -419,10 +425,9 @@ internal sealed class HttpServer
                     await next();
                     return;
                 }
-                if (path.StartsWithSegments("/assets") || path != "/manifest.json" && IsBrandAsset(path))
+                if (path != "/manifest.json" && IsBrandAsset(path))
                 {
-                    if (IsBrandAsset(path))
-                        context.Response.Headers.CacheControl = "private, no-cache";
+                    context.Response.Headers.CacheControl = "private, no-cache";
                     await dist.ServeAsync(context, prefix + path.Value!.TrimStart('/'));
                     return;
                 }

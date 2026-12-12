@@ -47,7 +47,10 @@ public sealed class TenantLimitHttpTests
             var owner = await f.Manager.CreateNamedAsync("main", "uploads", null, null);
             owner.Registry.TriggerOverride = _ => Task.CompletedTask;
             var runtime = new SessionRuntime(f.Manager);
-            f.server = new HttpServer([], 0, Token, null, f.Manager, null, webUiEnabled: true);
+            var dist = Path.Combine(f.temp.Path, "webui-dist");
+            Directory.CreateDirectory(Path.Combine(dist, "assets"));
+            await File.WriteAllTextAsync(Path.Combine(dist, "assets", "editor.worker.js"), "self.close()");
+            f.server = new HttpServer([], 0, Token, dist, f.Manager, null, webUiEnabled: true);
             new WebUIChannel(f.Manager, runtime, new MessageRouter(runtime), null, f.server.Downloads).Register(
                 f.server.App
             );
@@ -262,12 +265,13 @@ public sealed class TenantLimitHttpTests
     }
 
     [Fact]
-    public async Task CodeAssetsDoNotSpendTheTokenNeededForTenantOperations()
+    public async Task DeploymentAssetsDoNotSpendTheTokenNeededForTenantOperations()
     {
         await using var f = await Fixture.Create(TenantLimits.Defaults with { RequestsPerSecond = 1, RequestBurst = 1 });
         const string extension = "vscode-web/extensions/foxwarm-fs/package.json";
         using var manifest = await f.Client.GetAsync(extension);
         Assert.Equal(HttpStatusCode.OK, manifest.StatusCode);
+        Assert.Equal("self.close()", await f.Client.GetStringAsync("assets/editor.worker.js"));
         using var admitted = await f.Client.GetAsync("health");
         Assert.Equal(HttpStatusCode.OK, admitted.StatusCode);
 
