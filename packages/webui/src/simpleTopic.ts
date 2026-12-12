@@ -18,8 +18,12 @@ export interface SubtreeSession {
   displayName?: string | null
   lastMessageTime?: number
   busy?: boolean
+  busyStartedAt?: number | null
   queueLength?: number
   runtimeState?: SessionRuntimeState
+  /** The Session presentation's last reply excerpt and Node, which the Session panel shows. */
+  lastReplyExcerpt?: string | null
+  currentNode?: string
   questions?: SessionQuestionsProjection
   task?: SubtreeTask
 }

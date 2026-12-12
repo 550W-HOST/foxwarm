@@ -1,0 +1,21 @@
+// The Session panel: the optional right side bar that follows the context Session.
+export default {
+  'sessionPanel.label': 'Session panel: {name}',
+  'sessionPanel.show': 'Show session panel',
+  'sessionPanel.hide': 'Hide session panel',
+  'sessionPanel.showShortcut': 'Show session panel ({shortcut})',
+  'sessionPanel.hideShortcut': 'Hide session panel ({shortcut})',
+  'sessionPanel.menuItem': 'Session panel',
+  'sessionPanel.resize': 'Resize session panel',
+  'sessionPanel.requests': 'Needs your answer',
+  'sessionPanel.ownRequests': { one: '1 request in this session', other: '{count} requests in this session' },
+  'sessionPanel.showInDock': 'Show',
+  'sessionPanel.children': 'Child sessions',
+  'sessionPanel.noChildren': 'No child sessions',
+  'sessionPanel.showFinished': 'Show finished ({count})',
+  'sessionPanel.hideFinished': 'Hide finished',
+  'sessionPanel.truncated': 'Showing {shown} of {total}',
+  'sessionPanel.state.done': 'Done',
+  'sessionPanel.state.stopped': 'Stopped',
+  'sessionPanel.open': 'Open {name}',
+} as const

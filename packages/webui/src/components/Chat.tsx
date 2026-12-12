@@ -39,6 +39,7 @@ import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
 import { SessionQuestionsContext, useSessionQuestions } from '../sessionQuestionsState'
+import { listenSessionDockRequests } from '../sessionDockRequests'
 import { QuestionCardRevealContext, QuestionDock } from './QuestionCard'
 import type { QuestionRecord } from '../sessionQuestions'
 import {
@@ -203,6 +204,9 @@ interface ChatProps {
   resolveSessionName?: (sessionId: string) => string | null | undefined
   /** Code and terminal launch from the header's Node label. */
   nodeLaunch?: ChatHeaderNodeLaunch
+  /** The Session panel's state and toggle for the Session menu (desktop App only). */
+  sessionPanelOpen?: boolean
+  onToggleSessionPanel?: () => void
   sendKeyMode?: 'modEnter' | 'enter'
   historyMode?: HistoryMode
   timelineView?: TimelineView
@@ -226,7 +230,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -2030,6 +2034,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   // Session-owned questions drive the answer dock and the timeline cards.
   const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions)
+  // The Session panel's "Show" opens this Chat's dock on its first request.
+  const requestDock = sessionQuestions.requestDock
+  useEffect(() => readOnly ? undefined : listenSessionDockRequests([sessionId, viewportSessionId], requestDock), [readOnly, sessionId, viewportSessionId, requestDock])
   // A read-only view shows questions and approvals but answers them only from the topic's dock.
   const readOnlyQuestions = useMemo(() => readOnly && sessionQuestions ? { ...sessionQuestions, readOnly: true as const } : null, [readOnly, sessionQuestions])
   // A question set that asks for a secret is answered only in the dock, never by a message.
@@ -2143,6 +2150,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               showUserMessageMetadata={showUserMessageMetadata}
               onShowUserMessageMetadataChange={onShowUserMessageMetadataChange}
               onOpenDebugInfo={handleOpenDebugInfo}
+              sessionPanelOpen={sessionPanelOpen}
+              onToggleSessionPanel={onToggleSessionPanel}
             />
           </>
         )}

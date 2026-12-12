@@ -2575,7 +2575,10 @@ html[data-foxwarm-theme] .collapsed-session-tile {
 
 /* Keep both usage counters usable in the narrowed desktop workbench column. */
 .foxwarm-workbench-frame { container: foxwarm-status-width / inline-size; }
-@container foxwarm-status-width (max-width: 620px) {
+/* The left group gives way first, so the right end (usage, Nodes, the Session panel toggle) stays. */
+.foxwarm-status-bar > :first-child { min-width: 0; overflow: hidden; }
+.foxwarm-status-bar > :last-child { flex-shrink: 0; }
+@container foxwarm-status-width (max-width: 700px) {
   .foxwarm-status-item > span:first-of-type { display: none; }
   .foxwarm-status-item { padding-inline: 6px; gap: 4px; }
 }

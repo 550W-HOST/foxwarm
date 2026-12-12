@@ -183,6 +183,31 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return null
   }
 
+  // A Session's subtree (the Session panel and simple mode) from the recorded rows and children,
+  // with the open requests of any recorded question views in it.
+  function computedSubtree(sessionId: string, limit: number): Json | null {
+    const root = snapshot.rows[sessionId]
+    if (!root) return null
+    const sessions: Json[] = []
+    const visit = (id: string) => {
+      for (const row of snapshot.children[id] || []) {
+        if (!row?.id || sessions.some(item => item.id === row.id)) continue
+        sessions.push(snapshot.rows[row.id] ?? row)
+        visit(row.id)
+      }
+    }
+    visit(sessionId)
+    const requests = [root, ...sessions].flatMap((row: Json) => {
+      const view = getIndex.get(`/sessions/${encodeURIComponent(row.id)}/questions`)?.get('')?.body
+      const questions = (view?.questions || []).filter((record: Json) => record?.status === 'open')
+      const approvals = (view?.approvals || []).filter((record: Json) => record?.status === 'pending')
+      return questions.length + approvals.length
+        ? [{ sessionId: row.id, displayName: row.displayName, parentSessionId: row.parentSessionId, revision: view.revision, waitingQuestionIds: view.waitingQuestionIds, questions, approvals }]
+        : []
+    })
+    return { version: 1, sessionId, root, total: sessions.length, truncated: sessions.length > limit, sessions: sessions.slice(0, limit), requests }
+  }
+
   function answerGet(url: URL): Response {
     const path = url.pathname.slice(apiBase.length)
     if (path === '/auth/session') return json({ role: 'admin' })
@@ -225,6 +250,11 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     if (state) {
       const row = snapshot.rows[decodeURIComponent(state[1])]
       if (row) return json(row)
+    }
+    const subtree = /^\/sessions\/([^/]+)\/subtree$/.exec(path)
+    if (subtree) {
+      const computed = computedSubtree(decodeURIComponent(subtree[1]), Number(url.searchParams.get('limit')) || 50)
+      if (computed) return json(computed)
     }
     const proposals = quietProposals(path)
     if (proposals) return json(proposals)

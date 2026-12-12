@@ -5,6 +5,7 @@ import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContext
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
+import { sessionPanelShortcutLabel } from '../sessionPanel'
 
 type SendKeyMode = 'modEnter' | 'enter'
 
@@ -28,6 +29,8 @@ interface SessionUiSettingsMenuProps {
   showUserMessageMetadata: boolean
   onShowUserMessageMetadataChange: (enabled: boolean) => void
   onOpenDebugInfo?: () => void
+  sessionPanelOpen?: boolean
+  onToggleSessionPanel?: () => void
 }
 
 const TIMELINE_VIEW_LABELS = {
@@ -54,6 +57,8 @@ export default function SessionUiSettingsMenu({
   showUserMessageMetadata,
   onShowUserMessageMetadataChange,
   onOpenDebugInfo,
+  sessionPanelOpen = false,
+  onToggleSessionPanel,
 }: SessionUiSettingsMenuProps) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
@@ -182,6 +187,9 @@ export default function SessionUiSettingsMenu({
           <div className="border-b border-fw-border px-4 py-3 dark:border-fw-border">
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
             <div className="space-y-1">
+              {onToggleSessionPanel && <button type="button" role="switch" aria-checked={sessionPanelOpen} data-session-menu-panel onClick={() => { setOpen(false); onToggleSessionPanel() }} className={toggleRowClass}>
+                <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{sessionPanelShortcutLabel()}</span></span>{toggle(sessionPanelOpen)}
+              </button>}
               <fieldset className="pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>
                 <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.timelineView')}>

@@ -7,11 +7,12 @@ const REFRESH_DELAY_MS = 400
 const POLL_MS = 15_000
 
 /**
- * The current topic's subtree (progress cards and the dock's other requests). It reads again
- * when the realtime list stream reports a change to the topic or any listed descendant, or any
- * catalog change (a new child), and every so often while the page is visible.
+ * A Session's subtree: its descendants and the open requests of the whole subtree, for simple
+ * mode's progress cards and dock and for the Session panel. It reads again when the realtime list
+ * stream reports a change to the Session or any listed descendant, or any catalog change (a new
+ * child), and every so often while the page is visible.
  */
-export function useTopicSubtree(topicId: string | null): { subtree: TopicSubtree | null; reload: () => void } {
+export function useSessionSubtree(sessionId: string | null): { subtree: TopicSubtree | null; reload: () => void } {
   const [subtree, setSubtree] = useState<TopicSubtree | null>(null)
   const [nonce, setNonce] = useState(0)
   const timerRef = useRef<number | null>(null)
@@ -22,16 +23,16 @@ export function useTopicSubtree(topicId: string | null): { subtree: TopicSubtree
   useEffect(() => () => { if (timerRef.current !== null) window.clearTimeout(timerRef.current) }, [])
 
   useEffect(() => {
-    setSubtree(current => current?.sessionId === topicId ? current : null)
-    if (!topicId) return
+    setSubtree(current => current?.sessionId === sessionId ? current : null)
+    if (!sessionId) return
     const controller = new AbortController()
-    fetchTopicSubtree(topicId, controller.signal)
+    fetchTopicSubtree(sessionId, controller.signal)
       .then(next => { if (!controller.signal.aborted) setSubtree(next) })
       .catch(error => { if (!controller.signal.aborted) console.warn('Failed to load background work', error) })
     return () => controller.abort()
-  }, [topicId, nonce])
+  }, [sessionId, nonce])
 
-  const watched = useMemo(() => topicId ? [topicId, ...(subtree?.sessions.map(session => session.id) ?? [])] : [], [topicId, subtree])
+  const watched = useMemo(() => sessionId ? [sessionId, ...(subtree?.sessions.map(session => session.id) ?? [])] : [], [sessionId, subtree])
   const watchedKey = watched.join('\n')
   useEffect(() => {
     if (!watched.length) return
@@ -45,10 +46,10 @@ export function useTopicSubtree(topicId: string | null): { subtree: TopicSubtree
   }, [watchedKey, reload])
 
   useEffect(() => {
-    if (!topicId) return
+    if (!sessionId) return
     const timer = window.setInterval(() => { if (document.visibilityState === 'visible') reload() }, POLL_MS)
     return () => window.clearInterval(timer)
-  }, [topicId, reload])
+  }, [sessionId, reload])
 
-  return { subtree: subtree?.sessionId === topicId ? subtree : null, reload }
+  return { subtree: subtree?.sessionId === sessionId ? subtree : null, reload }
 }

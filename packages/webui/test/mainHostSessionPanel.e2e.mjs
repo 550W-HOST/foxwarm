@@ -1,0 +1,280 @@
+// The Session panel on a real Main with a scripted Responses provider: opening it from the status
+// bar, the shortcut and the Session menu, following the context Session, the subtree's requests
+// answered from the panel, child Sessions as a tree with finished work collapsed, resizing, and
+// floating over narrow panes. Screenshots go to SESSION_PANEL_SCREENSHOT_DIR when it is set.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
+import { functionCall, responsesHistory } from './ctlModelCalls.mjs'
+
+const shots = process.env.SESSION_PANEL_SCREENSHOT_DIR
+const textOf = item => (item.content || []).map(part => part.text || '').join('')
+const final = text => [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }]
+const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
+
+function mockProvider() {
+  const held = [], failures = []
+  let sequence = 0
+  const server = createServer(async (request, response) => {
+    try {
+      let raw = ''; for await (const chunk of request) raw += chunk
+      const history = responsesHistory(JSON.parse(raw))
+      const users = history.filter(item => item.role === 'user').map(textOf).join('\n')
+      const key = [...users.matchAll(/SP-TASK:([a-z-]+)/g)].at(-1)?.[1] || 'none'
+      const outputs = new Set(history.filter(item => item.type === 'function_call_output').map(item => item.call_id))
+      const complete = output => { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write('data: ' + JSON.stringify({ type: 'response.completed', response: { id: 'panel-' + (++sequence), output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n'); response.end() }
+      if (key === 'fail') { response.writeHead(400, { 'content-type': 'application/json' }); response.end(JSON.stringify({ error: { message: 'Synthetic invalid request.', type: 'invalid_request_error' } })); return }
+      if (key === 'hold' && !held.released) { held.push(() => complete(final('DONE-hold'))); return }
+      if (key === 'ask' || key === 'ask-own') {
+        const id = key + '-q'
+        if (!outputs.has(id)) return complete([functionCall(id, 'ask_user', { context: '**Brand guide:** blue is the house colour.', questions: [{ question: key === 'ask' ? 'Which colour should the report use?' : 'Ship the release today?', options: [{ label: 'Blue', recommended: true }, { label: 'Green' }] }] })])
+        if (users.includes('Blue')) return complete(final('DONE-' + key + ' Blue'))
+        return complete(final('waiting'))
+      }
+      if (key === 'approve') {
+        if (!outputs.has('approve-exec')) return complete([functionCall('approve-exec', 'exec', { summary: 'Remove old drafts', command: 'echo cleaned' })])
+        return complete(final('DONE-approve'))
+      }
+      complete(final('DONE-' + key))
+    } catch (error) { failures.push(String(error.stack || error)); if (!response.headersSent) response.writeHead(500); response.end() }
+  })
+  return {
+    failures,
+    async start() { server.listen(0, '127.0.0.1'); await once(server, 'listening'); return 'http://127.0.0.1:' + server.address().port },
+    release() { held.released = true; while (held.length) held.shift()() },
+    async stop() { this.release(); await new Promise(done => server.close(done)) },
+  }
+}
+
+async function shot(page, name) {
+  if (!shots) return
+  await mkdir(shots, { recursive: true })
+  await page.mouse.move(5, 5)
+  await sleep(300)
+  await page.screenshot({ path: join(shots, name + '.png') })
+}
+
+const PANEL = '[data-session-panel]'
+const panelSession = page => page.evaluate(() => document.querySelector('[data-session-panel]')?.dataset.sessionPanel ?? null)
+const frameMode = page => page.evaluate(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame ?? null)
+const statusButton = '[data-status-session-panel]'
+
+test('the Session panel follows the context Session and shows its requests and child sessions', async () => {
+  const provider = mockProvider(), baseUrl = await provider.start()
+  const fixture = await createHostFixture('session-panel')
+  const route = id => '/api/sessions/' + encodeURIComponent(id)
+  const said = async (id, text) => until(async () => (await fixture.api('GET', route(id) + '/history')).body.messages?.some(row => row.parts?.some(part => typeof part.text === 'string' && part.text.includes(text))), id + ' says ' + text, 20_000)
+  const send = async (id, text) => assert.equal((await fixture.api('POST', route(id) + '/message', { text })).status, 202)
+  async function session(id, name, parentSessionId) {
+    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: id, ...(parentSessionId ? { parentSessionId } : {}) })
+    assert.equal(created.status, 200, JSON.stringify(created.body))
+    assert.equal((await fixture.api('POST', route(created.body.sessionId) + '/name', { name })).status, 200)
+    return created.body.sessionId
+  }
+  const rowState = (page, id, state) => page.waitForFunction((id, state) => document.querySelector(`[data-session-panel-child="${CSS.escape(id)}"]`)?.dataset.progressState === state, { timeout: 20_000 }, id, state)
+  try {
+    await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: ${baseUrl}\n    apiKey: synthetic-panel-provider\n    models: [wire]\n`)
+    await writeFile(join(fixture.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n  - id: confirm-exec\n    action: ask\n    reason: Commands need a decision.\n    tool: {source: node, name: exec}\n')
+    await fixture.start()
+    const coord = await session('coord', 'Release coordinator')
+    const other = await session('other', 'Unrelated notes')
+    const research = await session('research', 'Research prices', coord)
+    const colour = await session('colour', 'Pick a colour', coord)
+    const cleanup = await session('cleanup', 'Clean up old drafts', coord)
+    const summary = await session('summary', 'Write the summary', coord)
+    const translate = await session('translate', 'Translate the notes', coord)
+    const sources = await session('sources', 'Collect sources', research)
+    await send(research, 'SP-TASK:hold Look up prices')
+    await send(colour, 'SP-TASK:ask Pick the report colour')
+    await send(cleanup, 'SP-TASK:approve Clean up')
+    await send(summary, 'SP-TASK:summary Write it')
+    await send(translate, 'SP-TASK:fail Translate')
+    await send(sources, 'SP-TASK:sources Collect')
+    await send(coord, 'SP-TASK:ask-own Coordinate')
+    for (const [id, text] of [[summary, 'DONE-summary'], [sources, 'DONE-sources']]) await said(id, text)
+
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+    await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${coord}"]`)
+
+    // Closed by default; the status bar's right-end button opens it for the context Session.
+    assert.equal(await page.$(PANEL), null)
+    assert.equal(await page.$eval(statusButton, button => button.getAttribute('aria-pressed')), 'false')
+    await page.click(statusButton)
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    assert.equal(await page.$eval(statusButton, button => button.getAttribute('aria-pressed')), 'true')
+    assert.equal(await page.$eval('[data-session-panel-title]', element => element.textContent), 'Release coordinator')
+    assert.equal(await frameMode(page), 'docked')
+
+    // Child sessions: attention first, the grandchild under its parent; finished work behind a toggle.
+    await rowState(page, research, 'running')
+    await rowState(page, colour, 'waiting')
+    await rowState(page, cleanup, 'waiting')
+    await rowState(page, translate, 'failed')
+    const rows = () => page.$$eval('[data-session-panel-child]', elements => elements.map(element => element.dataset.sessionPanelChild))
+    assert.equal(await page.$(`[data-session-panel-child="${summary}"]`), null)
+    assert.equal(await page.$eval('[data-session-panel-finished]', element => element.textContent), 'Show finished (2)')
+    await page.click('[data-session-panel-finished]')
+    await page.waitForSelector(`[data-session-panel-child="${summary}"]`)
+    const order = await rows()
+    assert.equal(order.indexOf(sources), order.indexOf(research) + 1, 'the grandchild follows its parent: ' + order.join(','))
+    const indent = id => page.$eval(`[data-session-panel-child="${id}"]`, element => parseFloat(element.style.paddingLeft))
+    assert.equal(await indent(sources) - await indent(research), 16)
+    assert.ok(order.indexOf(summary) > order.indexOf(translate), 'finished work follows work that needs attention')
+    // Each row carries the Sidebar's Detailed status line.
+    await page.waitForFunction(id => document.querySelector(`[data-session-panel-child="${CSS.escape(id)}"] [data-session-panel-status]`)?.className.includes('text-fw-danger'), {}, translate)
+
+    // Needs your answer: the children's question and approval, and a pointer to this Session's own.
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel] [data-question-dock] [data-dock-item]').length === 2, { timeout: 20_000 })
+    await page.waitForSelector('[data-session-panel-own-requests]')
+    assert.equal(await page.$eval('[data-session-panel-own-requests] span', element => element.textContent), '1 request in this session')
+    await shot(page, 'wide-light')
+
+    // "Show" expands this Session's own dock in its Chat.
+    const coordDock = `.foxwarm-chat-root[data-chat-session-id="${coord}"] [data-question-dock]`
+    await page.waitForSelector(coordDock)
+    await page.evaluate(selector => { const dock = document.querySelector(selector); if (dock.dataset.questionDockExpanded === 'true') dock.querySelector('button[aria-expanded]').click() }, coordDock)
+    await page.waitForFunction(selector => document.querySelector(selector)?.dataset.questionDockExpanded === 'false', {}, coordDock)
+    await page.click('[data-session-panel-own-requests] button')
+    await page.waitForFunction(selector => document.querySelector(selector)?.dataset.questionDockExpanded === 'true', {}, coordDock)
+
+    // Answer the child's question and approve the other child's command from the panel.
+    await page.click(`[data-session-panel] [data-dock-item="question"][data-dock-item-session="${colour}"]`)
+    assert.match(await page.$eval('[data-session-panel] [data-dock-item-owner]', element => element.textContent), /Pick a colour/)
+    await page.click('[data-session-panel] [data-question-dock] [data-question-option="Blue"]')
+    await page.evaluate(() => [...document.querySelectorAll('[data-session-panel] [data-question-dock] button')].find(button => button.textContent === 'Submit')?.click())
+    await said(colour, 'DONE-ask Blue')
+    await page.waitForSelector('[data-session-panel] [data-question-dock] [data-approval-form]')
+    await page.click('[data-session-panel] [data-question-dock] [data-approval-decision="approve"]')
+    await said(cleanup, 'DONE-approve')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel] [data-question-dock]'), { timeout: 20_000 })
+    await rowState(page, colour, 'done')
+
+    // A child row opens that Session, and the panel follows it.
+    await page.click(`[data-session-panel-child="${research}"]`)
+    await page.waitForSelector(`[data-session-panel="${research}"]`)
+    await page.waitForSelector(`[data-session-panel-child="${sources}"]`)
+    assert.equal(await page.$eval('[data-session-panel-title]', element => element.textContent), 'Research prices')
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), other)
+    await page.waitForSelector(`[data-session-panel="${other}"]`)
+    assert.equal(await page.$eval('[data-session-panel-section="children"]', element => element.textContent.includes('No child sessions')), true)
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
+
+    // The shortcut and the Session menu toggle it too.
+    const shortcut = async () => { await page.keyboard.down('Control'); await page.keyboard.down('Alt'); await page.keyboard.press('KeyB'); await page.keyboard.up('Alt'); await page.keyboard.up('Control') }
+    await shortcut()
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await shortcut()
+    await page.waitForSelector(PANEL)
+    await page.click(`.foxwarm-chat-root[data-chat-session-id="${coord}"] button[aria-label="Open session options"]`)
+    await page.waitForSelector('[data-session-menu-panel][aria-checked="true"]')
+    await page.click('[data-session-menu-panel]')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await page.click(statusButton)
+    await page.waitForSelector(PANEL)
+
+    // The separator resizes it from the keyboard; width and open state survive a reload.
+    const width = () => page.$eval('[data-session-panel-frame]', element => Math.round(element.getBoundingClientRect().width))
+    assert.equal(await width(), 340)
+    await page.focus('[data-session-panel-resize]')
+    await page.keyboard.press('ArrowLeft')
+    await page.keyboard.press('ArrowLeft')
+    await page.waitForFunction(() => Math.round(document.querySelector('[data-session-panel-frame]').getBoundingClientRect().width) === 372)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    assert.equal(await width(), 372)
+    // The docked panel takes room from the panes, and the Chat ends at its left edge.
+    const edges = await page.evaluate(id => ({
+      chat: document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(id)}"]`).getBoundingClientRect().right,
+      panel: document.querySelector('[data-session-panel-frame]').getBoundingClientRect().left,
+    }), coord)
+    assert.ok(edges.chat <= edges.panel, JSON.stringify(edges))
+
+    // Split panes: the panel follows the Chat the user works in.
+    await page.evaluate((left, right) => {
+      const key = 'foxwarm_workbench_state_v4'
+      const stored = JSON.parse(localStorage.getItem(key))
+      const state = stored.state
+      const chat = state.tabsById[`chat:${left}`]
+      state.tabsById[`chat:${right}`] = { ...chat, id: `chat:${right}`, sessionId: right, title: right }
+      state.root = { id: 'panel-split', kind: 'split', direction: 'row', sizes: [1, 1], children: [
+        { id: 'panel-left', kind: 'pane', tabIds: [`chat:${left}`], activeTabId: `chat:${left}` },
+        { id: 'panel-right', kind: 'pane', tabIds: [`chat:${right}`], activeTabId: `chat:${right}` },
+      ] }
+      state.focusedPaneId = 'panel-left'
+      state.recentPaneIds = ['panel-left', 'panel-right']
+      localStorage.setItem(key, JSON.stringify(stored))
+    }, coord, research)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    const messagesOf = id => `[data-workbench-content-tab="chat:${id}"] .foxwarm-chat-messages`
+    await page.waitForSelector(messagesOf(research))
+    await page.click(messagesOf(research))
+    await page.waitForSelector(`[data-session-panel="${research}"]`)
+    await shot(page, 'split-light')
+    await page.click(messagesOf(coord))
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    if (shots) {
+      await page.evaluate(() => localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: 'dark' })))
+      await page.reload({ waitUntil: 'networkidle0' })
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+      await page.waitForSelector(`[data-session-panel="${coord}"]`)
+      await page.waitForSelector(`[data-session-panel-child="${summary}"]`)
+      await shot(page, 'wide-dark')
+      await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+      await page.reload({ waitUntil: 'networkidle0' })
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+      await page.waitForSelector(`[data-session-panel="${coord}"]`)
+      await page.waitForSelector(`[data-session-panel-child="${summary}"]`)
+      await shot(page, 'wide-dark-zh')
+      await page.evaluate(theme => { localStorage.removeItem('foxwarm_locale_v1'); localStorage.setItem('foxwarm_theme_selection_v3', theme) }, theme('light'))
+      await page.reload({ waitUntil: 'networkidle0' })
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+      await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    }
+
+    // Narrow panes: the panel floats over them and closes on Escape or a press outside it.
+    await page.setViewport({ width: 960, height: 760 })
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-frame]')?.dataset.sessionPanelFrame === 'overlay')
+    await page.waitForSelector(`[data-session-panel-child="${summary}"]`)
+    await shot(page, 'narrow-overlay-light')
+    // The status bar keeps its right end, and the toggle in it, in view.
+    for (const width of [960, 820]) {
+      await page.setViewport({ width, height: 760 })
+      await page.waitForFunction(selector => {
+        const button = document.querySelector(selector), rect = button.getBoundingClientRect()
+        return rect.right <= window.innerWidth && button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2))
+      }, {}, statusButton)
+    }
+    await page.setViewport({ width: 960, height: 760 })
+    const topmost = await page.$eval('[data-session-panel-frame]', element => {
+      const rect = element.getBoundingClientRect()
+      return element.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + 80))
+    })
+    assert.equal(topmost, true, 'the floating panel paints above the workbench content')
+    await page.focus('[data-session-panel-resize]')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    await page.click(statusButton)
+    await page.waitForSelector(PANEL)
+    await page.click(`.foxwarm-chat-root[data-chat-session-id="${coord}"] .foxwarm-chat-messages`)
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+    assert.equal(await page.$eval(statusButton, button => button.getAttribute('aria-pressed')), 'false')
+
+    provider.release()
+    assert.deepEqual(provider.failures, [])
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    await fixture.cleanup()
+    await provider.stop()
+  }
+})
