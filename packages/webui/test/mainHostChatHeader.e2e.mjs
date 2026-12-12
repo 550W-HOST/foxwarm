@@ -2,9 +2,11 @@
 // and the Node label opens Code and terminal actions for the Session's Node and working directory.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
-import { createHostFixture, sleep } from './mainHostFixture.mjs'
+import { join, resolve } from 'node:path'
+import { createHostFixture, sleep, until } from './mainHostFixture.mjs'
 
 const shots = process.env.CHAT_HEADER_SCREENSHOT_DIR
 const theme = mode => JSON.stringify({ version: 3, themeId: 'foxwarm.default', lightThemeId: 'foxwarm.default', darkThemeId: 'foxwarm.default', colorMode: mode })
@@ -18,6 +20,16 @@ async function shot(page, name) {
   await page.screenshot({ path: join(shots, name + '.png') })
 }
 
+const MODELS = JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'] } } })
+
+async function createFamily(fixture) {
+  assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'header-parent' })).status, 200)
+  assert.equal((await fixture.api('POST', '/api/sessions/header-parent/name', { name: 'Release coordinator' })).status, 200)
+  const child = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'header-parent_child', parentSessionId: 'header-parent' })
+  assert.equal(child.status, 200, JSON.stringify(child.body))
+  assert.equal((await fixture.api('POST', '/api/sessions/header-parent_child/name', { name: 'Changelog draft' })).status, 200)
+}
+
 async function openSession(page, id) {
   await page.evaluate(sessionId => window.foxwarmTest.switchToSession(sessionId), id)
   await page.waitForFunction(selector => document.querySelector(selector)?.checkVisibility(), {}, SUBTITLE(id))
@@ -27,13 +39,9 @@ test('the Chat header links a child to its parent and offers its Node actions', 
   const fixture = await createHostFixture('chat-header')
   try {
     // A configured model skips the first-run surface; no request reaches it.
-    await writeFile(fixture.modelPath, JSON.stringify({ default: 'local/wire', providers: { local: { providerType: 'openai-responses', baseUrl: 'http://127.0.0.1:9', models: ['wire'] } } }))
+    await writeFile(fixture.modelPath, MODELS)
     await fixture.start()
-    assert.equal((await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'header-parent' })).status, 200)
-    assert.equal((await fixture.api('POST', '/api/sessions/header-parent/name', { name: 'Release coordinator' })).status, 200)
-    const child = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'header-parent_child', parentSessionId: 'header-parent' })
-    assert.equal(child.status, 200, JSON.stringify(child.body))
-    assert.equal((await fixture.api('POST', '/api/sessions/header-parent_child/name', { name: 'Changelog draft' })).status, 200)
+    await createFamily(fixture)
     const cwd = await fixture.api('POST', '/api/sessions/header-parent_child/cwd', { cwd: fixture.root })
     assert.equal(cwd.status, 200, JSON.stringify(cwd.body))
 
@@ -100,6 +108,105 @@ test('the Chat header links a child to its parent and offers its Node actions', 
     await fixture.retainDiagnostics?.()
     throw error
   } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('the header follows Node changes after load, works from the keyboard and in the leaf and popup Chats', async () => {
+  const fixture = await createHostFixture('chat-header-nodes')
+  const node = 'workspace-linux-code-integration'
+  let client
+  try {
+    await writeFile(fixture.modelPath, MODELS)
+    await fixture.start()
+    await createFamily(fixture)
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1280, height: 800 })
+    await openSession(page, 'header-parent_child')
+    const parentLink = `${SUBTITLE('header-parent_child')} [data-session-header-parent="header-parent"]`
+    await page.waitForFunction(selector => document.querySelector(selector)?.textContent === 'Release coordinator', {}, parentLink)
+
+    // Keyboard: Enter and ArrowDown open the menu with focus on its first item; Escape returns focus.
+    const masterLabel = `${SUBTITLE('header-parent_child')} [data-session-header-node="master"]`
+    const menuFocused = () => page.waitForFunction(() => !!document.activeElement?.closest('[role="menu"]'))
+    await page.focus(masterLabel)
+    await page.keyboard.press('Enter')
+    await menuFocused()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(selector => !document.querySelector('[role="menu"]') && document.activeElement === document.querySelector(selector), {}, masterLabel)
+    await page.keyboard.press('ArrowDown')
+    await menuFocused()
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+
+    // The Code leaf Chat sends its parent link to the host as an open-session request.
+    await page.evaluate(() => {
+      window.__embedMessages = []
+      window.addEventListener('message', event => { if (event.data?.channel === 'foxwarm-webui-embed') window.__embedMessages.push(event.data) })
+      const frame = document.createElement('iframe')
+      frame.id = 'leaf-chat'
+      frame.src = '/?foxwarmEmbed=chat&foxwarmEmbedNonce=header-leaf-nonce-0001&sessionId=header-parent_child'
+      frame.style.cssText = 'position:fixed;left:0;top:0;width:1000px;height:700px;z-index:9999;background:white'
+      document.body.append(frame)
+    })
+    const leaf = await until(() => page.frames().find(frame => new URL(frame.url() || 'about:blank').searchParams.get('foxwarmEmbed') === 'chat'), 'leaf Chat frame')
+    await leaf.waitForSelector('[data-session-header-parent="header-parent"]', { timeout: 20000 })
+    await leaf.click('[data-session-header-parent="header-parent"]')
+    await page.waitForFunction(() => window.__embedMessages.some(message => message.type === 'open-session' && message.sessionId === 'header-parent' && message.nonce === 'header-leaf-nonce-0001'))
+    await page.evaluate(() => document.getElementById('leaf-chat').remove())
+
+    // The popup Chat navigates its own window to the parent.
+    const popup = await page.browser().newPage()
+    await popup.setViewport({ width: 1100, height: 760 })
+    await popup.goto(`${fixture.origin}/?foxwarmPopup=chat&foxwarmPopupVersion=1&sessionId=header-parent_child`, { waitUntil: 'networkidle0' })
+    await popup.waitForSelector('[data-session-header-parent="header-parent"]', { timeout: 20000 })
+    await popup.click('[data-session-header-parent="header-parent"]')
+    await popup.waitForFunction(() => new URL(location.href).searchParams.get('sessionId') === 'header-parent')
+    await popup.close()
+
+    // A Node that connects after the page loaded: the menu reloads the directory when it opens.
+    const home = join(fixture.root, 'late-node')
+    await mkdir(join(home, 'agents'), { recursive: true })
+    const credentials = (await fixture.api('POST', '/api/nodes/onboarding/create', { fallbackUrl: fixture.origin, nodeId: node })).body
+    client = spawn(process.execPath, [resolve('packages/cli-node/dist/client.js'), '--host', fixture.origin, '--id', node, '--auth-token', credentials.authToken, '--credentials-file', join(home, 'credentials.json'), '--no-local-trigger'], { cwd: home, stdio: 'ignore', env: { ...process.env, FOXWARM_AGENTS_DIR: join(home, 'agents') } })
+    const listed = async () => (await fixture.api('GET', '/api/nodes')).body.nodes?.find(value => value.id === node)
+    const online = await until(async () => { const value = await listed(); return value?.online && value }, 'CLI Node online', 30000)
+    const switched = await fixture.api('POST', '/api/sessions/header-parent_child/node', { nodeId: node })
+    assert.equal(switched.status, 200, JSON.stringify(switched.body))
+    const nodeLabel = `${SUBTITLE('header-parent_child')} [data-session-header-node="${node}"]`
+    await page.waitForSelector(nodeLabel)
+    const item = key => `[role="menu"] [data-context-menu-key="${key}"]`
+    const enabled = key => page.$eval(item(key), element => !element.disabled)
+    await page.click(nodeLabel)
+    await page.waitForFunction(selector => !document.querySelector(selector)?.disabled, {}, item('code'))
+    assert.equal(await enabled('terminal'), Number(online.services?.['vscode-pty'] || 0) > 0, 'Terminal follows the Node\'s advertised service')
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+
+    // At a narrow desktop width a long Node name gives way before the parent and the Session ID.
+    await page.setViewport({ width: 800, height: 700 })
+    await page.waitForFunction(selector => document.querySelector(selector)?.checkVisibility(), {}, nodeLabel)
+    const widths = await page.$eval(SUBTITLE('header-parent_child'), element => ({
+      parent: element.querySelector('[data-session-header-parent]').getBoundingClientRect().width,
+      id: [...element.children].find(child => child.textContent.startsWith('session ')).getBoundingClientRect().width,
+      node: element.querySelector('[data-session-header-node]').getBoundingClientRect().width,
+    }))
+    assert.ok(widths.parent >= 40 && widths.id >= 40 && widths.node >= 30, JSON.stringify(widths))
+    await page.setViewport({ width: 1280, height: 800 })
+
+    // The Node goes offline: reopening the menu shows both actions unavailable.
+    client.kill('SIGTERM')
+    await once(client, 'exit')
+    client = null
+    await until(async () => !(await listed())?.online, 'CLI Node offline', 30000)
+    await page.click(nodeLabel)
+    await page.waitForFunction(selector => document.querySelector(selector)?.disabled, {}, item('code'))
+    assert.equal(await enabled('terminal'), false)
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    if (client) { client.kill('SIGKILL'); await once(client, 'exit').catch(() => {}) }
     await fixture.cleanup()
   }
 })

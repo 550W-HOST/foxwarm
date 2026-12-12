@@ -277,6 +277,7 @@ export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTar
         onShowUsageBadgeChange={preferences.setShowUsageBadge}
         onShowUserMessageMetadataChange={preferences.setShowUserMessageMetadata}
         onOpenModelSettings={() => postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-setup', focus: 'models' })}
+        onOpenSession={sessionId => postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId })}
         onOpenCodeCommit={(commit) => postFoxwarmEmbedHostMessage(target.nonce, {
           type: 'open-commit', nodeId: commit.nodeId, path: commit.path, commitId: commit.commitId,
         })}

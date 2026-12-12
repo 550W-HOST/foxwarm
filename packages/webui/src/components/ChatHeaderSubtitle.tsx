@@ -12,6 +12,8 @@ import { useI18n } from '../i18n/react'
 export interface ChatHeaderNodeLaunch extends NodeLaunchHandlers {
   /** The Node's directory entry; undefined while the directory doesn't list it. */
   resolveNode: (nodeId: string) => WebUiNodeTarget | undefined
+  /** Reloads the Node directory; the menu calls it when it opens, as the Nodes menu does. */
+  onRefresh?: () => void
 }
 
 export interface ChatHeaderParent {
@@ -34,7 +36,8 @@ const separator = <span aria-hidden="true" className="shrink-0 text-fw-text-subt
 
 export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nodeLaunch }: ChatHeaderSubtitleProps) {
   const { t } = useI18n()
-  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
+  const [menu, setMenu] = useState<{ anchor: HTMLElement; keyboard: boolean } | null>(null)
+  const menuAnchor = menu?.anchor ?? null
   const nodeButtonRef = useRef<HTMLButtonElement>(null)
   const closingPressRef = useRef(false)
   const directory = typeof cwd === 'string' && cwd.trim() ? cwd : null
@@ -59,8 +62,15 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
     menuEntries.push(launch('code'), launch('terminal'))
   }
 
+  const openMenu = (anchor: HTMLElement, keyboard: boolean) => {
+    nodeLaunch?.onRefresh?.()
+    setMenu({ anchor, keyboard })
+  }
+
   const nodeContent = <><Network className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">{nodeName}</span></>
-  const nodeClass = 'inline-flex min-w-0 max-w-[14rem] shrink-0 items-center gap-1 rounded-md border border-fw-border px-1.5 py-px font-mono text-[11px] leading-4 text-fw-text dark:border-fw-border-strong'
+  // The chip keeps its full name while there is room; once the cwd is gone it shrinks with the
+  // parent and the ID (weighted so a long Node name gives way first), never below its icon.
+  const nodeClass = 'inline-flex min-w-[2.25rem] max-w-[14rem] shrink-[4] items-center gap-1 rounded-md border border-fw-border px-1.5 py-px font-mono text-[11px] leading-4 text-fw-text dark:border-fw-border-strong'
 
   return (
     <span data-session-header-subtitle className="flex min-w-0 items-center gap-1.5 text-[12px]">
@@ -72,20 +82,20 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
             onClick={parent.onOpen}
             title={t('chat.header.parent', { name: parent.label })}
             aria-label={t('chat.header.parent', { name: parent.label })}
-            className="inline-flex min-w-0 max-w-[16rem] shrink items-center gap-0.5 rounded text-fw-text hover:text-fw-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
+            className="inline-flex min-w-[3rem] max-w-[16rem] shrink items-center gap-0.5 rounded text-fw-text hover:text-fw-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
           >
             <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0 truncate">{parent.label}</span>
           </button>
         ) : (
-          <span data-session-header-parent={parent.id} title={t('chat.header.parent', { name: parent.label })} className="inline-flex min-w-0 max-w-[16rem] shrink items-center gap-0.5 text-fw-text">
+          <span data-session-header-parent={parent.id} title={t('chat.header.parent', { name: parent.label })} className="inline-flex min-w-[3rem] max-w-[16rem] shrink items-center gap-0.5 text-fw-text">
             <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span className="min-w-0 truncate">{parent.label}</span>
           </span>
         )}
         {separator}
       </>}
-      <span className="min-w-0 shrink-[2] truncate font-mono">{t('chat.header.sessionSubtitle', { sessionId })}</span>
+      <span className="min-w-[3rem] shrink-[2] truncate font-mono">{t('chat.header.sessionSubtitle', { sessionId })}</span>
       {(node || directory) && separator}
       {node && (menuEntries.length ? (
         <button
@@ -101,7 +111,14 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
           onMouseDown={() => { closingPressRef.current = !!menuAnchor }}
           onClick={event => {
             if (closingPressRef.current) { closingPressRef.current = false; return }
-            setMenuAnchor(menuAnchor ? null : event.currentTarget)
+            // A keyboard-activated click has no pointer position (detail 0).
+            if (menuAnchor) setMenu(null)
+            else openMenu(event.currentTarget, event.detail === 0)
+          }}
+          onKeyDown={event => {
+            if (event.key !== 'ArrowDown' || menuAnchor) return
+            event.preventDefault()
+            openMenu(event.currentTarget, true)
           }}
           className={`${nodeClass} hover:bg-fw-hover hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40 ${menuAnchor ? 'bg-fw-hover text-fw-text-strong' : ''}`}
         >
@@ -117,8 +134,9 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
         open={!!menuAnchor}
         anchor={menuAnchor}
         preferredPlacement="bottom-start"
+        focusOnOpen={menu?.keyboard}
         entries={menuEntries}
-        onClose={() => { setMenuAnchor(null); if (nodeButtonRef.current?.isConnected) nodeButtonRef.current.focus({ preventScroll: true }) }}
+        onClose={() => { setMenu(null); if (nodeButtonRef.current?.isConnected) nodeButtonRef.current.focus({ preventScroll: true }) }}
       />}
     </span>
   )

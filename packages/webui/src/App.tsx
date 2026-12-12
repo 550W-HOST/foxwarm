@@ -1787,6 +1787,7 @@ function App() {
           resolveSessionName={id => sessions.find(session => session.id === id || session.aliases?.includes(id))?.displayName}
           nodeLaunch={{
             resolveNode: id => nodeTargets.find(node => node.id === id) ?? missingNodeTarget(id, !nodeTargetsLoaded),
+            onRefresh: () => { void fetchNodeTargets() },
             onOpenCode: (nodeId, path) => openCode(resolveSessionCodeTarget(nodeId, path)),
             onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/', sourcePaneId }),
           }}
