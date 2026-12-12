@@ -21,6 +21,12 @@ public sealed partial class HostedExportTests
     {
         using var temp = new TempDirectory();
         var fixture = await ImportFixture.BuildAsync(Path.Combine(temp.Path, "source"));
+        var sessionPath = Path.Combine(fixture.DataRoot, $"state/sessions/{fixture.SessionId}.json");
+        var session = JsonNode.Parse(await File.ReadAllTextAsync(sessionPath))!.AsObject();
+        const string context = "## Review\n\n    keep indentation";
+        SessionQuestions.Add(session["meta"]!.AsObject(), "q-0123456789",
+            new JsonArray(new JsonObject { ["question"] = "Continue?" }), "ask", false, context, 2);
+        await File.WriteAllTextAsync(sessionPath, session.ToJsonString());
         var sourceAgents = new AgentCatalog(fixture.DataRoot, Path.Combine(fixture.DataRoot, "agents"), canonicalLayout: true);
         await sourceAgents.CreateAsync("scripted", rules: new JsonObject
         {
@@ -124,6 +130,9 @@ public sealed partial class HostedExportTests
         var history = await client.GetFromJsonAsync<JsonObject>($"api/sessions/{fixture.SessionId}/history");
         Assert.Contains("Imported reply.", history!.ToJsonString());
         var owner = await main.Sessions.RequiredAsync(fixture.SessionId);
+        var question = Assert.Single(SessionQuestions.Records(owner.Entry.Snapshot().Meta));
+        Assert.Equal(context, (string?)question["context"]);
+        Assert.Equal(2L, (long?)question["callSeq"]);
         await owner.Registry.Ingress.EnqueueAsync(owner.Id, QueueItem.UserText("Continue on the standalone installation."));
         _ = owner.StartProcessing(); // Ingress can already have scheduled the same owner.
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
