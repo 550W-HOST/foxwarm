@@ -32,7 +32,7 @@ import { SentVersionContext } from './SentVersionDialog'
 import { OpenModelSettingsContext } from './SystemEventCard'
 import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
-import { formatSessionHeaderSubtitle } from '../sessionHeader'
+import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
 import { useI18n } from '../i18n/react'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
@@ -197,6 +197,12 @@ interface ChatProps {
   onOpenCodeFile?: (filePath: string, lines?: { startLine?: number; endLine?: number }, target?: { nodeId: string; resolvedPath: string }) => void
   onOpenCodeCommit?: (target: CodeCommitTarget) => void | Promise<void>
   onOpenModelSettings?: () => void
+  /** Opens another Session as the Sidebar would; the header's parent link uses it. */
+  onOpenSession?: (sessionId: string) => void
+  /** A known Session's display name, for the header's parent link. */
+  resolveSessionName?: (sessionId: string) => string | null | undefined
+  /** Code and terminal launch from the header's Node label. */
+  nodeLaunch?: ChatHeaderNodeLaunch
   sendKeyMode?: 'modEnter' | 'enter'
   historyMode?: HistoryMode
   timelineView?: TimelineView
@@ -220,7 +226,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -301,7 +307,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const searchHistoryIndexRef = useRef<number | null>(null)
   const searchHistoryDraftRef = useRef('')
   const searchHighlightName = `foxwarm-chat-search-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
-  const sessionHeaderSubtitle = formatSessionHeaderSubtitle(sessionId, sessionRecord?.cwd)
+  const parentSessionId = sessionRecord?.parentSessionId || null
+  const headerParent = parentSessionId ? {
+    id: parentSessionId,
+    label: resolveSessionName?.(parentSessionId) || parentSessionId,
+    onOpen: onOpenSession ? () => onOpenSession(parentSessionId) : undefined,
+  } : null
   const sentVersionEnabled = sessionRecord?.textRedaction === true
   const sentVersion = useMemo(() => ({ sessionId, enabled: sentVersionEnabled }), [sessionId, sentVersionEnabled])
   const chatMessageContainerId = `foxwarm-chat-messages-${useId()}`
@@ -2045,9 +2056,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         title={sessionDisplayName || sessionRecord?.displayName || sessionId}
         compact={mobileUi}
         subtitle={webUiIdentityMode || mobileUi ? null : (
-          <span data-session-header-subtitle className="font-mono text-[12px]" title={sessionRecord?.cwd || undefined}>
-            {sessionHeaderSubtitle}
-          </span>
+          <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={nodeLaunch} />
         )}
         onBack={isMobile ? onBack : undefined}
         sticky

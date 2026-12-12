@@ -33,7 +33,7 @@ import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
 import { makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileTarget, type CodeTarget, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
-import { getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { getNodeTargetAvailability, MASTER_NODE_TARGET, missingNodeTarget, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
 import type { NodesMenuOptions } from './components/NodesMenu'
@@ -1783,6 +1783,13 @@ function App() {
           }}
           onOpenCodeCommit={openCodeCommit}
           onOpenModelSettings={() => openSetupView({ focusModels: true })}
+          onOpenSession={openChatTab}
+          resolveSessionName={id => sessions.find(session => session.id === id || session.aliases?.includes(id))?.displayName}
+          nodeLaunch={{
+            resolveNode: id => nodeTargets.find(node => node.id === id) ?? missingNodeTarget(id, !nodeTargetsLoaded),
+            onOpenCode: (nodeId, path) => openCode(resolveSessionCodeTarget(nodeId, path)),
+            onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/', sourcePaneId }),
+          }}
           sendKeyMode={sendKeyMode}
           timelineView={timelineView}
           showUsageBadge={showUsageBadge}

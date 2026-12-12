@@ -1,6 +1,6 @@
 # Unit: WebUI Chat
 
-Files: packages/webui/src/continuousHistory.ts, packages/webui/src/components/MessageDeliveryNote.tsx, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/sessionHeader.ts, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs
+Files: packages/webui/src/continuousHistory.ts, packages/webui/src/components/MessageDeliveryNote.tsx, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/components/ChatHeaderSubtitle.tsx, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs, packages/webui/test/mainHostChatHeader.e2e.mjs
 Secondary files: packages/webui/src/components/ProcessingStatus.tsx, packages/webui/src/contextScrollbarSettings.ts
 
 ## Purpose
@@ -18,7 +18,7 @@ Queue-origin deltas update committed history and queue atomically only across co
 - `useChatConversationSync(sessionId, webUiIdentityMode, historyMode, initialArchiveSeq?)` returns active/continuous state, `continuousHistoryReady`, `loadArchivePage`, `sendMessage`, `sendSessionCommand`, `retryEarlierHistory` and `mergeConfirmedSettings`. Refs, dispatch and setters stay private. Settings merge only confirmed model/effort or node/cwd fields, never history/stream authority.
 - default memoized `Chat` component; WebUI identity mode retains normal history, tool cards, live stream, and sending while hiding administrator controls/model picker/debug/ASR.
 - `SessionDebugModal` owns the explicitly mounted diagnostic snapshot lifecycle, including fetch invalidation, serialization, and release on close; the [shared file viewer](./webui-file-viewer.md) owns editor and copy UI resources.
-- `chatHistoryState.ts`, `chatViewportState.ts`, and `sessionHeader.ts` export pure tested reconciliation, viewport, and state/format helpers; `modelOptionsLoader.ts` owns latest-consumer publication gates, the parsed-result Promise cache for the three bootstrap endpoints, and the models-only refresh signal.
+- `chatHistoryState.ts` and `chatViewportState.ts` export pure tested reconciliation and viewport helpers; `modelOptionsLoader.ts` owns latest-consumer publication gates, the parsed-result Promise cache for the three bootstrap endpoints, and the models-only refresh signal.
 - `chatSessionSearch.ts` derives only rendered/searchable text fields from loaded committed top-level rows when the pane-local Search opens; `findSessionSearchMatches` performs literal query filtering, while `findSearchSurface`/`findRenderedMatchRange` locate mounted text without mutation; both exclude generated citation labels. System-like rows use the shared preview descriptor, so a metadata-classified LLM retry search field contains its prefix-free body rather than the display-only `⚠️ LLM Error:` marker.
 - `contextScrollbarModel.ts` exports pure committed-segment, estimate, context-usage, and row-boundary interpolation helpers used by the desktop overview and focused tests. Metadata-classified LLM retry notices use the system tone and collapsed thread-card height estimate, matching the timeline card and tool-group projection.
 
@@ -71,7 +71,7 @@ Queue-origin deltas update committed history and queue atomically only across co
 
 - Header state and cwd come from the per-session history/stream snapshot, including in Code leaf Chat.
 - The header's `Code` action delegates to the ordinary App launch callback, including the browser-local opening preference; it has no separate new-tab action. Normal desktop App owns Terminal launch in the status bar under the [Terminal panel contract](./webui-workbench.md#d-workbench-terminal-panel). Mobile retains the header Terminal callback; standalone/embedded callers keep their existing optional launch capability.
-- The desktop header subtitle shows `session <id>` and appends ` · <cwd>` when a cwd is present; root has `data-chat-session-id`. Identity mode and mobile UI omit the subtitle.
+- The desktop header subtitle (`ChatHeaderSubtitle`) reads `↑ <parent> · session <id> · [Node] <cwd>`; root has `data-chat-session-id`. Identity mode and mobile UI omit the subtitle. [D-chat-header-subtitle](#d-chat-header-subtitle).
 - The header menu holds browser-local, not Session-semantic, preferences and Debug info; entries are in [settings menu](./webui-settings-menu.md), placement in [D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement).
 - The sticky Chat header establishes the pane-local layer above the context minimap/content layer, so its open session menu remains clickable where the menu geometrically overlaps the right-side minimap. It remains below modal/global overlay layers.
 - Debug uses the [shared JSON inspector](./webui-editor.md#d-editor-json-inspection) and [modal-owned diagnostic lifecycle](../modules/webui.md#d-webui-history-bootstrap). Chat owns only open state; SessionDebugModal owns the captured payload and pending fetch.
@@ -101,6 +101,16 @@ The history fixture waits for its React renderer. Continuous cases assert no ini
 ### D-chat-header-launch-actions
 
 [2026-09-30; updated 2026-10-14] Chat retains one ordinary `Code` action with the global opening preference and no separate new-tab button. Terminal placement is owned by the [desktop panel contract](./webui-workbench.md#d-workbench-terminal-panel); the normal App supplies the header Terminal callback only on mobile and when the selected Node advertises usable PTY service capability.
+
+### D-chat-header-subtitle
+
+[2026-12-12, user request] The desktop header's second line carries where the Session sits and runs, and nothing else:
+
+- **Parent link.** A child Session (`parentSessionId` in the Chat's own Session snapshot) starts the line with an up arrow and the parent's display name, or its ID when App's loaded Session rows don't name it (the focused Session's ancestor path is always loaded). Clicking it calls App's `openChatTab`, the Sidebar's selection path. Chats mounted without `onOpenSession` (embedded, popup) show the same label as text.
+- **Session ID**, then the **Node label**: a small bordered chip with the Node's display name (ID in the tooltip), from the snapshot's `currentNode` and App's Node directory, directly before the cwd so the pair reads as one location. Clicking it opens a menu with the Nodes menu's launch actions, `Open Code in <cwd>` and `New terminal in <cwd>` (`/` without a cwd), disabled with the reason when the Node lacks the service. Without `nodeLaunch` it is a plain label.
+- **Width.** The cwd has a zero flex basis and takes only the remaining width, so the parent name and the ID keep their full text until the cwd is gone; then they ellipsize and the Node chip stays whole.
+
+The header reads no new request or field; mobile and identity mode keep their header. Context usage stays with the status bar and the context overview.
 
 ### D-chat-bottom-status-layout
 

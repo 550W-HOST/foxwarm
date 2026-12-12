@@ -46,6 +46,8 @@ const zh: Translation<typeof en> = {
   'chat.codeLaunch.node': '节点',
   'chat.codeLaunch.selectedUnavailable': '所选节点{reason}。',
   'chat.header.sessionSubtitle': '会话 {sessionId}',
+  'chat.header.parent': '父会话：{name}',
+  'chat.header.node': '节点：{node}',
   'chat.history.failedShort': '无法加载历史记录',
   'chat.history.fetchFailed': '无法获取历史记录（{status}）',
   'chat.history.fetchRecentFailed': '无法获取最近的历史记录（{status}）',

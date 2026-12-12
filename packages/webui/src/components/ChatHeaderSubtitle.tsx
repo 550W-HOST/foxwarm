@@ -1,0 +1,125 @@
+// The desktop Chat header's second line: the parent Session link, the Session ID, the current Node
+// and the working directory.
+import { useRef, useState } from 'react'
+import { ArrowUp, Code2, Network, SquareTerminal } from 'lucide-react'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
+import type { NodeLaunchHandlers } from './NodeLaunchActions'
+import { getNodeTargetAvailability, missingNodeTarget, normalizeNodeId, type WebUiNodeTarget } from '../nodeTargets'
+import { NODE_LAUNCH_SERVICE, nodeLaunchTitle } from '../nodeLaunch'
+import { useI18n } from '../i18n/react'
+
+/** Opens Code or a terminal on the Session's Node from the Node label. */
+export interface ChatHeaderNodeLaunch extends NodeLaunchHandlers {
+  /** The Node's directory entry; undefined while the directory doesn't list it. */
+  resolveNode: (nodeId: string) => WebUiNodeTarget | undefined
+}
+
+export interface ChatHeaderParent {
+  id: string
+  /** The parent's display name, or its ID when the name isn't known. */
+  label: string
+  /** Opens the parent as the Sidebar would; without it the parent is shown as text. */
+  onOpen?: () => void
+}
+
+interface ChatHeaderSubtitleProps {
+  sessionId: string
+  cwd?: string | null
+  nodeId?: string | null
+  parent?: ChatHeaderParent | null
+  nodeLaunch?: ChatHeaderNodeLaunch
+}
+
+const separator = <span aria-hidden="true" className="shrink-0 text-fw-text-subtle">·</span>
+
+export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nodeLaunch }: ChatHeaderSubtitleProps) {
+  const { t } = useI18n()
+  const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null)
+  const nodeButtonRef = useRef<HTMLButtonElement>(null)
+  const closingPressRef = useRef(false)
+  const directory = typeof cwd === 'string' && cwd.trim() ? cwd : null
+  const node = nodeId ? normalizeNodeId(nodeId) : null
+  const target = node && nodeLaunch ? (nodeLaunch.resolveNode(node) ?? missingNodeTarget(node)) : null
+  const nodeName = target && target.displayName && target.displayName !== target.id ? target.displayName : node
+  const nodeTitle = node ? t('chat.header.node', { node: target && nodeName !== node ? `${nodeName} (${node})` : node }) : ''
+
+  const menuEntries: ContextMenuEntry[] = []
+  if (target && nodeLaunch) {
+    const path = directory || '/'
+    const launch = (action: 'code' | 'terminal') => {
+      const available = getNodeTargetAvailability(target, NODE_LAUNCH_SERVICE[action]).available
+      return {
+        key: action,
+        label: nodeLaunchTitle(target, action, path),
+        icon: action === 'code' ? <Code2 className="h-4 w-4" /> : <SquareTerminal className="h-4 w-4" />,
+        disabled: !available,
+        onSelect: () => action === 'code' ? nodeLaunch.onOpenCode(target.id, path) : nodeLaunch.onOpenTerminal(target.id, path),
+      }
+    }
+    menuEntries.push(launch('code'), launch('terminal'))
+  }
+
+  const nodeContent = <><Network className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">{nodeName}</span></>
+  const nodeClass = 'inline-flex min-w-0 max-w-[14rem] shrink-0 items-center gap-1 rounded-md border border-fw-border px-1.5 py-px font-mono text-[11px] leading-4 text-fw-text dark:border-fw-border-strong'
+
+  return (
+    <span data-session-header-subtitle className="flex min-w-0 items-center gap-1.5 text-[12px]">
+      {parent && <>
+        {parent.onOpen ? (
+          <button
+            type="button"
+            data-session-header-parent={parent.id}
+            onClick={parent.onOpen}
+            title={t('chat.header.parent', { name: parent.label })}
+            aria-label={t('chat.header.parent', { name: parent.label })}
+            className="inline-flex min-w-0 max-w-[16rem] shrink items-center gap-0.5 rounded text-fw-text hover:text-fw-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
+          >
+            <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">{parent.label}</span>
+          </button>
+        ) : (
+          <span data-session-header-parent={parent.id} title={t('chat.header.parent', { name: parent.label })} className="inline-flex min-w-0 max-w-[16rem] shrink items-center gap-0.5 text-fw-text">
+            <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span className="min-w-0 truncate">{parent.label}</span>
+          </span>
+        )}
+        {separator}
+      </>}
+      <span className="min-w-0 shrink-[2] truncate font-mono">{t('chat.header.sessionSubtitle', { sessionId })}</span>
+      {(node || directory) && separator}
+      {node && (menuEntries.length ? (
+        <button
+          ref={nodeButtonRef}
+          type="button"
+          data-session-header-node={node}
+          aria-haspopup="menu"
+          aria-expanded={!!menuAnchor}
+          title={nodeTitle}
+          aria-label={nodeTitle}
+          // A press on the trigger of an open menu closes it (outside-press dismissal); the click
+          // that follows must not open it again.
+          onMouseDown={() => { closingPressRef.current = !!menuAnchor }}
+          onClick={event => {
+            if (closingPressRef.current) { closingPressRef.current = false; return }
+            setMenuAnchor(menuAnchor ? null : event.currentTarget)
+          }}
+          className={`${nodeClass} hover:bg-fw-hover hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40 ${menuAnchor ? 'bg-fw-hover text-fw-text-strong' : ''}`}
+        >
+          {nodeContent}
+        </button>
+      ) : (
+        <span data-session-header-node={node} title={nodeTitle} className={nodeClass}>{nodeContent}</span>
+      ))}
+      {/* The directory takes only the remaining width (zero basis), so the parent and the ID keep
+          their full text until the directory is gone; any shrink at all would ellipsize them. */}
+      {directory && <span className="min-w-0 flex-1 truncate font-mono" title={directory}>{directory}</span>}
+      {menuEntries.length > 0 && <ContextMenu
+        open={!!menuAnchor}
+        anchor={menuAnchor}
+        preferredPlacement="bottom-start"
+        entries={menuEntries}
+        onClose={() => { setMenuAnchor(null); if (nodeButtonRef.current?.isConnected) nodeButtonRef.current.focus({ preventScroll: true }) }}
+      />}
+    </span>
+  )
+}
