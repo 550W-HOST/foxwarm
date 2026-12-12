@@ -108,10 +108,19 @@ async function checkSection(page, section, short) {
   if (shots) await page.screenshot({ path: join(shots, `setup-${section}-${short ? 'short' : 'normal'}.png`) })
 
   if (short) {
-    // Save is reached by scrolling the panel itself, and the editor keeps its size.
-    await page.evaluate(save => [...document.querySelectorAll('button')].find(node => node.textContent.trim() === save).scrollIntoView({ block: 'nearest' }), SECTIONS[section].save)
+    // Save is below the visible part of the panel; a wheel over the panel outside the editor (its
+    // left padding) scrolls the panel to it, and the editor keeps its minimum height.
+    const panelMax = end.panel.scrollHeight - end.panel.clientHeight
+    const visiblePanel = state => ({ top: Math.max(state.panel.top, 0), bottom: Math.min(state.panel.bottom, state.viewport.height) })
+    assert(end.panel.scrollTop < panelMax - 1 && !inside(end.save, visiblePanel(end)), `${where}: Save needs the panel to scroll ${JSON.stringify(end)}`)
+    assert(end.panel.left + 8 < end.editor.left, `${where}: panel padding beside the editor ${JSON.stringify(end)}`)
+    await page.mouse.move(end.panel.left + 8, (visiblePanel(end).top + visiblePanel(end).bottom) / 2)
+    await page.mouse.wheel({ deltaY: 600 })
+    await until(async () => (await measure(page, section)).panel.scrollTop >= panelMax - 1, `${where}: wheel outside the editor scrolls the panel`)
     const reached = await measure(page, section)
-    assert(inside(reached.save, { top: 0, bottom: reached.viewport.height }), `${where}: Save reachable ${JSON.stringify(reached)}`)
+    assert.equal(reached.scroller.scrollTop, end.scroller.scrollTop, `${where}: wheel outside the editor leaves the editor`)
+    assert(inside(reached.save, visiblePanel(reached)), `${where}: Save inside the panel's visible box ${JSON.stringify(reached)}`)
+    assert(reached.editor.height >= 280 && reached.editor.height < 300, `${where}: editor keeps its minimum ${JSON.stringify(reached.editor)}`)
     assert.equal(Math.round(reached.editor.height), Math.round(end.editor.height), `${where}: editor height unchanged`)
     assert.equal(reached.pageScroll, 0, `${where}: page not scrolled`)
     if (shots) await page.screenshot({ path: join(shots, `setup-${section}-short-save.png`) })
@@ -134,7 +143,7 @@ test('Setup YAML editors scroll inside themselves', { timeout: 240_000 }, async 
     // Saving models completes first run; choosing the mode up front keeps the choice screen away.
     assert.equal((await fixture.api('POST', '/api/webui/settings', { mode: 'full' })).status, 200)
     const page = await fixture.openApp()
-    for (const [height, short] of [[820, false], [560, true]]) {
+    for (const [height, short] of [[820, false], [440, true]]) {
       await page.setViewport({ width: 1200, height })
       await page.reload({ waitUntil: 'domcontentloaded' }); await waitForWebUiReady(page)
       for (const section of Object.keys(SECTIONS)) await checkSection(page, section, short)
