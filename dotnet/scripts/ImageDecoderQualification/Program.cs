@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Foxwarm.ImageDecoder;
 using Foxwarm.Images;
+using SkiaSharp;
 using static Foxwarm.Images.DecoderProtocol;
 
 // Separate executable, never included in an application payload. As a fixture it consumes
@@ -20,6 +21,32 @@ async Task CheckParentAndWorker()
         throw new Exception("bad probe");
 }
 await CheckParentAndWorker();
+
+// Keep both the encoded input and the encoded result large enough to trigger a collection
+// under the worker's heap limit. A solid-color bitmap mostly exercises native allocations.
+static byte[] LargeJpeg()
+{
+    using var bitmap = new SKBitmap(4096, 3072, SKColorType.Rgba8888, SKAlphaType.Opaque);
+    new Random(42).NextBytes(bitmap.GetPixelSpan());
+    using var image = SKImage.FromBitmap(bitmap);
+    using var encoded = image.Encode(SKEncodedImageFormat.Jpeg, 90);
+    return encoded.ToArray();
+}
+var jpeg = LargeJpeg();
+var optimized = await worker.RunAsync(DecodeOperation.Optimize, jpeg, "image/jpeg");
+if (optimized is not { Mime: "image/webp", Width: < 4096, Height: < 3072 })
+    throw new Exception("large JPEG conversion failed");
+var cropped = await worker.RunAsync(
+    DecodeOperation.Crop,
+    jpeg,
+    "image/jpeg",
+    width: 3072,
+    height: 2048
+);
+if (cropped is not { Mime: "image/jpeg", Width: 3072, Height: 2048 })
+    throw new Exception("large JPEG crop failed");
+Console.WriteLine("large JPEG conversion and crop passed");
+
 (string Name, string Diagnostic)[] cases =
 [
     ("SIGSEGV", "SIGSEGV"),
@@ -99,7 +126,7 @@ internal static partial class FaultChild
     [LibraryImport("libc")]
     private static partial nint signal(int signal, nint handler);
 
-    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8)]
+    [LibraryImport("libc", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
     private static partial int open(string path, int flags);
 
     [LibraryImport("libc")]
@@ -132,7 +159,10 @@ internal static partial class FaultChild
                 tgkill(getpid(), gettid(), 11);
                 break;
             case 1:
-                open("/dev/null", 0);
+                // The GC's O_RDONLY shape must fail with EPERM. Other opens still kill.
+                if (open("/dev/null", 0) != -1 || Marshal.GetLastPInvokeError() != 1)
+                    Exit(5);
+                open("/dev/null", 1);
                 break;
             case 2:
                 socket(2, 1, 0);
