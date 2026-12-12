@@ -2,7 +2,7 @@
 // requests waiting on the user across the Session's subtree and the Session's child Sessions.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, MessageCircleQuestion, Network, PanelRight, X } from 'lucide-react'
+import { ChevronDown, ChevronRight, MessageCircleQuestion, PanelRight, Server, X } from 'lucide-react'
 import { QuestionDockView, type DockItem } from './QuestionCard'
 import { topicDockItems } from './SimpleTopicPanel'
 import { StateIcon, progressCardName } from './ProgressCards'
@@ -81,7 +81,7 @@ function ChildRows({ subtree, memory, onOpen }: { subtree: TopicSubtree; memory:
                 <span className="min-w-0 flex-1">
                   <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] leading-5 text-fw-text-strong">
                     <span className="min-w-0 truncate">{name}</span>
-                    {node && node !== rootNode && <span data-session-panel-node={node} title={t('chat.header.node', { node })} className="inline-flex min-w-0 max-w-[8rem] shrink items-center gap-1 rounded-md border border-fw-border px-1 font-mono text-[10.5px] leading-[15px] text-fw-text dark:border-fw-border-strong"><Network className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{node}</span></span>}
+                    {node && node !== rootNode && <span data-session-panel-node={node} title={t('chat.header.node', { node })} className="inline-flex min-w-0 max-w-[8rem] shrink items-center gap-1 rounded-md border border-fw-border px-1 font-mono text-[10.5px] leading-[15px] text-fw-text dark:border-fw-border-strong"><Server className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{node}</span></span>}
                     {session.lastMessageTime ? <span className="ml-auto shrink-0 pl-1.5 text-[11.5px] text-fw-text-subtle">{formatAge(session.lastMessageTime, now)}</span> : null}
                   </span>
                   <ChildStatus session={session} state={state} now={now} />

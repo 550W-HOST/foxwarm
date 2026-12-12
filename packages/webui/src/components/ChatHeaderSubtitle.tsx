@@ -1,7 +1,7 @@
 // The desktop Chat header's second line: the parent Session link, the Session ID, the current Node
 // and the working directory.
 import { useRef, useState } from 'react'
-import { ArrowUp, Code2, Network, SquareTerminal } from 'lucide-react'
+import { ArrowUp, Code2, Server, SquareTerminal } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { NodeLaunchHandlers } from './NodeLaunchActions'
 import { getNodeTargetAvailability, missingNodeTarget, normalizeNodeId, type WebUiNodeTarget } from '../nodeTargets'
@@ -67,13 +67,16 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
     setMenu({ anchor, keyboard })
   }
 
-  const nodeContent = <><Network className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="min-w-0 truncate">{nodeName}</span></>
+  const nodeContent = <><Server className="h-3 w-3 shrink-0 self-center" aria-hidden="true" /><span className="min-w-0 truncate">{nodeName}</span></>
   // The chip keeps its full name while there is room; once the cwd is gone it shrinks with the
   // parent and the ID (weighted so a long Node name gives way first), never below its icon.
-  const nodeClass = 'inline-flex min-w-[2.25rem] max-w-[14rem] shrink-[4] items-center gap-1 rounded-md border border-fw-border px-1.5 py-px font-mono text-[11px] leading-4 text-fw-text dark:border-fw-border-strong'
+  const nodeClass = 'inline-flex min-w-[2.25rem] max-w-[14rem] shrink-[4] items-baseline gap-1 rounded-md border border-fw-border px-1.5 py-px font-mono text-[11px] leading-4 text-fw-text dark:border-fw-border-strong'
 
   return (
-    <span data-session-header-subtitle className="flex min-w-0 items-center gap-1.5 text-[12px]">
+    // Everything sits on one text baseline: the parent's sans label, the monospace ID and path
+    // and the smaller chip text have different font metrics, so centring their boxes would not
+    // line the text up. Icons centre on their own item instead.
+    <span data-session-header-subtitle className="flex h-5 min-w-0 items-baseline gap-1.5 text-[12px] leading-4">
       {parent && <>
         {parent.onOpen ? (
           <button
@@ -82,14 +85,14 @@ export default function ChatHeaderSubtitle({ sessionId, cwd, nodeId, parent, nod
             onClick={parent.onOpen}
             title={t('chat.header.parent', { name: parent.label })}
             aria-label={t('chat.header.parent', { name: parent.label })}
-            className="inline-flex min-w-[3rem] max-w-[16rem] shrink items-center gap-0.5 rounded text-fw-text hover:text-fw-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
+            className="inline-flex min-w-[3rem] max-w-[16rem] shrink items-baseline gap-0.5 rounded text-fw-text hover:text-fw-accent hover:underline focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40"
           >
-            <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <ArrowUp className="h-3.5 w-3.5 shrink-0 self-center" aria-hidden="true" />
             <span className="min-w-0 truncate">{parent.label}</span>
           </button>
         ) : (
-          <span data-session-header-parent={parent.id} title={t('chat.header.parent', { name: parent.label })} className="inline-flex min-w-[3rem] max-w-[16rem] shrink items-center gap-0.5 text-fw-text">
-            <ArrowUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span data-session-header-parent={parent.id} title={t('chat.header.parent', { name: parent.label })} className="inline-flex min-w-[3rem] max-w-[16rem] shrink items-baseline gap-0.5 text-fw-text">
+            <ArrowUp className="h-3.5 w-3.5 shrink-0 self-center" aria-hidden="true" />
             <span className="min-w-0 truncate">{parent.label}</span>
           </span>
         )}
