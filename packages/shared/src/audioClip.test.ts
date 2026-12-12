@@ -41,6 +41,30 @@ test('audio containers are recognized and durations read from their headers', as
   assert.equal(audioLimitProblem(1000, 25 * 60 * 1000), 'it is 25:00 long, over the 20-minute audio input limit');
 });
 
+test('MP3 without a frame count is timed by counting its frames, also through read', async () => {
+  // Piped LAME VBR output: no Xing header, and the first frames are silence at a low bitrate.
+  const piped = await fs.readFile(path.join(fixtures, 'tone-piped-vbr.mp3'));
+  const probe = inspectAudio(piped, piped, piped.length);
+  assert.equal(probe?.mimeType, 'audio/mpeg');
+  assert.ok(Math.abs((probe?.durationMs ?? 0) - 6000) <= 150, String(probe?.durationMs));
+  // Windows that don't cover the file leave the duration to a full read.
+  const minutes = Buffer.concat(Array(60).fill(piped));
+  assert.equal(inspectAudio(minutes.subarray(0, 1024 * 1024), minutes.subarray(-1024 * 1024), minutes.length)?.durationMs, undefined);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'foxwarm-file-read-mp3-'));
+  try {
+    await fs.writeFile(path.join(root, 'six.mp3'), minutes);
+    const six = await readFileToolPath(path.join(root, 'six.mp3'), 'six.mp3') as { output: string; inlineData?: unknown };
+    assert.match(six.output, /^\[Audio loaded: six\.mp3, 6:0\d\]$/);
+    assert.ok(six.inlineData);
+    await fs.writeFile(path.join(root, 'long.mp3'), Buffer.concat(Array(210).fill(piped)));
+    const long = await readFileToolPath(path.join(root, 'long.mp3'), 'long.mp3') as { output: string; inlineData?: unknown };
+    assert.match(long.output, /^Audio file long\.mp3 \(audio\/mpeg, [\d.]+ MiB, 2[01]:\d\d\) was not loaded: it is 2[01]:\d\d long, over the 20-minute audio input limit/);
+    assert.equal(long.inlineData, undefined);
+  } finally {
+    await fs.remove(root);
+  }
+});
+
 test('read listens to an audio file and describes one over the per-clip limits', async () => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'foxwarm-file-read-audio-'));
   try {

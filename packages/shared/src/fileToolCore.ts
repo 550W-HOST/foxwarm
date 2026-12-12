@@ -1,6 +1,6 @@
 import path from 'path';
 import { detectRasterImageMimeType, RASTER_IMAGE_HEADER_BYTES } from './rasterImageMime';
-import { AUDIO_WINDOW_BYTES, audioLimitProblem, estimateAudioMs, formatAudioDuration, formatAudioSize, inspectAudio, maybeAudio } from './audioClip';
+import { AUDIO_MAX_CLIP_BYTES, AUDIO_WINDOW_BYTES, audioLimitProblem, estimateAudioMs, formatAudioDuration, formatAudioSize, inspectAudio, maybeAudio } from './audioClip';
 import { applyUpdatePatch, buildAddedFileContent, formatApplyPatchOperationSummary, parseApplyPatchInput } from './applyPatch';
 import {
   MAX_FULL_TEXT_READ_BYTES,
@@ -53,8 +53,15 @@ export async function readAudioFile(fullPath: string, displayPath: string, size:
   const head = await operations.read(fullPath, 0, Math.min(size, AUDIO_WINDOW_BYTES));
   if (!maybeAudio(head)) return undefined;
   const tail = size <= head.length ? head : await operations.read(fullPath, size - AUDIO_WINDOW_BYTES, AUDIO_WINDOW_BYTES);
-  const probe = inspectAudio(head, tail, size);
+  let probe = inspectAudio(head, tail, size);
   if (!probe) return undefined;
+  // Some durations (MP3 without a frame count) need the whole clip; read it when it is within
+  // the byte limit.
+  let buffer: Buffer | undefined;
+  if (probe.durationMs === undefined && size > head.length && size <= AUDIO_MAX_CLIP_BYTES) {
+    buffer = await operations.read(fullPath, 0, size);
+    probe = inspectAudio(buffer, buffer, size) ?? probe;
+  }
   const durationMs = probe.durationMs ?? estimateAudioMs(size);
   const shown = `${probe.durationMs === undefined ? 'about ' : ''}${formatAudioDuration(durationMs)}`;
   const problem = audioLimitProblem(size, probe.durationMs);
@@ -64,7 +71,7 @@ export async function readAudioFile(fullPath: string, displayPath: string, size:
         + `Cut a shorter segment and read that instead, for example \`ffmpeg -ss 0 -t 600 -i ${shellQuote(displayPath)} -c copy segment${AUDIO_SEGMENT_EXTENSIONS[probe.mimeType]}\`.`,
     };
   }
-  const buffer = size <= head.length ? Buffer.from(head) : await operations.read(fullPath, 0, size);
+  buffer ??= size <= head.length ? Buffer.from(head) : await operations.read(fullPath, 0, size);
   return {
     output: `[Audio loaded: ${displayPath}, ${shown}]`,
     mimeType: probe.mimeType, sizeBytes: buffer.length,

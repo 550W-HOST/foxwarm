@@ -242,10 +242,33 @@ internal static class AudioClip
             var frames = BinaryPrimitives.ReadUInt32BigEndian(head.Slice(vbri + 14, 4));
             return new("audio/mpeg", (long)frames * frame.Samples * 1000 / frame.SampleRate);
         }
-        var trailer =
-            tail.Length >= 128 && tail.Slice(tail.Length - 128, 3).SequenceEqual("TAG"u8) ? 128 : 0;
-        var audio = Math.Max(0, length - at - trailer);
-        return new("audio/mpeg", audio * 8 / frame.Bitrate);
+        // Without a frame count (streamed or piped VBR output), the first frame's bitrate says
+        // little about the rest; count every frame. Windows that don't cover the file leave it
+        // unknown, and the caller rereads the whole clip.
+        return new("audio/mpeg", head.Length >= length ? Mp3FrameMs(head, at) : null);
+    }
+
+    private static long Mp3FrameMs(ReadOnlySpan<byte> bytes, int at)
+    {
+        double ms = 0;
+        while (true)
+        {
+            // Joined files carry their own ID3v2 tags between frames.
+            while (at + 10 <= bytes.Length && bytes.Slice(at, 3).SequenceEqual("ID3"u8))
+                at +=
+                    (
+                        (bytes[at + 6] & 0x7f) << 21
+                        | (bytes[at + 7] & 0x7f) << 14
+                        | (bytes[at + 8] & 0x7f) << 7
+                        | bytes[at + 9] & 0x7f
+                    ) + ((bytes[at + 5] & 0x10) != 0 ? 20 : 10);
+            if (!IsMp3Frame(bytes, at))
+                break;
+            var frame = Mp3Frame(bytes, at);
+            ms += frame.Samples * 1000.0 / frame.SampleRate;
+            at += frame.Length;
+        }
+        return (long)ms;
     }
 
     private static Probe? Ogg(ReadOnlySpan<byte> head, ReadOnlySpan<byte> tail, long length)

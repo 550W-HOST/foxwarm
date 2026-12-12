@@ -8,6 +8,7 @@ with FFmpeg's `lavfi` sources. They exercise container recognition and duration 
 | --- | --- |
 | `tone.mp3` | `-c:a libmp3lame -b:a 16k` (Xing/Info header) |
 | `tone-cbr.mp3` | `-c:a libmp3lame -b:a 16k -write_xing 0 -id3v2_version 0` |
+| `tone-piped-vbr.mp3` | 2 s `anullsrc` then 4 s `anoisesrc` (seed 7), `-c:a libmp3lame -q:a 3 -f mp3 pipe:1` (VBR without a frame count) |
 | `tone.ogg` | `-c:a libopus -b:a 12k` |
 | `tone-vorbis.ogg` | `-c:a libvorbis -q:a 0` |
 | `tone.m4a` | `-c:a aac -b:a 16k` |

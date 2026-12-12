@@ -33,6 +33,14 @@ internal static class AudioRead
         var probe = AudioClip.Inspect(head, tail, size);
         if (probe is null)
             return null;
+        // Some durations (MP3 without a frame count) need the whole clip; read it when it is
+        // within the byte limit.
+        byte[]? all = null;
+        if (probe.DurationMs is null && size > head.Length && size <= AudioClip.MaxClipBytes)
+        {
+            all = await readAll();
+            probe = AudioClip.Inspect(all) ?? probe;
+        }
         var duration = probe.DurationMs ?? AudioClip.EstimateMs(size);
         var shown = (probe.DurationMs is null ? "about " : "") + AudioClip.FormatDuration(duration);
         if (AudioClip.LimitProblem(size, probe.DurationMs) is { } problem)
@@ -43,7 +51,7 @@ internal static class AudioRead
                     + "Cut a shorter segment and read that instead, for example "
                     + $"`ffmpeg -ss 0 -t 600 -i {Quote(display)} -c copy segment{Extension(probe.MimeType)}`.",
             };
-        var bytes = size <= head.Length ? head : await readAll();
+        var bytes = all ?? (size <= head.Length ? head : await readAll());
         return new JsonObject
         {
             ["output"] = $"[Audio loaded: {display}, {shown}]",

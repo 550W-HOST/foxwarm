@@ -38,6 +38,7 @@ public sealed class AudioClipTests
     [Theory]
     [InlineData("tone.mp3", "audio/mpeg", 3000)]
     [InlineData("tone-cbr.mp3", "audio/mpeg", 3000)]
+    [InlineData("tone-piped-vbr.mp3", "audio/mpeg", 6000)]
     [InlineData("tone.ogg", "audio/ogg", 3000)]
     [InlineData("tone-vorbis.ogg", "audio/ogg", 3000)]
     [InlineData("tone.m4a", "audio/mp4", 3000)]
@@ -57,6 +58,38 @@ public sealed class AudioClipTests
         var window = Math.Min(bytes.Length, 2048);
         var windowed = AudioClip.Inspect(bytes[..window], bytes[^window..], bytes.Length);
         Assert.Equal(mime, windowed?.MimeType);
+    }
+
+    [Fact]
+    public async Task Mp3_without_a_frame_count_is_timed_by_its_frames_through_read()
+    {
+        // Piped LAME VBR output: no Xing header, and the first frames are silence.
+        var piped = File.ReadAllBytes(Fixture("tone-piped-vbr.mp3"));
+        var minutes = Enumerable.Repeat(piped, 60).SelectMany(bytes => bytes).ToArray();
+        const int window = AudioClip.WindowBytes;
+        Assert.Null(
+            AudioClip.Inspect(minutes[..window], minutes[^window..], minutes.Length)!.DurationMs
+        );
+        using var temp = new TempDirectory();
+        var six = Path.Combine(temp.Path, "six.mp3");
+        File.WriteAllBytes(six, minutes);
+        var loaded = (await AudioRead.TryFileAsync(six, "six.mp3", default))!;
+        Assert.Matches(
+            @"^\[Audio loaded: six\.mp3, 6:0\d\]$",
+            loaded["output"]!.GetValue<string>()
+        );
+        Assert.NotNull(loaded["inlineData"]);
+        var twentyOne = Path.Combine(temp.Path, "long.mp3");
+        File.WriteAllBytes(
+            twentyOne,
+            Enumerable.Repeat(piped, 210).SelectMany(bytes => bytes).ToArray()
+        );
+        var refused = (await AudioRead.TryFileAsync(twentyOne, "long.mp3", default))!;
+        Assert.Contains(
+            "over the 20-minute audio input limit",
+            refused["output"]!.GetValue<string>()
+        );
+        Assert.Null(refused["inlineData"]);
     }
 
     [Fact]

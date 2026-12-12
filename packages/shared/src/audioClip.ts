@@ -109,8 +109,30 @@ function mp3(head: Uint8Array, tail: Uint8Array, length: number): AudioProbe | u
   if (vbri + 18 <= head.length && ascii(head, vbri, 'VBRI')) {
     return { mimeType: 'audio/mpeg', durationMs: Math.floor(u32be(head, vbri + 14) * samples * 1000 / rate) }
   }
-  const trailer = tail.length >= 128 && ascii(tail, tail.length - 128, 'TAG') ? 128 : 0
-  return { mimeType: 'audio/mpeg', durationMs: Math.floor(Math.max(0, length - at - trailer) * 8 / bitrate) }
+  // Without a frame count (streamed or piped VBR output), the first frame's bitrate says little
+  // about the rest; count every frame. Windows that don't cover the file leave it unknown, and
+  // the caller rereads the whole clip.
+  return { mimeType: 'audio/mpeg', durationMs: head.length >= length ? mp3FrameMs(head, at) : undefined }
+}
+
+function mp3FrameMs(bytes: Uint8Array, at: number): number {
+  let ms = 0
+  for (;;) {
+    // Joined files carry their own ID3v2 tags between frames.
+    while (at + 10 <= bytes.length && ascii(bytes, at, 'ID3')) {
+      at += ((bytes[at + 6] & 0x7f) << 21 | (bytes[at + 7] & 0x7f) << 14 | (bytes[at + 8] & 0x7f) << 7 | (bytes[at + 9] & 0x7f)) + ((bytes[at + 5] & 0x10) !== 0 ? 20 : 10)
+    }
+    if (!isMp3Frame(bytes, at)) break
+    const version = (bytes[at + 1] >> 3) & 3
+    const mpeg1 = version === 3
+    const bitrate = (mpeg1 ? MPEG1_BITRATES : MPEG2_BITRATES)[bytes[at + 2] >> 4]
+    const rates = version === 3 ? [44100, 48000, 32000] : version === 2 ? [22050, 24000, 16000] : [11025, 12000, 8000]
+    const rate = rates[(bytes[at + 2] >> 2) & 3]
+    const samples = mpeg1 ? 1152 : 576
+    ms += samples * 1000 / rate
+    at += Math.floor(samples / 8 * bitrate * 1000 / rate) + ((bytes[at + 2] >> 1) & 1)
+  }
+  return Math.floor(ms)
 }
 
 function ogg(head: Uint8Array, tail: Uint8Array): AudioProbe | undefined {
