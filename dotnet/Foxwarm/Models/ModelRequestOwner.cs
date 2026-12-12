@@ -712,7 +712,8 @@ internal sealed class ModelRequestOwner(
                             token: cancellationToken,
                             concreteModelId: leaf.Key,
                             compatibility: options.HistoryCompatibility,
-                            imageInput: leaf.ImageInput
+                            imageInput: leaf.ImageInput,
+                            audioInput: leaf.AudioInput
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)

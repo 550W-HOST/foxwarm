@@ -265,7 +265,17 @@ internal sealed class TelegramChannel : IManagedChannel
             return;
         }
         var photo = (message["photo"] as JsonArray)?.LastOrDefault() as JsonObject;
-        var document = message["document"] as JsonObject;
+        // Voice and audio messages become audio parts when their bytes are a supported clip;
+        // video and video notes are saved as ordinary files.
+        var (document, kind, extension, defaultMime) = message switch
+        {
+            _ when message["document"] is JsonObject value => (value, "document", "", "application/octet-stream"),
+            _ when message["voice"] is JsonObject value => (value, "voice", ".ogg", "audio/ogg"),
+            _ when message["audio"] is JsonObject value => (value, "audio", ".mp3", "audio/mpeg"),
+            _ when message["video"] is JsonObject value => (value, "video", ".mp4", "video/mp4"),
+            _ when message["video_note"] is JsonObject value => (value, "video-note", ".mp4", "video/mp4"),
+            _ => ((JsonObject?)null, "", "", ""),
+        };
         if (photo is null && document is null || photo is not null && bot)
             return;
         var media = photo ?? document!;
@@ -284,10 +294,10 @@ internal sealed class TelegramChannel : IManagedChannel
         var unique = SessionWait.Text(media["file_unique_id"]) ?? fileId;
         var name = photo is not null
             ? "telegram-photo-" + unique + ".jpg"
-            : SessionWait.Text(media["file_name"]) ?? "telegram-document-" + unique;
+            : SessionWait.Text(media["file_name"]) ?? "telegram-" + kind + "-" + unique + extension;
         var mime = photo is not null
             ? "image/jpeg"
-            : SessionWait.Text(media["mime_type"]) ?? "application/octet-stream";
+            : SessionWait.Text(media["mime_type"]) ?? defaultMime;
         // Deliberately preserve Source eager storage before Router authorization, using the adapter TYPE.
         // Named instances therefore retain Source's type-keyed helper limitation in this phase.
         var parts = await sessions.SaveInboundChannelFileAsync(

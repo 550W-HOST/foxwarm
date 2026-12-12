@@ -35,7 +35,15 @@ public sealed class OutboundMcpResultsTests
         Assert.Empty(values["meta"]!["content"]!.AsArray());
         Assert.True(values["error"]!["isError"]!.GetValue<bool>());
         Assert.Empty(values["error"]!["content"]!.AsArray());
-        Assert.Equal("audio", values["audio"]!["content"]![0]!["type"]!.GetValue<string>());
+        // Audio blocks leave the text content; bytes that aren't a supported clip become a note.
+        Assert.Equal(
+            "audio remains data",
+            values["audio"]!["content"]![0]!["text"]!.GetValue<string>()
+        );
+        Assert.Contains(
+            "Audio content was not kept",
+            values["audio"]!["output"]!.GetValue<string>()
+        );
         Assert.Equal(
             "AA==",
             values["resource"]!["content"]![0]!["resource"]!["blob"]!.GetValue<string>()
@@ -66,6 +74,7 @@ public sealed class OutboundMcpResultsTests
                 ("result", "audio"),
                 ("result", "resource"),
                 ("result", "image"),
+                ("result", "wav"),
             ]
         );
         var responses = ToolResponses(f.First);
@@ -74,9 +83,10 @@ public sealed class OutboundMcpResultsTests
         Assert.True(responses[2]["response"]!["_meta"]!["retained"]!.GetValue<bool>());
         Assert.True(responses[3]["response"]!["isError"]!.GetValue<bool>());
         Assert.Equal(
-            "audio",
-            responses[4]["response"]!["content"]![0]!["type"]!.GetValue<string>()
+            "audio remains data",
+            responses[4]["response"]!["content"]![0]!["text"]!.GetValue<string>()
         );
+        Assert.DoesNotContain("inlineData", responses[4].ToJsonString());
         Assert.Equal(
             "AA==",
             responses[5]["response"]!["content"]![0]!["resource"]!["blob"]!.GetValue<string>()
@@ -86,6 +96,16 @@ public sealed class OutboundMcpResultsTests
             persisted["parts"]!.AsArray().OfType<JsonObject>(),
             part => part["inlineDataRef"] is not null
         );
+        // The valid clip is an audio part of its call; its base64 is in neither history nor Archive.
+        var clip = Assert.Single(
+            persisted["parts"]!.AsArray().OfType<JsonObject>(),
+            part => part["audioRef"] is not null
+        );
+        Assert.Equal(responses[7]["tool_use_id"]!.GetValue<string>(), clip["toolUseId"]!.GetValue<string>());
+        Assert.Equal("audio/wav", clip["audioRef"]!["mimeType"]!.GetValue<string>());
+        Assert.Equal(100, clip["audioRef"]!["durationMs"]!.GetValue<long>());
+        Assert.Equal("a short clip", responses[7]["response"]!["content"]![0]!["text"]!.GetValue<string>());
+        Assert.DoesNotContain("UklGR", persisted.ToJsonString());
         Assert.DoesNotContain("iVBOR", persisted.ToJsonString());
         Assert.DoesNotContain(
             "iVBOR",
@@ -95,16 +115,27 @@ public sealed class OutboundMcpResultsTests
                 )
                 .MessageJson
         );
-        var hydrated = await f.Manager.Images.HydrateAsync(f.First.History(), "responses");
-        var output = ResponsesRequestSerializer
+        var hydrated = await f.Manager.Images.HydrateAsync(
+            f.First.History(),
+            "responses",
+            audioInput: true
+        );
+        var outputs = ResponsesRequestSerializer
             .ConvertHistory(hydrated, "synthetic")
             .OfType<JsonObject>()
             .Where(row => row["type"]?.GetValue<string>() == "function_call_output")
-            .Last();
+            .ToArray();
         Assert.Contains(
-            output["output"]!.AsArray(),
+            outputs[^2]["output"]!.AsArray(),
             block => block?["type"]?.GetValue<string>() == "input_image"
         );
+        var heard = outputs[^1]["output"]!.AsArray();
+        Assert.Equal("input_audio", heard[^1]!["type"]!.GetValue<string>());
+        Assert.StartsWith(
+            "data:audio/wav;base64,UklGR",
+            heard[^1]!["audio_url"]!.GetValue<string>()
+        );
+        Assert.StartsWith("[AUDIO: id=", heard[^2]!["text"]!.GetValue<string>());
         Assert.Single(
             await peer.EventsAsync(),
             row => row["kind"]!.GetValue<string>() == "initialize"

@@ -106,22 +106,40 @@ internal sealed partial class SessionOwner
             );
         });
 
-    internal (int Estimate, JsonObject? Usage, long? Threshold, int Images) ContextSummary() =>
+    internal (
+        int Estimate,
+        JsonObject? Usage,
+        long? Threshold,
+        int Images,
+        int Audio,
+        long AudioMs
+    ) ContextSummary(int audioTokensPerSecond = 32) =>
         Entry.WithState(state =>
         {
             var tokens = CompactCandidateBuilder.Tokens(
                 SessionWait.Text(state.AuthorityEnvelope["persistentMemorySnapshot"]) ?? ""
             );
             var images = 0;
+            var audio = 0;
+            long audioMs = 0;
             foreach (
                 var row in state
                     .History.Where(row => row.IsModelVisible)
                     .Select(row => row.ToJson())
             )
             {
-                var summary = Foxwarm.Images.ImageTokenEstimate.Message(row);
+                var summary = Foxwarm.Images.ImageTokenEstimate.Message(row, audioTokensPerSecond);
                 tokens += summary.Tokens;
                 images += summary.Images;
+                foreach (var part in (row["parts"] as JsonArray ?? []).OfType<JsonObject>())
+                    if (
+                        part["audioRef"] is JsonObject clip
+                        && !Foxwarm.Models.ProviderAudioParts.IsOmitted(part)
+                    )
+                    {
+                        audio++;
+                        audioMs += Foxwarm.Models.ProviderAudioParts.DurationMs(clip);
+                    }
             }
             return (
                 tokens,
@@ -129,7 +147,9 @@ internal sealed partial class SessionOwner
                     ? (JsonObject)usage.DeepClone()
                     : null,
                 CompactCandidateBuilder.Number(state.AuthorityEnvelope["compactThresholdTokens"]),
-                images
+                images,
+                audio,
+                audioMs
             );
         });
 }
@@ -277,7 +297,7 @@ internal static class SessionStatus
             )
             + (SessionCatalog.Flag(status["archived"]) ? "- 📦 archived\n" : "")
             + $"- model: `{Value("model")}`\n- effort: raw={SessionWait.Text(status["effort"]) ?? "unset"}, effective={SessionWait.Text(status["effectiveEffort"]) ?? "per-leaf default"}, allowed={string.Join('|', SessionWait.Strings(status["allowedEfforts"]))}, default={Value("defaultEffort")}\n"
-            + $"- messages: {Messages((long)(SessionWait.Number(status["latestMessageSeq"]) ?? 0), (long)(SessionWait.Number(status["activeMessages"]) ?? 0))}\n- token estimate: ~{Value("tokenEstimate")} / {Value("contextLimit")}\n- images: {images}{(status["imagesSent"] is not null && !SessionCatalog.Flag(status["imagesSent"]) ? " (not sent: the current model does not support image input)" : "")}\n- last usage: {usageText}\n- last message: {SessionWait.Text(status["lastMessageAt"]) ?? "never"}\n- auto-compact threshold: ~{Value("compactThresholdTokens")} tokens ({(SessionWait.Text(status["compactThresholdSource"]) == "override" ? "override" : "model default")})\n"
+            + $"- messages: {Messages((long)(SessionWait.Number(status["latestMessageSeq"]) ?? 0), (long)(SessionWait.Number(status["activeMessages"]) ?? 0))}\n- token estimate: ~{Value("tokenEstimate")} / {Value("contextLimit")}\n- images: {images}{(status["imagesSent"] is not null && !SessionCatalog.Flag(status["imagesSent"]) ? " (not sent: the current model does not support image input)" : "")}{(status["audio"] is not null ? $"\n- audio: {Count(status["audio"])} ({Value("audioDuration")}){(status["audioSent"] is not null ? " (not sent: the current model does not support audio input)" : "")}" : "")}\n- last usage: {usageText}\n- last message: {SessionWait.Text(status["lastMessageAt"]) ?? "never"}\n- auto-compact threshold: ~{Value("compactThresholdTokens")} tokens ({(SessionWait.Text(status["compactThresholdSource"]) == "override" ? "override" : "model default")})\n"
             + (
                 SessionWait.Number(status["totalCost"]) is double totalCost
                     ? $"- total estimated cost: {ModelUsageCost.FormatUsd(totalCost)}\n"
@@ -494,9 +514,11 @@ internal sealed partial class SessionManager
         );
         var meta = statusTarget.Metadata();
         var dto = statusTarget.BuildDto(meta);
-        var summary = statusTarget.ContextSummary();
         var catalog = models.Capture();
         var leaf = catalog.All.Count == 0 ? null : catalog.Resolve(meta.Model);
+        var summary = statusTarget.ContextSummary(
+            Foxwarm.Models.ProviderAudioParts.TokensPerSecondForProvider(leaf?.ProviderType)
+        );
         var children = administrator
             ? CatalogMetadataOffset(0, 10, parent: statusTarget.Id).Page
             : VisibleChildren(SessionVisibilityFor(source), statusTarget.Id, 10);
@@ -549,6 +571,13 @@ internal sealed partial class SessionManager
         status["images"] = summary.Images;
         if (summary.Images > 0 && leaf?.ImageInput == false)
             status["imagesSent"] = false;
+        if (summary.Audio > 0)
+        {
+            status["audio"] = summary.Audio;
+            status["audioDuration"] = Foxwarm.Audio.AudioClip.FormatDuration(summary.AudioMs);
+            if (leaf?.AudioInput != true)
+                status["audioSent"] = false;
+        }
         if (summary.Usage is { } usage)
         {
             var cached = SessionWait.Number(usage["cachedTokens"]) ?? 0;

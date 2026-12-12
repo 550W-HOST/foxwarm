@@ -26,6 +26,7 @@ import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineC
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
 import { shouldShowImageInputHint } from '../imageInputSupport'
+import { shouldShowAudioInputHint } from '../audioInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
@@ -56,6 +57,7 @@ export type ModelOption = {
   allowedEfforts?: string[]
   defaultEffort?: string | null
   imageInput?: boolean
+  audioInput?: boolean
 }
 
 interface ChatComposerProps {
@@ -1101,6 +1103,8 @@ const ChatComposer = memo(function ChatComposer({
   const hasMissingAttachments = availableAttachments.length !== attachmentSegments.length
   const showImageInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
+  const showAudioInputHint = !isExternalRuntime(sessionRuntime)
+    && shouldShowAudioInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
@@ -1666,6 +1670,7 @@ const ChatComposer = memo(function ChatComposer({
         />
         {draftPersistenceError && <div className="px-3 pb-1 text-xs text-fw-danger" role="alert">{draftPersistenceError}</div>}
         {showImageInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-image-input-hint="true">{t('composer.imageUnsupported')}</div>}
+        {showAudioInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-audio-input-hint="true">{t('composer.audioUnsupported')}</div>}
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto pb-0.5">

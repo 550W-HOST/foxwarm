@@ -48,6 +48,7 @@ export default {
   'tools.collapse': 'Collapse {name} tool',
   'tools.running': 'Running...',
   'tools.images': { one: '{count} image', other: '{count} images' },
+  'tools.audio': { one: '{count} audio clip', other: '{count} audio clips' },
   'tools.exec.showFinish': 'Show when it finished',
   'tools.exec.showStart': 'Show where it started',
   'tools.exec.notFinished': 'Not finished yet',

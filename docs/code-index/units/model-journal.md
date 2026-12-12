@@ -20,6 +20,8 @@ Persists a reconstructable request manifest plus attempt-start/result metadata f
 
 Callers: `ModelRequestOwner` begins the manifest after request-history repair/visibility and the irreversible [secret masking stage](../threads/secret-references-and-redaction.md#redaction-points), and starts an attempt after concrete request payload construction; DevTools reads/export/migration commands; retry logic begins a new request ID when committed semantic context changes.
 
+Audio parts are `audioRef` references in the neutral manifest like images; the hydrated clip and its `input_audio` data URL exist only in the attempt body, whose digest the journal keeps ([D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input)).
+
 ## Two journal phases and failure behavior
 
 The manifest phase is neutral refs-only input after repair/visibility and before concrete model filtering/image hydration. The shared [request-only display projection](./model-common-wire.md) formats trusted outer ToolScript execution responses and strips display metadata and message-level `compaction` diagnostics from new journal manifests, and old journal rows are not rewritten or migrated. The attempt-start phase happens only after the concrete semantic wire payload is formed and immediately before provider transport; the journal retains digest/metadata, not the complete body. A local preparation or history-compatible missing-generated-blob error occurs before send and does not enter provider retry/health. A provider output all-images-fail condition is classified during result processing, is non-retryable/non-countable, and is not a send-preparation failure.

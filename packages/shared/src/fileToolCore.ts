@@ -1,5 +1,6 @@
 import path from 'path';
 import { detectRasterImageMimeType, RASTER_IMAGE_HEADER_BYTES } from './rasterImageMime';
+import { AUDIO_WINDOW_BYTES, audioLimitProblem, estimateAudioMs, formatAudioDuration, formatAudioSize, inspectAudio, maybeAudio } from './audioClip';
 import { applyUpdatePatch, buildAddedFileContent, formatApplyPatchOperationSummary, parseApplyPatchInput } from './applyPatch';
 import {
   MAX_FULL_TEXT_READ_BYTES,
@@ -33,7 +34,43 @@ export type ProgrammaticFileReadResult = {
   totalLines?: number;
 };
 
-export type FileToolReadResult = string | FileToolInlineImageResult | ProgrammaticFileReadResult;
+/** A `read` of an audio file: the clip within the per-clip limits, otherwise its size and duration. */
+export type FileToolAudioResult = {
+  output: string;
+  mimeType?: string;
+  sizeBytes?: number;
+  inlineData?: { data: string; mimeType: string; name: string; path: string };
+};
+
+export type FileToolReadResult = string | FileToolInlineImageResult | FileToolAudioResult | ProgrammaticFileReadResult;
+
+const AUDIO_SEGMENT_EXTENSIONS: Record<string, string> = { 'audio/wav': '.wav', 'audio/mpeg': '.mp3', 'audio/mp4': '.m4a', 'audio/webm': '.webm', 'audio/ogg': '.ogg' };
+
+const shellQuote = (path: string) => /[\s'"$`\\]/.test(path) ? `'${path.replace(/'/g, `'\\''`)}'` : path;
+
+/** Mirrors the .NET `AudioRead`; undefined when the file is not a supported clip. */
+export async function readAudioFile(fullPath: string, displayPath: string, size: number, operations: FileOperations = nativeFileOperations): Promise<FileToolAudioResult | undefined> {
+  const head = await operations.read(fullPath, 0, Math.min(size, AUDIO_WINDOW_BYTES));
+  if (!maybeAudio(head)) return undefined;
+  const tail = size <= head.length ? head : await operations.read(fullPath, size - AUDIO_WINDOW_BYTES, AUDIO_WINDOW_BYTES);
+  const probe = inspectAudio(head, tail, size);
+  if (!probe) return undefined;
+  const durationMs = probe.durationMs ?? estimateAudioMs(size);
+  const shown = `${probe.durationMs === undefined ? 'about ' : ''}${formatAudioDuration(durationMs)}`;
+  const problem = audioLimitProblem(size, probe.durationMs);
+  if (problem) {
+    return {
+      output: `Audio file ${displayPath} (${probe.mimeType}, ${formatAudioSize(size)}, ${shown}) was not loaded: ${problem}. `
+        + `Cut a shorter segment and read that instead, for example \`ffmpeg -ss 0 -t 600 -i ${shellQuote(displayPath)} -c copy segment${AUDIO_SEGMENT_EXTENSIONS[probe.mimeType]}\`.`,
+    };
+  }
+  const buffer = size <= head.length ? Buffer.from(head) : await operations.read(fullPath, 0, size);
+  return {
+    output: `[Audio loaded: ${displayPath}, ${shown}]`,
+    mimeType: probe.mimeType, sizeBytes: buffer.length,
+    inlineData: { mimeType: probe.mimeType, data: buffer.toString('base64'), name: displayPath.replace(/\\/g, '/').split('/').pop() || displayPath, path: displayPath },
+  };
+}
 
 export function requireToolFilePath(filePath: unknown, toolName: string): string {
   if (typeof filePath !== 'string' || !filePath.trim()) {
@@ -408,6 +445,8 @@ export async function readFileToolPath(
       inlineData: { data: buffer.toString('base64'), mimeType },
     };
   }
+  const audio = stats.size >= RASTER_IMAGE_HEADER_BYTES ? await readAudioFile(fullPath, displayPath, stats.size, operations) : undefined;
+  if (audio) return audio;
 
   const finish = (output: string, content: string | undefined, selectedBytes: number, scan?: ExactLineScanResult): FileToolReadResult => {
     if (!programmatic) return output;

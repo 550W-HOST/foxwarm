@@ -77,7 +77,7 @@ internal static class AnthropicRequestSerializer
                     continue;
                 if (
                     message.Role == "tool"
-                    && ProviderImageParts.IsImage(part)
+                    && ProviderImageParts.IsMedia(part)
                     && SessionWait.Text(part["toolUseId"]) is { Length: > 0 }
                 )
                     continue;
@@ -153,7 +153,7 @@ internal static class AnthropicRequestSerializer
                     var prefix = OpenAIRequestText.PreviousRequest(response);
                     var associated = parts
                         .Where(image =>
-                            ProviderImageParts.IsImage(image)
+                            ProviderImageParts.IsMedia(image)
                             && SessionWait.Text(image["toolUseId"]) == id
                         )
                         .ToArray();

@@ -10,6 +10,8 @@ Plans context compaction, repairs bounded plan files, commits new immutable Arch
 
 Dedicated planner instructions, custom tools and working history follow the [stable request-prefix contract](../threads/conditional-memory-snapshots.md#d-memory-request-prefix-stability). Configured native tools follow the [Responses hosted-tool purpose contract](./model-responses.md#d-responses-hosted-tool-purpose); the dedicated local call/repair gate does not govern upstream hosted execution. [Anthropic search pauses](./model-anthropic-completions.md#native-hosted-web-search) continue within the existing planner loop, preserving the returned assistant without invalid-plan feedback. Automatic thresholds prefer the separate context measurement when present, rather than cumulative hosted-search billing usage.
 
+[User decision, 2026-12-12] Context estimates count an audio clip at its target protocol's rate, 10 tokens per second for Responses and 32 otherwise (`ImageTokenEstimate.Part(audioTokensPerSecond)`; the planner and Session status pass the current leaf's rate); a budget-omitted clip counts as its short note. Cost needs no new price field.
+
 ## Stable methods and callers
 
 - `SessionCompactor.AttachIdleScheduling`, `RefreshIdleSchedule`, `StopIdleScheduling`, and `DrainIdleAsync` own exact-owner timer attachment, processor-release arming, live rechecks and shutdown admission draining under [idle compaction](../threads/context-compaction.md#d-context-idle-compaction). `LastIdleRequest` reads active provider metadata; `IdleCompactionCommitted` consumes precommit measurements for planner and pruning commits.

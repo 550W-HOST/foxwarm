@@ -34,7 +34,9 @@ Indexed reasoning-summary part-added, part-done, text-delta and text-done events
 
 Enabled [text redaction](./model-text-redaction.md) restores ordinary progress, completed commentary and canonical results before their consumers. Its wrapper keeps provider-form completed rows and normalizes structured argument replay for WS prefix finalization; thinking and citation offsets are unchanged.
 
-Tool results become `function_call_output` text through `ProviderImageParts.GroupBlocks` and the shared [tool-result text](./shared-node-tools.md#d-tool-result-text), like every other provider serializer. [2026-11-19] The Responses-only `FormatToolResponsePayload` (raw JSON for recall pages and exec poll results, `error: {type, message}` for typed errors) was removed: it had no caller since the 2026-10-04 image-input rework and no decision recorded it.
+Tool results become `function_call_output` text through `ProviderImageParts.GroupBlocks` and the shared [tool-result text](./shared-node-tools.md#d-tool-result-text), like every other provider serializer.
+
+[User decision, 2026-12-12] Audio parts serialize as their `[AUDIO: …]` label followed, for an audio-capable leaf, by `{"type":"input_audio","audio_url":"data:<mime>;base64,…"}`: in user message content, and inside the `function_call_output` array for tool results, exactly like tool images (the official API accepts audio there although its reference lists only text, image and file). HTTP and the WebSocket `response.create` share this serializer. There is no follow-up-user-message fallback and no Files API path; an `audio_too_large` 400 is an ordinary provider error. Contract: [D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input). [2026-11-19] The Responses-only `FormatToolResponsePayload` (raw JSON for recall pages and exec poll results, `error: {type, message}` for typed errors) was removed: it had no caller since the 2026-10-04 image-input rework and no decision recorded it.
 
 ## WebSocket connection reuse
 

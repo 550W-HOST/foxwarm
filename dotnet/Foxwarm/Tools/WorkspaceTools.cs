@@ -236,23 +236,35 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
                         await ReadNativeHeaderAsync(path, cancellationToken)
                     );
                 JsonObject? data = null;
+                var audio =
+                    directory || mime is not null
+                        ? null
+                        : await Foxwarm.Audio.AudioRead.TryFileAsync(
+                            path,
+                            pathText,
+                            cancellationToken
+                        );
                 if (ScriptBudget is not null)
                     ScriptBudget.Charge(
-                        mime is not null ? checked(12L * new FileInfo(path).Length) : 32L * MaxBytes
+                        mime is not null || audio?["inlineData"] is not null
+                            ? checked(12L * new FileInfo(path).Length)
+                            : 32L * MaxBytes
                     );
-                var result = mime is not null
-                    ? new JsonObject
-                    {
-                        ["output"] = "[Image loaded: " + pathText + "]",
-                        ["mimeType"] = mime,
-                        ["inlineData"] = new JsonObject
+                var result =
+                    audio is not null ? audio
+                    : mime is not null
+                        ? new JsonObject
                         {
+                            ["output"] = "[Image loaded: " + pathText + "]",
                             ["mimeType"] = mime,
-                            ["data"] = Convert.ToBase64String(
-                                await File.ReadAllBytesAsync(path, cancellationToken)
-                            ),
-                        },
-                    }
+                            ["inlineData"] = new JsonObject
+                            {
+                                ["mimeType"] = mime,
+                                ["data"] = Convert.ToBase64String(
+                                    await File.ReadAllBytesAsync(path, cancellationToken)
+                                ),
+                            },
+                        }
                     : new JsonObject
                     {
                         ["output"] = await FileToolCore.Read(

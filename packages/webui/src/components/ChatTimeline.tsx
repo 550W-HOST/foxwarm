@@ -41,6 +41,7 @@ import {
   type ViewMode,
 } from './chatShared'
 import ImageParts, { ImageItem, imagePartMimeType, imagePartSource, isImagePart, WebUiImageSessionContext } from './ImageParts'
+import { AudioCard } from './AudioParts'
 import ReasoningCard from './ReasoningCard'
 import { getReasoningRuns, type ReasoningRunPart, type ReasoningBadgeInfo, type ReasoningPresentation } from './reasoningParts'
 import ReasoningTokenBadge from './ReasoningTokenBadge'
@@ -339,7 +340,7 @@ const communicationMarkdown = (text: string) => (
 
 const isUserAttachmentMetadataLine = (line: string): boolean => {
   const tag = parseFoxwarmMetadataLine(line)
-  return tag?.tagName === 'foxwarm-image' || tag?.tagName === 'foxwarm-file'
+  return tag?.tagName === 'foxwarm-image' || tag?.tagName === 'foxwarm-file' || tag?.tagName === 'foxwarm-audio'
 }
 
 const shouldRenderUserLine = (line: string, showUserMessageMetadata: boolean): boolean => (
@@ -410,11 +411,12 @@ const InlineMetaPart = memo(function InlineMetaPart({ systemText, isUser, showUs
 
 type AttachmentCorrelation = {
   ref: string
-  kind: 'image' | 'file'
+  kind: 'image' | 'file' | 'audio'
   name: string
   mimeType: string
   descriptorText: string
   imagePart?: Message['parts'][number]
+  audioPart?: Message['parts'][number]
 }
 
 export function getPartDisplayText(part: Message['parts'][number]): string {
@@ -498,9 +500,15 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
       for (const line of segment.text.split('\n')) {
         const descriptorText = line.trim()
         const parsed = parseFoxwarmMetadataLine(descriptorText)
-        if (!parsed || parsed.closing || (parsed.tagName !== 'foxwarm-image' && parsed.tagName !== 'foxwarm-file')) continue
+        if (!parsed || parsed.closing || (parsed.tagName !== 'foxwarm-image' && parsed.tagName !== 'foxwarm-file' && parsed.tagName !== 'foxwarm-audio')) continue
         const generated = splitGeneratedAttachmentName(parsed.attrs.name || '')
         if (!generated || !activeRefs.has(generated.ref) || correlations.has(generated.ref)) continue
+        if (parsed.tagName === 'foxwarm-audio') {
+          const audioPart = parts[partIndex + attachmentOffset]?.audioRef ? parts[partIndex + attachmentOffset] : undefined
+          if (audioPart) attachmentOffset++
+          correlations.set(generated.ref, { ref: generated.ref, kind: 'audio', name: generated.originalName, mimeType: parsed.attrs.mime || audioPart?.audioRef?.mimeType || '', descriptorText, ...(audioPart ? { audioPart } : {}) })
+          continue
+        }
         const imagePart = parts[partIndex + attachmentOffset]
         if (imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart))) attachmentOffset++
         correlations.set(generated.ref, {
@@ -524,22 +532,36 @@ export function stripGeneratedDescriptorLines(text: string, correlations: Map<st
     : segment.text.split('\n').filter(line => !descriptors.has(line.trim())).join('\n')).join('')
 }
 
-function AttachmentHistoryGrid({ correlations, imageParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; pending: boolean }) {
+function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; audioParts: Message['parts']; pending: boolean }) {
   useI18n()
+  // Numbers follow the attachment order; audio attachments play in their own cards below.
   const files = [
     ...[...correlations.values()].map(item => ({ ...item, key: item.ref })),
     ...imageParts.map((imagePart, index) => ({ key: `image-${index}`, ref: undefined, kind: 'image' as const, name: t('timeline.attachments.image', { number: index + 1 }), mimeType: '', imagePart })),
-  ]
-  if (!files.length) return null
-  return <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(files.length, 3)}, minmax(0, 96px))`}}>
-    {files.map(({key, ref, kind, name, mimeType, imagePart}, index) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
+  ].map((file, index) => ({ ...file, number: index + 1 }))
+  const tiles = files.filter(file => file.kind !== 'audio' || !file.audioPart)
+  const audioNumbers = new Map(files.flatMap(file => file.kind === 'audio' && file.audioPart ? [[file.audioPart, file.number] as const] : []))
+  const audio = [...audioNumbers.keys(), ...audioParts]
+  if (!files.length && !audio.length) return null
+  return <>
+  {tiles.length > 0 && <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(tiles.length, 3)}, minmax(0, 96px))`}}>
+    {tiles.map(({key, ref, kind, name, mimeType, imagePart, number}) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
       {kind === 'image' && imagePart && !isOmittedAttachmentPreview(imagePart)
         ? <ImageItem part={imagePart} label={name} imageClassName="h-full w-full object-contain" />
         : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && <span className="text-[10px]">{pending ? t('timeline.attachments.queued') : t('common.unavailable')}</span>}</span>}
-      <span className="composer-attachment-number" aria-hidden="true">{index + 1}</span>
+      <span className="composer-attachment-number" aria-hidden="true">{number}</span>
       <span className="composer-attachment-filename">{name}</span>
     </div>)}
-  </div>
+  </div>}
+  {audio.length > 0 && <div data-search-exclude className="foxwarm-history-audio">
+    {audio.map((part, index) => {
+      const correlation = [...correlations.values()].find(item => item.audioPart === part)
+      return <div key={`${part.audioRef?.blobId || ''}-${index}`} data-attachment-ref={correlation?.ref}>
+        <AudioCard part={part} number={audioNumbers.get(part)} name={correlation?.name} />
+      </div>
+    })}
+  </div>}
+  </>
 }
 
 const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
@@ -584,8 +606,10 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                 title={correlations.get(segment.ref)?.name}
                 onClick={event => {
                   const tile = event.currentTarget.closest('[data-search-row]')?.querySelector<HTMLElement>(`[data-attachment-ref="${segment.ref}"]`)
+                  const player = tile?.querySelector<HTMLAudioElement>('audio')
                   const open = tile?.querySelector<HTMLElement>('button, a')
-                  if (open) open.click()
+                  if (player) { player.scrollIntoView({block: 'nearest', inline: 'nearest'}); player.focus() }
+                  else if (open) open.click()
                   else tile?.scrollIntoView({block: 'nearest', inline: 'nearest'})
                 }}>FILE {[...correlations.keys()].indexOf(segment.ref) + 1}</button>
             : segment.kind === 'pasted-text'
@@ -988,7 +1012,9 @@ const MessageRow = memo(function MessageRow({
     return visible
   }, [msg.parts, msg.role, reasoningRuns, row.conversationPartIndex, row.conversationImageOnly])
   const attachmentCorrelations = useMemo(() => findAttachmentCorrelations(msg.parts), [msg.parts])
-  const associatedImageParts = useMemo(() => new Set([...attachmentCorrelations.values()].flatMap(item => item.imagePart ? [item.imagePart] : [])), [attachmentCorrelations])
+  const associatedImageParts = useMemo(() => new Set([...attachmentCorrelations.values()].flatMap(item => item.imagePart ? [item.imagePart] : item.audioPart ? [item.audioPart] : [])), [attachmentCorrelations])
+  // Audio a channel or older ingress attached without a generated attachment name.
+  const userAudioParts = useMemo(() => msg.role === 'user' ? msg.parts.filter(part => part.audioRef && !associatedImageParts.has(part)) : [], [associatedImageParts, msg.parts, msg.role])
   const textLikeParts = useMemo(() => visibleModelParts.filter(item => !item.reasoningRun && !(msg.__meta?.queuedPreview && associatedImageParts.has(item.part) && isOmittedAttachmentPreview(item.part))).map(item => item.part), [visibleModelParts, associatedImageParts, msg.__meta?.queuedPreview])
   const hasInlineAttachmentFlow = msg.role === 'user' && attachmentCorrelations.size > 0
   const inlineUserWrapperBoundaries = useMemo(
@@ -1050,7 +1076,7 @@ const MessageRow = memo(function MessageRow({
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
-          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} pending={!!msg.__meta?.queuedPreview} />
+          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
           {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
             {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">

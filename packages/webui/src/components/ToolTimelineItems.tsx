@@ -1,7 +1,7 @@
 import { memo, useCallback, useContext, useMemo, useState } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
 import type { ReactNode } from 'react'
-import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon } from 'lucide-react'
+import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon, Music } from 'lucide-react'
 import {
   IconToggleButton,
   copyTextToClipboard,
@@ -34,6 +34,7 @@ import { shouldUseStreamingToolPlaceholder } from '../../../shared/src/webuiTool
 import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
 import { formatToolArguments, formatToolArgumentValue, formatToolResponsePayload, formatToolScriptExecutionResponse } from '../../../shared/src/toolResponseFormatting'
 import ImageParts from './ImageParts'
+import AudioParts, { isAudioPart } from './AudioParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
@@ -824,6 +825,17 @@ const renderToolScriptResultContent = (resp: FunctionResponse, expanded: boolean
   )
 }
 
+/** Collapsed-header mark for a result that carries audio clips; the count is in its label. */
+const ToolAudioIndicator = ({ count }: { count: number }) => {
+  const label = t('tools.audio', { count })
+  return (
+    <span data-tool-audio-indicator={count} role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] tabular-nums text-fw-text-muted">
+      <Music aria-hidden="true" size={11} />
+      {count > 1 && <span aria-hidden="true">{count}</span>}
+    </span>
+  )
+}
+
 /** Collapsed-header mark for a result that carries images; the count is in its label. */
 const ToolImageIndicator = ({ count }: { count: number }) => {
   const label = t('tools.images', { count })
@@ -838,7 +850,7 @@ const ToolImageIndicator = ({ count }: { count: number }) => {
 const ToolCallResponseItem = memo(function ToolCallResponseItem({
   call: storedCall,
   responses: storedResponses,
-  imageParts,
+  imageParts: mediaParts,
   modelMessage,
   responseMessage,
   runningTool = false,
@@ -868,6 +880,9 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   reasoningBadges?: readonly ReasoningBadgeInfo[]
 }) {
   useI18n()
+  // Result media: images and audio clips of this call.
+  const imageParts = useMemo(() => mediaParts.filter(part => !isAudioPart(part)), [mediaParts])
+  const audioParts = useMemo(() => mediaParts.filter(isAudioPart), [mediaParts])
   // A ctl command renders as the call it runs; the command stays visible beside it.
   const ctlCommand = ctlCommandText(storedCall)
   // Its own summary, unless the tool it runs states one; shown like an exec purpose.
@@ -910,21 +925,21 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const toolScriptSubCalls = responseSubCalls || progressSubCalls
   const hasToolScriptProgress = !!toolScriptSubCalls && toolScriptSubCalls.length > 0
 
-  const pairStatus = getToolPairStatus(responses, imageParts)
+  const pairStatus = getToolPairStatus(responses, mediaParts)
   const isError = pairStatus === 'error'
   const tagTone = neutralSuccess && pairStatus === 'success' ? 'neutral' : pairStatus
   const partialToolCall = shouldUseStreamingToolPlaceholder({
     modelMessageMeta: modelMessage?.__meta,
     hasCall: !!call,
     responseCount: responses.length,
-    imagePartCount: imageParts.length,
+    imagePartCount: mediaParts.length,
   })
   const primaryResponse = responses[0]
   const invocationDurationMs = getToolInvocationDuration(primaryResponse?.executionTiming)
   const primaryName = call?.name || primaryResponse?.name || (imageParts.length > 0 ? 'image' : 'tool')
   // A ctl command is tagged with its command path; the icon stays the tool it runs.
   const primaryLabel = storedCall ? getToolDisplayLabel(storedCall) : primaryName
-  const hasResponseContent = responses.length > 0 || imageParts.length > 0
+  const hasResponseContent = responses.length > 0 || mediaParts.length > 0
   const runningCallIds = useContext(ToolCallActivityContext)
   const showRunning = (runningCallIds ? !!call?.id && runningCallIds.has(call.id) : runningTool) && !!call && !hasResponseContent && !partialToolCall
   // Approval of this call: the Session's live record while it waits, then the stored outcome.
@@ -955,8 +970,11 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
     if (imageParts.length > 0) {
       return <div>{t('tools.images', { count: imageParts.length })}</div>
     }
+    if (audioParts.length > 0) {
+      return <div>{t('tools.audio', { count: audioParts.length })}</div>
+    }
     return null
-  }, [call, hideCollapsedContent, imageParts.length, responses])
+  }, [audioParts.length, call, hideCollapsedContent, imageParts.length, responses])
 
   const baseTextClass = 'font-mono text-fw-text'
   const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || showRunning) || !!approvalNotice
@@ -980,7 +998,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
 
   const viewButtons = (
     <div className={`foxwarm-tool-action-buttons ${actionButtonsToneClass} absolute right-0 top-1/2 -translate-y-1/2 flex gap-0.5 opacity-0 transition-opacity`}>
-      <IconToggleButton onClick={(e) => { e.stopPropagation(); setJsonSnapshot(JSON.stringify({ modelMessage, call: storedCall, responses: storedResponses, imageParts }, null, 2)) }} active={jsonSnapshot !== null} title="JSON"><FileJson size={14} /></IconToggleButton>
+      <IconToggleButton onClick={(e) => { e.stopPropagation(); setJsonSnapshot(JSON.stringify({ modelMessage, call: storedCall, responses: storedResponses, imageParts: mediaParts }, null, 2)) }} active={jsonSnapshot !== null} title="JSON"><FileJson size={14} /></IconToggleButton>
       <SentVersionButton targets={sentVersionTargets([
         call?.id ? { meta: modelMessage?.__meta, callId: call.id } : undefined,
         responseMessage && (call?.id || responses[0]?.tool_use_id) ? { meta: responseMessage.__meta, callId: call?.id || responses[0]?.tool_use_id } : undefined,
@@ -1005,6 +1023,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
           {viewButtons}
         </div>
         {!expanded && imageParts.length > 0 && <ToolImageIndicator count={imageParts.length} />}
+        {!expanded && audioParts.length > 0 && <ToolAudioIndicator count={audioParts.length} />}
         {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('tools.duration')}><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
         <ReasoningTokenBadge badges={reasoningBadges} />
       </div>
@@ -1063,6 +1082,11 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
                       <ImageParts imageParts={imageParts} keyPrefix={`tool-pair-${call?.id || primaryName}`} />
                     </div>
                   )}
+                  {audioParts.length > 0 && (
+                    <div className={responses.length > 0 || imageParts.length > 0 ? resultSeparatorClass : ''}>
+                      <AudioParts parts={audioParts} keyPrefix={`tool-pair-audio-${call?.id || primaryName}`} />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1082,6 +1106,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
                   {imageParts.length > 0 && (
                     <ImageParts imageParts={imageParts} keyPrefix={`tool-pair-${call?.id || primaryName}`} />
                   )}
+                  <AudioParts parts={audioParts} keyPrefix={`tool-pair-audio-${call?.id || primaryName}`} />
                 </div>
               )}
             </div>
@@ -1120,7 +1145,7 @@ export const getGroupedToolEntries = (msg: Message, nextMsg: Message, messageKey
     responseEntriesById.set(toolId, entries)
   })
 
-  nextMsg.parts.filter(p => p.inlineData || p.inlineDataRef || p.inlineDataUnavailable).forEach(part => {
+  nextMsg.parts.filter(p => p.inlineData || p.inlineDataRef || p.inlineDataUnavailable || p.audioRef).forEach(part => {
     if (part.toolUseId) {
       const entries = imageEntriesById.get(part.toolUseId) || []
       entries.push(part)

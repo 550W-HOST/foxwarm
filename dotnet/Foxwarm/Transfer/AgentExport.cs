@@ -291,8 +291,9 @@ internal sealed partial class AgentExport(
                 CollectReferences(item);
         if (value is not JsonObject obj)
             return;
+        // Audio clips live in the same content-addressed store as images.
         if (
-            obj["inlineDataRef"] is JsonObject reference
+            (obj["inlineDataRef"] ?? obj["audioRef"]) is JsonObject reference
             && SessionWait.Text(reference["blobId"]) is { } id
             && id.Length >= 68
             && id.Take(64).All(char.IsAsciiHexDigit)

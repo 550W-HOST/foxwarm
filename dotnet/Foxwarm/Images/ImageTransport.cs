@@ -28,6 +28,54 @@ internal static class ImageTransport
                 result[key] = "[Image data omitted]";
                 continue;
             }
+            if (key == "data" && ImageBlobStore.IsAudioMime(ImageBlobStore.Mime(source)))
+            {
+                result[key] = "[Audio data omitted]";
+                continue;
+            }
+            // Browsers receive only a reference and its authenticated route, never audio bytes.
+            if (
+                key == "inlineData"
+                && child is JsonObject clip
+                && ImageBlobStore.IsAudioMime(ImageBlobStore.Mime(clip))
+            )
+                continue;
+            if (key == "audioRef" && child is JsonObject audio)
+            {
+                var copy = new JsonObject();
+                foreach (
+                    var field in new[]
+                    {
+                        "audioId",
+                        "blobId",
+                        "mimeType",
+                        "sha256",
+                        "sizeBytes",
+                        "durationMs",
+                        "durationSource",
+                        "omitted",
+                    }
+                )
+                    if (audio[field] is JsonValue scalar)
+                        copy[field] = scalar.DeepClone();
+                if (
+                    SessionWait.Text(copy["blobId"]) is { } audioBlob
+                    && ImageBlobStore.SafeAudioMime(audioBlob) is not null
+                )
+                {
+                    var sessionPath = SessionWait.Text(audio["apiPath"]);
+                    copy["apiPath"] =
+                        sessionPath is not null
+                        && Regex.IsMatch(
+                            sessionPath,
+                            @"^/sessions/[^/?#]+/blobs/[a-f0-9]{64}\.(wav|mp3|m4a|webm|ogg)(?:\?archiveSeq=[1-9][0-9]*)?$"
+                        )
+                            ? sessionPath
+                            : "/blobs/" + audioBlob;
+                }
+                result[key] = copy;
+                continue;
+            }
             if (
                 key == "inlineData"
                 && child is JsonObject inline
@@ -89,6 +137,7 @@ internal static class ImageTransport
                     .Where(image =>
                         image is not JsonObject item
                         || !ImageBlobStore.Mime(item).StartsWith("image/", StringComparison.Ordinal)
+                            && !ImageBlobStore.IsAudioMime(ImageBlobStore.Mime(item))
                     )
                     .Select(Project)
                     .ToArray();
@@ -115,9 +164,13 @@ internal static class ImageTransport
 
     internal static string SafeText(string text) =>
         Regex.Replace(
-            text,
-            @"data:image/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+",
-            "[Image data omitted]"
+            Regex.Replace(
+                text,
+                @"data:image/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+",
+                "[Image data omitted]"
+            ),
+            @"data:audio/[a-zA-Z0-9.+-]+;base64,[a-zA-Z0-9+/=]+",
+            "[Audio data omitted]"
         );
 
     internal static string DiagnosticBody(string text)

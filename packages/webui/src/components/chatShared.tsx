@@ -227,6 +227,17 @@ export interface MessagePart {
     width?: number
     height?: number
   }
+  /** A stored audio clip; the browser plays it through its authenticated route. */
+  audioRef?: {
+    audioId?: string
+    blobId?: string
+    mimeType?: string
+    apiPath?: string
+    sizeBytes?: number
+    durationMs?: number
+    omitted?: string
+  }
+  audioMeta?: { name?: string; node?: string; path?: string }
 }
 
 /** UI-only evidence of one committed Session-sourced delivery; `task` describes a Task notification. */

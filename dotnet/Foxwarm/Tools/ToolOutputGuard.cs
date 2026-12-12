@@ -22,29 +22,23 @@ internal static class ToolOutputGuard
     {
         if (response is not JsonObject)
             return await GuardTextAsync(response, save, toolScriptExecution);
-        // Keep recognized image carriers outside the text guard, as Source extraction does.
+        // Keep recognized image and audio carriers outside the text guard, as Source extraction does.
         var plain = (JsonObject)response.DeepClone();
         var carriers = new JsonObject();
-        if (
-            plain["inlineData"] is JsonObject single
-            && Foxwarm
-                .Images.ImageBlobStore.Mime(single)
-                .StartsWith("image/", StringComparison.Ordinal)
-        )
+        static bool Media(JsonObject item) =>
+            Foxwarm.Images.ImageBlobStore.Mime(item) is var mime
+            && (
+                mime.StartsWith("image/", StringComparison.Ordinal)
+                || Foxwarm.Images.ImageBlobStore.IsAudioMime(mime)
+            );
+        if (plain["inlineData"] is JsonObject single && Media(single))
         {
             carriers["inlineData"] = single.DeepClone();
             plain.Remove("inlineData");
         }
         if (plain["inlineDataItems"] is JsonArray items)
         {
-            var images = items
-                .OfType<JsonObject>()
-                .Where(item =>
-                    Foxwarm
-                        .Images.ImageBlobStore.Mime(item)
-                        .StartsWith("image/", StringComparison.Ordinal)
-                )
-                .ToArray();
+            var images = items.OfType<JsonObject>().Where(Media).ToArray();
             if (images.Length > 0)
             {
                 carriers["inlineDataItems"] = new JsonArray(

@@ -29,20 +29,23 @@ internal sealed class CompactPlannerHistory(CompactCandidates candidates)
     {
         if (!IncludesTail)
             return false;
-        snapshotTokens ??= candidates.History.Sum(EstimatedTokens);
+        var rate = ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType);
+        snapshotTokens ??= candidates.History.Sum(row => EstimatedTokens(row, rate));
         var estimate = snapshotTokens.Value
             + CompactCandidateBuilder.Tokens(instructions)
             + (tools is { Count: > 0 } ? CompactCandidateBuilder.Tokens(tools.ToJsonText()) : 0)
-            + PlannerMessages.Sum(EstimatedTokens);
+            + PlannerMessages.Sum(row => EstimatedTokens(row, rate));
         // Leave 5% for estimation error, wire overhead and the planner's response.
         return estimate > leaf.ContextLimit * .95;
     }
 
-    internal static long EstimatedTokens(JsonObject row)
+    internal static long EstimatedTokens(JsonObject row) => EstimatedTokens(row, 32);
+
+    internal static long EstimatedTokens(JsonObject row, int audioTokensPerSecond)
     {
         if (!CanonicalMessage.IsVisible(row))
             return 0;
-        var estimate = ImageTokenEstimate.Message(row);
+        var estimate = ImageTokenEstimate.Message(row, audioTokensPerSecond);
         // Resolution, detail and provider affect the actual cost of an image.
         return estimate.Tokens + 1600L * estimate.Images;
     }

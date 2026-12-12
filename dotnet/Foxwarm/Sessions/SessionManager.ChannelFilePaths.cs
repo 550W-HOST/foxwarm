@@ -42,10 +42,27 @@ internal sealed partial class SessionManager
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         if (!await FileToolWrite.CopyPathAtomic(source, path, false, () => { }, token))
             throw new IOException("Inbound file already exists.");
+        (string Descriptor, JsonObject Part)? audio = null;
+        if (!image)
+        {
+            await using var saved = File.OpenRead(path);
+            if (
+                await Foxwarm.Images.ImageBlobStore.ReadAudioCandidateAsync(saved, token) is
+                { } clip
+            )
+                audio = await Images.AudioAttachmentAsync(clip, filename, "master", path, token);
+        }
         var parts = new List<JsonObject>
         {
-            new() { ["text"] = ChannelFileNames.Descriptor(filename, path, mime, "master", image) },
+            new()
+            {
+                ["text"] =
+                    audio?.Descriptor
+                    ?? ChannelFileNames.Descriptor(filename, path, mime, "master", image),
+            },
         };
+        if (audio is { } heard)
+            parts.Add(heard.Part);
         if (image)
         {
             // Only a byte-probed raster under the safe inline cap reaches the blob owner.

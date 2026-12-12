@@ -869,8 +869,17 @@ public sealed partial class LocalSessionTurnHost
             canonicalMessages.Add(message);
         }
 
+        // New audio may push the oldest clips past the per-request budget; their omission
+        // marker is written with this append, once.
+        var budgetMarks = Foxwarm.Images.AudioBudget.Apply(
+            state.History.Snapshot(),
+            canonicalMessages
+        );
         var appended = canonicalMessages.Select(HistoryMessage.FromJson).ToArray();
-        var stagedHistory = state.History.Snapshot().Append(appended);
+        var baseHistory = state.History.Snapshot();
+        foreach (var (index, marked) in budgetMarks)
+            baseHistory = baseHistory.Replace(index, marked);
+        var stagedHistory = baseHistory.Append(appended);
         var selected = new HashSet<QueueItem>(selectedItems, ReferenceEqualityComparer.Instance);
         var stagedQueue = state
             .Queue.Where(item => !selected.Contains(item))
@@ -959,6 +968,8 @@ public sealed partial class LocalSessionTurnHost
                         "Selected queue items disappeared before publish."
                     );
                 live.Queue.RemoveAll(item => selected.Contains(item));
+                foreach (var (index, marked) in budgetMarks)
+                    live.History.Replace(index, marked);
                 live.History.AddRange(appended);
                 live.NextMessageSeq = nextSeq;
                 live.HistoryVersion = stagedHistoryVersion;

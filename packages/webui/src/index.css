@@ -2745,6 +2745,23 @@ html .foxwarm-composer-attachment-chip[data-composer-attachment-ref][data-compos
 .foxwarm-history-attachment { position: relative; display: flex; min-width: 0; height: 96px; justify-content: center; align-items: center; overflow: hidden; border: 1px solid var(--foxwarm-color-border); border-radius: 8px; background: var(--foxwarm-color-neutral-surface); color: var(--foxwarm-color-text); }
 .foxwarm-history-attachment .foxwarm-image-item { width: 100%; height: 100%; }
 .foxwarm-history-attachment .composer-attachment-number, .foxwarm-history-attachment .composer-attachment-filename { pointer-events: none; }
+.composer-attachment-audio { display: flex; flex-direction: column; align-items: center; gap: 3px; margin-bottom: 14px; color: var(--foxwarm-color-text-muted); }
+.composer-attachment-kind { padding: 0 6px; border: 1px solid var(--foxwarm-color-border); border-radius: 999px; background: var(--foxwarm-color-surface); font-size: 10px; line-height: 15px; }
+
+/* Audio clips: a compact card with the clip's name, duration, a native player and Download. */
+.foxwarm-history-audio, .foxwarm-audio-card-list { display: flex; flex-direction: column; gap: 6px; max-width: 100%; }
+.foxwarm-history-audio { align-items: flex-end; margin-bottom: 8px; }
+.foxwarm-audio-card-list { margin-top: 0.5rem; }
+.foxwarm-audio-card { display: flex; flex-direction: column; gap: 4px; width: 320px; max-width: 100%; padding: 6px 8px; border: 1px solid var(--foxwarm-color-border); border-radius: 8px; background: var(--foxwarm-color-neutral-surface); color: var(--foxwarm-color-text); font-family: var(--foxwarm-ui-font-family, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif); }
+.foxwarm-audio-card-header { display: flex; min-width: 0; align-items: center; gap: 6px; font-size: 12px; line-height: 18px; }
+.foxwarm-audio-card-number { display: inline-flex; flex: none; width: 18px; height: 18px; justify-content: center; align-items: center; border-radius: 50%; background: var(--foxwarm-color-accent); color: var(--foxwarm-color-accent-text); font-size: 10px; line-height: 1; }
+.foxwarm-audio-card-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.foxwarm-audio-card-duration { flex: none; color: var(--foxwarm-color-text-muted); font-variant-numeric: tabular-nums; }
+.foxwarm-audio-card-download { display: inline-flex; flex: none; width: 24px; height: 24px; align-items: center; justify-content: center; border: 0; border-radius: 4px; background: transparent; color: var(--foxwarm-color-text-muted); }
+.foxwarm-audio-card-download:hover { color: var(--foxwarm-color-text); background: color-mix(in srgb, currentColor 10%, transparent); }
+.foxwarm-audio-card-download:focus-visible { outline: 2px solid var(--foxwarm-color-focus-ring); outline-offset: 1px; }
+.foxwarm-audio-card-player { display: block; width: 100%; height: 36px; color-scheme: light; }
+.dark .foxwarm-audio-card-player { color-scheme: dark; }
 
 html .foxwarm-inline-file-ref { display: inline-flex; height: auto; align-items: center; margin-inline: 0.25em; padding: 1px 4px; vertical-align: baseline; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 4px; color: inherit !important; background: color-mix(in srgb, currentColor 10%, transparent); font-size: max(11px, 0.75em) !important; line-height: 1.2; }
 html .foxwarm-inline-file-ref:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }

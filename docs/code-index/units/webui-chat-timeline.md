@@ -2,7 +2,7 @@
 
 See [artifact rendering](./webui-artifacts.md) for revision-pinned content projected outside Activity.
 
-Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx
+Files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/components/CompactionDetails.tsx, packages/webui/src/components/AudioParts.tsx, packages/webui/test/mainHostAudio.e2e.mjs
 Secondary files: packages/webui/src/components/AssistantMarkdown.tsx, packages/webui/src/components/TimelineUsagePopover.tsx, packages/webui/src/components/Chat.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/ImageParts.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/index.css
 
 ## Purpose
@@ -98,6 +98,10 @@ Conversation activities retain their mounted identity through overlapping techni
 When the Session's model redacts text, message actions include `Sent version` (`SentVersionDialog`), which shows the replaced ranges from the detection cache ([observability](./model-text-redaction-observability.md)).
 
 ## Design Decisions
+
+### D-webui-timeline-audio-cards
+
+[User decision, 2026-12-12] `AudioParts`/`AudioCard` render `audioRef` parts as compact cards (name, duration, native player with `preload="none"` on the authenticated, scope-aware blob route, Download). User rows list them after the attachment grid, numbered with their correlated attachment; `findAttachmentCorrelations` recognizes `foxwarm-audio` descriptors. Presentation contract: [D-audio-cards](../threads/webui-attachment-presentation.md#d-audio-cards). `mainHostAudio.e2e.mjs` drives the composer upload, provider capture, playback through the route and light/dark screenshots.
 
 ### D-webui-timeline-render-window
 

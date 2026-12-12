@@ -11,7 +11,7 @@ internal sealed partial class ImageBlobStore(string dataRoot)
     internal string DataRoot { get; } = Path.GetFullPath(dataRoot);
     internal string BlobRoot => Path.Combine(DataRoot, "state", "image-blobs");
     private static readonly Regex Id = new(
-        "^([a-f0-9]{64})\\.(png|jpg|gif|webp|svg|bin)$",
+        "^([a-f0-9]{64})\\.(png|jpg|gif|webp|svg|bin|wav|mp3|m4a|webm|ogg)$",
         RegexOptions.CultureInvariant
     );
 
@@ -32,6 +32,11 @@ internal sealed partial class ImageBlobStore(string dataRoot)
             "image/gif" => "gif",
             "image/webp" => "webp",
             "image/svg+xml" => "svg",
+            "audio/wav" => "wav",
+            "audio/mpeg" => "mp3",
+            "audio/mp4" => "m4a",
+            "audio/webm" => "webm",
+            "audio/ogg" => "ogg",
             _ => "bin",
         };
 
@@ -42,6 +47,18 @@ internal sealed partial class ImageBlobStore(string dataRoot)
             "jpg" => "image/jpeg",
             "gif" => "image/gif",
             "webp" => "image/webp",
+            _ => null,
+        };
+
+    // Audio the browser may play inline; every other blob is download-only.
+    internal static string? SafeAudioMime(string id) =>
+        Id.Match(id).Groups[2].Value switch
+        {
+            "wav" => "audio/wav",
+            "mp3" => "audio/mpeg",
+            "m4a" => "audio/mp4",
+            "webm" => "audio/webm",
+            "ogg" => "audio/ogg",
             _ => null,
         };
 
@@ -92,8 +109,29 @@ internal sealed partial class ImageBlobStore(string dataRoot)
         RasterCodec.Probe? probe = RasterCodec.IsSafeRaster(mime)
             ? RasterCodec.Inspect(bytes, mime, enforcePixelLimit: false)
             : null;
-        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
         var extension = Extension(mime);
+        var (blobId, sha) = await WriteBlobAsync(bytes, extension, token);
+        return new JsonObject
+        {
+            ["imageId"] = imageId,
+            ["blobId"] = blobId,
+            ["format"] = extension,
+            ["mimeType"] = mime,
+            ["byteLength"] = bytes.Length,
+            ["sha256"] = sha,
+            ["width"] = probe?.Width,
+            ["height"] = probe?.Height,
+        };
+    }
+
+    // Content-addressed write shared by images and audio: temporary file, fsync, atomic rename.
+    private async Task<(string BlobId, string Sha)> WriteBlobAsync(
+        byte[] bytes,
+        string extension,
+        CancellationToken token
+    )
+    {
+        var sha = Convert.ToHexStringLower(SHA256.HashData(bytes));
         var blobId = sha + "." + extension;
         var filename = ResolveBlob(blobId);
         Directory.CreateDirectory(Path.GetDirectoryName(filename)!);
@@ -142,17 +180,7 @@ internal sealed partial class ImageBlobStore(string dataRoot)
                     File.Delete(temp);
             }
         }
-        return new JsonObject
-        {
-            ["imageId"] = imageId,
-            ["blobId"] = blobId,
-            ["format"] = extension,
-            ["mimeType"] = mime,
-            ["byteLength"] = bytes.Length,
-            ["sha256"] = sha,
-            ["width"] = probe?.Width,
-            ["height"] = probe?.Height,
-        };
+        return (blobId, sha);
     }
 
     private static async Task VerifyAsync(
@@ -310,10 +338,15 @@ internal sealed partial class ImageBlobStore(string dataRoot)
                 .Select(NormalizeToolReference)
                 .OfType<JsonObject>()
                 .ToArray();
+            var audio = new List<JsonObject>();
+            if (nested?["inlineData"] is JsonObject clip && IsAudioMime(Mime(clip)))
+                audio.Add(clip);
+            if (nested?["inlineDataItems"] is JsonArray clips)
+                audio.AddRange(clips.OfType<JsonObject>().Where(item => IsAudioMime(Mime(item))));
             try
             {
                 await ExternalizePartAsync(part, message, index, token);
-                if (images.Count > 0 || references.Length > 0)
+                if (images.Count > 0 || references.Length > 0 || audio.Count > 0)
                 {
                     var siblingParts = new List<JsonObject>();
                     var callId =
@@ -359,10 +392,26 @@ internal sealed partial class ImageBlobStore(string dataRoot)
                             }
                         );
                     }
+                    var (audioParts, audioNotes) = await ExternalizeToolAudioAsync(
+                        audio,
+                        callId,
+                        token
+                    );
+                    siblingParts.AddRange(audioParts);
                     nested!.Remove("inlineData");
                     nested.Remove("inlineDataItems");
                     nested.Remove("imageParts");
-                    nested["output"] ??= "[Image loaded]";
+                    if (audioNotes.Count > 0)
+                        nested["output"] = string.Join(
+                            "\n",
+                            new[] { SessionWait.Text(nested["output"]) }
+                                .Concat(audioNotes)
+                                .Where(text => !string.IsNullOrEmpty(text))
+                        );
+                    nested["output"] ??=
+                        images.Count > 0 || references.Length > 0
+                            ? "[Image loaded]"
+                            : "[Audio loaded]";
                     result.Add(part);
                     foreach (var sibling in siblingParts)
                         result.Add(sibling);
@@ -419,6 +468,16 @@ internal sealed partial class ImageBlobStore(string dataRoot)
         CancellationToken token
     )
     {
+        if (part["inlineData"] is JsonObject clip && IsAudioMime(Mime(clip)))
+        {
+            var audioId =
+                SessionWait.Text(part["audioMeta"]?["audioId"]) ?? "audio_" + Guid.NewGuid();
+            part.Remove("inlineData");
+            part["audioRef"] = await PutAudioAsync(InlineBytes(clip), audioId, token);
+            if (part["audioMeta"] is JsonObject audioMeta)
+                audioMeta.Remove("audioId");
+            return;
+        }
         JsonObject? reference = null;
         var imageId =
             SessionWait.Text(part["imageMeta"]?["imageId"])

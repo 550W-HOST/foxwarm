@@ -496,12 +496,16 @@ internal sealed partial class McpClient : IAsyncDisposable
         var kept = new JsonArray();
         var images = result["inlineDataItems"] as JsonArray ?? new JsonArray();
         foreach (var item in content)
+            // Audio blocks take the same carrier; Main stores them as audio parts, never as text.
             if (
                 item is JsonObject image
-                && SessionWait.Text(image["type"]) == "image"
+                && SessionWait.Text(image["type"]) is "image" or "audio"
                 && SessionWait.Text(image["data"]) is string data
                 && SessionWait.Text(image["mimeType"]) is { } mime
-                && mime.StartsWith("image/", StringComparison.Ordinal)
+                && mime.StartsWith(
+                    SessionWait.Text(image["type"]) + "/",
+                    StringComparison.OrdinalIgnoreCase
+                )
             )
             {
                 var copy = (JsonObject)image.DeepClone();

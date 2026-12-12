@@ -24,10 +24,12 @@ internal sealed partial class ImageBlobStore
         CancellationToken token = default,
         string? concreteModelId = null,
         ModelHistoryCompatibility? compatibility = null,
-        bool imageInput = true
+        bool imageInput = true,
+        bool audioInput = false
     )
     {
         var result = new List<JsonObject>();
+        var sentAudio = new HashSet<string>(StringComparer.Ordinal);
         foreach (var source in history)
         {
             var message = (JsonObject)source.DeepClone();
@@ -37,6 +39,18 @@ internal sealed partial class ImageBlobStore
             {
                 part.Remove("__providerImageIdentity");
                 part.Remove("__providerImageDeduplicated");
+                if (part["audioRef"] is JsonObject audio)
+                {
+                    await HydrateAudioAsync(
+                        part,
+                        audio,
+                        audioInput && protocol == "responses",
+                        sentAudio,
+                        token
+                    );
+                    parts.Add(part);
+                    continue;
+                }
                 var reference = part["inlineDataRef"] as JsonObject;
                 var inline = part["inlineData"] as JsonObject;
                 if (reference is null && inline is null)
@@ -189,6 +203,48 @@ internal sealed partial class ImageBlobStore
         }
         ProviderImageDedup.Apply(result, protocol);
         return result;
+    }
+
+    // Only an audio-capable Responses leaf receives bytes; every other target gets the label
+    // and the reason. Identical clips are sent once per request.
+    private async Task HydrateAudioAsync(
+        JsonObject part,
+        JsonObject audio,
+        bool capable,
+        HashSet<string> sent,
+        CancellationToken token
+    )
+    {
+        if (ProviderAudioParts.IsOmitted(part))
+        {
+            ProviderAudioParts.Describe(part, ProviderAudioParts.OmittedText);
+            return;
+        }
+        if (!capable)
+        {
+            ProviderAudioParts.Describe(part, ProviderAudioParts.UnsupportedInputText);
+            return;
+        }
+        var identity = SessionWait.Text(audio["sha256"]) ?? SessionWait.Text(audio["blobId"]) ?? "";
+        if (identity.Length > 0 && sent.Contains(identity))
+        {
+            ProviderAudioParts.Describe(part, ProviderAudioParts.DuplicateText);
+            return;
+        }
+        byte[] bytes;
+        try
+        {
+            bytes = await ReadAudioAsync(audio, token);
+        }
+        catch (ImageInputException)
+        {
+            // A lost clip must not block the Session; the model is told it is missing.
+            ProviderAudioParts.Describe(part, "This audio is unavailable and was not sent.");
+            return;
+        }
+        token.ThrowIfCancellationRequested();
+        ProviderAudioParts.Attach(part, Mime(audio), bytes);
+        sent.Add(identity);
     }
 
     private static string? FileDescriptor(string? text, string mime)
