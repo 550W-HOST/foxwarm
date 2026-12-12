@@ -18,7 +18,16 @@ internal sealed unsafe class WindowsDesktop : IDesktopDriver
     private const uint SourceCopy = 0x00CC0020;
     private const uint CaptureBlt = 0x40000000;
 
-    private static readonly Dictionary<string, (ushort Key, bool Extended)> Named = new(StringComparer.Ordinal)
+    private static Dictionary<string, (ushort Key, bool Extended)> NamedKeys()
+    {
+        var keys = new Dictionary<string, (ushort Key, bool Extended)>(BaseKeys, StringComparer.Ordinal);
+        // F1 to F24 are VK_F1 (0x70) onwards.
+        for (var number = 1; number <= 24; number++)
+            keys["f" + number] = ((ushort)(0x70 + number - 1), false);
+        return keys;
+    }
+
+    private static readonly Dictionary<string, (ushort Key, bool Extended)> BaseKeys = new(StringComparer.Ordinal)
     {
         ["ctrl"] = (0x11, false),
         ["alt"] = (0x12, false),
@@ -46,6 +55,9 @@ internal sealed unsafe class WindowsDesktop : IDesktopDriver
         ["pause"] = (0x13, false),
         ["menu"] = (0x5D, true),
     };
+
+    // Declared after BaseKeys: static fields initialize in textual order.
+    private static readonly Dictionary<string, (ushort Key, bool Extended)> Named = NamedKeys();
 
     public string Platform => "windows";
 
