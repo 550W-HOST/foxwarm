@@ -34,6 +34,9 @@ internal sealed record ToolScriptContext(
     internal Action<JsonObject>? ExecPlacementObserved { get; set; }
     internal Action<JsonObject>? TargetObserved { get; set; }
 
+    // The file paths a nested call resolved (display and activity evidence, like a tool row's).
+    internal Action<JsonArray>? PathsObserved { get; set; }
+
     // Receives the stored blob of each image result a nested call produced that the run may
     // return (see MainToolScript.Images).
     internal Action<string>? ImageProduced { get; set; }

@@ -2435,7 +2435,15 @@ function App() {
           {sessionPanelShown && sessionPanelSessionId && (
             <SessionPanelFrame row={sessionPanelRow} width={sessionPanel.width} onWidthChange={width => updateSessionPanel({ width })} onClose={() => updateSessionPanel({ open: false })}>
               <SessionPanel key={sessionPanelSessionId} sessionId={sessionPanelSessionId} title={currentContextSessionRecord?.displayName || sessionPanelSessionId}
-                sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onClose={() => updateSessionPanel({ open: false })} />
+                currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
+                sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
+                onOpenCodeFile={(_filePath, lines, target) => {
+                  const request = target && resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
+                  if (!request) return
+                  openCodeFile(request, resolveSessionCodeTarget(request.nodeId, request.path.substring(0, request.path.lastIndexOf('/')) || '/'))
+                }}
+                resolveSession={id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } }}
+                onClose={() => updateSessionPanel({ open: false })} />
             </SessionPanelFrame>
           )}
         </div>

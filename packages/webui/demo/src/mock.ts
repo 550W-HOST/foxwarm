@@ -256,6 +256,22 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       const computed = computedSubtree(decodeURIComponent(subtree[1]), Number(url.searchParams.get('limit')) || 50)
       if (computed) return json(computed)
     }
+    // The Session panel: a Session's Tasks from every recorded Task list, and no file activity
+    // (the demo records no activity index).
+    if (path === '/tasks' && url.searchParams.has('sessionId')) {
+      const sessionId = url.searchParams.get('sessionId')
+      const status = url.searchParams.get('status')
+      const limit = Number(url.searchParams.get('limit')) || 50
+      const seen = new Map<string, Json>()
+      for (const entry of getIndex.get('/tasks')?.values() ?? []) for (const task of entry.body?.tasks || []) if (task?.id && !seen.has(task.id)) seen.set(task.id, task)
+      const tasks = [...seen.values()].filter(task => (task.ownerSessionId === sessionId || task.createdBySessionId === sessionId)
+        && (status ? task.status === status : task.status === 'open' || task.status === 'active'))
+      return json({ tasks: tasks.slice(0, limit), total: tasks.length })
+    }
+    if (/^\/sessions\/[^/]+\/files$/.test(path)) {
+      const empty = { items: [], total: 0 }
+      return json({ changed: empty, memory: empty, sent: empty, coverage: { complete: true }, cwd: null })
+    }
     const proposals = quietProposals(path)
     if (proposals) return json(proposals)
     if (path === '/history/search') return json({ error: 'History search is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)

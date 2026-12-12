@@ -388,6 +388,48 @@ public sealed class WebUiStartupTests
         var assigned = await assign.Content.ReadFromJsonAsync<JsonObject>();
         Assert.Equal(ownerId, assigned!["task"]!["ownerSessionId"]!.GetValue<string>());
 
+        // A Session's list holds the Tasks it created or owns; an unknown Session is not found.
+        async Task<string[]> SessionTasks(string id) =>
+            (
+                await h.Client.GetFromJsonAsync<JsonObject>(
+                    $"/api/tasks?sessionId={Uri.EscapeDataString(id)}"
+                )
+            )!["tasks"]!
+                .AsArray()
+                .Select(task => task!["id"]!.GetValue<string>())
+                .ToArray();
+        Assert.Equal([taskId], await SessionTasks(ownerId));
+        Assert.Equal(
+            HttpStatusCode.NotFound,
+            (await h.Client.GetAsync("/api/tasks?sessionId=no-such-session")).StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (await h.Client.GetAsync("/api/tasks?sessionId=")).StatusCode
+        );
+
+        // The Session panel's files: groups and coverage for one Session or its subtree.
+        foreach (var query in new[] { "", "?tree=1" })
+        {
+            var files = await h.Client.GetFromJsonAsync<JsonObject>(
+                $"/api/sessions/{Uri.EscapeDataString(ownerId)}/files{query}"
+            );
+            Assert.Equal(ownerId, files!["sessionId"]!.GetValue<string>());
+            foreach (var group in new[] { "changed", "memory", "sent" })
+                Assert.Equal(0, files[group]!["total"]!.GetValue<int>());
+            Assert.NotNull(files["coverage"]?["complete"]);
+            Assert.Equal(h.Work, files["cwd"]!.GetValue<string>());
+        }
+        foreach (
+            var (route, status) in new[]
+            {
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?tree=2", HttpStatusCode.BadRequest),
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?limit=5", HttpStatusCode.BadRequest),
+                ("/api/sessions/no-such-session/files", HttpStatusCode.NotFound),
+            }
+        )
+            Assert.Equal(status, (await h.Client.GetAsync(route)).StatusCode);
+
         var observerSession = await h.Client.PostAsJsonAsync(
             "/api/sessions",
             new { agentId = "main", sessionId = "task-observer" }
@@ -396,6 +438,7 @@ public sealed class WebUiStartupTests
         var observerId = (await observerSession.Content.ReadFromJsonAsync<JsonObject>())![
             "sessionId"
         ]!.GetValue<string>();
+        Assert.Empty(await SessionTasks(observerId));
         var title = new string('t', 198) + "😀";
         var rename = await h.Client.PatchAsJsonAsync(
             $"/api/tasks/{taskId}",

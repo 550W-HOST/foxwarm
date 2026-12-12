@@ -1,0 +1,180 @@
+// Reads for the Session panel's Tasks and Files sections.
+import { useEffect, useRef, useState } from 'react'
+import { makeApiUrl } from './config'
+import { TASK_COUNTS_EVENT } from './components/WorkbenchStatusBar'
+
+export interface PanelTask {
+  id: string
+  title: string
+  status: string
+  ownerSessionId?: string | null
+  createdBySessionId?: string | null
+  updatedAt?: number
+}
+
+const FINISHED_SHOWN = 5
+const TASK_POLL_MS = 60_000
+// Files re-read on the Session's activity, at most this often while it keeps changing.
+const FILES_MIN_INTERVAL_MS = 3_000
+
+const text = (value: unknown) => typeof value === 'string' && value ? value : null
+
+function parseTask(value: unknown): PanelTask | null {
+  if (!value || typeof value !== 'object') return null
+  const row = value as Record<string, unknown>
+  const id = text(row.id), title = text(row.title), status = text(row.status)
+  if (!id || !title || !status) return null
+  return { id, title, status, ownerSessionId: text(row.ownerSessionId), createdBySessionId: text(row.createdBySessionId), updatedAt: typeof row.updatedAt === 'number' ? row.updatedAt : undefined }
+}
+
+async function taskPage(sessionId: string, status: string | null, limit: number, signal: AbortSignal) {
+  const url = makeApiUrl('/tasks')
+  url.searchParams.set('sessionId', sessionId)
+  url.searchParams.set('limit', String(limit))
+  if (status) url.searchParams.set('status', status)
+  const response = await fetch(url, { signal })
+  if (!response.ok) throw new Error('Tasks unavailable')
+  const data = await response.json() as { tasks?: unknown[]; total?: unknown }
+  return { tasks: (data.tasks || []).map(parseTask).filter((task): task is PanelTask => !!task), total: typeof data.total === 'number' ? data.total : 0 }
+}
+
+const byUpdated = (a: PanelTask, b: PanelTask) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
+
+/**
+ * The Tasks a Session created or owns: unfinished first (active, then open), then the most
+ * recently finished few. `total` counts every Task of the Session.
+ */
+export async function fetchSessionTasks(sessionId: string, signal: AbortSignal): Promise<{ tasks: PanelTask[]; total: number }> {
+  const [unfinished, completed, cancelled] = await Promise.all([
+    taskPage(sessionId, null, 50, signal),
+    taskPage(sessionId, 'completed', FINISHED_SHOWN, signal),
+    taskPage(sessionId, 'cancelled', FINISHED_SHOWN, signal),
+  ])
+  const order = (task: PanelTask) => task.status === 'active' ? 0 : 1
+  const open = [...unfinished.tasks].sort((a, b) => order(a) - order(b) || byUpdated(a, b))
+  const finished = [...completed.tasks, ...cancelled.tasks].sort(byUpdated).slice(0, FINISHED_SHOWN)
+  return { tasks: [...open, ...finished], total: unfinished.total + completed.total + cancelled.total }
+}
+
+/**
+ * A Session's Tasks, read again when `refreshKey` changes (the panel passes its subtree, which
+ * reloads on the Session's list deltas), when Tasks change on this page, and every minute while
+ * the page is visible. Tasks have no realtime events of their own.
+ */
+export function useSessionTasks(sessionId: string, refreshKey: unknown) {
+  const [state, setState] = useState<{ sessionId: string; tasks: PanelTask[]; total: number; failed: boolean } | null>(null)
+  const [nonce, setNonce] = useState(0)
+  useEffect(() => {
+    const bump = () => { if (!document.hidden) setNonce(value => value + 1) }
+    const timer = window.setInterval(bump, TASK_POLL_MS)
+    window.addEventListener(TASK_COUNTS_EVENT, bump)
+    document.addEventListener('visibilitychange', bump)
+    return () => { window.clearInterval(timer); window.removeEventListener(TASK_COUNTS_EVENT, bump); document.removeEventListener('visibilitychange', bump) }
+  }, [])
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchSessionTasks(sessionId, controller.signal)
+      .then(result => { if (!controller.signal.aborted) setState({ sessionId, ...result, failed: false }) })
+      .catch(() => { if (!controller.signal.aborted) setState(current => ({ sessionId, tasks: current?.sessionId === sessionId ? current.tasks : [], total: current?.sessionId === sessionId ? current.total : 0, failed: true })) })
+    return () => controller.abort()
+  }, [sessionId, refreshKey, nonce])
+  return state?.sessionId === sessionId ? state : null
+}
+
+export interface PanelFile {
+  path: string
+  nodeId: string
+  /** Changed: edits; Sent: sends; Memory: edits. */
+  count: number
+  lastAt: number
+  lastSeq: number
+  sessionId: string
+  /** Memory: the Agent, the memory-relative path in `path` and the file on master. */
+  agent?: string
+  fullPath?: string | null
+  /** Sent: the delivered file name. */
+  name?: string
+  deleted?: boolean
+}
+
+export interface PanelFileGroup { items: PanelFile[]; total: number }
+export interface SessionFiles {
+  changed: PanelFileGroup
+  memory: PanelFileGroup
+  sent: PanelFileGroup
+  complete: boolean
+  /** Where the Session's relative paths start: its cwd, or on master its Agent directory. */
+  cwd: string | null
+}
+
+function parseGroup(value: unknown, count: 'edits' | 'sends'): PanelFileGroup {
+  const group = value && typeof value === 'object' ? value as { items?: unknown[]; total?: unknown } : {}
+  const items = (Array.isArray(group.items) ? group.items : []).flatMap(item => {
+    if (!item || typeof item !== 'object') return []
+    const row = item as Record<string, unknown>
+    const path = text(row.path), sessionId = text(row.sessionId)
+    if (!path || !sessionId) return []
+    return [{
+      path,
+      nodeId: text(row.nodeId) || 'master',
+      count: typeof row[count] === 'number' ? row[count] as number : 0,
+      lastAt: typeof row.lastAt === 'number' ? row.lastAt : 0,
+      lastSeq: typeof row.lastSeq === 'number' ? row.lastSeq : 0,
+      sessionId,
+      ...(text(row.agent) ? { agent: text(row.agent)! } : {}),
+      ...('fullPath' in row ? { fullPath: text(row.fullPath) } : {}),
+      ...(text(row.name) ? { name: text(row.name)! } : {}),
+      ...(row.deleted === true ? { deleted: true } : {}),
+    }]
+  })
+  return { items, total: typeof group.total === 'number' ? group.total : items.length }
+}
+
+export function parseSessionFiles(value: unknown): SessionFiles {
+  const data = value && typeof value === 'object' ? value as Record<string, unknown> : {}
+  const coverage = data.coverage && typeof data.coverage === 'object' ? data.coverage as { complete?: unknown } : {}
+  return { changed: parseGroup(data.changed, 'edits'), memory: parseGroup(data.memory, 'edits'), sent: parseGroup(data.sent, 'sends'), complete: coverage.complete !== false, cwd: text(data.cwd) }
+}
+
+/**
+ * The files a Session (or with `tree` its subtree) changed or sent, read again when
+ * `activity` changes (the latest message time in scope), at most every few seconds.
+ */
+export function useSessionFiles(sessionId: string, tree: boolean, activity: number) {
+  const [state, setState] = useState<{ key: string; files: SessionFiles | null; failed: boolean } | null>(null)
+  const lastRead = useRef(0)
+  const [due, setDue] = useState(0)
+  const key = `${sessionId}\n${tree ? 1 : 0}`
+  const seenActivity = useRef(activity)
+  useEffect(() => {
+    // The first read follows the key; later activity reads again.
+    if (seenActivity.current === activity) return
+    seenActivity.current = activity
+    const wait = FILES_MIN_INTERVAL_MS - (Date.now() - lastRead.current)
+    if (wait <= 0) { setDue(value => value + 1); return }
+    const timer = window.setTimeout(() => setDue(value => value + 1), wait)
+    return () => window.clearTimeout(timer)
+  }, [activity])
+  useEffect(() => {
+    const controller = new AbortController()
+    lastRead.current = Date.now()
+    fetch(makeApiUrl(`/sessions/${encodeURIComponent(sessionId)}/files${tree ? '?tree=1' : ''}`), { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error('Files unavailable')
+        const files = parseSessionFiles(await response.json())
+        if (!controller.signal.aborted) setState({ key, files, failed: false })
+      })
+      .catch(() => { if (!controller.signal.aborted) setState(current => ({ key, files: current?.key === key ? current.files : null, failed: true })) })
+    return () => controller.abort()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, due])
+  return state?.key === key ? state : null
+}
+
+/** A path as the panel shows it: relative to the Session's cwd when inside it, split into folder and name. */
+export function panelPath(path: string, cwd: string | null | undefined): { folder: string; name: string } {
+  const base = cwd ? cwd.replace(/\/+$/, '') : ''
+  const shown = base && path.startsWith(base + '/') ? path.slice(base.length + 1) : path
+  const slash = shown.lastIndexOf('/')
+  return slash < 0 ? { folder: '', name: shown } : { folder: shown.slice(0, slash + 1), name: shown.slice(slash + 1) }
+}

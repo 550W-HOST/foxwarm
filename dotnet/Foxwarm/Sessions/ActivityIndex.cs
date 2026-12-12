@@ -28,7 +28,7 @@ internal sealed record ActivityQuery(
 /// a Session Archive, and filtered newest-first pages for System › Activity. Read-only
 /// presentation; it never changes Archive rows, tool results or policy.
 /// </summary>
-internal sealed class ActivityIndex : IAsyncDisposable
+internal sealed partial class ActivityIndex : IAsyncDisposable
 {
     internal const int MaxLimit = 200;
     internal const int BackfillBatch = 500;

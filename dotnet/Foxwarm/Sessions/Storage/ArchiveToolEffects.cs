@@ -55,7 +55,9 @@ internal static class ArchiveToolEffects
     internal const string DirectVersionKey = "direct_version";
 
     // A shape or derivation change bumps this; the index is then dropped and rebuilt.
-    internal const long Version = 2;
+    // 3: refs keep up to 50 paths of a call (ToolScript subcalls too), the memory files a
+    // memory tool changed and the file send_file delivered.
+    internal const long Version = 3;
 
     // Direct records are not derivable. A shape change bumps this and migrates them; a table of
     // an unknown shape or version is set aside, never dropped.
@@ -64,7 +66,10 @@ internal static class ArchiveToolEffects
     private const int MaxSummary = 200;
     private const int MaxAction = 40;
     private const int MaxRules = 1000;
-    private const int MaxRefs = 1000;
+    private const int MaxRefs = 16000;
+    private const int MaxPaths = 50;
+    private const int MaxPath = 1024;
+    private const int MaxPathChars = 8000;
     private const int MaxText = 200;
 
     internal const string Columns =
@@ -325,22 +330,95 @@ internal static class ArchiveToolEffects
             : (name, null, null);
     }
 
-    private static string? Refs(JsonObject? meta, JsonObject? subcall)
+    private static string? Refs(
+        JsonObject? meta,
+        JsonObject? subcall,
+        JsonObject? callTarget = null,
+        string? tool = null,
+        JsonNode? response = null
+    )
     {
         var refs = new JsonObject();
-        if (meta?["resolvedPaths"] is JsonArray paths)
+        // Whole paths only: a shortened path names another file. Paths beyond the limits are
+        // left out rather than cut.
+        if ((subcall ?? meta)?["resolvedPaths"] is JsonArray paths)
         {
-            var resolved = new JsonArray(
-                paths
-                    .Take(5)
+            var resolved = new JsonArray();
+            var chars = 0;
+            foreach (
+                var path in paths
                     .Select(path => Text(path?["resolved"]) ?? Text(path?["raw"]))
                     .OfType<string>()
-                    .Select(path => (JsonNode?)Bounded(path, MaxText))
-                    .ToArray()
-            );
+                    .Where(path => path.Length <= MaxPath)
+                    .Distinct(StringComparer.Ordinal)
+            )
+            {
+                if (resolved.Count == MaxPaths || chars + path.Length > MaxPathChars)
+                    break;
+                chars += path.Length;
+                resolved.Add((JsonNode?)path);
+            }
             if (resolved.Count > 0)
                 refs["paths"] = resolved;
         }
+        if (
+            callTarget?["memory"] is JsonObject memory
+            && Text(memory["agent"]) is { Length: <= MaxText } memoryAgent
+            && memory["paths"] is JsonArray memoryPaths
+        )
+        {
+            var files = new JsonArray(
+                memoryPaths
+                    .Select(path => Text(path))
+                    .OfType<string>()
+                    .Where(path => path.Length <= MaxText)
+                    .Take(20)
+                    .Select(path => (JsonNode?)path)
+                    .ToArray()
+            );
+            if (files.Count > 0)
+            {
+                var value = new JsonObject { ["agent"] = memoryAgent, ["paths"] = files };
+                if (
+                    memory["deleted"] is JsonValue deleted
+                    && deleted.TryGetValue<bool>(out var gone)
+                    && gone
+                )
+                    value["deleted"] = true;
+                refs["memory"] = value;
+            }
+        }
+        // Tools that report their written file in the result: an image export, and a finished
+        // copy (on its target Node, which can differ from the call's).
+        if (
+            !refs.ContainsKey("paths")
+            && tool is "image_write_to_file" or "copy_between_nodes"
+            && (response as JsonObject)?["fullPath"] is JsonValue written
+            && written.TryGetValue<string>(out var fullPath)
+            && fullPath.Length is > 0 and <= MaxPath
+        )
+        {
+            refs["paths"] = new JsonArray((JsonNode?)fullPath);
+            if (
+                tool == "copy_between_nodes"
+                && Text((response as JsonObject)?["targetNode"]) is { Length: <= MaxText } copyNode
+            )
+                refs["node"] = copyNode;
+        }
+        // The delivered copy on master: the original for a master file, the staged copy for a
+        // file sent from another Node.
+        if (
+            tool == "send_file"
+            && (response as JsonObject)?["fileDelivery"] is JsonObject fileDelivery
+            && Text(fileDelivery["downloadPath"]) is { Length: <= MaxPath } sentPath
+            && Text(fileDelivery["fileName"]) is { Length: <= MaxText } sentName
+        )
+            refs["sent"] = new JsonObject
+            {
+                ["name"] = sentName,
+                ["path"] = sentPath,
+                ["node"] = Text(fileDelivery["downloadNodeId"]) ?? "master",
+            };
         var exec = (subcall ?? meta)?["exec"] as JsonObject;
         if (Text(exec?["execId"]) is { } execId)
             refs["execId"] = execId;
@@ -474,7 +552,7 @@ internal static class ArchiveToolEffects
                     Bounded(initiator?.Id, MaxText),
                     Bounded(initiator?.From, MaxText),
                     null,
-                    Refs(meta, null)
+                    Refs(meta, null, target, toolName, response["response"])
                 )
             );
             var sub = 0;
@@ -546,7 +624,7 @@ internal static class ArchiveToolEffects
             Bounded(initiator?.Id, MaxText),
             Bounded(initiator?.From, MaxText),
             runId,
-            Refs(null, subcall)
+            Refs(null, subcall, target)
         );
     }
 

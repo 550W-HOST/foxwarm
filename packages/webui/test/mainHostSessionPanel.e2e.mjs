@@ -1,7 +1,8 @@
 // The Session panel on a real Main with a scripted Responses provider: opening it from the status
 // bar, the shortcut and the Session menu, following the context Session, the subtree's requests
 // answered from the panel, child Sessions as a tree with finished work collapsed, resizing, and
-// floating over narrow panes. Screenshots go to SESSION_PANEL_SCREENSHOT_DIR when it is set.
+// floating over narrow panes; then a Session's Tasks and the files it changed or sent.
+// Screenshots go to SESSION_PANEL_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -34,6 +35,22 @@ function mockProvider() {
         if (!outputs.has(id)) return complete([functionCall(id, 'ask_user', { context: '**Brand guide:** blue is the house colour.', questions: [{ question: key === 'ask' ? 'Which colour should the report use?' : 'Ship the release today?', options: [{ label: 'Blue', recommended: true }, { label: 'Green' }] }] })])
         if (users.includes('Blue')) return complete(final('DONE-' + key + ' Blue'))
         return complete(final('waiting'))
+      }
+      if (key === 'files') {
+        if (!outputs.has('f-write')) return complete([
+          functionCall('f-write', 'write', { filePath: 'drafts/report.md', content: 'draft', createDirs: true }),
+          functionCall('f-memory', 'write_memory', { filePath: 'notes/report-plan.md', content: 'plan' }),
+          functionCall('f-task', 'task', { action: 'create', title: 'Review the draft' }),
+        ])
+        if (!outputs.has('f-edit')) return complete([
+          functionCall('f-edit', 'edit', { filePath: 'drafts/report.md', oldText: 'draft', newText: 'final' }),
+          functionCall('f-send', 'send_file', { filePath: 'drafts/report.md' }),
+        ])
+        return complete(final('DONE-files'))
+      }
+      if (key === 'child-files') {
+        if (!outputs.has('c-write')) return complete([functionCall('c-write', 'write', { filePath: 'drafts/sources.md', content: 'sources', createDirs: true })])
+        return complete(final('DONE-child-files'))
       }
       if (key === 'approve') {
         if (!outputs.has('approve-exec')) return complete([functionCall('approve-exec', 'exec', { summary: 'Remove old drafts', command: 'echo cleaned' })])
@@ -334,6 +351,92 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.waitForFunction(id => decodeURIComponent(location.hash) === `#tab/chat:${id}`, {}, research)
 
     provider.release()
+    assert.deepEqual(provider.failures, [])
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    await fixture.cleanup()
+    await provider.stop()
+  }
+})
+
+test('the Session panel lists the Session\'s Tasks and the files it changed or sent', async () => {
+  const provider = mockProvider(), baseUrl = await provider.start()
+  const fixture = await createHostFixture('session-panel-files')
+  const route = id => '/api/sessions/' + encodeURIComponent(id)
+  const said = async (id, text) => until(async () => (await fixture.api('GET', route(id) + '/history')).body.messages?.some(row => row.parts?.some(part => typeof part.text === 'string' && part.text.includes(text))), id + ' says ' + text, 20_000)
+  try {
+    await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: ${baseUrl}\n    apiKey: synthetic-panel-provider\n    models: [wire]\n`)
+    await fixture.start()
+    const create = async (id, name, parentSessionId) => {
+      const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: id, ...(parentSessionId ? { parentSessionId } : {}) })
+      assert.equal(created.status, 200, JSON.stringify(created.body))
+      assert.equal((await fixture.api('POST', route(created.body.sessionId) + '/name', { name })).status, 200)
+      return created.body.sessionId
+    }
+    const work = await create('report', 'Write the report')
+    const helper = await create('report-sources', 'Collect report sources', work)
+    assert.equal((await fixture.api('POST', route(helper) + '/message', { text: 'SP-TASK:child-files Collect' })).status, 202)
+    assert.equal((await fixture.api('POST', route(work) + '/message', { text: 'SP-TASK:files Write' })).status, 202)
+    await said(helper, 'DONE-child-files')
+    await said(work, 'DONE-files')
+    // A Task the user created and handed to this Session, and an unrelated one.
+    const publish = await fixture.api('POST', '/api/tasks', { title: 'Publish the report' })
+    assert.equal(publish.status, 201, JSON.stringify(publish.body))
+    const assigned = await fixture.api('POST', `/api/tasks/${publish.body.task.id}/assign`, { ownerSessionId: work })
+    assert.ok(assigned.status < 300, JSON.stringify(assigned.body))
+    assert.equal((await fixture.api('POST', '/api/tasks', { title: 'Someone else\'s task' })).status, 201)
+
+    const page = await fixture.openApp()
+    await page.setViewport({ width: 1440, height: 900 })
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), work)
+    await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${work}"]`)
+    await page.click(statusButton)
+    await page.waitForSelector(`[data-session-panel="${work}"]`)
+
+    // Tasks: the one this Session created and the one it owns, each with its owner line.
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-task]').length === 2, { timeout: 20_000 })
+    const tasks = await page.$$eval('[data-session-panel-task]', rows => rows.map(row => row.textContent))
+    assert.ok(tasks.some(text => text.includes('Review the draft') && text.includes('Unassigned')), tasks.join(' | '))
+    assert.ok(tasks.some(text => text.includes('Publish the report') && text.includes('Owned by this session')), tasks.join(' | '))
+    assert.match(await page.$eval('[data-session-panel-section="tasks"] button', button => button.textContent), /2$/)
+
+    // Files: the changed file with both edits, the memory file in its own group, the sent file.
+    const fileRows = group => page.$$eval(`[data-session-panel-files="${group}"] [data-session-panel-file]`, rows => rows.map(row => row.textContent))
+    await page.waitForSelector('[data-session-panel-files="sent"]', { timeout: 20_000 })
+    const changed = await fileRows('changed')
+    assert.equal(changed.length, 1, changed.join(' | '))
+    assert.match(changed[0], /^drafts\/report\.md.*2 edits$/)
+    assert.match((await fileRows('memory'))[0], /^notes\/report-plan\.md.*1 edit$/)
+    assert.match((await fileRows('sent'))[0], /^report\.md.*Sent once$/)
+    await shot(page, 'files-light')
+
+    // Including child Sessions adds the child's file, named by the Session that changed it.
+    await page.click('[data-session-panel-files-tree]')
+    await page.waitForFunction(() => document.querySelectorAll('[data-session-panel-files="changed"] [data-session-panel-file]').length === 2, { timeout: 20_000 })
+    assert.ok((await fileRows('changed')).some(text => text.startsWith('drafts/sources.md') && text.includes('Collect report sources')), (await fileRows('changed')).join(' | '))
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('foxwarm_session_panel_v1')).filesTree), true)
+
+    // A file row opens the file-link menu, as file links in the timeline do.
+    await page.click('[data-session-panel-files="changed"] [data-session-panel-file] a')
+    await page.waitForSelector('[role="menu"]')
+    const items = await page.$$eval('[role="menu"] [role="menuitem"]', elements => elements.map(element => element.textContent))
+    assert.ok(items.some(text => text.includes('Open in Code')) && items.some(text => text.includes('Copy path')), items.join(' | '))
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[role="menu"]'))
+
+    // A Task row opens it in Tasks.
+    await page.click(`[data-session-panel-task="${publish.body.task.id}"]`)
+    await page.waitForFunction(() => document.querySelector('[data-task-details]')?.textContent.includes('Publish the report'), { timeout: 20_000 })
+
+    if (shots) {
+      await page.evaluate(theme => { localStorage.setItem('foxwarm_theme_selection_v3', theme); localStorage.setItem('foxwarm_locale_v1', 'zh-CN') }, theme('dark'))
+      await page.reload({ waitUntil: 'networkidle0' })
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), work)
+      await page.waitForSelector('[data-session-panel-files="sent"]', { timeout: 20_000 })
+      await shot(page, 'files-dark-zh')
+    }
     assert.deepEqual(provider.failures, [])
   } catch (error) {
     await fixture.retainDiagnostics?.()

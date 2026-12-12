@@ -14,7 +14,8 @@ export const SESSION_PANEL_MIN_PANES_WIDTH = 640
 /** The gap between the panes and a docked panel, as between panes. */
 export const SESSION_PANEL_GAP = 6
 
-export type SessionPanelSection = 'requests' | 'children'
+export type SessionPanelSection = 'requests' | 'children' | 'tasks' | 'files'
+const SECTIONS: readonly SessionPanelSection[] = ['requests', 'children', 'tasks', 'files']
 
 export interface SessionPanelPreference {
   open: boolean
@@ -23,9 +24,11 @@ export interface SessionPanelPreference {
   collapsed: Partial<Record<SessionPanelSection, true>>
   /** The Child sessions section lists finished work too. */
   showFinished: boolean
+  /** The Files section includes the files of child Sessions. */
+  filesTree: boolean
 }
 
-const DEFAULT: SessionPanelPreference = { open: false, width: SESSION_PANEL_DEFAULT_WIDTH, collapsed: {}, showFinished: false }
+const DEFAULT: SessionPanelPreference = { open: false, width: SESSION_PANEL_DEFAULT_WIDTH, collapsed: {}, showFinished: false, filesTree: false }
 
 export const clampSessionPanelWidth = (width: number) =>
   Math.round(Math.min(SESSION_PANEL_MAX_WIDTH, Math.max(SESSION_PANEL_MIN_WIDTH, Number.isFinite(width) ? width : SESSION_PANEL_DEFAULT_WIDTH)))
@@ -35,12 +38,13 @@ export function parseSessionPanelPreference(raw: string | null): SessionPanelPre
     const value = raw ? JSON.parse(raw) : null
     if (!value || typeof value !== 'object' || Array.isArray(value)) return DEFAULT
     const collapsed: SessionPanelPreference['collapsed'] = {}
-    for (const key of ['requests', 'children'] as const) if (value.collapsed?.[key] === true) collapsed[key] = true
+    for (const key of SECTIONS) if (value.collapsed?.[key] === true) collapsed[key] = true
     return {
       open: value.open === true,
       width: typeof value.width === 'number' ? clampSessionPanelWidth(value.width) : SESSION_PANEL_DEFAULT_WIDTH,
       collapsed,
       showFinished: value.showFinished === true,
+      filesTree: value.filesTree === true,
     }
   } catch { return DEFAULT }
 }

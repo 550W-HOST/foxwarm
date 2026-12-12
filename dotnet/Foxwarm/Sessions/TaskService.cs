@@ -657,7 +657,10 @@ internal sealed class TaskService : IDisposable
         var action = Text(args["action"]);
         if (action is "list" or "get")
         {
-            var payload = (await ExecuteAsync(args, null, limit)).Payload;
+            // A list may be scoped to one Session, which reads as that Session's actor.
+            var payload = (
+                await ExecuteAsync(args, action == "list" ? targetSessionId : null, limit)
+            ).Payload;
             if (action == "list" && payload["tasks"] is JsonArray tasks)
                 foreach (var item in tasks.OfType<JsonObject>())
                 {

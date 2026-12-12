@@ -33,11 +33,21 @@ internal sealed partial class WebUIChannel
                 try
                 {
                     foreach (var key in request.Query.Keys)
-                        if (key is not ("status" or "limit"))
+                        if (key is not ("status" or "limit" or "sessionId"))
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                     var args = new JsonObject { ["action"] = "list" };
                     if (request.Query.TryGetValue("status", out var status))
                         args["status"] = status.ToString();
+                    // One Session's Tasks (created or owned, through its aliases), as that
+                    // Session's own `current-session` list sees them.
+                    string? sessionId = null;
+                    if (request.Query.TryGetValue("sessionId", out var rawSession))
+                    {
+                        sessionId = rawSession.ToString().Trim();
+                        if (sessionId.Length == 0)
+                            throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
+                        args["scope"] = "current-session";
+                    }
                     int? limit = null;
                     if (request.Query.TryGetValue("limit", out var rawLimit))
                     {
@@ -49,7 +59,7 @@ internal sealed partial class WebUIChannel
                     return Results.Ok(
                         JsonData.WebNode(
                             sessions
-                                .Tasks.ExecuteForWebUiAsync(args, null, limit)
+                                .Tasks.ExecuteForWebUiAsync(args, sessionId, limit)
                                 .GetAwaiter()
                                 .GetResult()
                         )

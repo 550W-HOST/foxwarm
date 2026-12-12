@@ -74,6 +74,7 @@ internal sealed partial class MainToolScript
                     var previousDeliveryCapture = context.SessionMessageDelivered;
                     var previousPlacementCapture = context.ExecPlacementObserved;
                     var previousTargetCapture = context.TargetObserved;
+                    var previousPathsCapture = context.PathsObserved;
                     var previousImageCapture = context.ImageProduced;
                     var previousRunId = context.ToolScriptRunId;
                     var previousOrdinal = context.SubCallOrdinal;
@@ -109,6 +110,8 @@ internal sealed partial class MainToolScript
                         context.ExecPlacementObserved = placement =>
                             subcall["exec"] = placement.DeepClone();
                         context.TargetObserved = target => subcall["target"] = target.DeepClone();
+                        context.PathsObserved = paths =>
+                            subcall["resolvedPaths"] = paths.DeepClone();
                         context.ImageProduced = blob => NoteProducedImage(record, blob);
                         context.ToolScriptRunId = Required(record, "runId");
                         context.SubCallOrdinal = ordinal;
@@ -120,6 +123,7 @@ internal sealed partial class MainToolScript
                         context.SessionMessageDelivered = previousDeliveryCapture;
                         context.ExecPlacementObserved = previousPlacementCapture;
                         context.TargetObserved = previousTargetCapture;
+                        context.PathsObserved = previousPathsCapture;
                         context.ImageProduced = previousImageCapture;
                         context.ToolScriptRunId = previousRunId;
                         context.SubCallOrdinal = previousOrdinal;

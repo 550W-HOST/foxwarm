@@ -1,8 +1,9 @@
 // The Session panel: an optional right side bar for the context Session. Its sections show the
-// requests waiting on the user across the Session's subtree and the Session's child Sessions.
+// requests waiting on the user across the Session's subtree, the Session's child Sessions, its
+// Tasks and the files it changed or sent.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { ChevronDown, ChevronRight, MessageCircleQuestion, PanelRight, Server, X } from 'lucide-react'
+import { BookText, ChevronDown, ChevronRight, FileText, MessageCircleQuestion, PanelRight, Send, Server, X } from 'lucide-react'
 import { QuestionDockView, type DockItem } from './QuestionCard'
 import { topicDockItems } from './SimpleTopicPanel'
 import { StateIcon, progressCardName } from './ProgressCards'
@@ -13,6 +14,10 @@ import { SESSION_PANEL_GAP, clampSessionPanelWidth, sessionPanelChildRows, sessi
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId } from '../nodeTargets'
 import { listenForFocusIntoFrame } from './menuPositioning'
+import { TaskStatusBadge } from './StatusBadge'
+import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
+import { useCodeLinkMenu } from './CodeLinkMenu'
+import { panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelTask, type SessionFiles } from '../sessionPanelData'
 import type { SendKeyMode } from '../chatPreferences'
 import { formatAge } from '../i18n/format'
 import { useI18n } from '../i18n/react'
@@ -22,20 +27,151 @@ const AfterNavigateContext = createContext<() => void>(() => {})
 
 const sessionName = (session: SubtreeSession | undefined, fallback: string) => session ? progressCardName(session, fallback) : fallback
 
-function Section({ id, title, count, children }: { id: SessionPanelSection; title: string; count: number; children: ReactNode }) {
+function Section({ id, title, count, action, children }: { id: SessionPanelSection; title: string; count: number | null; action?: ReactNode; children: ReactNode }) {
   const [preference, update] = useSessionPanelPreference()
   const collapsed = preference.collapsed[id] === true
   return (
     <section data-session-panel-section={id} className="border-b border-fw-border-muted py-1 last:border-b-0 dark:border-fw-border">
-      <button type="button" aria-expanded={!collapsed}
-        onClick={() => update(current => ({ collapsed: { ...current.collapsed, [id]: collapsed ? undefined : true } }))}
-        className="flex h-8 w-full items-center gap-1 px-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
-        {collapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-        <span className="truncate">{title}</span>
-        <span className="ml-0.5 font-medium normal-case tracking-normal text-fw-text-subtle">{count}</span>
-      </button>
+      <div className="flex h-8 items-center pr-2.5">
+        <button type="button" aria-expanded={!collapsed}
+          onClick={() => update(current => ({ collapsed: { ...current.collapsed, [id]: collapsed ? undefined : true } }))}
+          className="flex h-full min-w-0 flex-1 items-center gap-1 pl-2.5 text-left text-[11px] font-semibold uppercase tracking-wide text-fw-text-muted hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
+          {collapsed ? <ChevronRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+          <span className="truncate">{title}</span>
+          {count !== null && <span className="ml-0.5 font-medium normal-case tracking-normal text-fw-text-subtle">{count}</span>}
+        </button>
+        {!collapsed && action}
+      </div>
       {!collapsed && children}
     </section>
+  )
+}
+
+const muted = (text: string) => <div className="px-4 py-1.5 text-xs text-fw-text-muted">{text}</div>
+
+function TaskRows({ sessionId, state, resolveSession, onOpen }: {
+  sessionId: string
+  state: ReturnType<typeof useSessionTasks>
+  resolveSession: (id: string) => { id: string; displayName?: string } | undefined
+  onOpen: (task: PanelTask) => void
+}) {
+  const { t } = useI18n()
+  const now = Date.now()
+  if (!state) return muted(t('common.loading'))
+  if (!state.tasks.length) return muted(state.failed ? t('sessionPanel.unavailable') : t('sessionPanel.noTasks'))
+  const owner = (task: PanelTask) => {
+    if (!task.ownerSessionId) return t('sessionPanel.task.unassigned')
+    const session = resolveSession(task.ownerSessionId)
+    if ((session?.id ?? task.ownerSessionId) === sessionId) return t('sessionPanel.task.ownedHere')
+    return t('sessionPanel.task.owner', { name: session?.displayName || task.ownerSessionId })
+  }
+  return (
+    <ul className="m-0 list-none p-0 pb-1">
+      {state.tasks.map(task => (
+        <li key={task.id}>
+          <button type="button" data-session-panel-task={task.id} data-status={task.status} onClick={() => onOpen(task)}
+            aria-label={t('sessionPanel.task.open', { title: task.title })} title={task.id}
+            className="mx-1.5 flex w-[calc(100%-0.75rem)] min-w-0 flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
+            <span className="flex w-full min-w-0 items-center gap-1.5">
+              <span className="shrink-0"><TaskStatusBadge status={task.status} /></span>
+              <span className={`min-w-0 flex-1 truncate text-[13.5px] leading-5 ${task.status === 'completed' || task.status === 'cancelled' ? 'text-fw-text-muted' : 'text-fw-text-strong'}`}>{task.title}</span>
+              {task.updatedAt ? <span className="shrink-0 pl-1 text-[11.5px] text-fw-text-subtle">{formatAge(task.updatedAt, now)}</span> : null}
+            </span>
+            <span className="w-full truncate text-xs leading-[17px] text-fw-text-muted">{owner(task)}</span>
+          </button>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+const FILES_SHOWN = 12
+
+function FileGroup({ id, title, icon, files, total, render }: {
+  id: 'changed' | 'memory' | 'sent'
+  title: string
+  icon: ReactNode
+  files: PanelFile[]
+  total: number
+  render: (file: PanelFile) => ReactNode
+}) {
+  const { t } = useI18n()
+  const [all, setAll] = useState(false)
+  if (!files.length) return null
+  const shown = all ? files : files.slice(0, FILES_SHOWN)
+  return (
+    <div data-session-panel-files={id} className="pb-1">
+      <div className="flex items-center gap-1.5 px-4 pb-0.5 pt-1 text-[11.5px] font-medium text-fw-text-muted">{icon}{title}<span className="text-fw-text-subtle">{total}</span></div>
+      <ul className="m-0 list-none p-0">{shown.map(render)}</ul>
+      {files.length > FILES_SHOWN && (
+        <button type="button" onClick={() => setAll(value => !value)}
+          className="mx-1.5 mt-0.5 rounded-md py-1 pl-[30px] pr-3 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong">
+          {all ? t('sessionPanel.files.showFewer') : t('sessionPanel.files.showAll', { count: files.length })}
+        </button>
+      )}
+      {all && total > files.length && <div className="px-4 pt-0.5 text-xs text-fw-text-subtle">{t('sessionPanel.truncated', { shown: files.length, total })}</div>}
+    </div>
+  )
+}
+
+const fileCount = (files: SessionFiles | null | undefined) => files ? files.changed.total + files.memory.total + files.sent.total : null
+
+function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile }: {
+  sessionId: string
+  state: ReturnType<typeof useSessionFiles>
+  node: string
+  agent: string | null | undefined
+  tree: boolean
+  nameOf: (id: string) => string
+  onOpenCodeFile: OpenCodeFileHandler | undefined
+}) {
+  const { t } = useI18n()
+  const { activate, element } = useCodeLinkMenu(onOpenCodeFile)
+  const now = Date.now()
+  if (!state) return muted(t('common.loading'))
+  const files = state.files
+  if (!files) return muted(t('sessionPanel.unavailable'))
+  const empty = !files.changed.items.length && !files.memory.items.length && !files.sent.items.length
+  const row = (file: PanelFile, key: string, label: ReactNode, meta: string, target: { nodeId: string; resolvedPath: string } | null, chip?: string | null) => {
+    const body = (
+      <>
+        <span className="flex w-full min-w-0 items-center gap-1.5 text-[13px] leading-5">
+          {label}
+          {chip && <span title={chip} className="inline-flex min-w-0 max-w-[7rem] shrink-[2] items-center gap-1 rounded-md border border-fw-border px-1 font-mono text-[10.5px] leading-[15px] text-fw-text dark:border-fw-border-strong"><span className="truncate">{chip}</span></span>}
+          <span className="ml-auto shrink-0 pl-1 text-[11.5px] text-fw-text-subtle">{formatAge(file.lastAt, now)}</span>
+        </span>
+        <span className="block w-full truncate text-xs leading-[17px] text-fw-text-muted">{[meta, tree && file.sessionId !== sessionId ? nameOf(file.sessionId) : null].filter(Boolean).join(' · ')}</span>
+      </>
+    )
+    const className = 'mx-1.5 block w-[calc(100%-0.75rem)] min-w-0 rounded-lg py-1 pl-[30px] pr-2.5 text-left !no-underline hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40'
+    return (
+      <li key={key} data-session-panel-file={target?.resolvedPath ?? file.path}>
+        {target && activate
+          ? <CodeFileLink label={target.resolvedPath} target={target} onActivate={activate} className={className}>{body}</CodeFileLink>
+          : <div className={className}>{body}</div>}
+      </li>
+    )
+  }
+  const pathLabel = (path: string, deleted?: boolean) => {
+    const { folder, name } = panelPath(path, files.cwd)
+    return <span className={`min-w-0 truncate ${deleted ? 'line-through' : ''}`} title={path}><span className="text-fw-text-muted">{folder}</span><span className="text-fw-text-strong">{name}</span></span>
+  }
+  const otherNode = (nodeId: string) => normalizeNodeId(nodeId) !== node ? normalizeNodeId(nodeId) : null
+  return (
+    <div className="pb-1">
+      {empty && muted(t('sessionPanel.noFiles'))}
+      <FileGroup id="changed" title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
+        render={file => row(file, `${file.nodeId}\n${file.path}`, pathLabel(file.path), t('sessionPanel.files.edits', { count: file.count }), { nodeId: file.nodeId, resolvedPath: file.path }, otherNode(file.nodeId))} />
+      <FileGroup id="memory" title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
+        render={file => row(file, `${file.agent}\n${file.path}`, <span className={`min-w-0 truncate text-fw-text-strong ${file.deleted ? 'line-through' : ''}`} title={file.fullPath || file.path}>{file.path}</span>,
+          file.deleted ? t('sessionPanel.files.deleted') : t('sessionPanel.files.edits', { count: file.count }),
+          file.fullPath && !file.deleted ? { nodeId: 'master', resolvedPath: file.fullPath } : null, file.agent && file.agent !== agent ? file.agent : null)} />
+      <FileGroup id="sent" title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
+        render={file => row(file, file.path, <span className="min-w-0 truncate text-fw-text-strong" title={file.path}>{file.name || file.path}</span>,
+          t('sessionPanel.files.sends', { count: file.count }), { nodeId: file.nodeId, resolvedPath: file.path })} />
+      {!files.complete && <div className="px-4 pt-1 text-xs text-fw-text-subtle">{t('sessionPanel.files.indexing')}</div>}
+      {element}
+    </div>
   )
 }
 
@@ -108,12 +244,20 @@ export interface SessionPanelProps {
   /** The context Session the panel follows (its canonical ID). */
   sessionId: string
   title: string
+  /** The Session's Node and Agent, for marking files elsewhere. */
+  currentNode?: string | null
+  agent?: string | null
   sendKeyMode: SendKeyMode
   onOpenSession: (sessionId: string) => void
+  onOpenTask: (taskId: string) => void
+  onOpenCodeFile?: OpenCodeFileHandler
+  /** A Session by ID or alias: its canonical ID and name, for Task owners. */
+  resolveSession: (id: string) => { id: string; displayName?: string } | undefined
   onClose: () => void
 }
 
-export default function SessionPanel({ sessionId, title, sendKeyMode, onOpenSession, onClose }: SessionPanelProps) {
+export default function SessionPanel({ sessionId, title, currentNode, agent, sendKeyMode, onOpenSession, onOpenTask, onOpenCodeFile, resolveSession, onClose }: SessionPanelProps) {
+  const [preference, updatePreference] = useSessionPanelPreference()
   const { t } = useI18n()
   const { subtree, reload } = useSessionSubtree(sessionId)
   const afterNavigate = useContext(AfterNavigateContext)
@@ -129,6 +273,12 @@ export default function SessionPanel({ sessionId, title, sendKeyMode, onOpenSess
   const own = subtree?.requests.find(group => group.sessionId === subtree.sessionId)
   const ownCount = (own?.questions.length ?? 0) + (own?.approvals.length ?? 0)
   const ownFirst = own?.approvals[0]?.id ?? own?.questions[0]?.id
+
+  // The latest message time in the Files scope: Files read again when it moves.
+  const activity = Math.max(subtree?.root?.lastMessageTime ?? 0, ...(preference.filesTree ? (sessions ?? []).map(session => session.lastMessageTime ?? 0) : []))
+  const tasks = useSessionTasks(sessionId, subtree)
+  const files = useSessionFiles(sessionId, preference.filesTree, activity)
+  const openFile = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((path, lines, target) => { onOpenCodeFile(path, lines, target); afterNavigate() }), [onOpenCodeFile, afterNavigate])
 
   const openChild = (session: SubtreeSession) => {
     const next = { ...memory, opened: { ...memory.opened, [session.id]: session.lastMessageTime ?? Date.now() } }
@@ -165,7 +315,17 @@ export default function SessionPanel({ sessionId, title, sendKeyMode, onOpenSess
           </Section>
         )}
         <Section id="children" title={t('sessionPanel.children')} count={subtree ? subtree.total : 0}>
-          {subtree ? <ChildRows subtree={subtree} memory={memory} onOpen={openChild} /> : <div className="px-4 py-1.5 text-xs text-fw-text-muted">{t('common.loading')}</div>}
+          {subtree ? <ChildRows subtree={subtree} memory={memory} onOpen={openChild} /> : muted(t('common.loading'))}
+        </Section>
+        <Section id="tasks" title={t('sessionPanel.tasks')} count={tasks && !tasks.failed ? tasks.total : null}>
+          <TaskRows sessionId={sessionId} state={tasks} resolveSession={resolveSession} onOpen={task => { onOpenTask(task.id); afterNavigate() }} />
+        </Section>
+        <Section id="files" title={t('sessionPanel.files')} count={fileCount(files?.files)}
+          action={<label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-fw-text-muted hover:text-fw-text-strong">
+            <input type="checkbox" data-session-panel-files-tree checked={preference.filesTree} onChange={event => updatePreference({ filesTree: event.target.checked })} className="h-3.5 w-3.5" />
+            {t('sessionPanel.files.includeChildren')}
+          </label>}>
+          <FileRows sessionId={sessionId} state={files} node={normalizeNodeId(currentNode)} agent={agent} tree={preference.filesTree} nameOf={nameOf} onOpenCodeFile={openFile} />
         </Section>
       </div>
     </aside>

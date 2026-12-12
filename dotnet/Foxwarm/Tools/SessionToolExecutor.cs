@@ -121,8 +121,63 @@ internal sealed partial class SessionToolExecutor(
 
     // Audit evidence of what a call resolved to. Display data, never routing or policy authority.
     // The action and argument summary let the activity index read a tool row on its own.
-    internal JsonObject TargetRecord(ResolvedTool resolved) =>
-        TargetRecord(resolved, ActivitySummary(sessions, resolved.Name, resolved.Args, hosted.Id));
+    internal JsonObject TargetRecord(ResolvedTool resolved)
+    {
+        var target = TargetRecord(
+            resolved,
+            ActivitySummary(sessions, resolved.Name, resolved.Args, hosted.Id)
+        );
+        if (MemoryTarget(resolved, hosted.Agent) is { } memory)
+            target["memory"] = memory;
+        return target;
+    }
+
+    // The Agent memory files a memory-changing call names, for the Session panel's Memory group.
+    // Read from the call's own arguments (relative to that Agent's memory directory), so a
+    // ToolScript subcall records them the same way as a direct call.
+    internal static JsonObject? MemoryTarget(ResolvedTool resolved, string agent)
+    {
+        if (
+            resolved.Source != "builtin"
+            || resolved.Name
+                is not ("write_memory" or "edit_memory" or "delete_memory" or "apply_patch_memory")
+        )
+            return null;
+        IEnumerable<string> paths;
+        if (resolved.Name == "apply_patch_memory")
+        {
+            try
+            {
+                paths = WorkspacePatch
+                    .Parse(SessionWait.Text(resolved.Args["input"]) ?? "")
+                    .Select(operation => operation.Path);
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+        else
+            paths = SessionWait.Text(resolved.Args["filePath"]) is { } path ? [path] : [];
+        var list = new JsonArray(
+            paths
+                .Where(path => path.Length is > 0 and <= 500)
+                .Distinct(StringComparer.Ordinal)
+                .Take(20)
+                .Select(path => (JsonNode?)path)
+                .ToArray()
+        );
+        if (list.Count == 0)
+            return null;
+        var memory = new JsonObject
+        {
+            ["agent"] = SessionWait.Text(resolved.Args["agentName"]) ?? agent,
+            ["paths"] = list,
+        };
+        if (resolved.Name == "delete_memory")
+            memory["deleted"] = true;
+        return memory;
+    }
 
     internal static JsonObject TargetRecord(ResolvedTool resolved, string? summary)
     {

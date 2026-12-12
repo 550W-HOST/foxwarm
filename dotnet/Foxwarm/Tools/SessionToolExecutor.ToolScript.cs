@@ -214,6 +214,8 @@ internal sealed partial class SessionToolExecutor
                         context.ExecPlacementObserved?.Invoke(placement);
                     if (execution.Target is { } target)
                         context.TargetObserved?.Invoke(target);
+                    if (execution.ResolvedPaths is { Count: > 0 } paths)
+                        context.PathsObserved?.Invoke(paths);
                     // Unattended and detached calls have no Session tool row; they are recorded directly.
                     if (unattended || detached)
                         sessions.Activity.RecordDirect(() =>
