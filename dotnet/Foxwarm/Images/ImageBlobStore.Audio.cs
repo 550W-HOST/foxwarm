@@ -39,6 +39,68 @@ internal sealed partial class ImageBlobStore
         };
     }
 
+    /// <summary>
+    /// A complete stored-audio reference of a part, or null. Like
+    /// <see cref="NormalizeToolReference"/>, only fully formed references count, so ordinary
+    /// JSON can't pose as audio.
+    /// </summary>
+    internal static JsonObject? NormalizeAudioReference(JsonObject part)
+    {
+        if (
+            part["audioRef"] is not JsonObject value
+            || SessionWait.Text(value["blobId"]) is not { } id
+            || SafeAudioMime(id) is null
+            || SessionWait.Text(value["mimeType"]) is not { } mime
+            || !IsAudioMime(mime)
+            || SessionWait.Number(value["sizeBytes"]) is not double size
+            || size < 0
+            || size != Math.Truncate(size)
+            || SessionWait.Number(value["durationMs"]) is not double duration
+            || duration < 0
+            || SessionWait.Text(value["sha256"]) is not { } hash
+            || !System.Text.RegularExpressions.Regex.IsMatch(hash, "^[a-f0-9]{64}$")
+        )
+            return null;
+        var reference = new JsonObject
+        {
+            ["audioId"] = SessionWait.Text(value["audioId"]) is { Length: > 0 } audioId
+                ? audioId
+                : id,
+            ["blobId"] = id,
+            ["mimeType"] = mime,
+            ["sha256"] = hash,
+            ["sizeBytes"] = size,
+            ["durationMs"] = duration,
+        };
+        if (SessionWait.Text(value["durationSource"]) is { } source)
+            reference["durationSource"] = source;
+        return reference;
+    }
+
+    // Stored clips a tool result hands back by reference (`audioParts`, as a ToolScript result
+    // promotes them) become audio parts of the call after their bytes are verified.
+    private async Task<List<JsonObject>> ToolAudioReferencesAsync(
+        JsonArray? items,
+        string callId,
+        int first,
+        CancellationToken token
+    )
+    {
+        var parts = new List<JsonObject>();
+        foreach (var item in (items ?? []).OfType<JsonObject>())
+        {
+            if (NormalizeAudioReference(item) is not { } reference)
+                continue;
+            _ = await ReadAudioAsync(reference, token);
+            reference["audioId"] = callId.Trim() + "#a" + (first + parts.Count + 1);
+            var part = new JsonObject { ["toolUseId"] = callId, ["audioRef"] = reference };
+            if (item["audioMeta"] is JsonObject meta)
+                part["audioMeta"] = meta.DeepClone();
+            parts.Add(part);
+        }
+        return parts;
+    }
+
     internal Task<byte[]> ReadAudioAsync(JsonObject reference, CancellationToken token = default)
     {
         var blobId = SessionWait.Text(reference["blobId"]);

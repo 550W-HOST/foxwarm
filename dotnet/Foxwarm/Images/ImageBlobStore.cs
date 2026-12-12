@@ -343,10 +343,16 @@ internal sealed partial class ImageBlobStore(string dataRoot)
                 audio.Add(clip);
             if (nested?["inlineDataItems"] is JsonArray clips)
                 audio.AddRange(clips.OfType<JsonObject>().Where(item => IsAudioMime(Mime(item))));
+            var audioReferences = nested?["audioParts"] as JsonArray;
             try
             {
                 await ExternalizePartAsync(part, message, index, token);
-                if (images.Count > 0 || references.Length > 0 || audio.Count > 0)
+                if (
+                    images.Count > 0
+                    || references.Length > 0
+                    || audio.Count > 0
+                    || audioReferences is { Count: > 0 }
+                )
                 {
                     var siblingParts = new List<JsonObject>();
                     var callId =
@@ -398,9 +404,18 @@ internal sealed partial class ImageBlobStore(string dataRoot)
                         token
                     );
                     siblingParts.AddRange(audioParts);
+                    siblingParts.AddRange(
+                        await ToolAudioReferencesAsync(
+                            audioReferences,
+                            callId,
+                            audioParts.Count,
+                            token
+                        )
+                    );
                     nested!.Remove("inlineData");
                     nested.Remove("inlineDataItems");
                     nested.Remove("imageParts");
+                    nested.Remove("audioParts");
                     if (audioNotes.Count > 0)
                         nested["output"] = string.Join(
                             "\n",

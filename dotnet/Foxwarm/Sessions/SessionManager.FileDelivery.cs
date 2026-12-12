@@ -33,10 +33,7 @@ internal sealed partial class SessionManager
         string? selectedCwd = null
     )
     {
-        ToolRegistry.Keys(
-            args,
-            ["channelTargetId", "sessionId", "filePath", "node", "caption"]
-        );
+        ToolRegistry.Keys(args, ["channelTargetId", "sessionId", "filePath", "node", "caption"]);
         var node = ToolRegistry.TargetNode(
             ToolRegistry.Text(args, "node"),
             selectedNode ?? CurrentNode(owner)
@@ -256,7 +253,9 @@ internal sealed partial class SessionManager
             ", ",
             outcomes
                 .OfType<JsonObject>()
-                .Select(item => $"`{SessionWait.Text(item["channelTargetId"])}` ({SessionWait.Text(item["reason"])})")
+                .Select(item =>
+                    $"`{SessionWait.Text(item["channelTargetId"])}` ({SessionWait.Text(item["reason"])})"
+                )
         );
 
     private string FileSession(string requested) =>
@@ -540,15 +539,18 @@ internal sealed partial class SessionManager
         }
     }
 
-    // Whether a stored image blob is referenced in the Session's own history (live context or
-    // archive), as image tools find a Session's images.
+    // Whether a stored image or audio blob is referenced in the Session's own history (live
+    // context or archive), as image tools find a Session's images.
     internal static bool HistoryReferencesImage(SessionOwner owner, string blobId)
     {
         static bool Any(IEnumerable<JsonObject> messages, string blob) =>
             messages.Any(message =>
                 (message["parts"] as JsonArray ?? [])
                     .OfType<JsonObject>()
-                    .Any(part => SessionWait.Text(part["inlineDataRef"]?["blobId"]) == blob)
+                    .Any(part =>
+                        SessionWait.Text(part["inlineDataRef"]?["blobId"]) == blob
+                        || SessionWait.Text(part["audioRef"]?["blobId"]) == blob
+                    )
             );
         return Any(owner.History(), blobId)
             || Any(

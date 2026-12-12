@@ -142,6 +142,62 @@ public sealed class OutboundMcpResultsTests
         );
     }
 
+    [Fact]
+    public async Task A_script_that_returns_an_mcp_call_carries_its_audio_and_other_scripts_do_not()
+    {
+        using var temp = new TempDirectory();
+        await using var peer = await OutboundSdkPeer.StartAsync(temp.Path);
+        await using var f = await OutboundMcpFixture.CreateAsync();
+        await f.ConfigureAsync(peer.Url + "/mcp");
+        JsonObject Script(string id, string code) =>
+            new()
+            {
+                ["functionCall"] = new JsonObject
+                {
+                    ["id"] = id,
+                    ["name"] = "run_script",
+                    ["args"] = new JsonObject { ["code"] = code },
+                },
+            };
+        await TurnAsync(
+            f,
+            new JsonArray(
+                Script("returns-clip", "return call_tool('mcp:peer/result', {'kind': 'wav'})"),
+                Script(
+                    "drops-clip",
+                    "call_tool('mcp:peer/result', {'kind': 'wav'})\nreturn 'done'"
+                )
+            )
+        );
+        var row = f.First.History().Single(row => row["role"]?.GetValue<string>() == "tool");
+        var parts = row["parts"]!.AsArray().OfType<JsonObject>().ToArray();
+        // Only the returned call's clip becomes an audio part, of the outer script call.
+        var clip = Assert.Single(parts, part => part["audioRef"] is not null);
+        Assert.Equal("returns-clip", clip["toolUseId"]!.GetValue<string>());
+        Assert.Equal("returns-clip#a1", clip["audioRef"]!["audioId"]!.GetValue<string>());
+        Assert.Equal("audio/wav", clip["audioRef"]!["mimeType"]!.GetValue<string>());
+        var returned = ToolResponses(f.First).Single(response =>
+            response["tool_use_id"]!.GetValue<string>() == "returns-clip"
+        );
+        Assert.Contains("1 audio part(s) promoted", returned.ToJsonString());
+        Assert.DoesNotContain("audioParts", returned.ToJsonString());
+        Assert.DoesNotContain("UklGR", row.ToJsonString());
+        var hydrated = await f.Manager.Images.HydrateAsync(
+            f.First.History(),
+            "responses",
+            audioInput: true
+        );
+        var outputs = ResponsesRequestSerializer
+            .ConvertHistory(hydrated, "synthetic")
+            .OfType<JsonObject>()
+            .Where(item => item["type"]?.GetValue<string>() == "function_call_output")
+            .ToDictionary(item => item["call_id"]!.GetValue<string>());
+        var heard = outputs["returns-clip"]["output"]!.AsArray();
+        Assert.Equal("input_audio", heard[^1]!["type"]!.GetValue<string>());
+        Assert.StartsWith("data:audio/wav;base64,UklGR", heard[^1]!["audio_url"]!.GetValue<string>());
+        Assert.DoesNotContain("input_audio", outputs["drops-clip"].ToJsonString());
+    }
+
     private static JsonObject[] ToolResponses(SessionOwner owner) =>
         owner
             .History()
@@ -154,7 +210,7 @@ public sealed class OutboundMcpResultsTests
 
     // The actual turn executor, strict JSON/Archive save lane, and owner-backed tools;
     // only the provider's requested calls are synthetic, with no paid model effect.
-    private static async Task TurnAsync(OutboundMcpFixture f, (string Tool, string Kind)[] requests)
+    private static Task TurnAsync(OutboundMcpFixture f, (string Tool, string Kind)[] requests)
     {
         var parts = new JsonArray();
         foreach (var (tool, kind) in requests)
@@ -167,6 +223,11 @@ public sealed class OutboundMcpResultsTests
                     ),
                 }
             );
+        return TurnAsync(f, parts);
+    }
+
+    private static async Task TurnAsync(OutboundMcpFixture f, JsonArray parts)
+    {
         var chat = new PlannedChat(new JsonObject { ["role"] = "model", ["parts"] = parts });
         var host = new LocalSessionTurnHost(
             f.First.Entry,

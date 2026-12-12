@@ -56,30 +56,33 @@ internal static class ToolOutputGuard
                     plain.Remove("inlineDataItems");
             }
         }
-        if (plain["imageParts"] is JsonArray references)
-        {
-            var images = references
-                .OfType<JsonObject>()
-                .Where(item =>
-                    Foxwarm.Images.ImageBlobStore.NormalizeToolReference(item) is not null
-                )
-                .ToArray();
-            if (images.Length > 0)
+        foreach (
+            var (key, valid) in new (string, Func<JsonObject, JsonObject?>)[]
             {
-                carriers["imageParts"] = new JsonArray(
-                    images.Select(item => item.DeepClone()).ToArray()
-                );
-                var other = new JsonArray(
-                    references
-                        .Where(item => !images.Contains(item))
-                        .Select(item => item?.DeepClone())
-                        .ToArray()
-                );
-                if (other.Count > 0)
-                    plain["imageParts"] = other;
-                else
-                    plain.Remove("imageParts");
+                ("imageParts", Foxwarm.Images.ImageBlobStore.NormalizeToolReference),
+                ("audioParts", Foxwarm.Images.ImageBlobStore.NormalizeAudioReference),
             }
+        )
+        {
+            if (plain[key] is not JsonArray references)
+                continue;
+            var media = references
+                .OfType<JsonObject>()
+                .Where(item => valid(item) is not null)
+                .ToArray();
+            if (media.Length == 0)
+                continue;
+            carriers[key] = new JsonArray(media.Select(item => item.DeepClone()).ToArray());
+            var other = new JsonArray(
+                references
+                    .Where(item => !media.Contains(item))
+                    .Select(item => item?.DeepClone())
+                    .ToArray()
+            );
+            if (other.Count > 0)
+                plain[key] = other;
+            else
+                plain.Remove(key);
         }
         if (carriers.Count == 0)
             return await GuardTextAsync(response, save, toolScriptExecution);

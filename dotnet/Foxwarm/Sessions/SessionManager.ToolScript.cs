@@ -32,16 +32,21 @@ internal sealed partial class SessionManager
         await Images.ExternalizeMessageAsync(message);
         var envelope = message["parts"]![0]!["functionResponse"]!.AsObject();
         var result = envelope["response"];
+        // Image and audio parts both travel back to the script as result parts.
         var images = message["parts"]!
             .AsArray()
             .OfType<JsonObject>()
-            .Where(part => part.ContainsKey("inlineDataRef"))
+            .Where(part => part.ContainsKey("inlineDataRef") || part.ContainsKey("audioRef"))
             .ToArray();
-        // Only the parts externalized from the response are image results of the call.
+        // Only the parts externalized from the response are media results of the call.
         if (imageProduced is not null)
             foreach (var image in images)
                 if (
-                    Foxwarm.Images.ImageBlobStore.NormalizeToolReference(image) is { } reference
+                    (
+                        Foxwarm.Images.ImageBlobStore.NormalizeToolReference(image)
+                        ?? Foxwarm.Images.ImageBlobStore.NormalizeAudioReference(image)
+                    )
+                        is { } reference
                     && SessionWait.Text(reference["blobId"]) is { Length: > 0 } blob
                 )
                     imageProduced(blob);

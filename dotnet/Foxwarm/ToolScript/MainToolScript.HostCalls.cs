@@ -378,21 +378,43 @@ internal sealed partial class MainToolScript
                         && (admitted is null || admitted.Contains(Text(reference["blobId"])!))
                     )
                     .ToArray();
-                if (images.Length > 0)
+                // Audio is promoted only when admitted; records from before audio admission
+                // never carried audio parts.
+                var audio = parts
+                    .OfType<JsonObject>()
+                    .Where(part =>
+                        Foxwarm.Images.ImageBlobStore.NormalizeAudioReference(part) is { } reference
+                        && admitted?.Contains(Text(reference["blobId"])!) == true
+                    )
+                    .ToArray();
+                if (images.Length > 0 || audio.Length > 0)
                 {
-                    output["imageParts"] = new JsonArray(
-                        images.Select(part => part.DeepClone()).ToArray()
-                    );
+                    if (images.Length > 0)
+                        output["imageParts"] = new JsonArray(
+                            images.Select(part => part.DeepClone()).ToArray()
+                        );
+                    if (audio.Length > 0)
+                        output["audioParts"] = new JsonArray(
+                            audio.Select(part => part.DeepClone()).ToArray()
+                        );
+                    var promoted = images.Concat(audio).ToArray();
                     var survivors = new JsonArray(
                         parts
-                            .Where(part => !images.Contains(part))
+                            .Where(part => !promoted.Contains(part))
                             .Select(part => part?.DeepClone())
                             .ToArray()
                     );
                     foreach (var image in images)
                         if (Text(image["text"]) is { Length: > 0 } imageText)
                             survivors.Add(new JsonObject { ["text"] = imageText });
-                    var placeholder = $"[{images.Length} image part(s) promoted]";
+                    var placeholder = string.Join(
+                        " ",
+                        new[]
+                        {
+                            images.Length > 0 ? $"[{images.Length} image part(s) promoted]" : null,
+                            audio.Length > 0 ? $"[{audio.Length} audio part(s) promoted]" : null,
+                        }.OfType<string>()
+                    );
                     if (survivors.Count > 0)
                     {
                         survivors.Add((System.Text.Json.Nodes.JsonNode?)(placeholder));

@@ -12,7 +12,8 @@ namespace Foxwarm.ToolScript;
 // from a capability whose image results are its own: any authorized capability that is not
 // self-exempt, a nested script (whose returned images passed this same admission), or
 // image_crop (a new image cropped from the caller's own history). Inline bytes a script
-// returns are its own data and need no admission.
+// returns are its own data and need no admission. Stored audio follows the same rule:
+// `producedImages` and `resultImages` hold produced and admitted blob IDs of either kind.
 internal sealed partial class MainToolScript
 {
     private const int ProducedImageLimit = 1024;
@@ -77,14 +78,20 @@ internal sealed partial class MainToolScript
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var part in parts.OfType<JsonObject>())
         {
-            if (Foxwarm.Images.ImageBlobStore.NormalizeToolReference(part) is not { } reference)
+            if (
+                (
+                    Foxwarm.Images.ImageBlobStore.NormalizeToolReference(part)
+                    ?? Foxwarm.Images.ImageBlobStore.NormalizeAudioReference(part)
+                )
+                is not { } reference
+            )
                 continue;
             var blob = Text(reference["blobId"])!;
             if (!seen.Add(blob))
                 continue;
             if (!produced.Contains(blob) && !SessionManager.HistoryReferencesImage(owner, blob))
                 throw new InvalidDataException(
-                    $"The script returned image `{Text(reference["imageId"]) ?? blob}`, which it can't return. A script may return images from this Session's history or produced by calls it made in this run."
+                    $"The script returned `{Text(reference["imageId"]) ?? Text(reference["audioId"]) ?? blob}`, which it can't return. A script may return images and audio from this Session's history or produced by calls it made in this run."
                 );
             admitted.Add((JsonNode?)blob);
         }
