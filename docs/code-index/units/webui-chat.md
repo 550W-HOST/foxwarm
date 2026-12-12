@@ -71,7 +71,7 @@ Queue-origin deltas update committed history and queue atomically only across co
 
 - Header state and cwd come from the per-session history/stream snapshot, including in Code leaf Chat.
 - The header's `Code` action delegates to the ordinary App launch callback, including the browser-local opening preference; it has no separate new-tab action. Normal desktop App owns Terminal launch in the status bar under the [Terminal panel contract](./webui-workbench.md#d-workbench-terminal-panel). Mobile retains the header Terminal callback; standalone/embedded callers keep their existing optional launch capability.
-- Subtitle `session <id> · <cwd>` shows only with a cwd; root has `data-chat-session-id`.
+- The desktop header subtitle shows `session <id>` and appends ` · <cwd>` when a cwd is present; root has `data-chat-session-id`. Identity mode and mobile UI omit the subtitle.
 - The header menu holds browser-local, not Session-semantic, preferences and Debug info; entries are in [settings menu](./webui-settings-menu.md), placement in [D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement).
 - The sticky Chat header establishes the pane-local layer above the context minimap/content layer, so its open session menu remains clickable where the menu geometrically overlaps the right-side minimap. It remains below modal/global overlay layers.
 - Debug uses the [shared JSON inspector](./webui-editor.md#d-editor-json-inspection) and [modal-owned diagnostic lifecycle](../modules/webui.md#d-webui-history-bootstrap). Chat owns only open state; SessionDebugModal owns the captured payload and pending fetch.
