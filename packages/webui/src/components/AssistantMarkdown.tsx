@@ -7,6 +7,7 @@ import MarkdownHtmlSegment from './MarkdownHtmlSegment'
 import { renderCachedAssistantMarkdownSegments } from './markdownRenderer'
 import SpecialBlock, { MermaidDiagram } from './SpecialBlock'
 import type { CitationRenderOptions } from './webSearchCitations'
+import { useMasterNodeOffered } from '../masterNode'
 
 /** The surface that gives assistant-written Markdown its message typography. */
 export function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElement>) {
@@ -20,9 +21,10 @@ export function MessageMarkdownSurface(props: React.HTMLAttributes<HTMLDivElemen
 export const MarkdownContent = memo(function MarkdownContent({ text, artifactSessionId, streaming, citations, linkBase, onCodeLink }: { text: string; artifactSessionId?: string; streaming?: boolean; citations?: CitationRenderOptions | false; linkBase?: CodeLinkBase; onCodeLink?: CodeLinkActivate }) {
   // File links need the app's Code handler; without one, links keep their ordinary rendering.
   const fileLinks = !!onCodeLink
+  const masterOffered = useMasterNodeOffered()
   // A revisit reuses this browser context's sanitized output for the same complete inputs.
   const segments = useMemo(() => renderCachedAssistantMarkdownSegments(text, { enabled: !!artifactSessionId, streaming }, citations,
-    fileLinks ? { key: JSON.stringify(linkBase ?? null), render: codeFileLinkRenderer(linkBase) } : undefined), [text, artifactSessionId, streaming, citations, fileLinks, linkBase])
+    fileLinks ? { key: JSON.stringify([linkBase ?? null, masterOffered]), render: codeFileLinkRenderer(linkBase, masterOffered) } : undefined), [text, artifactSessionId, streaming, citations, fileLinks, linkBase, masterOffered])
   const handleClick = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!handleRenderedCodeLinkClick(event, onCodeLink)) handleMarkdownLinkClick(event)
   }, [onCodeLink])

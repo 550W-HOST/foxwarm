@@ -11,6 +11,7 @@ import { useTheme } from './theme/useTheme'
 import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { FoxwarmMark } from './components/FoxwarmMark'
+import { nodeTargetAllowed, requireNodeTarget, useMasterNodeOffered, useMasterNodeRoot } from './masterNode'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
@@ -26,6 +27,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   useTheme()
   const preferences = useChatPreferences()
   const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
+  const masterChecked = useMasterNodeRoot()
+  const masterOffered = useMasterNodeOffered()
 
   const navigate = useCallback((next: FoxwarmPopupTarget) => {
     window.location.assign(makeFoxwarmPopupUrl(window.location.href, next).toString())
@@ -61,7 +64,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     if (target.kind === 'setup') void fetchSettings()
   }, [fetchSettings, target.kind])
 
-  const openCommit = (commit: CodeCommitTarget) => {
+  const openCommit = async (commit: CodeCommitTarget) => {
+    await requireNodeTarget(commit.nodeId)
     window.open(
       makeVscodeWebUrl(API_BASE_PATH, window.location.origin, commit, { openCommit: commit }).toString(),
       '_blank',
@@ -96,7 +100,10 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
       />
     )
   } else if (target.kind === 'terminal') {
-    content = <TerminalView initialTerminalId={target.terminalId} initialNodeId={target.nodeId} />
+    // A saved popup for master offers New terminal only where master is offered.
+    content = target.nodeId === 'master' && !masterChecked
+      ? <PopupLeafFallback label="terminal" />
+      : <TerminalView initialTerminalId={target.terminalId} initialNodeId={nodeTargetAllowed(target.nodeId, masterOffered) ? target.nodeId : undefined} />
   } else if (target.kind === 'nodes') {
     content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section="nodes" onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'tasks') {

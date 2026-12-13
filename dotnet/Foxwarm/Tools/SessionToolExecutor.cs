@@ -438,8 +438,18 @@ internal sealed partial class SessionToolExecutor(
             current.ExecPlacement = RemoteExecPlacement(resolved, null);
     }
 
-    /// <summary>The Session's current Node and cwd as later calls will use them.</summary>
-    internal (string Node, string? Cwd) SessionPlacement => sessions.ExecutionPlacement(hosted);
+    /// <summary>
+    /// The Session's current Node and cwd as later calls will use them, as presented: a
+    /// runtime without a master Node reports its unset default as no Node (null).
+    /// </summary>
+    internal (string? Node, string? Cwd) SessionPlacement
+    {
+        get
+        {
+            var (node, cwd) = sessions.ExecutionPlacement(hosted);
+            return (SessionManager.PresentedNode(node, sessions.Capabilities.MasterNode), cwd);
+        }
+    }
 
     internal bool ToolScriptExecution => invocation.Value?.ToolScriptSubCalls is not null;
     internal string CurrentCallId => invocation.Value?.CallId ?? "";

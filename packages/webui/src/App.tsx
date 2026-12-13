@@ -34,10 +34,11 @@ import type { SystemSection } from './components/SystemView'
 import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
 import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
-import { codeTitle, codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
+import { codeTitle, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
+import { nodeTargetAllowed, recordDirectoryMasterNode, setMasterNodeOffered, useMasterNodeOffered } from './masterNode'
 import type { TerminalListOptions } from './components/TerminalList'
 import type { NodesMenuOptions } from './components/NodesMenu'
 import { useNodePendingApprovals } from './components/NodeOnboardingModal'
@@ -529,22 +530,24 @@ function App() {
   const [codeOpenInNewWindow, setCodeOpenInNewWindow] = useState(loadStoredCodeOpenInNewWindow)
   const [directoryNodeTargets, setNodeTargets] = useState<WebUiNodeTarget[]>([])
   const [nodeTargetsError, setNodeTargetsError] = useState('')
-  // A runtime without a master Node reports no app/data roots: Code and terminals serve its Nodes
-  // only. Null until the roots answer; the launcher then offers the Node list instead of opening.
-  const [codeMasterState, setCodeMaster] = useState<boolean | null>(null)
-  const codeMaster = codeMasterState !== false
-  const nodeTargets = useMemo(() => codeMaster ? directoryNodeTargets : directoryNodeTargets.filter(node => node.id !== 'master'), [codeMaster, directoryNodeTargets])
+  // Master as a Code and terminal target comes from the Node directory's capability: offered,
+  // absent, or unknown until the directory answers (and after it fails). Launches need it offered;
+  // only confirmed absence closes restored master tabs. The page starts unknown.
+  useState(() => { setMasterNodeOffered(null); return null })
+  const masterState = useMasterNodeOffered()
+  const masterOffered = masterState === true
+  const nodeTargets = useMemo(() => masterOffered ? directoryNodeTargets : directoryNodeTargets.filter(node => node.id !== 'master'), [masterOffered, directoryNodeTargets])
   const nodeOnlyTargets = nodeTargets.filter(node => node.id !== 'master')
-  const launcherCodeNodeId = codeMasterState === true || codeNodeId !== 'master'
+  const launcherCodeNodeId = masterOffered || codeNodeId !== 'master'
     ? codeNodeId
     : (nodeOnlyTargets.find(node => getNodeTargetAvailability(node, 'vscode-fs').available) ?? nodeOnlyTargets[0])?.id ?? codeNodeId
   // The first directory load has completed or failed: until then a Node missing from it is loading, not unavailable.
   const [nodeTargetsLoaded, setNodeTargetsLoaded] = useState(false)
   // A launch without a chosen Node starts on the Session's Node, else on master once the runtime
   // is known to offer it; a runtime without master has no default.
-  const sessionTargetNode = (currentNode?: string | null): string | null => currentNode || (codeMasterState === true ? 'master' : null)
+  const sessionTargetNode = (currentNode?: string | null): string | null => currentNode || (masterOffered ? 'master' : null)
   // Without master a terminal needs a Node; when none listed can host one, terminal entries say how to get one.
-  const noTerminalNode = codeMasterState === false && nodeTargetsLoaded && !nodeTargetsError
+  const noTerminalNode = masterState === false && nodeTargetsLoaded && !nodeTargetsError
     && !nodeTargets.some(node => nodeMayOffer(node, 'vscode-pty'))
 
 
@@ -588,7 +591,7 @@ function App() {
   for (const tab of allTabs) {
     if (tab.type !== 'vscode') continue
     // A restored master tab starts only once master is known to be offered; otherwise it is closed.
-    if (tab.nodeId === 'master' && codeMasterState !== true) continue
+    if (!nodeTargetAllowed(tab.nodeId, masterState)) continue
     let frame = codeFrames.get(codeWorkspaceKey(tab))
     if (!frame) {
       frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, tab, { embedded: true }).toString())
@@ -847,26 +850,21 @@ function App() {
     }
   }, [])
 
-  const fetchCodeRoots = async () => {
-    try {
-      const res = await fetch(`${API_BASE_PATH}/vscode-web/fs/workspace-roots`)
-      setCodeMaster(res.ok ? codeRootsHaveMaster(await res.json()) : true)
-    } catch {
-      // Without the roots response, keep the master Code target the Main server always had.
-      setCodeMaster(true)
-    }
-  }
-
-  const fetchNodeTargets = async () => {
+  /** Loads the Node directory and the master capability; the list, or null when the load failed. */
+  const fetchNodeTargets = async (): Promise<WebUiNodeTarget[] | null> => {
     try {
       const res = await fetch(`${API_BASE_PATH}/nodes`)
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || 'Failed to fetch nodes')
-      setNodeTargets(parseWebUiNodeTargets(data))
+      const nodes = parseWebUiNodeTargets(data)
+      recordDirectoryMasterNode(data)
+      setNodeTargets(nodes)
       setNodeTargetsError('')
+      return nodes
     } catch (error) {
       console.error('Failed to fetch nodes:', error)
       setNodeTargetsError(error instanceof Error ? error.message : String(error))
+      return null
     } finally {
       setNodeTargetsLoaded(true)
     }
@@ -878,17 +876,29 @@ function App() {
     void fetchWebUiSettings()
     void fetchActiveTerminals()
     void fetchNodeTargets()
-    void fetchCodeRoots()
     return undefined
   }, [])
+
+  // While the first directory load keeps failing, master stays unknown and restored master tabs
+  // wait; retry until it answers.
+  useEffect(() => {
+    if (!nodeTargetsError || masterState !== null) return
+    let timer = 0
+    let active = true
+    const retry = () => {
+      timer = window.setTimeout(() => { void fetchNodeTargets().then(nodes => { if (active && !nodes) retry() }) }, 5000)
+    }
+    retry()
+    return () => { active = false; window.clearTimeout(timer) }
+  }, [nodeTargetsError, masterState])
 
   // A Code or terminal tab for master can only have been restored from an earlier layout. Terminal
   // tabs of older layouts may name no Node, which meant master.
   useEffect(() => {
-    if (codeMaster) return
+    if (masterState !== false) return
     const tab = allTabs.find(item => item.type === 'vscode' ? item.nodeId === 'master' : item.type === 'terminal' && normalizeNodeId(item.nodeId) === 'master')
     if (tab) void closeWorkbenchTab(tab.id)
-  }, [codeMaster, allTabs])
+  }, [masterState, allTabs])
 
   useEffect(() => {
     allTabs.forEach((tab) => {
@@ -1057,7 +1067,7 @@ function App() {
   }
 
   const requestEmbeddedCode = (target: CodeFolderTarget, request: CodeOpenRequest): Promise<unknown> => {
-    if (!codeMaster && target.nodeId === 'master') return Promise.reject(new Error(t('chat.codeLaunch.chooseNode')))
+    if (!nodeTargetAllowed(target.nodeId, masterState)) return Promise.reject(new Error(t('chat.codeLaunch.chooseNode')))
     let frame = codeFrames.get(codeWorkspaceKey(target))
     if (!frame) {
       frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, request.kind === 'openCommit' ? undefined : target, { embedded: true, nodeId: target.nodeId }).toString())
@@ -1075,7 +1085,7 @@ function App() {
   }
 
   const openCode = (target: CodeFolderTarget, forceNewWindow = false) => {
-    if (!codeMaster && target.nodeId === 'master') return
+    if (!nodeTargetAllowed(target.nodeId, masterState)) return
     if (codeOpenInNewWindow || forceNewWindow) {
       window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target).toString(), '_blank', 'noopener,noreferrer')
       return
@@ -1087,7 +1097,7 @@ function App() {
   }
 
   const openCodeFile = (request: CodeFileRequest, workspaceTarget: CodeFolderTarget) => {
-    if (!codeMaster && request.nodeId === 'master') return
+    if (!nodeTargetAllowed(request.nodeId, masterState)) return
     const cwd = codeWorkspaceKey(workspaceTarget) === codeWorkspaceKey(request) ? workspaceTarget.path : undefined
     const target: CodeFolderTarget = { ...request, path: cwd && (request.path === cwd || request.path.startsWith(cwd.replace(/\/$/, '') + '/')) ? cwd : request.path.slice(0, request.path.lastIndexOf('/')) || '/' }
     const openFile = { ...request, cwd }
@@ -1102,7 +1112,7 @@ function App() {
   }
 
   const openCodeCommit = async (target: CodeCommitTarget): Promise<void> => {
-    if (!codeMaster && target.nodeId === 'master') throw new Error(t('chat.codeLaunch.chooseNode'))
+    if (!nodeTargetAllowed(target.nodeId, masterState)) throw new Error(t('chat.codeLaunch.chooseNode'))
     if (codeOpenInNewWindow) {
       // With noopener, window.open returns null even when the window opens.
       const opened = window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target, { openCommit: target }).toString(), '_blank')
@@ -1308,9 +1318,9 @@ function App() {
     }
 
     // A runtime without master never starts a terminal there, named or defaulted.
-    if (!options?.nodeId && codeMasterState !== true) return
+    if (!options?.nodeId && !masterOffered) return
     const target = normalizeTerminalTarget({ nodeId: options?.nodeId, cwd: options?.path })
-    if (!codeMaster && target.nodeId === 'master') return
+    if (!nodeTargetAllowed(target.nodeId, masterState)) return
     const nodeId = target.nodeId
     const path = target.cwd
 
@@ -1348,7 +1358,7 @@ function App() {
   }
 
   const nodeLaunch: SystemNodeLaunch = {
-    current: { nodeId: currentContextSessionRecord?.currentNode ?? (codeMasterState === true ? 'master' : null), cwd: currentContextSessionRecord?.cwd },
+    current: { nodeId: currentContextSessionRecord?.currentNode ?? (masterOffered ? 'master' : null), cwd: currentContextSessionRecord?.cwd },
     onOpenCode: (nodeId, path) => openCode({ nodeId, path: normalizeCodePath(path) || '/' }),
     onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/' }),
   }
@@ -1362,7 +1372,7 @@ function App() {
     onOpenInNewWindowChange: updateCodeOpenInNewWindow,
     terminalList: terminalListOptions,
     pending: nodePendingApprovals,
-    onNodesChanged: fetchNodeTargets,
+    onNodesChanged: async () => { await fetchNodeTargets() },
     onOpenAllNodes: () => openNodesTab(),
     active: focusedActiveTab?.type === 'vscode' || focusedActiveTab?.type === 'terminal',
     noTerminalNode,
@@ -1377,13 +1387,18 @@ function App() {
 
   // The panel's terminal follows the focused terminal or Code tab, else the Session; without a
   // Session Node or master it uses the first Node that can host one, and there may be none.
-  const statusTerminalNode = focusedActiveTab?.type === 'terminal' || focusedActiveTab?.type === 'vscode'
-    ? focusedActiveTab.nodeId
-    : sessionTargetNode(currentContextSessionRecord?.currentNode) ?? defaultNodeTarget(nodeTargets, null, 'vscode-pty')
+  // A Code tab of the Agent files workspace is on no Node, like a chat without one.
+  const focusedNodeWorkspace = focusedActiveTab?.type === 'vscode' && !focusedActiveTab.agentFiles
+    && focusedActiveTab.nodeId && focusedActiveTab.nodeId !== AGENT_FILES_WORKSPACE ? focusedActiveTab : null
+  const sessionTerminalNode = sessionTargetNode(currentContextSessionRecord?.currentNode)
+  const statusTerminalNode = focusedActiveTab?.type === 'terminal' ? focusedActiveTab.nodeId
+    : focusedNodeWorkspace ? focusedNodeWorkspace.nodeId
+    : sessionTerminalNode ?? defaultNodeTarget(nodeTargets, null, 'vscode-pty')
   const statusTerminalTarget = statusTerminalNode || focusedActiveTab?.type === 'terminal'
-    ? normalizeTerminalTarget(focusedActiveTab?.type === 'terminal'
-      ? focusedActiveTab
-      : { nodeId: statusTerminalNode ?? undefined, cwd: focusedActiveTab?.type === 'vscode' ? focusedActiveTab.path : currentContextSessionRecord?.cwd || '/' })
+    ? normalizeTerminalTarget(focusedActiveTab?.type === 'terminal' ? focusedActiveTab : {
+      nodeId: statusTerminalNode ?? undefined,
+      cwd: focusedNodeWorkspace ? focusedNodeWorkspace.path : statusTerminalNode === sessionTerminalNode ? currentContextSessionRecord?.cwd || '/' : '/',
+    })
     : null
   const statusTerminalBelow = focusedPaneId ? findPaneBelow(root, focusedPaneId) : null
   const statusTerminalTab = focusedActiveTab?.type === 'terminal' ? focusedActiveTab
@@ -1414,6 +1429,16 @@ function App() {
         setPaneCollapsed(statusTerminalPane.id, false)
         navigateToTab(statusTerminalTab.id)
       }
+      return
+    }
+    // With no Node that can host a terminal the status bar shows how to get one; the click also
+    // refreshes the directory, and a Node found there opens the terminal at once.
+    if (noTerminalNode) {
+      const sourcePaneId = focusedPaneId || undefined
+      void fetchNodeTargets().then(nodes => {
+        const nodeId = nodes && defaultNodeTarget(nodes.filter(node => node.id !== 'master'), null, 'vscode-pty')
+        if (nodeId) openTerminalTab({ nodeId, path: '/', sourcePaneId, preferPanel: true })
+      })
       return
     }
     if (!statusTerminalTarget) return
@@ -1478,6 +1503,9 @@ function App() {
     const targetTab = tabsById[tabId]
     if (!targetTab) return
     if (targetTab.type === 'terminal' && !targetTab.terminalId) return
+    // A restored master tab waits for the capability; it moves once master is known to be offered.
+    if ((targetTab.type === 'terminal' || targetTab.type === 'vscode' && !targetTab.agentFiles)
+      && !nodeTargetAllowed(targetTab.type === 'terminal' ? normalizeNodeId(targetTab.nodeId) : targetTab.nodeId, masterState)) return
 
     if (targetTab.type === 'setup' && !window.confirm('Unsaved changes will be lost. Open Setup in a new window?')) return
     if (targetTab.type === 'agents' && !window.confirm('Unsaved changes will be lost. Open System in a new window?')) return
@@ -1843,12 +1871,12 @@ function App() {
           onBack={onBack}
           onNewSession={async () => { try { await handleCreateSession(sessionRecord?.agent || 'main') } catch (error) { window.alert(`Failed to create session: ${error instanceof Error ? error.message : String(error)}`) } }}
           onOpenTerminal={isMobile && nodeTargets.some(node => node.id === sessionTargetNode(sessionRecord?.currentNode) && getNodeTargetAvailability(node, 'vscode-pty').available) ? () => openTerminalTab({ nodeId: sessionTargetNode(sessionRecord?.currentNode) ?? undefined, path: sessionRecord?.cwd || '/', sourcePaneId }) : undefined}
-          onOpenCode={codeMaster || sessionRecord?.currentNode && sessionRecord.currentNode !== 'master' ? () => openCode(resolveSessionCodeTarget(sessionRecord?.currentNode, sessionRecord?.cwd)) : undefined}
+          onOpenCode={masterOffered || sessionRecord?.currentNode && sessionRecord.currentNode !== 'master' ? () => openCode(resolveSessionCodeTarget(sessionRecord?.currentNode, sessionRecord?.cwd)) : undefined}
           onOpenCodeFile={(filePath, lines, target) => {
             const request = target
               ? resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
               : resolveToolCodeFileTarget(filePath, sessionRecord?.currentNode, undefined, lines)
-            if (!request || !codeMaster && request.nodeId === 'master') {
+            if (!request || !nodeTargetAllowed(request.nodeId, masterState)) {
               window.alert('This path cannot be opened in Code yet.')
               return
             }
@@ -1960,14 +1988,14 @@ function App() {
     }
 
     // A restored tab for master connects only once master is known to be offered; otherwise it is closed.
-    if (normalizeNodeId(tab.nodeId) === 'master' && codeMasterState !== true) return <LazyViewFallback label="Loading terminal…" />
+    if (!nodeTargetAllowed(normalizeNodeId(tab.nodeId), masterState)) return <LazyViewFallback label="Loading terminal…" />
 
     return (
       <Suspense fallback={<LazyViewFallback label="Loading terminal…" />}>
         <TerminalView
           key={tab.id}
           initialCwd={tab.cwd}
-          initialNodeId={tab.nodeId}
+          initialNodeId={normalizeNodeId(tab.nodeId)}
           initialTerminalId={tab.terminalId}
           createMode={tab.createMode || 'reuse'}
           onBack={onBack}
@@ -2401,7 +2429,7 @@ function App() {
           openProposalCount={openProposalCount}
           codePath={codePath}
           codeNodeId={launcherCodeNodeId}
-          codeNodeRequired={codeMasterState !== true}
+          codeNodeRequired={!masterOffered}
           codeOpenInNewWindow={codeOpenInNewWindow}
           nodeTargets={nodeTargets}
           nodeTargetsError={nodeTargetsError}
@@ -2521,7 +2549,7 @@ function App() {
         <WorkbenchStatusBar running={busyCount} sessions={sessions} nodes={nodeTargets}
           onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
           onToggleTerminal={toggleTerminalPanel} terminalVisible={statusTerminalVisible}
-          terminalNotice={!statusTerminalTab && !statusTerminalTarget && noTerminalNode ? t('workbench.terminal.noNode') : undefined}
+          terminalNotice={!statusTerminalTab && noTerminalNode ? t('workbench.terminal.noNode') : undefined}
           currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
           currentSession={focusedActiveTab?.type === 'chat' ? currentContextSessionRecord : undefined}
           onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}

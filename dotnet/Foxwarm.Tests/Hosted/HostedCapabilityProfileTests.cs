@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted;
 using Foxwarm.Models;
@@ -38,7 +39,9 @@ public sealed class HostedCapabilityProfileTests
             // The configuration owner over the host's paths; null is the files'.
             Func<HostPaths, ModelConfiguration>? configuration = null,
             // Whether to create the fixture's own Session; without it the runtime has none.
-            bool createOwner = true
+            bool createOwner = true,
+            // The model endpoint; null is an unreachable one.
+            ResponsesClientOptions? options = null
         )
         {
             var f = new Fixture();
@@ -73,11 +76,13 @@ public sealed class HostedCapabilityProfileTests
             );
             await File.WriteAllTextAsync(
                 Path.Combine(f.Data, "state", "models.yaml"),
-                "default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:1\n    models: [wire]\n"
+                "default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: "
+                    + (options?.BaseUri.ToString().TrimEnd('/') ?? "http://127.0.0.1:1")
+                    + "\n    models: [wire]\n"
             );
             var paths = HostPaths.ForDataRoot(f.Data, f.Temp.Path, environment: _ => null);
             var models = configuration?.Invoke(paths) ?? new ModelConfiguration(paths);
-            var options = new ResponsesClientOptions(
+            options ??= new ResponsesClientOptions(
                 new Uri("http://127.0.0.1:1"),
                 "wire",
                 "local/wire",
@@ -151,6 +156,97 @@ public sealed class HostedCapabilityProfileTests
 
     private const string NoNode =
         "This Session has no Node. Select one with `ctl node select <node-id>`; `ctl node list` shows the available Nodes.";
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_tool_call_records_no_master_placement_without_master(bool masterNode)
+    {
+        // Reply file links resolve against placementAfter; a runtime without master has no Node
+        // to name until one is selected.
+        var turns = 0;
+        await using var model = new ScriptedResponsesSequenceServer(
+            12,
+            async (_, stream, request) =>
+            {
+                var turn = JsonNode.Parse(request.Body)!.AsObject().ContainsKey("tools");
+                var output =
+                    turn && turns++ == 0
+                        ? new JsonObject
+                        {
+                            ["type"] = "function_call",
+                            ["call_id"] = "list",
+                            ["name"] = "ctl",
+                            ["arguments"] = new JsonObject
+                            {
+                                ["command"] = "node list",
+                            }.ToJsonString(),
+                        }
+                        : new JsonObject
+                        {
+                            ["type"] = "message",
+                            ["role"] = "assistant",
+                            ["content"] = new JsonArray(
+                                new JsonObject
+                                {
+                                    ["type"] = "output_text",
+                                    ["text"] = "[notes](/notes.txt)",
+                                }
+                            ),
+                        };
+                await LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    Encoding.UTF8.GetBytes(
+                        "data: "
+                            + new JsonObject
+                            {
+                                ["type"] = "response.completed",
+                                ["response"] = new JsonObject
+                                {
+                                    ["output"] = new JsonArray(output),
+                                },
+                            }.ToJsonString()
+                            + "\n\n"
+                    )
+                );
+            }
+        );
+        // The scripted model listens on loopback, which the hosted egress policy refuses.
+        await using var f = await Fixture.Create(
+            masterNode
+                ? RuntimeCapabilities.File
+                : RuntimeCapabilities.Hosted with
+                {
+                    Egress = RuntimeCapabilities.File.Egress,
+                },
+            options: new ResponsesClientOptions(model.BaseUri, "wire", "local/wire", "", "", 713)
+        );
+        await f.Owner.Entry.SaveLane.AdmitAsync(
+            new QueueItem(
+                QueueItemType.User,
+                SessionBoundary.ChannelInput(
+                    [new JsonObject { ["text"] = "list the Nodes" }],
+                    "webui"
+                ),
+                OpenFields: new JsonObject { ["userInput"] = true }
+            ),
+            SaveKind.BestEffort
+        );
+        await f
+            .Owner.Registry.Runner.ProcessQueueAsync(f.Owner.Id)
+            .WaitAsync(TimeSpan.FromSeconds(20));
+        Assert.Null(f.Owner.Entry.LastBackgroundProcessorFailure);
+        var response = f
+            .Owner.Entry.Snapshot()
+            .History.Select(row => row.ToJson())
+            .SelectMany(row => row["parts"]?.AsArray() ?? [])
+            .Select(part => part?["functionResponse"])
+            .Single(part => part is not null)!;
+        var placement = response["__meta"]!["placementAfter"]!.AsObject();
+        Assert.Equal(masterNode ? "master" : null, (string?)placement["node"]);
+    }
 
     [Theory]
     [InlineData(false, "en", false, "hosted-en.md")]

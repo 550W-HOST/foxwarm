@@ -42,11 +42,42 @@ test('without master and without a Node that can host a terminal there is no def
   assert.equal(nodeMayOffer({ id: 'x', displayName: 'x', online: false, services: {}, pending: true }, 'vscode-pty'), false)
 })
 
-test('Code roots without master folders mark a runtime whose Code serves only Nodes', async () => {
-  const { codeRootsHaveMaster } = await loadTypeScriptModule('../src/vscodeWeb.ts')
-  assert.equal(codeRootsHaveMaster({ version: 1, roots: {}, configFiles: null }), false)
-  assert.equal(codeRootsHaveMaster({ version: 1, roots: { app: { nodeId: 'master', path: '/app' }, data: { nodeId: 'master', path: '/data' } }, configFiles: null }), true)
-  assert.equal(codeRootsHaveMaster({}), true)
+test('master comes from the directory capability and stays unknown until it answers', async () => {
+  const { directoryOffersMaster, masterNodeOffered, nodeTargetAllowed, recordDirectoryMasterNode, setMasterNodeOffered } = await loadTypeScriptModule('../src/masterNode.ts')
+  assert.equal(directoryOffersMaster({ masterNode: false, nodes: [] }), false)
+  assert.equal(directoryOffersMaster({ masterNode: true, nodes: [] }), true)
+  // Directories that predate the field come from runtimes with master.
+  assert.equal(directoryOffersMaster({ nodes: [] }), true)
+  setMasterNodeOffered(null)
+  // Unknown never allows master, but allows every Node.
+  assert.equal(nodeTargetAllowed('master'), false)
+  assert.equal(nodeTargetAllowed('sandbox/svc'), true)
+  recordDirectoryMasterNode({ masterNode: true })
+  assert.equal(masterNodeOffered(), true)
+  assert.equal(nodeTargetAllowed('master'), true)
+  assert.equal(nodeTargetAllowed('master', false), false)
+})
+
+test('a recorded placement without a Node leaves later reply links plain', async () => {
+  const { computeLinkBases, linkBaseAfter } = await loadTypeScriptModule('../src/codeFileLinks.ts')
+  const response = meta => ({ tool_use_id: 'x', name: 'x', response: {}, __meta: meta })
+  assert.equal(linkBaseAfter(response({ placementAfter: {} })), null)
+  assert.deepEqual(linkBaseAfter(response({ target: { source: 'node', node: 'n1' }, placementAfter: {} })), { nodeId: 'n1' })
+  const call = meta => ({ role: 'tool', parts: [{ functionResponse: response(meta) }] })
+  const reply = { role: 'model', parts: [{ text: '[a](/a.txt)' }] }
+  const bases = computeLinkBases([call({ placementAfter: { node: 'n1', cwd: '/w' } }), call({ placementAfter: {} }), reply])
+  assert.equal(bases.get(reply), '')
+})
+
+test('reply links on master stay plain unless master is known to be offered', async () => {
+  const { resolveFileLink } = await loadTypeScriptModule('../src/codeFileLinks.ts')
+  const base = { nodeId: 'master', cwd: '/w' }
+  assert.equal(resolveFileLink('/notes.txt', base, false), null)
+  assert.equal(resolveFileLink('/notes.txt', base, null), null)
+  assert.equal(resolveFileLink('/notes.txt', base, true)?.nodeId, 'master')
+  assert.equal(resolveFileLink('/notes.txt', { nodeId: 'sandbox/svc' }, false)?.nodeId, 'sandbox/svc')
+  // Not a file link at all: ordinary rendering.
+  assert.equal(resolveFileLink('https://example.com/', base, false), undefined)
 })
 
 test('Agent paths are not served by a synthetic Code Node', async () => {

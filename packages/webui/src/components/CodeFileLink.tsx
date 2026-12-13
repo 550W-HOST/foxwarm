@@ -5,6 +5,7 @@ import { computeLinkBases, decodeLinkBase, resolveFileLink, type CodeLinkBase } 
 import { makeVscodeWebUrl, normalizeCodePath, type CodeFileTarget } from '../vscodeWeb'
 import type { Message } from './chatShared'
 import type { FileLinkRenderer } from './markdownRenderer'
+import { nodeTargetAllowed, useMasterNodeOffered } from '../masterNode'
 
 export type CodeLines = { startLine?: number; endLine?: number }
 export type ResolvedCodePath = { nodeId: string; resolvedPath: string }
@@ -72,10 +73,13 @@ export function handleRenderedCodeLinkClick(event: MouseEvent<HTMLElement>, onAc
   return true
 }
 
-/** Rendering of reply link destinations against the reply's link base. */
-export function codeFileLinkRenderer(base: CodeLinkBase | undefined): FileLinkRenderer {
+/**
+ * Rendering of reply link destinations against the reply's link base. A link to master stays
+ * plain text unless the runtime is known to offer master, also for history written before.
+ */
+export function codeFileLinkRenderer(base: CodeLinkBase | undefined, masterOffered: boolean | null = true): FileLinkRenderer {
   return (href) => {
-    const target = resolveFileLink(href, base)
+    const target = resolveFileLink(href, base, masterOffered)
     if (!target) return target
     return {
       href: codeFileHref(target),
@@ -102,6 +106,9 @@ export const CodeFileLink = memo(function CodeFileLink({ label, lines, target, o
   className?: string
   children: ReactNode
 }) {
+  // A path on master is plain text where the runtime doesn't offer master.
+  const masterOffered = useMasterNodeOffered()
+  if (target && !nodeTargetAllowed(target.nodeId, masterOffered)) return <span className={className}>{children}</span>
   const path = target ? normalizeCodePath(target.resolvedPath) : null
   const href = target && path ? codeFileHref({ kind: 'openFile', nodeId: target.nodeId, path, ...lines }) : undefined
   return (

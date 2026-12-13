@@ -99,10 +99,26 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
       const root = { id: 'pane-old', kind: 'pane', tabIds: Object.keys(tabsById), activeTabId: 'terminal-draft:old', collapsed: false }
       localStorage.setItem(key, JSON.stringify({ state: { version: 4, tabsById, root, focusedPaneId: root.id, recentPaneIds: [root.id] }, version: 1 }))
     }, WORKBENCH_STATE, oldTerminalId)
+    // While the Node directory fails, whether master exists is unknown: the restored tabs neither
+    // close nor connect. A failing Code roots request decides nothing either way.
+    let failDirectory = true
+    let directoryFailures = 0
+    await page.setRequestInterception(true)
+    const intercept = request => {
+      const path = new URL(request.url()).pathname
+      if (path.endsWith('/api/vscode-web/fs/workspace-roots')) return void request.respond({ status: 503, contentType: 'application/json', body: '{"error":"unavailable"}' })
+      if (failDirectory && path.endsWith('/api/nodes')) { directoryFailures++; return void request.respond({ status: 503, contentType: 'application/json', body: '{"error":"unavailable"}' }) }
+      void request.continue()
+    }
+    page.on('request', intercept)
+    const terminalTabsKept = () => page.evaluate(key => Object.keys(JSON.parse(localStorage.getItem(key) || '{}').state?.tabsById || {}).filter(id => id.startsWith('terminal')).length, WORKBENCH_STATE)
     await page.reload({ waitUntil: 'networkidle0' })
     await waitForWebUiReady(page)
+    await until(async () => directoryFailures >= 2, 'a retried directory failure', 15_000)
+    assert.equal(await terminalTabsKept(), 2)
+    failDirectory = false
     await page.waitForFunction(() => !document.querySelector('[data-tab-id^="terminal"]'))
-    await until(async () => page.evaluate(key => !Object.keys(JSON.parse(localStorage.getItem(key) || '{}').state?.tabsById || {}).some(id => id.startsWith('terminal')), WORKBENCH_STATE), 'the master terminal tabs closed', 10_000)
+    await until(async () => await terminalTabsKept() === 0, 'the master terminal tabs closed', 15_000)
 
     // The status bar's terminal panel entry explains how to get a Node instead of opening master.
     const statusTerminal = '[data-workbench-status-bar] [data-status-terminal-panel]'
@@ -120,6 +136,8 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     }
     await shot('hosted-terminal-no-node-status-en.png', await popupClip())
     await page.keyboard.press('Escape')
+    page.off('request', intercept)
+    await page.setRequestInterception(false)
 
     // The Nodes menu lists no Node and says the same.
     await page.click('[data-sidebar-nav="nodes"]')
@@ -161,14 +179,15 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     }
     await page.setViewport({ width: 1280, height: 800 })
 
-    // The operator grants the sandbox Provider: its Nodes appear and the same entry opens a terminal on one.
+    // The operator grants the sandbox Provider while the page stays open: the same entry refreshes
+    // the Node directory and opens a terminal on the new Node.
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+    await page.waitForSelector(statusTerminal + '[aria-haspopup]')
     await env.sql(`INSERT INTO provider_grants(tenant_id,provider_id) SELECT tenant_id,'sandbox' FROM tenants WHERE name='${env.tenant}';
       UPDATE tenants SET settings_revision=settings_revision+1 WHERE name='${env.tenant}';
       SELECT pg_notify('foxwarm_tenants','')`)
     await until(async () => (await api('GET', '/api/nodes')).body.nodes?.some(item => item.id === node && item.services?.['vscode-pty']), 'the sandbox Node with a terminal service', 60_000)
-    await page.reload({ waitUntil: 'networkidle0' })
-    await waitForWebUiReady(page)
-    await page.waitForSelector(statusTerminal + ':not([aria-haspopup])')
     await page.click(statusTerminal)
     const terminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal on the sandbox Node', 30_000)
     await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
@@ -178,6 +197,22 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     assert.equal(await page.$('[data-nodes-popover] [data-terminal-no-node]'), null)
     await page.keyboard.press('Escape')
     assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
+
+    // With the Agent files workspace focused, which is on no Node, the entry falls back to the
+    // Session's choice, here the directory's Node.
+    await page.evaluate(key => {
+      const tabsById = { 'vscode-web:@agent': { id: 'vscode-web:@agent', type: 'vscode', title: 'Agent', path: '/', agentFiles: true } }
+      const root = { id: 'pane-agent', kind: 'pane', tabIds: Object.keys(tabsById), activeTabId: 'vscode-web:@agent', collapsed: false }
+      localStorage.setItem(key, JSON.stringify({ state: { version: 4, tabsById, root, focusedPaneId: root.id, recentPaneIds: [root.id] }, version: 1 }))
+    }, WORKBENCH_STATE)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+    await page.waitForSelector('[data-tab-id="vscode-web:@agent"]')
+    await page.waitForSelector(statusTerminal + ':not([aria-haspopup])')
+    await page.click(statusTerminal)
+    const agentTerminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal from the Agent files workspace', 30_000)
+    await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
+    assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(agentTerminal.id))).status, 200)
 
     assert.deepEqual(masterRequests, [])
     assert.deepEqual(errors, [])

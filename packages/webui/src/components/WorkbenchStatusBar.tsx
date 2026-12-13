@@ -194,7 +194,8 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
   return <>
     <footer data-workbench-status-bar className="foxwarm-status-bar" aria-label={t('workbench.status.label')}>
       <div className="flex h-full items-center gap-0.5">
-        {onToggleTerminal && terminalNotice && <button {...itemProps('terminal', t('workbench.status.toggleTerminal'))} data-status-terminal-panel><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
+        {onToggleTerminal && terminalNotice && <button {...itemProps('terminal', t('workbench.status.toggleTerminal'))} data-status-terminal-panel
+          onClick={event => { const opening = open !== 'terminal'; openSection('terminal', event.currentTarget); if (opening) onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
         {onToggleTerminal && !terminalNotice && <button type="button" className="foxwarm-status-item" title={terminalVisible ? t('workbench.status.hideTerminal') : t('workbench.status.showTerminal')} aria-label={t('workbench.status.toggleTerminal')} aria-expanded={terminalVisible} data-active={terminalVisible || undefined} data-status-terminal-panel onClick={() => { setOpen(null); onToggleTerminal() }}><PanelBottom aria-hidden="true" /><span>{t('workbench.status.terminalPanel')}</span></button>}
         <button {...itemProps('running', t('workbench.status.runningTitle', { count: running }))}><CirclePlay aria-hidden="true" /><span>{t('workbench.status.running')}</span><span>{running}</span></button>
         <button {...itemProps('waiting', t('workbench.status.waitingTitle', { count: waiting.length }))}><Clock3 aria-hidden="true" /><span>{t('workbench.status.waiting')}</span><span>{waiting.length}</span></button>

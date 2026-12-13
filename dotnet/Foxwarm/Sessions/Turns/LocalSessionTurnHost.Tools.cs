@@ -17,8 +17,8 @@ public sealed partial class LocalSessionTurnHost
     {
         var results = new TurnToolExecution?[planned.Count];
         // The Session's Node and cwd once each call settled, including a cwd it changed.
-        var placements = new (string Node, string? Cwd)?[planned.Count];
-        (string Node, string? Cwd)? Placement() =>
+        var placements = new (string? Node, string? Cwd)?[planned.Count];
+        (string? Node, string? Cwd)? Placement() =>
             tools is SessionToolExecutor executor ? executor.SessionPlacement : null;
         var cursor = 0;
         var selectionFailed = false;
@@ -145,11 +145,14 @@ public sealed partial class LocalSessionTurnHost
                 response["__meta"] = meta;
             }
             // Display base for file links the model writes after this call: the Session's Node
-            // and cwd once the call settled, including a cwd the call itself changed.
+            // and cwd once the call settled, including a cwd the call itself changed. Without a
+            // Node (a runtime without master, Node unset) it records none, so later links stay plain.
             if (placements[index] is { } after)
             {
                 var meta = response["__meta"] as JsonObject ?? new JsonObject();
-                var value = new JsonObject { ["node"] = after.Node };
+                var value = new JsonObject();
+                if (after.Node is not null)
+                    value["node"] = after.Node;
                 if (after.Cwd is { Length: > 0 } cwd)
                     value["cwd"] = cwd;
                 meta["placementAfter"] = value;

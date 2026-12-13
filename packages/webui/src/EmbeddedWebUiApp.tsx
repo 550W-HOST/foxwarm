@@ -16,6 +16,7 @@ import { useBoundedSessionList } from './boundedSessionList'
 import { useTheme } from './theme/useTheme'
 import { useChatPreferences } from './chatPreferences'
 import { getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { requireNodeTarget, useMasterNodeRoot } from './masterNode'
 import { useDragAccessibility } from './components/dragAccessibility'
 
 const SystemView = lazy(() => import('./components/SystemView'))
@@ -246,6 +247,7 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
 export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'chat' }> }) {
   useTheme()
   const preferences = useChatPreferences()
+  useMasterNodeRoot()
 
   useEffect(() => {
     const handleClick = (event: MouseEvent) => {
@@ -280,9 +282,10 @@ export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTar
         onShowUserMessageMetadataChange={preferences.setShowUserMessageMetadata}
         onOpenModelSettings={() => postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-setup', focus: 'models' })}
         onOpenSession={sessionId => postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId })}
-        onOpenCodeCommit={(commit) => postFoxwarmEmbedHostMessage(target.nonce, {
-          type: 'open-commit', nodeId: commit.nodeId, path: commit.path, commitId: commit.commitId,
-        })}
+        onOpenCodeCommit={async (commit) => {
+          await requireNodeTarget(commit.nodeId)
+          postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-commit', nodeId: commit.nodeId, path: commit.path, commitId: commit.commitId })
+        }}
       />
     </div>
   )
