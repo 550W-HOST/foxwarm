@@ -333,8 +333,7 @@ internal static class ArchiveToolEffects
     /// <summary>
     /// The bounded facts a file tool's result states about its effect, one rule for direct
     /// calls and ToolScript subcalls: the file an image export or a finished copy wrote (with
-    /// the copy's target Node) and the file `send_file` delivered (the copy on master the
-    /// download serves: the original for a master file, the staged copy for another Node's).
+    /// the copy's target Node) and the file `send_file` delivered on master or in an Agent store.
     /// </summary>
     internal static JsonObject? ResultEffect(string? tool, JsonNode? response)
     {
@@ -356,18 +355,24 @@ internal static class ArchiveToolEffects
         if (
             tool == "send_file"
             && result["fileDelivery"] is JsonObject delivery
-            && Text(delivery["downloadPath"]) is { Length: <= MaxPath } sentPath
             && Text(delivery["fileName"]) is { Length: <= MaxText } sentName
         )
-            return new JsonObject
+        {
+            var sentPath = Text(delivery["downloadPath"]);
+            var node = Text(delivery["downloadNodeId"]) ?? "master";
+            if (delivery["location"] is JsonObject location && Text(location["kind"]) == "agent"
+                && Text(location["agent"]) is { } agent && AgentCatalog.IsValidName(agent)
+                && Text(location["path"]) is { } path && AgentFilePaths.Problem(path) is null)
             {
-                ["sent"] = new JsonObject
+                sentPath = $"/{agent}/{path}";
+                node = AgentStorePaths.Endpoint;
+            }
+            if (sentPath is { Length: <= MaxPath })
+                return new JsonObject
                 {
-                    ["name"] = sentName,
-                    ["path"] = sentPath,
-                    ["node"] = Text(delivery["downloadNodeId"]) ?? "master",
-                },
-            };
+                    ["sent"] = new JsonObject { ["name"] = sentName, ["path"] = sentPath, ["node"] = node },
+                };
+        }
         return null;
     }
 
@@ -445,12 +450,20 @@ internal static class ArchiveToolEffects
         {
             // A path the execution could not make absolute is kept apart: it names no file
             // anyone can open.
-            if (NodePathText.IsAbsolute(written))
+            var destination = Text(effect?["node"]);
+            // Copying to @agent returns a physical path on master, or a folder locator in the store.
+            if (destination == AgentStorePaths.Endpoint && NodePathText.IsAbsolute(written))
+                destination = "master";
+            if (
+                NodePathText.IsAbsolute(written)
+                || destination == AgentStorePaths.Endpoint
+                    && written.StartsWith(AgentFolderPaths.Variable + "/", StringComparison.Ordinal)
+            )
                 refs["paths"] = new JsonArray((JsonNode?)written);
             else
                 refs["relativePath"] = written;
-            if (Text(effect?["node"]) is { Length: <= MaxText } writtenNode)
-                refs["node"] = writtenNode;
+            if (destination is { Length: <= MaxText })
+                refs["node"] = destination;
         }
         if (effect?["sent"] is JsonObject sent)
             refs["sent"] = sent.DeepClone();

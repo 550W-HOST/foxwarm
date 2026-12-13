@@ -33,7 +33,7 @@ import type { WorkbenchLayoutNode, WorkbenchTab } from './workbench/types'
 import type { SystemSection } from './components/SystemView'
 import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
-import { codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
+import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { codeTitle, codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
@@ -2475,6 +2475,11 @@ function App() {
                 currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
                 sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
                 onOpenCodeFile={(_filePath, lines, target) => {
+                  if (target?.nodeId === AGENT_FILES_WORKSPACE) {
+                    const path = target.resolvedPath
+                    openCodeFile({ kind: 'openFile', agentFiles: true, path, ...lines }, { agentFiles: true, path: path.slice(0, path.lastIndexOf('/')) || '/' })
+                    return
+                  }
                   const request = target && resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
                   if (!request) return
                   openCodeFile(request, resolveSessionCodeTarget(request.nodeId, request.path.substring(0, request.path.lastIndexOf('/')) || '/'))

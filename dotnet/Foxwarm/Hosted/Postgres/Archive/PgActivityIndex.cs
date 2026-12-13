@@ -5,9 +5,9 @@ namespace Foxwarm.Hosted.Postgres.Archive;
 
 internal static class PgActivityIndex
 {
-    internal const string Missing = """
+    internal static readonly string Missing = $"""
         FROM archive_messages m WHERE m.role = 'tool' AND NOT EXISTS
-            (SELECT 1 FROM archive_effects_metadata c WHERE c.session_id=m.session_id AND c.seq=m.seq)
+            (SELECT 1 FROM archive_effects_metadata c WHERE c.session_id=m.session_id AND c.seq=m.seq AND c.projection_version>={ArchiveToolEffects.Version})
         """;
 
     internal static (bool NeedsRepair, int Indexed) RecordLive(PgTx tx, IReadOnlyList<ArchiveMessageRecord> messages)
@@ -44,7 +44,10 @@ internal static class PgActivityIndex
     {
         var id = message.SessionId;
         var seq = message.Seq;
-        if (tx.Execute("INSERT INTO archive_effects_metadata (session_id,seq) VALUES ($1,$2) ON CONFLICT DO NOTHING", id, seq) == 0)
+        // Backfill replaces an older checkpoint and its derived rows under the source savepoint.
+        if (infer)
+            tx.Execute("DELETE FROM archive_effects_metadata WHERE session_id=$1 AND seq=$2 AND projection_version<$3", id, seq, ArchiveToolEffects.Version);
+        if (tx.Execute("INSERT INTO archive_effects_metadata (session_id,seq,projection_version) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", id, seq, ArchiveToolEffects.Version) == 0)
             return false;
         JsonObject? anchor = null;
         ToolEffectInitiator? initiator = null;

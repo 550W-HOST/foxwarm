@@ -201,7 +201,7 @@ function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile 
       <FileGroup key={`memory\n${tree}`} id="memory" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.memory.items, more: offset + page.memory.items.length < page.memory.total }))} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
         render={file => row(file, `${file.agent}\n${file.path}`, <span className={`min-w-0 truncate text-fw-text-strong ${file.deleted ? 'line-through' : ''}`} title={file.fullPath || file.path}>{file.path}</span>,
           file.deleted ? t('sessionPanel.files.deleted') : t('sessionPanel.files.edits', { count: file.count }),
-          file.fullPath && !file.deleted ? { nodeId: 'master', resolvedPath: file.fullPath } : null, file.agent && file.agent !== agent ? file.agent : null)} />
+          file.fullPath && !file.deleted ? { nodeId: file.nodeId, resolvedPath: file.fullPath } : null, file.agent && file.agent !== agent ? file.agent : null)} />
       <FileGroup key={`sent\n${tree}`} id="sent" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.sent.items, more: offset + page.sent.items.length < page.sent.total }))} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
         render={file => row(file, file.path, <span className="min-w-0 truncate text-fw-text-strong" title={file.path}>{file.name || file.path}</span>,
           t('sessionPanel.files.sends', { count: file.count }), { nodeId: file.nodeId, resolvedPath: file.path })} />

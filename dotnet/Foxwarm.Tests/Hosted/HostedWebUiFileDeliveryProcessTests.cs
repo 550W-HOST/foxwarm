@@ -81,6 +81,7 @@ public sealed class HostedWebUiFileDeliveryProcessTests
         await File.WriteAllBytesAsync(Path.Combine(nodeFiles, "report.pdf"), report);
         await File.WriteAllBytesAsync(Path.Combine(nodeFiles, "chart.png"), Png);
         await File.WriteAllBytesAsync(Path.Combine(nodeFiles, "vector.svg"), svg);
+        await File.WriteAllBytesAsync(Path.Combine(nodeFiles, "sample.webm"), [1, 2, 3, 4]);
         await File.WriteAllBytesAsync(Path.Combine(nodeFiles, "large.bin"), large);
 
         await using var model = new ScriptedResponsesSequenceServer(
@@ -92,9 +93,18 @@ public sealed class HostedWebUiFileDeliveryProcessTests
                     {
                         0 => new JsonArray(Call("select", "ctl", new() { ["command"] = "node select fixture/target" })),
                         1 => new JsonArray(
+                            Call("copy", "copy_between_nodes", new()
+                            {
+                                ["sourceNode"] = "fixture/target", ["sourcePath"] = "report.pdf",
+                                ["targetNode"] = "@agent", ["targetPath"] = "docs/copied.pdf",
+                            }),
+                            Call("memory", "write_memory", new() { ["filePath"] = "report.txt", ["content"] = "Saved report note" }),
+                            Call("first", "task", new() { ["action"] = "create", ["title"] = "Prepare report" }),
+                            Call("second", "task", new() { ["action"] = "create", ["title"] = "Review report" }),
                             Call("report", "send_file", new() { ["filePath"] = "report.pdf" }),
                             Call("chart", "send_file", new() { ["filePath"] = "chart.png" }),
                             Call("vector", "send_file", new() { ["filePath"] = "vector.svg" }),
+                            Call("clip", "send_file", new() { ["filePath"] = "sample.webm" }),
                             Call("large", "send_file", new() { ["filePath"] = "large.bin" }),
                             Call("render", "run_script", new()
                             {
@@ -153,6 +163,8 @@ public sealed class HostedWebUiFileDeliveryProcessTests
             chosen.EnsureSuccessStatusCode();
         using (var created = await http.PostAsJsonAsync("api/sessions", new { agentId = "main", sessionId = "chat" }))
             Assert.True(created.IsSuccessStatusCode, await created.Content.ReadAsStringAsync());
+        var empty = await http.GetFromJsonAsync<JsonObject>("api/sessions/chat/files");
+        Assert.Null(empty!["cwd"]);
         using (var sent = await http.PostAsJsonAsync("api/sessions/chat/message", new { text = "Send the files." }))
             Assert.Equal(HttpStatusCode.Accepted, sent.StatusCode);
 
@@ -181,7 +193,7 @@ public sealed class HostedWebUiFileDeliveryProcessTests
             Assert.Null(response["fullPath"]);
             return response["fileDelivery"]!.AsObject();
         }
-        var receipts = new[] { "report", "chart", "vector" }.ToDictionary(id => id, Receipt);
+        var receipts = new[] { "report", "chart", "vector", "clip" }.ToDictionary(id => id, Receipt);
         foreach (var (id, receipt) in receipts)
         {
             Assert.Equal(2, (int)receipt["version"]!);
@@ -201,7 +213,36 @@ public sealed class HostedWebUiFileDeliveryProcessTests
         string Resource(string id, string agent = "main", string? extra = null) =>
             $"api/agents/{agent}/files?path={Uri.EscapeDataString(PathOf(id))}{extra}";
 
+        var tasks = await http.GetFromJsonAsync<JsonObject>("api/tasks?sessionId=chat&limit=1&offset=1");
+        Assert.Equal(2, (int)tasks!["total"]!);
+        Assert.Equal(0, (int)tasks["omitted"]!);
+        Assert.Single(tasks["tasks"]!.AsArray());
+        var firstPage = await http.GetFromJsonAsync<JsonObject>("api/sessions/chat/files");
+        var change = Assert.Single(firstPage!["changed"]!["items"]!.AsArray());
+        Assert.Equal("/main/docs/copied.pdf", (string?)change!["path"]);
+        Assert.Equal("@agent", (string?)change["nodeId"]);
+        var memory = Assert.Single(firstPage!["memory"]!["items"]!.AsArray());
+        Assert.Equal("/main/memory/report.txt", (string?)memory!["fullPath"]);
+        Assert.Equal("@agent", (string?)memory["nodeId"]);
+        var panel = await http.GetFromJsonAsync<JsonObject>("api/sessions/chat/files?offset=1");
+        Assert.Equal(4, (int)panel!["sent"]!["total"]!);
+        Assert.Equal(3, panel["sent"]!["items"]!.AsArray().Count);
+        Assert.All(panel["sent"]!["items"]!.AsArray(), item => Assert.Equal("@agent", (string?)item!["nodeId"]));
         // Unsigned administrator downloads and previews: the physical route's rules.
+        foreach (var mediaUrl in new[]
+        {
+            Resource("clip", extra: "&preview=1"),
+            "api/vscode-web/fs/read-file?inline=1&agentFiles=" + Uri.EscapeDataString("/main/" + PathOf("clip")),
+        })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, mediaUrl);
+            request.Headers.Range = new(1, 2);
+            using var partial = await http.SendAsync(request);
+            Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
+            Assert.Equal("video/webm", partial.Content.Headers.ContentType!.MediaType);
+            Assert.Equal("bytes 1-2/4", partial.Content.Headers.ContentRange!.ToString());
+            Assert.Equal(new byte[] { 2, 3 }, await partial.Content.ReadAsByteArrayAsync());
+        }
         using (var pdf = await http.GetAsync(Resource("report", extra: "&filename=report.pdf")))
         {
             Assert.Equal(HttpStatusCode.OK, pdf.StatusCode);
@@ -294,7 +335,7 @@ public sealed class HostedWebUiFileDeliveryProcessTests
                 ["origin"] = $"http://{Slug}.test:{frontPort}",
                 ["token"] = token,
                 ["session"] = "chat",
-                ["expected"] = 3,
+                ["expected"] = 4,
                 ["downloads"] = downloads,
                 ["download"] = "report.pdf",
                 ["screenshot"] = Path.Combine(evidence, "hosted-reply-files"),

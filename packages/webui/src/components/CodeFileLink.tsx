@@ -1,5 +1,6 @@
 import { createContext, memo, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import { API_BASE_PATH } from '../config'
+import { AGENT_FILES_WORKSPACE } from '../../../shared/src/codeFileTarget'
 import { computeLinkBases, decodeLinkBase, resolveFileLink, type CodeLinkBase } from '../codeFileLinks'
 import { makeVscodeWebUrl, normalizeCodePath, type CodeFileTarget } from '../vscodeWeb'
 import type { Message } from './chatShared'
@@ -20,6 +21,10 @@ export const CODE_LINK_CLASS = 'foxwarm-code-link'
 /** Code URL for a file target; the native fallback for new-tab gestures on a Code link. */
 export function codeFileHref(target: CodeFileTarget): string {
   const folder = target.path.slice(0, target.path.lastIndexOf('/')) || '/'
+  if (target.nodeId === AGENT_FILES_WORKSPACE) {
+    const { nodeId, ...file } = target
+    return makeVscodeWebUrl(API_BASE_PATH, window.location.origin, { agentFiles: true, path: folder }, { openFile: { ...file, agentFiles: true } }).toString()
+  }
   return makeVscodeWebUrl(API_BASE_PATH, window.location.origin, { nodeId: target.nodeId, path: folder }, { openFile: target }).toString()
 }
 

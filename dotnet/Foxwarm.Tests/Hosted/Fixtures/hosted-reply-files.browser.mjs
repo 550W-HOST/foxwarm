@@ -62,6 +62,18 @@ try {
   output.after = await open()
   await page.screenshot({ path: input.screenshot + '-after-reload.png' })
 
+  // The panel opens a stored memory file through the Agent files workspace.
+  await page.click('[data-status-session-panel]')
+  const memory = '[data-session-panel-file="/main/memory/report.txt"] a'
+  await page.waitForSelector(memory)
+  await page.click(memory)
+  await page.waitForFunction(() => [...document.querySelectorAll('[role="menuitem"]')].some(item => item.textContent === 'View' && !item.disabled))
+  await page.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'View').click())
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer] .cm-content')?.textContent.includes('Saved report note'))
+  await page.keyboard.press('Escape')
+  await page.waitForSelector('[data-file-viewer]', { hidden: true })
+  if (await page.$('[data-session-panel]')) await page.click('[data-status-session-panel]')
+
   // A ToolScript image is a hosted blob, separate from the sent file's Agent-store thumbnail.
   const script = '.foxwarm-tool-card:has([data-tool-image-indicator="1"]) .foxwarm-tool-header-toggle'
   await page.waitForSelector(script)

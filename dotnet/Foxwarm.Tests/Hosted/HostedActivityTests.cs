@@ -45,6 +45,30 @@ public sealed class HostedActivityTests
     }
 
     [Fact]
+    public async Task Backfill_replaces_older_projection_checkpoints_and_keeps_one_row_per_effect()
+    {
+        var (database, db) = await PgArchiveRowsTests.OpenAsync();
+        await using var _ = database;
+        var archive = new PgArchiveStore(db);
+        archive.ForSession(Fixture.SessionId).WriteMessages([Tool(2), Tool(3)]);
+        db.Write(tx =>
+        {
+            tx.Execute("DELETE FROM archive_effects_metadata WHERE seq=2");
+            // An older owner omits the version and writes its derived row under the same key.
+            tx.Execute("INSERT INTO archive_effects_metadata (session_id,seq) VALUES ($1,2)", Fixture.SessionId);
+            return tx.Execute("""
+                INSERT INTO archive_tool_effects (session_id,seq,part,sub,started_at,origin,tool,outcome)
+                VALUES ($1,2,0,0,1000,'model','old','ok')
+                """, Fixture.SessionId);
+        });
+        Assert.False(archive.ActivityCoverage()["complete"]!.GetValue<bool>());
+        await archive.BackfillActivityAsync(1, () => { }, default);
+        Assert.True(archive.ActivityCoverage()["complete"]!.GetValue<bool>());
+        Assert.Equal(2, archive.ReadActivity(new(Tool: "exec"), 10).Count);
+        Assert.Empty(archive.ReadActivity(new(Tool: "old"), 10));
+    }
+
+    [Fact]
     public async Task Backfill_revisits_sources_moved_behind_its_cursor()
     {
         var (database, db) = await PgArchiveRowsTests.OpenAsync();

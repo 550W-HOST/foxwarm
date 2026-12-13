@@ -28,6 +28,7 @@ internal interface IActivityStore
     event Action<bool>? ActivityCommitted;
     Task BackfillActivityAsync(int batchSize, Action changed, CancellationToken token);
     JsonObject ActivityCoverage();
+    void ReadFileEffects(IReadOnlyCollection<string> sessions, string[] tools, Action<System.Data.Common.DbDataReader> aggregate);
     List<(long Time, string Key, JsonObject Row)> ReadActivity(ActivityQuery query, int limit);
 }
 
