@@ -31,7 +31,7 @@ before(async () => {
     let seq = 0
     const at = () => 1765000000000 + seq * 7000
     const row = (role, parts, meta = {}) => { seq++; return { role, parts, __meta: { seq, timestamp: at(), ...meta } } }
-    const usage = (cachedTokens, inputTokens, outputTokens) => ({ usage: { cachedTokens, inputTokens, outputTokens }, modelId: 'local/wire', requestTiming: { startedAt: at() - 4000, endedAt: at(), durationMs: 4000 } })
+    const usage = (cachedTokens, inputTokens, outputTokens) => ({ usage: { cachedTokens, inputTokens, outputTokens }, modelId: 'local/wire', llmRequestTiming: { startedAt: at() - 4000, completedAt: at(), durationMs: 4000 } })
     const messages = [
       row('user', [{ text: 'Please check the build and summarise it.' }]),
       // One request: reasoning, then a call. Its usage belongs to the call's card.
@@ -39,8 +39,9 @@ before(async () => {
       row('tool', [{ functionResponse: { tool_use_id: 'call-build', name: 'exec', response: { output: 'build passed' }, executionTiming: { startedAt: at() - 2500, completedAt: at(), durationMs: 2500 } } }]),
       row('model', [{ functionCall: { id: 'call-read', name: 'read', args: { filePath: 'packages/webui/src/components/ChatTimeline.tsx' } } }], usage(81000, 300, 30)),
       row('tool', [{ functionResponse: { tool_use_id: 'call-read', name: 'read', response: { output: 'file contents' } } }]),
-      row('user', [{ system: '<foxwarm-message type="inter-agent" sourceSessionId="fixture/worker">\\nSYSTEM-CARD: the worker finished its part.\\n</foxwarm-message>' }]),
+      // The reply directly follows the tool run, so in Grouped it sits right under the collapsed group.
       row('model', [{ text: 'PLAIN-REPLY: the build passed and the file reads cleanly.' }], usage(82000, 400, 90)),
+      row('user', [{ system: '<foxwarm-message type="inter-agent" sourceSessionId="fixture/worker">\\nSYSTEM-CARD: the worker finished its part.\\n</foxwarm-message>' }]),
       row('user', [{ text: 'Thanks.' }]),
       row('model', [{ text: '[CTX-BLOCK L1 B#7 raw#1-#8] Checked the build and read the timeline file.' }], { contextBlock: { id: 7, level: 1, rawStartSeq: 1, rawEndSeq: 8 } }),
     ]
@@ -131,8 +132,8 @@ test('a Conversation reply fills the timeline width', async () => {
 
 for (const width of [1200, 800]) test(`each request badge sits on the last element of its response (Detailed, ${width}px)`, async () => {
   await mount('detailed', width)
-  // One badge per usage-bearing request.
-  assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 3)
+  // One badge per usage-bearing request, each with its API duration.
+  assert.deepEqual(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => badge.querySelector('[data-usage-timing-kind="api"]')?.textContent)), ['4s', '4s', '4s'])
 
   // A call's badge ends its card's header line, after the duration, without adding height.
   for (const text of ['npm run build', 'ChatTimeline.tsx']) {
@@ -196,6 +197,24 @@ test('Grouped puts the aggregate badge on the group header and per-row badges in
   })
   assert.ok(collapsed.inHeader, JSON.stringify(collapsed))
   assert.match(collapsed.text, /×2/)
+  assert.match(collapsed.text, /8s/, 'the aggregate badge sums the API durations')
+  // The reply right under the group shows its toolbar on its top edge; the badge stays on top of it,
+  // so a pointer coming up onto the badge's lower edge reaches the badge.
+  const reply = await rowWith('PLAIN-REPLY')
+  await reply.hover()
+  await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-assistant-action-toolbar')].some(toolbar => getComputedStyle(toolbar).opacity === '1'))
+  const edge = await group.evaluate(card => {
+    const badge = card.querySelector('[data-usage-badge]').getBoundingClientRect()
+    const toolbar = [...document.querySelectorAll('.foxwarm-assistant-action-toolbar')].find(element => getComputedStyle(element).opacity === '1').getBoundingClientRect()
+    // Inside the part of the badge the toolbar overlaps horizontally, if any.
+    const left = Math.max(badge.left, toolbar.left), right = Math.min(badge.right, toolbar.right)
+    const x = right > left ? (left + right) / 2 : (badge.left + badge.right) / 2
+    const hits = [badge.bottom - 1, badge.bottom - 3].map(y => card.querySelector('[data-usage-badge]').contains(document.elementFromPoint(x, y)))
+    return { badge: { left: badge.left, right: badge.right, bottom: badge.bottom }, toolbar: { left: toolbar.left, right: toolbar.right, top: toolbar.top }, hits }
+  })
+  assert.deepEqual(edge.hits, [true, true], JSON.stringify(edge))
+  if (shots) await page.screenshot({ path: join(shots, 'grouped-reply-hover-1200.png') })
+  await page.mouse.move(5, 5)
   // Two requests in the group, one badge for them and one on the reply.
   assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 2)
   if (shots) {

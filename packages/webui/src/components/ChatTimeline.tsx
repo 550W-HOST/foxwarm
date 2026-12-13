@@ -246,7 +246,11 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
   callCount?: number
   attribution: UsageAttribution
   sessionId: string
-  /** In a thread card's 18px header line: no taller than the line, without the floating shadow. */
+  /**
+   * In a thread card's 18px header line: no taller than the line, without the floating shadow. It
+   * stacks above the next reply's toolbar (z-10), which sits on that card's top edge and may reach
+   * up to a header-only card such as a collapsed group.
+   */
   inline?: boolean
 }) {
   useI18n()
@@ -272,7 +276,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
         aria-controls={open ? panelId : undefined}
         aria-label={open ? t('timeline.usage.hideDetails') : t('timeline.usage.showDetails')}
         title={formatUsageTitle(usage, attribution, callCount)}
-        className={`${isMobile ? 'gap-2' : 'gap-1.5'} ${inline ? 'h-[18px] px-1.5 py-0' : 'px-2 py-1 shadow-sm backdrop-blur'} pointer-events-auto inline-flex min-w-0 cursor-pointer appearance-none flex-row items-center rounded-md border border-fw-border bg-fw-surface/85 font-mono leading-none hover:border-fw-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring dark:border-fw-border dark:bg-fw-canvas/85`}
+        className={`${isMobile ? 'gap-2' : 'gap-1.5'} ${inline ? 'relative z-[11] h-[18px] px-1.5 py-0' : 'px-2 py-1 shadow-sm backdrop-blur'} pointer-events-auto inline-flex min-w-0 cursor-pointer appearance-none flex-row items-center rounded-md border border-fw-border bg-fw-surface/85 font-mono leading-none hover:border-fw-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring dark:border-fw-border dark:bg-fw-canvas/85`}
         onPointerDown={event => event.stopPropagation()}
         onClick={(event) => {
           event.preventDefault()
