@@ -764,6 +764,19 @@ test('operator console reviews applications: pending first, approve and reject w
     await page.click('[data-application="app-1"] button.primary')
     await noticeIs(page, 'The slug reading-group is no longer available.')
     op.refuseDecision = null
+    // Decided meanwhile by someone else: the list is reread and the error stays.
+    op.applications[1].state = 'approved'
+    op.applications[1].decidedAt = '2026-12-13T09:59:00Z'
+    op.refuseDecision = 'This application has already been decided.'
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.click('[data-application="app-2"] button:not(.primary)')
+    await page.waitForFunction(() => !document.querySelector('[data-application="app-2"] button'))
+    await noticeIs(page, 'This application has already been decided.')
+    op.refuseDecision = null
+    op.applications[1].state = 'pending'
+    op.applications[1].decidedAt = null
+    await page.click('#refresh')
+    await page.waitForSelector('[data-application="app-2"] button')
     page.once('dialog', (dialog) => dialog.accept())
     await page.click('[data-application="app-1"] button.primary')
     await noticeIs(page, en.text('operator.applications.approvedNotice', { slug: 'reading-group' }))

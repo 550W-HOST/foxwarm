@@ -552,7 +552,13 @@ function decide(application: Application, approve: boolean) {
     const slug = application.slug,
       account = applicantName(application.account)
     if (!confirm(text(approve ? 'operator.applications.approveConfirm' : 'operator.applications.rejectConfirm', { slug, account }))) return
-    await api(`applications/${encodeURIComponent(application.id)}/${approve ? 'approve' : 'reject'}`, 'POST')
+    try {
+      await api(`applications/${encodeURIComponent(application.id)}/${approve ? 'approve' : 'reject'}`, 'POST')
+    } catch (error) {
+      // A refusal (decided elsewhere, name taken meanwhile) shows the list as it is now, then the error.
+      if (error instanceof ConsoleError && error.status !== 401) await refresh().catch(() => {})
+      throw error
+    }
     await refresh()
     notice(() => text(approve ? 'operator.applications.approvedNotice' : 'operator.applications.rejectedNotice', { slug }))
   })

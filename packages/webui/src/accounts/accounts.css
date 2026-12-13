@@ -13,6 +13,8 @@
 .accounts-lead:empty { display: none; }
 .accounts-notice { margin: 0 0 18px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--foxwarm-color-danger) 35%, var(--foxwarm-color-border)); border-radius: 10px; background: color-mix(in srgb, var(--foxwarm-color-danger) 6%, var(--foxwarm-color-surface)); color: var(--foxwarm-color-text-strong); font-size: 13px; line-height: 1.5; }
 .accounts-notice:empty { display: none; }
+.accounts-notice-line { display: block; }
+.accounts-notice-line + .accounts-notice-line { margin-top: 6px; }
 .accounts-notice strong, .accounts-form strong { overflow-wrap: anywhere; }
 body[data-view=loading] .login-panel h1 { display: none; }
 

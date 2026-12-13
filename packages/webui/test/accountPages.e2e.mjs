@@ -43,6 +43,7 @@ before(async () => {
     if (url.pathname === '/api/me') return site.status !== 200 ? json(site.status, { code: 'unavailable', error: 'unavailable' }) : site.me ? json(200, site.me) : json(401, { code: 'unauthorized', error: 'unauthorized' })
     if (url.pathname === '/api/signout' && req.method === 'POST') { if (site.signoutStatus === 204) site.me = null; return json(site.signoutStatus) }
     if (url.pathname === '/api/applications' && req.method === 'POST') {
+      if (site.applyHeld) await site.applyHeld
       const [status, reply, next] = site.applyReply
       if (next) site.me = next
       return json(status, reply)
@@ -187,7 +188,7 @@ test('sign out ends the account session and drops the not-a-member notice', asyn
   try {
     site.signoutStatus = 503
     await page.click('#signout')
-    await page.waitForFunction(text => document.querySelector('#notice').textContent === text, {}, en.text('accounts.error.signOutFailed'))
+    await page.waitForFunction(text => document.querySelector('#notice .accounts-notice-line')?.textContent === text, {}, en.text('accounts.error.signOutFailed'))
     assert.equal(await page.evaluate(() => document.body.dataset.view), 'spaces')
     site.signoutStatus = 204
     await page.click('#signout')
@@ -237,4 +238,24 @@ test('the pages wear the Foxwarm brand theme in light and dark, whatever theme t
     assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#b85324')
     assert.equal(await page.$eval('meta[name="theme-color"]', meta => meta.content), '#f6f3ef')
   } finally { await context.close() }
+})
+
+test('a rejected application and the not-a-member hint show together; sign-out waits for an application', async () => {
+  site.me = structuredClone(states.rejected)
+  const { page, done } = await open({ path: '/?error=not_a_member' })
+  try {
+    assert.deepEqual(await page.$$eval('#notice .accounts-notice-line', lines => lines.map(line => line.textContent)),
+      [en.text('accounts.notMember'), en.text('accounts.rejected', { url: 'https://beta.cloud.example.test' })])
+    await shot(page, 'accounts-rejected-not-a-member-desktop-en')
+    let release; site.applyHeld = new Promise(resolve => { release = resolve })
+    site.applyReply = [201, { id: 'p3', state: 'pending' }, { ...states.rejected, application: { ...states.rejected.application, id: 'p3', state: 'pending' } }]
+    await page.click('#applySubmit')
+    await page.waitForFunction(() => document.querySelector('#signout').disabled)
+    const before = site.requests.length
+    await page.click('#signout').catch(() => {})
+    release(); site.applyHeld = null
+    await page.waitForFunction(() => document.body.dataset.view === 'pending')
+    assert.equal(site.requests.slice(before).some(request => request.path === '/api/signout'), false)
+    assert.equal(await page.$eval('#signout', button => button.disabled), false)
+  } finally { site.applyHeld = null; await done() }
 })

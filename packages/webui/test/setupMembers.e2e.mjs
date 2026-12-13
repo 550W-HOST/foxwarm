@@ -75,7 +75,13 @@ before(async () => {
     if (path.startsWith('/api/setup/members')) {
       if (!api.accounts) return json(response, 404, { error: 'Not found' })
       if (api.refuse) { const [status, code] = api.refuse; api.refuse = null; return json(response, status, { code, error: code }) }
-      if (request.method === 'GET') return json(response, 200, { members: api.members, invites: api.invites })
+      if (request.method === 'GET') {
+        if (api.failNextGet) { api.failNextGet = false; return json(response, 503, { error: 'unavailable' }) }
+        // A held read answers later with the list as it was when it arrived.
+        const snapshot = { members: [...api.members], invites: [...api.invites] }
+        if (api.holdNextGet) { const held = api.holdNextGet; api.holdNextGet = null; await held }
+        return json(response, 200, snapshot)
+      }
       if (request.method === 'POST') {
         const invite = JSON.parse(body)
         api.invites.push({ id: '44444444-4444-4444-8444-444444444444', provider: invite.provider, value: invite.value.toLowerCase(), role: 'admin', createdAt: '2026-12-13T09:00:00+00:00', expiresAt: '2026-12-20T09:00:00+00:00', createdBy: alice.id })
@@ -213,5 +219,38 @@ test('a Chinese refusal and the absence of Members without account sign-in', asy
     await new Promise(resolve => setTimeout(resolve, 300))
     assert.equal(await page.$('[data-setup-tab="members"]'), null)
     assert.equal(api.requests.some(r => r.path.startsWith('/api/setup/members')), false)
+  } finally { await page.close() }
+})
+
+test('only the latest read is shown, and a failed reread says so with the list still there', async () => {
+  const page = await open()
+  try {
+    await page.waitForSelector('[data-invite]')
+    // A Setup Refresh whose answer arrives after a cancellation and its own reread.
+    let release; api.holdNextGet = new Promise(resolve => { release = resolve })
+    const refresh = await page.waitForSelector('::-p-xpath(//button[normalize-space(.)="Refresh"])')
+    await refresh.click()
+    while (api.holdNextGet) await new Promise(resolve => setTimeout(resolve, 20)) // The refresh read has arrived.
+    const invite = api.invites[0].id
+    const question = confirmNext(page, true)
+    await page.click(`[data-invite="${invite}"] button`)
+    await question
+    await waitText(page, '[data-setup-members] [role=status]', en.text('members.invites.cancelled'))
+    await page.waitForFunction(() => !document.querySelector('[data-invite]'))
+    release()
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(await page.$('[data-invite]'), null, 'the stale list is not applied')
+
+    // An invitation that succeeds while the reread fails.
+    api.failNextGet = true
+    await page.type('#setup-member-value', 'dave')
+    await page.click('[data-setup-members] form button[type=submit]')
+    await page.waitForSelector('[data-members-load-failed]')
+    assert.equal(await page.$eval('[data-members-load-failed] span', element => element.textContent), en.text('members.loadFailed'))
+    assert.ok(await page.$(`[data-member="${bob.id}"]`), 'the list stays')
+    await page.click('[data-members-load-failed] button')
+    await page.waitForSelector('[data-invite]')
+    assert.equal(await page.$('[data-members-load-failed]'), null)
+    assert.match(await page.$eval('[data-invite]', element => element.textContent), /GitHub · dave/)
   } finally { await page.close() }
 })

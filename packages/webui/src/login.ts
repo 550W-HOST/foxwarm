@@ -58,13 +58,15 @@ function mountLogin() {
   let grantPending = false
   let grantErrorKey: LoginKey | null = null
   let tokenOpen = location.hash.startsWith('#token=')
+  // The one-time access token on screen: nothing else may lead away before it is saved.
+  let savingToken = false
   const layout = () => {
     const accounts = !!methods
     document.body.dataset.methods = accounts ? 'accounts' : 'token'
     grantStatus.hidden = !grantPending
-    providers.hidden = !accounts || grantPending
-    form.hidden = grantPending || (accounts && !tokenOpen)
-    showToken.hidden = !accounts || tokenOpen
+    providers.hidden = !accounts || grantPending || savingToken
+    form.hidden = grantPending || savingToken || (accounts && !tokenOpen)
+    showToken.hidden = !accounts || tokenOpen || savingToken
     showToken.setAttribute('aria-expanded', String(!form.hidden))
     for (const provider of PROVIDERS) {
       const link = document.getElementById(provider === 'github' ? 'providerGithub' : 'providerGoogle') as HTMLAnchorElement
@@ -228,7 +230,8 @@ function mountLogin() {
       submitKey = 'login.signedIn'
       label.textContent = loginText(submitKey)
       if (issued) {
-        form.hidden = true
+        savingToken = true
+        layout()
         document.getElementById('login-title')!.hidden = true
         document.getElementById('saveToken')!.hidden = false
         const field = document.getElementById('issuedToken') as HTMLInputElement

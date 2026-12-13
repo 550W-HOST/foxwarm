@@ -202,12 +202,18 @@ function render() {
   $('title').textContent = title ? text(title) : ''
   $('lead').textContent = leads[view] ? text(leads[view]!) : ''
 
-  const notice = $('notice')
+  // Notices stack: a page error, the not-a-member hint and a rejected application can all apply.
   const rejected = view === 'apply' && me?.application?.state === 'rejected' ? me.application : null
-  if (pageError) notice.textContent = text(pageError)
-  else if (notMember && view !== 'loading') notice.textContent = text('accounts.notMember')
-  else if (rejected) notice.replaceChildren(...withUrl(text('accounts.rejected', { url: '{url}' }), spaceUrl(rejected.slug) ?? rejected.slug))
-  else notice.textContent = ''
+  const lines: Array<Array<string | Node>> = []
+  if (pageError) lines.push([text(pageError)])
+  if (notMember && view !== 'loading') lines.push([text('accounts.notMember')])
+  if (rejected) lines.push(withUrl(text('accounts.rejected', { url: '{url}' }), spaceUrl(rejected.slug) ?? rejected.slug))
+  $('notice').replaceChildren(...lines.map((parts) => {
+    const line = document.createElement('span')
+    line.className = 'accounts-notice-line'
+    line.append(...parts)
+    return line
+  }))
 
   renderSpaces()
   const application = me?.application?.state === 'pending' ? me.application : null
@@ -261,7 +267,10 @@ function forgetError() {
 
 $('signout').onclick = async () => {
   const button = $<HTMLButtonElement>('signout')
+  if (applying) return
   button.disabled = true
+  // An application can't start while signing out, nor its answer redraw the account afterwards.
+  $<HTMLButtonElement>('applySubmit').disabled = true
   try {
     const response = await fetch('/api/signout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' })
     if (!response.ok) throw new Error(String(response.status))
@@ -276,6 +285,7 @@ $('signout').onclick = async () => {
     pageError = null
   } finally {
     button.disabled = false
+    $<HTMLButtonElement>('applySubmit').disabled = false
   }
 }
 
@@ -292,7 +302,7 @@ noteInput.oninput = () => {
 
 $('apply').onsubmit = async (event) => {
   event.preventDefault()
-  if (applying) return
+  if (applying || $<HTMLButtonElement>('signout').disabled) return
   const slug = slugInput.value.trim().toLowerCase()
   slugInput.value = slug
   if (!SLUG.test(slug)) {
@@ -304,7 +314,8 @@ $('apply').onsubmit = async (event) => {
   applying = true
   applyError = null
   document.body.dataset.state = 'pending'
-  $<HTMLButtonElement>('applySubmit').disabled = true
+  // Sign-out waits for the application and the reread that follows it.
+  $<HTMLButtonElement>('applySubmit').disabled = $<HTMLButtonElement>('signout').disabled = true
   slugInput.readOnly = noteInput.readOnly = true
   renderApplyForm()
   try {
@@ -330,7 +341,7 @@ $('apply').onsubmit = async (event) => {
   } finally {
     applying = false
     delete document.body.dataset.state
-    $<HTMLButtonElement>('applySubmit').disabled = false
+    $<HTMLButtonElement>('applySubmit').disabled = $<HTMLButtonElement>('signout').disabled = false
     slugInput.readOnly = noteInput.readOnly = false
     renderApplyForm()
   }

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import { formatDateTime } from '../i18n/format'
@@ -12,6 +12,8 @@ type Member = { account: Account; role: string; addedAt: string; addedBy: string
 type Invite = { id: string; provider: string; value: string; role: string; createdAt: string; expiresAt: string; createdBy: string | null }
 type Payload = { members: Member[]; invites: Invite[] }
 type Provider = 'github' | 'google'
+/** A success line, translated when shown so it follows a language switch. */
+type Notice = { kind: 'removed' | 'cancelled' | 'sent'; name: string }
 
 const PROVIDER_NAMES: Record<string, string> = { github: 'GitHub', google: 'Google' }
 const DATE = { dateStyle: 'medium' } as const
@@ -67,22 +69,27 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
   const [loadFailed, setLoadFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<PlainMessageKey | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
   const [provider, setProvider] = useState<Provider>('github')
   const [value, setValue] = useState('')
   const [inviteError, setInviteError] = useState<PlainMessageKey | null>(null)
   const self = accountLoginId()
 
+  // Only the latest read is applied: a slower earlier one (Setup Refresh, then a change) can't
+  // bring back a list the change already replaced.
+  const latestRead = useRef(0)
   const load = useCallback(async () => {
+    const read = ++latestRead.current
     setLoading(true)
     try {
       const payload = await request()
+      if (read !== latestRead.current) return
       setData({ members: Array.isArray(payload?.members) ? payload.members : [], invites: Array.isArray(payload?.invites) ? payload.invites : [] })
       setLoadFailed(false)
     } catch {
-      setLoadFailed(true)
+      if (read === latestRead.current) setLoadFailed(true)
     } finally {
-      setLoading(false)
+      if (read === latestRead.current) setLoading(false)
     }
   }, [])
   useEffect(() => { void load() }, [load, refreshRequest])
@@ -90,13 +97,13 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
   const errorKey = (failure: unknown, fallback: PlainMessageKey = 'members.error.failed') =>
     failure instanceof MembersError && failure.code && ERRORS[failure.code] ? ERRORS[failure.code] : fallback
 
-  const change = async (action: () => Promise<void>, done: () => string) => {
+  const change = async (action: () => Promise<void>, done: Notice) => {
     setBusy(true)
     setError(null)
     setNotice(null)
     try {
       await action()
-      setNotice(done())
+      setNotice(done)
       await load()
     } catch (failure) {
       setError(errorKey(failure))
@@ -118,13 +125,13 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
         clearBrowserAuth()
         location.replace('login.html')
       }
-    }, () => t('members.removed', { name }))
+    }, { kind: 'removed', name })
   }
 
   const cancel = (invite: Invite) => {
     const name = identityText(invite)
     if (!window.confirm(t('members.invites.cancelConfirm', { name }))) return
-    void change(() => request(`/invites/${encodeURIComponent(invite.id)}`, { method: 'DELETE' }), () => t('members.invites.cancelled'))
+    void change(() => request(`/invites/${encodeURIComponent(invite.id)}`, { method: 'DELETE' }), { kind: 'cancelled', name })
   }
 
   const invalidKey: PlainMessageKey = provider === 'github' ? 'members.error.invalidGithub' : 'members.error.invalidGoogle'
@@ -141,7 +148,7 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
     try {
       await request('/invites', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ provider, value: handle }) })
       setValue('')
-      setNotice(t('members.invite.sent', { name: identityText({ provider, value: handle.toLowerCase() }) }))
+      setNotice({ kind: 'sent', name: identityText({ provider, value: handle.toLowerCase() }) })
       await load()
     } catch (failure) {
       setInviteError(failure instanceof MembersError && failure.code === 'invalid_invite' ? invalidKey : errorKey(failure))
@@ -157,9 +164,9 @@ export default function MembersPanel({ refreshRequest = 0 }: { refreshRequest?: 
       <h2 className={headingClass}>{t('members.title')}</h2>
       <p className="mt-1 text-sm text-fw-text">{t('members.subtitle')}</p>
       {error && <p role="alert" className={alertClass}>{t(error)}</p>}
-      {notice && <p role="status" className="mt-4 text-sm text-fw-success">{notice}</p>}
+      {notice && <p role="status" className="mt-4 text-sm text-fw-success">{notice.kind === 'removed' ? t('members.removed', { name: notice.name }) : notice.kind === 'sent' ? t('members.invite.sent', { name: notice.name }) : t('members.invites.cancelled')}</p>}
       {!data && loading && <p role="status" className="mt-4 text-sm text-fw-text-muted">{t('members.loading')}</p>}
-      {!data && !loading && loadFailed && <div role="alert" className={`${alertClass} flex flex-wrap items-center gap-3`}>
+      {!loading && loadFailed && <div role="alert" data-members-load-failed className={`${alertClass} flex flex-wrap items-center gap-3`}>
         <span>{t('members.loadFailed')}</span>
         <button type="button" className="underline" onClick={() => void load()}>{t('members.retry')}</button>
       </div>}

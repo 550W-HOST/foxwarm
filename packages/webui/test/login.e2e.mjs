@@ -32,10 +32,16 @@ before(async () => {
       res.end(req.url === '/cold/' ? (hasCookie && !coldAlwaysLogin ? '<h1>Signed in</h1>' : html) : 'probe'); return
     }
     if (req.url.startsWith('/hosted/')) {
-      if (req.url === '/hosted/api/auth/methods') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hosted.methods)); return }
+      if (req.url === '/hosted/api/auth/methods') { if (hosted.methodsHeld) await hosted.methodsHeld; res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hosted.methods)); return }
       if (req.url === '/hosted/api/auth' && req.method === 'POST') {
         let body = ''; for await (const chunk of req) body += chunk
-        hosted.grants.push(JSON.parse(body))
+        const request = JSON.parse(body)
+        if (request.token) {
+          // A setup token is exchanged for the tenant's access token, shown once.
+          res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+          res.end(JSON.stringify({ success: true, instanceToken: 'returned-tenant-token' })); return
+        }
+        hosted.grants.push(request)
         if (hosted.held) await hosted.held
         res.writeHead(hosted.grantStatus, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
         res.end(JSON.stringify(hosted.grantStatus === 200 ? { success: true, loginToken: 'fwlogin_synthetic', return: hosted.return ?? '' } : { code: 'invalid_grant', error: 'invalid_grant' })); return
@@ -401,3 +407,31 @@ test('an expired or used grant says so and offers the providers again', async ()
   }
 })
 
+
+test('the one-time access token stays the only thing on screen, whichever answer comes first', async () => {
+  const visible = (page) => page.evaluate(() => ['#saveToken', '#providers', '#loginForm', '#showToken', '#grantStatus'].filter(selector => {
+    const element = document.querySelector(selector)
+    return !element.hidden && !element.closest('[hidden]') && element.getBoundingClientRect().height > 0
+  }))
+  // Typed in after the providers appeared.
+  let { context, page } = await pageFor()
+  try {
+    await page.goto(`${origin}/hosted/login.html`)
+    await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
+    await page.click('#showToken')
+    await page.type('#token', 'setup-test-token'); await page.click('#submit')
+    await page.waitForSelector('#saveToken:not([hidden])')
+    assert.deepEqual(await visible(page), ['#saveToken'])
+  } finally { await context.close() }
+  // A #token= link redeemed before the methods answer arrives.
+  let release; hosted.methodsHeld = new Promise(resolve => { release = resolve })
+  ;({ context, page } = await pageFor())
+  try {
+    await page.goto(`${origin}/hosted/login.html#token=setup-test-token`)
+    await page.waitForSelector('#saveToken:not([hidden])')
+    release(); hosted.methodsHeld = null
+    await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
+    assert.deepEqual(await visible(page), ['#saveToken'])
+    assert.equal(await page.$eval('#issuedToken', el => el.value), 'returned-tenant-token')
+  } finally { release(); hosted.methodsHeld = null; await context.close() }
+})
