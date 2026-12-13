@@ -93,6 +93,7 @@ public sealed class AccountProcessTests
             accounts:
               url: 'https://{{Apex}}'
               port: {{accountsPort}}
+              trustedProxies: ['127.0.0.0/8', '192.0.2.0/24']
               github: {clientId: github-client, clientSecretFile: '{{secret}}'}
               google: {clientId: google-client, clientSecretFile: '{{secret}}'}
             operator:
@@ -106,10 +107,11 @@ public sealed class AccountProcessTests
         using var op = new Service(root.Path, "operator", db.OperatorConnectionString, key);
         var bearer = await OperatorStore.IssueAsync(db.OpenOwner(), default);
         async Task<Reply> Call(int port, string host, string method, string path, string? cookie = null,
-            string? json = null, string? origin = null, string? credential = null)
+            string? json = null, string? origin = null, string? credential = null, string? forwarded = null)
         {
             using var request = new HttpRequestMessage(new HttpMethod(method), $"http://127.0.0.1:{port}" + path);
             request.Headers.Host = host;
+            if (forwarded is not null) request.Headers.Add("X-Forwarded-For", forwarded);
             if (credential is not null) request.Headers.Authorization = new("Bearer", credential);
             if (origin is not null) request.Headers.Add("Origin", origin);
             if (cookie is not null) request.Headers.Add("Cookie", cookie);
@@ -123,6 +125,13 @@ public sealed class AccountProcessTests
             new JsonObject { ["slug"] = slug, ["note"] = "Please approve" }.ToJsonString(), "https://" + Apex);
         Task<Reply> Operator(string path, string? json = null) => Call(opPort, "ops." + Apex, json is null ? "GET" : "POST", "/operator/v1" + path, json: json, credential: bearer);
         await accounts.ReadyAsync(() => Account("/api/me"));
+        // A single client can rotate interface IDs and forge a left prefix,
+        // but cannot consume the budget of another client behind the ingress.
+        Task<Reply> BehindProxy(string address) => Call(accountsPort, Apex, "GET", "/signin?provider=github", forwarded: address);
+        for (var i = 1; i <= 120; i++)
+            Assert.Equal(302, (await BehindProxy($"203.0.113.{i}, 2001:db8::a:{i:x}, 192.0.2.12")).Status);
+        Assert.Equal(429, (await BehindProxy("2001:db8::1")).Status);
+        Assert.Equal(302, (await BehindProxy("198.51.100.9")).Status);
         await op.ReadyAsync(() => Call(opPort, "ops." + Apex, "GET", "/operator/v1/applications"));
         async Task<(string Callback, string Cookie)> Start(string service, string code, string target = "")
         {

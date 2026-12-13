@@ -1,6 +1,8 @@
 using System.Net;
 using Foxwarm.Hosted;
 using Foxwarm.Hosted.Blobs;
+using Foxwarm.Hosted.Accounts;
+using Microsoft.AspNetCore.Http;
 using Foxwarm.Models;
 
 namespace Foxwarm.Tests.Hosted;
@@ -19,6 +21,31 @@ public sealed class DeploymentConfigurationTests
             Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(settings + $"accounts: {{url: '{invalid}'}}"));
         Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(settings + accounts + "operator: {url: 'https://example.test', port: 3100}"));
         Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(settings + accounts + "previewDomain: example.test"));
+    }
+
+    [Fact]
+    public void AccountRateLimitsTrustOnlyTheConfiguredProxyChainAndKeepAdmittingNewKeys()
+    {
+        var root = ConfigurationYaml.Parse("url: 'https://{slug}.example.test'\naccounts: {url: 'https://example.test'}", "deployment");
+        var context = new DefaultHttpContext();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("::ffff:127.0.0.1");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.9, 203.0.113.1, 127.0.0.2";
+        Assert.Equal("127.0.0.1", AccountSite.Read(root).ClientKey(context));
+        root["accounts"]!["trustedProxies"] = new System.Text.Json.Nodes.JsonArray("127.0.0.0/8");
+        var site = AccountSite.Read(root);
+        Assert.Equal("203.0.113.1", site.ClientKey(context));
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.9, malformed, 127.0.0.2";
+        Assert.Equal("127.0.0.1", site.ClientKey(context));
+        context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.2");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.9";
+        Assert.Equal("203.0.113.2", site.ClientKey(context));
+        root["accounts"]!["trustedProxies"] = new System.Text.Json.Nodes.JsonArray("not-a-cidr");
+        Assert.Throws<InvalidDataException>(() => AccountSite.Read(root));
+
+        var rates = new AccountRates();
+        for (var i = 0; i < 65536; i++) rates.Check("signin", $"2001:db8:{i:x}::", 1);
+        rates.Check("signin", "198.51.100.7", 1);
+        Assert.Equal(429, Assert.Throws<AccountError>(() => rates.Check("signin", "198.51.100.7", 1)).Status);
     }
 
     [Fact]

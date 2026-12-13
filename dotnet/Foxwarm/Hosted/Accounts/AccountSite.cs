@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using Foxwarm.Hosted.Lease;
+using Foxwarm.Net;
 using Foxwarm.Previews;
 using Foxwarm.Sessions;
 using Microsoft.AspNetCore.WebUtilities;
@@ -10,6 +11,8 @@ namespace Foxwarm.Hosted.Accounts;
 
 internal sealed record AccountSite(Uri Origin, string Template, PreviewDomain? Previews, string? OperatorHost)
 {
+    private IPNetwork[] TrustedProxies { get; init; } = [];
+
     internal static AccountSite Read(JsonObject root)
     {
         if (root["accounts"] is not JsonObject settings
@@ -25,7 +28,41 @@ internal sealed record AccountSite(Uri Origin, string Template, PreviewDomain? P
             ? operatorUri.IdnHost.TrimEnd('.') : null;
         if (previews?.Contains(origin.IdnHost) == true || origin.IdnHost == op)
             throw new InvalidDataException("The accounts hostname must be separate from operator and preview hosts.");
-        return new(origin, template, previews, op);
+        var proxies = new List<IPNetwork>();
+        if (settings.TryGetPropertyValue("trustedProxies", out var raw))
+        {
+            if (raw is not JsonArray list) throw new InvalidDataException("accounts.trustedProxies must be a list of CIDRs.");
+            foreach (var item in list)
+            {
+                if (SessionWait.Text(item) is not { } text || !IPNetwork.TryParse(text, out var network))
+                    throw new InvalidDataException("Each accounts.trustedProxies entry must be an IPv4 or IPv6 CIDR.");
+                proxies.Add(EgressAddresses.EffectiveNetwork(network));
+            }
+        }
+        return new(origin, template, previews, op) { TrustedProxies = proxies.ToArray() };
+    }
+
+    internal string ClientKey(HttpContext context)
+    {
+        if (context.Connection.RemoteIpAddress is not { } peer) return "local";
+        var address = EgressAddresses.Effective(peer);
+        bool Trusted(IPAddress ip) => TrustedProxies.Any(network => network.Contains(ip));
+        if (Trusted(address))
+        {
+            // Each trusted hop appends its peer. Never take a client-supplied
+            // prefix past the first untrusted or malformed hop.
+            var chain = context.Request.Headers["X-Forwarded-For"].ToString().Split(',');
+            for (var i = chain.Length - 1; i >= 0; i--)
+            {
+                if (!IPAddress.TryParse(chain[i].Trim(), out var hop)) break;
+                var candidate = EgressAddresses.Effective(hop);
+                if (Trusted(candidate)) continue;
+                address = candidate;
+                break;
+            }
+        }
+        if (address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6) return address.ToString();
+        return Convert.ToHexString(address.GetAddressBytes().AsSpan(0, 8));
     }
 
     internal Uri Primary(string slug) => new(Template.Replace("{slug}", slug, StringComparison.Ordinal));
@@ -69,20 +106,27 @@ internal static class AccountSecrets
 internal sealed class AccountRates
 {
     private readonly Dictionary<(string Route, string Key), int> counts = [];
-    private long window;
+    private readonly Queue<(string Route, string Key)> oldest = [];
+    private long start = Environment.TickCount64;
 
     internal void Check(string route, string key, int limit)
     {
         lock (counts)
         {
-            var minute = Environment.TickCount64 / 60000;
-            if (minute != window)
+            var now = Environment.TickCount64;
+            if (now - start >= 60000)
             {
                 counts.Clear();
-                window = minute;
+                oldest.Clear();
+                start = now;
             }
             var count = counts.GetValueOrDefault((route, key));
-            if (count >= limit || count == 0 && counts.Count >= 65536) throw new AccountError(429, "rate_limited");
+            if (count >= limit) throw new AccountError(429, "rate_limited");
+            if (count == 0)
+            {
+                if (counts.Count == 65536) counts.Remove(oldest.Dequeue());
+                oldest.Enqueue((route, key));
+            }
             counts[(route, key)] = count + 1;
         }
     }

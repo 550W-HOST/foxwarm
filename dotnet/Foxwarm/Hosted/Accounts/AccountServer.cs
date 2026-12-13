@@ -15,6 +15,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
 {
     private const string SessionCookie = "__Host-foxwarm_account";
     private const string FlowCookie = "__Host-foxwarm_oauth";
+    private readonly AccountRates clients = new();
     private readonly AccountRates rates = new();
     private readonly string origin = site.Origin.GetLeftPart(UriPartial.Authority);
 
@@ -34,7 +35,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
             var root = ConfigurationYaml.Parse(DeploymentConfiguration.ReadText(path).TrimStart('\uFEFF'), "deployment configuration");
             var site = AccountSite.Read(root);
             var settings = root["accounts"]!.AsObject();
-            if (settings.Any(pair => pair.Key is not ("port" or "url" or "github" or "google"))
+            if (settings.Any(pair => pair.Key is not ("port" or "url" or "github" or "google" or "trustedProxies"))
                 || SessionWait.Number(settings["port"]) is not { } port || port != Math.Truncate(port) || port is < 1 or > 65535)
                 throw new InvalidDataException("accounts needs port (1..65535), url, github and google.");
             var endpoint = new IPEndPoint(IPAddress.Parse(HttpServerSettings.ListenAddress(root["bot"]?["httpHost"])), (int)port);
@@ -125,7 +126,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
     {
         var request = context.Request;
         var response = context.Response;
-        var peer = context.Connection.RemoteIpAddress?.ToString() ?? "local";
+        var client = site.ClientKey(context);
         var cookie = request.Cookies[SessionCookie];
         Task<Guid?> Session(string? provider = null) => cookie is { Length: 43 } ? store.SessionAsync(cookie, provider, token) : Task.FromResult<Guid?>(null);
         string? Query(string name) => request.Query[name].Count switch
@@ -138,7 +139,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
         {
             case ("GET", ["", "signin"]):
             {
-                rates.Check("signin", peer, 120);
+                clients.Check("signin", client, 120);
                 var provider = Query("provider") ?? "";
                 if (!providers.TryGetValue(provider, out var oauth)) throw new AccountError(400, "invalid_provider");
                 var slug = Query("tenant");
@@ -159,7 +160,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
             }
             case ("GET", ["", "auth", var provider, "callback"]) when providers.ContainsKey(provider):
             {
-                rates.Check("callback", peer, 120);
+                clients.Check("callback", client, 120);
                 if (request.Cookies[FlowCookie] is not { Length: 43 } verifier || Query("state") is not { Length: 43 } state)
                     throw new AccountError(400, "invalid_state");
                 var destination = await store.ConsumeAsync(provider, state, verifier, token);
@@ -183,7 +184,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
                 return Json(await store.MeAsync(await Session() ?? throw new AccountError(401, "unauthorized"), token));
             case ("POST", ["", "api", "applications"]):
             {
-                rates.Check("apply", peer, 30);
+                clients.Check("apply", client, 30);
                 var account = await Session() ?? throw new AccountError(401, "unauthorized");
                 Limit("apply", account);
                 var body = await JsonNode.ParseAsync(request.Body, cancellationToken: token) as JsonObject ?? throw new AccountError(400, "invalid_request");
@@ -191,7 +192,7 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
             }
             case ("GET", ["", "api", "spaces", var slug, "enter"]):
             {
-                rates.Check("signin", peer, 120);
+                clients.Check("signin", client, 120);
                 var account = await Session() ?? throw new AccountError(401, "unauthorized");
                 Limit("signin", account);
                 var destination = new JsonObject { ["tenant"] = slug, ["return"] = AccountSite.ReturnPath(Query("return")) };

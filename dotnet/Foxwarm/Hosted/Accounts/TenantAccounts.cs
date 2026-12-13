@@ -182,7 +182,6 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         }
         if (request.Method == "POST")
         {
-            rates.Check("invite", context.Connection.RemoteIpAddress?.ToString() ?? "local", 60);
             rates.Check("invite", login?.Account.ToString() ?? "instance", 20);
             if (await JsonNode.ParseAsync(request.Body, cancellationToken: context.RequestAborted) is not JsonObject body
                 || body.Count != 2 || SessionWait.Text(body["provider"]) is not ("github" or "google")
