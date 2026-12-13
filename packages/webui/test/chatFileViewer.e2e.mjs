@@ -166,8 +166,12 @@ before(async () => {
     const node = requested.pathname === '/download' ? 'master' : requested.pathname === '/api/vscode-web/fs/read-file' ? requested.searchParams.get('nodeId') : null
     const entry = node && media[node + ':' + requested.searchParams.get('path')]
     if (entry) {
-      serveRange(request, response, ...entry)
-      mediaRequests.push({ node, path: requested.searchParams.get('path'), url: request.url, range: request.headers.range ?? null, status: response.statusCode })
+      // The undecodable file arrives late enough for the test to focus its player first.
+      const delay = requested.searchParams.get('path').endsWith('/broken.mp4') ? 800 : 0
+      setTimeout(() => {
+        serveRange(request, response, ...entry)
+        mediaRequests.push({ node, path: requested.searchParams.get('path'), url: request.url, range: request.headers.range ?? null, status: response.statusCode })
+      }, delay)
       return
     }
     // The image viewer loads its image natively, not through the page's fetch stub.
@@ -546,7 +550,13 @@ test('video and audio play in the viewer: metadata, seeking, the Main server pat
 test("a video the browser can't decode falls back to the download; size limits stay as they were", async () => {
   await load()
   await viewFile('/work/demo/broken.mp4')
+  // Focused when it fails: focus moves on to the fallback's Download, not to the page behind.
+  await page.waitForSelector('[data-file-viewer-player]')
+  await page.focus('[data-file-viewer-player]')
   await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback] [data-file-viewer-download]')
+  await page.waitForFunction(() => document.activeElement?.matches('[data-file-viewer-fallback] [data-file-viewer-download]'), { timeout: 2000 })
+  await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Search messages'), false)
   assert.ok(await page.$('[data-file-viewer-fallback] [data-file-viewer-new-tab]'))
   assert.equal(await page.$('[data-file-viewer-player]'), null)
   await closeViewer()

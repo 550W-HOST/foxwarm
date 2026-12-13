@@ -292,7 +292,19 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   const viewKind = loaded.state === 'text' ? kind : loaded.state === 'binary' ? 'unsupported' : loaded.state === 'media' ? loaded.media : loaded.state
   // The player's error (a format the browser can't decode, an unreadable file) is the
   // can't-be-previewed state with the download.
-  const mediaFailed = () => setLoaded({ state: 'binary', size: fileSize })
+  // A focused player that errors unmounts; focus moves on to the fallback's Download (or Close)
+  // instead of dropping to the page behind the dialog.
+  const refocusAfterMediaError = useRef(false)
+  const mediaFailed = (event: React.SyntheticEvent<HTMLMediaElement>) => {
+    refocusAfterMediaError.current = document.activeElement === event.currentTarget
+    setLoaded({ state: 'binary', size: fileSize })
+  }
+  useEffect(() => {
+    if (!refocusAfterMediaError.current || loaded.state !== 'binary') return
+    refocusAfterMediaError.current = false
+    const download = dialogRef.current?.querySelector<HTMLElement>('[data-file-viewer-fallback] [data-file-viewer-download]:not(:disabled)')
+    ;(download ?? closeRef.current)?.focus({ preventScroll: true })
+  }, [loaded.state])
   const showEditor = loaded.state === 'text' && !(kind === 'markdown' && markdownMode === 'rendered')
 
   const handleCopy = async () => {
