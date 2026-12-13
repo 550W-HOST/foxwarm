@@ -102,6 +102,7 @@ export default function SessionList({
   ]
   const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
   const [utility, setUtility] = useState<'code' | 'terminal' | null>(null)
+  const [signOutFailed, setSignOutFailed] = useState(false)
   const moreRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
 
@@ -120,7 +121,7 @@ export default function SessionList({
     { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">{t('sidebar.mobile.terminal')}</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
     ...(onSelectLogs ? [{ key: 'logs', label: t('sidebar.mobile.logs'), icon: <FileText size={16} />, onSelect: onSelectLogs }] : []),
     ...(accountLoginId() !== null ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
-      onSelect: () => { void signOutAccount().then(done => { if (!done) window.alert(t('sidebar.settings.signOutFailed')) }) } }] : []),
+      onSelect: () => { setSignOutFailed(false); void signOutAccount().then(done => setSignOutFailed(!done)) } }] : []),
   ]
   const navClass = 'flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-2 text-xs hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring'
 
@@ -131,6 +132,10 @@ export default function SessionList({
       <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end"
         onClose={() => { setMoreAnchor(null); if (moreRef.current?.isConnected) moreRef.current.focus() }} />
 
+      {signOutFailed && <div role="alert" data-sign-out-failed className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-sm text-fw-danger">
+        <span className="min-w-0 flex-1">{t('sidebar.settings.signOutFailed')}</span>
+        <button type="button" onClick={() => setSignOutFailed(false)} aria-label={t('common.close')} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-fw-hover"><X className="h-4 w-4" /></button>
+      </div>}
       <div className="relative min-h-0 flex-1">
         <SessionListCore sessions={sessions} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}

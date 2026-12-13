@@ -57,11 +57,11 @@ before(async () => {
 })
 after(async () => { await browser?.close(); server?.closeAllConnections?.(); await new Promise(resolve => server?.close(resolve)) })
 
-async function open({ path = '/', locale, mobile = false } = {}) {
+async function open({ path = '/', locale, mobile = false, dark = false } = {}) {
   const context = await browser.createBrowserContext()
   const page = await context.newPage()
   await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1280, height: 800 })
-  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }])
+  await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }, { name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }])
   if (locale) await page.evaluateOnNewDocument(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
   const violations = []
   await page.evaluateOnNewDocument(() => document.addEventListener('securitypolicyviolation', event => { (window.__violations ||= []).push(event.violatedDirective + ' ' + event.blockedURI) }))
@@ -213,4 +213,28 @@ test('a load failure offers retry, and the language switches live', async () => 
     await page.select('#language', 'auto')
     assert.equal(await textOf(page, 'h1'), en.text('accounts.spaces.title'))
   } finally { site.status = 200; await done() }
+})
+
+test('the pages wear the Foxwarm brand theme in light and dark, whatever theme the browser stored', async () => {
+  for (const [name, me] of [['signed-out', null], ['spaces', states.spaces], ['apply', states.apply]])
+    for (const [locale, messages] of [['en', en], ['zh-CN', zh]]) {
+      site.me = me
+      const { page, done } = await open({ locale, dark: true })
+      try {
+        assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#e9a56d')
+        assert.equal(await textOf(page, 'h1'), messages.text({ 'signed-out': 'accounts.signIn.title', spaces: 'accounts.spaces.title', apply: 'accounts.apply.title' }[name]))
+        await shot(page, `accounts-${name}-dark-${locale}`)
+      } finally { await done() }
+    }
+  site.me = null
+  const context = await browser.createBrowserContext()
+  try {
+    const page = await context.newPage()
+    await page.evaluateOnNewDocument(() => localStorage.setItem('foxwarm_theme_selection_v3', JSON.stringify({ version: 3, themeId: 'default', lightThemeId: 'default', darkThemeId: 'default', colorMode: 'light' })))
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+    await page.goto(origin + '/')
+    await page.waitForFunction(() => document.body.dataset.view === 'signedOut')
+    assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-accent').trim()), '#b85324')
+    assert.equal(await page.$eval('meta[name="theme-color"]', meta => meta.content), '#f6f3ef')
+  } finally { await context.close() }
 })

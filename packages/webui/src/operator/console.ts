@@ -525,9 +525,10 @@ function renderApplications() {
     cell(row, application.note || null)
     cell(row, formatDateTime(application.createdAt))
     const state = applicationStates[application.state] ? text(applicationStates[application.state]) : application.state
-    cell(row, application.decidedAt ? `${state} · ${formatDateTime(application.decidedAt, { dateStyle: 'short', timeStyle: 'short' })}` : state)
+    cell(row, state)
+    // A decided row shows when, in the submitted column's format; a pending one the actions.
     if (application.state !== 'pending') {
-      cell(row, null)
+      cell(row, application.decidedAt ? formatDateTime(application.decidedAt) : null)
       continue
     }
     const buttons = document.createElement('div'),

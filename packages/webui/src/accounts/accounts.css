@@ -1,5 +1,8 @@
 /* Account pages: the sign-in page's layout and palette (login.css precedes this file) plus the
    account, space list and application form. */
+/* Before the script applies the Foxwarm brand theme, the same colors keep the first paint on brand. */
+:root { --foxwarm-color-canvas: #f6f3ef; --foxwarm-color-surface: #fffefd; --foxwarm-color-text: #4e4137; --foxwarm-color-text-strong: #2f251f; --foxwarm-color-text-muted: #756253; --foxwarm-color-accent: #b85324; --foxwarm-color-accent-text: #fff; --foxwarm-color-border: #e3dad0; --foxwarm-color-danger: #ba4541; }
+@media (prefers-color-scheme: dark) { :root { --foxwarm-color-canvas: #24262a; --foxwarm-color-surface: #2e3035; --foxwarm-color-text: #d4d5d9; --foxwarm-color-text-strong: #f0f1f3; --foxwarm-color-text-muted: #aaadb5; --foxwarm-color-accent: #e9a56d; --foxwarm-color-accent-text: #252321; --foxwarm-color-border: #41444b; --foxwarm-color-danger: #d99593; } }
 [hidden] { display: none !important; }
 .accounts-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .accounts-bar { position: relative; z-index: 1; display: flex; justify-content: flex-end; }

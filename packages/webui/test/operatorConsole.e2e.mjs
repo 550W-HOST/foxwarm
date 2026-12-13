@@ -740,6 +740,9 @@ test('operator console reviews applications: pending first, approve and reject w
       assert.equal(await page.$eval('[data-application="app-2"] .account span', (e) => e.textContent), 'Google · bob@example.test')
       assert.equal(await page.$('[data-application="app-3"] button'), null)
       assert.match(await page.$eval('[data-application="app-3"] td:nth-child(5)', (e) => e.textContent), new RegExp('^' + messages.text('operator.applications.rejected')))
+      // Submitted and decided times share one format.
+      const [submitted, decided] = await page.$$eval('[data-application="app-3"] td:nth-child(4), [data-application="app-3"] td:nth-child(6)', (cells) => cells.map((cell) => cell.textContent))
+      assert.equal(decided.length > 0 && decided.replace(/\d/g, '0') === submitted.replace(/\d/g, '0'), true, `${submitted} / ${decided}`)
       await screenshot(page, `operator-applications-${width < 700 ? 'mobile' : 'desktop'}-${locale}`)
       await page.evaluate(() => localStorage.clear())
       await page.close()

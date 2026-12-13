@@ -7,7 +7,8 @@ import languageEn from '../i18n/en/language'
 import languageZh from '../i18n/zh-CN/language'
 import { standaloneText, LOCALE_STORAGE_KEY } from '../i18n/standalone'
 import { parseLocalePreference } from '../i18n/locale'
-import { initializeThemeRuntime } from '../theme/runtime'
+import { THEME_FOXWARM } from '../theme/builtins/foxwarm'
+import { themeVariantCssVariables } from '../theme/manifest'
 import type { MessageArgs } from '../i18n/types'
 
 const english = { ...en, ...languageEn }
@@ -355,13 +356,22 @@ window.addEventListener('languagechange', () => {
 // The fox draws itself in with the same timing as the sign-in page; delays are set from script
 // because the page's policy allows no inline styles.
 for (const path of document.querySelectorAll<SVGElement>('[data-fox-delay]')) path.style.setProperty('--fw-fox-delay', `${path.dataset.foxDelay}ms`)
-try {
-  // The default Foxwarm theme, as on the sign-in page; the runtime sets properties, not inline styles.
-  initializeThemeRuntime()
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-canvas').trim())
-} catch {
-  /* The static color stays. */
+// The Cloud's front door always wears the Foxwarm brand theme (fox orange on warm neutrals),
+// light or dark with the system. Properties are set through CSSOM: the policy allows no inline styles.
+const darkScheme = window.matchMedia?.('(prefers-color-scheme: dark)')
+function applyBrandTheme() {
+  try {
+    const mode = darkScheme?.matches ? 'dark' : 'light'
+    const root = document.documentElement
+    for (const [name, value] of Object.entries(themeVariantCssVariables(THEME_FOXWARM.variants[mode]))) root.style.setProperty(name, value)
+    root.style.colorScheme = mode
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_FOXWARM.variants[mode].colors.canvas)
+  } catch {
+    /* The stylesheet's fallback colors stay. */
+  }
 }
+darkScheme?.addEventListener?.('change', applyBrandTheme)
+applyBrandTheme()
 page.refresh()
 render()
 void load()

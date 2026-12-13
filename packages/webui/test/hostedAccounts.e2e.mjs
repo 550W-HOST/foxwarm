@@ -248,6 +248,15 @@ test('account origin, operator approval, grant sign-in and the WebUI with real p
     await mobile.click(`[data-mobile-session-home] button[aria-label="${sidebar.text('sidebar.mobile.tools')}"]`)
     await mobile.waitForFunction(text => [...document.querySelectorAll('[role=menuitem]')].some(item => item.textContent.includes(text)), { timeout: 30000 }, sidebar.text('sidebar.settings.signOut'))
     await shot(mobile, 'real-sign-out-mobile-zh-CN')
+    // A refused revocation keeps the browser signed in and says so in the app.
+    await mobile.setRequestInterception(true)
+    mobile.on('request', request => request.url().endsWith('/api/auth/signout') ? request.respond({ status: 503, contentType: 'application/json', body: '{}' }) : request.continue())
+    const item = await mobile.waitForSelector('::-p-xpath(//*[@role="menuitem"][contains(., "' + sidebar.text('sidebar.settings.signOut') + '")])')
+    await item.click()
+    await mobile.waitForSelector('[data-sign-out-failed]', { timeout: 30000 })
+    assert.equal(await mobile.$eval('[data-sign-out-failed] span', element => element.textContent), sidebar.text('sidebar.settings.signOutFailed'))
+    assert.ok((await mobile.cookies(`https://${TENANT}/`)).some(cookie => cookie.name === 'foxwarm_token'), 'still signed in')
+    await shot(mobile, 'real-sign-out-failed-mobile-zh-CN')
     await mobile.evaluate(() => localStorage.removeItem('foxwarm_locale_v1')) // The profile is shared.
     await mobile.close()
 

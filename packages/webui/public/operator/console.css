@@ -275,8 +275,8 @@ section.band {
   overflow-wrap: anywhere;
 }
 #applicationRows td:nth-child(3) {
-  min-width: 12rem;
-  max-width: 18rem;
+  min-width: 10rem;
+  max-width: 16rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -286,8 +286,7 @@ section.band {
   font-size: 0.85rem;
 }
 #applicationRows td:nth-child(2),
-#applicationRows td:nth-child(4),
-#applicationRows td:nth-child(6),
+#applicationRows td:nth-child(5),
 #applicationRows button {
   white-space: nowrap;
 }

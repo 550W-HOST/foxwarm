@@ -26,5 +26,5 @@ export default {
   'login.continueGithub': 'Continue with GitHub',
   'login.continueGoogle': 'Continue with Google',
   'login.useToken': 'Sign in with a token',
-  'login.grantExpired': 'This sign-in link has expired or was already used. Try again.',
+  'login.grantExpired': 'This sign-in is no longer valid. Try again.',
 } as const

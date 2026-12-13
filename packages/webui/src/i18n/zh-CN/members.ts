@@ -12,7 +12,7 @@ const zh: Translation<typeof en> = {
   'members.added': '添加于 {time}',
   'members.remove': '移除',
   'members.removeLabel': '移除 {name}',
-  'members.removeConfirm': '要将 {name} 从此空间移除吗？对方会立即退出登录。',
+  'members.removeConfirm': '要将 {name} 从此空间移除吗？对方的登录会立即失效。',
   'members.removeSelfConfirm': '要将你自己从此空间移除吗？你会立即退出登录。',
   'members.removed': '已移除 {name}。',
   'members.invites.title': '待接受的邀请',
