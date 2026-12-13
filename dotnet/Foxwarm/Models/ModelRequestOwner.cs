@@ -514,7 +514,11 @@ internal sealed class ModelRequestOwner(
                 };
                 async Task<ChatResult> SettleAsync(ChatResult result)
                 {
-                    result = result with { Usage = ModelUsageCost.Complete(leaf, result) };
+                    result = result with
+                    {
+                        Usage = ModelUsageCost.Complete(leaf, result),
+                        ConcreteModelId = attributedModel,
+                    };
                     var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     var duration = Stopwatch
                         .GetElapsedTime(requestStarted ?? Stopwatch.GetTimestamp())

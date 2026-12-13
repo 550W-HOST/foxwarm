@@ -96,11 +96,48 @@ internal sealed partial class MainToolScript
             if (message["parts"] is not JsonArray parts)
                 throw new InvalidDataException(label + " needs a parts list.");
             for (var part = 0; part < parts.Count; part++)
-                if (parts[part] is not JsonObject)
-                    throw new InvalidDataException(label + ".parts[" + part + "] must be a dict.");
+                RequestMedia(label + ".parts[" + part + "]", parts[part]);
             messages.Add((JsonObject)message.DeepClone());
         }
         return messages;
+    }
+
+    // Media reach the request only as stored references, each naming a valid blob, so the
+    // admission below sees every blob the request will read: a reference without one (the
+    // legacy `path` form) would still resolve on its own. Inline bytes would be written into the
+    // request journal as base64; a script sends a stored reference instead, such as the image
+    // part a nested `read` returns.
+    private static void RequestMedia(string label, JsonNode? value)
+    {
+        if (value is not JsonObject part)
+            throw new InvalidDataException(label + " must be a dict.");
+        if (part.ContainsKey("inlineData"))
+            throw new InvalidDataException(
+                label
+                    + " has inline media. Pass a stored reference instead, for example the part returned by reading the file with call_tool(\"read\", ...)."
+            );
+        if (
+            part.ContainsKey("inlineDataRef")
+            && !(
+                part["inlineDataRef"] is JsonObject image
+                && Text(image["blobId"]) is { } imageBlob
+                && Foxwarm.Images.ImageBlobStore.SafeMime(imageBlob) is not null
+            )
+        )
+            throw new InvalidDataException(
+                label + " has an image reference without a valid blobId."
+            );
+        if (
+            part.ContainsKey("audioRef")
+            && !(
+                part["audioRef"] is JsonObject audio
+                && Text(audio["blobId"]) is { } audioBlob
+                && Foxwarm.Images.ImageBlobStore.SafeAudioMime(audioBlob) is not null
+            )
+        )
+            throw new InvalidDataException(
+                label + " has an audio reference without a valid blobId."
+            );
     }
 
     // Function declarations in the shape of the journal's tool-schema object:
@@ -160,7 +197,9 @@ internal sealed partial class MainToolScript
     // A stored image or audio reference in the messages makes the request read that blob, so
     // a script may send only references it can already reach, as for the references it returns
     // (MainToolScript.Images): blobs in its own Session's history, and image results of its
-    // nested calls and model requests in this run. Inline bytes are the script's own data.
+    // nested calls and model requests in this run. RequestMedia has already required a valid
+    // blobId on every reference; a part may carry both an image and an audio reference, and
+    // each is checked.
     private static void AdmitRequestReferences(
         SessionOwner owner,
         JsonObject record,
@@ -174,14 +213,18 @@ internal sealed partial class MainToolScript
         var admitted = new HashSet<string>(StringComparer.Ordinal);
         foreach (var message in conversation.Messages)
         foreach (var part in (message["parts"] as JsonArray ?? []).OfType<JsonObject>())
+        foreach (var key in new[] { "inlineDataRef", "audioRef" })
         {
-            var reference = part["inlineDataRef"] as JsonObject ?? part["audioRef"] as JsonObject;
-            if (Text(reference?["blobId"]) is not { Length: > 0 } blob || !admitted.Add(blob))
+            if (
+                part[key] is not JsonObject reference
+                || Text(reference["blobId"]) is not { Length: > 0 } blob
+                || !admitted.Add(blob)
+            )
                 continue;
             if (!produced.Contains(blob) && !SessionManager.HistoryReferencesImage(owner, blob))
                 throw new InvalidDataException(
                     "request_model messages reference `"
-                        + (Text(reference!["imageId"]) ?? Text(reference["audioId"]) ?? blob)
+                        + (Text(reference["imageId"]) ?? Text(reference["audioId"]) ?? blob)
                         + "`, which this script can't send. A script may send images and audio from this Session's history or produced by calls it made in this run."
                 );
         }

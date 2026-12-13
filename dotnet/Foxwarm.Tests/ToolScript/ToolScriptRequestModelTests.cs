@@ -314,7 +314,7 @@ public sealed class ToolScriptRequestModelTests
     }
 
     [Fact]
-    public async Task Invalid_arguments_and_unreachable_images_fail_before_anything_is_sent()
+    public async Task Invalid_arguments_fail_before_anything_is_sent()
     {
         var (peer, f) = await StartAsync(Respond);
         await using var owned = peer;
@@ -338,7 +338,6 @@ public sealed class ToolScriptRequestModelTests
                     lambda: request_model([user], temperature=1),
                     lambda: request_model([user], messages=[user]),
                     lambda: request_model([user], model="missing"),
-                    lambda: request_model([{"role": "user", "parts": [{"inlineDataRef": {"blobId": "elsewhere.png", "imageId": "img-x"}}]}]),
                 ]
                 out = []
                 for case in cases:
@@ -367,7 +366,6 @@ public sealed class ToolScriptRequestModelTests
         Assert.Contains("unexpected keyword argument 'temperature'", errors[9]);
         Assert.Contains("multiple values for argument 'messages'", errors[10]);
         Assert.Contains("Unknown model: missing", errors[11]);
-        Assert.Contains("`img-x`, which this script can't send", errors[12]);
     }
 
     [Fact]
@@ -389,5 +387,116 @@ public sealed class ToolScriptRequestModelTests
         Assert.True(SessionWait.Text(run["status"]) == "completed", run.ToJsonString());
         Assert.Equal("ok", SessionWait.Text(run["result"]));
         Assert.True(peer.Requests[0].ToJsonString().Length > 6 * 1024 * 1024);
+    }
+
+    private static async Task AppendHistoryImage(ScriptFixture f, JsonObject reference)
+    {
+        var message = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["inlineDataRef"] = reference.DeepClone(),
+                    ["imageMeta"] = new JsonObject { ["imageId"] = "own" },
+                }
+            ),
+        };
+        await f.Owner.Entry.SaveLane.CommitCanonicalAppendAsync(state =>
+            LocalSessionTurnHost.PrepareCanonicalAppend(
+                state,
+                [message],
+                [],
+                updateLastMessageTime: false,
+                finalizing: false,
+                () => 1
+            )
+        );
+    }
+
+    [Fact]
+    public async Task Media_reach_the_request_only_as_admitted_stored_references()
+    {
+        var (peer, f) = await StartAsync(
+            (context, number) => context.Send(Completed(0, Text("seen")))
+        );
+        await using var owned = peer;
+        await using var fixture = f;
+        var own = await f.Manager.Images.PutAsync(
+            ImageCodecTests.Raster(SkiaSharp.SKEncodedImageFormat.Png, 4, 3),
+            "image/png",
+            "own"
+        );
+        await AppendHistoryImage(f, own);
+        var run = await f.Call(
+            "run_script",
+            new JsonObject
+            {
+                ["code"] = """
+                own = args["own"]
+                stranger = "0" * 64 + ".png"
+                audio = {"blobId": "1" * 64 + ".wav", "audioId": "clip-x", "mimeType": "audio/wav", "sizeBytes": 4, "durationMs": 1, "sha256": "1" * 64}
+                def ask(part):
+                    return request_model([{"role": "user", "parts": [{"text": "look"}, part]}], model="a/m")
+                cases = [
+                    {"inlineData": {"mimeType": "image/png", "data": "AAAA"}},
+                    {"inlineData": {"mimeType": "audio/wav", "data": "AAAA"}},
+                    {"inlineDataRef": {"path": "images/elsewhere.png", "imageId": "legacy"}},
+                    {"inlineDataRef": {"blobId": "elsewhere", "path": "images/elsewhere.png"}},
+                    {"audioRef": {"path": "audio/elsewhere.wav"}},
+                    {"inlineDataRef": {"blobId": stranger, "imageId": "img-x"}},
+                    {"inlineDataRef": own, "audioRef": audio},
+                ]
+                out = []
+                for part in cases:
+                    try:
+                        ask(part)
+                        out.append("sent")
+                    except RuntimeError as e:
+                        out.append(str(e))
+                out.append(ask({"inlineDataRef": own})["text"])
+                return out
+                """,
+                ["args"] = new JsonObject { ["own"] = own.DeepClone() },
+            }
+        );
+        Assert.True(SessionWait.Text(run["status"]) == "completed", run.ToJsonString());
+        var results = run["result"]!.AsArray().Select(item => SessionWait.Text(item)!).ToArray();
+        Assert.Contains("has inline media", results[0]);
+        Assert.Contains("call_tool(\"read\"", results[0]);
+        Assert.Contains("has inline media", results[1]);
+        Assert.Contains("image reference without a valid blobId", results[2]);
+        Assert.Contains("image reference without a valid blobId", results[3]);
+        Assert.Contains("audio reference without a valid blobId", results[4]);
+        Assert.Contains("`img-x`, which this script can't send", results[5]);
+        // The admitted image doesn't cover the audio reference beside it.
+        Assert.Contains("`clip-x`, which this script can't send", results[6]);
+        // Only the admitted history image was sent, as image input.
+        Assert.Equal("seen", results[7]);
+        var request = Assert.Single(peer.Requests);
+        Assert.Contains("input_image", request.ToJsonString());
+    }
+
+    [Fact]
+    public async Task An_empty_response_still_names_the_model_that_answered()
+    {
+        var (peer, f) = await StartAsync((context, number) => context.Send(Completed(0)));
+        await using var owned = peer;
+        await using var fixture = f;
+        var run = await f.Call(
+            "run_script",
+            new JsonObject
+            {
+                ["code"] =
+                    "return request_model([{'role': 'user', 'parts': [{'text': 'hi'}]}], model='a/m')",
+            }
+        );
+        Assert.True(SessionWait.Text(run["status"]) == "completed", run.ToJsonString());
+        var result = run["result"]!.AsObject();
+        Assert.Equal("", SessionWait.Text(result["text"]));
+        Assert.Empty(result["toolCalls"]!.AsArray());
+        Assert.Equal("a/m", SessionWait.Text(result["model"]));
+        Assert.Equal("a/m", SessionWait.Text(result["message"]!["__meta"]!["modelId"]));
+        Assert.Equal(100, SessionWait.Number(result["usage"]!["inputTokens"]));
     }
 }

@@ -349,6 +349,17 @@ internal sealed partial class SessionManager
         var message =
             result.AssistantMessage
             ?? new JsonObject { ["role"] = "model", ["parts"] = new JsonArray() };
+        // An empty response has no assistant message; the settled attempt still names its model.
+        if (
+            SessionWait.Text((message["__meta"] as JsonObject)?["modelId"]) is null
+            && result.ConcreteModelId is { } answered
+        )
+        {
+            var meta = message["__meta"] as JsonObject ?? new JsonObject();
+            meta["modelId"] = answered;
+            if (meta.Parent is null)
+                message["__meta"] = meta;
+        }
         await Images.ExternalizeMessageAsync(message);
         return ProjectToolScriptConversationResult(message, result.Usage, budget);
     }
