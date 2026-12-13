@@ -359,7 +359,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         aria-labelledby={titleId}
         data-file-viewer
         data-file-viewer-kind={viewKind}
-        className="flex h-[85vh] min-h-0 w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:bg-fw-canvas"
+        /* Audio takes the height of its player; text, video and the fallbacks fill the tall body. */
+        className={`flex ${viewKind === 'audio' ? 'max-h-[85vh]' : 'h-[85vh]'} min-h-0 w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:bg-fw-canvas`}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fw-border px-3 py-2.5 sm:px-4">

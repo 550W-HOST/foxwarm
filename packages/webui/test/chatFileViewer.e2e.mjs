@@ -527,6 +527,9 @@ test('video and audio play in the viewer: metadata, seeking, the Main server pat
   await viewFile('/work/demo/tone.wav')
   const audio = await checkPlayer('audio', 3)
   assert.equal(new URL(audio.src, fixtureUrl).pathname, '/download')
+  // The audio dialog takes its content's height, centred; the full width stays.
+  const box = await page.$eval('[data-file-viewer]', element => { const rect = element.getBoundingClientRect(); return { height: rect.height, width: rect.width, middle: (rect.top + rect.bottom) / 2 } })
+  assert.ok(box.height < 360 && box.width > 900 && Math.abs(box.middle - 450) < 2, JSON.stringify(box))
   await closeViewer()
 
   // A file on another Node plays from Code's read route, inline.
