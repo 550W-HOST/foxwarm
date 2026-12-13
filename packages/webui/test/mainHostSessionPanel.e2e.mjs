@@ -615,6 +615,10 @@ test('the Session panel shows a few items per list and pages finished child sess
     await session('finished-new', 'Finished new', coord)
     await page.waitForFunction(() => document.querySelector('[data-session-panel-finished]')?.textContent === 'Finished (51)', { timeout: 30_000 })
     await count(FINISHED, 51)
+    // The child can be listed before its name arrives: creating and naming it are two requests,
+    // and on a slow runner the panel may read the subtree between them. The name follows with the
+    // child's own list delta once the panel watches it.
+    await page.waitForFunction(selector => [...document.querySelectorAll(selector)].some(row => row.querySelector('.truncate')?.textContent === 'Finished new'), { timeout: 20_000 }, FINISHED)
     const after = await page.$$eval(FINISHED, rows => rows.map(row => row.querySelector('.truncate').textContent))
     assert.equal(new Set(after).size, 51)
     assert.ok(after.includes('Finished 00') && after.includes('Finished 07') && after.includes('Finished new'), after.join(','))
