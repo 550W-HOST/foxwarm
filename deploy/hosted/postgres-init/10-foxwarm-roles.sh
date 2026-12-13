@@ -11,6 +11,7 @@ psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres \
   -v owner="$owner" -v app="$app" <<'SQL'
 CREATE ROLE foxwarm_owner LOGIN PASSWORD :'owner';
 CREATE ROLE foxwarm_app LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD :'app';
+CREATE ROLE foxwarm_accounts NOLOGIN NOSUPERUSER NOBYPASSRLS;
 CREATE ROLE foxwarm_operator NOLOGIN NOSUPERUSER NOBYPASSRLS;
 CREATE DATABASE foxwarm OWNER foxwarm_owner;
 \connect foxwarm

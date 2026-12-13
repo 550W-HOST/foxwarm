@@ -19,6 +19,7 @@ internal sealed class PostgresServer
     internal const string UrlVariable = "FOXWARM_TEST_PG_URL";
     internal const string OwnerRole = "foxwarm_test_owner";
     internal const string AppRole = "foxwarm_test_app";
+    internal const string AccountsRole = "foxwarm_test_accounts";
     internal const string OperatorRole = "foxwarm_test_operator";
     internal const string Tenant = "default";
 
@@ -29,6 +30,7 @@ internal sealed class PostgresServer
     private readonly string ownerPassword;
     private readonly string appPassword;
     private readonly string operatorPassword;
+    private readonly string accountsPassword = Secret();
 
     private PostgresServer(
         string superuser,
@@ -83,6 +85,15 @@ internal sealed class PostgresServer
             Password = appPassword,
         }.ConnectionString;
 
+    internal string Accounts(string database) =>
+        new NpgsqlConnectionStringBuilder(superuser)
+        {
+            Database = database,
+            Username = AccountsRole,
+            Password = accountsPassword,
+            Pooling = false,
+        }.ConnectionString;
+
     internal string Operator(string database) =>
         new NpgsqlConnectionStringBuilder(superuser)
         {
@@ -133,7 +144,7 @@ internal sealed class PostgresServer
         var template = $"fw_template_{Environment.ProcessId}";
         var server = new PostgresServer(superuser, ownerPassword, appPassword, operatorPassword, template, socketDirectory);
         var admin = server.Superuser("postgres");
-        foreach (var (role, password) in new[] { (OwnerRole, ownerPassword), (AppRole, appPassword), (OperatorRole, operatorPassword) })
+        foreach (var (role, password) in new[] { (OwnerRole, ownerPassword), (AppRole, appPassword), (OperatorRole, operatorPassword), (AccountsRole, server.accountsPassword) })
             await ExecuteAsync(
                 admin,
                 $"DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}') THEN"
@@ -144,7 +155,7 @@ internal sealed class PostgresServer
         await ExecuteAsync(admin, $"CREATE DATABASE {template} OWNER {OwnerRole}");
         await ExecuteAsync(server.Superuser(template), "CREATE EXTENSION vector");
         await using (var owner = new PgDatabase(server.Owner(template), "foxwarm-test-migrate"))
-            await SchemaMigrator.MigrateAsync(owner, AppRole, OperatorRole);
+            await SchemaMigrator.MigrateAsync(owner, AppRole, OperatorRole, AccountsRole);
         await ExecuteAsync(server.Owner(template), $"WITH t AS (INSERT INTO tenants(name) VALUES ('{Tenant}') RETURNING tenant_id) INSERT INTO tenant_leases(tenant_id) SELECT tenant_id FROM t");
         if (socketDirectory is null)
             AppDomain.CurrentDomain.ProcessExit += (_, _) => DropDatabasesBestEffort(admin);
@@ -297,6 +308,8 @@ internal sealed class HostedTestDatabase : IAsyncDisposable
     internal string AppConnectionString => server.App(Name);
 
     internal string OwnerConnectionString => server.Owner(Name);
+
+    internal string AccountsConnectionString => server.Accounts(Name);
 
     internal string OperatorConnectionString => server.Operator(Name);
 

@@ -68,7 +68,7 @@ internal static class HostedCli
     }
 
     internal const string Usage =
-        "Usage: foxwarm db migrate [--app-role <role>] [--operator-role <role>] | foxwarm db status\n"
+        "Usage: foxwarm db migrate [--app-role <role>] [--operator-role <role>] [--accounts-role <role>] | foxwarm db status\n"
         + "       foxwarm hosted import --data-root <dir> [--agents-dir <path>] [--profile hosted|operator] [--tenant <name>] [--journal] [--dry-run]\n"
         + "                              [--report <file>] [--deployment-config <file>]\n"
         + "       foxwarm hosted import [--profile hosted|operator] --tenant <name> --abandon [--report <file>]\n"
@@ -284,11 +284,15 @@ internal static class HostedCli
     {
         var appRole = bootstrap.AppRole;
         var operatorRole = bootstrap.OperatorRole;
+        var accountsRole = bootstrap.AccountsRole;
         for (var index = 0; index < options.Length; index++)
             switch (options[index])
             {
                 case "--app-role" when index + 1 < options.Length:
                     appRole = options[++index];
+                    break;
+                case "--accounts-role" when index + 1 < options.Length:
+                    accountsRole = options[++index];
                     break;
                 case "--operator-role" when index + 1 < options.Length:
                     operatorRole = options[++index];
@@ -300,7 +304,7 @@ internal static class HostedCli
             bootstrap.RequireMigrateDatabaseUrl(),
             "foxwarm-migrate"
         );
-        var applied = await SchemaMigrator.MigrateAsync(database, appRole, operatorRole);
+        var applied = await SchemaMigrator.MigrateAsync(database, appRole, operatorRole, accountsRole);
         foreach (var migration in applied)
             await output.WriteLineAsync(
                 "Applied " + SchemaStatus.Label(migration.Version, migration.Name)

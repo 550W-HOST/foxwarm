@@ -25,11 +25,13 @@ internal sealed record HostedBootstrap(
     string OperatorRole = HostedBootstrap.DefaultOperatorRole,
     string Role = Lease.ReplicaRoles.General,
     string? MeshSecretFile = null,
-    string? AgentsVolume = null
+    string? AgentsVolume = null,
+    string AccountsRole = HostedBootstrap.DefaultAccountsRole
 )
 {
     internal const string DefaultTenant = "default";
     internal const string DefaultAppRole = "foxwarm_app";
+    internal const string DefaultAccountsRole = "foxwarm_accounts";
     internal const string DefaultOperatorRole = "foxwarm_operator";
 
     /// <summary>The replica's ephemeral local directory; never tenant state.</summary>
@@ -79,7 +81,8 @@ internal sealed record HostedBootstrap(
             Name(environment, "FOXWARM_OPERATOR_ROLE", DefaultOperatorRole),
             role,
             Path(environment, "FOXWARM_MESH_SECRET_FILE"),
-            agentsVolume
+            agentsVolume,
+            Name(environment, "FOXWARM_ACCOUNTS_ROLE", DefaultAccountsRole)
         );
     }
 

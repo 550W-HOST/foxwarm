@@ -258,21 +258,51 @@ public sealed class ClusterSchemaTests
     }
 
     [Fact]
+    public async Task AccountsRoleAndTenantLeaseSeparateSignInFromTenantAdministration()
+    {
+        await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync();
+        var service = db.AccountsConnectionString;
+        Assert.Equal(PostgresServer.AccountsRole, await RunAsync(service, "SELECT accounts_role FROM schema_info"));
+        await RunAsync(service, "SELECT tenant_id,name,state FROM tenants");
+        foreach (var sql in new[] { "SELECT settings FROM tenants", "SELECT * FROM operator_credentials", "SELECT * FROM tenant_login_tokens",
+            "SELECT * FROM tenant_auth", "SELECT * FROM config_documents", "UPDATE account_applications SET state='approved'",
+            "INSERT INTO tenant_members DEFAULT VALUES", "SELECT foxwarm_members()" })
+            Assert.Equal("42501", (await RefusedAsync(service, "SET foxwarm.tenant='1'; " + sql)).SqlState);
+        foreach (var name in new[] { "account_sessions", "account_signin_grants", "account_oauth_flows" })
+            Assert.Equal("42501", (await RefusedAsync(db.OperatorConnectionString, "SELECT * FROM " + name)).SqlState);
+        foreach (var sql in new[] { "SELECT * FROM accounts", "SELECT * FROM tenant_members", "SELECT * FROM account_signin_grants", "SELECT foxwarm_account_info(gen_random_uuid())" })
+            Assert.Equal("42501", (await RefusedAsync(db.AppConnectionString, sql)).SqlState);
+        var tenant = await db.TenantIdAsync();
+        var epoch = await db.TakeLeaseAsync(tenant);
+        var bind = $"SET foxwarm.tenant='{tenant}'; SET foxwarm.epoch='{epoch}'; ";
+        await RunAsync(db.AppConnectionString, bind + "SELECT foxwarm_members()");
+        await db.TakeLeaseAsync(tenant, "successor");
+        foreach (var fn in new[] { "members()", "redeem_signin('x','x')", "invite_member('github','test',NULL)",
+            "cancel_invite(gen_random_uuid())", "remove_member(gen_random_uuid())", "member_role(gen_random_uuid())" })
+            Assert.Equal("FW001", (await RefusedAsync(db.AppConnectionString, bind + "SELECT foxwarm_" + fn)).SqlState);
+        await Assert.ThrowsAsync<SchemaIncompatibleException>(() => SchemaMigrator.MigrateAsync(db.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AppRole));
+        await Assert.ThrowsAsync<SchemaIncompatibleException>(() => SchemaMigrator.MigrateAsync(db.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.OwnerRole));
+        await db.ExecuteOwnerAsync($"GRANT SELECT ON tenant_auth TO {PostgresServer.AccountsRole}");
+        Assert.Contains("tenant_auth: unexpected accounts role privileges", await SchemaLint.ProblemsAsync(db.OwnerConnectionString));
+    }
+
+    [Fact]
     public async Task MigrateRecordsTheOperatorRoleOnceAndRefusesAnother()
     {
         var server = await PostgresServer.SharedAsync();
         await using var database = await server.CreateDatabaseAsync();
         var same = await Assert.ThrowsAsync<SchemaIncompatibleException>(() =>
-            SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.AppRole)
+            SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.AppRole, PostgresServer.AccountsRole)
         );
         Assert.Contains("different", same.Message);
         var other = await Assert.ThrowsAsync<SchemaIncompatibleException>(() =>
-            SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OwnerRole)
+            SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OwnerRole, PostgresServer.AccountsRole)
         );
         Assert.Contains(PostgresServer.OperatorRole, other.Message);
-        // A database from before the operator role records it at its next migration.
-        await database.ExecuteOwnerAsync("UPDATE schema_info SET operator_role = NULL");
-        await SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole);
+        // A database from before each additional role records it at its next migration.
+        await database.ExecuteOwnerAsync("UPDATE schema_info SET operator_role = NULL, accounts_role = NULL");
+        await SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole);
         Assert.Equal(PostgresServer.OperatorRole, await database.ScalarAsync("SELECT operator_role FROM schema_info"));
+        Assert.Equal(PostgresServer.AccountsRole, await database.ScalarAsync("SELECT accounts_role FROM schema_info"));
     }
 }

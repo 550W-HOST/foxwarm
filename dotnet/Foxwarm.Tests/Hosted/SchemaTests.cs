@@ -47,9 +47,9 @@ public sealed class SchemaMigratorTests
         var server = await PostgresServer.SharedAsync();
         await using var database = await server.CreateDatabaseAsync(migrated: false);
         var owner = database.OpenOwner();
-        var first = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole);
+        var first = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole);
         Assert.Equal(SchemaMigrator.Embedded.Select(item => item.Version), first.Select(item => item.Version));
-        var again = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole);
+        var again = await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole);
         Assert.Empty(again);
         Assert.Equal(0L, await database.ScalarAsync("SELECT count(*) FROM tenants"));
         Assert.Equal(0L, await database.ScalarAsync("SELECT count(*) FROM tenant_leases"));
@@ -65,11 +65,11 @@ public sealed class SchemaMigratorTests
         var retirement = SchemaMigrator.Embedded.Where(m => m.Version <= 1203).ToArray();
         await using var db = await (await PostgresServer.SharedAsync()).CreateDatabaseAsync(migrated: false);
         var owner = db.OpenOwner();
-        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, old);
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, old);
         var status = await SchemaMigrator.StatusAsync(db.OpenApp(), retirement);
         Assert.Equal(1203, Assert.Single(status.Pending).Version);
         Assert.NotNull(status.Refusal());
-        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, retirement);
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, retirement);
         await SchemaMigrator.RequireCompatibleAsync(db.OpenApp(), old);
         await SchemaMigrator.RequireCompatibleAsync(db.OpenApp(), retirement);
     }
@@ -82,7 +82,7 @@ public sealed class SchemaMigratorTests
         var results = await Task.WhenAll(
             Enumerable
                 .Range(0, 3)
-                .Select(_ => SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole))
+                .Select(_ => SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole))
         );
         Assert.Equal(SchemaMigrator.Embedded.Count, results.Sum(applied => applied.Count));
         Assert.Equal(
@@ -105,7 +105,7 @@ public sealed class SchemaMigratorTests
         await SchemaMigrator.MigrateAsync(
             owner,
             PostgresServer.AppRole,
-            PostgresServer.OperatorRole,
+            PostgresServer.OperatorRole, PostgresServer.AccountsRole,
             [.. SchemaMigrator.Embedded, compatibleExpansion]
         );
         // A newer, expand-only migration leaves older binaries able to run.
@@ -115,7 +115,7 @@ public sealed class SchemaMigratorTests
         await SchemaMigrator.MigrateAsync(
             owner,
             PostgresServer.AppRole,
-            PostgresServer.OperatorRole,
+            PostgresServer.OperatorRole, PostgresServer.AccountsRole,
             [.. SchemaMigrator.Embedded, compatibleExpansion, contract]
         );
         var error = await Assert.ThrowsAsync<SchemaIncompatibleException>(() =>
@@ -127,7 +127,7 @@ public sealed class SchemaMigratorTests
         var changed = await SchemaMigrator.StatusAsync(database.OpenApp());
         Assert.Contains("differ", changed.Refusal());
         await Assert.ThrowsAsync<SchemaIncompatibleException>(() =>
-            SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole)
+            SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole)
         );
     }
 
@@ -137,11 +137,11 @@ public sealed class SchemaMigratorTests
         var server = await PostgresServer.SharedAsync();
         await using var database = await server.CreateDatabaseAsync();
         var error = await Assert.ThrowsAsync<SchemaIncompatibleException>(() =>
-            SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.OwnerRole, PostgresServer.OperatorRole)
+            SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.OwnerRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole)
         );
         Assert.Contains(PostgresServer.AppRole, error.Message);
         var missing = await Assert.ThrowsAsync<SchemaIncompatibleException>(() =>
-            SchemaMigrator.MigrateAsync(database.OpenOwner(), "foxwarm_no_such_role", PostgresServer.OperatorRole)
+            SchemaMigrator.MigrateAsync(database.OpenOwner(), "foxwarm_no_such_role", PostgresServer.OperatorRole, PostgresServer.AccountsRole)
         );
         Assert.Contains("doesn't exist", missing.Message);
     }

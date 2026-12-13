@@ -80,6 +80,7 @@ internal static partial class SchemaMigrator
             app_role text COLLATE "C" NOT NULL
         );
         ALTER TABLE schema_info ADD COLUMN IF NOT EXISTS operator_role text COLLATE "C";
+        ALTER TABLE schema_info ADD COLUMN IF NOT EXISTS accounts_role text COLLATE "C";
         """;
 
     private static readonly Lazy<IReadOnlyList<SchemaMigration>> embedded = new(LoadEmbedded);
@@ -153,7 +154,7 @@ internal static partial class SchemaMigrator
     /// <summary>
     /// Applies every missing migration as the schema owner, granting runtime privileges to
     /// <paramref name="appRole"/> and operator privileges to <paramref name="operatorRole"/>,
-    /// without provisioning any tenant. Both roles must
+    /// and accounts privileges to <paramref name="accountsRole"/>. All three must
     /// exist and differ; a database keeps the roles it was first migrated with. Returns the
     /// migrations applied by this call.
     /// </summary>
@@ -161,15 +162,17 @@ internal static partial class SchemaMigrator
         PgDatabase owner,
         string appRole,
         string operatorRole,
+        string accountsRole,
         IReadOnlyList<SchemaMigration>? migrations = null,
         CancellationToken token = default
     )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(appRole);
         ArgumentException.ThrowIfNullOrWhiteSpace(operatorRole);
-        if (appRole == operatorRole)
+        ArgumentException.ThrowIfNullOrWhiteSpace(accountsRole);
+        if (appRole == operatorRole || appRole == accountsRole || operatorRole == accountsRole)
             throw new SchemaIncompatibleException(
-                "The runtime and operator database roles must be different roles."
+                "The runtime, operator and accounts database roles must be different roles."
             );
         migrations ??= Embedded;
         var applied = new List<SchemaMigration>();
@@ -194,21 +197,40 @@ internal static partial class SchemaMigrator
                         throw new SchemaIncompatibleException(
                             $"The operator database role {operatorRole} doesn't exist; create it before migrating."
                         );
-                    // A database migrated before the operator role existed records it now.
+                    role.CommandText = """
+                        SELECT NOT (rolsuper OR rolbypassrls OR pg_has_role(rolname,current_user,'MEMBER')
+                            OR pg_has_role(rolname,$2::name,'MEMBER') OR pg_has_role(rolname,$3::name,'MEMBER'))
+                        FROM pg_roles WHERE rolname=$1
+                        """;
+                    role.Parameters[0].Value = accountsRole;
+                    role.Parameters.Add(new NpgsqlParameter<string> { TypedValue = appRole });
+                    role.Parameters.Add(new NpgsqlParameter<string> { TypedValue = operatorRole });
+                    var separate = await role.ExecuteScalarAsync(token).ConfigureAwait(false);
+                    if (separate is null)
+                        throw new SchemaIncompatibleException(
+                            $"The accounts database role {accountsRole} doesn't exist; create it before migrating."
+                        );
+                    if (separate is not true)
+                        throw new SchemaIncompatibleException(
+                            "The accounts role needs NOSUPERUSER NOBYPASSRLS and no membership in the migration, runtime or operator role."
+                        );
+                    // A preexisting installation records new roles at its first upgrade.
                     await using (var insert = new NpgsqlCommand(
-                        "INSERT INTO schema_info (app_role, operator_role) VALUES ($1, $2)"
-                            + " ON CONFLICT (singleton) DO UPDATE SET operator_role = $2"
-                            + " WHERE schema_info.operator_role IS NULL",
+                        "INSERT INTO schema_info (app_role, operator_role, accounts_role) VALUES ($1, $2, $3)"
+                            + " ON CONFLICT (singleton) DO UPDATE SET operator_role = coalesce(schema_info.operator_role,$2),"
+                            + " accounts_role = coalesce(schema_info.accounts_role,$3)"
+                            + " WHERE schema_info.operator_role IS NULL OR schema_info.accounts_role IS NULL",
                         connection,
                         transaction
                     ))
                     {
                         insert.Parameters.Add(new NpgsqlParameter<string> { TypedValue = appRole });
                         insert.Parameters.Add(new NpgsqlParameter<string> { TypedValue = operatorRole });
+                        insert.Parameters.Add(new NpgsqlParameter<string> { TypedValue = accountsRole });
                         await insert.ExecuteNonQueryAsync(token).ConfigureAwait(false);
                     }
                     await using var info = new NpgsqlCommand(
-                        "SELECT app_role, operator_role FROM schema_info",
+                        "SELECT app_role, operator_role, accounts_role FROM schema_info",
                         connection,
                         transaction
                     );
@@ -219,6 +241,10 @@ internal static partial class SchemaMigrator
                     if (recorded != appRole)
                         throw new SchemaIncompatibleException(
                             $"This database grants runtime privileges to {recorded}, not {appRole}."
+                        );
+                    if (reader.GetString(2) != accountsRole)
+                        throw new SchemaIncompatibleException(
+                            $"This database grants accounts privileges to {reader.GetString(2)}, not {accountsRole}."
                         );
                     if (recordedOperator != operatorRole)
                         throw new SchemaIncompatibleException(
@@ -246,13 +272,14 @@ internal static partial class SchemaMigrator
                             return;
                         }
                         await using (var setting = new NpgsqlCommand(
-                            "SELECT set_config('foxwarm.app_role', $1, true), set_config('foxwarm.operator_role', $2, true)",
+                            "SELECT set_config('foxwarm.app_role', $1, true), set_config('foxwarm.operator_role', $2, true), set_config('foxwarm.accounts_role', $3, true)",
                             connection,
                             transaction
                         ))
                         {
                             setting.Parameters.Add(new NpgsqlParameter<string> { TypedValue = appRole });
                             setting.Parameters.Add(new NpgsqlParameter<string> { TypedValue = operatorRole });
+                            setting.Parameters.Add(new NpgsqlParameter<string> { TypedValue = accountsRole });
                             await setting.ExecuteScalarAsync(token).ConfigureAwait(false);
                         }
                         await ExecuteAsync(connection, transaction, migration.Sql, token)

@@ -14,8 +14,15 @@ namespace Foxwarm.Tests.Hosted;
 /// </summary>
 internal static class SchemaLint
 {
+    private static readonly string[] AccountTables =
+    [
+        "accounts", "account_identities", "account_oauth_flows", "account_sessions", "account_applications",
+        "tenant_members", "tenant_member_invites", "account_signin_grants",
+    ];
+
     internal static readonly string[] ClusterTables =
     [
+        .. AccountTables,
         "tenants",
         "replicas",
         "tenant_leases",
@@ -43,7 +50,7 @@ internal static class SchemaLint
     };
 
     // Cluster tables the runtime role mustn't read.
-    private static readonly string[] RuntimeUnreadable = ["operator_credentials", "tenant_auth", "tenant_platform_spend", "operator_blob_gc", "operator_deletions", "operator_object_receipts", "operator_provider_namespaces", "operator_domain_challenges"];
+    private static readonly string[] RuntimeUnreadable = [.. AccountTables, "operator_credentials", "tenant_auth", "tenant_platform_spend", "operator_blob_gc", "operator_deletions", "operator_object_receipts", "operator_provider_namespaces", "operator_domain_challenges"];
 
     private const string ClusterPrivileges = """
         SELECT c.relname, c.relrowsecurity, p.privilege, has_table_privilege(i.app_role, c.oid, p.privilege)
@@ -155,6 +162,25 @@ internal static class SchemaLint
                 if (granted && !allowed)
                     problems.Add($"{table}: the runtime role has {privilege}");
             }
+        }
+        const string unexpectedAccountsAccess = """
+            SELECT DISTINCT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+            CROSS JOIN schema_info i CROSS JOIN pg_attribute a
+            WHERE c.relkind IN ('r','p') AND n.nspname=current_schema() AND c.relname<>ALL($1)
+              AND a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+              AND (has_column_privilege(i.accounts_role,c.oid,a.attnum,'INSERT,UPDATE,REFERENCES')
+                OR has_table_privilege(i.accounts_role,c.oid,'DELETE,TRUNCATE,TRIGGER')
+                OR (has_column_privilege(i.accounts_role,c.oid,a.attnum,'SELECT') AND NOT (
+                    c.relname IN ('schema_migrations','tenant_hostnames')
+                    OR c.relname='schema_info' AND a.attname='accounts_role'
+                    OR c.relname='tenants' AND a.attname IN ('tenant_id','name','state'))))
+            """;
+        await using (var command = new NpgsqlCommand(unexpectedAccountsAccess, connection))
+        {
+            command.Parameters.Add(new NpgsqlParameter<string[]> { TypedValue = AccountTables });
+            await using var reader = await command.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+                problems.Add($"{reader.GetString(0)}: unexpected accounts role privileges");
         }
         await using (var command = new NpgsqlCommand(Collations, connection))
         await using (var reader = await command.ExecuteReaderAsync())

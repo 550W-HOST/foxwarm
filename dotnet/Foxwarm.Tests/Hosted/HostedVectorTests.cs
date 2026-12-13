@@ -200,9 +200,9 @@ public sealed class HostedVectorTests
         // The released pre-Vector migration set has the Archive without its derived tables.
         var previous = SchemaMigrator.Embedded.Where(m => m.Version <= 1203 && m.Version is not (303 or 900)).ToArray();
         await database.ScalarAsync("DROP EXTENSION vector");
-        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, previous);
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, previous);
         await database.ScalarAsync("CREATE EXTENSION vector WITH SCHEMA public");
-        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole);
+        await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole);
         await SchemaMigrator.RequireCompatibleAsync(database.OpenApp(), previous);
         await SchemaMigrator.RequireCompatibleAsync(database.OpenApp(), previous.Where(m => m.Version <= 1202).ToArray());
     }
@@ -213,7 +213,7 @@ public sealed class HostedVectorTests
         var server = await PostgresServer.SharedAsync();
         await using var database = await server.CreateDatabaseAsync(migrated: false);
         await database.ScalarAsync("DROP EXTENSION vector");
-        var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole));
+        var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() => SchemaMigrator.MigrateAsync(database.OpenOwner(), PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole));
         Assert.Contains("CREATE EXTENSION", error.MessageText);
     }
 }

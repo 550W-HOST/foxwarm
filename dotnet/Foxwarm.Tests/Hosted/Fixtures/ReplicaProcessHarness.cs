@@ -184,6 +184,7 @@ internal sealed class ReplicaProcessHarness : IAsyncDisposable
         info.Environment["FOXWARM_MODE"] = "hosted";
         info.Environment["FOXWARM_DATABASE_URL"] = proxy.Route(Database.AppConnectionString);
         info.Environment["FOXWARM_APP_ROLE"] = PostgresServer.AppRole;
+        info.Environment["FOXWARM_ACCOUNTS_ROLE"] = PostgresServer.AccountsRole;
         info.Environment["FOXWARM_OPERATOR_ROLE"] = PostgresServer.OperatorRole;
         info.Environment["FOXWARM_REPLICA_ID"] = name;
         info.Environment["FOXWARM_SCRATCH_DIR"] = Path.Combine(root, "scratch");

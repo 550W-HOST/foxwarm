@@ -250,7 +250,7 @@ public sealed class OperatorBoundaryTests
         await Foxwarm.Hosted.Schema.SchemaMigrator.MigrateAsync(
             owner,
             PostgresServer.AppRole,
-            PostgresServer.OperatorRole,
+            PostgresServer.OperatorRole, PostgresServer.AccountsRole,
             preOperator
         );
         await db.ExecuteOwnerAsync($"WITH t AS (INSERT INTO tenants(name) VALUES ('{PostgresServer.Tenant}') RETURNING tenant_id) INSERT INTO tenant_leases(tenant_id) SELECT tenant_id FROM t");
@@ -261,7 +261,7 @@ public sealed class OperatorBoundaryTests
         await Foxwarm.Hosted.Schema.SchemaMigrator.MigrateAsync(
             owner,
             PostgresServer.AppRole,
-            PostgresServer.OperatorRole
+            PostgresServer.OperatorRole, PostgresServer.AccountsRole
         );
         await registry.HeartbeatAsync("old/boot", default);
         Assert.True(
