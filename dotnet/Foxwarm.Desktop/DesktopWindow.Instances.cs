@@ -8,8 +8,9 @@ using Windows.Foundation;
 
 namespace Foxwarm.Desktop;
 
-// The native instance menu: a flyout with the local instance (and its stop button), the
-// remote instances (each with a remove button) and adding a remote by URL.
+// The native instance menu of one window: a flyout with the local instance (and its stop
+// button), the remote instances (each with a remove button) and adding a remote by URL. Every
+// instance row also opens its instance in a new window, from its own button or with Ctrl-click.
 internal sealed partial class DesktopWindow
 {
     private Flyout? openMenu;
@@ -18,15 +19,16 @@ internal sealed partial class DesktopWindow
     private ElementTheme Theme => frame.Dark ? ElementTheme.Dark : ElementTheme.Light;
 
     /// <summary>
-    /// Opens the menu in <paramref name="owner"/>: below the brand row's rectangle (page
-    /// CSS px, which are the web view's DIPs at its origin), below a button, or at the top
-    /// left where the brand row would be.
+    /// Opens this window's menu in <paramref name="owner"/> (this window, or one of its app
+    /// windows): below the brand row's rectangle (page CSS px, which are the web view's DIPs at
+    /// its origin), below a button, or at the top left where the brand row would be.
     /// </summary>
-    private void OpenInstanceMenu(Window owner, FrameRect? anchor, FrameworkElement? button = null)
+    internal void OpenInstanceMenu(Window owner, FrameRect? anchor, FrameworkElement? button = null)
     {
-        if (exiting || instances is null || dialogOpen || owner.Content is not FrameworkElement root || root.XamlRoot is null)
+        if (Ending || dialogOpen || owner.Content is not FrameworkElement root || root.XamlRoot is null)
             return;
         openMenu?.Hide();
+        var instances = shell.Instances;
         var flyout = new Flyout { ShouldConstrainToRootBounds = false };
         var presenter = new Style(typeof(FlyoutPresenter));
         presenter.Setters.Add(new Setter(FrameworkElement.RequestedThemeProperty, Theme));
@@ -42,28 +44,30 @@ internal sealed partial class DesktopWindow
             XYFocusKeyboardNavigation = XYFocusKeyboardNavigationMode.Enabled,
         };
         AutomationProperties.SetName(panel, "Instances");
-        var running = host is not null && !stoppingLocal;
         Control? current = null;
         panel.Children.Add(MenuRow(
             flyout,
             "\uE80F",
             "Local",
-            instances.Selected is null,
+            Instance is null,
             () => _ = SwitchAsync(null),
-            running ? ("\uE7E8", "Stop local instance", () => _ = StopLocalAsync()) : null
+            () => shell.OpenWindow(new DesktopWindowState(null), this),
+            shell.LocalRunning ? ("\uE7E8", "Stop local instance", () => _ = shell.StopLocalAsync(this)) : null
         ));
-        if (instances.Selected is null)
+        if (Instance is null)
             current = (Control)((Grid)panel.Children[^1]).Children[0];
         foreach (var remote in instances.Remotes)
         {
-            var selected = instances.Selected == remote;
+            var selected = Instance == remote;
             panel.Children.Add(MenuRow(
                 flyout,
                 "\uE774",
                 DesktopInstances.Label(remote),
                 selected,
                 () => _ = SwitchAsync(remote),
-                selected ? null : ("\uE711", "Remove", () => instances.Remove(remote))
+                () => shell.OpenWindow(new DesktopWindowState(remote), this),
+                // A remote that a window shows stays until no window shows it.
+                shell.Shows(remote) ? null : ("\uE711", "Remove", () => shell.RemoveRemote(remote))
             ));
             if (selected)
                 current = (Control)((Grid)panel.Children[^1]).Children[0];
@@ -75,7 +79,7 @@ internal sealed partial class DesktopWindow
             // App resources follow the app theme, not the page's; a neutral divider suits both.
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(0x33, 0x80, 0x80, 0x80)),
         });
-        panel.Children.Add(MenuRow(flyout, "\uE710", "Add remote instance…", null, () => _ = AddRemoteAsync(), null));
+        panel.Children.Add(MenuRow(flyout, "\uE710", "Add remote instance…", null, () => _ = AddRemoteAsync(), null, null));
         flyout.Content = panel;
         flyout.Closed += (_, _) =>
         {
@@ -99,7 +103,8 @@ internal sealed partial class DesktopWindow
 
     /// <summary>
     /// One row: a check for the current instance (null: no check column), the icon and the
-    /// label as one button, and an optional trailing icon button.
+    /// label as one button, then an Open in new window button when the row has
+    /// <paramref name="openNew"/> (also Ctrl-click on the row) and an optional trailing icon button.
     /// </summary>
     private static Grid MenuRow(
         Flyout flyout,
@@ -107,11 +112,13 @@ internal sealed partial class DesktopWindow
         string label,
         bool? selected,
         Action activate,
+        Action? openNew,
         (string Glyph, string Tip, Action Action)? trailing
     )
     {
         var row = new Grid();
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var inner = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         inner.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 12, Width = 16, Opacity = selected == true ? 1 : 0 });
@@ -135,36 +142,44 @@ internal sealed partial class DesktopWindow
         main.Click += (_, _) =>
         {
             flyout.Hide();
-            activate();
+            if (openNew is not null && DesktopNative.ControlDown())
+                openNew();
+            else
+                activate();
         };
         row.Children.Add(main);
+        if (openNew is not null)
+            row.Children.Add(IconButton(flyout, "\uE8A7", "Open in new window", openNew, column: 1));
         if (trailing is { } action)
-        {
-            var button = new Button
-            {
-                Content = new FontIcon { Glyph = action.Glyph, FontSize = 14 },
-                Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-                BorderThickness = new Thickness(0),
-                Padding = new Thickness(9),
-                Margin = new Thickness(2, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            ToolTipService.SetToolTip(button, action.Tip);
-            AutomationProperties.SetName(button, action.Tip);
-            button.Click += (_, _) =>
-            {
-                flyout.Hide();
-                action.Action();
-            };
-            Grid.SetColumn(button, 1);
-            row.Children.Add(button);
-        }
+            row.Children.Add(IconButton(flyout, action.Glyph, action.Tip, action.Action, column: 2));
         return row;
+    }
+
+    private static Button IconButton(Flyout flyout, string glyph, string tip, Action action, int column)
+    {
+        var button = new Button
+        {
+            Content = new FontIcon { Glyph = glyph, FontSize = 14 },
+            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
+            BorderThickness = new Thickness(0),
+            Padding = new Thickness(9),
+            Margin = new Thickness(2, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        ToolTipService.SetToolTip(button, tip);
+        AutomationProperties.SetName(button, tip);
+        button.Click += (_, _) =>
+        {
+            flyout.Hide();
+            action();
+        };
+        Grid.SetColumn(button, column);
+        return button;
     }
 
     private async Task AddRemoteAsync()
     {
-        if (instances is null || Content.XamlRoot is null || dialogOpen || exiting)
+        if (Content.XamlRoot is null || dialogOpen || Ending)
             return;
         var input = new TextBox
         {
@@ -215,20 +230,20 @@ internal sealed partial class DesktopWindow
         {
             dialogOpen = false;
         }
-        if (result == ContentDialogResult.Primary && url is not null && !exiting)
-            await SwitchAsync(instances.Add(url));
+        if (result == ContentDialogResult.Primary && url is not null && !Ending)
+            await SwitchAsync(shell.Instances.Add(url));
     }
 
-    private async Task<bool> ConfirmStopAsync(int running)
+    internal async Task<bool> ConfirmStopAsync(string detail)
     {
-        if (Content.XamlRoot is null || dialogOpen)
+        if (Content.XamlRoot is null || dialogOpen || Ending)
             return false;
         var dialog = new ContentDialog
         {
             XamlRoot = Content.XamlRoot,
             RequestedTheme = Theme,
             Title = "Stop the local instance?",
-            Content = new TextBlock { Text = DesktopInstances.RunningSessionsText(running), TextWrapping = TextWrapping.Wrap },
+            Content = new TextBlock { Text = detail, TextWrapping = TextWrapping.Wrap },
             PrimaryButtonText = "Stop",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,

@@ -117,10 +117,12 @@ Desktop startup does not enable it.
 
 ## Window and tray
 
-Closing the window hides it to the tray. Double-click the fox tray icon or use
-**Open** to restore it. Started with `--tray`, as the sign-in start is, the app
-runs Main with only the tray icon; the window and WebView2 start when it is first
-opened. The icon returns if Explorer recreates the taskbar while Foxwarm is
+Each window shows its own instance; the instance menu's **Open in new window**
+button, or Ctrl-click on a row, opens another one. The open windows reopen at the
+next start. Closing the main (first) window hides it to the tray; other windows
+close. Double-click the fox tray icon or use **Open** to restore the main window.
+Started with `--tray`, as the sign-in start is, the app runs Main with only the
+tray icon; the windows and WebView2 start when it is first opened. The icon returns if Explorer recreates the taskbar while Foxwarm is
 running. Use **Exit** to stop the app and backend. Starting the app again while
 it runs shows the running window instead of starting another backend; a further
 `--tray` start leaves it as it is. The single-instance lock applies to the same

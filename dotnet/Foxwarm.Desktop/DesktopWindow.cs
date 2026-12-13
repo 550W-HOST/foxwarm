@@ -1,19 +1,18 @@
-using System.Net.Http.Json;
-using System.Text.Json.Nodes;
-using Foxwarm.Models;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Windowing;
+using Windows.Graphics;
 
 namespace Foxwarm.Desktop;
 
 /// <summary>
-/// The main window. It shows the selected instance ([D-desktop-instances]): the local
-/// instance, whose Main runs in this process and starts on demand, or a remote instance the
-/// app only browses. A native message with actions replaces the page while an instance
-/// starts, is stopped or can't be reached.
+/// An instance window. It shows its own instance ([D-desktop-instances]): the local instance,
+/// whose Main runs in this process and starts on demand, or a remote instance the app only
+/// browses. Its brand-row menu switches only this window, and the app windows its pages open
+/// belong to it. A native message with actions replaces the page while an instance starts, is
+/// stopped or can't be reached. The main window hides to the notification area when closed;
+/// other instance windows close.
 /// </summary>
 internal sealed partial class DesktopWindow : Window
 {
@@ -40,113 +39,209 @@ internal sealed partial class DesktopWindow : Window
         Spacing = 8,
     };
     private readonly WebView2 view = new() { Visibility = Visibility.Collapsed };
-    private readonly DesktopNative native;
+    private readonly DesktopShell shell;
     private readonly DesktopFrame frame;
     private readonly SemaphoreSlim switching = new(1, 1);
-    private string data = "";
-    private DesktopInstances? instances;
     private CoreWebView2? core;
     private DesktopWebViews? webViews;
-    private Task startup = Task.CompletedTask;
-    // WebView2 starts once the window is first shown; a sign-in start runs only Main until then.
-    private readonly TaskCompletionSource shown = new();
-    private bool exiting;
     // Incremented by every switch, so that a slower earlier one doesn't navigate afterwards.
     private int generation;
     // The instance the web view shows (its scope).
     private Uri? shownScope;
+    // A saved maximized window is maximized when it is first shown.
+    private bool maximizeOnShow;
+    private bool viewClosed;
 
-    internal DesktopWindow()
+    internal DesktopWindow(DesktopShell shell, Uri? instance, bool isMain)
     {
+        this.shell = shell;
+        Instance = instance;
+        IsMain = isMain;
         Title = "Foxwarm";
         placeholder.Children.Add(status);
         placeholder.Children.Add(actions);
         content.Children.Add(view);
         content.Children.Add(placeholder);
         Content = content;
-        native = new DesktopNative(this, OpenWindow, ExitApplication, Shutdown, OpenInstanceMenuFromTray);
         frame = new DesktopFrame(this, view, IsAppUri, DesktopWindowFrame.WebUi, anchor => OpenInstanceMenu(this, anchor));
-        // The fallback entry, also for a page without the brand row (an older WebUI, an error
-        // page). A hot key while the window is active: the web view keeps key presses from XAML
-        // keyboard accelerators.
-        Activated += (_, e) => native.ActivateShortcut(e.WindowActivationState != WindowActivationState.Deactivated);
-        AppWindow.Closing += (_, e) =>
+        Activated += (_, e) => shell.WindowActivated(this, e.WindowActivationState != WindowActivationState.Deactivated);
+        AppWindow.Changed += (_, e) =>
         {
-            e.Cancel = true;
-            if (!exiting)
-                AppWindow.Hide();
+            if (e.DidPositionChange || e.DidSizeChange || e.DidPresenterChange)
+                shell.ScheduleSave();
+        };
+        if (isMain)
+        {
+            // The main window hides to the notification area; only Exit closes it.
+            AppWindow.Closing += (_, e) =>
+            {
+                e.Cancel = true;
+                if (!shell.Exiting)
+                    AppWindow.Hide();
+            };
+            return;
+        }
+        // Its first switch, right after the web view is created, says what it opens.
+        status.Text = "";
+        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Foxwarm.ico"));
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            var scale = DesktopNative.Scale(this);
+            presenter.PreferredMinimumWidth = (int)Math.Round(DesktopNative.MinimumWidth * scale);
+            presenter.PreferredMinimumHeight = (int)Math.Round(DesktopNative.MinimumHeight * scale);
+        }
+        DesktopNative.PlaceDefault(this);
+        Closed += (_, _) =>
+        {
+            IsClosed = true;
+            // Its app windows belong to it.
+            webViews?.CloseAll();
+            CloseView();
+            shell.WindowClosed(this);
         };
     }
 
-    internal void Start(bool tray)
+    /// <summary>The first instance window; it hides instead of closing.</summary>
+    internal bool IsMain { get; }
+
+    /// <summary>The instance this window shows: null for the local instance, or a listed remote.</summary>
+    internal Uri? Instance { get; private set; }
+
+    /// <summary>
+    /// Whether the window shows that the local instance is stopped or couldn't start; the next
+    /// successful start of local Main opens it again.
+    /// </summary>
+    internal bool WaitingForLocal { get; private set; }
+
+    internal bool IsClosed { get; private set; }
+
+    /// <summary>The window's startup (web view, first switch); Exit waits for it.</summary>
+    internal Task Startup { get; set; } = Task.CompletedTask;
+
+    private bool Ending => shell.Exiting || IsClosed;
+
+    /// <summary>The instance and frame to reopen at the next launch.</summary>
+    internal DesktopWindowState State()
     {
-        if (!tray)
-        {
-            Activate();
-            shown.TrySetResult();
-        }
-        startup = StartAsync();
+        var (bounds, maximized) = DesktopNative.Placement(this);
+        return new DesktopWindowState(Instance, bounds, maximized);
     }
 
-    private async Task StartAsync()
+    /// <summary>Puts a saved window where it was, if that is still on a display.</summary>
+    internal void Place(DesktopWindowState state)
+    {
+        if (state.Frame is not { } saved || !DesktopNative.OnDisplay(saved))
+            return;
+        AppWindow.MoveAndResize(new RectInt32(
+            (int)Math.Round(saved.X),
+            (int)Math.Round(saved.Y),
+            (int)Math.Round(saved.Width),
+            (int)Math.Round(saved.Height)
+        ));
+        maximizeOnShow = state.Maximized;
+    }
+
+    /// <summary>
+    /// A new window, cascaded from <paramref name="opener"/>'s restored rectangle inside the work
+    /// area: the opener's size, smaller where the cascade would leave the work area (down to the
+    /// minimum size), so that the opener's edge still shows.
+    /// </summary>
+    internal void PlaceAfter(DesktopWindow opener)
+    {
+        var work = DisplayArea.GetFromWindowId(opener.AppWindow.Id, DisplayAreaFallback.Nearest).WorkArea;
+        var (bounds, _) = DesktopNative.Placement(opener);
+        var scale = DesktopNative.Scale(opener);
+        var cascade = Math.Round(DesktopNavigation.Cascade * scale);
+        var left = bounds?.X ?? opener.AppWindow.Position.X;
+        var top = bounds?.Y ?? opener.AppWindow.Position.Y;
+        var width = Math.Min(
+            Math.Min(bounds?.Width ?? opener.AppWindow.Size.Width, work.Width),
+            Math.Max(Math.Round(DesktopNative.MinimumWidth * scale), work.X + work.Width - left - cascade)
+        );
+        var height = Math.Min(
+            Math.Min(bounds?.Height ?? opener.AppWindow.Size.Height, work.Height),
+            Math.Max(Math.Round(DesktopNative.MinimumHeight * scale), work.Y + work.Height - top - cascade)
+        );
+        var (x, y) = DesktopNavigation.WindowPosition(
+            left,
+            top,
+            width,
+            height,
+            work.X,
+            work.Y,
+            work.Width,
+            work.Height,
+            cascade
+        );
+        AppWindow.MoveAndResize(new RectInt32((int)x, (int)y, (int)width, (int)height));
+    }
+
+    internal void Show()
+    {
+        if (Ending)
+            return;
+        AppWindow.Show();
+        if (AppWindow.Presenter is OverlappedPresenter presenter)
+        {
+            if (maximizeOnShow)
+                presenter.Maximize();
+            else if (presenter.State == OverlappedPresenterState.Minimized)
+                presenter.Restore();
+            maximizeOnShow = false;
+        }
+        Activate();
+        DesktopNative.Foreground(this);
+    }
+
+    /// <summary>Creates the web view and shows the window's instance; false if that failed.</summary>
+    internal async Task<bool> StartAsync()
     {
         try
         {
-            data = Path.GetFullPath(
-                Environment.GetEnvironmentVariable("FOXWARM_DATA_DIR")
-                    ?? Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "Foxwarm",
-                        "Desktop",
-                        "data"
-                    )
-            );
-            instances = DesktopInstances.Load(data);
-            // Local Main starts at launch only when the local instance is selected.
-            if (instances.Selected is null)
-                await EnsureLocalAsync();
-            if (exiting)
-                return;
-            await shown.Task;
-            if (exiting)
-                return;
-            var environment = await CoreWebView2Environment.CreateWithOptionsAsync(
-                null, Path.Combine(data, "webview2"), null
-            );
-            if (exiting)
-                return;
+            var environment = await shell.EnvironmentAsync();
+            // The frame needs the window's XAML root, which a window just shown doesn't have yet.
+            if (content.XamlRoot is null)
+            {
+                var loaded = new TaskCompletionSource();
+                content.Loaded += (_, _) => loaded.TrySetResult();
+                await loaded.Task;
+            }
+            if (Ending)
+                return true;
             await view.EnsureCoreWebView2Async(environment);
-            if (exiting)
-                return;
+            if (Ending)
+                return true;
             core = view.CoreWebView2;
+            shell.UseProfile(environment, core);
             // The scope is set for real by the first switch, before the first navigation.
-            webViews = new DesktopWebViews(environment, new Uri("http://127.0.0.1/"))
+            webViews = new DesktopWebViews(environment, new Uri("http://127.0.0.1/"), shell.Downloads)
             {
                 InstanceMenu = (window, anchor) => OpenInstanceMenu(window, anchor),
             };
             webViews.Configure(core, this);
             // The frame's one-way messages are the only page-to-host channel.
             await frame.InstallAsync(core, webViews.Scope);
-            if (exiting)
-                return;
+            if (Ending)
+                return true;
             core.NavigationCompleted += (_, e) => NavigationCompleted(e);
-            await SwitchAsync(instances.Selected, retry: false);
+            await SwitchAsync(Instance, retry: false);
+            return true;
         }
         catch (Exception error)
         {
-            if (!exiting)
+            if (!Ending)
                 ShowMessage(
                     error.HResult == unchecked((int)0x80070002)
                         ? "Microsoft Edge WebView2 Runtime is required. Install the Evergreen x64 Runtime, then restart Foxwarm."
                         : "Foxwarm could not start.\n\n" + error.Message + "\n\nExit from the tray before trying again."
                 );
-            await StopLocalHostAsync();
+            return false;
         }
     }
 
     private void NavigationCompleted(CoreWebView2NavigationCompletedEventArgs e)
     {
-        if (exiting || shownScope is null || core is null)
+        if (Ending || shownScope is null || core is null)
             return;
         if (e.IsSuccess)
         {
@@ -161,43 +256,49 @@ internal sealed partial class DesktopWindow : Window
             return;
         var scope = shownScope;
         ShowMessage(
-            IsLocal(scope) ? "Foxwarm could not open." : DesktopInstances.Label(scope) + " could not be reached.",
-            ("Try again", () => _ = SwitchAsync(instances?.Selected)),
+            shell.IsLocal(scope) ? "Foxwarm could not open." : DesktopInstances.Label(scope) + " could not be reached.",
+            ("Try again", () => _ = SwitchAsync(Instance)),
             ("Switch instance", null)
         );
     }
 
     /// <summary>
-    /// Shows the selected instance: starts local Main on demand, closes the previous
-    /// instance's app windows and moves the scope before navigating.
+    /// Shows an instance in this window: starts local Main on demand, closes this window's app
+    /// windows and moves its scope before navigating.
     /// </summary>
-    private async Task SwitchAsync(Uri? remote, bool retry = true)
+    internal async Task SwitchAsync(Uri? remote, bool retry = true)
     {
-        if (exiting || core is null || webViews is null || instances is null)
+        if (Ending || core is null || webViews is null)
             return;
         var current = ++generation;
         await switching.WaitAsync();
         try
         {
-            if (current != generation || exiting)
+            if (current != generation || Ending)
                 return;
-            instances.Select(remote);
+            WaitingForLocal = false;
+            if (Instance != remote)
+            {
+                Instance = remote;
+                shell.SaveWindows();
+            }
             webViews.CloseWindows();
             Uri target;
             if (remote is null)
             {
-                if (local is null)
+                if (!shell.LocalStarted)
                     ShowMessage("Starting Foxwarm…");
-                var endpoint = await EnsureLocalAsync(retry);
-                if (current != generation || exiting)
+                var endpoint = await shell.EnsureLocalAsync(core, retry);
+                if (current != generation || Ending)
                     return;
                 if (endpoint is null)
                 {
                     ShowMessage(
-                        "Foxwarm could not start.\n\n" + localError,
+                        "Foxwarm could not start.\n\n" + shell.LocalError,
                         ("Try again", () => _ = SwitchAsync(null)),
                         ("Switch instance", null)
                     );
+                    WaitingForLocal = true;
                     return;
                 }
                 target = endpoint;
@@ -205,20 +306,20 @@ internal sealed partial class DesktopWindow : Window
             else
                 target = remote;
             if (shownScope != target || view.Visibility != Visibility.Visible)
-                ShowMessage(IsLocal(target) ? "Opening Foxwarm…" : "Opening " + DesktopInstances.Label(target) + "…");
+                ShowMessage(shell.IsLocal(target) ? "Opening Foxwarm…" : "Opening " + DesktopInstances.Label(target) + "…");
             shownScope = target;
             webViews.Scope = target;
             await frame.SetScopeAsync(target);
-            if (current != generation || exiting)
+            if (current != generation || Ending)
                 return;
             core.Navigate(target.AbsoluteUri);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException)
         {
-            if (current == generation && !exiting)
+            if (current == generation && !Ending)
                 ShowMessage(
                     "Foxwarm could not open.\n\n" + error.Message,
-                    ("Try again", () => _ = SwitchAsync(instances.Selected)),
+                    ("Try again", () => _ = SwitchAsync(Instance)),
                     ("Switch instance", null)
                 );
         }
@@ -226,6 +327,29 @@ internal sealed partial class DesktopWindow : Window
         {
             switching.Release();
         }
+    }
+
+    /// <summary>Local Main is stopping: closes this window's app windows and shows that; returns the switch generation.</summary>
+    internal int BeginLocalStop()
+    {
+        var current = ++generation;
+        webViews?.CloseWindows();
+        ShowMessage("Stopping the local instance…");
+        core?.Navigate("about:blank");
+        return current;
+    }
+
+    /// <summary>Local Main stopped; unless the window switched meanwhile, it offers to start it again.</summary>
+    internal void LocalStopped(int stopping)
+    {
+        if (stopping != generation || Ending)
+            return;
+        ShowMessage(
+            "The local instance is stopped.",
+            ("Start", () => _ = SwitchAsync(null)),
+            ("Switch instance", null)
+        );
+        WaitingForLocal = true;
     }
 
     private bool IsAppUri(string text) => webViews is not null && webViews.IsAppUri(text);
@@ -236,6 +360,7 @@ internal sealed partial class DesktopWindow : Window
     /// </summary>
     private void ShowMessage(string text, params (string Label, Action? Action)[] buttons)
     {
+        WaitingForLocal = false;
         view.Visibility = Visibility.Collapsed;
         placeholder.Visibility = Visibility.Visible;
         status.Text = text;
@@ -256,80 +381,26 @@ internal sealed partial class DesktopWindow : Window
         frame.Reset();
     }
 
-    private void OpenInstanceMenuFromTray()
+    /// <summary>Exit: closes this window's app windows, refuses new ones and says so.</summary>
+    internal void BeginExit()
     {
-        OpenWindow();
-        OpenInstanceMenu(this, null);
-    }
-
-    internal void OpenWindow()
-    {
-        if (exiting)
-            return;
-        AppWindow.Show();
-        if (AppWindow.Presenter is OverlappedPresenter presenter)
-            presenter.Restore();
-        Activate();
-        native.Foreground();
-        shown.TrySetResult();
-    }
-
-    internal async void ExitApplication()
-    {
-        if (exiting)
-            return;
-        exiting = true;
-        shown.TrySetResult();
+        openMenu?.Hide();
         webViews?.CloseAll();
         ShowMessage("Closing Foxwarm…");
-        try
-        {
-            await startup;
-            view.Close();
-            await StopLocalHostAsync();
-        }
-        finally
-        {
-            native.Dispose();
-            Application.Current.Exit();
-        }
     }
 
-    private void Shutdown()
+    internal void CloseView()
     {
-        exiting = true;
-        // Windows shutdown must not wait on startup's UI continuation or veto sign-out.
-        if (host is { } running)
-            Task.Run(async () => await running.DisposeAsync()).GetAwaiter().GetResult();
-        webViews?.CloseAll();
+        if (viewClosed)
+            return;
+        viewClosed = true;
         view.Close();
-        native.Dispose();
     }
 
-    private async Task AuthenticateAsync(Uri endpoint, string token)
+    /// <summary>Windows shutdown: no messages, nothing awaited.</summary>
+    internal void CloseForShutdown()
     {
-        using var handler = new HttpClientHandler
-        {
-            UseCookies = false,
-            AllowAutoRedirect = false,
-            UseProxy = false,
-        };
-        using var client = new HttpClient(handler) { BaseAddress = endpoint };
-        using var response = await client.PostAsJsonAsync(
-            "api/auth", new JsonObject { ["token"] = token }, MainJsonContext.Text.JsonObject
-        );
-        response.EnsureSuccessStatusCode();
-        var auth = DesktopAuthCookie.For(endpoint, token, DateTimeOffset.UtcNow);
-        var cookie = core!.CookieManager.CreateCookie(
-            DesktopAuthCookie.Name,
-            auth.Value,
-            auth.Domain,
-            auth.Path
-        );
-        cookie.IsHttpOnly = true;
-        cookie.IsSecure = auth.Secure;
-        cookie.SameSite = Enum.Parse<CoreWebView2CookieSameSiteKind>(DesktopAuthCookie.SameSite);
-        cookie.Expires = auth.Expires.ToUnixTimeSeconds();
-        core.CookieManager.AddOrUpdateCookie(cookie);
+        webViews?.CloseAll();
+        CloseView();
     }
 }

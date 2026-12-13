@@ -69,7 +69,7 @@ public sealed partial class DesktopApplication : Application
     private readonly bool tray;
     private readonly WaitHandle openRequests;
     private readonly WaitHandle exitRequests;
-    private DesktopWindow? window;
+    private DesktopShell? shell;
     private RegisteredWaitHandle? openRequest;
     private RegisteredWaitHandle? exitRequest;
 
@@ -83,19 +83,19 @@ public sealed partial class DesktopApplication : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var window = new DesktopWindow();
-        this.window = window;
-        window.Start(tray);
+        var shell = new DesktopShell();
+        this.shell = shell;
+        shell.Start(tray);
         openRequest = ThreadPool.RegisterWaitForSingleObject(
             openRequests,
-            (_, _) => window.DispatcherQueue.TryEnqueue(window.OpenWindow),
+            (_, _) => shell.Dispatcher.TryEnqueue(shell.OpenMain),
             null,
             Timeout.Infinite,
             executeOnlyOnce: false
         );
         exitRequest = ThreadPool.RegisterWaitForSingleObject(
             exitRequests,
-            (_, _) => window.DispatcherQueue.TryEnqueue(window.ExitApplication),
+            (_, _) => shell.Dispatcher.TryEnqueue(shell.ExitApplication),
             null,
             Timeout.Infinite,
             executeOnlyOnce: true

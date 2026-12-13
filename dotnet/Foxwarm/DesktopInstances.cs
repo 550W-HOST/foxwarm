@@ -4,10 +4,18 @@ using System.Text.Json.Nodes;
 namespace Foxwarm;
 
 /// <summary>
+/// An instance window to reopen at the next launch: the instance it shows (null for the local
+/// instance) and its frame, if known. The frame is in the platform's own screen units: on
+/// Windows the restored window rectangle in physical pixels as the window placement reports it,
+/// on macOS the window frame in points with the origin at the bottom left.
+/// </summary>
+internal sealed record DesktopWindowState(Uri? Instance, FrameRect? Frame = null, bool Maximized = false);
+
+/// <summary>
 /// The Desktop hosts' instances: the local instance, whose Main runs inside the app, and the
 /// remote instances the user added by URL, for which the app is only a browser shell. The
-/// host owns the list and the selection in its settings file in the Desktop data directory,
-/// outside Main's configuration. Pages can neither read nor change it.
+/// host owns the list and its instance windows in its settings file in the Desktop data
+/// directory, outside Main's configuration. Pages can neither read nor change it.
 /// </summary>
 internal sealed class DesktopInstances
 {
@@ -15,18 +23,24 @@ internal sealed class DesktopInstances
     private const string Local = "local";
     private readonly string? path;
     private readonly List<Uri> remotes = [];
+    private readonly List<DesktopWindowState> windows = [];
 
     private DesktopInstances(string? path) => this.path = path;
 
     /// <summary>Remote instances in the order they were added, each normalized by <see cref="Normalize"/>.</summary>
     internal IReadOnlyList<Uri> Remotes => remotes;
 
-    /// <summary>The selected remote, or null when the local instance is selected.</summary>
-    internal Uri? Selected { get; private set; }
+    /// <summary>
+    /// The instance windows to open, the main window first; never empty. Each instance is the
+    /// local one (null) or a listed remote.
+    /// </summary>
+    internal IReadOnlyList<DesktopWindowState> Windows => windows;
 
     /// <summary>
     /// Reads the settings file in a Desktop data directory. A missing or unreadable file
-    /// selects the local instance with no remotes; invalid entries are skipped.
+    /// opens one window on the local instance, with no remotes; invalid entries are skipped. A
+    /// file without a window list (written before 2026-12-14) opens one window on its
+    /// <c>selected</c> instance.
     /// </summary>
     internal static DesktopInstances Load(string dataRoot)
     {
@@ -39,6 +53,7 @@ internal sealed class DesktopInstances
         {
             // Missing or unreadable: the defaults.
         }
+        instances.EnsureWindow();
         return instances;
     }
 
@@ -47,7 +62,15 @@ internal sealed class DesktopInstances
     {
         var instances = new DesktopInstances(null);
         instances.Read(json);
+        instances.EnsureWindow();
         return instances;
+    }
+
+    // The main window always opens, on the local instance unless the file says otherwise.
+    private void EnsureWindow()
+    {
+        if (windows.Count == 0)
+            windows.Add(new DesktopWindowState(null));
     }
 
     private void Read(string json)
@@ -73,13 +96,39 @@ internal sealed class DesktopInstances
                     && !remotes.Contains(url)
                 )
                     remotes.Add(url);
+        if (settings["windows"] is JsonArray saved)
+            foreach (var item in saved)
+                if (item is JsonObject window && window["instance"] is JsonValue instance && instance.TryGetValue<string>(out var choice))
+                    windows.Add(new DesktopWindowState(
+                        Listed(choice),
+                        ReadFrame(window["frame"]),
+                        window["maximized"] is JsonValue maximized && maximized.TryGetValue<bool>(out var flag) && flag
+                    ));
+        // A file from before the window list: its selected instance in one window.
         if (
-            settings["selected"] is JsonValue selected
-            && selected.TryGetValue<string>(out var choice)
-            && choice != Local
-            && Normalize(choice) is { } chosen
+            windows.Count == 0
+            && settings["selected"] is JsonValue selected
+            && selected.TryGetValue<string>(out var old)
         )
-            Selected = remotes.FirstOrDefault(remote => remote == chosen);
+            windows.Add(new DesktopWindowState(Listed(old)));
+    }
+
+    // "local", or a URL of the list; anything else shows the local instance.
+    private Uri? Listed(string choice) =>
+        choice != Local && Normalize(choice) is { } url ? remotes.FirstOrDefault(remote => remote == url) : null;
+
+    private static FrameRect? ReadFrame(JsonNode? node)
+    {
+        if (node is not JsonArray { Count: 4 } numbers)
+            return null;
+        Span<double> values = stackalloc double[4];
+        for (var index = 0; index < 4; index++)
+        {
+            if (numbers[index] is not JsonValue number || !number.TryGetValue<double>(out var value) || !double.IsFinite(value))
+                return null;
+            values[index] = value;
+        }
+        return values[2] > 0 && values[3] > 0 ? new FrameRect(values[0], values[1], values[2], values[3]) : null;
     }
 
     internal string ToJson()
@@ -87,17 +136,33 @@ internal sealed class DesktopInstances
         var list = new JsonArray();
         foreach (var remote in remotes)
             list.Add((JsonNode)new JsonObject { ["url"] = remote.AbsoluteUri });
+        var saved = new JsonArray();
+        foreach (var window in Windows)
+        {
+            var item = new JsonObject { ["instance"] = window.Instance?.AbsoluteUri ?? Local };
+            if (window.Frame is { } frame)
+                item["frame"] = new JsonArray(frame.X, frame.Y, frame.Width, frame.Height);
+            if (window.Maximized)
+                item["maximized"] = true;
+            saved.Add((JsonNode)item);
+        }
         return new JsonObject
         {
-            ["selected"] = Selected?.AbsoluteUri ?? Local,
             ["remotes"] = list,
+            ["windows"] = saved,
         }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
-    /// <summary>Selects a remote of the list, or the local instance for null.</summary>
-    internal void Select(Uri? remote)
+    /// <summary>
+    /// Replaces the instance windows to reopen, the main window first. An instance that isn't
+    /// listed shows the local instance.
+    /// </summary>
+    internal void SaveWindows(IEnumerable<DesktopWindowState> current)
     {
-        Selected = remote is null ? null : remotes.FirstOrDefault(item => item == remote);
+        windows.Clear();
+        foreach (var window in current)
+            windows.Add(window.Instance is { } remote && !remotes.Contains(remote) ? window with { Instance = null } : window);
+        EnsureWindow();
         Save();
     }
 
@@ -113,13 +178,14 @@ internal sealed class DesktopInstances
         return normalized;
     }
 
-    /// <summary>Removes a remote; removing the selected one selects the local instance.</summary>
+    /// <summary>Removes a remote; a saved window that showed it shows the local instance.</summary>
     internal void Remove(Uri url)
     {
         if (!remotes.Remove(url))
             return;
-        if (Selected == url)
-            Selected = null;
+        for (var index = 0; index < windows.Count; index++)
+            if (windows[index].Instance == url)
+                windows[index] = windows[index] with { Instance = null };
         Save();
     }
 
@@ -190,6 +256,23 @@ internal sealed class DesktopInstances
             _ => running.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 + " Sessions are running. They pause now and continue when the local instance starts again.",
         };
+
+    /// <summary>
+    /// The stop confirmation's detail when it is asked in one window: the other instance windows
+    /// that show the local instance (they show it as stopped afterwards), then the running Sessions.
+    /// </summary>
+    internal static string StopLocalText(int running, int otherWindows, bool shownHere)
+    {
+        var windows = otherWindows switch
+        {
+            <= 0 => "",
+            1 => shownHere ? "It is also open in another window. " : "It is open in another window. ",
+            _ => (shownHere ? "It is also open in " : "It is open in ")
+                + otherWindows.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " other windows. ",
+        };
+        return windows + RunningSessionsText(running);
+    }
 
     /// <summary>The menu's name for a remote: its host, port and base path, as typed.</summary>
     internal static string Label(Uri url)

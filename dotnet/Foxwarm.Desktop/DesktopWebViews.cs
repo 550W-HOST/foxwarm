@@ -5,21 +5,20 @@ using Microsoft.Web.WebView2.Core;
 namespace Foxwarm.Desktop;
 
 /// <summary>
-/// The web views of every Desktop window share one WebView2 environment and profile, so
-/// cookies and storage carry over (each origin keeps its own), and one policy
-/// (<see cref="DesktopNavigation"/>): the selected instance's scope stays in the app, a
-/// new-window request in it opens an app window that keeps <c>window.opener</c>, and other
-/// web pages go to the default browser.
+/// The web views of one instance window and the app windows its pages open. Every Desktop
+/// window shares one WebView2 environment and profile, so cookies and storage carry over (each
+/// origin keeps its own), and one policy (<see cref="DesktopNavigation"/>) applied to the
+/// instance window's scope: the scope stays in the app, a new-window request in it opens an app
+/// window that keeps <c>window.opener</c>, and other web pages go to the default browser.
 /// </summary>
-internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri scope)
+internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri scope, DesktopDownloads downloads)
 {
     private readonly List<DesktopPopupWindow> popups = [];
-    private readonly DesktopDownloads downloads = new();
     private bool closing;
 
     internal CoreWebView2Environment Environment => environment;
 
-    /// <summary>The selected instance: its origin and base path. Switching closes the app windows first.</summary>
+    /// <summary>The instance window's instance: its origin and base path. Switching closes its app windows first.</summary>
     internal Uri Scope
     {
         get => scope;
@@ -59,7 +58,6 @@ internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri s
         {
             profile = core.Profile;
             AllowDownloads();
-            DesktopDownloads.UseFolder(profile, Path.Combine(environment.UserDataFolder, "Downloads"));
         }
         core.NavigationStarting += (_, e) =>
         {
@@ -91,15 +89,14 @@ internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri s
         };
     }
 
-    /// <summary>Closes every app window except the main one and refuses new ones (Exit, shutdown).</summary>
+    /// <summary>Closes the app windows and refuses new ones (the instance window closes, Exit, shutdown).</summary>
     internal void CloseAll()
     {
         closing = true;
-        downloads.Close();
         CloseWindows();
     }
 
-    /// <summary>Closes every app window except the main one, e.g. before switching instances.</summary>
+    /// <summary>Closes the app windows, e.g. before switching instances.</summary>
     internal void CloseWindows()
     {
         foreach (var popup in popups.ToArray())
