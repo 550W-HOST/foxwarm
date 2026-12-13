@@ -69,12 +69,18 @@ internal sealed partial class WebUIChannel
                         );
                         var mime =
                             WebUiDownloadSignatures.Text(context.Request.Query, "preview") == "1"
-                                ? WebUiDownloadSignatures.RasterMime(path)
+                                ? WebUiDownloadSignatures.PreviewMime(path)
                                 : null;
                         DownloadDisposition(context.Response, filename, mime is not null);
                         context.Response.Headers.XContentTypeOptions = "nosniff";
                         context.Response.Headers.CacheControl = "private, no-cache";
-                        return Results.File(stream, mime ?? "application/octet-stream");
+                        // Byte ranges let media players seek (WebKit requires them for video)
+                        // and let a download resume.
+                        return Results.File(
+                            stream,
+                            mime ?? "application/octet-stream",
+                            enableRangeProcessing: true
+                        );
                     }
                     catch (Exception error)
                         when (error is FileNotFoundException or DirectoryNotFoundException)

@@ -174,4 +174,67 @@ public sealed class WebUiDownloadTests
             Assert.Equal("attachment", file.Content.Headers.ContentDisposition!.DispositionType);
         }
     }
+
+    [Fact]
+    public async Task Path_download_serves_byte_ranges_and_inline_media_previews()
+    {
+        await using var f = await Fixture.Create();
+        var bytes = Enumerable.Range(0, 4096).Select(index => (byte)(index * 7)).ToArray();
+        var clip = Path.Combine(f.Work, "clip.webm");
+        await File.WriteAllBytesAsync(clip, bytes);
+        var url = "download" + QueryString.Create("path", clip).Add("preview", "1");
+
+        using var range = new HttpRequestMessage(HttpMethod.Get, url);
+        range.Headers.Add("Range", "bytes=1000-1999");
+        using var partial = await f.Admin.SendAsync(range);
+        Assert.Equal(HttpStatusCode.PartialContent, partial.StatusCode);
+        Assert.Equal("bytes", partial.Headers.AcceptRanges.Single());
+        Assert.Equal("bytes 1000-1999/4096", partial.Content.Headers.ContentRange!.ToString());
+        Assert.Equal(bytes[1000..2000], await partial.Content.ReadAsByteArrayAsync());
+        Assert.Equal("video/webm", partial.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("inline", partial.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal("nosniff", partial.Headers.GetValues("X-Content-Type-Options").Single());
+
+        // A signed download takes ranges too.
+        var grant = await f.Sign("api/download/sign", new { path = clip });
+        using var signedRange = new HttpRequestMessage(
+            HttpMethod.Get,
+            grant["url"]!.GetValue<string>()
+        );
+        signedRange.Headers.Add("Range", "bytes=4000-");
+        using var signedPartial = await f.Native.SendAsync(signedRange);
+        Assert.Equal(HttpStatusCode.PartialContent, signedPartial.StatusCode);
+        Assert.Equal(bytes[4000..], await signedPartial.Content.ReadAsByteArrayAsync());
+        Assert.Equal(
+            "application/octet-stream",
+            signedPartial.Content.Headers.ContentType!.MediaType
+        );
+        Assert.Equal(
+            "attachment",
+            signedPartial.Content.Headers.ContentDisposition!.DispositionType
+        );
+
+        foreach (
+            var (name, type) in new[]
+            {
+                ("a.mp4", "video/mp4"),
+                ("a.m4v", "video/mp4"),
+                ("a.mov", "video/quicktime"),
+                ("a.mp3", "audio/mpeg"),
+                ("a.m4a", "audio/mp4"),
+                ("a.opus", "audio/ogg"),
+                ("a.flac", "audio/flac"),
+                ("a.wav", "audio/wav"),
+            }
+        )
+        {
+            var path = Path.Combine(f.Work, name);
+            await File.WriteAllBytesAsync(path, [0, 1, 2]);
+            using var preview = await f.Admin.GetAsync(
+                "download" + QueryString.Create("path", path).Add("preview", "1")
+            );
+            Assert.Equal(type, preview.Content.Headers.ContentType!.MediaType);
+            Assert.Equal("inline", preview.Content.Headers.ContentDisposition!.DispositionType);
+        }
+    }
 }
