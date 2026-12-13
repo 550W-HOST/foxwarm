@@ -763,6 +763,8 @@ internal sealed partial class CodeWorkbench
             );
         }
         else
-            await assets.ServeAsync(context, file);
+            // Code's own paths are unversioned; only bundler-hashed files (extension chunks and
+            // fonts) are immutable.
+            await assets.ServeAsync(context, file, immutableIfHashed: true);
     }
 }

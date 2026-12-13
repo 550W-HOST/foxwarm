@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Net.Http.Headers;
 
@@ -18,6 +19,20 @@ internal sealed class HttpAssets(string root, string packName = "foxwarm.assets"
 
     internal const string CodePrefix = "packages/vscode-web/assets";
     internal const string CodePack = CodePrefix + "/foxwarm.assets";
+
+    internal const string ImmutableCacheControl = "public, max-age=31536000, immutable";
+
+    // Bundlers name content-hashed output `<name>-<hash>.<ext>`: Vite/Rolldown with eight
+    // base64url characters, esbuild with eight base32 characters. Requiring an uppercase letter
+    // or a digit in the hash keeps hyphenated words such as `addon-progress.js` out; a hash
+    // without one only loses the long lifetime.
+    private static readonly Regex HashedName = new(
+        @"^[^/]+-(?=[A-Za-z0-9_-]{0,7}[A-Z0-9])[A-Za-z0-9_-]{8}\.[A-Za-z0-9]+$",
+        RegexOptions.CultureInvariant
+    );
+
+    internal static bool ContentHashed(string path) =>
+        HashedName.IsMatch(path[(path.LastIndexOf('/') + 1)..]);
 
     internal static bool ValidPath(string? path) =>
         !string.IsNullOrEmpty(path)
@@ -136,7 +151,9 @@ internal sealed class HttpAssets(string root, string packName = "foxwarm.assets"
         return await reader.ReadToEndAsync(token);
     }
 
-    internal async Task ServeAsync(HttpContext context, string? path)
+    // `immutableIfHashed` lets a route whose file names come from a bundler mark the
+    // content-hashed ones immutable. Only found files get it: a 404 must not be cached.
+    internal async Task ServeAsync(HttpContext context, string? path, bool immutableIfHashed = false)
     {
         using var asset = Open(path, context.Request);
         if (asset is null)
@@ -144,6 +161,8 @@ internal sealed class HttpAssets(string root, string packName = "foxwarm.assets"
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
         }
+        if (immutableIfHashed && ContentHashed(path!))
+            context.Response.Headers.CacheControl = ImmutableCacheControl;
         if (asset.Packed)
             context.Features.Set(asset);
         if (asset.Brotli)

@@ -289,7 +289,13 @@ internal sealed class HttpServer
                 {
                     if (IsBrandAsset(path))
                         context.Response.Headers.CacheControl = "private, no-cache";
-                    await dist.ServeAsync(context, prefix + path.Value!.TrimStart('/'));
+                    // Vite names everything under assets/ by content hash; a repeat visit then
+                    // needs no revalidation round trip per module-graph wave.
+                    await dist.ServeAsync(
+                        context,
+                        prefix + path.Value!.TrimStart('/'),
+                        immutableIfHashed: path.StartsWithSegments("/assets")
+                    );
                     return;
                 }
                 if (context.Request.Method == "GET" && path == "/manifest.json" && dist.Exists(prefix + "manifest.json"))

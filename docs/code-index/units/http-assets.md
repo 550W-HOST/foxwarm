@@ -1,6 +1,6 @@
 # Unit: Packed and loose HTTP resources
 
-Files: `dotnet/Foxwarm/HttpAssets.cs`, `scripts/asset-pack.mjs`, `scripts/asset-pack.test.mjs`
+Files: `dotnet/Foxwarm/HttpAssets.cs`, `scripts/asset-pack.mjs`, `scripts/asset-pack.test.mjs`, `dotnet/Foxwarm.Tests/Channels/HttpAssetCacheTests.cs`
 
 Integration references: [host ingress](./host-runtime.md), [Code resources](./code-services.md), [delivery graph](./core-delivery-cli.md#build-and-resource-boundary), [release packages](./release-packages.md).
 
@@ -27,5 +27,16 @@ The format is owned here because consumers need HTTP streams, not Node require/f
 `Open`, `Exists`, `ReadTextAsync` and `ServeAsync` serve all consumers, including Code readiness, built-in extension resources and the capability-protected webview pre route. Built-in extension descriptors are compiled into the upstream workbench; Main does not discover them by enumerating filesystem directories. Existing runtime JavaScript/HTML patches and dynamic WebUI manifest/index headers remain with their route owners.
 
 Each response holds its own shared-delete file handle and bounded positional stream; no whole-pack load or shared seek cursor participates. An in-flight response keeps the old file across replacement. Only the parsed index is cached, refreshed on file length/modification changes; a newly installed optional pack is visible without restarting Main. Brotli decompression is streamed through `BrotliStream`. Encoded responses carry stored length; decoded responses carry original length. `Vary: Accept-Encoding` covers both. ETags derive from original hashes; Brotli entries use weak validators across encoded and decoded representations, while raw entries use strong validators. ASP.NET owns conditionals, HEAD and raw single-range handling. Packed responses bypass runtime compression, including decoded responses, so they are not immediately recompressed as gzip.
+
+## D-http-asset-cache-lifetime
+
+**User decision (2026-12-13): content-hashed files are cached as immutable; everything else keeps its policy.** Without `Cache-Control`, a repeat visit revalidated the WebUI module graph chunk by chunk, one round trip per import wave. Routes whose file names come from a bundler pass `immutableIfHashed` to `ServeAsync`; a found file whose name is content-hashed then gets `Cache-Control: public, max-age=31536000, immutable`, in loose and packed (raw or Brotli) form, including 304 responses. A miss (404) never gets it, so a hashed URL requested before its deployment cannot stick.
+
+`ContentHashed` recognizes bundler names, `<name>-<hash>.<ext>` with an eight-character hash: Vite/Rolldown base64url and esbuild base32. The hash must contain an uppercase letter or a digit, which keeps hyphenated words (`addon-progress.js`, `kebab-vertical.svg`) out; a rare hash without one only loses the long lifetime. Applied to:
+
+- WebUI `/assets/*` (every Vite output there is hashed).
+- Code static and extension routes: only bundler chunks and fonts (for example the Markdown preview's esbuild output) match. Code OSS paths are unversioned and keep ETag/Last-Modified revalidation; the patched workbench script stays `no-store`.
+
+Unchanged: the WebUI HTML and the Code workbench HTML (`no-store`), `login.html` (`no-store`), the cookie-adapted `manifest.json` (`private, no-store`), the unhashed icons (`private, no-cache`), the capability-protected webview pre route (`no-store`), and the sign-in page answered to unauthenticated asset requests (`no-store`).
 
 The abstraction retains loose serving for ordinary development and old installations. Loose directory URLs return 404, as absent files do; unrelated permission and I/O errors retain their normal failure behavior. It does not virtualize filesystem consumers or expose new public routes. Authentication, deployment prefixes, capability checks and no-store dynamic transformations precede or surround resource serving in their existing owners.
