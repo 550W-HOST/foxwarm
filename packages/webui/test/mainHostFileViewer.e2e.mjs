@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import sharp from 'sharp'
 import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { clipWebm, toneWav } from './mediaFixtures.mjs'
 
 // Optional evidence directory for screenshots.
 const shots = process.env.FOXWARM_FILE_VIEWER_SHOTS
@@ -24,7 +25,7 @@ const failures = []
 const call = (id, name, args) => ({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(args) })
 // The Session has no recorded cwd, so the reply links name absolute paths on the read call's Node.
 const at = name => join(fixture.work, name)
-const reply = `Here they are:\n\n[notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}), [the guide](${at('docs/guide.md')}) and [the sources](${at('src')}). VIEWER-DONE`
+const reply = `Here they are:\n\n[notes](${at('notes.txt#L2-L3')}), [readme](${at('README.md')}), [data](${at('data.json')}), [chart](${at('chart.png')}), [archive](${at('archive.zip')}), [paper](${at('paper.pdf')}), [page](${at('page.html')}), [clip](${at('clip.webm')}), [tone](${at('tone.wav')}), [the guide](${at('docs/guide.md')}) and [the sources](${at('src')}). VIEWER-DONE`
 const model = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const chunk of request) raw += chunk
@@ -32,7 +33,7 @@ const model = createServer(async (request, response) => {
     const answered = body.input.some(row => row.type === 'function_call_output' && row.call_id === 'viewer-read')
     const output = answered
       ? [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: reply }] }]
-      : [call('viewer-read', 'read', { filePath: 'notes.txt', startLine: 2, endLine: 3 }), call('viewer-send', 'send_file', { filePath: join(fixture.work, 'report.md') })]
+      : [call('viewer-read', 'read', { filePath: 'notes.txt', startLine: 2, endLine: 3 }), call('viewer-send', 'send_file', { filePath: join(fixture.work, 'report.md') }), call('viewer-send-clip', 'send_file', { filePath: join(fixture.work, 'clip.webm') })]
     response.writeHead(200, { 'content-type': 'text/event-stream' })
     response.end('data: ' + JSON.stringify({ type: 'response.completed', response: { output, usage: { input_tokens: 40, output_tokens: 4 } } }) + '\n\n')
   } catch (error) { failures.push(error.stack); response.writeHead(500); response.end(String(error)) }
@@ -50,6 +51,8 @@ await writeFile(join(fixture.work, 'paper.pdf'), '%PDF-1.4\n1 0 obj << /Type /Ca
 await writeFile(join(fixture.work, 'chart.png'), await sharp({ create: { width: 320, height: 200, channels: 3, background: '#0ea5e9' } }).png().toBuffer())
 await writeFile(join(fixture.work, 'archive.zip'), Buffer.from([80, 75, 3, 4, 20, 0, 0, 0, 8, 0, 0, 0, 1, 2, 3]))
 await writeFile(join(fixture.work, 'page.html'), '<!doctype html><title>Report</title><h1>Report</h1>')
+await writeFile(join(fixture.work, 'clip.webm'), await clipWebm())
+await writeFile(join(fixture.work, 'tone.wav'), toneWav(3))
 await writeFile(join(fixture.work, 'report.md'), '# Weekly report\n\nEverything is **green**.\n')
 await mkdir(join(fixture.work, 'src'), { recursive: true }); await writeFile(join(fixture.work, 'src/index.ts'), 'export {}\n')
 
@@ -102,6 +105,20 @@ async function close(page) {
 }
 const editorText = page => page.evaluate(() => [...document.querySelectorAll('[data-file-viewer] .cm-line')].map(line => line.textContent).join('\n'))
 // Syntax-highlighted tokens in the viewer: the language for the file loaded.
+// The player shows, loads its metadata without playing, and seeks; it returns the player's source.
+async function checkPlayer(page, kind, duration) {
+  await page.waitForSelector(`[data-file-viewer-kind="${kind}"] [data-file-viewer-player]`)
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-player]')?.readyState >= 1, { polling: 100 })
+  const loaded = await page.$eval('[data-file-viewer-player]', element => ({ src: element.getAttribute('src'), duration: element.duration, paused: element.paused }))
+  assert(Math.abs(loaded.duration - duration) < 0.2 && loaded.paused, JSON.stringify(loaded))
+  const time = await page.$eval('[data-file-viewer-player]', element => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('no seeked event')), 10000)
+    element.addEventListener('seeked', () => { clearTimeout(timer); resolve(element.currentTime) }, { once: true })
+    element.currentTime = 2.5
+  }))
+  assert(Math.abs(time - 2.5) < 0.05, 'seeked to ' + time)
+  return new URL(loaded.src, page.url())
+}
 const highlightedTokens = page => page.$$eval('[data-file-viewer] .cm-line span[class]', spans => spans.length)
 
 // The text scrolls inside the editor's own scroller, vertically and, with wrap off, horizontally;
@@ -182,11 +199,26 @@ async function pass(page, mode) {
   await shot(page, `viewer-unsupported-${mode}`)
   await close(page)
 
-  await page.$eval('[data-reply-files] .reply-file-main', element => element.scrollIntoView({ block: 'center' }))
-  await page.click('[data-reply-files] .reply-file-main')
+  // Video and audio play from the Main server's path download, inline with byte ranges.
+  await view(page, 'clip.webm')
+  const clip = await checkPlayer(page, 'video', 4)
+  assert.deepEqual([clip.pathname.endsWith('/download'), clip.searchParams.get('path'), clip.searchParams.get('preview')], [true, at('clip.webm'), '1'])
+  await shot(page, `viewer-video-${mode}`)
+  await close(page)
+  await view(page, 'tone.wav')
+  await checkPlayer(page, 'audio', 3)
+  await shot(page, `viewer-audio-${mode}`)
+  await close(page)
+
+  const sentReport = '[data-reply-files] .reply-file-main[aria-label="View report.md"]'
+  await page.$eval(sentReport, element => element.scrollIntoView({ block: 'center' }))
+  await page.click(sentReport)
   await page.waitForSelector('[data-file-viewer-kind="markdown"] [data-file-viewer-rendered] h1')
   assert.equal(await page.$eval('[data-file-viewer-rendered] h1', element => element.textContent), 'Weekly report')
   await shot(page, `viewer-sent-file-${mode}`)
+  await close(page)
+  await page.click('[data-reply-files] .reply-file-main[aria-label="View clip.webm"]')
+  await checkPlayer(page, 'video', 4)
   await close(page)
 }
 
@@ -223,6 +255,20 @@ try {
   assert.match(raw.type, /^text\/html/)
   assert.match(raw.csp, /^sandbox/)
   assert.match(raw.disposition, /^inline/)
+
+  // Byte ranges, which players need to seek (WebKit requires them for video): the Main server's path
+  // download and Code's read route.
+  const ranges = await page.evaluate(async path => {
+    const read = async url => {
+      const response = await fetch(url, { headers: { Range: 'bytes=100-199' } })
+      return { status: response.status, range: response.headers.get('content-range'), accept: response.headers.get('accept-ranges'), type: response.headers.get('content-type'), length: (await response.arrayBuffer()).byteLength }
+    }
+    const download = new URL('download', location.href); download.search = new URLSearchParams({ path, preview: '1' }).toString()
+    const code = new URL('api/vscode-web/fs/read-file', location.href); code.search = new URLSearchParams({ nodeId: 'master', path, inline: '1' }).toString()
+    return { download: await read(download), code: await read(code) }
+  }, at('clip.webm'))
+  const size = (await clipWebm()).length
+  for (const route of ['download', 'code']) assert.deepEqual(ranges[route], { status: 206, range: `bytes 100-199/${size}`, accept: 'bytes', type: 'video/webm', length: 100 }, route)
 
   // Debug info opens in the same viewer (System › Agents is covered by the fixture test).
   await page.click('[aria-label="Open session options"]')
@@ -277,7 +323,7 @@ try {
   await page.waitForFunction(() => !document.querySelector('[data-file-viewer]') && !!document.querySelector('iframe[src*="vscode-web"]'), { polling: 100, timeout: 20000 })
 
   assert.deepEqual(failures, [])
-  console.log(JSON.stringify({ result: 'File links open the menu; View shows text, Markdown, JSON, images and the download fallback from a real Main, light and dark.' }))
+  console.log(JSON.stringify({ result: 'File links open the menu; View shows text, Markdown, JSON, images, seekable video and audio and the download fallback from a real Main, light and dark.' }))
 } catch (error) {
   failed = true
   console.error('Main output:\n' + (fixture.output ?? ''))

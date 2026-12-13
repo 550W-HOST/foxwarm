@@ -5,6 +5,7 @@ import { mkdir, readdir, readFile } from 'node:fs/promises'
 import { setTimeout as sleep } from 'node:timers/promises'
 import sharp from 'sharp'
 import { build } from './browserFixtureBundle.mjs'
+import { clipWebm, serveRange, toneWav } from './mediaFixtures.mjs'
 import puppeteer from 'puppeteer-core'
 
 // Real Chat with reply file links, an expanded file-tool path and sent files, over a fetch stub
@@ -14,6 +15,8 @@ import puppeteer from 'puppeteer-core'
 const webui = new URL('..', import.meta.url).pathname
 const shots = process.env.FOXWARM_FILE_VIEWER_SHOTS
 let browser, page, server, fixtureUrl
+// Media requests the fixture server answered: path, Range header and status.
+const mediaRequests = []
 
 before(async () => {
   const assets = new URL('../dist/assets/', import.meta.url)
@@ -22,12 +25,28 @@ before(async () => {
   const css = await readFile(new URL(cssName, assets), 'utf8')
   const png = await sharp({ create: { width: 40, height: 24, channels: 3, background: '#16a34a' } }).png().toBuffer()
   const image = png.toString('base64')
+  // A 4-second VP8 WebM (ffmpeg testsrc2, keyframe every second) and a 3-second WAV tone.
+  const clip = await clipWebm()
+  const tone = toneWav(3)
+  const brokenVideo = Buffer.from('not a video, only a name that says so\n')
+  // Path → [bytes, type]: the Main server's files on /download and the read route of both Nodes.
+  const media = {
+    'master:/work/demo/clip.webm': [clip, 'video/webm'],
+    'master:/work/demo/long.webm': [clip, 'video/webm'],
+    'master:/work/demo/tone.wav': [tone, 'audio/wav'],
+    'master:/work/demo/broken.mp4': [brokenVideo, 'video/mp4'],
+    'master:/srv/out/clip.webm': [clip, 'video/webm'],
+    'master:/srv/out/tone.wav': [tone, 'audio/wav'],
+    'remote:/srv/remote/clip.webm': [clip, 'video/webm'],
+  }
+  const mediaSizes = { ...Object.fromEntries(Object.entries(media).map(([key, [bytes]]) => [key, bytes.length])), 'master:/work/demo/long.webm': 60 * 1024 * 1024, 'remote:/srv/remote/huge.mp4': 60 * 1024 * 1024 }
   const source = `
     import React from 'react'
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { PromptLayers } from './src/components/SystemAgentLayers'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { initializeLocale } from './src/i18n'
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: new URLSearchParams(location.search).get('mode') === 'dark' ? 'dark' : 'light' })
     const image = Uint8Array.from(atob(${JSON.stringify(image)}), c => c.charCodeAt(0))
@@ -58,6 +77,9 @@ before(async () => {
     const remote = { '/srv/remote/huge.iso': 60 * 1024 * 1024, '/srv/remote/growing.log': 50 * 1024 * 1024 }
     // Under the limit at stat, over it by the time it is read.
     const grown = new Set(['/srv/remote/growing.log'])
+    // Video and audio: their stat sizes (the bytes come from the fixture server). The Main server's
+    // long.webm is over the read limit, which its path download doesn't have.
+    const mediaSizes = ${JSON.stringify(mediaSizes)}
     window.__fixture = { codeOpened: [], opened: [], copied: [], downloads: [], requests: [], holdSign: false, releaseSign: null }
     // Fixtures bundle the plain-text editor fallback; mainHostFileViewer.e2e.mjs covers the code editor.
     window.editorText = () => document.querySelector('[data-file-viewer] textarea')?.value ?? ''
@@ -67,19 +89,26 @@ before(async () => {
     HTMLAnchorElement.prototype.click = function () { window.__fixture.downloads.push({ href: this.href, download: this.download }) }
     let seq = 0
     const row = (role, parts) => ({ role, parts, __meta: { seq: ++seq, timestamp: 1700000000000 + seq * 1000 } })
-    const delivery = (id, fileName, mimeType, path) => ({ version: 1, deliveryId: id, targetKind: 'session', targetId: 'fixture/files', fileName, mimeType, sizeBytes: (typeof files[path] === 'string' ? new TextEncoder().encode(files[path]) : files[path]).length, downloadPath: path, downloadNodeId: 'master', sourceNodeId: 'master' })
+    const delivery = (id, fileName, mimeType, path) => ({ version: 1, deliveryId: id, targetKind: 'session', targetId: 'fixture/files', fileName, mimeType, sizeBytes: mediaSizes['master:' + path] ?? (typeof files[path] === 'string' ? new TextEncoder().encode(files[path]) : files[path]).length, downloadPath: path, downloadNodeId: 'master', sourceNodeId: 'master' })
     const messages = [
       row('user', [{ text: 'Show me the files.' }]),
       row('model', [{ functionCall: { id: 'read-1', name: 'read', args: { filePath: 'notes.txt', startLine: 2, endLine: 3 } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-1', name: 'read', response: { content: 'line 2\\nline 3' }, __meta: { resolvedPaths: [{ raw: 'notes.txt', resolved: '/work/demo/notes.txt', nodeId: 'master' }], placementAfter: { node: 'master', cwd: '/work/demo' } } } }]),
       row('model', [{ text: 'Files:\\n\\n[notes](notes.txt#L2-L3), [readme](README.md), [data](data.json), [chart](chart.png), [archive](archive.zip), [big](big.log), [paper](paper.pdf), [scan](scan.dat), [guide](header-guide.json), [libm](libm.so), [deep](deep.json), [missing](missing.pdf), [the guide](docs/guide.md) and [the sources](src).' }]),
+      row('model', [{ text: 'Media: [clip](/work/demo/clip.webm), [tone](/work/demo/tone.wav), [broken](/work/demo/broken.mp4) and [long](/work/demo/long.webm).' }]),
       row('model', [{ functionCall: { id: 'read-2', name: 'read', args: { filePath: '/srv/remote/huge.iso', node: 'remote' } } }]),
       row('tool', [{ functionResponse: { tool_use_id: 'read-2', name: 'read', response: { content: 'binary' }, __meta: { resolvedPaths: [{ raw: '/srv/remote/huge.iso', resolved: '/srv/remote/huge.iso', nodeId: 'remote' }], placementAfter: { node: 'remote', cwd: '/srv/remote' } } } }]),
-      row('model', [{ text: 'The disk image is [huge.iso](/srv/remote/huge.iso) and the log [growing.log](/srv/remote/growing.log) on the other Node.' }]),
+      row('model', [{ text: 'The disk image is [huge.iso](/srv/remote/huge.iso) and the log [growing.log](/srv/remote/growing.log) on the other Node, with the clip [clip.webm](/srv/remote/clip.webm) and the recording [huge.mp4](/srv/remote/huge.mp4).' }]),
       row('model', [{ functionCall: { id: 'send-1', name: 'send_file', args: { filePath: '/srv/out/report.md' } } }, { functionCall: { id: 'send-2', name: 'send_file', args: { filePath: '/srv/out/bundle.bin' } } }]),
       row('tool', [
         { functionResponse: { tool_use_id: 'send-1', name: 'send_file', response: { fileDelivery: delivery('d-report', 'report.md', 'text/markdown', '/srv/out/report.md') } } },
         { functionResponse: { tool_use_id: 'send-2', name: 'send_file', response: { fileDelivery: delivery('d-bundle', 'bundle.bin', 'application/octet-stream', '/srv/out/bundle.bin') } } },
+      ]),
+      row('model', [{ functionCall: { id: 'send-3', name: 'send_file', args: { filePath: '/srv/out/clip.webm' } } }, { functionCall: { id: 'send-4', name: 'send_file', args: { filePath: '/srv/out/tone.wav' } } }]),
+      row('tool', [
+        { functionResponse: { tool_use_id: 'send-3', name: 'send_file', response: { fileDelivery: delivery('d-clip', 'clip.webm', 'video/webm', '/srv/out/clip.webm') } } },
+        // An unknown type: the extension decides.
+        { functionResponse: { tool_use_id: 'send-4', name: 'send_file', response: { fileDelivery: delivery('d-tone', 'tone.wav', 'application/octet-stream', '/srv/out/tone.wav') } } },
       ]),
       // Its first line ends in a link, under the corner a Detailed reply's toolbar used to cover.
       row('model', [{ text: 'The first line ends in [the notes on each of the files in the list above, with a label that is long enough to run to the end of the first line and then wrap on to the next one in a wide pane](notes.txt#L1)\\n\\nA second paragraph closes the reply.' }]),
@@ -94,6 +123,8 @@ before(async () => {
       if (url.pathname.endsWith('/vscode-web/fs/stat')) {
         if (directories.has(path)) return Response.json({ type: 2, size: 0 })
         if (url.searchParams.get('nodeId') === 'remote' && path in remote) return Response.json({ type: 1, size: remote[path] })
+        const mediaSize = mediaSizes[url.searchParams.get('nodeId') + ':' + path]
+        if (mediaSize !== undefined) return Response.json({ type: 1, size: mediaSize })
         if (path in files) return Response.json({ type: 1, size: (typeof files[path] === 'string' ? new TextEncoder().encode(files[path]) : files[path]).length })
         return Response.json({ error: 'missing' }, { status: 404 })
       }
@@ -122,20 +153,30 @@ before(async () => {
     window.WebSocket = Socket
     const onOpenCodeFile = (label, lines, target) => window.__fixture.codeOpened.push({ label, lines, target })
     const agent = { id: 'fixture', inherit: null, inheritanceChain: ['fixture'], createdBy: null, creatorChain: ['fixture'], rules: [], ruleCount: 0, inheritable: false, restricted: false, isolationMigration: null, defaultNode: null, defaultCwd: null, memoryRoot: '/data/agents/fixture/memory' }
-    createRoot(document.getElementById('root')).render(<>
+    // The language from the page's lang parameter (stored before the bundle runs).
+    initializeLocale().then(() => createRoot(document.getElementById('root')).render(<>
       <div style={{ height: '100%' }}><Chat historyMode="active" sessionId="fixture/files" canonicalSessionId="fixture/files" sessionDisplayName="Files" timelineView="detailed" onOpenCodeFile={onOpenCodeFile} /></div>
       <div id="agents" style={{ position: 'fixed', right: 0, bottom: 0, width: 360, padding: 8, background: 'white' }}><PromptLayers agent={agent} installation={null} onOpen={() => {}} onCreateInstallation={async () => {}} onShowAgent={() => {}} /></div>
-    </>)
+    </>))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-file-viewer-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent', loader: { '.ttf': 'dataurl' } })
   server = createServer((request, response) => {
+    // Players load their media natively, with byte ranges.
+    const requested = new URL(request.url, 'http://fixture')
+    const node = requested.pathname === '/download' ? 'master' : requested.pathname === '/api/vscode-web/fs/read-file' ? requested.searchParams.get('nodeId') : null
+    const entry = node && media[node + ':' + requested.searchParams.get('path')]
+    if (entry) {
+      serveRange(request, response, ...entry)
+      mediaRequests.push({ node, path: requested.searchParams.get('path'), url: request.url, range: request.headers.range ?? null, status: response.statusCode })
+      return
+    }
     // The image viewer loads its image natively, not through the page's fetch stub.
     if (request.url.startsWith('/api/vscode-web/fs/read-file') && new URL(request.url, 'http://fixture').searchParams.get('path') === '/work/demo/chart.png') {
       response.writeHead(200, { 'Content-Type': 'application/octet-stream' })
       return response.end(png)
     }
     response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
-    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}</style></head><body><div id="root"></div><script>${bundle.outputFiles[0].text}</script></body></html>`)
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style><style>html,body,#root{margin:0;height:100%;overflow:hidden}.foxwarm-chat-root{height:100%}</style></head><body><div id="root"></div><script>localStorage.setItem('foxwarm_locale_v1', new URLSearchParams(location.search).get('lang') || 'en')</script><script>${bundle.outputFiles[0].text}</script></body></html>`)
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   fixtureUrl = `http://127.0.0.1:${server.address().port}`
@@ -150,9 +191,9 @@ const menuKeys = () => page.$$eval('[role="menu"] [data-context-menu-key]', item
 const replyLink = label => `[data-chat-timeline="committed"] a.foxwarm-code-link[data-code-label="${label}"]`
 const shot = async name => { if (shots) await page.screenshot({ path: `${shots}/${name}.png` }) }
 
-async function load(mode = 'light') {
+async function load(mode = 'light', lang = 'en') {
   await page.setViewport({ width: 1100, height: 900 })
-  await page.goto(`${fixtureUrl}/?mode=${mode}`, { waitUntil: 'load' })
+  await page.goto(`${fixtureUrl}/?mode=${mode}&lang=${lang}`, { waitUntil: 'load' })
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('Reference answer'))
 }
 
@@ -415,6 +456,157 @@ test('sent files open in the viewer and keep their download', async () => {
   await closeViewer()
   await page.click('[data-delivery-id="d-report"] .reply-file-download')
   await page.waitForFunction(() => window.__fixture.downloads.some(item => item.download === 'report.md'))
+})
+
+// The player in the open viewer: its source, metadata and position.
+const player = () => page.$eval('[data-file-viewer] [data-file-viewer-player]', element => ({ tag: element.tagName.toLowerCase(), src: element.getAttribute('src'), readyState: element.readyState, duration: element.duration, paused: element.paused, autoplay: element.autoplay, currentTime: element.currentTime, error: element.error?.code ?? null }))
+
+// The player shows, loads its metadata without playing, and seeks.
+async function checkPlayer(kind, duration) {
+  await page.waitForSelector(`[data-file-viewer-kind="${kind}"] [data-file-viewer-player]`)
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-player]')?.readyState >= 1, { polling: 100 })
+  const loaded = await player()
+  assert.equal(loaded.tag, kind)
+  assert.ok(Math.abs(loaded.duration - duration) < 0.2, JSON.stringify(loaded))
+  assert.equal(loaded.paused, true, 'no autoplay')
+  assert.equal(loaded.autoplay, false)
+  const seeked = await page.$eval('[data-file-viewer-player]', element => new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('no seeked event')), 10000)
+    element.addEventListener('seeked', () => { clearTimeout(timer); resolve({ currentTime: element.currentTime, readyState: element.readyState }) }, { once: true })
+    element.currentTime = 2.5
+  }))
+  assert.ok(Math.abs(seeked.currentTime - 2.5) < 0.05 && seeked.readyState >= 1, JSON.stringify(seeked))
+  // The header keeps its Download.
+  assert.ok(await page.$('[data-file-viewer] [data-file-viewer-download]'))
+  return loaded
+}
+
+test('video and audio play in the viewer: metadata, seeking, the Main server path download and the remote read route', async () => {
+  await load()
+  mediaRequests.length = 0
+  await viewFile('/work/demo/clip.webm')
+  const video = await checkPlayer('video', 4)
+  // A file on the Main server plays from its path download, served inline with byte ranges.
+  const source = new URL(video.src, fixtureUrl)
+  assert.equal(source.pathname, '/download')
+  assert.equal(source.searchParams.get('path'), '/work/demo/clip.webm')
+  assert.equal(source.searchParams.get('preview'), '1')
+  assert.ok(mediaRequests.some(request => request.path === '/work/demo/clip.webm' && request.range && request.status === 206), JSON.stringify(mediaRequests))
+  // The header keeps Open in new tab, Download and Close.
+  assert.ok(await page.$('[data-file-viewer] [data-file-viewer-new-tab]'), 'Open in new tab')
+  assert.ok(await page.$('[data-file-viewer] button[aria-label="Close"]'))
+  // Fits the dialog with its aspect ratio: the element fills the body, its picture is contained.
+  const fit = await page.$eval('[data-file-viewer-player]', element => {
+    const box = element.getBoundingClientRect(), dialog = element.closest('[data-file-viewer]').getBoundingClientRect()
+    return { inside: box.left >= dialog.left && box.right <= dialog.right && box.top >= dialog.top && box.bottom <= dialog.bottom + 1, fit: getComputedStyle(element).objectFit, width: element.videoWidth, height: element.videoHeight }
+  })
+  assert.deepEqual(fit, { inside: true, fit: 'contain', width: 320, height: 180 })
+
+  // The player is in the dialog's Tab order, and its keys don't reach Chat.
+  const focused = selector => page.evaluate(selector => !!document.activeElement?.matches(selector), selector)
+  await page.focus('[data-file-viewer] button[aria-label="Close"]')
+  await page.keyboard.press('Tab')
+  assert.ok(await focused('[data-file-viewer-player]'), 'Tab from Close reaches the player')
+  await page.keyboard.press('Tab')
+  assert.ok(await focused('[data-file-viewer] [data-file-viewer-new-tab]'), 'Tab from the player wraps to the first control')
+  await page.keyboard.down('Shift'); await page.keyboard.press('Tab'); await page.keyboard.up('Shift')
+  assert.ok(await focused('[data-file-viewer-player]'), 'Shift+Tab from the first control reaches the player')
+  await page.keyboard.down('Control'); await page.keyboard.press('f'); await page.keyboard.up('Control')
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label') === 'Search messages'), false)
+  assert.ok(await focused('[data-file-viewer-player]'))
+  // The player takes its own keys: Space plays and pauses.
+  await page.keyboard.press('Space')
+  await page.waitForFunction(() => !document.querySelector('[data-file-viewer-player]').paused, { polling: 50 })
+  await page.keyboard.press('Space')
+  await page.waitForFunction(() => document.querySelector('[data-file-viewer-player]').paused, { polling: 50 })
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => !document.querySelector('[data-file-viewer]'))
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.codeLabel), '/work/demo/clip.webm', 'focus back on the link')
+
+  // Audio has the same player rules.
+  await viewFile('/work/demo/tone.wav')
+  const audio = await checkPlayer('audio', 3)
+  assert.equal(new URL(audio.src, fixtureUrl).pathname, '/download')
+  await closeViewer()
+
+  // A file on another Node plays from Code's read route, inline.
+  mediaRequests.length = 0
+  await viewFile('/srv/remote/clip.webm')
+  const remote = await checkPlayer('video', 4)
+  const remoteSource = new URL(remote.src, fixtureUrl)
+  assert.equal(remoteSource.pathname, '/api/vscode-web/fs/read-file')
+  assert.deepEqual([remoteSource.searchParams.get('nodeId'), remoteSource.searchParams.get('path'), remoteSource.searchParams.get('inline')], ['remote', '/srv/remote/clip.webm', '1'])
+  assert.ok(mediaRequests.some(request => request.node === 'remote' && request.range && request.status === 206), JSON.stringify(mediaRequests))
+  await closeViewer()
+})
+
+test("a video the browser can't decode falls back to the download; size limits stay as they were", async () => {
+  await load()
+  await viewFile('/work/demo/broken.mp4')
+  await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback] [data-file-viewer-download]')
+  assert.ok(await page.$('[data-file-viewer-fallback] [data-file-viewer-new-tab]'))
+  assert.equal(await page.$('[data-file-viewer-player]'), null)
+  await closeViewer()
+
+  // Over the read limit on another Node: too large, without a request.
+  mediaRequests.length = 0
+  await clickLink(replyLink('/srv/remote/huge.mp4'))
+  await page.waitForSelector('[role="menu"] [data-context-menu-reason]')
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  await page.waitForSelector('[data-file-viewer-kind="error"] [data-file-viewer-fallback]')
+  assert.equal(await page.$eval('[data-file-viewer-fallback] [role="alert"]', element => element.textContent), 'This file is too large to preview.')
+  assert.equal(await page.$('[data-file-viewer-player]'), null)
+  assert.ok(!(await fixture()).requests.some(request => request.includes('huge.mp4') && request.includes('read-file')))
+  assert.ok(!mediaRequests.some(request => request.path.includes('huge.mp4')))
+  await closeViewer()
+
+  // The Main server's path download has no limit: a video over 50 MB still plays.
+  await clickLink(replyLink('/work/demo/long.webm'))
+  await page.waitForSelector('[role="menu"] [data-context-menu-reason]')
+  await page.click('[role="menu"] [data-context-menu-key="view"]')
+  const long = await checkPlayer('video', 4)
+  assert.equal(new URL(long.src, fixtureUrl).pathname, '/download')
+  await closeViewer()
+})
+
+test('sent video and audio tiles open the player', async () => {
+  await load()
+  const label = id => page.$eval(`[data-delivery-id="${id}"] .reply-file-main`, element => element.getAttribute('aria-label'))
+  assert.equal(await label('d-clip'), 'View clip.webm')
+  assert.equal(await label('d-tone'), 'View tone.wav')
+  await page.$eval('[data-delivery-id="d-clip"] .reply-file-main', element => element.scrollIntoView({ block: 'center' }))
+  await page.click('[data-delivery-id="d-clip"] .reply-file-main')
+  const video = await checkPlayer('video', 4)
+  assert.equal(new URL(video.src, fixtureUrl).searchParams.get('path'), '/srv/out/clip.webm')
+  await page.click('[data-file-viewer] [data-file-viewer-download]')
+  await page.waitForFunction(() => window.__fixture.downloads.some(item => item.download === 'clip.webm'))
+  await closeViewer()
+  await page.click('[data-delivery-id="d-tone"] .reply-file-main')
+  await checkPlayer('audio', 3)
+  await closeViewer()
+})
+
+test('video and audio viewer screenshots, zh-CN', async () => {
+  if (!shots) return
+  for (const mode of ['light', 'dark']) {
+    await load(mode, 'zh-CN')
+    await viewFile('/work/demo/clip.webm')
+    await checkPlayer('video', 4)
+    await page.$eval('[data-file-viewer-player]', element => element.focus())
+    await shot(`zh-CN-viewer-video-${mode}`)
+    await closeViewer()
+    await viewFile('/work/demo/tone.wav')
+    await checkPlayer('audio', 3)
+    await shot(`zh-CN-viewer-audio-${mode}`)
+    await closeViewer()
+    await viewFile('/work/demo/broken.mp4')
+    await page.waitForSelector('[data-file-viewer-kind="unsupported"] [data-file-viewer-fallback]')
+    await shot(`zh-CN-viewer-video-fallback-${mode}`)
+    await closeViewer()
+  }
+  await load('light', 'zh-CN')
+  await page.$eval('[data-delivery-id="d-clip"]', element => element.scrollIntoView({ block: 'center' }))
+  await shot('zh-CN-sent-media-tiles-light')
 })
 
 test('System › Agents and Debug info use the shared viewer', async () => {

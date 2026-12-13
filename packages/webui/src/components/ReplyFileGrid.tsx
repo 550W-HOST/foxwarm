@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { Download, File, Image as ImageIcon } from 'lucide-react'
+import { Download, File, FileAudio, FileVideo, Image as ImageIcon } from 'lucide-react'
 import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import type { ReplyFile } from './replyFiles'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
-import FileViewerDialog, { formatFileSize } from './FileViewerDialog'
+import FileViewerDialog, { fileMediaKind, formatFileSize } from './FileViewerDialog'
 import type { ImageGalleryEntry } from './imageGallery'
 import { useI18n } from '../i18n/react'
 
@@ -53,7 +53,8 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
     }
   }
   const type = file.fileName.split('.').length > 1 ? file.fileName.split('.').at(-1)!.slice(0, 8).toUpperCase() : t('timeline.files.file')
-  const Icon = image ? ImageIcon : File
+  const media = image ? null : fileMediaKind(file.fileName, file.mimeType)
+  const Icon = image ? ImageIcon : media === 'video' ? FileVideo : media === 'audio' ? FileAudio : File
   return <div role="listitem" className="reply-file-tile" data-delivery-id={file.deliveryId}>
     <button type="button" className="reply-file-main" title={file.fileName} aria-label={image ? t('timeline.files.preview', { name: file.fileName }) : t('timeline.files.view', { name: file.fileName })} onClick={() => setPreview(true)}>
       <span className="reply-file-thumbnail">{image && (file.sizeBytes === undefined || file.sizeBytes <= 8 * 1024 * 1024) && !previewFailed ? <img src={previewUrl} alt="" loading="lazy" onError={() => setPreviewFailed(true)} /> : <Icon size={28} className="text-fw-text-muted" />}</span>
@@ -64,7 +65,7 @@ function ReplyFileTile({ file }: { file: ReplyFile }) {
     {error && <div role="alert" className="px-2 pb-2 text-[11px] text-fw-warning">{error}</div>}
     {preview && (image
       ? <ImagePreviewDialog title={file.fileName} mimeType={file.mimeType} src={previewUrl} galleryItem={replyFileGalleryKey(file)} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />
-      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url, size: file.sizeBytes, mimeType: file.mimeType }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />)}
+      : <FileViewerDialog title={file.fileName} content={{ kind: 'file', url, size: file.sizeBytes, mimeType: file.mimeType, ...(media ? { previewUrl } : {}) }} downloadError={error} downloadPending={pending} onDownload={() => { void download() }} onClose={() => setPreview(false)} />)}
   </div>
 }
 
