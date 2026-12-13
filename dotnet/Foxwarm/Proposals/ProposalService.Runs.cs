@@ -94,12 +94,14 @@ internal sealed partial class ProposalService
             source.Dispose();
             return false;
         }
+        // Queued here, before TryStart returns, so waiting runs start in call order.
+        var acquire = slots.WaitAsync(source.Token);
         var task = Task.Run(async () =>
         {
             string summary;
             try
             {
-                await slots.WaitAsync(source.Token);
+                await acquire;
                 try
                 {
                     // SemaphoreSlim can still grant the slot to a waiter whose token was just

@@ -362,10 +362,11 @@ public sealed class FactPromotionTests
                 }
             )
         );
-        // Let "c" queue on the slots, then register after the semaphore's own cancellation
-        // callback: callbacks run newest first, so the slot is released, and granted to the
-        // still-queued "c", before the semaphore sees the cancellation.
-        await Task.Delay(100);
+        // TryStart queues "c" on the slots before it returns, so this callback is registered
+        // after the semaphore's own: callbacks run newest first, so the slot is released, and
+        // granted to the still-queued "c", before the semaphore sees the cancellation.
+        Assert.Equal(0, service.Slots.CurrentCount);
+        Assert.True(service.IsRunning("c"));
         using var registration = service.RunToken("c").Register(() => service.Slots.Release());
         Assert.True(service.Cancel("c"));
         Assert.Equal("⚠️ Cancelled.", await reported.Task.WaitAsync(TimeSpan.FromSeconds(10)));
