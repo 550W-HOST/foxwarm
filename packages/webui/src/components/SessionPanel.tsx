@@ -10,7 +10,7 @@ import { StateIcon, progressCardName } from './ProgressCards'
 import { useSessionSubtree } from '../useSessionSubtree'
 import { loadCardMemory, storeCardMemory, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from '../simpleTopic'
 import { resolveDetailedRowStatus } from '../sessionListFields'
-import { SESSION_PANEL_GAP, clampSessionPanelWidth, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
+import { clampSessionPanelWidth, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId } from '../nodeTargets'
 import { listenForFocusIntoFrame } from './menuPositioning'
@@ -440,14 +440,22 @@ export function SessionPanelFrame({ row, width, onWidthChange, onClose, children
       data-session-panel-resize onPointerDown={startResize} onKeyDown={resizeByKey}
       className="absolute inset-y-0 -left-1.5 z-10 w-1.5 cursor-col-resize rounded bg-transparent transition hover:bg-fw-accent/40 focus:outline-none focus-visible:bg-fw-accent/40" />
   )
+  // Under a window frame the panel starts below the title row, level with the pane cards
+  // (--foxwarm-session-panel-inset, 0 without a frame). A floating panel is a floating layer for
+  // the frame: never a drag area, and it leaves the title row and the window controls uncovered.
   if (mode === 'overlay' && box) return createPortal(
-    <div ref={panelRef} data-session-panel-frame="overlay" className="fixed z-40 rounded-[10px] shadow-2xl"
-      style={{ top: box.top, left: box.right - current, width: current, height: box.height }}>
+    <div ref={panelRef} data-session-panel-frame="overlay" data-frame-no-drag className="fixed z-40 rounded-[10px] shadow-2xl"
+      style={{ top: `calc(${box.top}px + var(--foxwarm-session-panel-inset, 0px))`, left: box.right - current, width: current, height: `calc(${box.height}px - var(--foxwarm-session-panel-inset, 0px))` }}>
       {handle}<AfterNavigateContext.Provider value={afterNavigate}>{children}</AfterNavigateContext.Provider>
     </div>, document.body)
+  // Docked under a frame, its title-row segment is window chrome: a drag surface (bridging the
+  // gutter to the pane's strip) that holds the window controls when they fall above the panel.
   return (
-    <div ref={panelRef} data-session-panel-frame="docked" className="relative h-full shrink-0" style={{ width: current, marginLeft: SESSION_PANEL_GAP }}>
-      {handle}<AfterNavigateContext.Provider value={afterNavigate}>{children}</AfterNavigateContext.Provider>
+    <div ref={panelRef} data-session-panel-frame="docked" className="foxwarm-session-panel-docked relative flex h-full shrink-0 flex-col" style={{ width: current }}>
+      <div data-session-panel-title-row data-frame-row="column" data-frame-drag aria-hidden="true" className="foxwarm-session-panel-title-row" />
+      <div className="relative min-h-0 flex-1">
+        {handle}<AfterNavigateContext.Provider value={afterNavigate}>{children}</AfterNavigateContext.Provider>
+      </div>
     </div>
   )
 }

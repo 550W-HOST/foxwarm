@@ -3099,6 +3099,20 @@ html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-workbench-tab
 /* Status row on the chrome below the cards. */
 html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-status-bar { height: var(--foxwarm-frame-status-height); padding: 0 2px; background: transparent; }
 
+/* Session panel (SessionPanel.tsx): 6 px from the panes and from the top of the workbench row
+ * without a frame. Under a frame it is a card like the panes, its top level with theirs
+ * (--foxwarm-session-panel-inset, also used by the floating panel) and an 8 px gutter; the
+ * title-row segment above it is blank drag chrome reaching across the gutter to the pane's strip. */
+.foxwarm-session-panel-docked { margin-left: 6px; }
+.foxwarm-session-panel-title-row { display: none; }
+html[data-foxwarm-frame] { --foxwarm-session-panel-inset: calc(var(--foxwarm-frame-title-height) - 1px); }
+html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-session-panel-docked { margin-left: var(--foxwarm-frame-gutter); }
+html[data-foxwarm-frame] .foxwarm-desktop-workbench-shell .foxwarm-session-panel-title-row {
+  display: block; flex-shrink: 0;
+  height: var(--foxwarm-session-panel-inset);
+  margin-left: calc(-1 * var(--foxwarm-frame-gutter));
+}
+
 /* Popup windows (Move to new window, Tasks, Logs): the title row shows the popup's title on
  * the chrome, clear of the window controls, and the content is one card with even gutters.
  * Narrow popups keep this row instead of the mobile strip: the strip stays a transparent

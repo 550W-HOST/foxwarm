@@ -466,3 +466,243 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
     await provider.stop()
   }
 })
+
+// Window-frame providers, simulated as the frame unit does: a Desktop host's window.foxwarmFrame with
+// a recording host channel, and the PWA overlay through a stubbed display-mode query and inset
+// variables (headless Chromium emulates neither). Caption zones as measured at 100 %.
+const FRAME_PROVIDERS = {
+  none: null,
+  windows: { host: { platform: 'windows', left: 0, right: 144, top: 48 } },
+  macos: { host: { platform: 'macos', left: 78, right: 0, top: 38 } },
+  overlay: { overlay: { left: 0, right: 186, top: 33 } },
+}
+const FRAME_PROVIDER_KEY = 'foxwarm_e2e_window_frame'
+
+function simulateFrameProvider(key) {
+  const raw = localStorage.getItem(key)
+  const provider = raw ? JSON.parse(raw) : null
+  window.__frameMessages = []
+  if (provider?.host) {
+    window.chrome = { webview: { postMessage: message => window.__frameMessages.push(JSON.parse(JSON.stringify(message))) } }
+    window.foxwarmFrame = provider.host
+  }
+  if (provider?.overlay) {
+    const query = { matches: true, media: '(display-mode: window-controls-overlay)', addEventListener() {}, removeEventListener() {} }
+    const native = window.matchMedia.bind(window)
+    window.matchMedia = media => media.includes('window-controls-overlay') ? query : native(media)
+    const { left, right, top } = provider.overlay
+    const css = `html[data-foxwarm-frame="overlay"]{--foxwarm-frame-left:${left}px;--foxwarm-frame-right:${right}px;--foxwarm-frame-top:${top}px}`
+    document.addEventListener('DOMContentLoaded', () => { const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style) })
+  }
+}
+
+/** The panel, the pane cards, the tab strips, the control zones, the visible controls and the last reported drag rectangles. */
+function framedPanel(page) {
+  return page.evaluate(() => {
+    const box = element => { if (!element) return null; const r = element.getBoundingClientRect(); return { left: r.left, top: r.top, right: r.right, bottom: r.bottom } }
+    const root = document.documentElement, style = getComputedStyle(root)
+    const inset = name => parseFloat(style.getPropertyValue(name)) || 0
+    const frame = document.querySelector('[data-session-panel-frame]')
+    const panel = document.querySelector('[data-session-panel]')
+    const segment = frame.querySelector('[data-session-panel-title-row]')
+    const interactive = []
+    for (const element of document.querySelectorAll('button, a[href], input, select, textarea, [role="tab"], [role="button"], [role="separator"], [data-tab-id], [tabindex]:not([tabindex="-1"])')) {
+      const r = element.getBoundingClientRect()
+      if (r.width < 1 || r.height < 1) continue
+      const x = Math.min(Math.max((r.left + r.right) / 2, 0), innerWidth - 1), y = Math.min(Math.max((r.top + r.bottom) / 2, 0), innerHeight - 1)
+      const hit = document.elementFromPoint(x, y)
+      if (hit && (hit === element || element.contains(hit))) interactive.push({ name: (element.getAttribute('aria-label') || element.getAttribute('title') || element.textContent || element.tagName).trim().slice(0, 40), inPanel: frame.contains(element), ...box(element) })
+    }
+    const messages = window.__frameMessages.filter(message => message.type === 'frame-regions')
+    return {
+      frame: root.dataset.foxwarmFrame ?? null,
+      width: root.clientWidth,
+      zones: { left: inset('--foxwarm-frame-left'), right: inset('--foxwarm-frame-right'), top: inset('--foxwarm-frame-top') },
+      mode: frame.dataset.sessionPanelFrame,
+      frameBox: box(frame),
+      frameMargin: getComputedStyle(frame).marginLeft,
+      segment: segment ? { display: getComputedStyle(segment).display, box: box(segment) } : null,
+      panel: box(panel),
+      panelStyle: { radius: getComputedStyle(panel).borderTopRightRadius, border: getComputedStyle(panel).borderTopWidth },
+      cards: [...document.querySelectorAll('.foxwarm-workbench-pane-body')].map(box),
+      strips: [...document.querySelectorAll('[data-frame-row="inline"]')].map(row => ({ box: box(row), inBand: row.hasAttribute('data-frame-in-band'), padRight: parseFloat(row.style.getPropertyValue('--foxwarm-frame-pad-right')) || 0 })),
+      status: box(document.querySelector('[data-workbench-status-bar]')),
+      interactive,
+      regions: messages.at(-1)?.regions ?? null,
+    }
+  })
+}
+
+/**
+ * The window-drag region Chromium builds from app-region under the PWA overlay, composed from the
+ * page's computed values (headless Chromium reports none): every visible box in document order, drag
+ * added and no-drag subtracted, the last box containing a point deciding; app-region inherits.
+ */
+function chromiumDragRegion(page) {
+  return page.evaluate(() => {
+    const subtract = (base, hole) => {
+      const x1 = Math.max(base.x, hole.x), y1 = Math.max(base.y, hole.y)
+      const x2 = Math.min(base.x + base.w, hole.x + hole.w), y2 = Math.min(base.y + base.h, hole.y + hole.h)
+      if (x1 >= x2 || y1 >= y2) return [base]
+      const out = []
+      if (y1 > base.y) out.push({ x: base.x, y: base.y, w: base.w, h: y1 - base.y })
+      if (y2 < base.y + base.h) out.push({ x: base.x, y: y2, w: base.w, h: base.y + base.h - y2 })
+      if (x1 > base.x) out.push({ x: base.x, y: y1, w: x1 - base.x, h: y2 - y1 })
+      if (x2 < base.x + base.w) out.push({ x: x2, y: y1, w: base.x + base.w - x2, h: y2 - y1 })
+      return out
+    }
+    const replaced = 'img, svg, video, canvas, iframe, embed, object, input, select, textarea, button'
+    const mode = new Map([[document.documentElement.parentNode, 'none']])
+    const boxes = []
+    for (const element of document.querySelectorAll('*')) {
+      const style = getComputedStyle(element)
+      const own = style.appRegion || style.webkitAppRegion || 'none'
+      const value = own !== 'none' ? own : mode.get(element.parentNode) ?? 'none'
+      mode.set(element, value)
+      if (value === 'none' || style.visibility !== 'visible' || element.parentElement?.closest('svg')) continue
+      if (style.display === 'contents' || (style.display === 'inline' && !element.matches(replaced))) continue
+      const r = element.getBoundingClientRect()
+      if (r.width <= 0 || r.height <= 0) continue
+      boxes.push({ drag: value === 'drag', x: r.left, y: r.top, w: r.width, h: r.height })
+    }
+    let region = []
+    for (const box of boxes) {
+      region = region.flatMap(part => subtract(part, box))
+      if (box.drag) region.push({ x: box.x, y: box.y, w: box.w, h: box.h })
+    }
+    return region.filter(part => part.w > 0 && part.h > 0).map(part => [part.x, part.y, part.w, part.h])
+  })
+}
+
+/**
+ * A screenshot with the simulated window controls drawn in (headless Chromium paints none) and
+ * the drag rectangles outlined, then removed again.
+ */
+async function frameShot(page, name, info, drag) {
+  if (!shots) return
+  await page.mouse.move(5, 5)
+  await page.evaluate((info, drag) => {
+    const layer = document.createElement('div')
+    layer.id = 'frame-shot-annotations'
+    layer.style.cssText = 'position:fixed;inset:0;z-index:2147483647;pointer-events:none'
+    const add = (x, y, w, h, css, text = '') => { const element = document.createElement('div'); element.textContent = text; element.style.cssText = `position:absolute;left:${x}px;top:${y}px;width:${w}px;height:${h}px;box-sizing:border-box;${css}`; layer.append(element) }
+    for (const [x, y, w, h] of drag || []) add(x, y, w, h, 'background:rgba(34,197,94,.18);outline:1px dashed rgba(22,163,74,.9);outline-offset:-1px')
+    const { left, right, top } = info.zones
+    const control = 'display:flex;align-items:center;justify-content:center;font:14px sans-serif;color:#fff;background:rgba(30,41,59,.82)'
+    if (right) ['—', '☐', '✕'].forEach((glyph, index) => add(info.width - right + index * right / 3, 0, right / 3, top, control, glyph))
+    if (left) [['#ff5f57', 20], ['#febc2e', 40], ['#28c840', 60]].forEach(([color, x]) => add(x - 6, top / 2 - 6, 12, 12, `border-radius:50%;background:${color}`))
+    document.body.append(layer)
+  }, info, drag)
+  await sleep(200)
+  await mkdir(shots, { recursive: true })
+  await page.screenshot({ path: join(shots, name + '.png') })
+  await page.evaluate(() => document.getElementById('frame-shot-annotations')?.remove())
+}
+
+const settle = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 150)))))
+const covers = ([x, y, w, h], r) => Math.min(x + w, r.right) - Math.max(x, r.left) >= 1 && Math.min(y + h, r.bottom) - Math.max(y, r.top) >= 1
+const inRegion = (regions, x, y) => regions.some(([rx, ry, w, h]) => x >= rx && x < rx + w && y >= ry && y < ry + h)
+const near = (actual, expected, label) => assert.ok(Math.abs(actual - expected) <= 1, `${label}: ${actual} against ${expected}`)
+
+test('the Session panel fits the custom window frame, docked and floating, on Windows, macOS and the PWA overlay', async () => {
+  const fixture = await createHostFixture('session-panel-frame')
+  try {
+    // No turn runs; a configured model keeps the app out of first-run setup.
+    await writeFile(fixture.modelPath, 'default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:9/v1\n    apiKey: synthetic-panel-provider\n    models: [wire]\n')
+    await fixture.start()
+    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'framed' })
+    assert.equal(created.status, 200, JSON.stringify(created.body))
+    const work = created.body.sessionId
+    assert.equal((await fixture.api('POST', `/api/sessions/${encodeURIComponent(work)}/name`, { name: 'Release coordinator' })).status, 200)
+    const child = (await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: 'framed-child', parentSessionId: work })).body.sessionId
+    assert.ok(child)
+
+    const page = await fixture.openApp()
+    await page.evaluateOnNewDocument(simulateFrameProvider, FRAME_PROVIDER_KEY)
+    const errors = []
+    page.on('pageerror', error => errors.push(String(error)))
+    await page.evaluate(() => localStorage.setItem('foxwarm_session_panel_v1', JSON.stringify({ open: true, width: 340 })))
+    const results = []
+    for (const [name, provider] of Object.entries(FRAME_PROVIDERS)) {
+      await page.evaluate((key, value) => value ? localStorage.setItem(key, JSON.stringify(value)) : localStorage.removeItem(key), FRAME_PROVIDER_KEY, provider)
+      for (const [size, viewport, expected] of [['wide', { width: 1440, height: 900 }, 'docked'], ['narrow', { width: 1000, height: 760 }, 'overlay']]) {
+        await page.setViewport(viewport)
+        await page.reload({ waitUntil: 'networkidle0' })
+        await page.evaluate(id => window.foxwarmTest.switchToSession(id), work)
+        await page.waitForSelector(`[data-session-panel="${work}"]`)
+        await page.waitForFunction(() => !/Loading/.test(document.querySelector('[data-session-panel-body]')?.textContent ?? 'Loading'))
+        if (provider?.host) await page.waitForFunction(() => window.__frameMessages.some(message => message.type === 'frame-regions'))
+        await settle(page)
+        const info = await framedPanel(page), region = provider?.overlay ? await chromiumDragRegion(page) : null
+        await frameShot(page, `frame-${name}-${size}`, info, provider?.host ? info.regions : region)
+        results.push({ label: `${name} ${size}`, provider, expected, info, region })
+      }
+    }
+
+    for (const { label, provider, expected, info, region } of results) {
+      assert.equal(info.mode, expected, `${label}: panel mode`)
+      if (!provider) {
+        // Without a provider the layout is the plain one: no title-row segment, the 6 px gap, the
+        // panel from the top of the workbench row.
+        assert.equal(info.frame, null)
+        assert.ok(!info.segment || info.segment.display === 'none', `${label}: no title-row segment`)
+        if (expected === 'docked') assert.equal(info.frameMargin, '6px')
+        near(info.panel.top, info.frameBox.top, `${label}: panel top`)
+        continue
+      }
+      assert.equal(info.frame, provider.host?.platform ?? 'overlay', label)
+      const card = info.cards.reduce((right, box) => box.right > right.right ? box : right)
+      const strip = info.strips.reduce((right, row) => row.box.right > right.box.right ? row : right)
+      // A card like the panes, from their top edge down to the status row.
+      near(info.panel.top, card.top, `${label}: panel top against the pane cards`)
+      near(info.panel.bottom, card.bottom, `${label}: panel bottom against the pane cards`)
+      assert.ok(info.panel.bottom <= info.status.top + 1, `${label}: the panel ends at the status row`)
+      assert.equal(info.panelStyle.radius, '10px')
+      if (expected === 'docked') {
+        near(info.panel.left - card.right, 8, `${label}: gutter between the panes and the panel`)
+        near(info.width - info.panel.right, 8, `${label}: gutter at the right edge`)
+      } else {
+        near(info.panel.right, card.right, `${label}: floating panel against the pane card's right edge`)
+      }
+      // Never under the window controls.
+      const zones = [
+        { left: 0, top: 0, right: info.zones.left, bottom: info.zones.top },
+        { left: info.width - info.zones.right, top: 0, right: info.width, bottom: info.zones.top },
+      ].filter(zone => zone.right > zone.left && zone.bottom > zone.top)
+      assert.ok(zones.length > 0, label)
+      for (const zone of zones) {
+        // The cards' top border is the title row's last pixel row, which may be the controls' last.
+        assert.ok(!covers([info.panel.left, info.panel.top, info.panel.right - info.panel.left, info.panel.bottom - info.panel.top], { ...zone, bottom: zone.bottom - 1 }), `${label}: the panel is under the window controls`)
+        for (const control of info.interactive) assert.ok(!covers([control.left, control.top, control.right - control.left, control.bottom - control.top], zone), `${label}: "${control.name}" is under the window controls`)
+      }
+      // Drag rectangles: the host's report, or the overlay's app-region boxes. Neither reaches
+      // into a control or the panel.
+      const drag = provider.host ? info.regions : region
+      assert.ok(drag?.length > 0, `${label}: drag rectangles`)
+      for (const part of drag) {
+        assert.ok(!covers(part, info.panel), `${label}: drag rectangle ${part} covers the panel`)
+        for (const control of info.interactive) assert.ok(!covers(part, control), `${label}: drag rectangle ${part} covers "${control.name}"`)
+      }
+      assert.ok(info.interactive.some(control => control.inPanel), `${label}: the panel's controls are visible`)
+      const titleBottom = Math.round(card.top)
+      if (expected === 'docked') {
+        // The title row above the panel is chrome: it drags, gap included, and holds controls at the right.
+        for (const x of [card.right + 4, info.panel.left + 12, info.panel.right - 4]) {
+          for (const y of [2, titleBottom - 3]) assert.ok(inRegion(drag, x, y), `${label}: the title row above the panel drags at ${x},${y}`)
+        }
+        assert.ok(inRegion(drag, info.width - 2, 10) || info.zones.right > 0, `${label}: the title row reaches the right window edge`)
+        if (info.zones.right) assert.equal(strip.padRight, 0, `${label}: a strip clear of the controls reserves nothing`)
+      } else if (info.zones.right) {
+        // The floating panel leaves the title row alone: the strip still clears the controls.
+        assert.ok(strip.inBand && strip.padRight > info.zones.right, `${label}: the strip reserves the controls (${strip.padRight})`)
+        assert.ok(inRegion(drag, info.width - info.zones.right - 20, 4), `${label}: the gap beside the controls drags`)
+      }
+    }
+    assert.deepEqual(errors, [])
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
