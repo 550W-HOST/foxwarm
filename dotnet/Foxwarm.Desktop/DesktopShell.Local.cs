@@ -163,12 +163,19 @@ internal sealed partial class DesktopShell
     }
 
     /// <summary>
-    /// After a window's web view failed to start: local Main stops through the ordinary stop
-    /// when no window with a working web view shows the local instance. Other windows keep it.
+    /// After the web view of a window that shows the local instance failed to start: local Main
+    /// stops through the ordinary stop when no window with a working web view shows it. A failed
+    /// window on a remote never stops it, nor does one while other windows keep it.
     /// </summary>
-    private async Task StopUnusedLocalAsync()
+    private async Task StopUnusedLocalAsync(DesktopWindow failed)
     {
-        if (host is null || stoppingLocal || Exiting || windows.Any(window => !window.ViewFailed && window.Instance is null))
+        if (
+            failed.Instance is not null
+            || host is null
+            || stoppingLocal
+            || Exiting
+            || windows.Any(window => !window.ViewFailed && window.Instance is null)
+        )
             return;
         await StopLocalCoreAsync();
     }

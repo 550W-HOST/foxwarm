@@ -38,6 +38,11 @@ internal sealed class DesktopWindow
     // This window's resource rules in the app's store; numbers are reused after a window closes.
     private readonly int ruleNumber;
     private WKWebView? view;
+    // Navigations that started after the current switch loaded its target. A navigation from
+    // before, such as a slow load of the instance the window switched away from, neither shows
+    // its page nor a failure.
+    private readonly HashSet<ObjCRuntime.NativeHandle> navigations = [];
+    private bool acceptingNavigations;
     private Navigation? navigation;
     private BrowserUi? browserUi;
     private WKContentRuleList? ruleList;
@@ -224,6 +229,7 @@ internal sealed class DesktopWindow
         if (Ending || view is null)
             return;
         var current = ++generation;
+        ForgetNavigations();
         await switching.WaitAsync();
         try
         {
@@ -275,6 +281,7 @@ internal sealed class DesktopWindow
             CloseAppWindows();
             scope = target;
             frame.SetScope(target);
+            acceptingNavigations = true;
             view.LoadRequest(new NSUrlRequest(new NSUrl(target.AbsoluteUri)));
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException or NSErrorException)
@@ -328,11 +335,30 @@ internal sealed class DesktopWindow
     internal int BeginLocalStop()
     {
         var current = ++generation;
+        ForgetNavigations();
         CloseAppWindows();
         ShowMessage("Stopping the local instance…");
         view?.LoadRequest(new NSUrlRequest(new NSUrl("about:blank")));
         return current;
     }
+
+    // A switch or stop begins: the page's navigations so far no longer show anything.
+    private void ForgetNavigations()
+    {
+        acceptingNavigations = false;
+        navigations.Clear();
+    }
+
+    private void NavigationStarted(WKNavigation? navigation)
+    {
+        if (acceptingNavigations && navigation is not null)
+            navigations.Add(navigation.Handle);
+    }
+
+    // Whether a navigation that finished or failed is one of the current switch's. WebKit may
+    // report one without a navigation object; it counts while the switch's navigations do.
+    private bool OwnNavigationEnded(WKNavigation? navigation) =>
+        navigation is null ? acceptingNavigations : navigations.Remove(navigation.Handle);
 
     /// <summary>Local Main stopped; unless the window switched meanwhile, it offers to start it again.</summary>
     internal void LocalStopped(int stopping)
@@ -461,25 +487,34 @@ internal sealed class DesktopWindow
         DesktopPopupWindow? popup
     ) : WKNavigationDelegate
     {
-        public override void DidStartProvisionalNavigation(WKWebView webView, WKNavigation navigation) =>
+        public override void DidStartProvisionalNavigation(WKWebView webView, WKNavigation navigation)
+        {
             frame?.ResetRegions();
+            if (popup is null)
+                owner.NavigationStarted(navigation);
+        }
 
         public override void DidFinishNavigation(WKWebView webView, WKNavigation navigation)
         {
-            if (popup is null && !owner.Ending && !DesktopNavigation.IsBlank(webView.Url?.AbsoluteString))
+            if (
+                popup is null
+                && owner.OwnNavigationEnded(navigation)
+                && !owner.Ending
+                && !DesktopNavigation.IsBlank(webView.Url?.AbsoluteString)
+            )
                 owner.ShowPage();
         }
 
         public override void DidFailProvisionalNavigation(WKWebView webView, WKNavigation navigation, NSError error) =>
-            Failed(error);
+            Failed(navigation, error);
 
         public override void DidFailNavigation(WKWebView webView, WKNavigation navigation, NSError error) =>
-            Failed(error);
+            Failed(navigation, error);
 
         // The instance window's document could not load: the instance isn't reachable.
-        private void Failed(NSError error)
+        private void Failed(WKNavigation navigation, NSError error)
         {
-            if (popup is not null || owner.Ending || owner.scope is not { } scope)
+            if (popup is not null || !owner.OwnNavigationEnded(navigation) || owner.Ending || owner.scope is not { } scope)
                 return;
             // A navigation replaced by another one, or refused by the navigation policy.
             if (

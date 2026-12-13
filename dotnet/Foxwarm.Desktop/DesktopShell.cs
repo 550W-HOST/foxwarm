@@ -88,11 +88,12 @@ internal sealed partial class DesktopShell
         await main.Startup;
     }
 
-    // A window whose web view fails keeps its message; local Main stops only if no other window uses it.
+    // A window whose web view fails keeps its message; local Main stops only if that window shows
+    // it and no other window uses it.
     private async Task StartWindowAsync(DesktopWindow window)
     {
         if (!await window.StartAsync())
-            await StopUnusedLocalAsync();
+            await StopUnusedLocalAsync(window);
     }
 
     /// <summary>The app's one WebView2 environment and profile, created when a window is first shown.</summary>

@@ -48,6 +48,11 @@ internal sealed partial class DesktopWindow : Window
     private int generation;
     // The instance the web view shows (its scope).
     private Uri? shownScope;
+    // Navigations that started after the current switch navigated (WebView2 navigation IDs). A
+    // navigation from before, such as a slow load of the instance the window switched away from,
+    // neither shows its page nor a failure.
+    private readonly HashSet<ulong> navigations = [];
+    private bool acceptingNavigations;
     // A saved maximized window is maximized when it is first shown.
     private bool maximizeOnShow;
     private bool viewClosed;
@@ -227,6 +232,11 @@ internal sealed partial class DesktopWindow : Window
             await frame.InstallAsync(core, webViews.Scope);
             if (Ending)
                 return true;
+            core.NavigationStarting += (_, e) =>
+            {
+                if (acceptingNavigations)
+                    navigations.Add(e.NavigationId);
+            };
             core.NavigationCompleted += (_, e) => NavigationCompleted(e);
             await SwitchAsync(Instance, retry: false);
             return true;
@@ -246,7 +256,7 @@ internal sealed partial class DesktopWindow : Window
 
     private void NavigationCompleted(CoreWebView2NavigationCompletedEventArgs e)
     {
-        if (Ending || shownScope is null || core is null)
+        if (!navigations.Remove(e.NavigationId) || Ending || shownScope is null || core is null)
             return;
         if (e.IsSuccess)
         {
@@ -276,6 +286,7 @@ internal sealed partial class DesktopWindow : Window
         if (Ending || core is null || webViews is null)
             return;
         var current = ++generation;
+        ForgetNavigations();
         await switching.WaitAsync();
         try
         {
@@ -320,6 +331,7 @@ internal sealed partial class DesktopWindow : Window
             await frame.SetScopeAsync(target);
             if (current != generation || Ending)
                 return;
+            acceptingNavigations = true;
             core.Navigate(target.AbsoluteUri);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException)
@@ -341,10 +353,18 @@ internal sealed partial class DesktopWindow : Window
     internal int BeginLocalStop()
     {
         var current = ++generation;
+        ForgetNavigations();
         webViews?.CloseWindows();
         ShowMessage("Stopping the local instance…");
         core?.Navigate("about:blank");
         return current;
+    }
+
+    // A switch or stop begins: the page's navigations so far no longer show anything.
+    private void ForgetNavigations()
+    {
+        acceptingNavigations = false;
+        navigations.Clear();
     }
 
     /// <summary>Local Main stopped; unless the window switched meanwhile, it offers to start it again.</summary>
