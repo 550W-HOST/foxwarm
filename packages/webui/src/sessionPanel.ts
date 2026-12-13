@@ -1,7 +1,7 @@
 // The optional Session panel: an app-level right side bar that follows the context Session.
 // Its open state, width and collapsed sections are a browser-local preference.
 import { useCallback, useSyncExternalStore } from 'react'
-import { orderProgressCards, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from './simpleTopic'
+import { orderProgressCards, type ProgressState, type SubtreeSession } from './simpleTopic'
 
 export const SESSION_PANEL_STORAGE_KEY = 'foxwarm_session_panel_v1'
 const CHANGE_EVENT = 'foxwarm-session-panel-change'
@@ -86,42 +86,39 @@ export function sessionPanelMode(rowWidth: number, panelWidth: number): 'docked'
   return rowWidth - panelWidth - SESSION_PANEL_GAP >= SESSION_PANEL_MIN_PANES_WIDTH ? 'docked' : 'overlay'
 }
 
+/** Items a list in the panel shows until its control reveals more. */
+export const SESSION_PANEL_SHOWN = 5
+/** How many more items each "Show more" adds. */
+export const SESSION_PANEL_STEP = 20
+
 export interface SessionPanelChildRow { session: SubtreeSession; state: ProgressState; depth: number }
 
-/**
- * Work that needs a look: running or waiting, or failed or stopped and not opened since it ended.
- * The same states and order as simple mode's progress cards.
- */
-export function needsAttention(session: SubtreeSession, state: ProgressState, memory: CardMemory): boolean {
-  if (state === 'running' || state === 'waiting') return true
-  if (state !== 'failed' && state !== 'stopped') return false
-  const opened = memory.opened[session.id]
-  return !(opened !== undefined && opened >= (session.lastMessageTime ?? 0))
-}
+/** Work that is still going on or needs a look; done and stopped children are finished. */
+export const isActiveChild = (state: ProgressState) => state === 'running' || state === 'waiting' || state === 'failed'
 
 /**
- * The Child sessions section as a tree in display order: siblings attention first, then newest.
- * Collapsed, it lists the work that needs attention with the ancestors that place it; finished
- * work is counted for the "Show finished" control.
+ * The Child sessions section from the loaded descendants (the server's newest-first windows):
+ * the first `limit` active ones (running, waiting or failed) as a tree in progress-card order,
+ * with the ancestors that place them, how many active ones there are, and the finished ones
+ * (done or stopped) in the server's order, newest first, as a flat list.
  */
-export function sessionPanelChildRows(subtree: TopicSubtree, memory: CardMemory, showFinished: boolean): { rows: SessionPanelChildRow[]; finished: number } {
-  const ordered = orderProgressCards(subtree.sessions)
+export function sessionPanelChildRows(rootId: string, sessions: readonly SubtreeSession[], limit: number): { rows: SessionPanelChildRow[]; active: number; finished: Array<{ session: SubtreeSession; state: ProgressState }> } {
+  const ordered = orderProgressCards(sessions)
   const byId = new Map(ordered.map(card => [card.session.id, card]))
   const children = new Map<string, typeof ordered>()
   const tops: typeof ordered = []
   for (const card of ordered) {
     const parent = card.session.parentSessionId
-    if (parent && parent !== subtree.sessionId && byId.has(parent)) {
+    if (parent && parent !== rootId && byId.has(parent)) {
       const list = children.get(parent) ?? []
       list.push(card)
       children.set(parent, list)
     } else tops.push(card)
   }
-  let finished = 0
+  const active = ordered.filter(card => isActiveChild(card.state))
   const shown = new Set<string>()
-  for (const card of ordered) {
-    if (!needsAttention(card.session, card.state, memory)) { finished += 1; if (!showFinished) continue }
-    // The card and the ancestors that place it in the tree.
+  // Each listed card and the ancestors that place it in the tree.
+  for (const card of active.slice(0, limit)) {
     for (let id: string | null | undefined = card.session.id; id && byId.has(id) && !shown.has(id); id = byId.get(id)!.session.parentSessionId) shown.add(id)
   }
   const rows: SessionPanelChildRow[] = []
@@ -135,7 +132,8 @@ export function sessionPanelChildRows(subtree: TopicSubtree, memory: CardMemory,
     }
   }
   walk(tops, 0)
-  return { rows, finished }
+  const finished = sessions.map(session => byId.get(session.id)!).filter(card => !isActiveChild(card.state))
+  return { rows, active: active.length, finished }
 }
 
 type ShortcutKey = Pick<KeyboardEvent, 'type' | 'code' | 'ctrlKey' | 'altKey' | 'metaKey' | 'shiftKey' | 'repeat'>

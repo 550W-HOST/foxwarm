@@ -492,8 +492,10 @@ export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { i
  * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
  * Session's question state) expands it on that item.
  */
-export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false }: {
+export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit }: {
   items: DockItem[]
+  /** Tabs listed until "Show all" (the Session panel); the selected one is always listed. */
+  tabLimit?: number
   /** Simple mode's plain copy. */
   simple?: boolean
   /** A change (another Session) collapses the dock back to its default. */
@@ -509,7 +511,8 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [focusToken, setFocusToken] = useState(0)
-  useEffect(() => { setExpanded(null); setSelectedKey(null) }, [resetKey])
+  const [allTabs, setAllTabs] = useState(false)
+  useEffect(() => { setExpanded(null); setSelectedKey(null); setAllTabs(false) }, [resetKey])
   // Expansion kept after an answer lasts until the dock is empty.
   const empty = items.length === 0
   useEffect(() => { if (empty) setExpanded(null) }, [empty])
@@ -566,7 +569,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
         <div data-question-dock-body className="max-h-[min(55vh,28rem)] overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
-              {items.map((item, index) => (
+              {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (
                 <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => { setSelectedKey(dockItemKey(item)); requestReveal(dockItemKey(item)) }}
                   className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${dockItemKey(item) === currentKey ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
                   title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item, simple)}` : dockItemTitle(item, simple)}>
@@ -574,6 +577,12 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
                 </button>
               ))}
             </div>
+          )}
+          {!allTabs && tabLimit !== undefined && items.length > tabLimit && (
+            <button type="button" data-dock-show-all onClick={() => setAllTabs(true)}
+              className="-mt-1 mb-2 rounded-md px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong">
+              {t('questions.dock.showAll', { count: items.length })}
+            </button>
           )}
           {current.ownerLabel && !(simple && current.kind === 'approval') && (
             <div data-dock-item-owner className="mb-1.5 min-w-0 truncate text-xs font-medium text-fw-text-muted" title={current.ownerLabel}>

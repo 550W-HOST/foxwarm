@@ -14,26 +14,23 @@ const { sessionPanelChildRows, sessionPanelMode, isSessionPanelShortcut, parseSe
 const idle = { runtimeState: { state: 'idle' } }
 const running = { runtimeState: { state: 'requesting-model' } }
 const failed = { runtimeState: { state: 'llm-failed' } }
-const subtree = sessions => ({ sessionId: 'root', root: null, total: sessions.length, truncated: false, sessions, requests: [] })
-const noMemory = { since: 0, opened: {} }
 
-test('child rows form a tree and collapse finished work behind a count', () => {
-  const tree = subtree([
+test('child rows list a few active children as a tree and the finished ones flat, newest first', () => {
+  const sessions = [
     { id: 'done', parentSessionId: 'root', lastMessageTime: 50, ...idle },
-    { id: 'parent', parentSessionId: 'root', lastMessageTime: 10, ...idle },
-    { id: 'grandchild', parentSessionId: 'parent', lastMessageTime: 20, ...running },
     { id: 'broken', parentSessionId: 'root', lastMessageTime: 30, ...failed },
-  ])
-  // The running grandchild brings its finished parent along to place it.
-  const collapsed = sessionPanelChildRows(tree, noMemory, false)
-  assert.deepEqual(collapsed.rows.map(row => [row.session.id, row.depth]), [['broken', 0], ['parent', 0], ['grandchild', 1]])
-  assert.equal(collapsed.finished, 2)
-  const all = sessionPanelChildRows(tree, noMemory, true)
-  // Siblings keep the progress-card order: attention first, then newest.
-  assert.deepEqual(all.rows.map(row => row.session.id), ['broken', 'done', 'parent', 'grandchild'])
-  // A failed child opened since it ended counts as finished.
-  const opened = sessionPanelChildRows(tree, { since: 0, opened: { broken: 30 } }, false)
-  assert.deepEqual(opened.rows.map(row => row.session.id), ['parent', 'grandchild'])
+    { id: 'grandchild', parentSessionId: 'parent', lastMessageTime: 20, ...running },
+    { id: 'parent', parentSessionId: 'root', lastMessageTime: 10, ...idle },
+  ]
+  // The running grandchild brings its finished parent along to place it; failed stays active.
+  const result = sessionPanelChildRows('root', sessions, 5)
+  assert.deepEqual(result.rows.map(row => [row.session.id, row.depth]), [['broken', 0], ['parent', 0], ['grandchild', 1]])
+  assert.equal(result.active, 2)
+  // Finished children in the server's newest-first order.
+  assert.deepEqual(result.finished.map(card => card.session.id), ['done', 'parent'])
+  // The cap counts active children; their ancestors come along.
+  assert.deepEqual(sessionPanelChildRows('root', sessions, 1).rows.map(row => row.session.id), ['broken'])
+  assert.equal(sessionPanelChildRows('root', sessions, 1).active, 2)
 })
 
 test('the panel floats once the panes would keep less than 640 px', () => {

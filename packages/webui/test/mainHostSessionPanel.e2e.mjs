@@ -1,7 +1,8 @@
 // The Session panel on a real Main with a scripted Responses provider: opening it from the status
 // bar, the shortcut and the Session menu, following the context Session, the subtree's requests
-// answered from the panel, child Sessions as a tree with finished work collapsed, resizing, and
-// floating over narrow panes; then a Session's Tasks and the files it changed or sent.
+// answered from the panel, active child Sessions as a tree with finished ones collapsed, resizing, and
+// floating over narrow panes; then a Session's Tasks and the files it changed or sent; the
+// first few items per list and finished children paged from the server; and the custom window frame.
 // Screenshots go to SESSION_PANEL_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -52,6 +53,10 @@ function mockProvider() {
           functionCall('f-send', 'send_file', { filePath: 'drafts/report.md' }),
         ]))
         return waitAt('files-reply', () => complete(final('DONE-files')))
+      }
+      if (key === 'many-files') {
+        if (!outputs.has('m-0')) return complete(Array.from({ length: 7 }, (_, index) => functionCall('m-' + index, 'write', { filePath: `notes/note-${index}.md`, content: String(index), createDirs: true })))
+        return complete(final('DONE-many-files'))
       }
       if (key === 'child-files') {
         if (!outputs.has('c-write')) return complete([functionCall('c-write', 'write', { filePath: 'drafts/sources.md', content: 'sources', createDirs: true })])
@@ -141,14 +146,13 @@ test('the Session panel follows the context Session and shows its requests and c
     await rowState(page, translate, 'failed')
     const rows = () => page.$$eval('[data-session-panel-child]', elements => elements.map(element => element.dataset.sessionPanelChild))
     assert.equal(await page.$(`[data-session-panel-child="${summary}"]`), null)
-    assert.equal(await page.$eval('[data-session-panel-finished]', element => element.textContent), 'Show finished (2)')
+    assert.equal(await page.$eval('[data-session-panel-finished]', element => element.textContent), 'Finished (2)')
     await page.click('[data-session-panel-finished]')
     await page.waitForSelector(`[data-session-panel-child="${summary}"]`)
     const order = await rows()
-    assert.equal(order.indexOf(sources), order.indexOf(research) + 1, 'the grandchild follows its parent: ' + order.join(','))
-    const indent = id => page.$eval(`[data-session-panel-child="${id}"]`, element => parseFloat(element.style.paddingLeft))
-    assert.equal(await indent(sources) - await indent(research), 16)
-    assert.ok(order.indexOf(summary) > order.indexOf(translate), 'finished work follows work that needs attention')
+    // Failed work stays with the active children; the finished grandchild is listed with the finished ones.
+    assert.deepEqual(order.slice(0, 4).sort(), [research, colour, cleanup, translate].sort(), order.join(','))
+    assert.deepEqual(order.slice(4).sort(), [summary, sources].sort(), order.join(','))
     // Each row carries the Sidebar's Detailed status line.
     await page.waitForFunction(id => document.querySelector(`[data-session-panel-child="${CSS.escape(id)}"] [data-session-panel-status]`)?.className.includes('text-fw-danger'), {}, translate)
 
@@ -457,6 +461,123 @@ test('the Session panel lists the Session\'s Tasks and the files it changed or s
       await page.waitForSelector('[data-session-panel-files="sent"]', { timeout: 20_000 })
       await shot(page, 'files-dark-zh')
     }
+    assert.deepEqual(provider.failures, [])
+  } catch (error) {
+    await fixture.retainDiagnostics?.()
+    throw error
+  } finally {
+    await fixture.cleanup()
+    await provider.stop()
+  }
+})
+
+test('the Session panel shows a few items per list and pages finished child sessions from the server', async () => {
+  const provider = mockProvider(), baseUrl = await provider.start()
+  const fixture = await createHostFixture('session-panel-caps')
+  const route = id => '/api/sessions/' + encodeURIComponent(id)
+  const said = async (id, text) => until(async () => (await fixture.api('GET', route(id) + '/history')).body.messages?.some(row => row.parts?.some(part => typeof part.text === 'string' && part.text.includes(text))), id + ' says ' + text, 20_000)
+  async function session(id, name, parentSessionId) {
+    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: id, ...(parentSessionId ? { parentSessionId } : {}) })
+    assert.equal(created.status, 200, JSON.stringify(created.body))
+    assert.equal((await fixture.api('POST', route(created.body.sessionId) + '/name', { name })).status, 200)
+    return created.body.sessionId
+  }
+  try {
+    await writeFile(fixture.modelPath, `default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: ${baseUrl}\n    apiKey: synthetic-panel-provider\n    models: [wire]\n`)
+    await fixture.start()
+    const coord = await session('caps', 'Busy coordinator')
+    // More children than the subtree read's first window (50): 50 finished ones, then 7 that
+    // ask a question, so the active ones are the newest.
+    for (let index = 0; index < 50; index++) await session(`finished-${index}`, `Finished ${String(index).padStart(2, '0')}`, coord)
+    const askers = []
+    for (let index = 0; index < 7; index++) askers.push(await session(`asker-${index}`, `Asker ${index}`, coord))
+    for (const id of askers) assert.equal((await fixture.api('POST', route(id) + '/message', { text: 'SP-TASK:ask Pick the report colour' })).status, 202)
+    for (let index = 0; index < 8; index++) {
+      const created = await fixture.api('POST', '/api/tasks', { title: `Task ${index}` })
+      assert.equal(created.status, 201, JSON.stringify(created.body))
+      assert.ok((await fixture.api('POST', `/api/tasks/${created.body.task.id}/assign`, { ownerSessionId: coord })).status < 300)
+    }
+    assert.equal((await fixture.api('POST', route(coord) + '/message', { text: 'SP-TASK:many-files Take notes' })).status, 202)
+    await said(coord, 'DONE-many-files')
+    for (const id of askers) await until(async () => ((await fixture.api('GET', route(id) + '/questions')).body.questions || []).some(question => question.status === 'open'), id + ' asks', 20_000)
+
+    const page = await fixture.openApp()
+    // Tall enough for every section in the screenshots.
+    await page.setViewport({ width: 1440, height: 1600 })
+    await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+    await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${coord}"]`)
+    await page.click(statusButton)
+    await page.waitForSelector(`[data-session-panel="${coord}"]`)
+    const count = (selector, expected) => page.waitForFunction((selector, expected) => document.querySelectorAll(selector).length === expected, { timeout: 20_000 }, selector, expected)
+    const text = selector => page.$eval(selector, element => element.textContent.trim())
+    const header = id => page.$eval(`[data-session-panel-section="${id}"] [aria-expanded]`, element => element.textContent.trim())
+    const ACTIVE = '[data-session-panel-section="children"] ul:not([data-session-panel-finished-list]) [data-session-panel-child]'
+    const FINISHED = '[data-session-panel-finished-list] [data-session-panel-child]'
+
+    // Every list starts with at most five items and one control below them.
+    await count(ACTIVE, 5)
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-finished]')?.textContent.includes('50'), { timeout: 20_000 })
+    assert.equal(await header('children'), 'Child sessions57')
+    assert.equal(await text('[data-session-panel-more="children-active"]'), 'Show all (7)')
+    assert.equal(await text('[data-session-panel-finished]'), 'Finished (50)')
+    assert.equal(await page.$(FINISHED), null)
+    await count('[data-session-panel-task]', 5)
+    assert.equal(await header('tasks'), 'Tasks8')
+    assert.equal(await text('[data-session-panel-more="tasks"]'), 'Show more')
+    await count('[data-session-panel-files="changed"] [data-session-panel-file]', 5)
+    assert.equal(await header('files'), 'Files7')
+    assert.equal(await text('[data-session-panel-more="files-changed"]'), 'Show all (7)')
+    const dock = '[data-session-panel-section="requests"] [data-question-dock]'
+    await page.waitForSelector(dock)
+    if (await page.$eval(dock, element => element.dataset.questionDockExpanded) !== 'true') await page.click(`${dock} > button`)
+    await count(`${dock} [role="tab"]`, 5)
+    assert.equal(await text(`${dock} [data-dock-show-all]`), 'Show all (7)')
+    await shot(page, 'caps-default')
+
+    // Each control expands its own list only.
+    await page.click('[data-session-panel-more="children-active"]')
+    await count(ACTIVE, 7)
+    assert.equal(await page.$('[data-session-panel-more="children-active"]'), null)
+    await count('[data-session-panel-task]', 5)
+    await page.click(`${dock} [data-dock-show-all]`)
+    await count(`${dock} [role="tab"]`, 7)
+    await page.click('[data-session-panel-more="files-changed"]')
+    await count('[data-session-panel-files="changed"] [data-session-panel-file]', 7)
+    await page.click('[data-session-panel-more="tasks"]')
+    await count('[data-session-panel-task]', 8)
+    assert.equal(await page.$('[data-session-panel-more="tasks"]'), null)
+
+    // Finished children: the newest five, then steps that read the server's later windows
+    // until all 50 are listed.
+    await page.click('[data-session-panel-finished]')
+    await count(FINISHED, 5)
+    assert.equal(await page.$$eval(FINISHED, rows => rows[0].textContent.includes('Finished 49')), true)
+    assert.equal(await text('[data-session-panel-more="children-finished"]'), 'Show more')
+    await page.click('[data-session-panel-more="children-finished"]')
+    await count(FINISHED, 25)
+    await page.click('[data-session-panel-more="children-finished"]')
+    await count(FINISHED, 45)
+    await page.click('[data-session-panel-more="children-finished"]')
+    await count(FINISHED, 50)
+    assert.equal(await page.$('[data-session-panel-more="children-finished"]'), null)
+    const names = await page.$$eval(FINISHED, rows => rows.map(row => row.querySelector('.truncate').textContent))
+    assert.equal(new Set(names).size, 50)
+    assert.ok(names.includes('Finished 00'), 'the oldest child, outside the first window, is reachable')
+    await shot(page, 'caps-expanded')
+    await page.click('[data-session-panel-finished]')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel-finished-list]'))
+    if (shots) {
+      await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+      await page.reload({ waitUntil: 'networkidle0' })
+      await page.evaluate(id => window.foxwarmTest.switchToSession(id), coord)
+      await page.waitForSelector('[data-session-panel-more="children-active"]')
+      await page.waitForSelector('[data-session-panel-more="files-changed"]')
+      await shot(page, 'caps-default-zh')
+      await page.click('[data-session-panel-finished]')
+      await count(FINISHED, 5)
+      await shot(page, 'caps-finished-zh')
+    }
+    provider.release()
     assert.deepEqual(provider.failures, [])
   } catch (error) {
     await fixture.retainDiagnostics?.()

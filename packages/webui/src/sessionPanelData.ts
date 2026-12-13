@@ -12,7 +12,6 @@ export interface PanelTask {
   updatedAt?: number
 }
 
-const FINISHED_SHOWN = 5
 const TASK_POLL_MS = 60_000
 // Files re-read on the Session's activity, at most this often while it keeps changing.
 const FILES_MIN_INTERVAL_MS = 3_000
@@ -29,41 +28,56 @@ function parseTask(value: unknown): PanelTask | null {
   return { id, title, status, ownerSessionId: text(row.ownerSessionId), createdBySessionId: text(row.createdBySessionId), updatedAt: typeof row.updatedAt === 'number' ? row.updatedAt : undefined }
 }
 
-async function taskPage(sessionId: string, status: string | null, limit: number, signal: AbortSignal) {
+// The route's largest page.
+const TASK_PAGE = 50
+
+async function taskPage(sessionId: string, status: string, limit: number, offset: number, signal: AbortSignal) {
   const url = makeApiUrl('/tasks')
   url.searchParams.set('sessionId', sessionId)
+  url.searchParams.set('status', status)
   url.searchParams.set('limit', String(limit))
-  if (status) url.searchParams.set('status', status)
+  if (offset) url.searchParams.set('offset', String(offset))
   const response = await fetch(url, { signal })
   if (!response.ok) throw new Error('Tasks unavailable')
   const data = await response.json() as { tasks?: unknown[]; total?: unknown }
   return { tasks: (data.tasks || []).map(parseTask).filter((task): task is PanelTask => !!task), total: typeof data.total === 'number' ? data.total : 0 }
 }
 
+/** The first `count` Tasks of one status, newest update first, read in pages, and their total. */
+async function taskRun(sessionId: string, status: string, count: number, signal: AbortSignal) {
+  const tasks: PanelTask[] = []
+  let total = 0
+  do {
+    const page = await taskPage(sessionId, status, Math.min(TASK_PAGE, Math.max(1, count - tasks.length)), tasks.length, signal)
+    total = page.total
+    tasks.push(...page.tasks)
+    if (!page.tasks.length) break
+  } while (tasks.length < Math.min(count, total))
+  return { tasks: tasks.slice(0, count), total }
+}
+
 const byUpdated = (a: PanelTask, b: PanelTask) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
 
 /**
- * The Tasks a Session created or owns: unfinished first (active, then open), then the most
- * recently finished few. `total` counts every Task of the Session.
+ * The first `count` Tasks a Session created or owns, in the panel's order: active, then open,
+ * then finished (completed or cancelled), newest update first within each. `total` counts every
+ * Task of the Session, all of which further reads reach.
  */
-export async function fetchSessionTasks(sessionId: string, signal: AbortSignal): Promise<{ tasks: PanelTask[]; total: number }> {
-  const [unfinished, completed, cancelled] = await Promise.all([
-    taskPage(sessionId, null, 50, signal),
-    taskPage(sessionId, 'completed', FINISHED_SHOWN, signal),
-    taskPage(sessionId, 'cancelled', FINISHED_SHOWN, signal),
-  ])
-  const order = (task: PanelTask) => task.status === 'active' ? 0 : 1
-  const open = [...unfinished.tasks].sort((a, b) => order(a) - order(b) || byUpdated(a, b))
-  const finished = [...completed.tasks, ...cancelled.tasks].sort(byUpdated).slice(0, FINISHED_SHOWN)
-  return { tasks: [...open, ...finished], total: unfinished.total + completed.total + cancelled.total }
+export async function fetchSessionTasks(sessionId: string, count: number, signal: AbortSignal): Promise<{ tasks: PanelTask[]; total: number }> {
+  const [active, open, completed, cancelled] = await Promise.all(['active', 'open', 'completed', 'cancelled'].map(status => taskRun(sessionId, status, count, signal)))
+  const finished = [...completed.tasks, ...cancelled.tasks].sort(byUpdated)
+  return {
+    tasks: [...active.tasks, ...open.tasks, ...finished].slice(0, count),
+    total: active.total + open.total + completed.total + cancelled.total,
+  }
 }
 
 /**
- * A Session's Tasks, read again when `refreshKey` changes (the panel passes a count of the
- * Session's finished turns), when Tasks change on this page, when the page becomes visible and
- * every minute while it is. Tasks have no realtime events of their own.
+ * A Session's first `count` Tasks, read again when `count` grows, when `refreshKey` changes (the
+ * panel passes a count of the Session's finished turns), when Tasks change on this page, when the
+ * page becomes visible and every minute while it is. Tasks have no realtime events of their own.
  */
-export function useSessionTasks(sessionId: string, refreshKey: unknown) {
+export function useSessionTasks(sessionId: string, refreshKey: unknown, count: number) {
   const [state, setState] = useState<{ sessionId: string; tasks: PanelTask[]; total: number; failed: boolean } | null>(null)
   const [nonce, setNonce] = useState(0)
   useEffect(() => {
@@ -75,11 +89,11 @@ export function useSessionTasks(sessionId: string, refreshKey: unknown) {
   }, [])
   useEffect(() => {
     const controller = new AbortController()
-    fetchSessionTasks(sessionId, controller.signal)
+    fetchSessionTasks(sessionId, count, controller.signal)
       .then(result => { if (!controller.signal.aborted) setState({ sessionId, ...result, failed: false }) })
       .catch(() => { if (!controller.signal.aborted) setState(current => ({ sessionId, tasks: current?.sessionId === sessionId ? current.tasks : [], total: current?.sessionId === sessionId ? current.total : 0, failed: true })) })
     return () => controller.abort()
-  }, [sessionId, refreshKey, nonce])
+  }, [sessionId, refreshKey, nonce, count])
   return state?.sessionId === sessionId ? state : null
 }
 
@@ -184,6 +198,14 @@ export function useSessionFiles(sessionId: string, tree: boolean, change: string
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, due])
   return state?.key === key ? state : null
+}
+
+/** The files after `offset` in each group, for paging one group past the first read. */
+export async function fetchSessionFilesPage(sessionId: string, tree: boolean, offset: number, signal?: AbortSignal): Promise<SessionFiles> {
+  const query = new URLSearchParams({ ...(tree ? { tree: '1' } : {}), offset: String(offset) })
+  const response = await fetch(makeApiUrl(`/sessions/${encodeURIComponent(sessionId)}/files?${query}`), { signal })
+  if (!response.ok) throw new Error('Files unavailable')
+  return parseSessionFiles(await response.json())
 }
 
 /**

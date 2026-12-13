@@ -8,16 +8,16 @@ import { QuestionDockView, type DockItem } from './QuestionCard'
 import { topicDockItems } from './SimpleTopicPanel'
 import { StateIcon, progressCardName } from './ProgressCards'
 import { useSessionSubtree } from '../useSessionSubtree'
-import { loadCardMemory, storeCardMemory, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from '../simpleTopic'
+import { fetchTopicSubtree, loadCardMemory, storeCardMemory, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from '../simpleTopic'
 import { resolveDetailedRowStatus } from '../sessionListFields'
-import { clampSessionPanelWidth, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
+import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, clampSessionPanelWidth, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId } from '../nodeTargets'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { TaskStatusBadge } from './StatusBadge'
 import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
-import { panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelTask, type SessionFiles } from '../sessionPanelData'
+import { fetchSessionFilesPage, panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelTask, type SessionFiles } from '../sessionPanelData'
 import type { SendKeyMode } from '../chatPreferences'
 import { formatAge } from '../i18n/format'
 import { useI18n } from '../i18n/react'
@@ -49,11 +49,28 @@ function Section({ id, title, count, action, children }: { id: SessionPanelSecti
 
 const muted = (text: string) => <div className="px-4 py-1.5 text-xs text-fw-text-muted">{text}</div>
 
-function TaskRows({ sessionId, state, resolveSession, onOpen }: {
+/**
+ * The one control under a capped list: "Show all (n)" when the rest is already loaded, otherwise
+ * "Show more", which adds a step and reads further pages as needed. `indent` lines it up with
+ * the list's text.
+ */
+function MoreButton({ id, all, count, indent, busy, onClick }: { id: string; all: boolean; count: number; indent: number; busy?: boolean; onClick: () => void }) {
+  const { t } = useI18n()
+  return (
+    <button type="button" data-session-panel-more={id} onClick={onClick} disabled={busy} aria-busy={busy || undefined} style={{ paddingLeft: indent }}
+      className="mx-1.5 mt-0.5 rounded-md py-1 pr-3 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40 disabled:opacity-60">
+      {all ? t('sessionPanel.showAll', { count }) : t('sessionPanel.showMore')}
+    </button>
+  )
+}
+
+function TaskRows({ sessionId, state, resolveSession, onOpen, onMore }: {
   sessionId: string
   state: ReturnType<typeof useSessionTasks>
   resolveSession: (id: string) => { id: string; displayName?: string } | undefined
   onOpen: (task: PanelTask) => void
+  /** Reads the next step of Tasks. */
+  onMore: () => void
 }) {
   const { t } = useI18n()
   const now = Date.now()
@@ -66,50 +83,71 @@ function TaskRows({ sessionId, state, resolveSession, onOpen }: {
     return t('sessionPanel.task.owner', { name: session?.displayName || task.ownerSessionId })
   }
   return (
-    <ul className="m-0 list-none p-0 pb-1">
-      {state.tasks.map(task => (
-        <li key={task.id}>
-          <button type="button" data-session-panel-task={task.id} data-status={task.status} onClick={() => onOpen(task)}
-            aria-label={t('sessionPanel.task.open', { title: task.title })} title={task.id}
-            className="mx-1.5 flex w-[calc(100%-0.75rem)] min-w-0 flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
-            <span className="flex w-full min-w-0 items-center gap-1.5">
-              <span className="shrink-0"><TaskStatusBadge status={task.status} /></span>
-              <span className={`min-w-0 flex-1 truncate text-[13.5px] leading-5 ${task.status === 'completed' || task.status === 'cancelled' ? 'text-fw-text-muted' : 'text-fw-text-strong'}`}>{task.title}</span>
-              {task.updatedAt ? <span className="shrink-0 pl-1 text-[11.5px] text-fw-text-subtle">{formatAge(task.updatedAt, now)}</span> : null}
-            </span>
-            <span className="w-full truncate text-xs leading-[17px] text-fw-text-muted">{owner(task)}</span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div className="pb-1">
+      <ul className="m-0 list-none p-0">
+        {state.tasks.map(task => (
+          <li key={task.id}>
+            <button type="button" data-session-panel-task={task.id} data-status={task.status} onClick={() => onOpen(task)}
+              aria-label={t('sessionPanel.task.open', { title: task.title })} title={task.id}
+              className="mx-1.5 flex w-[calc(100%-0.75rem)] min-w-0 flex-col rounded-lg px-2.5 py-1.5 text-left hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
+              <span className="flex w-full min-w-0 items-center gap-1.5">
+                <span className="shrink-0"><TaskStatusBadge status={task.status} /></span>
+                <span className={`min-w-0 flex-1 truncate text-[13.5px] leading-5 ${task.status === 'completed' || task.status === 'cancelled' ? 'text-fw-text-muted' : 'text-fw-text-strong'}`}>{task.title}</span>
+                {task.updatedAt ? <span className="shrink-0 pl-1 text-[11.5px] text-fw-text-subtle">{formatAge(task.updatedAt, now)}</span> : null}
+              </span>
+              <span className="w-full truncate text-xs leading-[17px] text-fw-text-muted">{owner(task)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {!state.failed && state.total > state.tasks.length && <MoreButton id="tasks" all={false} count={state.total} indent={10} onClick={onMore} />}
+    </div>
   )
 }
 
-const FILES_SHOWN = 12
+const fileKey = (file: PanelFile) => [file.nodeId, file.agent ?? '', file.located ? '' : '-', file.path].join('\n')
 
-function FileGroup({ id, title, icon, files, total, render }: {
+/**
+ * One Files group: the first few files, then "Show all" when the first read holds the rest or
+ * "Show more" in steps, reading the group's later files from the server.
+ */
+function FileGroup({ id, title, icon, files, total, render, loadPage }: {
   id: 'changed' | 'memory' | 'sent'
   title: string
   icon: ReactNode
   files: PanelFile[]
   total: number
   render: (file: PanelFile) => ReactNode
+  /** The group's files after `offset`. */
+  loadPage: (offset: number) => Promise<PanelFile[]>
 }) {
-  const { t } = useI18n()
-  const [all, setAll] = useState(false)
+  const [shown, setShown] = useState(SESSION_PANEL_SHOWN)
+  const [later, setLater] = useState<PanelFile[]>([])
+  const [busy, setBusy] = useState(false)
+  // Pages read after the first one stay until the scope changes; FileRows remounts the groups then.
+  const loaded = useMemo(() => {
+    const seen = new Set(files.map(fileKey))
+    return [...files, ...later.filter(file => !seen.has(fileKey(file)))]
+  }, [files, later])
   if (!files.length) return null
-  const shown = all ? files : files.slice(0, FILES_SHOWN)
+  const more = async () => {
+    const next = shown + SESSION_PANEL_STEP
+    if (next > loaded.length && loaded.length < total) {
+      setBusy(true)
+      try {
+        const page = await loadPage(files.length + later.length)
+        setLater(current => [...current, ...page])
+      } catch { /* the control stays to try again */ } finally { setBusy(false) }
+    }
+    setShown(next)
+  }
   return (
     <div data-session-panel-files={id} className="pb-1">
       <div className="flex items-center gap-1.5 px-4 pb-0.5 pt-1 text-[11.5px] font-medium text-fw-text-muted">{icon}{title}<span className="text-fw-text-subtle">{total}</span></div>
-      <ul className="m-0 list-none p-0">{shown.map(render)}</ul>
-      {files.length > FILES_SHOWN && (
-        <button type="button" onClick={() => setAll(value => !value)}
-          className="mx-1.5 mt-0.5 rounded-md py-1 pl-[30px] pr-3 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong">
-          {all ? t('sessionPanel.files.showFewer') : t('sessionPanel.files.showAll', { count: files.length })}
-        </button>
-      )}
-      {all && total > files.length && <div className="px-4 pt-0.5 text-xs text-fw-text-subtle">{t('sessionPanel.truncated', { shown: files.length, total })}</div>}
+      <ul className="m-0 list-none p-0">{loaded.slice(0, shown).map(render)}</ul>
+      {total > shown && (loaded.length >= total
+        ? <MoreButton id={`files-${id}`} all count={total} indent={30} onClick={() => setShown(total)} />
+        : <MoreButton id={`files-${id}`} all={false} count={total} indent={30} busy={busy} onClick={() => { void more() }} />)}
     </div>
   )
 }
@@ -160,13 +198,13 @@ function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile 
   return (
     <div className="pb-1">
       {empty && muted(t('sessionPanel.noFiles'))}
-      <FileGroup id="changed" title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
+      <FileGroup key={`changed\n${tree}`} id="changed" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => page.changed.items)} title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
         render={file => row(file, `${file.nodeId}\n${file.located ? '' : '\n'}${file.path}`, pathLabel(file.path, normalizeNodeId(file.nodeId) === normalizeNodeId(files.cwdNode)), t('sessionPanel.files.edits', { count: file.count }), file.located ? { nodeId: file.nodeId, resolvedPath: file.path } : null, otherNode(file.nodeId))} />
-      <FileGroup id="memory" title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
+      <FileGroup key={`memory\n${tree}`} id="memory" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => page.memory.items)} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
         render={file => row(file, `${file.agent}\n${file.path}`, <span className={`min-w-0 truncate text-fw-text-strong ${file.deleted ? 'line-through' : ''}`} title={file.fullPath || file.path}>{file.path}</span>,
           file.deleted ? t('sessionPanel.files.deleted') : t('sessionPanel.files.edits', { count: file.count }),
           file.fullPath && !file.deleted ? { nodeId: 'master', resolvedPath: file.fullPath } : null, file.agent && file.agent !== agent ? file.agent : null)} />
-      <FileGroup id="sent" title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
+      <FileGroup key={`sent\n${tree}`} id="sent" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => page.sent.items)} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
         render={file => row(file, file.path, <span className="min-w-0 truncate text-fw-text-strong" title={file.path}>{file.name || file.path}</span>,
           t('sessionPanel.files.sends', { count: file.count }), { nodeId: file.nodeId, resolvedPath: file.path })} />
       {!files.complete && <div className="px-4 pt-1 text-xs text-fw-text-subtle">{t('sessionPanel.files.indexing')}</div>}
@@ -189,7 +227,37 @@ function ChildStatus({ session, state, now }: { session: SubtreeSession; state: 
   return <div data-session-panel-status className={`truncate text-xs leading-[17px] ${tone}`} title={status && 'title' in status && status.title ? status.title : text}>{text}</div>
 }
 
-function ChildRows({ subtree, memory, onOpen }: { subtree: TopicSubtree; memory: CardMemory; onOpen: (session: SubtreeSession) => void }) {
+function ChildRow({ session, state, depth, rootNode, now, onOpen }: { session: SubtreeSession; state: ProgressState; depth: number; rootNode: string; now: number; onOpen: (session: SubtreeSession) => void }) {
+  const { t } = useI18n()
+  const name = sessionName(session, session.id)
+  const node = session.currentNode ? normalizeNodeId(session.currentNode) : null
+  return (
+    <li>
+      <button type="button" data-session-panel-child={session.id} data-progress-state={state}
+        aria-label={t('sessionPanel.open', { name })} title={session.id}
+        onClick={() => onOpen(session)}
+        style={{ paddingLeft: 14 + Math.min(depth, 4) * 16 }}
+        className="mx-1.5 flex w-[calc(100%-0.75rem)] min-w-0 items-start gap-2 rounded-lg py-1.5 pr-3 text-left hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
+        <span className="flex h-5 w-4 shrink-0 items-center justify-center"><StateIcon state={state} /></span>
+        <span className="min-w-0 flex-1">
+          <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] leading-5 text-fw-text-strong">
+            <span className="min-w-0 truncate">{name}</span>
+            {node && node !== rootNode && <span data-session-panel-node={node} title={t('chat.header.node', { node })} className="inline-flex min-w-0 max-w-[8rem] shrink items-center gap-1 rounded-md border border-fw-border px-1 font-mono text-[10.5px] leading-[15px] text-fw-text dark:border-fw-border-strong"><Server className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{node}</span></span>}
+            {session.lastMessageTime ? <span className="ml-auto shrink-0 pl-1.5 text-[11.5px] text-fw-text-subtle">{formatAge(session.lastMessageTime, now)}</span> : null}
+          </span>
+          <ChildStatus session={session} state={state} now={now} />
+        </span>
+      </button>
+    </li>
+  )
+}
+
+/**
+ * Child sessions: the active ones (running, waiting or failed) first, a few by default, as a
+ * tree; the finished ones (done or stopped) behind one control counting all of them, which lists
+ * the newest few and pages through the server's later windows.
+ */
+function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (session: SubtreeSession) => void }) {
   const { t } = useI18n()
   const [preference, update] = useSessionPanelPreference()
   const [now, setNow] = useState(() => Date.now())
@@ -197,45 +265,62 @@ function ChildRows({ subtree, memory, onOpen }: { subtree: TopicSubtree; memory:
     const timer = window.setInterval(() => setNow(Date.now()), 30_000)
     return () => window.clearInterval(timer)
   }, [])
-  const { rows, finished } = useMemo(() => sessionPanelChildRows(subtree, memory, preference.showFinished), [subtree, memory, preference.showFinished])
+  const [allActive, setAllActive] = useState(false)
+  const [finishedShown, setFinishedShown] = useState(SESSION_PANEL_SHOWN)
+  // Windows read after the first, which the subtree read keeps current.
+  const [later, setLater] = useState<{ rows: SubtreeSession[]; read: number }>({ rows: [], read: 0 })
+  const [busy, setBusy] = useState(false)
+  const loaded = useMemo(() => {
+    const seen = new Set(subtree.sessions.map(session => session.id))
+    return [...subtree.sessions, ...later.rows.filter(session => !seen.has(session.id))]
+  }, [subtree.sessions, later.rows])
+  const { rows, active, finished } = useMemo(() => sessionPanelChildRows(subtree.sessionId, loaded, allActive ? Infinity : SESSION_PANEL_SHOWN), [subtree.sessionId, loaded, allActive])
   const rootNode = normalizeNodeId(subtree.root?.currentNode)
-  if (!subtree.sessions.length) return <div className="px-4 py-1.5 text-xs text-fw-text-muted">{t('sessionPanel.noChildren')}</div>
+  const read = subtree.sessions.length + later.read
+  const complete = read >= subtree.total
+  // Every descendant is either active or finished; the active ones are recent, so in the first window.
+  const finishedTotal = Math.max(finished.length, subtree.total - active)
+  if (!subtree.total && !subtree.sessions.length) return muted(t('sessionPanel.noChildren'))
+  const more = async () => {
+    const next = finishedShown + SESSION_PANEL_STEP
+    setBusy(true)
+    try {
+      let rowsRead = later.read
+      const added: SubtreeSession[] = []
+      let have = finished.length
+      while (have < next && subtree.sessions.length + rowsRead < subtree.total) {
+        const page = await fetchTopicSubtree(subtree.sessionId, undefined, subtree.sessions.length + rowsRead)
+        if (!page.sessions.length) break
+        rowsRead += page.sessions.length
+        added.push(...page.sessions)
+        have += page.sessions.length
+      }
+      setLater(current => ({ rows: [...current.rows, ...added], read: rowsRead }))
+    } catch { /* the control stays to try again */ } finally { setBusy(false) }
+    setFinishedShown(next)
+  }
   return (
     <div className="pb-1">
       <ul className="m-0 list-none p-0">
-        {rows.map(({ session, state, depth }) => {
-          const name = sessionName(session, session.id)
-          const node = session.currentNode ? normalizeNodeId(session.currentNode) : null
-          return (
-            <li key={session.id}>
-              <button type="button" data-session-panel-child={session.id} data-progress-state={state}
-                aria-label={t('sessionPanel.open', { name })} title={session.id}
-                onClick={() => onOpen(session)}
-                style={{ paddingLeft: 14 + Math.min(depth, 4) * 16 }}
-                className="mx-1.5 flex w-[calc(100%-0.75rem)] min-w-0 items-start gap-2 rounded-lg py-1.5 pr-3 text-left hover:bg-fw-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
-                <span className="flex h-5 w-4 shrink-0 items-center justify-center"><StateIcon state={state} /></span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex min-w-0 items-center gap-1.5 text-[13.5px] leading-5 text-fw-text-strong">
-                    <span className="min-w-0 truncate">{name}</span>
-                    {node && node !== rootNode && <span data-session-panel-node={node} title={t('chat.header.node', { node })} className="inline-flex min-w-0 max-w-[8rem] shrink items-center gap-1 rounded-md border border-fw-border px-1 font-mono text-[10.5px] leading-[15px] text-fw-text dark:border-fw-border-strong"><Server className="h-3 w-3 shrink-0" aria-hidden="true" /><span className="truncate">{node}</span></span>}
-                    {session.lastMessageTime ? <span className="ml-auto shrink-0 pl-1.5 text-[11.5px] text-fw-text-subtle">{formatAge(session.lastMessageTime, now)}</span> : null}
-                  </span>
-                  <ChildStatus session={session} state={state} now={now} />
-                </span>
-              </button>
-            </li>
-          )
-        })}
+        {rows.map(row => <ChildRow key={row.session.id} {...row} rootNode={rootNode} now={now} onOpen={onOpen} />)}
       </ul>
-      {finished > 0 && (
+      {active > SESSION_PANEL_SHOWN && !allActive && <MoreButton id="children-active" all count={active} indent={38} onClick={() => setAllActive(true)} />}
+      {finishedTotal > 0 && (
         <button type="button" data-session-panel-finished aria-expanded={preference.showFinished}
           onClick={() => update(current => ({ showFinished: !current.showFinished }))}
-          className="mx-1.5 mt-0.5 flex items-center gap-1 rounded-md py-1 pl-[38px] pr-3 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong">
-          {preference.showFinished ? <ChevronDown className="h-3 w-3" aria-hidden="true" /> : <ChevronRight className="h-3 w-3" aria-hidden="true" />}
-          {preference.showFinished ? t('sessionPanel.hideFinished') : t('sessionPanel.showFinished', { count: finished })}
+          className="mx-1.5 mt-0.5 flex items-center gap-1 rounded-md py-1 pl-[14px] pr-3 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong focus:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring/40">
+          {preference.showFinished ? <ChevronDown className="h-3.5 w-4" aria-hidden="true" /> : <ChevronRight className="h-3.5 w-4" aria-hidden="true" />}
+          {t('sessionPanel.finished', { count: finishedTotal })}
         </button>
       )}
-      {subtree.truncated && <div className="px-4 pt-1 text-xs text-fw-text-subtle">{t('sessionPanel.truncated', { shown: subtree.sessions.length, total: subtree.total })}</div>}
+      {preference.showFinished && finished.length > 0 && (
+        <ul data-session-panel-finished-list className="m-0 list-none p-0">
+          {finished.slice(0, finishedShown).map(card => <ChildRow key={card.session.id} {...card} depth={0} rootNode={rootNode} now={now} onOpen={onOpen} />)}
+        </ul>
+      )}
+      {preference.showFinished && finishedTotal > finishedShown && (complete
+        ? <MoreButton id="children-finished" all count={finishedTotal} indent={38} onClick={() => setFinishedShown(finishedTotal)} />
+        : <MoreButton id="children-finished" all={false} count={finishedTotal} indent={38} busy={busy} onClick={() => { void more() }} />)}
     </div>
   )
 }
@@ -288,7 +373,9 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, sen
     if (wasBusy.current && !rootBusy) setTurnsEnded(count => count + 1)
     wasBusy.current = rootBusy
   }, [rootBusy])
-  const tasks = useSessionTasks(sessionId, turnsEnded)
+  // Each list shows a few items until its own control reveals more; the panel remounts per Session.
+  const [tasksShown, setTasksShown] = useState(SESSION_PANEL_SHOWN)
+  const tasks = useSessionTasks(sessionId, turnsEnded, tasksShown)
   const files = useSessionFiles(sessionId, preference.filesTree, filesChange)
   const openFile = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((path, lines, target) => { onOpenCodeFile(path, lines, target); afterNavigate() }), [onOpenCodeFile, afterNavigate])
 
@@ -322,15 +409,15 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, sen
                     className="shrink-0 rounded-md px-2 py-0.5 font-medium text-fw-accent hover:bg-fw-hover">{t('sessionPanel.showInDock')}</button>
                 </div>
               )}
-              {items.length > 0 && <QuestionDockView items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} />}
+              {items.length > 0 && <QuestionDockView items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} tabLimit={SESSION_PANEL_SHOWN} />}
             </div>
           </Section>
         )}
         <Section id="children" title={t('sessionPanel.children')} count={subtree ? subtree.total : 0}>
-          {subtree ? <ChildRows subtree={subtree} memory={memory} onOpen={openChild} /> : muted(t('common.loading'))}
+          {subtree ? <ChildRows subtree={subtree} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>
         <Section id="tasks" title={t('sessionPanel.tasks')} count={tasks && !tasks.failed ? tasks.total : null}>
-          <TaskRows sessionId={sessionId} state={tasks} resolveSession={resolveSession} onOpen={task => { onOpenTask(task.id); afterNavigate() }} />
+          <TaskRows sessionId={sessionId} state={tasks} resolveSession={resolveSession} onOpen={task => { onOpenTask(task.id); afterNavigate() }} onMore={() => setTasksShown(count => count + SESSION_PANEL_STEP)} />
         </Section>
         <Section id="files" title={t('sessionPanel.files')} count={fileCount(files?.files)}
           action={<label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-fw-text-muted hover:text-fw-text-strong">

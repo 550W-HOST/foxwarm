@@ -50,6 +50,7 @@ export default {
   'questions.dock.questions': { one: 'Open question', other: '{count} open questions' },
   'questions.dock.requests': '{count} open requests',
   'questions.dock.tabs': 'Open requests',
+  'questions.dock.showAll': 'Show all ({count})',
   'questions.dock.questionFrom': 'Asked by {name}',
   'questions.dock.approvalFrom': '“{name}” needs your approval',
   'questions.agentKeepsWorking': 'The agent keeps working while this is open.',
