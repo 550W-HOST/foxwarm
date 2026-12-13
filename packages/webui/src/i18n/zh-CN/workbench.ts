@@ -48,7 +48,7 @@ const zh: Translation<typeof en> = {
   'workbench.status.showTerminal': '在标签页下方显示终端面板',
   'workbench.status.toggleTerminal': '切换终端面板',
   'workbench.status.terminalPanel': '终端面板',
-  'workbench.terminal.noNode': '还没有能打开终端的 Node。可以让 AI 创建一个沙箱，或在 Node 页面连接你的电脑。',
+  'workbench.terminal.noNode': '还没有能打开终端的节点。可以让 AI 创建一个沙箱，或在节点页面连接你的电脑。',
   'workbench.status.runningTitle': '运行中的会话：{count}',
   'workbench.status.running': '运行中',
   'workbench.status.waitingTitle': '已加载的会话中有 {count} 个在等待',

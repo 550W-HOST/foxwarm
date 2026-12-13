@@ -41,6 +41,7 @@ What each surface does when `MasterNode` is false.
 - **MCP.** Stdio servers are refused on Setup replacement, tool update and load, with a validation error naming the server (`McpConfiguration.StdioAvailable`). Setup checks connect through the same tenant egress policy as ordinary connections; OAuth grants stay in the tenant's encrypted state document.
 - **Claude Code runtime.** Creating a Session with it, and an external turn on it, are refused.
 - **Archive search and Activity.** A tenant can enable [hosted Vector](./hosted-vector.md) with an explicit `vector` setting. [Hosted Activity](./hosted-archive.md#hosted-activity) indexes tool effects from the tenant's Archive in PostgreSQL.
+- **First-run welcome.** The full-mode welcome of the default Session is the hosted text, which points to sandboxes and connected computers rather than the computer Foxwarm is installed on ([first-run default Session](./dotnet-webui-agents-setup.md#first-run-default-session)).
 - **Weixin.** Status and login output omit the configuration file path line.
 - **Logs.** Both hosted profiles have `LogsView` over [the tenant's own retained history](./dotnet-webui-logs.md#d-hosted-tenant-logs). The replica continues to emit masked, tenant-tagged JSON to stdout for its operator.
 

@@ -36,7 +36,9 @@ public sealed class HostedCapabilityProfileTests
             // host's paths give it; otherwise the retained layout with main as the workspace.
             bool installedLayout = false,
             // The configuration owner over the host's paths; null is the files'.
-            Func<HostPaths, ModelConfiguration>? configuration = null
+            Func<HostPaths, ModelConfiguration>? configuration = null,
+            // Whether to create the fixture's own Session; without it the runtime has none.
+            bool createOwner = true
         )
         {
             var f = new Fixture();
@@ -94,6 +96,8 @@ public sealed class HostedCapabilityProfileTests
                 hostPaths: installedLayout ? paths : null
             );
             await f.Manager.LoadMainHostAsync();
+            if (!createOwner)
+                return f;
             f.Owner = await f.Manager.CreateNamedAsync("main", "profile", null, null);
             f.Owner.Registry.TriggerOverride = _ => Task.CompletedTask;
             f.Tools = f.Executor(f.Owner);
@@ -147,6 +151,41 @@ public sealed class HostedCapabilityProfileTests
 
     private const string NoNode =
         "This Session has no Node. Select one with `ctl node select <node-id>`; `ctl node list` shows the available Nodes.";
+
+    [Theory]
+    [InlineData(false, "en", false, "hosted-en.md")]
+    [InlineData(false, "zh", false, "hosted-zh.md")]
+    [InlineData(false, "zh", true, "simple-zh.md")]
+    [InlineData(true, "en", false, "en.md")]
+    [InlineData(true, "zh", false, "zh.md")]
+    [InlineData(true, "en", true, "simple-en.md")]
+    public async Task The_first_run_welcome_follows_the_profile_and_mode(
+        bool masterNode,
+        string language,
+        bool simple,
+        string file
+    )
+    {
+        await using var f = await Fixture.Create(
+            masterNode ? RuntimeCapabilities.File : RuntimeCapabilities.Hosted,
+            createOwner: false
+        );
+        var id = await f.Manager.EnsureFirstRunSessionAsync(language, simple);
+        Assert.NotNull(id);
+        var owner = await f.Manager.GetExistingAsync(id);
+        var welcome = (string)owner!.Entry.Snapshot().History[^1].ToJson()["parts"]![0]!["text"]!;
+        var expected = (
+            await File.ReadAllTextAsync(
+                Path.Combine(AppContext.BaseDirectory, "templates", "main", "welcome", file)
+            )
+        ).Trim();
+        Assert.Equal(expected, welcome);
+        // Only the full-mode welcome of a runtime with master names the computer Foxwarm is installed on.
+        Assert.Equal(
+            masterNode && !simple && language == "en",
+            welcome.Contains("the computer where Foxwarm is installed", StringComparison.Ordinal)
+        );
+    }
 
     [Theory]
     [InlineData(false)]

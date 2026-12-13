@@ -10,7 +10,8 @@ internal sealed partial class SessionManager
     /// <summary>
     /// Creates the main Agent's default Session with the prepared welcome when first-run
     /// Setup installs a model configuration, or the first-run mode choice is made, on an
-    /// installation without Sessions. A simple-mode choice gets the simple welcome.
+    /// installation without Sessions. A simple-mode choice gets the simple welcome, and a
+    /// runtime without a master Node the hosted full-mode welcome.
     /// Returns the created Session ID, or null when the installation already has a
     /// Session or the default ID is reserved; existing Sessions are never changed.
     /// </summary>
@@ -25,7 +26,8 @@ internal sealed partial class SessionManager
             var text = await FirstRunWelcome.TextAsync(
                 hostPaths?.ResourceRoot ?? AppContext.BaseDirectory,
                 language,
-                simple
+                simple,
+                Capabilities.MasterNode
             );
             var owner = await CreateNamedAsync("main", "main", null, null);
             await AppendOwnedRowsAsync(

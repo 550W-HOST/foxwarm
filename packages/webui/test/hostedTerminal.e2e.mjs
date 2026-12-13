@@ -8,7 +8,7 @@ import testEnvironment from '../../../scripts/test/test-process-env.cjs'
 testEnvironment.initializeTestEnvironment()
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
@@ -83,6 +83,11 @@ test('hosted terminal entries without a Node, then with a sandbox Node, never ta
     await page.click('[data-mode-option="full"]')
     await page.click('[data-mode-choice-continue]')
     await page.waitForSelector('[data-mode-choice]', { hidden: true })
+    // The full-mode choice creates the default Session with the hosted welcome, which names no
+    // computer Foxwarm is installed on.
+    const welcome = (await readFile(join(repo, 'templates/main/welcome/hosted-en.md'), 'utf8')).trim()
+    const history = await until(async () => (await api('GET', '/api/sessions/main/history')).body.messages, 'the default Session', 10_000)
+    assert.equal(history.filter(row => row.role === 'model').at(-1)?.parts?.[0]?.text, welcome)
 
     // The reported state: terminal tabs for master kept from an earlier layout, one still creating
     // its terminal and one attached to a master terminal by ID, from a layout that named no Node.
