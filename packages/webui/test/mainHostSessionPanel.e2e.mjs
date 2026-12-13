@@ -532,6 +532,37 @@ test('the Session panel shows a few items per list and pages finished child sess
     if (await page.$eval(dock, element => element.dataset.questionDockExpanded) !== 'true') await page.click(`${dock} > button`)
     await count(`${dock} [role="tab"]`, 5)
     assert.equal(await text(`${dock} [data-dock-show-all]`), 'Show all (7)')
+    // The whole question card, Submit included, is in the panel's own scroll content: the dock
+    // body keeps its natural height instead of becoming a nested scroll box.
+    const card = await page.evaluate(selector => {
+      const body = document.querySelector('[data-session-panel-body]')
+      const dockBody = document.querySelector(`${selector} [data-question-dock-body]`)
+      const submit = [...dockBody.querySelectorAll('button')].find(button => button.textContent.trim() === 'Submit')
+      const scrollers = []
+      for (let element = submit.parentElement; element && element !== body; element = element.parentElement) {
+        const overflow = getComputedStyle(element).overflowY
+        if ((overflow === 'auto' || overflow === 'scroll') && element.scrollHeight > element.clientHeight + 1) scrollers.push(element.className)
+      }
+      submit.scrollIntoView({ block: 'nearest' })
+      const rect = submit.getBoundingClientRect(), dockRect = dockBody.getBoundingClientRect(), bodyRect = body.getBoundingClientRect()
+      const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2)
+      return {
+        scrollers,
+        dockOverflow: getComputedStyle(dockBody).overflowY,
+        dockFits: dockBody.scrollHeight <= dockBody.clientHeight + 1,
+        submitVisible: !!hit && submit.contains(hit),
+        cardInBody: dockRect.bottom <= bodyRect.top + body.scrollHeight - body.scrollTop + 1,
+        padding: getComputedStyle(dockBody).paddingBottom,
+      }
+    }, dock)
+    assert.deepEqual(card, { scrollers: [], dockOverflow: 'visible', dockFits: true, submitVisible: true, cardInBody: true, padding: '12px' })
+    if (shots) {
+      await page.setViewport({ width: 1440, height: 900 })
+      await page.$eval(`${dock} [data-question-dock-body]`, element => element.scrollIntoView({ block: 'end' }))
+      await shot(page, 'dock-card-in-panel')
+      await page.setViewport({ width: 1440, height: 1600 })
+    }
+    await page.$eval('[data-session-panel-body]', body => { body.scrollTop = 0 })
     await shot(page, 'caps-default')
 
     // Each control expands its own list only.

@@ -492,10 +492,12 @@ export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { i
  * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
  * Session's question state) expands it on that item.
  */
-export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit }: {
+export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
   items: DockItem[]
   /** Tabs listed until "Show all" (the Session panel); the selected one is always listed. */
   tabLimit?: number
+  /** The body takes its natural height and the container scrolls (the Session panel), instead of its own capped scroller. */
+  uncapped?: boolean
   /** Simple mode's plain copy. */
   simple?: boolean
   /** A change (another Session) collapses the dock back to its default. */
@@ -566,7 +568,7 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
         <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
-        <div data-question-dock-body className="max-h-[min(55vh,28rem)] overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
+        <div data-question-dock-body className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] overflow-y-auto '}border-t border-fw-border px-3 pb-3 pt-2`}>
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
               {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (

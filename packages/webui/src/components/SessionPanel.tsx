@@ -409,7 +409,7 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, sen
                     className="shrink-0 rounded-md px-2 py-0.5 font-medium text-fw-accent hover:bg-fw-hover">{t('sessionPanel.showInDock')}</button>
                 </div>
               )}
-              {items.length > 0 && <QuestionDockView items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} tabLimit={SESSION_PANEL_SHOWN} />}
+              {items.length > 0 && <QuestionDockView items={items} resetKey={sessionId} sendKeyMode={sendKeyMode} tabLimit={SESSION_PANEL_SHOWN} uncapped />}
             </div>
           </Section>
         )}
