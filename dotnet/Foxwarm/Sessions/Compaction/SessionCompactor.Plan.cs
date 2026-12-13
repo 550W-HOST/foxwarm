@@ -123,7 +123,8 @@ internal sealed partial class SessionCompactor
                         "compact-plan",
                         round,
                         fullActiveHistory: snapshot.History,
-                        plannerHistory: history
+                        plannerHistory: history,
+                        retryWake: hosted.RetryWake
                     );
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

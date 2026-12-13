@@ -155,6 +155,10 @@ internal sealed class WebUiUploadedFiles(SessionManager sessions)
                     DeleteStaged(path);
                     continue;
                 }
+                // A supported clip within the per-clip limits is also heard, like an image is seen.
+                var audioBytes = isImage
+                    ? null
+                    : await ImageBlobStore.ReadAudioCandidateAsync(source, token);
                 await StageAsync(owner, "before-copy");
                 await sessions.WaitForIdentityMutationAsync(owner.Id, token);
                 sessions.RequireFileIngressOwner(owner);
@@ -223,18 +227,31 @@ internal sealed class WebUiUploadedFiles(SessionManager sessions)
                     DirectorySync.Sync(Path.GetDirectoryName(destination)!);
                 await StageAsync(owner, "after-copy");
                 scoped?.Require(owner.Id);
+                var audio = audioBytes is null
+                    ? null
+                    : await sessions.Images.AudioAttachmentAsync(
+                        audioBytes,
+                        filename,
+                        node,
+                        destination,
+                        token
+                    );
                 parts.Add(
                     new JsonObject
                     {
-                        ["text"] = ChannelFileNames.Descriptor(
-                            filename,
-                            destination,
-                            mime,
-                            node,
-                            isImage
-                        ),
+                        ["text"] =
+                            audio?.Descriptor
+                            ?? ChannelFileNames.Descriptor(
+                                filename,
+                                destination,
+                                mime,
+                                node,
+                                isImage
+                            ),
                     }
                 );
+                if (audio is { } clip)
+                    parts.Add(clip.Part);
                 if (isImage)
                     parts.Add(await InlineImageAsync(bytes!, mime, source.Length, token));
                 scoped?.ConsumeUpload(path);

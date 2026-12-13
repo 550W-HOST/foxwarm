@@ -199,7 +199,8 @@ internal sealed class ModelRequestOwner(
         CompactPlannerHistory? plannerHistory = null,
         SessionSteering? steering = null,
         Func<bool>? steeringSettingsUnchanged = null,
-        Func<ChatResult, bool>? steeringNeedsSafePoint = null
+        Func<ChatResult, bool>? steeringNeedsSafePoint = null,
+        RetryBackoffWake? retryWake = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -556,7 +557,11 @@ internal sealed class ModelRequestOwner(
                 };
                 async Task<ChatResult> SettleAsync(ChatResult result)
                 {
-                    result = result with { Usage = ModelUsageCost.Complete(leaf, result) };
+                    result = result with
+                    {
+                        Usage = ModelUsageCost.Complete(leaf, result),
+                        ConcreteModelId = attributedModel,
+                    };
                     var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     var duration = Stopwatch
                         .GetElapsedTime(requestStarted ?? Stopwatch.GetTimestamp())
@@ -755,7 +760,8 @@ internal sealed class ModelRequestOwner(
                             token: cancellationToken,
                             concreteModelId: leaf.Key,
                             compatibility: options.HistoryCompatibility,
-                            imageInput: leaf.ImageInput
+                            imageInput: leaf.ImageInput,
+                            audioInput: leaf.AudioInput
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)
@@ -868,7 +874,8 @@ internal sealed class ModelRequestOwner(
                             instructions,
                             requestDefaults.Instructions,
                             requestDefaults.Tools,
-                            history
+                            history,
+                            ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
                     await RecordFailedAttemptAsync(
                         "failure",
@@ -962,6 +969,8 @@ internal sealed class ModelRequestOwner(
                         attempt,
                         retryIntervals?.Invoke(captured.RouteKey) ?? route.RetryIntervalsMs
                     );
+                // Armed before the notice, so Retry now also ends a wait that hasn't started yet.
+                using var backoff = final ? null : retryWake?.Arm(cancellationToken);
                 var value = new ModelRetryEvent(
                     attempt,
                     maxAttempts,
@@ -974,7 +983,8 @@ internal sealed class ModelRequestOwner(
                     final ? null : retryDelay,
                     final,
                     cause,
-                    explanation
+                    explanation,
+                    backoff?.Id
                 );
                 if (failure.PolicyRefusal)
                     lastRefusal = value;
@@ -1006,10 +1016,17 @@ internal sealed class ModelRequestOwner(
                     {
                         TerminalNoticeDelivered = delivered,
                     };
-                if (delay is null)
-                    await Task.Delay(retryDelay, cancellationToken);
-                else
-                    await delay(retryDelay, cancellationToken);
+                try
+                {
+                    // Yield, so Retry now's caller never runs the next attempt inline.
+                    await (delay ?? Task.Delay)(retryDelay, backoff?.Token ?? cancellationToken)
+                        .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // Retry now ended the backoff.
+                }
+                backoff?.Dispose();
                 cancellationToken.ThrowIfCancellationRequested();
                 // Semantic owner preparation is awaited outside provider failure/health handling.
                 if (scope == ModelRequestScope.Canonical && prepareRetry is not null)

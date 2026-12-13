@@ -122,8 +122,76 @@ internal sealed partial class SessionToolExecutor(
 
     // Audit evidence of what a call resolved to. Display data, never routing or policy authority.
     // The action and argument summary let the activity index read a tool row on its own.
-    internal JsonObject TargetRecord(ResolvedTool resolved) =>
-        TargetRecord(resolved, ActivitySummary(sessions, resolved.Name, resolved.Args, hosted.Id));
+    internal JsonObject TargetRecord(ResolvedTool resolved)
+    {
+        var target = TargetRecord(
+            resolved,
+            ActivitySummary(sessions, resolved.Name, resolved.Args, hosted.Id)
+        );
+        if (MemoryTarget(resolved, hosted.Agent) is { } memory)
+            target["memory"] = memory;
+        return target;
+    }
+
+    // The Agent memory files a memory-changing call names, for the Session panel's Memory group.
+    // Read from the call's own arguments (relative to that Agent's memory directory), so a
+    // ToolScript subcall records them the same way as a direct call.
+    internal static JsonObject? MemoryTarget(ResolvedTool resolved, string agent)
+    {
+        if (
+            resolved.Source != "builtin"
+            || resolved.Name
+                is not ("write_memory" or "edit_memory" or "delete_memory" or "apply_patch_memory")
+        )
+            return null;
+        // Each file once, under the name the memory tools resolve it to; for a patch, whether the
+        // file's last operation deleted it.
+        var files = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var order = new List<string>();
+        void Note(string? name, bool deleted)
+        {
+            if (name is not { Length: <= 500 })
+                return;
+            if (!files.ContainsKey(name))
+                order.Add(name);
+            files[name] = deleted;
+        }
+        if (resolved.Name == "apply_patch_memory")
+        {
+            try
+            {
+                foreach (
+                    var operation in WorkspacePatch.Parse(
+                        SessionWait.Text(resolved.Args["input"]) ?? ""
+                    )
+                )
+                    Note(
+                        MemoryTools.RelativeName(operation.Path, patch: true),
+                        operation.Action == "delete"
+                    );
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+        else if (SessionWait.Text(resolved.Args["filePath"]) is { } path)
+            Note(MemoryTools.RelativeName(path), resolved.Name == "delete_memory");
+        var names = order.Take(20).ToArray();
+        if (names.Length == 0)
+            return null;
+        var memory = new JsonObject
+        {
+            ["agent"] = SessionWait.Text(resolved.Args["agentName"]) ?? agent,
+            ["paths"] = new JsonArray(names.Select(name => (JsonNode?)name).ToArray()),
+        };
+        var deletedNames = names.Where(name => files[name]).ToArray();
+        if (deletedNames.Length > 0)
+            memory["deletedPaths"] = new JsonArray(
+                deletedNames.Select(name => (JsonNode?)name).ToArray()
+            );
+        return memory;
+    }
 
     internal static JsonObject TargetRecord(ResolvedTool resolved, string? summary)
     {
@@ -334,7 +402,7 @@ internal sealed partial class SessionToolExecutor(
                     item is not JsonObject path
                     || SessionWait.Text(path["raw"]) is not string original
                     || SessionWait.Text(path["resolved"]) is not string remotePath
-                    || !remotePath.StartsWith('/')
+                    || !NodePathText.IsAbsolute(remotePath)
                     || remotePath.Contains('\0')
                     || remotePath.Length > 4096
                 )
@@ -1376,6 +1444,7 @@ internal sealed partial class SessionToolExecutor(
                 "set_agent_rules",
                 "export_agent",
                 "unfreeze_agent",
+                "update_agent",
                 "session",
                 "view_session",
                 "set_session_model",

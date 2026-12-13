@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Check, Code2, Copy, Download, ExternalLink, Eye } from 'lucide-react'
 import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
-import FileViewerDialog from './FileViewerDialog'
+import FileViewerDialog, { fileMediaKind } from './FileViewerDialog'
 import { copyTextToClipboard } from './chatShared'
 import { readCodeLink, type CodeLinkActivate, type CodeLinkData, type OpenCodeFileHandler } from './CodeFileLink'
-import { CODE_READ_LIMIT_BYTES, downloadNodeFile, fileBaseName, nativeFilePath, nodeDownloadOverLimit, nodeFileUrl, overReadLimit, rawFileViewAvailable, statNodeFile, type NodeFileRef, type NodeFileStat } from '../nodeFiles'
+import { CODE_READ_LIMIT_BYTES, downloadNodeFile, fileBaseName, mainServerPreviewUrl, nativeFilePath, nodeDownloadOverLimit, nodeFileUrl, overReadLimit, rawFileViewAvailable, statNodeFile, type NodeFileRef, type NodeFileStat } from '../nodeFiles'
 import { formatCount } from '../i18n/format'
 import { normalizeCodePath } from '../vscodeWeb'
 import { useI18n } from '../i18n/react'
@@ -166,10 +166,15 @@ export function NodeFileViewer({ file, size, returnFocus, onOpenCodeFile, onClos
   // The read route's own 413 counts like a stat over the limit: the file may have grown since.
   const [readTooLarge, setReadTooLarge] = useState(false)
   const url = nodeFileUrl(file)
+  const name = fileBaseName(file.path)
+  // Video and audio play from the Main server's path download, which has no size limit, or from
+  // the read route's inline view on other Nodes; both answer byte ranges.
+  const media = fileMediaKind(name) !== null
+  const previewUrl = !media ? undefined : file.nodeId === 'master' ? mainServerPreviewUrl(file) : nodeFileUrl(file, { inline: true })
   const tooLarge = overReadLimit(size)
   const downloadBlocked = file.nodeId !== 'master' && (readTooLarge || tooLarge)
-  return <FileViewerDialog title={fileBaseName(file.path)} subtitle={nativeFilePath(file.path)} returnFocus={returnFocus}
-    content={{ kind: 'file', url, size, overReadLimit: tooLarge }}
+  return <FileViewerDialog title={name} subtitle={nativeFilePath(file.path)} returnFocus={returnFocus}
+    content={{ kind: 'file', url, size, previewUrl, overReadLimit: tooLarge && !(media && file.nodeId === 'master') }}
     openHref={rawFileViewAvailable() && !tooLarge && !readTooLarge ? nodeFileUrl(file, { inline: true }) : undefined}
     onDownload={onDownload} downloadPending={download.pending} downloadError={download.error}
     downloadUnavailable={downloadBlocked ? overLimitReason(t) : undefined} onReadTooLarge={() => setReadTooLarge(true)}

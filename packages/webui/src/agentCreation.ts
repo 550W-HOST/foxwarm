@@ -39,6 +39,10 @@ export function externalCostEstimate(result: ExternalRunResult | null | undefine
 
 export type AgentSummary = {
   id: string
+  /** Optional single-line name shown in place of the ID. */
+  displayName?: string | null
+  /** Optional plain-text description of what the Agent is for. */
+  description?: string | null
   inherit?: string | null
   inheritable?: boolean
   defaultNode?: string | null
@@ -47,15 +51,32 @@ export type AgentSummary = {
 
 /** Mutable Agent settings as sent to the Agent API; null clears a setting. */
 export type AgentSettingsChanges = {
+  displayName: string | null
+  description: string | null
   inheritAgent: string | null
   defaultNode: string | null
   defaultCwd: string | null
 }
 
+/** The name the UI shows for an Agent: its display name, else its ID. */
+export function agentDisplayName(agentId: string, agent?: Pick<AgentSummary, 'displayName'> | null): string {
+  return agent?.displayName?.trim() || agentId
+}
+
+/** Display names by Agent ID, for surfaces that only know a Session's Agent ID. */
+export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): ReadonlyMap<string, string> {
+  const names = new Map<string, string>()
+  for (const agent of agents || []) {
+    const name = agent.displayName?.trim()
+    if (name) names.set(agent.id, name)
+  }
+  return names
+}
+
 /** Creation sends only the settings that were chosen. */
 export function buildAgentCreationBody(agentId: string, settings?: Partial<AgentSettingsChanges>): { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> {
   const body: { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> = { agentId: agentId.trim() }
-  for (const key of ['inheritAgent', 'defaultNode', 'defaultCwd'] as const) {
+  for (const key of ['displayName', 'description', 'inheritAgent', 'defaultNode', 'defaultCwd'] as const) {
     const value = settings?.[key]?.trim()
     if (value) body[key] = value
   }

@@ -17,9 +17,14 @@ export interface SubtreeSession {
   parentSessionId?: string | null
   displayName?: string | null
   lastMessageTime?: number
+  messageCount?: number
   busy?: boolean
+  busyStartedAt?: number | null
   queueLength?: number
   runtimeState?: SessionRuntimeState
+  /** The Session presentation's last reply excerpt and Node, which the Session panel shows. */
+  lastReplyExcerpt?: string | null
+  currentNode?: string
   questions?: SessionQuestionsProjection
   task?: SubtreeTask
 }
@@ -140,8 +145,9 @@ export function parseTopicSubtree(value: unknown): TopicSubtree {
   }
 }
 
-export async function fetchTopicSubtree(sessionId: string, signal?: AbortSignal): Promise<TopicSubtree> {
-  const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/subtree`, { signal })
+/** A Session's subtree: its newest descendants, or with `offset` the window after that many. */
+export async function fetchTopicSubtree(sessionId: string, signal?: AbortSignal, offset = 0): Promise<TopicSubtree> {
+  const response = await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/subtree${offset > 0 ? `?offset=${offset}` : ''}`, { signal })
   if (!response.ok) throw new Error(`HTTP ${response.status}`)
   return parseTopicSubtree(await response.json())
 }

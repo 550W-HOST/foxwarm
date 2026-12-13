@@ -43,7 +43,9 @@ internal sealed partial class SessionManager
         JsonNode? rules = null,
         string? defaultNode = null,
         string? defaultCwd = null,
-        string? guestTemplate = null
+        string? guestTemplate = null,
+        string? displayName = null,
+        string? description = null
     )
     {
         await EnsureIdentityStartupAsync();
@@ -93,7 +95,9 @@ internal sealed partial class SessionManager
                     rules,
                     defaultNode,
                     defaultCwd,
-                    unlimitedChildren: guestTemplate is not null
+                    unlimitedChildren: guestTemplate is not null,
+                    displayName: displayName,
+                    description: description
                 );
             }
             catch (AuthorityCommittedException error)

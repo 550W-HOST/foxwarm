@@ -29,6 +29,11 @@ export default {
   'agentCreation.error.agentIdCharacters': 'Use only letters, numbers, hyphens, and underscores.',
   'agentCreation.error.sessionIdSlash': 'Session ID cannot contain “/”.',
 
+  'agentCreation.settings.identity': 'Name and description',
+  'agentCreation.settings.displayName': 'Display name',
+  'agentCreation.settings.displayNamePlaceholder': 'Defaults to the agent ID',
+  'agentCreation.settings.description': 'Description',
+  'agentCreation.settings.descriptionPlaceholder': 'What this agent is for',
   'agentCreation.settings.memory': 'Memory inheritance',
   'agentCreation.settings.inherit': 'Inherit agent',
   'agentCreation.settings.inheritNone': 'None',

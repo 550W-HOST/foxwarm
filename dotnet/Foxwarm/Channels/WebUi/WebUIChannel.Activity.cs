@@ -167,5 +167,73 @@ internal sealed partial class WebUIChannel
                 return Results.Json(result);
             }
         );
+        // The files one Session changed or sent through file tools, or its subtree's with
+        // tree=1, for the Session panel.
+        app.MapGet(
+            "/api/sessions/{id}/files",
+            async (string id, HttpRequest request) =>
+            {
+                IReadOnlyCollection<string> scope;
+                string root;
+                var offset = 0;
+                try
+                {
+                    foreach (var key in request.Query.Keys)
+                        if (key is not ("tree" or "offset"))
+                            throw new ArgumentException("Unknown files query parameter.");
+                    // Paging: each group's files after `offset`, in the same order.
+                    if (
+                        request.Query.TryGetValue("offset", out var rawOffset)
+                        && (
+                            !System.Text.RegularExpressions.Regex.IsMatch(
+                                rawOffset.ToString(),
+                                "^(0|[1-9][0-9]*)$"
+                            ) || !int.TryParse(rawOffset.ToString(), out offset)
+                        )
+                    )
+                        throw new ArgumentException("offset must be a non-negative integer.");
+                    var tree = request.Query["tree"].ToString() switch
+                    {
+                        "" or "0" => false,
+                        "1" => true,
+                        _ => throw new ArgumentException("tree must be 0 or 1."),
+                    };
+                    var resolution = sessions.Catalog.Resolve(RouteIdentity(request) ?? id);
+                    if (SessionCatalog.Text(resolution["kind"]) is "missing" or "ambiguous")
+                        return Results.Json(
+                            new JsonObject
+                            {
+                                ["code"] = "SESSION_NOT_FOUND",
+                                ["error"] = "Session not found.",
+                            },
+                            statusCode: 404
+                        );
+                    root = SessionCatalog.Text(resolution["sessionId"])!;
+                    scope = tree ? sessions.Activity.TreeSessions(root) : [root];
+                }
+                catch (ArgumentException error)
+                {
+                    return ActivityError(error.Message);
+                }
+                var result = await Task.Run(
+                    () => sessions.Activity.Files(scope, offset),
+                    request.HttpContext.RequestAborted
+                );
+                result["sessionId"] = root;
+                // The directory the Session's relative paths start from, for showing paths
+                // relative to it: its own, else on master its Agent directory.
+                var row = sessions.Catalog.Get(root);
+                var cwdNode = SessionCatalog.Text(row?["currentNode"]) ?? "master";
+                result["cwd"] =
+                    SessionCatalog.Text(row?["cwd"])
+                    ?? (
+                        cwdNode == "master" && SessionCatalog.Text(row?["agent"]) is { } agent
+                            ? sessions.AgentDirectory(agent)
+                            : null
+                    );
+                result["cwdNode"] = cwdNode;
+                return Results.Json(result);
+            }
+        );
     }
 }

@@ -96,7 +96,10 @@ internal static class WebUiSessionImages
         message["parts"] is JsonArray parts
         && parts
             .OfType<JsonObject>()
-            .Any(part => SessionWait.Text(part["inlineDataRef"]?["blobId"]) == blobId);
+            .Any(part =>
+                SessionWait.Text(part["inlineDataRef"]?["blobId"]) == blobId
+                || SessionWait.Text(part["audioRef"]?["blobId"]) == blobId
+            );
 
     // Continuous pages carry committed message sequences. The browser must retain the sequence
     // when a compacted message is no longer present in active history.
@@ -110,7 +113,7 @@ internal static class WebUiSessionImages
                 continue;
             foreach (var part in parts.OfType<JsonObject>())
                 if (
-                    part["inlineDataRef"] is JsonObject reference
+                    (part["inlineDataRef"] ?? part["audioRef"]) is JsonObject reference
                     && SessionWait.Text(reference["blobId"]) is { } blobId
                 )
                     reference["apiPath"] =

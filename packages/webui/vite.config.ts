@@ -1,6 +1,7 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { bootHtmlPlugin } from './build/bootHtml'
+import { startupPreloadPlugin } from './build/startupPreload'
 import { loginHtmlPlugin } from './build/loginHtml'
 import { operatorConsolePlugin } from './build/operatorConsole'
 import { accountPagesPlugin } from './build/accountPages'
@@ -8,7 +9,7 @@ import { ctlRegistryPlugin } from './build/ctlRegistry'
 import { yamlLanguageServerShims } from './build/yamlLanguageServerShims'
 
 export default defineConfig({
-  plugins: [ctlRegistryPlugin(), react(), loginHtmlPlugin(), operatorConsolePlugin(), accountPagesPlugin(), bootHtmlPlugin()],
+  plugins: [ctlRegistryPlugin(), react(), loginHtmlPlugin(), operatorConsolePlugin(), accountPagesPlugin(), bootHtmlPlugin(), startupPreloadPlugin()],
   base: './', // Use relative paths for assets
   build: {
     // Keep the pre-upgrade syntax target instead of adopting Vite's newer default.

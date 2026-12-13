@@ -173,6 +173,20 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     await noticeShown()
     assert.equal(await page.$eval(reviewSwitch, node => node.getAttribute('aria-checked')), 'false')
 
+    // The Session panel reads the subtree from the recorded rows and question views.
+    await page.evaluate(() => { location.hash = '#tab/chat:tidepool/release' })
+    await page.waitForSelector('[data-status-session-panel]')
+    await page.click('[data-status-session-panel]')
+    // Both children have finished, so they sit behind "Show finished".
+    await page.waitForSelector('[data-session-panel="tidepool/release"] [data-session-panel-finished]', { timeout: 10000 })
+    await page.click('[data-session-panel-finished]')
+    await page.waitForSelector('[data-session-panel="tidepool/release"] [data-session-panel-child="tidepool/release_changelog"]', { timeout: 10000 })
+    assert.ok(await page.$('[data-session-panel-child="tidepool/release_prorate-audit"]'))
+    await page.evaluate(() => { location.hash = '#tab/chat:gallery/questions' })
+    await page.waitForSelector('[data-session-panel="gallery/questions"] [data-session-panel-own-requests]', { timeout: 10000 })
+    await page.click('[data-status-session-panel]')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
+
     // The WebUI logs the refused send as an ordinary failed request.
     assert.deepEqual(problems.filter(problem => !/Failed to send message \(403\)/.test(problem)), [])
   } finally {

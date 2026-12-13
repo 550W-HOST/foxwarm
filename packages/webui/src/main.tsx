@@ -16,6 +16,7 @@ import { BootReadySignal, markBootReady } from './components/FoxLoaders'
 import { isPreviewEnterPath } from './nodePreviews'
 import { useI18n } from './i18n/react'
 import { initializeLocale } from './i18n'
+import { rememberBootRoot } from './bootRoot'
 
 const WebUiModeRoot = lazy(() => import('./WebUiModeRoot'))
 const WebUiIdentityApp = lazy(() => import('./WebUiIdentityApp'))
@@ -69,6 +70,7 @@ function AuthenticatedWebUiRoot() {
       if (!active) return
       if (data?.role === 'webui' && Array.isArray(data.sessionIds) && typeof data.identityId === 'string') {
         renewAuthenticatedBrowserCookie()
+        if (modeRoot) rememberBootRoot('identity')
         setAuth({ role: 'webui', identityId: data.identityId, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()

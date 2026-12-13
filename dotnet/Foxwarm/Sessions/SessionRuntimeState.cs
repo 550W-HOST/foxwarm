@@ -257,6 +257,7 @@ internal sealed partial class SessionOwner
             ["retryAt"] = value.DelayMs is { } delay
                 ? DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + Math.Max(0, delay)
                 : null,
+            ["waitId"] = value.Final ? null : value.WaitId,
             ["reason"] = Bound(
                 System.Text.RegularExpressions.Regex.Replace(value.Reason, @"\s+", " ").Trim(),
                 1024
@@ -265,6 +266,27 @@ internal sealed partial class SessionOwner
 
     internal static string Bound(string value, int max) =>
         value.Length > max ? value[..max] : value;
+
+    /// <summary>The backoff waits of this Session's turn and compaction planner requests.</summary>
+    internal Foxwarm.Models.RetryBackoffWake RetryWake { get; } = new();
+
+    /// <summary>
+    /// Retry now: ends the backoff the projection named <paramref name="waitId"/>, so its request
+    /// starts the next attempt at once. False, changing nothing, when that wait isn't pending.
+    /// </summary>
+    internal bool RetryNow(string waitId)
+    {
+        if (!RetryWake.Wake(waitId))
+            return false;
+        lock (runtimeGate)
+            if (
+                foregroundRuntime?["retry"] is JsonObject retry
+                && SessionWait.Text(retry["waitId"]) == waitId
+            )
+                retry["retryAt"] = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        PublishStateChanged();
+        return true;
+    }
 
     internal void SetModelRetry(Foxwarm.Models.ModelRetryEvent value)
     {

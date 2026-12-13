@@ -127,6 +127,7 @@ internal static class ActivityKinds
                 "add_secret",
                 "set_agent_inherit",
                 "set_agent_rules",
+                "update_agent",
                 "mcp_config",
                 "set_session_model",
                 "set_session_child_model",

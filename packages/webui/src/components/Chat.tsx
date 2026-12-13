@@ -32,13 +32,14 @@ import { SentVersionContext } from './SentVersionDialog'
 import { OpenModelSettingsContext } from './SystemEventCard'
 import { ThreadCardHeightContext } from './useThreadCardHeightTransition'
 import { isSessionTurnIncomplete } from '../../../shared/src/sessionContinuation'
-import { formatSessionHeaderSubtitle } from '../sessionHeader'
+import ChatHeaderSubtitle, { type ChatHeaderNodeLaunch } from './ChatHeaderSubtitle'
 import { useI18n } from '../i18n/react'
 import { createLatestRequestGate, loadPageOnce, MODEL_OPTIONS_CHANGED_EVENT, refreshModelOptions, runLatestModelOptionsRequest } from '../modelOptionsLoader'
 import SessionUiSettingsMenu from './SessionUiSettingsMenu'
 import SessionReviewBar, { ReviewBlockContext } from './SessionReviewBar'
 import { requestSessionReview } from '../proposals'
 import { SessionQuestionsContext, useSessionQuestions } from '../sessionQuestionsState'
+import { listenSessionDockRequests } from '../sessionDockRequests'
 import { QuestionCardRevealContext, QuestionDock } from './QuestionCard'
 import type { QuestionRecord } from '../sessionQuestions'
 import {
@@ -197,6 +198,15 @@ interface ChatProps {
   onOpenCodeFile?: (filePath: string, lines?: { startLine?: number; endLine?: number }, target?: { nodeId: string; resolvedPath: string }) => void
   onOpenCodeCommit?: (target: CodeCommitTarget) => void | Promise<void>
   onOpenModelSettings?: () => void
+  /** Opens another Session as the Sidebar would; the header's parent link uses it. */
+  onOpenSession?: (sessionId: string) => void
+  /** A known Session's display name, for the header's parent link. */
+  resolveSessionName?: (sessionId: string) => string | null | undefined
+  /** Code and terminal launch from the header's Node label. */
+  nodeLaunch?: ChatHeaderNodeLaunch
+  /** The Session panel's state and toggle for the Session menu (desktop App only). */
+  sessionPanelOpen?: boolean
+  onToggleSessionPanel?: () => void
   sendKeyMode?: 'modEnter' | 'enter'
   historyMode?: HistoryMode
   timelineView?: TimelineView
@@ -220,7 +230,7 @@ type StreamingAsrSession = {
   cancel: () => void
 }
 
-const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
+const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canonicalSessionId, sessionDisplayName, webUiIdentityMode = false, surface = 'workbench', aboveInput, onLatestUserInput, onBack, onNewSession, onOpenTerminal, onOpenCode, onOpenCodeFile, onOpenCodeCommit, onOpenModelSettings, onOpenSession, resolveSessionName, nodeLaunch, sessionPanelOpen, onToggleSessionPanel, sendKeyMode = 'modEnter', timelineView = 'conversation', historyMode = historyModeForTimelineView(timelineView), showUsageBadge = true, showUserMessageMetadata = false, showInterAgentMessages = true, onShowInterAgentMessagesChange = () => {}, showCommentary = true, onShowCommentaryChange = () => {}, fullWidth = true, onFullWidthChange = () => {}, onSendKeyModeChange = () => {}, onTimelineViewChange = () => {}, onShowUsageBadgeChange = () => {}, onShowUserMessageMetadataChange = () => {} }: ChatProps) {
   const { t } = useI18n()
   const viewportSessionId = canonicalSessionId || sessionId
   const readOnly = surface === 'readonly'
@@ -301,8 +311,12 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const searchHistoryIndexRef = useRef<number | null>(null)
   const searchHistoryDraftRef = useRef('')
   const searchHighlightName = `foxwarm-chat-search-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
-  // The ID line adds something only beside a working directory; the ID itself stays in Copy ID.
-  const sessionHeaderSubtitle = sessionRecord?.cwd?.trim() ? formatSessionHeaderSubtitle(sessionId, sessionRecord.cwd) : null
+  const parentSessionId = sessionRecord?.parentSessionId || null
+  const headerParent = parentSessionId ? {
+    id: parentSessionId,
+    label: resolveSessionName?.(parentSessionId) || parentSessionId,
+    onOpen: onOpenSession ? () => onOpenSession(parentSessionId) : undefined,
+  } : null
   const sentVersionEnabled = sessionRecord?.textRedaction === true
   const sentVersion = useMemo(() => ({ sessionId, enabled: sentVersionEnabled }), [sessionId, sentVersionEnabled])
   const chatMessageContainerId = `foxwarm-chat-messages-${useId()}`
@@ -1860,6 +1874,15 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     void sendSessionCommand('/continue')
   }, [sendSessionCommand])
 
+  // Ends the shown retry wait; a wait that already ended is a harmless no-op.
+  const handleRetryNow = useCallback(async (waitId: string) => {
+    try {
+      return (await fetch(`${API_BASE_PATH}/sessions/${encodeURIComponent(sessionId)}/retry-now`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ waitId }) })).ok
+    } catch {
+      return false
+    }
+  }, [sessionId])
+
   const handleCreateStreamingTranscriber = useCallback(async ({
     signal,
     draftText,
@@ -2020,6 +2043,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
 
   // Session-owned questions drive the answer dock and the timeline cards.
   const sessionQuestions = useSessionQuestions(sessionId, sessionRecord?.questions)
+  // The Session panel's "Show" opens this Chat's dock on its first request.
+  const requestDock = sessionQuestions.requestDock
+  useEffect(() => readOnly ? undefined : listenSessionDockRequests([sessionId, viewportSessionId], requestDock), [readOnly, sessionId, viewportSessionId, requestDock])
   // A read-only view shows questions and approvals but answers them only from the topic's dock.
   const readOnlyQuestions = useMemo(() => readOnly && sessionQuestions ? { ...sessionQuestions, readOnly: true as const } : null, [readOnly, sessionQuestions])
   // A question set that asks for a secret is answered only in the dock, never by a message.
@@ -2045,10 +2071,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
         icon={<MessageSquareText className="h-5 w-5" />}
         title={sessionDisplayName || sessionRecord?.displayName || sessionId}
         compact={mobileUi}
-        subtitle={webUiIdentityMode || mobileUi || !sessionHeaderSubtitle ? null : (
-          <span data-session-header-subtitle className="font-mono text-[12px]" title={sessionRecord?.cwd || undefined}>
-            {sessionHeaderSubtitle}
-          </span>
+        subtitle={webUiIdentityMode || mobileUi ? null : (
+          <ChatHeaderSubtitle sessionId={sessionId} cwd={sessionRecord?.cwd} nodeId={sessionRecord?.currentNode} parent={headerParent} nodeLaunch={nodeLaunch} />
         )}
         onBack={isMobile ? onBack : undefined}
         sticky
@@ -2135,6 +2159,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               showUserMessageMetadata={showUserMessageMetadata}
               onShowUserMessageMetadataChange={onShowUserMessageMetadataChange}
               onOpenDebugInfo={handleOpenDebugInfo}
+              sessionPanelOpen={sessionPanelOpen}
+              onToggleSessionPanel={onToggleSessionPanel}
             />
           </>
         )}
@@ -2276,6 +2302,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               onCancelCompaction={noControls ? undefined : handleCancelCompaction}
               isMobile={isMobile}
               onContinue={noControls ? undefined : handleContinue}
+              onRetryNow={noControls ? undefined : handleRetryNow}
               backgroundControl={!webUiIdentityMode && workbench && (sessionRecord?.runningExecs ?? 0) > 0 ? <RunningCommands sessionId={sessionId} count={sessionRecord!.runningExecs!} /> : undefined}
             />}
             {displayingLatest && queuedMessages.length > 0 && (

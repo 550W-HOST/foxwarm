@@ -41,6 +41,7 @@ import {
   type ViewMode,
 } from './chatShared'
 import ImageParts, { ImageItem, imagePartMimeType, imagePartSource, isImagePart, WebUiImageSessionContext } from './ImageParts'
+import { AudioCard } from './AudioParts'
 import ReasoningCard from './ReasoningCard'
 import { getReasoningRuns, type ReasoningRunPart, type ReasoningBadgeInfo, type ReasoningPresentation } from './reasoningParts'
 import ReasoningTokenBadge from './ReasoningTokenBadge'
@@ -238,12 +239,18 @@ const ModelUsageTextRow = ({ label, value }: { label: string; value: string }) =
   </span>
 )
 
-const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCount, attribution, sessionId }: {
+const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCount, attribution, sessionId, inline = false }: {
   usage: NormalizedTokenUsage
   isMobile: boolean
   callCount?: number
   attribution: UsageAttribution
   sessionId: string
+  /**
+   * In a thread card's 18px header line: no taller than the line, without the floating shadow. It
+   * stacks above the next reply's toolbar (z-10), which sits on that card's top edge and may reach
+   * up to a header-only card such as a collapsed group.
+   */
+  inline?: boolean
 }) {
   useI18n()
   const [open, setOpen] = useState(false)
@@ -268,7 +275,7 @@ const ModelUsageBadge = memo(function ModelUsageBadge({ usage, isMobile, callCou
         aria-controls={open ? panelId : undefined}
         aria-label={open ? t('timeline.usage.hideDetails') : t('timeline.usage.showDetails')}
         title={formatUsageTitle(usage, attribution, callCount)}
-        className={`${isMobile ? 'gap-2' : 'gap-1.5'} pointer-events-auto inline-flex min-w-0 cursor-pointer appearance-none flex-row items-center rounded-md border border-fw-border bg-fw-surface/85 px-2 py-1 font-mono leading-none shadow-sm backdrop-blur hover:border-fw-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring dark:border-fw-border dark:bg-fw-canvas/85`}
+        className={`${isMobile ? 'gap-2' : 'gap-1.5'} ${inline ? 'relative z-[11] h-[18px] px-1.5 py-0' : 'px-2 py-1 shadow-sm backdrop-blur'} pointer-events-auto inline-flex min-w-0 cursor-pointer appearance-none flex-row items-center rounded-md border border-fw-border bg-fw-surface/85 font-mono leading-none hover:border-fw-border-strong focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fw-focus-ring dark:border-fw-border dark:bg-fw-canvas/85`}
         onPointerDown={event => event.stopPropagation()}
         onClick={(event) => {
           event.preventDefault()
@@ -326,12 +333,13 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   attribution: UsageAttribution
   sessionId: string
 }) {
-  const badge = <ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} />
-  // The details open over the timeline, so the anchor keeps the compact badge's size.
-  return isMobile
-    ? <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1">{badge}</div>
-    : <div data-usage-badge-anchor className="pointer-events-none absolute bottom-0 right-0 z-10 translate-x-[calc(100%+0.5rem)]">{badge}</div>
+  // A right-aligned row under a response whose last element has no header line; the details
+  // open over the timeline.
+  return <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1"><ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} /></div>
 })
+
+/** Where a row's usage badge goes: the header line of its last thread card, or a row under it. */
+type UsageBadgePlacement = { kind: 'row' } | { kind: 'tool' } | { kind: 'part'; partIndex: number; webSearch: boolean }
 
 const communicationMarkdown = (text: string) => (
   <MessageMarkdownSurface><MarkdownContent citations={false} text={text} /></MessageMarkdownSurface>
@@ -339,7 +347,7 @@ const communicationMarkdown = (text: string) => (
 
 const isUserAttachmentMetadataLine = (line: string): boolean => {
   const tag = parseFoxwarmMetadataLine(line)
-  return tag?.tagName === 'foxwarm-image' || tag?.tagName === 'foxwarm-file'
+  return tag?.tagName === 'foxwarm-image' || tag?.tagName === 'foxwarm-file' || tag?.tagName === 'foxwarm-audio'
 }
 
 const shouldRenderUserLine = (line: string, showUserMessageMetadata: boolean): boolean => (
@@ -410,11 +418,12 @@ const InlineMetaPart = memo(function InlineMetaPart({ systemText, isUser, showUs
 
 type AttachmentCorrelation = {
   ref: string
-  kind: 'image' | 'file'
+  kind: 'image' | 'file' | 'audio'
   name: string
   mimeType: string
   descriptorText: string
   imagePart?: Message['parts'][number]
+  audioPart?: Message['parts'][number]
 }
 
 export function getPartDisplayText(part: Message['parts'][number]): string {
@@ -498,9 +507,15 @@ export function findAttachmentCorrelations(parts: Message['parts']): Map<string,
       for (const line of segment.text.split('\n')) {
         const descriptorText = line.trim()
         const parsed = parseFoxwarmMetadataLine(descriptorText)
-        if (!parsed || parsed.closing || (parsed.tagName !== 'foxwarm-image' && parsed.tagName !== 'foxwarm-file')) continue
+        if (!parsed || parsed.closing || (parsed.tagName !== 'foxwarm-image' && parsed.tagName !== 'foxwarm-file' && parsed.tagName !== 'foxwarm-audio')) continue
         const generated = splitGeneratedAttachmentName(parsed.attrs.name || '')
         if (!generated || !activeRefs.has(generated.ref) || correlations.has(generated.ref)) continue
+        if (parsed.tagName === 'foxwarm-audio') {
+          const audioPart = parts[partIndex + attachmentOffset]?.audioRef ? parts[partIndex + attachmentOffset] : undefined
+          if (audioPart) attachmentOffset++
+          correlations.set(generated.ref, { ref: generated.ref, kind: 'audio', name: generated.originalName, mimeType: parsed.attrs.mime || audioPart?.audioRef?.mimeType || '', descriptorText, ...(audioPart ? { audioPart } : {}) })
+          continue
+        }
         const imagePart = parts[partIndex + attachmentOffset]
         if (imagePart && (imagePart.inlineData || imagePart.inlineDataRef || imagePart.inlineDataUnavailable || isOmittedAttachmentPreview(imagePart))) attachmentOffset++
         correlations.set(generated.ref, {
@@ -524,22 +539,36 @@ export function stripGeneratedDescriptorLines(text: string, correlations: Map<st
     : segment.text.split('\n').filter(line => !descriptors.has(line.trim())).join('\n')).join('')
 }
 
-function AttachmentHistoryGrid({ correlations, imageParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; pending: boolean }) {
+function AttachmentHistoryGrid({ correlations, imageParts, audioParts, pending }: { correlations: Map<string, AttachmentCorrelation>; imageParts: Message['parts']; audioParts: Message['parts']; pending: boolean }) {
   useI18n()
+  // Numbers follow the attachment order; audio attachments play in their own cards below.
   const files = [
     ...[...correlations.values()].map(item => ({ ...item, key: item.ref })),
     ...imageParts.map((imagePart, index) => ({ key: `image-${index}`, ref: undefined, kind: 'image' as const, name: t('timeline.attachments.image', { number: index + 1 }), mimeType: '', imagePart })),
-  ]
-  if (!files.length) return null
-  return <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(files.length, 3)}, minmax(0, 96px))`}}>
-    {files.map(({key, ref, kind, name, mimeType, imagePart}, index) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
+  ].map((file, index) => ({ ...file, number: index + 1 }))
+  const tiles = files.filter(file => file.kind !== 'audio' || !file.audioPart)
+  const audioNumbers = new Map(files.flatMap(file => file.kind === 'audio' && file.audioPart ? [[file.audioPart, file.number] as const] : []))
+  const audio = [...audioNumbers.keys(), ...audioParts]
+  if (!files.length && !audio.length) return null
+  return <>
+  {tiles.length > 0 && <div data-search-exclude role="list" aria-label={t('timeline.attachments.label')} className="foxwarm-history-attachment-grid" style={{gridTemplateColumns: `repeat(${Math.min(tiles.length, 3)}, minmax(0, 96px))`}}>
+    {tiles.map(({key, ref, kind, name, mimeType, imagePart, number}) => <div key={key} role="listitem" data-attachment-ref={ref} className="foxwarm-history-attachment" title={`${name}${mimeType ? ` · ${mimeType}` : ''}`}>
       {kind === 'image' && imagePart && !isOmittedAttachmentPreview(imagePart)
         ? <ImageItem part={imagePart} label={name} imageClassName="h-full w-full object-contain" />
         : <span className="flex flex-col items-center gap-1 text-fw-text-muted">{kind === 'image' ? <ImageIcon size={24} aria-hidden="true" /> : <FileIcon size={24} aria-hidden="true" />}{kind === 'image' && <span className="text-[10px]">{pending ? t('timeline.attachments.queued') : t('common.unavailable')}</span>}</span>}
-      <span className="composer-attachment-number" aria-hidden="true">{index + 1}</span>
+      <span className="composer-attachment-number" aria-hidden="true">{number}</span>
       <span className="composer-attachment-filename">{name}</span>
     </div>)}
-  </div>
+  </div>}
+  {audio.length > 0 && <div data-search-exclude className="foxwarm-history-audio">
+    {audio.map((part, index) => {
+      const correlation = [...correlations.values()].find(item => item.audioPart === part)
+      return <div key={`${part.audioRef?.blobId || ''}-${index}`} data-attachment-ref={correlation?.ref}>
+        <AudioCard part={part} number={audioNumbers.get(part)} name={correlation?.name} />
+      </div>
+    })}
+  </div>}
+  </>
 }
 
 const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMessageMetadata, correlations, inlineFlow = false, conversationText, searchReveal = false, searchSurface, searchPartIndex, searchPastedIndex }: { part: Message['parts'][number]; showUserMessageMetadata: boolean; correlations: Map<string, AttachmentCorrelation>; inlineFlow?: boolean; conversationText?: ReturnType<typeof getConversationUserPartText>; searchReveal?: boolean; searchSurface?: SessionSearchMatch['surface']; searchPartIndex?: number; searchPastedIndex?: number }) {
@@ -584,8 +613,10 @@ const CollapsibleUserText = memo(function CollapsibleUserText({ part, showUserMe
                 title={correlations.get(segment.ref)?.name}
                 onClick={event => {
                   const tile = event.currentTarget.closest('[data-search-row]')?.querySelector<HTMLElement>(`[data-attachment-ref="${segment.ref}"]`)
+                  const player = tile?.querySelector<HTMLAudioElement>('audio')
                   const open = tile?.querySelector<HTMLElement>('button, a')
-                  if (open) open.click()
+                  if (player) { player.scrollIntoView({block: 'nearest', inline: 'nearest'}); player.focus() }
+                  else if (open) open.click()
                   else tile?.scrollIntoView({block: 'nearest', inline: 'nearest'})
                 }}>FILE {[...correlations.keys()].indexOf(segment.ref) + 1}</button>
             : segment.kind === 'pasted-text'
@@ -942,7 +973,6 @@ const MessageRow = memo(function MessageRow({
     hideFoldedThinking,
     suppressWebSearchCards,
     usageBadge,
-    usageAnchorRelative,
     systemLikeMessage,
     interleavedToolGroup,
     marginClass,
@@ -966,6 +996,9 @@ const MessageRow = memo(function MessageRow({
     }, [messageKey, onToolToggle, row.group?.key]),
   }
   const rowSearchTarget = searchTarget?.rowKey === messageKey ? searchTarget : null
+  const inlineUsageBadge = useMemo(() => usageBadge && !isMobile
+    ? <ModelUsageBadge inline usage={usageBadge.usage} isMobile={false} callCount={usageBadge.callCount} attribution={usageBadge.attribution} sessionId={sessionId} />
+    : null, [usageBadge, isMobile, sessionId])
   const reasoningRuns = useMemo(() => getReasoningRuns(msg.parts), [msg.parts])
   const reasoningTokens = msg.__meta?.usage?.reasoningTokens
   const visibleModelParts = useMemo(() => {
@@ -988,7 +1021,9 @@ const MessageRow = memo(function MessageRow({
     return visible
   }, [msg.parts, msg.role, reasoningRuns, row.conversationPartIndex, row.conversationImageOnly])
   const attachmentCorrelations = useMemo(() => findAttachmentCorrelations(msg.parts), [msg.parts])
-  const associatedImageParts = useMemo(() => new Set([...attachmentCorrelations.values()].flatMap(item => item.imagePart ? [item.imagePart] : [])), [attachmentCorrelations])
+  const associatedImageParts = useMemo(() => new Set([...attachmentCorrelations.values()].flatMap(item => item.imagePart ? [item.imagePart] : item.audioPart ? [item.audioPart] : [])), [attachmentCorrelations])
+  // Audio a channel or older ingress attached without a generated attachment name.
+  const userAudioParts = useMemo(() => msg.role === 'user' ? msg.parts.filter(part => part.audioRef && !associatedImageParts.has(part)) : [], [associatedImageParts, msg.parts, msg.role])
   const textLikeParts = useMemo(() => visibleModelParts.filter(item => !item.reasoningRun && !(msg.__meta?.queuedPreview && associatedImageParts.has(item.part) && isOmittedAttachmentPreview(item.part))).map(item => item.part), [visibleModelParts, associatedImageParts, msg.__meta?.queuedPreview])
   const hasInlineAttachmentFlow = msg.role === 'user' && attachmentCorrelations.size > 0
   const inlineUserWrapperBoundaries = useMemo(
@@ -1025,6 +1060,22 @@ const MessageRow = memo(function MessageRow({
   if (surface === 'ordinary' && (!ordinaryContent || sessionNotice)) return null
   if (surface === 'grouped' && msg.role === 'model' && groupedParts.length === 0 && !msg.parts.some(part => part.functionCall || part.functionResponse)) return null
   const suppressAnchor = groupFirst || (surface === 'grouped' && ordinaryContent)
+  // The reasoning run's own fold rule, shared by rendering and badge placement.
+  const reasoningFolded = (partIndex: number) => row.reasoningPresentation[partIndex]?.hidden
+    || (firstGroupContentPartIndex !== -1 && partIndex < firstGroupContentPartIndex ? hideFoldedThinking : collapsedGroup)
+  const showsImages = (surface !== 'grouped' || msg.role !== 'model') && imageParts.length > 0
+  const showsToolCalls = row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && msg.parts.some(part => part.functionCall)
+  // A request's usage belongs to the last element of its response.
+  const badgePlacement: UsageBadgePlacement | null = !usageBadge || surface === 'ordinary' ? null
+    : isMobile ? { kind: 'row' }
+      : showsToolCalls ? { kind: 'tool' }
+        : showsImages ? { kind: 'row' }
+          : (() => {
+            const last = displayedParts.filter(item => item.webSearchAction ? !(suppressWebSearchCards && !hasVisibleTextContent) : !item.reasoningRun || !reasoningFolded(item.partIndex)).at(-1)
+            const card = last && (last.webSearchAction || last.reasoningRun || contextBlock && last.partIndex === firstTextPartIndex && last.part.text)
+            return last && card ? { kind: 'part', partIndex: last.partIndex, webSearch: !!last.webSearchAction } : { kind: 'row' }
+          })()
+  const headerBadge = (partIndex: number, webSearch: boolean) => badgePlacement?.kind === 'part' && badgePlacement.partIndex === partIndex && badgePlacement.webSearch === webSearch ? inlineUsageBadge : undefined
   // A user bubble's actions sit beside it, like the assistant card's hover actions (none on phones).
   const userReference = msg.role === 'user' && !hideMetrics ? getMessageReference(sessionId, msg) : null
   const userSentVersion = sentVersionAvailable && !msg.__meta?.queuedPreview
@@ -1050,7 +1101,7 @@ const MessageRow = memo(function MessageRow({
           <><SystemLikeMessageCard msg={msg} messageKey={messageKey} searchReveal={rowSearchTarget?.surface === 'system'} /><MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} align="start" /></>
         ) : msg.role === 'user' ? (
           <>
-          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} pending={!!msg.__meta?.queuedPreview} />
+          <AttachmentHistoryGrid correlations={attachmentCorrelations} imageParts={imageParts} audioParts={userAudioParts} pending={!!msg.__meta?.queuedPreview} />
           {msg.__meta?.questionAnswer?.viaMessage && <div data-question-answered-by-message className="mb-1 text-right text-xs text-fw-text-muted">{t('timeline.answeredQuestion')}</div>}
           {hasUserBody && <div className={`${row.literalUserText !== undefined ? 'foxwarm-conversation-user' : ''} foxwarm-user-message-bubble relative min-w-0 max-w-full rounded-lg bg-fw-user-surface px-3 py-2 text-fw-user-text`}>
             {userReference || userSentVersion ? <div data-search-exclude className="foxwarm-user-action-buttons absolute bottom-0 right-full mr-1.5 flex gap-0.5 opacity-0 transition-opacity">
@@ -1074,24 +1125,21 @@ const MessageRow = memo(function MessageRow({
           {hasUserBody && <MessageDeliveryNote sentToModel={!!msg.__meta?.sentToModel} delivery={msg.__meta?.delivery} queued={!!msg.__meta?.queuedPreview} clientMessageId={msg.__meta?.queueType === 'user' ? msg.__meta?.clientMessageId : undefined} />}
           </>
         ) : (
-          <div className={`flex min-w-0 max-w-full flex-col ${usageAnchorRelative ? 'relative' : ''}`}>
+          <div className="flex min-w-0 max-w-full flex-col">
             {displayedParts.map(({ part, webSearchAction, partIndex, reasoningRun }, partIdx) => {
               if (webSearchAction) {
                 if (suppressWebSearchCards && !hasVisibleTextContent) {
                   return null
                 }
-                return <WebSearchCard key={`web-search-${partIdx}`} action={webSearchAction} />
+                return <WebSearchCard key={`web-search-${partIdx}`} action={webSearchAction} headerEnd={headerBadge(partIndex, true)} />
               }
               if (reasoningRun) {
-                if (row.reasoningPresentation[partIndex]?.hidden) return null
                 // Ordinary output separates prior-group reasoning from this row's group.
-                const foldedIntoGroupAbove = firstGroupContentPartIndex !== -1 && partIndex < firstGroupContentPartIndex
-                const folded = foldedIntoGroupAbove ? hideFoldedThinking : collapsedGroup
-                if (folded) return null
+                if (reasoningFolded(partIndex)) return null
                 const tokens = partIndex === reasoningRuns[0]?.[0].partIndex
                   && typeof reasoningTokens === 'number' && Number.isFinite(reasoningTokens) && reasoningTokens >= 0
                     ? reasoningTokens : undefined
-                return <ReasoningCard key={`thinking-${partIndex}`} thinking={reasoningRun.map(item => item.thinking).join('\n')} parts={reasoningRun} reasoningTokens={hideMetrics ? undefined : tokens} tone="message" searchReveal={rowSearchTarget?.surface === 'reasoning' && reasoningRun.some(item => item.partIndex === rowSearchTarget.partIndex)} />
+                return <ReasoningCard key={`thinking-${partIndex}`} thinking={reasoningRun.map(item => item.thinking).join('\n')} parts={reasoningRun} reasoningTokens={hideMetrics ? undefined : tokens} tone="message" headerEnd={headerBadge(partIndex, false)} searchReveal={rowSearchTarget?.surface === 'reasoning' && reasoningRun.some(item => item.partIndex === rowSearchTarget.partIndex)} />
               }
               const imageFailure = getImageGenerationNotice(part)
               if (imageFailure) {
@@ -1103,14 +1151,14 @@ const MessageRow = memo(function MessageRow({
               // Compare source part indices: `partIndex` indexes `msg.parts` like the folded-thinking
               // check above, while `partIdx` skips parts that are not rendered as model content.
               if (contextBlock && partIndex === firstTextPartIndex && part.text) {
-                return <ContextBlockCard key={`ctx-block-${contextBlock.id}`} sessionId={sessionId} messageKey={messageKey} block={contextBlock} text={part.text} nestedDepth={nestedDepth} renderNestedMessages={renderNestedMessages} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'ctx' && rowSearchTarget.partIndex === partIndex} />
+                return <ContextBlockCard key={`ctx-block-${contextBlock.id}`} sessionId={sessionId} messageKey={messageKey} block={contextBlock} text={part.text} nestedDepth={nestedDepth} renderNestedMessages={renderNestedMessages} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'ctx' && rowSearchTarget.partIndex === partIndex} headerEnd={headerBadge(partIndex, false)} />
               }
               return <AssistantTextCard sessionId={sessionId} reasoningBadges={!hideMetrics && row.reasoningPresentation[partIndex]?.target === 'text' ? row.reasoningPresentation[partIndex]?.badges : undefined} conversation={conversationDetails || row.conversationPartIndex !== undefined} key={`assistant-text-${partIdx}`} text={part.text || ''} message={msg} annotations={getPartWebSearchAnnotations(part)} onOpenCodeCommit={onOpenCodeCommit} onOpenCodeFile={onOpenCodeFile} searchPartIndex={partIndex} searchReveal={rowSearchTarget?.surface === 'model' && rowSearchTarget.partIndex === partIndex} />
             })}
             {(surface !== 'grouped' || msg.role !== 'model') && <ImageParts imageParts={imageParts} keyPrefix={`message-${messageKey}`} />}
-            {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup && pairedToolResponse ? <InterleavedToolGroup {...toolDisclosure} runningTool={runningTool} msg={msg} nextMsg={pairedToolResponse} messageKeyPrefix={messageKey} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} /> : <ToolCallsBlock {...toolDisclosure} runningTool={runningTool} msg={msg} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} />)}
+            {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup && pairedToolResponse ? <InterleavedToolGroup {...toolDisclosure} trailingBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} nextMsg={pairedToolResponse} messageKeyPrefix={messageKey} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} /> : <ToolCallsBlock {...toolDisclosure} trailingBadge={badgePlacement?.kind === 'tool' ? inlineUsageBadge : undefined} runningTool={runningTool} msg={msg} onOpenCodeFile={onOpenCodeFile} searchTarget={rowSearchTarget} />)}
             {row.conversationPartIndex === undefined && surface !== 'ordinary' && !collapsedGroup && (interleavedToolGroup ? null : <ToolResponsesBlock {...toolDisclosure} msg={msg} searchTarget={rowSearchTarget} />)}
-            {surface !== 'ordinary' && usageBadge && <ModelUsageAnchor usage={usageBadge.usage} isMobile={isMobile} callCount={usageBadge.callCount} attribution={usageBadge.attribution} sessionId={sessionId} />}
+            {badgePlacement?.kind === 'row' && usageBadge && <ModelUsageAnchor usage={usageBadge.usage} isMobile={isMobile} callCount={usageBadge.callCount} attribution={usageBadge.attribution} sessionId={sessionId} />}
           </div>
         )}
       </div>
@@ -1166,12 +1214,13 @@ const TimelineGroup = memo(function TimelineGroup({ group, rows, rowProps, onTog
           <>
             {rows.map((row, index) => <MessageRow key={`${row.key}-ordinary`} row={row} {...rowProps} groupFirst={index === 0} surface="ordinary" />)}
             <div className="foxwarm-tool-group-card-frame relative min-w-0 max-w-full">
-              <ToolGroupSummaryCard items={group.summaryItems} onExpand={expanded ? collapse : expand} expanded={expanded}>
+              <ToolGroupSummaryCard items={group.summaryItems} onExpand={expanded ? collapse : expand} expanded={expanded}
+                headerEnd={!expanded && first.usageBadge && !rowProps.isMobile ? <ModelUsageBadge inline usage={first.usageBadge.usage} isMobile={false} callCount={first.usageBadge.callCount} attribution={first.usageBadge.attribution} sessionId={rowProps.sessionId} /> : undefined}>
                 {rows.map((row, index) => (
                   <MessageRow key={row.key} row={row} {...rowProps} groupFirst={index === 0} surface="grouped" />
                 ))}
               </ToolGroupSummaryCard>
-              {!expanded && first.usageBadge && (
+              {!expanded && first.usageBadge && rowProps.isMobile && (
                 <ModelUsageAnchor usage={first.usageBadge.usage} isMobile={rowProps.isMobile} callCount={first.usageBadge.callCount} attribution={first.usageBadge.attribution} sessionId={rowProps.sessionId} />
               )}
             </div>
@@ -1417,7 +1466,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
   ), [timelineView, showInterAgentMessages, showCommentary, historyMessages, messages, isMobile, onOpenCodeCommit, onOpenCodeFile, sessionId, showUsageBadge, showUserMessageMetadata])
 
   const rows = useMemo(() => {
-    const input = { messages, reasoningPresentation, isRunningTool, isMobile, timelineView, showInterAgentMessages, showCommentary, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
+    const input = { messages, reasoningPresentation, isRunningTool, timelineView, showInterAgentMessages, showCommentary, showUsageBadge, showTimeDividers, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, timing: { runtimeState, busyStartedAt, now: historyMessages && nestedDepth === 0 && liveTiming ? Date.now() : undefined }, expandedGroupKeys: expandedToolGroups }
     let result = buildTimelineRows(input, rowsCacheRef.current)
     // A search reveal is transient: include only its owning group without changing manual expansion state.
     if (searchTarget && timelineView === 'grouped' && nestedDepth === 0) {
@@ -1432,7 +1481,7 @@ const SessionTimeline = memo(function SessionTimeline({ sessionId, messages, rea
     }
     rowsCacheRef.current = result.cache
     return result.rows
-  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, isMobile, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
+  }, [expandedToolGroups, timelineView, showInterAgentMessages, showCommentary, isRunningTool, messages, reasoningPresentation, nestedDepth, activityDetails, historyMessages, currentHistoryMessages, clockTick, runtimeState, busyStartedAt, liveTiming, searchTarget, showUsageBadge, showTimeDividers, hideMetrics, locale])
 
 
   // A loaded predecessor can change the projected first row without changing the process being read.

@@ -630,11 +630,11 @@ internal static class SessionQuestions
         var builder = new StringBuilder();
         // The context is Markdown written for the user; it leads, as it does in the WebUI.
         if (SessionWait.Text(record["context"]) is { Length: > 0 } context)
-            builder.Append(context).Append("\n\n");
-        builder.Append(questions.Length == 1 ? "Question:" : "Questions:");
+            builder.Append(context);
         for (var index = 0; index < questions.Length; index++)
         {
-            builder.Append("\n\n");
+            if (builder.Length > 0)
+                builder.Append("\n\n");
             if (questions.Length > 1)
                 builder.Append(index + 1).Append(". ");
             builder.Append(SessionWait.Text(questions[index]["question"]));
@@ -667,9 +667,8 @@ internal static class SessionQuestions
         }
         // A secret is never entered in a channel message, so its question set is answered in
         // the WebUI as a whole.
-        builder.Append(
-            SecretNames(record).Length > 0 ? "\n\nAnswer in the WebUI." : "\n\nReply to answer."
-        );
+        if (SecretNames(record).Length > 0)
+            builder.Append("\n\nAnswer in the WebUI.");
         return builder.ToString();
     }
 

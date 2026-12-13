@@ -53,6 +53,16 @@ export const nativeFilePath = (path: string): string =>
 
 export const fileBaseName = (path: string): string => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path
 
+/** The Main server's path download takes its own path form: `C:/dir`, not `/C:/dir`. */
+const mainServerPath = (path: string) => /^\/[A-Za-z]:(?:\/|$)/.test(path) ? path.slice(1) : path
+
+/**
+ * A Main server file served inline with its media type (images, video, audio) by the path
+ * download: any size, with byte ranges, cookie-authenticated like the Code routes.
+ */
+export const mainServerPreviewUrl = (file: NodeFileRef) =>
+  buildPathDownloadUrl(mainServerPath(file.path), { fileName: fileBaseName(file.path), preview: true })
+
 /**
  * Downloads a Node file. A file on the Main server takes the signed download route, which streams
  * any size; other Nodes go through the Code read route (cookie-authenticated, Code's size limit).
@@ -60,8 +70,7 @@ export const fileBaseName = (path: string): string => path.replace(/[\\/]+$/, ''
 export async function downloadNodeFile(file: NodeFileRef, signal?: AbortSignal): Promise<void> {
   const fileName = fileBaseName(file.path)
   if (file.nodeId === 'master') {
-    const native = /^\/[A-Za-z]:(?:\/|$)/.test(file.path) ? file.path.slice(1) : file.path
-    const signed = await requestPathDownloadUrl(buildPathDownloadUrl(native, { fileName }), signal)
+    const signed = await requestPathDownloadUrl(buildPathDownloadUrl(mainServerPath(file.path), { fileName }), signal)
     if (!signal?.aborted) triggerBrowserDownload(signed, fileName)
     return
   }

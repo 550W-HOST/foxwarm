@@ -11,6 +11,7 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 
 - `InterleavedToolGroup` — renders model call/response pairs selected by `timelineRows`, including pairs separated only by event rows
 - `ToolCallsBlock` — renders tool calls from a single message (no responses yet)
+- Both blocks take `trailingBadge`, the request's usage badge: it ends the last call card's header line: `ToolCallResponseItem`'s `headerEnd`, after the duration, or `AskUserToolCard`'s, after the question status.
 - `ToolResponsesBlock` — renders tool responses from a single message (orphaned)
 - `ToolGroupSummaryCard` — persistent counted-tag header and Tool-style outer card for a historical tool group
 - `getToolCallSearchText` / `getToolResponseSearchText` — text projection from the corresponding expanded Tool arguments/result formatter; `getGroupedToolEntries` supplies the same call/result ownership to pane-local Search and the renderer.
@@ -28,7 +29,7 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 | `formatToolResponseText(resp)` | ~1 | Full-result text: `formatToolResponsePayload`, the text the model receives ([D-tool-result-text](./shared-node-tools.md#d-tool-result-text)), or the ToolScript execution sections |
 | `getSendFileDownload(call, resp)` | ~30 | (`sendFileDownload.ts`) The expanded send_file row's download from the location its result names ([rule](../threads/webui-attachment-presentation.md#d-reply-file-deliveries)) |
 | `ToolDownloadButton({ url, fileName, agentFile })` | ~35 | Requests an action-local signed URL before native download, with pending/error state |
-| `ToolGroupSummaryCard({ items, onExpand, expanded?, children? })` | ~15 | Neutral Tool-style group card with a persistent counted-tag header (`exec ×4`; failures separate, most frequent first), shared header/line toggle, and nested member body when expanded |
+| `ToolGroupSummaryCard({ items, onExpand, expanded?, headerEnd?, children? })` | ~15 | Neutral Tool-style group card with a persistent counted-tag header (`exec ×4`; failures separate, most frequent first) that ends in `headerEnd` (the collapsed group's usage badge), shared header/line toggle, and nested member body when expanded |
 | `getToolDisplayLabel(call)` | ~1 | Formats a human-readable label for a tool call |
 | `getToolPairStatus(responses, imageParts)` | ~7 | Derives tone (success/error/neutral) for a call-response pair |
 | `truncateToolResultPreview(text)` | ~3 | Truncates a collapsed tool result to the shared 800-character sample |
@@ -126,6 +127,10 @@ When the Session's model redacts text, message actions include `Sent version` (`
 - Download functionality requests an administrator-authorized signature before handing the `/download?path=...` resource to the native browser; errors remain next to the tool action. Canonical authority: [D-webui-download-capabilities](../modules/webui.md#d-webui-download-capabilities).
 
 ## Design Decisions
+
+### D-webui-tool-audio
+
+[User decision, 2026-12-12] Tool-result audio parts (`toolUseId` + `audioRef`) group with their call like images. Expanded cards render them with `AudioParts` after the result text and images; collapsed headers show a music mark with the clip count (`tools.audio`). See [D-audio-cards](../threads/webui-attachment-presentation.md#d-audio-cards).
 
 ### D-webui-tool-header-duration
 

@@ -65,7 +65,17 @@ internal sealed class NodeFileTools(NodePaths paths)
                             image = buffer.ToArray();
                         }
                     }
-                    if (mime is not null)
+                    var audio =
+                        mime is null && !Directory.Exists(path) && FileToolCore.NativeSize(path) > 0
+                            ? await Foxwarm.Audio.AudioRead.TryFileAsync(
+                                path,
+                                raw,
+                                CancellationToken.None
+                            )
+                            : null;
+                    if (audio is not null)
+                        result = audio;
+                    else if (mime is not null)
                     {
                         var bytes = image!;
                         result = new JsonObject

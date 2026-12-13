@@ -9,6 +9,7 @@ export default {
   'status.detailsFor': 'Runtime details: {label}',
   'status.details': 'Runtime details',
   'status.continue': 'Continue',
+  'status.retryNow': 'Retry now',
   'status.cancelCompaction': 'Cancel compaction',
   'status.queued': '{count} queued',
   'status.runQueued': 'Run queued',

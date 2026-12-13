@@ -36,7 +36,7 @@ import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, 
 import { codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { codeTitle, codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
-import { defaultNodeTarget, getNodeTargetAvailability, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
 import type { NodesMenuOptions } from './components/NodesMenu'
@@ -50,6 +50,8 @@ import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
+import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
+import { isSessionPanelShortcut, toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
@@ -635,6 +637,21 @@ function App() {
     groupView: boundedSessions.groupView,
   }
   const currentContextSessionRecord = sessions.find((session) => session.id === currentContextSessionId || session.aliases?.includes(currentContextSessionId))
+  // The Session panel follows the context Session: the focused Chat, else the last one visited.
+  const [sessionPanel, updateSessionPanel] = useSessionPanelPreference()
+  // State, not a ref: the panel measures the row after it attaches, which follows the panel's own effects.
+  const [sessionPanelRow, setSessionPanelRow] = useState<HTMLDivElement | null>(null)
+  const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
+  useEffect(() => {
+    if (isMobile) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isSessionPanelShortcut(event)) return
+      event.preventDefault()
+      toggleSessionPanel()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isMobile])
   const currentView: AppView = focusedActiveTab?.type === 'agents'
     ? 'agents'
     : focusedActiveTab?.type === 'setup'
@@ -1820,6 +1837,16 @@ function App() {
           }}
           onOpenCodeCommit={openCodeCommit}
           onOpenModelSettings={() => openSetupView({ focusModels: true })}
+          onOpenSession={openChatTab}
+          sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
+          onToggleSessionPanel={isMobile ? undefined : toggleSessionPanel}
+          resolveSessionName={id => sessions.find(session => session.id === id || session.aliases?.includes(id))?.displayName}
+          nodeLaunch={{
+            resolveNode: id => nodeTargets.find(node => node.id === id) ?? missingNodeTarget(id, !nodeTargetsLoaded),
+            onRefresh: () => { void fetchNodeTargets() },
+            onOpenCode: (nodeId, path) => openCode(resolveSessionCodeTarget(nodeId, path)),
+            onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/', sourcePaneId }),
+          }}
           sendKeyMode={sendKeyMode}
           timelineView={timelineView}
           showUsageBadge={showUsageBadge}
@@ -2225,8 +2252,9 @@ function App() {
 
   const mobilePaneId = focusedPaneId || paneIds[0]
   // State that places the content slots; the content hosts reposition when it changes.
-  const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe],
-    [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe])
+  const sessionPanelShown = !isMobile && sessionPanel.open && !!sessionPanelSessionId
+  const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width],
+    [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width])
   const communicationNames = useMemo(() => Object.fromEntries(sessions.flatMap(session => [session.id, ...(session.aliases || [])].map(id => [id, session.displayName || session.id]))),[sessions])
   const renderStableContent = () => <SessionMessageNamesContext.Provider value={communicationNames}><TaskLinkContext.Provider value={openTask}><WorkbenchContentLayer>{allTabs.map(tab => {
     const pane = findPaneContainingTab(root, tab.id)
@@ -2433,18 +2461,35 @@ function App() {
         />
       )}
       <div className="foxwarm-workbench-frame flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <WorkbenchLayout
-            node={root}
-            renderPane={(paneId, collapseDirection) => renderPane(paneId, collapseDirection)}
-            onLayoutResize={updateSplitSizes}
-          />
+        <div ref={setSessionPanelRow} className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            <WorkbenchLayout
+              node={root}
+              renderPane={(paneId, collapseDirection) => renderPane(paneId, collapseDirection)}
+              onLayoutResize={updateSplitSizes}
+            />
+          </div>
+          {sessionPanelShown && sessionPanelSessionId && (
+            <SessionPanelFrame row={sessionPanelRow} width={sessionPanel.width} onWidthChange={width => updateSessionPanel({ width })} onClose={() => updateSessionPanel({ open: false })}>
+              <SessionPanel key={sessionPanelSessionId} sessionId={sessionPanelSessionId} title={currentContextSessionRecord?.displayName || sessionPanelSessionId}
+                currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
+                sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
+                onOpenCodeFile={(_filePath, lines, target) => {
+                  const request = target && resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
+                  if (!request) return
+                  openCodeFile(request, resolveSessionCodeTarget(request.nodeId, request.path.substring(0, request.path.lastIndexOf('/')) || '/'))
+                }}
+                resolveSession={id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } }}
+                onClose={() => updateSessionPanel({ open: false })} />
+            </SessionPanelFrame>
+          )}
         </div>
         <WorkbenchStatusBar running={busyCount} sessions={sessions} nodes={nodeTargets}
           onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
           onToggleTerminal={toggleTerminalPanel} terminalVisible={statusTerminalVisible}
           currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
           currentSession={focusedActiveTab?.type === 'chat' ? currentContextSessionRecord : undefined}
+          onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}
         />
       </div>
     </div>,

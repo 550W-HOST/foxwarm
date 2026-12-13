@@ -219,7 +219,8 @@ internal sealed partial class WebUIChannel
             context.Response.Headers.XContentTypeOptions = "nosniff";
             if (context.Request.Headers.IfNoneMatch.ToString() == etag)
                 return Results.StatusCode(304);
-            var mime = ImageBlobStore.SafeMime(blobId);
+            var audio = ImageBlobStore.SafeAudioMime(blobId);
+            var mime = ImageBlobStore.SafeMime(blobId) ?? audio;
             if (
                 mime is null
                 || context.Request.Query["preview"] == "0"
@@ -233,7 +234,12 @@ internal sealed partial class WebUIChannel
                     ),
                     inline: false
                 );
-            return Results.File(bytes, mime ?? "application/octet-stream");
+            // Audio players seek with byte ranges.
+            return Results.File(
+                bytes,
+                mime ?? "application/octet-stream",
+                enableRangeProcessing: audio is not null
+            );
         }
         catch (ImageInputException)
         {

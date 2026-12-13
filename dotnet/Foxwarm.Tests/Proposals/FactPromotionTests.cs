@@ -334,6 +334,44 @@ public sealed class FactPromotionTests
     }
 
     [Fact]
+    public async Task A_queued_run_cancelled_while_a_slot_is_released_does_not_start()
+    {
+        await using var f = await Fixture();
+        var service = f.Manager.Proposals;
+        service.Slots.Wait();
+        service.Slots.Wait();
+        var invoked = false;
+        var reported = new TaskCompletionSource<string>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        Assert.True(
+            service.TryStart(
+                "c",
+                _ =>
+                {
+                    invoked = true;
+                    return Task.FromResult("c");
+                },
+                summary =>
+                {
+                    reported.TrySetResult(summary);
+                    return Task.CompletedTask;
+                }
+            )
+        );
+        // TryStart queues "c" on the slots before it returns, so this callback is registered
+        // after the semaphore's own: callbacks run newest first, so the slot is released, and
+        // granted to the still-queued "c", before the semaphore sees the cancellation.
+        Assert.Equal(0, service.Slots.CurrentCount);
+        Assert.True(service.IsRunning("c"));
+        using var registration = service.RunToken("c").Register(() => service.Slots.Release());
+        Assert.True(service.Cancel("c"));
+        Assert.Equal("⚠️ Cancelled.", await reported.Task.WaitAsync(TimeSpan.FromSeconds(10)));
+        Assert.False(invoked);
+        Assert.Equal(1, service.Slots.CurrentCount);
+    }
+
+    [Fact]
     public async Task The_review_gate_admits_read_capabilities_in_direct_and_ctl_form()
     {
         await using var f = await Fixture();

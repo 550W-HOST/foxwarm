@@ -70,4 +70,31 @@ public sealed partial class CommandAdministrationTests
             SessionWait.Text(f.Manager.ChannelBinding(unauthorized.Target)?["sessionId"])
         );
     }
+
+    [Fact]
+    public async Task Agent_commands_set_show_and_clear_the_display_name_and_description()
+    {
+        await using var f = await ExternalChannelFixture.CreateAsync(
+            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() }
+        );
+        var replies = new List<string>();
+        var source = Source(replies);
+        await f.Router.HandleExternalCommandAsync(
+            source,
+            "/agent",
+            "create writer --no-create-main-session --display-name Writer --description \"Drafts posts\""
+        );
+        Assert.Contains("created successfully", replies.Last());
+        Assert.Equal("Writer", f.Manager.AgentDisplayName("writer"));
+        Assert.Equal("Drafts posts", f.Manager.AgentDescription("writer"));
+        await f.Router.HandleExternalCommandAsync(
+            source,
+            "/agent",
+            "update writer --display-name \"Blog writer\" --description \"\""
+        );
+        Assert.Equal("Blog writer", f.Manager.AgentDisplayName("writer"));
+        Assert.Null(f.Manager.AgentDescription("writer"));
+        await f.Router.HandleExternalCommandAsync(source, "/agent", "list");
+        Assert.Contains("`writer` - Blog writer", replies.Last());
+    }
 }

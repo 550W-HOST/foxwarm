@@ -128,6 +128,7 @@ export default function Sidebar({
         <div className="flex-1 min-h-0">
           <SessionListCore
             sessions={sessions}
+            agents={agents}
             currentSession={currentSession}
             onSelectSession={onSelectSession}
             onKeepSession={onKeepSession}

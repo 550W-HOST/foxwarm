@@ -89,25 +89,44 @@ public sealed partial class WorkspaceTools
                 token
             )
         );
-        ScriptBudget?.Charge(mime is not null ? checked(12L * stat.Size) : 32L * MaxBytes);
+        var audio = mime is not null
+            ? null
+            : await Foxwarm.Audio.AudioRead.TryAsync(
+                display,
+                stat.Size,
+                (offset, count) => reader.ReadAsync(offset, count, token),
+                () =>
+                    TargetFileContent.ReadKnownAsync(
+                        stat,
+                        (offset, count) => reader.ReadAsync(offset, count, token),
+                        int.MaxValue
+                    )
+            );
+        ScriptBudget?.Charge(
+            mime is not null || audio?["inlineData"] is not null
+                ? checked(12L * stat.Size)
+                : 32L * MaxBytes
+        );
         JsonObject? data = null;
-        result = mime is not null
-            ? new JsonObject
-            {
-                ["output"] = "[Image loaded: " + display + "]",
-                ["mimeType"] = mime,
-                ["inlineData"] = new JsonObject
+        result =
+            audio is not null ? audio
+            : mime is not null
+                ? new JsonObject
                 {
+                    ["output"] = "[Image loaded: " + display + "]",
                     ["mimeType"] = mime,
-                    ["data"] = Convert.ToBase64String(
-                        await TargetFileContent.ReadKnownAsync(
-                            stat,
-                            (offset, count) => reader.ReadAsync(offset, count, token),
-                            int.MaxValue
-                        )
-                    ),
-                },
-            }
+                    ["inlineData"] = new JsonObject
+                    {
+                        ["mimeType"] = mime,
+                        ["data"] = Convert.ToBase64String(
+                            await TargetFileContent.ReadKnownAsync(
+                                stat,
+                                (offset, count) => reader.ReadAsync(offset, count, token),
+                                int.MaxValue
+                            )
+                        ),
+                    },
+                }
             : new JsonObject
             {
                 ["output"] = await FileToolCore.ReadContent(

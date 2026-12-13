@@ -41,6 +41,7 @@ internal static class ModelRoutingFingerprint
                 ["maxOutput"] = leaf.MaxOutput,
                 ["providerImageOutputFormat"] = leaf.ProviderImageOutputFormat,
                 ["imageInput"] = leaf.ImageInput,
+                ["audioInput"] = leaf.AudioInput,
                 ["streamContentInactivityTimeoutMs"] =
                     config["streamContentInactivityTimeoutMs"]?.DeepClone()
                     ?? JsonValue.Create(60000),

@@ -17,7 +17,7 @@ public sealed class ToolScriptLifecycleTests
             f.Owner,
             f.Owner.Id,
             call ?? ((_, _, _) => throw new InvalidOperationException("No repeated effects.")),
-            (_, _, _, _) => throw new InvalidOperationException("No model request."),
+            (_, _, _) => throw new InvalidOperationException("No model request."),
             (_, _, _) => throw new InvalidOperationException("No source reread.")
         );
 

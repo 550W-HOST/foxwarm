@@ -57,6 +57,7 @@ internal sealed class NodeAppHost
                 Changed = () => Post(RequestRefresh),
                 Notify = notice => Post(() => tray?.Notify(notice.Title, notice.Text, WindowsTrayIcon.BalloonWarning)),
                 Updates = new NodeAppUpdateFeed(NodeAppPlatform.Windows, NodeAppVersion.Current),
+                Desktop = new WindowsDesktop(),
             }
         );
     }
@@ -323,6 +324,9 @@ internal sealed class NodeAppHost
                 case NodeAppCommand.OpenLogs:
                     Directory.CreateDirectory(paths.Logs);
                     Open(paths.Logs);
+                    break;
+                case NodeAppCommand.DesktopControl:
+                    controller.SetDesktopControl(controller.DesktopControl != true);
                     break;
                 case NodeAppCommand.StartAtLogin:
                     if (!controller.SetLoginStart(!controller.LoginStartEnabled()))

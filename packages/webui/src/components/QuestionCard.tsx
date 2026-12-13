@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronLeft, KeyRound, MessageCircleQuestion, ShieldAlert, X } from 'lucide-react'
 import {
   askUserArgs,
@@ -380,8 +380,11 @@ const cardClass = (tone: 'open' | 'waiting' | 'resolved') => `my-1 min-w-0 round
   tone === 'resolved' ? 'border-fw-border bg-fw-surface/60' : tone === 'waiting' ? 'border-fw-warning-border bg-fw-warning-surface/40 dark:bg-fw-warning-surface-strong/10' : 'border-fw-accent-border bg-fw-accent-surface/40 dark:bg-fw-accent-surface-strong/10'
 }`
 
-/** Timeline presentation of an `ask_user` call: an answer card while open, its outcome after. */
-export function AskUserToolCard({ call, response }: { call: FunctionCall; response?: FunctionResponse }) {
+/**
+ * Timeline presentation of an `ask_user` call: an answer card while open, its outcome after.
+ * `headerEnd` (the request's usage badge) ends the header line, after the status.
+ */
+export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionCall; response?: FunctionResponse; headerEnd?: ReactNode }) {
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const args = askUserArgs(call)
@@ -399,6 +402,7 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
         <X size={13} aria-hidden="true" className="shrink-0" />
         <span className="shrink-0">{error ? t('questions.closeFailed') : t('questions.closed')}</span>
         {typeof args.closeNote === 'string' && args.closeNote && <span className="min-w-0 truncate">· {args.closeNote}</span>}
+        {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
     )
   }
@@ -413,9 +417,10 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
       onClick={answerable && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
       <header className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
         <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : tone === 'open' ? 'text-fw-accent' : ''}`} />
-        <span>{t('questions.forYou', { count: asked.length })}</span>
+        <span className="min-w-0 truncate">{t('questions.forYou', { count: asked.length })}</span>
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
+        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' ? 'ml-auto' : ''}`}>{headerEnd}</span>}
       </header>
       <QuestionContextView text={context} />
       {error ? (
@@ -487,8 +492,12 @@ export function QuestionDock({ isMobile = false, sendKeyMode = 'modEnter' }: { i
  * The dock itself for any set of items. A timeline card's request (`dockRequest` of the current
  * Session's question state) expands it on that item.
  */
-export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false }: {
+export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMode = 'modEnter', simple = false, tabLimit, uncapped = false }: {
   items: DockItem[]
+  /** Tabs listed until "Show all" (the Session panel); the selected one is always listed. */
+  tabLimit?: number
+  /** The body takes its natural height and the container scrolls (the Session panel), instead of its own capped scroller. */
+  uncapped?: boolean
   /** Simple mode's plain copy. */
   simple?: boolean
   /** A change (another Session) collapses the dock back to its default. */
@@ -504,7 +513,8 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
   const [expanded, setExpanded] = useState<boolean | null>(null)
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const [focusToken, setFocusToken] = useState(0)
-  useEffect(() => { setExpanded(null); setSelectedKey(null) }, [resetKey])
+  const [allTabs, setAllTabs] = useState(false)
+  useEffect(() => { setExpanded(null); setSelectedKey(null); setAllTabs(false) }, [resetKey])
   // Expansion kept after an answer lasts until the dock is empty.
   const empty = items.length === 0
   useEffect(() => { if (empty) setExpanded(null) }, [empty])
@@ -558,10 +568,10 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
         <ChevronDown size={14} aria-hidden="true" className={`shrink-0 text-fw-text-muted ${waitingAny ? '' : 'ml-auto'} ${isExpanded ? 'rotate-180' : ''}`} />
       </button>
       {isExpanded && (
-        <div data-question-dock-body className="max-h-[min(55vh,28rem)] overflow-y-auto border-t border-fw-border px-3 pb-3 pt-2">
+        <div data-question-dock-body className={`${uncapped ? '' : 'max-h-[min(55vh,28rem)] overflow-y-auto '}border-t border-fw-border px-3 pb-3 pt-2`}>
           {items.length > 1 && (
             <div role="tablist" aria-label={t('questions.dock.tabs')} className="mb-2 flex flex-wrap gap-1">
-              {items.map((item, index) => (
+              {items.map((item, index) => ({ item, index })).filter(({ item, index }) => allTabs || tabLimit === undefined || index < tabLimit || dockItemKey(item) === currentKey).map(({ item, index }) => (
                 <button key={dockItemKey(item)} type="button" role="tab" aria-selected={dockItemKey(item) === currentKey} data-dock-item={item.kind} data-dock-item-session={item.sessionId} onClick={() => { setSelectedKey(dockItemKey(item)); requestReveal(dockItemKey(item)) }}
                   className={`max-w-[12rem] truncate rounded-md px-2 py-1 text-xs ${dockItemKey(item) === currentKey ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface-strong/30' : 'text-fw-text-muted hover:bg-fw-hover'}`}
                   title={item.ownerLabel ? `${item.ownerLabel}: ${dockItemTitle(item, simple)}` : dockItemTitle(item, simple)}>
@@ -569,6 +579,12 @@ export function QuestionDockView({ items, resetKey, isMobile = false, sendKeyMod
                 </button>
               ))}
             </div>
+          )}
+          {!allTabs && tabLimit !== undefined && items.length > tabLimit && (
+            <button type="button" data-dock-show-all onClick={() => setAllTabs(true)}
+              className="-mt-1 mb-2 rounded-md px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong">
+              {t('questions.dock.showAll', { count: items.length })}
+            </button>
           )}
           {current.ownerLabel && !(simple && current.kind === 'approval') && (
             <div data-dock-item-owner className="mb-1.5 min-w-0 truncate text-xs font-medium text-fw-text-muted" title={current.ownerLabel}>

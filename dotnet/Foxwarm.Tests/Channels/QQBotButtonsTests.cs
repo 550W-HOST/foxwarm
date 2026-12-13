@@ -30,7 +30,7 @@ public sealed class QQBotButtonsTests
         new(
             "question",
             "q-0123456789",
-            "Question:\n\nPick one\n\nReply to answer.",
+            "Pick one",
             options
                 .Select(
                     (option, index) =>
@@ -93,7 +93,7 @@ public sealed class QQBotButtonsTests
         );
         var sent = peer.Sent.Last();
         Assert.Equal("2", sent.Body["msg_type"]!.ToString());
-        Assert.Equal("Question:\n\nPick one\n\nReply to answer.", Text(sent));
+        Assert.Equal("Pick one", Text(sent));
         var buttons = Buttons(sent)!;
         Assert.Equal(2, buttons.Count);
         // One label is longer than a caption, so captions are numbered.
@@ -133,7 +133,7 @@ public sealed class QQBotButtonsTests
         await adapter.SendPrompt!("guild:chan", Options(("Yes", true)), default);
         Assert.Null(peer.Sent.Last().Body["keyboard"]);
         Assert.Null(peer.Sent.Last().Body["msg_type"]);
-        Assert.Equal("Question:\n\nPick one\n\nReply to answer.", Text(peer.Sent.Last()));
+        Assert.Equal("Pick one", Text(peer.Sent.Last()));
     }
 
     [Fact]

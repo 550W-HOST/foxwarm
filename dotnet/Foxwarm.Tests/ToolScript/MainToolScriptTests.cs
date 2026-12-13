@@ -39,7 +39,7 @@ public sealed partial class MainToolScriptTests
             f.Owner,
             f.Owner.Id,
             (_, _, _) => throw new InvalidOperationException("No repeated tool effects."),
-            (_, _, _, _) => throw new InvalidOperationException("No model call."),
+            (_, _, _) => throw new InvalidOperationException("No model call."),
             (_, _, _) => throw new InvalidOperationException("No source reread.")
         );
         var completed = await restarted.ExecuteAsync(

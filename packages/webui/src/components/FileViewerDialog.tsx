@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Check, Copy, Download, ExternalLink, File as FileIcon, RefreshCw, WrapText, X } from 'lucide-react'
+import { Check, Copy, Download, ExternalLink, File as FileIcon, Music, RefreshCw, WrapText, X } from 'lucide-react'
 import { copyTextToClipboard } from './chatShared'
 import ImagePreviewDialog, { isSafeImagePreviewMime } from './ImagePreviewDialog'
 import { MarkdownContent, MessageMarkdownSurface } from './AssistantMarkdown'
@@ -28,14 +28,18 @@ export type FileViewerContent =
       url: string
       size?: number
       mimeType?: string
-      /** Image source when it differs from `url` (a raster preview of the same file). */
-      imageUrl?: string
+      /**
+       * Image, video or audio source when it differs from `url`: the same file served inline with
+       * its media type, and with byte ranges for the players.
+       */
+      previewUrl?: string
       /** The read route refuses the file for its size; the viewer says so without requesting it. */
       overReadLimit?: boolean
     }
 
 type Loaded =
   | { state: 'loading' }
+  | { state: 'media'; media: 'video' | 'audio' }
   | { state: 'error'; message: string; tooLarge?: boolean }
   | { state: 'binary'; size?: number }
   | { state: 'text'; text: string; shownBytes: number; size?: number; truncated: boolean }
@@ -48,6 +52,22 @@ const extensionOf = (name: string) => /\.([^./\\]+)$/.exec(name)?.[1]?.toLowerCa
 /** The raster MIME type the image viewer shows this file as, if any. */
 export const fileImageMime = (name: string, mimeType?: string): string | null =>
   isSafeImagePreviewMime(mimeType) ? mimeType!.toLowerCase() : !mimeType || mimeType === 'application/octet-stream' ? RASTER_EXTENSIONS[extensionOf(name)] ?? null : null
+
+const MEDIA_EXTENSIONS: Record<string, 'video' | 'audio'> = {
+  mp4: 'video', m4v: 'video', webm: 'video', mov: 'video',
+  mp3: 'audio', m4a: 'audio', aac: 'audio', ogg: 'audio', oga: 'audio', opus: 'audio', wav: 'audio', flac: 'audio',
+}
+
+/**
+ * Whether the viewer plays this file as video or audio: by a `video/*` or `audio/*` MIME type, or
+ * by extension when the type is unknown. Whether the browser can decode it shows when it plays.
+ */
+export const fileMediaKind = (name: string, mimeType?: string): 'video' | 'audio' | null => {
+  const type = mimeType?.toLowerCase().split(';')[0].trim()
+  if (type?.startsWith('video/')) return 'video'
+  if (type?.startsWith('audio/')) return 'audio'
+  return !type || type === 'application/octet-stream' ? MEDIA_EXTENSIONS[extensionOf(name)] ?? null : null
+}
 
 const ascii = (value: string) => Array.from(value, char => char.charCodeAt(0))
 // Binary formats whose leading bytes can still pass the text check: a PDF without compressed
@@ -160,14 +180,14 @@ interface Props {
 
 /**
  * The one file viewer ([D-webui-file-viewer]): a modal for text (line numbers, wrap toggle),
- * Markdown (Rendered and Source) and JSON (pretty-printed, folded), handing images to the
- * full-screen image viewer and offering a download for anything else.
+ * Markdown (Rendered and Source) and JSON (pretty-printed, folded) and the native video and audio
+ * players, handing images to the full-screen image viewer and offering a download for anything else.
  */
 export default function FileViewerDialog(props: Props) {
   const { content, title } = props
   const image = content.kind === 'file' ? fileImageMime(title, content.mimeType) : null
   if (content.kind === 'file' && image && !content.overReadLimit) {
-    return <ImagePreviewDialog src={content.imageUrl ?? content.url} mimeType={image} title={title} onClose={props.onClose}
+    return <ImagePreviewDialog src={content.previewUrl ?? content.url} mimeType={image} title={title} onClose={props.onClose}
       onDownload={props.onDownload} downloadPending={props.downloadPending} downloadError={props.downloadError} />
   }
   return <TextViewer {...props} />
@@ -186,7 +206,11 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
   const [copied, setCopied] = useState(false)
   const [wrap, setWrap] = useState(true)
   const [markdownMode, setMarkdownMode] = useState<'rendered' | 'source'>('rendered')
-  const [loaded, setLoaded] = useState<Loaded>(content.kind === 'file' ? { state: 'loading' } : { state: 'text', text: content.text, shownBytes: 0, truncated: false })
+  const overLimit = content.kind === 'file' && !!content.overReadLimit
+  // Video and audio play from their source in the native player; the file isn't read as text.
+  const media = content.kind === 'file' && !overLimit ? fileMediaKind(title, content.mimeType) : null
+  const mediaUrl = content.kind === 'file' ? content.previewUrl ?? content.url : null
+  const [loaded, setLoaded] = useState<Loaded>(content.kind === 'file' ? media ? { state: 'media', media } : { state: 'loading' } : { state: 'text', text: content.text, shownBytes: 0, truncated: false })
   const fileUrl = content.kind === 'file' ? content.url : null
   const fileSize = content.kind === 'file' ? content.size : undefined
 
@@ -228,11 +252,14 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     return () => document.removeEventListener('keydown', keydown, true)
   }, [])
 
-  const overLimit = content.kind === 'file' && !!content.overReadLimit
   const onReadTooLargeRef = useRef(onReadTooLarge)
   onReadTooLargeRef.current = onReadTooLarge
   useEffect(() => {
     if (fileUrl === null) return
+    if (media) {
+      setLoaded({ state: 'media', media })
+      return
+    }
     if (overLimit) {
       setLoaded({ state: 'error', message: translate('fileViewer.tooLarge') })
       return
@@ -247,7 +274,7 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
       if (!controller.signal.aborted) setLoaded({ state: 'error', message: error instanceof Error && error.message ? error.message : translate('fileViewer.loadFailed') })
     })
     return () => controller.abort()
-  }, [fileUrl, fileSize, overLimit, snapshotVersion])
+  }, [fileUrl, fileSize, overLimit, media, snapshotVersion])
 
   const memoryText = content.kind === 'text' ? content.text : null
   useEffect(() => { if (memoryText !== null) setLoaded({ state: 'text', text: memoryText, shownBytes: 0, truncated: false }) }, [memoryText])
@@ -262,7 +289,22 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
     return formatJson(text) ?? text
   }, [kind, content.kind, loaded, text])
   const loading = content.kind === 'text' ? !!content.loading : loaded.state === 'loading'
-  const viewKind = loaded.state === 'text' ? kind : loaded.state === 'binary' ? 'unsupported' : loaded.state
+  const viewKind = loaded.state === 'text' ? kind : loaded.state === 'binary' ? 'unsupported' : loaded.state === 'media' ? loaded.media : loaded.state
+  // The player's error (a format the browser can't decode, an unreadable file) is the
+  // can't-be-previewed state with the download.
+  // A focused player that errors unmounts; focus moves on to the fallback's Download (or Close)
+  // instead of dropping to the page behind the dialog.
+  const refocusAfterMediaError = useRef(false)
+  const mediaFailed = (event: React.SyntheticEvent<HTMLMediaElement>) => {
+    refocusAfterMediaError.current = document.activeElement === event.currentTarget
+    setLoaded({ state: 'binary', size: fileSize })
+  }
+  useEffect(() => {
+    if (!refocusAfterMediaError.current || loaded.state !== 'binary') return
+    refocusAfterMediaError.current = false
+    const download = dialogRef.current?.querySelector<HTMLElement>('[data-file-viewer-fallback] [data-file-viewer-download]:not(:disabled)')
+    ;(download ?? closeRef.current)?.focus({ preventScroll: true })
+  }, [loaded.state])
   const showEditor = loaded.state === 'text' && !(kind === 'markdown' && markdownMode === 'rendered')
 
   const handleCopy = async () => {
@@ -329,7 +371,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
         aria-labelledby={titleId}
         data-file-viewer
         data-file-viewer-kind={viewKind}
-        className="flex h-[85vh] min-h-0 w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:bg-fw-canvas"
+        /* Audio takes the height of its player; text, video and the fallbacks fill the tall body. */
+        className={`flex ${viewKind === 'audio' ? 'max-h-[85vh]' : 'h-[85vh]'} min-h-0 w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:bg-fw-canvas`}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-center justify-between gap-2 border-b border-fw-border px-3 py-2.5 sm:px-4">
@@ -360,8 +403,8 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
                 {copied ? <Check size={14} /> : <Copy size={14} />}
               </button>
             ) : null}
-            {loaded.state === 'text' ? newTabLink(false) : null}
-            {loaded.state === 'text' ? downloadButton(false) : null}
+            {loaded.state === 'text' || loaded.state === 'media' ? newTabLink(false) : null}
+            {loaded.state === 'text' || loaded.state === 'media' ? downloadButton(false) : null}
             <button ref={closeRef} type="button" onClick={onClose} aria-label={t('common.close')} title={t('common.close')} className="rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"><X size={18} /></button>
           </div>
         </div>
@@ -383,6 +426,20 @@ function TextViewer({ title, subtitle, content, onClose, onRefresh, status, snap
             <SimpleCodeEditor key={`${snapshotVersion}:${kind}`} value={shownText} onChange={ignoreChange} readOnly height="100%" wordWrap={wrap}
               language={kind === 'json' || kind === 'markdown' ? kind : undefined} fileName={title}
               initialFoldLevel={kind === 'json' && content.kind === 'text' ? 2 : undefined} focusRequest={1} ariaLabel={title} />
+          ) : loaded.state === 'media' && mediaUrl && loaded.media === 'video' ? (
+            <div className="relative min-h-0 flex-1 bg-black">
+              {/* Focusable (tabIndex) so the dialog's Tab order reaches the player and its keys. */}
+              <video src={mediaUrl} controls preload="metadata" playsInline tabIndex={0} aria-label={title} onError={mediaFailed}
+                data-file-viewer-player className="absolute inset-0 h-full w-full object-contain" />
+            </div>
+          ) : loaded.state === 'media' && mediaUrl ? (
+            <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center">
+              <Music size={36} className="text-fw-text-muted" aria-hidden="true" />
+              <div className="max-w-full truncate text-sm font-medium text-fw-text-strong">{title}</div>
+              {fileSize !== undefined ? <div className="text-xs text-fw-text-muted">{formatFileSize(fileSize)}</div> : null}
+              <audio src={mediaUrl} controls preload="metadata" tabIndex={0} aria-label={title} onError={mediaFailed}
+                data-file-viewer-player className="w-full max-w-xl" />
+            </div>
           ) : loaded.state === 'binary' || loaded.state === 'error' ? (
             <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-6 text-center" data-file-viewer-fallback>
               <FileIcon size={36} className="text-fw-text-muted" aria-hidden="true" />

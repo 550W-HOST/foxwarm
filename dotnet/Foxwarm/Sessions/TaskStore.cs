@@ -61,10 +61,11 @@ internal sealed class TaskStore : IDisposable
         int? httpLimit = null,
         long? anchorSeq = null,
         string actorKind = "session",
-        IReadOnlyList<string>? scopeSessionIds = null
+        IReadOnlyList<string>? scopeSessionIds = null,
+        int httpOffset = 0
     )
     {
-        var (access, body) = Prepare(args, actor, httpLimit, anchorSeq, actorKind, scopeSessionIds);
+        var (access, body) = Prepare(args, actor, httpLimit, anchorSeq, actorKind, scopeSessionIds, httpOffset);
         using (gate.Enter())
             return rows.Run(access, body);
     }
@@ -76,10 +77,11 @@ internal sealed class TaskStore : IDisposable
         int? httpLimit = null,
         long? anchorSeq = null,
         string actorKind = "session",
-        IReadOnlyList<string>? scopeSessionIds = null
+        IReadOnlyList<string>? scopeSessionIds = null,
+        int httpOffset = 0
     )
     {
-        var (access, body) = Prepare(args, actor, httpLimit, anchorSeq, actorKind, scopeSessionIds);
+        var (access, body) = Prepare(args, actor, httpLimit, anchorSeq, actorKind, scopeSessionIds, httpOffset);
         return Gated(access == TaskRowAccess.Write, body);
     }
 
@@ -89,7 +91,8 @@ internal sealed class TaskStore : IDisposable
         int? httpLimit,
         long? anchorSeq,
         string actorKind,
-        IReadOnlyList<string>? scopeSessionIds
+        IReadOnlyList<string>? scopeSessionIds,
+        int httpOffset
     )
     {
         if (actorKind == "user")
@@ -101,7 +104,7 @@ internal sealed class TaskStore : IDisposable
             throw new TaskError("TASK_INVALID_ARGS", "task requires a current Session.");
         return (
             action is "list" or "get" ? TaskRowAccess.Read : TaskRowAccess.Write,
-            db => ExecuteTransaction(db, args, actor, httpLimit ?? ListLimit, anchorSeq, actorKind, scopeSessionIds)
+            db => ExecuteTransaction(db, args, actor, httpLimit ?? ListLimit, anchorSeq, actorKind, scopeSessionIds, httpOffset)
         );
     }
 
@@ -372,7 +375,8 @@ internal sealed class TaskStore : IDisposable
         int limit,
         long? anchorSeq,
         string actorKind,
-        IReadOnlyList<string>? scopeSessionIds
+        IReadOnlyList<string>? scopeSessionIds,
+        int offset
     )
     {
         var action = Text(args["action"])!;
@@ -397,7 +401,7 @@ internal sealed class TaskStore : IDisposable
                 scoped,
                 Text(args["scope"]) == "owned"
             );
-            var rows = db.List(filter, Math.Min(ListLimit, Math.Max(1, limit)));
+            var rows = db.List(filter, Math.Min(ListLimit, Math.Max(1, limit)), offset);
             rows = rows.Select(CanonicalReferences).ToList();
             var total = db.Count(filter);
             return new(
@@ -405,7 +409,7 @@ internal sealed class TaskStore : IDisposable
                 {
                     ["tasks"] = new JsonArray(rows.ToArray()),
                     ["total"] = total,
-                    ["omitted"] = total - rows.Count,
+                    ["omitted"] = Math.Max(0, total - offset - rows.Count),
                 }
             );
         }

@@ -6,6 +6,8 @@ Files: `dotnet/Foxwarm/Models/Anthropic/AnthropicCanonicalConverter.cs`, `dotnet
 
 Serializes canonical Session messages, tools, images and system content for Anthropic Messages and OpenAI-compatible Chat Completions. Both adapters publish actual accumulated stream progress and return a provider-neutral result through the existing request owner and Session turn path.
 
+[User decision, 2026-12-12] Neither adapter sends audio: an audio part becomes its `[AUDIO: …]` label, "The current model does not support audio input; this audio was not sent." and the file locator, placed like an image placeholder (inside the Anthropic `tool_result`, in the Chat Completions tool message). There is no transcription. Contract: [D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input).
+
 ## Stable methods and callers
 
 - `AnthropicRequestSerializer.BuildRequest` and `ConvertHistory` build Messages payloads and wire-only role merges. `AnthropicMessagesService.ChatAsync` selects SSE or JSON from the prepared boolean `stream`, starts the journal attempt before transport, owns cancellation/watchdog/HTTP disposal and invokes the normal progress callback.

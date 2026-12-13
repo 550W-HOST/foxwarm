@@ -791,6 +791,25 @@ internal sealed partial class SessionManager
 
     internal bool AgentInheritable(string agent) => agents.Inheritable(agent);
 
+    internal string? AgentDisplayName(string agent) => agents.DisplayName(agent);
+
+    internal string? AgentDescription(string agent) => agents.Description(agent);
+
+    internal Task SetAgentDescriptionAsync(
+        string agent,
+        bool setDisplayName,
+        string? displayName,
+        bool setDescription,
+        string? description
+    ) =>
+        agents.SetDescriptionAsync(
+            agent,
+            setDisplayName,
+            displayName,
+            setDescription,
+            description
+        );
+
     internal string? AgentDefaultNode(string agent) => agents.EffectiveDefaultNode(agent);
 
     internal string? AgentDefaultCwd(string agent) => agents.DefaultCwd(agent);

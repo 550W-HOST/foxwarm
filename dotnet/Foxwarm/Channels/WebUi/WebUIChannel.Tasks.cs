@@ -33,11 +33,34 @@ internal sealed partial class WebUIChannel
                 try
                 {
                     foreach (var key in request.Query.Keys)
-                        if (key is not ("status" or "limit"))
+                        if (key is not ("status" or "limit" or "offset" or "sessionId"))
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                     var args = new JsonObject { ["action"] = "list" };
                     if (request.Query.TryGetValue("status", out var status))
                         args["status"] = status.ToString();
+                    // One Session's Tasks (created or owned, through its aliases), as that
+                    // Session's own `current-session` list sees them.
+                    string? sessionId = null;
+                    if (request.Query.TryGetValue("sessionId", out var rawSession))
+                    {
+                        var requested = rawSession.ToString().Trim();
+                        if (requested.Length == 0)
+                            throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
+                        // Through the catalog, so a Session nobody has opened since a restart
+                        // resolves too.
+                        var resolution = sessions.Catalog.Resolve(requested);
+                        sessionId =
+                            SessionCatalog.Text(resolution["kind"]) is "exact" or "alias"
+                                ? SessionCatalog.Text(resolution["sessionId"])
+                                : null;
+                        if (sessionId is null)
+                            throw new TaskError(
+                                "TASK_SESSION_NOT_FOUND",
+                                "Target Session was not found.",
+                                404
+                            );
+                        args["scope"] = "current-session";
+                    }
                     int? limit = null;
                     if (request.Query.TryGetValue("limit", out var rawLimit))
                     {
@@ -46,10 +69,21 @@ internal sealed partial class WebUIChannel
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                         limit = int.TryParse(raw, out var parsed) ? parsed : 51;
                     }
+                    // Paging for the Session panel: the rows after `offset` in the same order.
+                    var offset = 0;
+                    if (request.Query.TryGetValue("offset", out var rawOffset))
+                    {
+                        var raw = rawOffset.ToString();
+                        if (
+                            !System.Text.RegularExpressions.Regex.IsMatch(raw, "^(0|[1-9]\\d*)$")
+                            || !int.TryParse(raw, out offset)
+                        )
+                            throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
+                    }
                     return Results.Ok(
                         JsonData.WebNode(
                             sessions
-                                .Tasks.ExecuteForWebUiAsync(args, null, limit)
+                                .Tasks.ExecuteForWebUiAsync(args, sessionId, limit, offset)
                                 .GetAwaiter()
                                 .GetResult()
                         )

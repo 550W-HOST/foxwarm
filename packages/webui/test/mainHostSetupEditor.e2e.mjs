@@ -82,6 +82,12 @@ async function diagnostics(page, section) {
   await page.keyboard.press('Escape')
   return messages
 }
+// The Config save's response arrived (its feedback is shown) and its follow-up status load ended.
+const configSaveSettled = page => page.evaluate(() => {
+  const feedback = document.querySelector('[data-save-feedback="config"]')?.textContent.trim()
+  const button = [...document.querySelectorAll('button')].find(node => ['Save config', 'Saving…'].includes(node.textContent.trim()))
+  return feedback === 'Config saved.' && button?.textContent.trim() === 'Save config' && !button.disabled
+})
 const markerCount = (page, section) => page.$eval(`[aria-label="${LABEL[section]}"]`, node => Number(node.dataset.markerCount))
 
 async function capture(page, name) {
@@ -184,6 +190,9 @@ test('Setup YAML editors: schema and local assistance through the YAML language 
     await page.keyboard.type('# edited')
     await page.keyboard.down('Control'); await page.keyboard.press('KeyS'); await page.keyboard.up('Control')
     await until(async () => (await readFile(configPath, 'utf8')) === crlf + '# edited', 'edited config saved with CRLF')
+    // The file is written before the save request finishes, and Ctrl+S during an in-flight save
+    // starts no request: wait until Save is available again before the next save.
+    await until(() => configSaveSettled(page), 'config save finished')
     // Clearing the document and undoing it keeps CRLF.
     await page.keyboard.down('Control'); await page.keyboard.press('KeyA'); await page.keyboard.up('Control')
     await page.keyboard.press('Backspace')

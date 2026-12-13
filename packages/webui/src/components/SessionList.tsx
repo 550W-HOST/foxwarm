@@ -137,7 +137,7 @@ export default function SessionList({
         <button type="button" onClick={() => setSignOutFailed(false)} aria-label={t('common.close')} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg hover:bg-fw-hover"><X className="h-4 w-4" /></button>
       </div>}
       <div className="relative min-h-0 flex-1">
-        <SessionListCore sessions={sessions} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
+        <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest}
           onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(

@@ -185,7 +185,9 @@ export default function SimpleCodeEditor({
       aria-label={ariaLabel ?? t('editor.label')}
       aria-busy={ready ? undefined : true}
     >
-      <div ref={containerRef} className="h-full w-full" />
+      {/* Out of flow, so the document never sizes the box: the owner's height applies even under an
+          intrinsic (min-content) height, and the CodeMirror scroller scrolls inside it. */}
+      <div ref={containerRef} className="absolute inset-0" />
       {ready ? null : (
         <div className="absolute inset-0 flex items-center justify-center text-fw-text-muted" data-editor-loading>
           <FoxSpinner size={28} />

@@ -172,4 +172,47 @@ public sealed class CodeRoutesTests
         Assert.Equal("application/octet-stream", plain.Content.Headers.ContentType!.MediaType);
         Assert.Null(plain.Content.Headers.ContentDisposition);
     }
+
+    [Fact]
+    public async Task Read_serves_byte_ranges_for_media_players()
+    {
+        await using var f = await Fixture.Create();
+        var clip = Path.Combine(f.Work, "clip.mov");
+        var bytes = Enumerable.Range(0, 1000).Select(index => (byte)index).ToArray();
+        await File.WriteAllBytesAsync(clip, bytes);
+
+        async Task<HttpResponseMessage> Read(string query, string? range)
+        {
+            using var request = new HttpRequestMessage(
+                HttpMethod.Get,
+                f.Fs("read-file", clip) + query
+            );
+            if (range is not null)
+                request.Headers.Add("Range", range);
+            return await f.Client.SendAsync(request);
+        }
+
+        using var whole = await Read("&inline=1", null);
+        Assert.Equal(HttpStatusCode.OK, whole.StatusCode);
+        Assert.Equal("bytes", whole.Headers.AcceptRanges.Single());
+        Assert.Equal("video/quicktime", whole.Content.Headers.ContentType!.MediaType);
+        Assert.Equal(1000, whole.Content.Headers.ContentLength);
+
+        using var middle = await Read("&inline=1", "bytes=100-199");
+        Assert.Equal(HttpStatusCode.PartialContent, middle.StatusCode);
+        Assert.Equal("bytes 100-199/1000", middle.Content.Headers.ContentRange!.ToString());
+        Assert.Equal(bytes[100..200], await middle.Content.ReadAsByteArrayAsync());
+        Assert.Equal("video/quicktime", middle.Content.Headers.ContentType!.MediaType);
+        Assert.Equal("inline", middle.Content.Headers.ContentDisposition!.DispositionType);
+        Assert.Equal("no-store", middle.Headers.CacheControl!.ToString());
+
+        using var tail = await Read("", "bytes=-10");
+        Assert.Equal(HttpStatusCode.PartialContent, tail.StatusCode);
+        Assert.Equal(bytes[990..], await tail.Content.ReadAsByteArrayAsync());
+        Assert.Equal("application/octet-stream", tail.Content.Headers.ContentType!.MediaType);
+
+        using var outside = await Read("&inline=1", "bytes=5000-");
+        Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, outside.StatusCode);
+        Assert.Equal("bytes */1000", outside.Content.Headers.ContentRange!.ToString());
+    }
 }

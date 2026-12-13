@@ -1,10 +1,10 @@
-import { memo, useMemo } from 'react'
+import { memo, useMemo, type ReactNode } from 'react'
 import { handleMarkdownLinkClick } from './chatShared'
 import ModelThreadCard from './ModelThreadCard'
 import type { WebSearchAction } from '../webSearchAction'
 import { useI18n } from '../i18n/react'
 
-const WebSearchCard = memo(function WebSearchCard({ action }: { action: WebSearchAction }) {
+const WebSearchCard = memo(function WebSearchCard({ action, headerEnd }: { action: WebSearchAction; headerEnd?: ReactNode }) {
   const { t, rich, locale } = useI18n()
   const preview = action.type === 'search' ? action.query : action.type === 'open_page' ? t('timeline.webSearch.openPage', { url: action.url }) : action.error ? t('timeline.webSearch.error') : t('timeline.webSearch.results')
   const body = useMemo(() => {
@@ -46,7 +46,7 @@ const WebSearchCard = memo(function WebSearchCard({ action }: { action: WebSearc
   }, [action, locale])
 
   return (
-    <ModelThreadCard kind="web-search" label={t('timeline.webSearch.label')} preview={preview} tone="message" defaultExpanded={false}>
+    <ModelThreadCard kind="web-search" label={t('timeline.webSearch.label')} preview={preview} tone="message" defaultExpanded={false} headerEnd={headerEnd}>
       <div onClick={handleMarkdownLinkClick}>{body}</div>
     </ModelThreadCard>
   )

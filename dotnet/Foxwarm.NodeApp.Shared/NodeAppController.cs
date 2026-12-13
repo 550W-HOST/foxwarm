@@ -24,6 +24,10 @@ internal sealed record NodeAppOptions(
     internal Action<NodeAppNotice>? Notify { get; init; }
 
     internal NodeAppUpdateFeed? Updates { get; init; }
+
+    // The platform's desktop driver; adds the desktop_* tools and the menu's Allow desktop
+    // control toggle. Null on hosts without one.
+    internal IDesktopDriver? Desktop { get; init; }
 }
 
 internal sealed record NodeAppNotice(string Title, string Text);
@@ -57,12 +61,34 @@ internal sealed class NodeAppController : IAsyncDisposable
     private bool quitting;
     private NodeAppRelease? update;
     private Task? updates;
+    private readonly DesktopTools? desktop;
 
     private sealed record ClientRun(NodeClient Client, CancellationTokenSource Stop, Task Task, int Generation);
 
     internal NodeAppController(NodeAppOptions options)
     {
         this.options = options;
+        if (options.Desktop is { } driver)
+            desktop = new DesktopTools(driver);
+    }
+
+    // The desktop_* tools, when this host has a desktop driver.
+    internal DesktopTools? Desktop => desktop;
+
+    // Allow desktop control: whether the desktop_* tools work. Null without a desktop driver.
+    internal bool? DesktopControl => desktop?.Enabled;
+
+    // The menu's toggle. Turning it off stops a running desktop action; other tools and the
+    // connection are unaffected. Persisted across restarts.
+    internal void SetDesktopControl(bool enabled)
+    {
+        if (desktop is null)
+            return;
+        desktop.Enabled = enabled;
+        lock (gate)
+            SaveSettings(settings with { DesktopControl = enabled });
+        options.Log.Write("desktop_control", enabled ? "on" : "off");
+        Changed();
     }
 
     internal NodeAppStrings Strings => options.Strings;
@@ -107,7 +133,17 @@ internal sealed class NodeAppController : IAsyncDisposable
     // Whether any call or command runs: the icon's activity dot.
     internal bool Active => Activity() is { } activity && (activity.Execs.Count > 0 || activity.Calls.Count > 0);
 
-    internal string Tooltip => Strings.Format(NodeAppText.Tooltip, ("state", State.Line(Strings)));
+    // While a desktop_* call runs, the tooltip says so instead of the state line.
+    internal string Tooltip =>
+        Strings.Format(
+            NodeAppText.Tooltip,
+            ("state", DesktopInUse ? Strings[NodeAppText.TooltipDesktopInUse] : State.Line(Strings))
+        );
+
+    internal bool DesktopInUse =>
+        desktop is not null
+        && Activity() is { } activity
+        && activity.Calls.Any(call => desktop.Handles(call.Tool));
 
     internal IReadOnlyList<NodeAppMenuItem> Menu(DateTimeOffset? now = null) =>
         NodeAppMenu.Build(
@@ -116,6 +152,7 @@ internal sealed class NodeAppController : IAsyncDisposable
             new NodeAppMenuOptions(NodeAppVersion.Current.Version)
             {
                 StartAtLogin = LoginStartEnabled(),
+                DesktopControl = DesktopControl,
                 UpdateVersion = Update?.Version,
                 MoreSubmenu = options.Platform == NodeAppPlatform.MacOS,
             },
@@ -151,6 +188,8 @@ internal sealed class NodeAppController : IAsyncDisposable
             options.Paths.Create();
             options.Log.Write("app_started", "version=" + NodeAppVersion.Current.LaunchVersion);
             settings = NodeAppSettings.Load(options.Paths.Settings);
+            if (desktop is not null)
+                desktop.Enabled = settings.DesktopControl;
             NodeCredential? credential = null;
             try
             {
@@ -491,6 +530,7 @@ internal sealed class NodeAppController : IAsyncDisposable
                 OnConnectionState = change => Apply(current, change),
                 ReconnectDelay = context => ReconnectDelay(context, backoff),
                 BaseEnvironment = options.BaseEnvironment,
+                HostTools = desktop,
                 OnActivityChanged = () =>
                 {
                     if (Volatile.Read(ref generation) == current)

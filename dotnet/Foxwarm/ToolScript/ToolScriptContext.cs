@@ -7,7 +7,12 @@ internal sealed record ToolScriptContext(
     SessionOwner Owner,
     string LiteralOwner,
     Func<JsonObject, ToolScriptDataBudget, CancellationToken, Task<JsonNode?>> CallTool,
-    Func<string, string?, ToolScriptDataBudget, CancellationToken, Task<JsonObject>> RequestModel,
+    Func<
+        ToolScriptModelCall,
+        ToolScriptDataBudget,
+        CancellationToken,
+        Task<JsonObject>
+    > RequestModel,
     Func<
         string,
         ToolScriptDataBudget,
@@ -38,6 +43,9 @@ internal sealed record ToolScriptContext(
     internal Action<JsonObject>? ExecPlacementObserved { get; set; }
     internal Action<JsonObject>? TargetObserved { get; set; }
 
+    // The file paths a nested call resolved (display and activity evidence, like a tool row's).
+    internal Action<JsonArray>? PathsObserved { get; set; }
+
     // Receives the stored blob of each image result a nested call produced that the run may
     // return (see MainToolScript.Images).
     internal Action<string>? ImageProduced { get; set; }
@@ -48,6 +56,23 @@ internal sealed record ToolScriptContext(
     // 1-based position of the current call_tool host call across all slices of this run.
     internal int? RunSubCallOrdinal { get; set; }
 }
+
+// One model request of a script: `request_model_without_context` supplies Prompt,
+// `request_model` a Conversation. Model is the script's selector, resolved by the host.
+internal sealed record ToolScriptModelCall(
+    string? Model,
+    string? Prompt = null,
+    ToolScriptConversation? Conversation = null
+);
+
+// The caller-supplied request of `request_model`: canonical messages, the system prompt, the
+// normalized function declarations and an optional effort.
+internal sealed record ToolScriptConversation(
+    IReadOnlyList<JsonObject> Messages,
+    string System,
+    JsonArray Tools,
+    string? Effort
+);
 
 internal sealed class ToolScriptWaitScope
 {

@@ -115,6 +115,7 @@ effort:
 | `extraFields`、`extraHeaders` | 端点需要的额外请求体字段或 HTTP 头。 |
 | `providerImageOutputFormat` | Foxwarm 发送前优化图片时使用的格式：`webp`（默认）或 `jpeg`。 |
 | `imageInput` | 纯文本模型设为 `false`。图片仍保存在会话中，但发给该模型的请求只带一句“未发送图片”的简短说明；切回支持图片的模型后会重新发送。默认 `true`。 |
+| `audioInput` | 支持音频输入的模型设为 `true`（仅 OpenAI Responses 提供方）。此后音频片段（wav、mp3、m4a、webm、ogg；单段最长 20 分钟，每次请求合计最长 20 分钟）会以音频发送；其他模型只收到一句“未发送音频”的简短说明。默认 `false`。 |
 
 要统一修改所有模型，使用根级的 `defaults`。例如，下面设置了上下文窗口和输出上限：
 

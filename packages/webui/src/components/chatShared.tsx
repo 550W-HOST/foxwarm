@@ -227,6 +227,17 @@ export interface MessagePart {
     width?: number
     height?: number
   }
+  /** A stored audio clip; the browser plays it through its authenticated route. */
+  audioRef?: {
+    audioId?: string
+    blobId?: string
+    mimeType?: string
+    apiPath?: string
+    sizeBytes?: number
+    durationMs?: number
+    omitted?: string
+  }
+  audioMeta?: { name?: string; node?: string; path?: string }
 }
 
 /** UI-only evidence of one committed Session-sourced delivery; `task` describes a Task notification. */
@@ -973,7 +984,7 @@ export const ToolTag = ({ name, label = name, tone = 'neutral', className = '', 
   const Icon = getToolIcon(resolvedIconName, iconName?.startsWith('system-') ? Bell : Wrench)
 
   return (
-    <span role={reasoningTag ? 'img' : undefined} title={reasoningTag ? label : undefined} aria-label={reasoningTag ? label : undefined} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
+    <span role={reasoningTag ? 'img' : undefined} title={reasoningTag ? label : undefined} aria-label={reasoningTag ? label : undefined} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
       <Icon size={12} aria-hidden={reasoningTag || undefined} />
       {visibleLabel && <span>{visibleLabel}</span>}
     </span>

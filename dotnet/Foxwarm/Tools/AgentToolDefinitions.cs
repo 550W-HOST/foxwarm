@@ -262,6 +262,25 @@ internal static class AgentToolDefinitions
                         ["defaultCwd"] = String(
                             "Absolute working directory for new Sessions that start on the effective default Node (the installation default, else master, when defaultNode is omitted). This sets the initial cwd and does not grant access."
                         ),
+                        ["displayName"] = String(
+                            "Name shown for the Agent in lists and the WebUI, on one line. Defaults to the Agent name."
+                        ),
+                        ["description"] = String(
+                            "What the Agent is for. Agent lists show it, so say which work belongs in this Agent's Sessions."
+                        ),
+                    },
+                    "agentName"
+                )
+            ),
+            Tool(
+                "update_agent",
+                "Change an Agent's display name or description. An empty string clears a field. The Agent name itself can't be changed.",
+                Parameters(
+                    new JsonObject
+                    {
+                        ["agentName"] = String("Agent to update."),
+                        ["displayName"] = String("New display name, on one line."),
+                        ["description"] = String("New description."),
                     },
                     "agentName"
                 )

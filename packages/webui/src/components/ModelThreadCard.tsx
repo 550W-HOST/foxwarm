@@ -14,6 +14,8 @@ interface ModelThreadCardProps {
   preview: string
   previewClassName?: string
   headerInfo?: ReactNode
+  /** Ends the header line, after `headerInfo`; the preview truncates first. */
+  headerEnd?: ReactNode
   children: ReactNode
   tone?: ModelThreadTone
   defaultExpanded?: boolean
@@ -57,6 +59,7 @@ const ModelThreadCard = ({
   preview,
   previewClassName = '',
   headerInfo,
+  headerEnd,
   children,
   tone = 'message',
   defaultExpanded,
@@ -97,6 +100,7 @@ const ModelThreadCard = ({
           </span>
         )}
         {headerInfo}
+        {headerEnd && <span className={`flex shrink-0 items-center ${headerInfo || expanded ? 'ml-auto' : ''}`}>{headerEnd}</span>}
       </div>
       {expanded && children}
     </div>

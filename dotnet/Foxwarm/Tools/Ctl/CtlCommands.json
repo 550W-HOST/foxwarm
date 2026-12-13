@@ -1568,7 +1568,7 @@
     },
     {
       "path": "agent list",
-      "summary": "List Agents with Session counts, memory, inheritance and rule summaries.",
+      "summary": "List Agents with their descriptions, Session counts, memory, inheritance and rule summaries.",
       "help": "The list shows your own Agent and the Agents your tool policy may let you use.",
       "ingress": [
         "model",
@@ -1678,6 +1678,18 @@
           "ingress": [
             "model"
           ]
+        },
+        {
+          "name": "displayName",
+          "type": "string",
+          "kind": "flag",
+          "help": "Name shown for the Agent in lists and the WebUI, on one line. Defaults to the Agent name."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "kind": "flag",
+          "help": "What the Agent is for. Agent lists show it, so say which work belongs in this Agent's Sessions."
         }
       ],
       "user": {
@@ -1688,6 +1700,44 @@
         "user": {
           "help": "A main Session is also created unless --no-create-main-session."
         }
+      }
+    },
+    {
+      "path": "agent update",
+      "summary": "Change an Agent's display name or description.",
+      "help": "An empty string clears a field. The Agent name itself can't be changed.",
+      "ingress": [
+        "model",
+        "user"
+      ],
+      "target": {
+        "source": "builtin",
+        "name": "update_agent"
+      },
+      "params": [
+        {
+          "name": "agentName",
+          "type": "string",
+          "kind": "positional",
+          "required": true,
+          "help": "Agent to update."
+        },
+        {
+          "name": "displayName",
+          "type": "string",
+          "kind": "flag",
+          "help": "New display name, on one line."
+        },
+        {
+          "name": "description",
+          "type": "string",
+          "kind": "flag",
+          "help": "New description."
+        }
+      ],
+      "user": {
+        "handler": "agent-update",
+        "session": "none"
       }
     },
     {

@@ -131,3 +131,17 @@ test('overlapping global session refreshes cannot let an older response hide a n
 
   assert.deepEqual(applied, [[{ id: 'parent' }, { id: 'parent_child', parentSessionId: 'parent' }]])
 })
+
+test('a child row names its Agent only when it differs from its parent row', async () => {
+  const { getSessionListAgentTag } = await loadTypeScriptModule('../src/sessionListPresentation.ts')
+  const parent = { id: 'coord/eval-host', agent: 'coord', pinned: true }
+  assert.equal(getSessionListAgentTag({ id: 'evals/runner', agent: 'evals' }, 'evals/runner', parent), 'evals')
+  assert.equal(getSessionListAgentTag({ id: 'coord/helper', agent: 'coord' }, '/helper', parent), null)
+  // The default Agent is named too when it differs from the parent's.
+  assert.equal(getSessionListAgentTag({ id: 'side', agent: 'main' }, 'side', parent), 'main')
+  assert.equal(getSessionListAgentTag({ id: 'side' }, 'side', { id: 'main' }), null)
+  // Top-level rows keep their rule: pinned rows and titles naming the Agent carry no tag.
+  assert.equal(getSessionListAgentTag({ id: 'evals/runner', agent: 'evals' }, 'evals/runner'), null)
+  assert.equal(getSessionListAgentTag({ id: 'evals/runner', agent: 'evals' }, 'Runner'), 'evals')
+  assert.equal(getSessionListAgentTag({ id: 'evals/runner', agent: 'evals', pinned: true }, 'Runner'), null)
+})

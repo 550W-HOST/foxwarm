@@ -14,7 +14,7 @@ import { API_BASE_PATH } from './config'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { saveWebUiMode } from './webUiMode'
 import { chooseTopic, createTopic, fetchTopics, loadCardMemory, loadStoredTopic, progressState, storeCardMemory, storeTopic, type CardMemory, type SubtreeSession } from './simpleTopic'
-import { useTopicSubtree } from './useTopicSubtree'
+import { useSessionSubtree } from './useSessionSubtree'
 import { useSessionIdleNotifications, type SessionIdleNotificationSession } from './sessionIdleNotifications'
 
 const SetupView = lazy(() => import('./components/SetupView'))
@@ -46,7 +46,7 @@ export default function SimpleApp() {
   const [branding, setBranding] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   // Setup edits the browser name and icon only once the saved values are known.
   const [brandingLoaded, setBrandingLoaded] = useState(false)
-  const { subtree, reload } = useTopicSubtree(topicId)
+  const { subtree, reload } = useSessionSubtree(topicId)
   const [cardMemory, setCardMemory] = useState<CardMemory>({ since: 0, opened: {} })
   useEffect(() => { if (topicId) setCardMemory(loadCardMemory(topicId)) }, [topicId])
   const updateCardMemory = useCallback((change: (memory: CardMemory) => CardMemory) => {

@@ -223,7 +223,9 @@ internal sealed class SessionChatService(
                                 ) ?? ""
                             ) == capturedSnapshot;
                     }),
-                steeringNeedsSafePoint: parent => hosted.Compactor.NeedsThresholdMaintenance(parent)
+                steeringNeedsSafePoint: parent =>
+                    hosted.Compactor.NeedsThresholdMaintenance(parent),
+                retryWake: hosted.RetryWake
             );
         }
         catch (SessionTurnShutdownException)

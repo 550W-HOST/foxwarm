@@ -50,12 +50,12 @@ internal sealed partial class SessionManager
         // in the Agent store.
         var agent = owner?.Agent ?? "main";
         var relative = ChannelFileRelativePath(platform, filename, mime);
-        string descriptor;
+        var node = Capabilities.MasterNode ? "master" : AgentStorePaths.Endpoint;
         if (Capabilities.Limits is not null && bytes.LongLength > ReceivedFileLimit)
             return UnkeptStoredFile(filename, mime, caption, bytes.LongLength, OversizedReason(ReceivedFileLimit));
         var polled = platform is "matrix" or "telegram";
         long? generation = null;
-        string? path = null;
+        string path;
         if (!Capabilities.MasterNode)
         {
             if (AgentStore is null)
@@ -68,7 +68,7 @@ internal sealed partial class SessionManager
             {
                 return UnkeptStoredFile(filename, mime, caption, bytes.LongLength, error.Message);
             }
-            descriptor = ChannelFileNames.Descriptor(filename, AgentFolderPaths.Variable + "/" + relative, mime, AgentStorePaths.Endpoint, image);
+            path = AgentFolderPaths.Variable + "/" + relative;
         }
         else
         {
@@ -76,8 +76,12 @@ internal sealed partial class SessionManager
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             if (!await FileToolWrite.WriteBytesAtomic(path, bytes, false, () => { }, token))
                 throw new IOException("Inbound file already exists.");
-            descriptor = ChannelFileNames.Descriptor(filename, path, mime, "master", image);
         }
+        var audio = image
+            ? null
+            : await Images.AudioAttachmentAsync(bytes, filename, node, path, token);
+        var descriptor =
+            audio?.Descriptor ?? ChannelFileNames.Descriptor(filename, path, mime, node, image);
         var parts = new List<JsonObject>
         {
             new()
@@ -87,6 +91,8 @@ internal sealed partial class SessionManager
                     : caption + "\n\n" + descriptor,
             },
         };
+        if (audio is { } clip)
+            parts.Add(clip.Part);
         if (image)
         {
             try { parts.Add(await SavedChannelImagePartAsync(bytes, mime, token)); }

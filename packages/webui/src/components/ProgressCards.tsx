@@ -20,7 +20,8 @@ const STATE_TONE: Record<ProgressState, string> = {
   stopped: 'text-fw-danger',
 }
 
-function StateIcon({ state }: { state: ProgressState }) {
+/** The state icon of a progress card, shared with the Session panel's child rows. */
+export function StateIcon({ state }: { state: ProgressState }) {
   const className = `h-3.5 w-3.5 shrink-0 ${STATE_TONE[state]}`
   if (state === 'running') return <Loader2 aria-hidden="true" className={`${className} animate-spin motion-reduce:animate-none`} />
   if (state === 'waiting') return <MessageCircleQuestion aria-hidden="true" className={className} />

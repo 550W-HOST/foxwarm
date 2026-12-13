@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { FolderOpen, MemoryStick } from 'lucide-react'
+import { FolderOpen, IdCard, MemoryStick } from 'lucide-react'
 import Select from './Select'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
@@ -7,15 +7,19 @@ import { useI18n } from '../i18n/react'
 
 /** Mutable Agent settings shared by the New agent dialog and the Agents inspector. */
 export type AgentSettingsDraft = {
+  displayName: string
+  description: string
   inheritAgent: string
   defaultNode: string
   defaultCwd: string
 }
 
-export const EMPTY_AGENT_SETTINGS: AgentSettingsDraft = { inheritAgent: '', defaultNode: '', defaultCwd: '' }
+export const EMPTY_AGENT_SETTINGS: AgentSettingsDraft = { displayName: '', description: '', inheritAgent: '', defaultNode: '', defaultCwd: '' }
 
 export function agentSettingsDraft(agent: AgentSummary): AgentSettingsDraft {
   return {
+    displayName: agent.displayName || '',
+    description: agent.description || '',
     inheritAgent: agent.inherit || '',
     defaultNode: agent.defaultNode || '',
     defaultCwd: agent.defaultCwd || '',
@@ -24,6 +28,9 @@ export function agentSettingsDraft(agent: AgentSummary): AgentSettingsDraft {
 
 export function agentSettingsChanges(draft: AgentSettingsDraft): AgentSettingsChanges {
   return {
+    // A display name is one line; pasted line breaks become spaces.
+    displayName: draft.displayName.replace(/\s*[\r\n]+\s*/g, ' ').trim() || null,
+    description: draft.description.trim() || null,
     inheritAgent: draft.inheritAgent || null,
     defaultNode: draft.defaultNode || null,
     defaultCwd: draft.defaultCwd.trim() || null,
@@ -32,7 +39,9 @@ export function agentSettingsChanges(draft: AgentSettingsDraft): AgentSettingsCh
 
 export function agentSettingsDirty(draft: AgentSettingsDraft, agent: AgentSummary): boolean {
   const next = agentSettingsChanges(draft)
-  return next.inheritAgent !== (agent.inherit || null)
+  return next.displayName !== (agent.displayName || null)
+    || next.description !== (agent.description || null)
+    || next.inheritAgent !== (agent.inherit || null)
     || next.defaultNode !== (agent.defaultNode || null)
     || next.defaultCwd !== (agent.defaultCwd || null)
 }
@@ -74,6 +83,18 @@ export default function AgentSettingsFields({ value, onChange, agentId, agents, 
   return (
     <div data-agent-settings className="space-y-4">
       <section>
+        <h3 className={sectionTitle}><IdCard className="h-3.5 w-3.5" /> {t('agentCreation.settings.identity')}</h3>
+        <label className={labelClass}>
+          {t('agentCreation.settings.displayName')}
+          <input data-agent-display-name value={value.displayName} disabled={disabled} onChange={event => set({ displayName: event.target.value })} placeholder={agentId.trim() || t('agentCreation.settings.displayNamePlaceholder')} autoComplete="off" className={controlClass} />
+        </label>
+        <label className={labelClass}>
+          {t('agentCreation.settings.description')}
+          <textarea data-agent-description value={value.description} disabled={disabled} onChange={event => set({ description: event.target.value })} placeholder={t('agentCreation.settings.descriptionPlaceholder')} rows={3} className={`${controlClass} resize-y`} />
+        </label>
+      </section>
+
+      <section className="border-t border-fw-border-muted pt-4 dark:border-fw-border">
         <h3 className={sectionTitle}><MemoryStick className="h-3.5 w-3.5" /> {t('agentCreation.settings.memory')}</h3>
         {inheritanceChain}
         <label className={labelClass}>

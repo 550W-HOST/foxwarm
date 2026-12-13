@@ -20,6 +20,20 @@ public sealed class ModelConfigurationFormTests
         return new ModelConfiguration(HostPaths.ForDataRoot(temp.Path, environment: _ => null));
     }
 
+    [Fact]
+    public void Shipped_model_template_loads_with_a_listed_default()
+    {
+        using var temp = new TempDirectory();
+        var repository = Environment.GetEnvironmentVariable("FOXWARM_REPO_ROOT")
+            ?? throw new InvalidOperationException("FOXWARM_REPO_ROOT is required.");
+        var configuration = new ModelConfiguration(
+            HostPaths.ForDataRoot(temp.Path, resourceRoot: repository, environment: _ => null)
+        );
+        var catalog = configuration.Capture();
+        var selected = catalog.Resolve(catalog.DefaultKey);
+        Assert.Contains(catalog.Options, model => model.Key == selected.Key);
+    }
+
     [Theory]
     [InlineData("session-hash")]
     [InlineData("failover")]

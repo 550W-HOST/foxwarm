@@ -198,7 +198,7 @@ public sealed class ToolScriptHostTests
                     throw new FileNotFoundException("real pending missing file");
                 return new JsonObject { ["value"] = 0 };
             },
-            (_, _, _, _) => throw new InvalidOperationException(),
+            (_, _, _) => throw new InvalidOperationException(),
             (_, _, _) => throw new InvalidOperationException()
         );
         var script = failure

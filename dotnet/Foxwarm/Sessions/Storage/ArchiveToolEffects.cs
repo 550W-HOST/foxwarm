@@ -55,7 +55,9 @@ internal static class ArchiveToolEffects
     internal const string DirectVersionKey = "direct_version";
 
     // A shape or derivation change bumps this; the index is then dropped and rebuilt.
-    internal const long Version = 2;
+    // 3: refs keep up to 50 paths of a call (ToolScript subcalls too), the memory files a
+    // memory tool changed and the file send_file delivered.
+    internal const long Version = 3;
 
     // Direct records are not derivable. A shape change bumps this and migrates them; a table of
     // an unknown shape or version is set aside, never dropped.
@@ -64,7 +66,10 @@ internal static class ArchiveToolEffects
     private const int MaxSummary = 200;
     private const int MaxAction = 40;
     private const int MaxRules = 1000;
-    private const int MaxRefs = 1000;
+    private const int MaxRefs = 16000;
+    private const int MaxPaths = 50;
+    private const int MaxPath = 1024;
+    private const int MaxPathChars = 8000;
     private const int MaxText = 200;
 
     internal const string Columns =
@@ -325,22 +330,130 @@ internal static class ArchiveToolEffects
             : (name, null, null);
     }
 
-    private static string? Refs(JsonObject? meta, JsonObject? subcall)
+    /// <summary>
+    /// The bounded facts a file tool's result states about its effect, one rule for direct
+    /// calls and ToolScript subcalls: the file an image export or a finished copy wrote (with
+    /// the copy's target Node) and the file `send_file` delivered (the copy on master the
+    /// download serves: the original for a master file, the staged copy for another Node's).
+    /// </summary>
+    internal static JsonObject? ResultEffect(string? tool, JsonNode? response)
+    {
+        if (response is not JsonObject result)
+            return null;
+        if (
+            tool is "image_write_to_file" or "copy_between_nodes"
+            && Text(result["fullPath"]) is { Length: > 0 and <= MaxPath } written
+        )
+        {
+            var effect = new JsonObject { ["written"] = written };
+            if (
+                tool == "copy_between_nodes"
+                && Text(result["targetNode"]) is { Length: <= MaxText } copyNode
+            )
+                effect["node"] = copyNode;
+            return effect;
+        }
+        if (
+            tool == "send_file"
+            && result["fileDelivery"] is JsonObject delivery
+            && Text(delivery["downloadPath"]) is { Length: <= MaxPath } sentPath
+            && Text(delivery["fileName"]) is { Length: <= MaxText } sentName
+        )
+            return new JsonObject
+            {
+                ["sent"] = new JsonObject
+                {
+                    ["name"] = sentName,
+                    ["path"] = sentPath,
+                    ["node"] = Text(delivery["downloadNodeId"]) ?? "master",
+                },
+            };
+        return null;
+    }
+
+    private static string? Refs(
+        JsonObject? meta,
+        JsonObject? subcall,
+        JsonObject? callTarget = null,
+        string? tool = null,
+        JsonNode? response = null
+    )
     {
         var refs = new JsonObject();
-        if (meta?["resolvedPaths"] is JsonArray paths)
+        // Whole paths only: a shortened path names another file. Paths beyond the limits are
+        // left out rather than cut.
+        if ((subcall ?? meta)?["resolvedPaths"] is JsonArray paths)
         {
-            var resolved = new JsonArray(
-                paths
-                    .Take(5)
+            var resolved = new JsonArray();
+            var chars = 0;
+            foreach (
+                var path in paths
                     .Select(path => Text(path?["resolved"]) ?? Text(path?["raw"]))
                     .OfType<string>()
-                    .Select(path => (JsonNode?)Bounded(path, MaxText))
-                    .ToArray()
-            );
+                    .Where(path => path.Length <= MaxPath)
+                    .Distinct(StringComparer.Ordinal)
+            )
+            {
+                if (resolved.Count == MaxPaths || chars + path.Length > MaxPathChars)
+                    break;
+                chars += path.Length;
+                resolved.Add((JsonNode?)path);
+            }
             if (resolved.Count > 0)
                 refs["paths"] = resolved;
         }
+        if (
+            callTarget?["memory"] is JsonObject memory
+            && Text(memory["agent"]) is { Length: <= MaxText } memoryAgent
+            && memory["paths"] is JsonArray memoryPaths
+        )
+        {
+            string[] Names(JsonArray? names) =>
+                (names ?? [])
+                    .Select(path => Text(path))
+                    .OfType<string>()
+                    .Where(path => path.Length <= MaxText)
+                    .Take(20)
+                    .ToArray();
+            var files = Names(memoryPaths);
+            if (files.Length > 0)
+            {
+                var value = new JsonObject
+                {
+                    ["agent"] = memoryAgent,
+                    ["paths"] = new JsonArray(files.Select(path => (JsonNode?)path).ToArray()),
+                };
+                var deleted = Names(memory["deletedPaths"] as JsonArray)
+                    .Where(files.Contains)
+                    .ToArray();
+                if (deleted.Length > 0)
+                    value["deletedPaths"] = new JsonArray(
+                        deleted.Select(path => (JsonNode?)path).ToArray()
+                    );
+                refs["memory"] = value;
+            }
+        }
+        // What the call's result says it wrote or delivered: recorded on a ToolScript subcall
+        // when it ran, read from the response of a direct call.
+        var effect = subcall is not null
+            ? subcall["effect"] as JsonObject
+            : ResultEffect(tool, response);
+        if (
+            !refs.ContainsKey("paths")
+            && Text(effect?["written"]) is { Length: > 0 and <= MaxPath } written
+        )
+        {
+            // A path the execution could not make absolute is kept apart: it names no file
+            // anyone can open.
+            if (NodePathText.IsAbsolute(written))
+                refs["paths"] = new JsonArray((JsonNode?)written);
+            else
+                refs["relativePath"] = written;
+            if (Text(effect?["node"]) is { Length: <= MaxText } writtenNode)
+                refs["node"] = writtenNode;
+        }
+        if (effect?["sent"] is JsonObject sent)
+            refs["sent"] = sent.DeepClone();
         var exec = (subcall ?? meta)?["exec"] as JsonObject;
         if (Text(exec?["execId"]) is { } execId)
             refs["execId"] = execId;
@@ -474,7 +587,7 @@ internal static class ArchiveToolEffects
                     Bounded(initiator?.Id, MaxText),
                     Bounded(initiator?.From, MaxText),
                     null,
-                    Refs(meta, null)
+                    Refs(meta, null, target, toolName, response["response"])
                 )
             );
             var sub = 0;
@@ -546,7 +659,7 @@ internal static class ArchiveToolEffects
             Bounded(initiator?.Id, MaxText),
             Bounded(initiator?.From, MaxText),
             runId,
-            Refs(null, subcall)
+            Refs(null, subcall, target)
         );
     }
 

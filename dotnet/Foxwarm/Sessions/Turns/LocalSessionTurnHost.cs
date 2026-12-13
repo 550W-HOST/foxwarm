@@ -608,25 +608,19 @@ public sealed partial class LocalSessionTurnHost
     public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
-        var beforeBusy = false;
         var beforeLlmFailed = false;
         var markedLlmFailed = false;
-        long? beforeBusyStartedAt = null;
-        object? beforeToken = null;
         List<QueueItem>? beforeQueue = null;
         var changed = entry.WithState(state =>
         {
             if (!state.Busy && state.BusyStartedAt is null)
                 return false;
-            beforeBusy = state.Busy;
             beforeLlmFailed = state.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (llmFailed && !state.Stopping && !entry.ShutdownCancellationRequested)
             {
                 state.Meta["llmFailed"] = true;
                 markedLlmFailed = true;
             }
-            beforeBusyStartedAt = state.BusyStartedAt;
-            beforeToken = state.RequestToken;
             if (releaseHeld && !state.Stopping && state.Queue.Any(item => item.Held))
             {
                 beforeQueue = state.Queue.ToList();
@@ -647,25 +641,23 @@ public sealed partial class LocalSessionTurnHost
         {
             await entry.SaveLane.SaveStrictAsync().ConfigureAwait(false);
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not AuthorityCommittedException)
         {
-            if (error is not AuthorityCommittedException)
-                entry.WithState(state =>
-                {
-                    if (!state.Busy && state.BusyStartedAt is null)
-                    {
-                        if (!beforeLlmFailed)
-                            state.Meta.Remove("llmFailed");
-                        state.Busy = beforeBusy;
-                        state.BusyStartedAt = beforeBusyStartedAt;
-                        state.RequestToken = beforeToken;
-                        if (beforeQueue is not null)
-                            RestoreHeld(state.Queue, beforeQueue);
-                    }
-                });
+            // The processor is exiting even if the busy checkpoint remains on disk.
+            // Roll back only the uncommitted outcome and delivery changes.
+            entry.WithState(state =>
+            {
+                if (markedLlmFailed && !beforeLlmFailed)
+                    state.Meta.Remove("llmFailed");
+                if (beforeQueue is not null)
+                    RestoreHeld(state.Queue, beforeQueue);
+            });
             throw;
         }
-        releaseForeground?.Invoke();
+        finally
+        {
+            releaseForeground?.Invoke();
+        }
         entry.InvokeCommitted(entry.Snapshot());
         if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
             await turnFailed().ConfigureAwait(false);
@@ -869,8 +861,17 @@ public sealed partial class LocalSessionTurnHost
             canonicalMessages.Add(message);
         }
 
+        // New audio may push the oldest clips past the per-request budget; their omission
+        // marker is written with this append, once.
+        var budgetMarks = Foxwarm.Images.AudioBudget.Apply(
+            state.History.Snapshot(),
+            canonicalMessages
+        );
         var appended = canonicalMessages.Select(HistoryMessage.FromJson).ToArray();
-        var stagedHistory = state.History.Snapshot().Append(appended);
+        var baseHistory = state.History.Snapshot();
+        foreach (var (index, marked) in budgetMarks)
+            baseHistory = baseHistory.Replace(index, marked);
+        var stagedHistory = baseHistory.Append(appended);
         var selected = new HashSet<QueueItem>(selectedItems, ReferenceEqualityComparer.Instance);
         var stagedQueue = state
             .Queue.Where(item => !selected.Contains(item))
@@ -924,7 +925,10 @@ public sealed partial class LocalSessionTurnHost
         if (updateLastMessageTime)
             stagedMeta["lastMessageTime"] = clock();
         stagedMeta["messageCount"] = stagedHistory.Count;
-        var stagedHistoryVersion = capturedHistoryVersion;
+        // Replacing already-published rows is a history rewrite: the new version tells observers
+        // that holding earlier seqs isn't enough. A pure append keeps the version.
+        var stagedHistoryVersion =
+            budgetMarks.Count > 0 ? capturedHistoryVersion + 1 : capturedHistoryVersion;
         var staged = new SessionSnapshot(
             state.Id,
             stagedHistory,
@@ -959,6 +963,8 @@ public sealed partial class LocalSessionTurnHost
                         "Selected queue items disappeared before publish."
                     );
                 live.Queue.RemoveAll(item => selected.Contains(item));
+                foreach (var (index, marked) in budgetMarks)
+                    live.History.Replace(index, marked);
                 live.History.AddRange(appended);
                 live.NextMessageSeq = nextSeq;
                 live.HistoryVersion = stagedHistoryVersion;

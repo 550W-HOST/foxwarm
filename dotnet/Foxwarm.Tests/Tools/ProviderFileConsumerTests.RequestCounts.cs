@@ -384,4 +384,24 @@ public sealed partial class ProviderFileConsumerTests
         Assert.Equal("fs:stat", requests[1]);
         Assert.True(requests.Length > 4);
     }
+
+    [Fact]
+    public async Task Provider_read_of_an_audio_file_returns_the_clip()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var f = await Fixture.Create();
+        Success(await f.Manager.SelectNodeAsync(f.Owner, f.Node));
+        var clip = AudioClipTests.Wav(0.5);
+        await f.Seed("memo.wav", clip);
+        var (read, requests) = await Counted(
+            f,
+            () => f.Call("read", new() { ["filePath"] = "memo.wav" })
+        );
+        Assert.StartsWith("[Audio loaded: ", read["output"]!.GetValue<string>());
+        Assert.Equal(Convert.ToBase64String(clip), read["inlineData"]!["data"]!.GetValue<string>());
+        Assert.Equal("audio/wav", read["inlineData"]!["mimeType"]!.GetValue<string>());
+        // A small clip is answered from the stat and the first read.
+        Assert.Equal(["list", "fs:stat", "fs:read"], requests);
+    }
 }

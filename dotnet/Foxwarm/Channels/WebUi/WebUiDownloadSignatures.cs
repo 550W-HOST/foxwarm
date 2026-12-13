@@ -157,13 +157,24 @@ internal sealed class WebUiDownloadSignatures(string token, Func<long>? now = nu
         return safe.Length == 0 ? fallback : safe;
     }
 
-    internal static string? RasterMime(string path) =>
+    // The inline types a path preview takes: the raster images the WebUI shows in <img>, and the
+    // video and audio its file viewer plays. None of them is an active document.
+    internal static string? PreviewMime(string path) =>
         Path.GetExtension(path).ToLowerInvariant() switch
         {
             ".png" => "image/png",
             ".jpg" or ".jpeg" => "image/jpeg",
             ".gif" => "image/gif",
             ".webp" => "image/webp",
+            ".mp4" or ".m4v" => "video/mp4",
+            ".webm" => "video/webm",
+            ".mov" => "video/quicktime",
+            ".mp3" => "audio/mpeg",
+            ".m4a" => "audio/mp4",
+            ".aac" => "audio/aac",
+            ".ogg" or ".oga" or ".opus" => "audio/ogg",
+            ".wav" => "audio/wav",
+            ".flac" => "audio/flac",
             _ => null,
         };
 }

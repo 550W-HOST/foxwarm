@@ -153,6 +153,8 @@ interface ContextBlockCardProps {
   renderNestedMessages: (messages: Message[], keyPrefix: string, nestedDepth: number) => ReactNode
   searchReveal?: boolean
   searchPartIndex?: number
+  /** Ends the header line; the block label truncates first. */
+  headerEnd?: ReactNode
 }
 
 const ContextBlockCard = memo(function ContextBlockCard({
@@ -164,6 +166,7 @@ const ContextBlockCard = memo(function ContextBlockCard({
   renderNestedMessages,
   searchReveal = false,
   searchPartIndex,
+  headerEnd,
 }: ContextBlockCardProps) {
   const { t } = useI18n()
   const reviewBlock = useContext(ReviewBlockContext)
@@ -251,6 +254,7 @@ const ContextBlockCard = memo(function ContextBlockCard({
           aria-label={t('proposals.review.block', { id: block.id })}
           onClick={event => { event.stopPropagation(); reviewBlock(block.id) }}
         ><Lightbulb className="h-3.5 w-3.5" /></button>}
+        {headerEnd && <span className="flex shrink-0 items-center">{headerEnd}</span>}
       </div>
 
       <div className="min-w-0 space-y-2">

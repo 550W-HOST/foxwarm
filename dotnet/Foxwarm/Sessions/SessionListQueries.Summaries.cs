@@ -75,7 +75,7 @@ internal sealed partial class SessionListQueries
         return Catalog.QueryAsync(() => Catalog.BusyDescendants(ids.Distinct(StringComparer.Ordinal).ToArray(), busy));
     }
 
-    public async Task<JsonObject> DescendantsAsync(string requested, int limit)
+    public async Task<JsonObject> DescendantsAsync(string requested, int limit, int offset = 0)
     {
         var resolution = await Catalog.QueryAsync(() => Catalog.Resolve(requested));
         var kind = SessionCatalog.Text(resolution["kind"]);
@@ -87,7 +87,7 @@ internal sealed partial class SessionListQueries
                 "Session alias is ambiguous."
             );
         var id = SessionCatalog.Text(resolution["sessionId"])!;
-        var baseRows = await Catalog.QueryAsync(() => Catalog.Descendants(id, limit));
+        var baseRows = await Catalog.QueryAsync(() => Catalog.Descendants(id, limit, offset));
         var projections = await runtime.ProjectionsAsync(baseRows.Rows.Select(Id).ToArray(), true);
         var descendants = await Catalog.QueryAsync(() => Catalog.FilterDescendants(id, projections.Select(Id).ToArray()));
         AdjustSummary(

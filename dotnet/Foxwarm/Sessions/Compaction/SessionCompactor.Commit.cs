@@ -134,9 +134,22 @@ internal sealed partial class SessionCompactor
         var memorySnapshot =
             SessionWait.Text(live.AuthorityEnvelope["persistentMemorySnapshot"]) ?? "";
         var liveRows = live.History.Select(row => row.ToJson()).ToArray();
+        // The ratio scales the Session model's reported usage, so audio counts at its rate.
+        var catalog = models.Capture();
+        var audioRate = ProviderAudioParts.TokensPerSecondForModel(
+            catalog,
+            catalog.All.Count == 0
+                ? null
+                : catalog.Resolve(SessionWait.Text(live.AuthorityEnvelope["model"]))
+        );
         var estimatedBefore =
-            PendingEstimateBefore(liveRows) ?? EstimateContext(liveRows, memorySnapshot);
-        var estimatedAfter = EstimateContext(history.Select(row => row.ToJson()), memorySnapshot);
+            PendingEstimateBefore(liveRows)
+            ?? EstimateContext(liveRows, memorySnapshot, audioRate);
+        var estimatedAfter = EstimateContext(
+            history.Select(row => row.ToJson()),
+            memorySnapshot,
+            audioRate
+        );
         var consumed = original.History.Take(candidates.Split);
         if (candidates.InContext)
             consumed = consumed.Where(
@@ -327,9 +340,13 @@ internal sealed partial class SessionCompactor
     /// overview scales the last provider-reported usage by after/before, treating the estimated
     /// share a compaction removed as its share of real context.
     /// </summary>
-    private static long EstimateContext(IEnumerable<JsonObject> rows, string memorySnapshot) =>
+    private static long EstimateContext(
+        IEnumerable<JsonObject> rows,
+        string memorySnapshot,
+        int audioTokensPerSecond
+    ) =>
         CompactCandidateBuilder.Tokens(memorySnapshot)
-        + rows.Sum(CompactPlannerHistory.EstimatedTokens);
+        + rows.Sum(row => CompactPlannerHistory.EstimatedTokens(row, audioTokensPerSecond));
 
     /// <summary>
     /// When no model reply with usage follows the previous completion, its pre-compaction estimate

@@ -48,6 +48,8 @@ export default {
   'chat.codeLaunch.node': 'Node',
   'chat.codeLaunch.selectedUnavailable': 'Selected node is {reason}.',
   'chat.header.sessionSubtitle': 'session {sessionId}',
+  'chat.header.parent': 'Parent session: {name}',
+  'chat.header.node': 'Node: {node}',
   'chat.history.failedShort': 'History could not be loaded',
   'chat.history.fetchFailed': 'Failed to fetch history ({status})',
   'chat.history.fetchRecentFailed': 'Failed to fetch recent history ({status})',

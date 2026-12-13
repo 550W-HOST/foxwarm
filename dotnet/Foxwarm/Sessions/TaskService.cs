@@ -128,7 +128,8 @@ internal sealed class TaskService : IDisposable
         string? actor,
         int? httpLimit = null,
         long? anchor = null,
-        Action<SessionDelivery>? delivered = null
+        Action<SessionDelivery>? delivered = null,
+        int httpOffset = 0
     )
     {
         TaskStore.Validate(args, httpLimit);
@@ -160,26 +161,30 @@ internal sealed class TaskService : IDisposable
                         "TASK_SESSION_REQUIRED",
                         "A current Session is required for this task list scope."
                     );
-                var agent =
-                    await resolveSessionAgent(actor)
-                    ?? throw new TaskError(
-                        "TASK_SESSION_NOT_FOUND",
-                        "The current Session Agent could not be resolved for this task list scope.",
-                        404
-                    );
-                scopeIds = scope is "current-session" or "owned"
-                    ? new[] { actor }
-                    : await manager.Catalog.QueryAsync(() => manager.Catalog.List()
+                if (scope is "current-session" or "owned")
+                    scopeIds = [actor];
+                else
+                {
+                    var agent =
+                        await resolveSessionAgent(actor)
+                        ?? throw new TaskError(
+                            "TASK_SESSION_NOT_FOUND",
+                            "The current Session Agent could not be resolved for this task list scope.",
+                            404
+                        );
+                    scopeIds = await manager.Catalog.QueryAsync(() => manager.Catalog.List()
                         .Where(row => Text(row["agent"]) == agent)
                         .Select(row => Text(row["id"])!)
                         .ToArray());
+                }
             }
             result = await store.ExecuteAsync(
                 normalizedArgs,
                 actor,
                 httpLimit,
                 selectedAnchor,
-                scopeSessionIds: scopeIds
+                scopeSessionIds: scopeIds,
+                httpOffset: httpOffset
             ).ConfigureAwait(false);
             fullDescription = result.Assignment is null
                 ? null
@@ -631,13 +636,22 @@ internal sealed class TaskService : IDisposable
     internal async Task<JsonObject> ExecuteForWebUiAsync(
         JsonObject args,
         string? targetSessionId,
-        int? limit = null
+        int? limit = null,
+        int offset = 0
     )
     {
         var action = Text(args["action"]);
         if (action is "list" or "get")
         {
-            var payload = (await ExecuteAsync(args, null, limit)).Payload;
+            // A list may be scoped to one Session, which reads as that Session's actor.
+            var payload = (
+                await ExecuteAsync(
+                    args,
+                    action == "list" ? targetSessionId : null,
+                    limit,
+                    httpOffset: offset
+                )
+            ).Payload;
             if (action == "list" && payload["tasks"] is JsonArray tasks)
                 foreach (var item in tasks.OfType<JsonObject>())
                 {

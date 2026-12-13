@@ -375,6 +375,7 @@ internal static class WebUiContract
                                 ["isDefault"] = model.Key == config.DefaultKey,
                                 ["contextLimit"] = model.ContextLimit,
                                 ["imageInput"] = model.ImageInput,
+                                ["audioInput"] = model.AudioInput,
                                 ["providerKey"] = model.ProviderKey,
                                 ["modelId"] = model.ModelId,
                                 ["providerType"] = model.ProviderType,

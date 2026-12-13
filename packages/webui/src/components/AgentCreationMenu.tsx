@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Plus, X } from 'lucide-react'
 import { makeApiUrl } from '../config'
-import { agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
+import { agentDisplayName, agentStartLocation, runtimeChoices, validateAgentId, validateSessionId, type AgentSettingsChanges, type AgentSummary, type RuntimeChoice, type SessionRuntimeSelection } from '../agentCreation'
 import { parseAgentDefaultNode, parseWebUiNodeTargets, type WebUiNodeTarget } from '../nodeTargets'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, nodeDisplayName, type AgentSettingsDraft } from './AgentSettingsFields'
 import Select from './Select'
@@ -239,6 +239,7 @@ export default function AgentCreationMenu({
     }
   }
 
+  const selectedAgentDescription = mode === 'session' ? agents.find(agent => agent.id === sessionAgent)?.description?.trim() || '' : ''
   const startLocation = mode === 'session' ? agentStartLocation(agents.find(agent => agent.id === sessionAgent), installDefaultNode) : null
 
   return (
@@ -311,7 +312,8 @@ export default function AgentCreationMenu({
                           key={agent.id}
                           type="button"
                           aria-pressed={selected}
-                          title={agent.id}
+                          title={agent.description ? `${agent.id}\n${agent.description}` : agent.id}
+                          data-creation-agent={agent.id}
                           onClick={() => {
                             setSessionAgent(agent.id)
                             setError('')
@@ -320,7 +322,7 @@ export default function AgentCreationMenu({
                             ? 'border-fw-accent-border bg-fw-accent-surface text-fw-accent dark:border-fw-accent-border/70 dark:bg-fw-accent-surface-strong/40 dark:text-fw-accent'
                             : 'border-fw-border-strong bg-fw-surface-sunken text-fw-text hover:border-fw-accent-border hover:bg-fw-hover hover:text-fw-text-strong dark:border-fw-border-strong dark:bg-fw-canvas dark:text-fw-text dark:hover:border-fw-accent-border/70 dark:hover:bg-fw-hover dark:hover:text-fw-text-strong'}`}
                         >
-                          <span className="min-w-0 max-w-full truncate">{agent.id}</span>
+                          <span className="min-w-0 max-w-full truncate">{agentDisplayName(agent.id, agent)}</span>
                         </button>
                       )
                     })}
@@ -336,6 +338,9 @@ export default function AgentCreationMenu({
                     </button>
                   </div>
                   {agents.length === 0 && <p className="mt-2 text-xs text-fw-text-muted">{t('agentCreation.noAgents')}</p>}
+                  {selectedAgentDescription && (
+                    <p data-creation-agent-description className="mt-2 line-clamp-3 whitespace-pre-line text-xs leading-5 text-fw-text">{selectedAgentDescription}</p>
+                  )}
                   {startLocation && (
                     <p data-creation-start-location className="mt-2 min-w-0 truncate text-xs text-fw-text-muted" title={startLocation.cwd || undefined}>
                       {t('agentCreation.startsOn', { node: nodeDisplayName(nodes, startLocation.node) })}

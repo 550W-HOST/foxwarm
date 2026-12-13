@@ -449,7 +449,7 @@ internal sealed partial class NodeProviderRegistry
         return new(provider, node, grantFiltered);
     }
 
-    internal async Task<ITargetFileOperations> FileOperationsAsync(
+    internal async Task<ProviderFileOperations> FileOperationsAsync(
         string node,
         bool write,
         string? cwd,
@@ -466,7 +466,13 @@ internal sealed partial class NodeProviderRegistry
         )
             throw new InvalidOperationException("Node file capability is unavailable: " + node);
         var slash = node.IndexOf('/');
-        return new ProviderFileOperations(providers[node[..slash]], node[(slash + 1)..], cwd);
+        var defaultCwd = SessionWait.Text(descriptor["defaultCwd"]);
+        return new ProviderFileOperations(providers[node[..slash]], node[(slash + 1)..], cwd)
+        {
+            RecordingBasis =
+                cwd
+                ?? (defaultCwd is not null && NodePathText.IsAbsolute(defaultCwd) ? defaultCwd : null),
+        };
     }
 
     internal async Task<JsonNode?> ExecuteAsync(
@@ -508,11 +514,33 @@ internal sealed partial class NodeProviderRegistry
             currentNode == node ? cwd : null,
             token
         );
+        var basis = operations.RecordingBasis;
         var workspace = new WorkspaceTools(operations, pending, sessionId, agent, owner)
         {
             Programmatic = programmatic,
             ScriptBudget = budget,
         };
+        // The target paths reach the caller the way a remote Node's result reports them: absolute
+        // against the directory the Provider resolved them in, and left out when that is unknown.
+        if (pathMetadata is not null)
+            workspace.ResolvedPaths = paths =>
+            {
+                var resolved = new JsonArray();
+                foreach (var path in paths.OfType<JsonObject>())
+                    if (
+                        SessionWait.Text(path["resolved"]) is { } target
+                        && NodePathText.Absolute(target, basis) is { } absolute
+                    )
+                        resolved.Add(
+                            new JsonObject
+                            {
+                                ["raw"] = path["raw"]?.DeepClone(),
+                                ["resolved"] = absolute,
+                            }
+                        );
+                if (resolved.Count > 0)
+                    pathMetadata(new JsonObject { ["__foxwarmResolvedToolPaths"] = resolved });
+            };
         return await workspace.ExecuteAsync(
             new JsonObject { ["name"] = name, ["args"] = args.DeepClone() },
             token
@@ -615,6 +643,9 @@ internal sealed partial class NodeProviderRegistry
         owner.Entry.RequireIdentityAuthority();
         var operations = await FileOperationsAsync(node, true, sessionCwd, token);
         await TargetFileContent.WriteAsync(operations, path, bytes, overwrite, token);
-        return new JsonObject { ["filePath"] = path, ["sizeBytes"] = bytes.Length };
+        var written = new JsonObject { ["filePath"] = path, ["sizeBytes"] = bytes.Length };
+        if (NodePathText.Absolute(path, operations.RecordingBasis) is { } absolute)
+            written["absolutePath"] = absolute;
+        return written;
     }
 }

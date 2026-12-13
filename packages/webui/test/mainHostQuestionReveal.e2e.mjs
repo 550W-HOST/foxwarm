@@ -182,9 +182,20 @@ try {
   assert.equal(seen.dock.context, false)
   assert.equal(seen.context.scrolls, false)
 
-  // A fully visible card doesn't move.
+  // A fully visible card doesn't move. At the bottom, the rows under the third card (its reply and
+  // the usage badge rows of both responses) lift its top out of the visible area, so the reader
+  // scrolls up until it shows whole. A wheel scroll, as a reader's, leaves bottom follow; a reader
+  // still following is judged at the bottom, where the card isn't fully visible.
   await toBottom(page)
   await sleep(200)
+  const atBottom = await geometry(page, THIRD)
+  if (atBottom.card.top < atBottom.inset) {
+    const view = await page.$eval('.foxwarm-chat-messages', element => { const box = element.getBoundingClientRect(); return { x: box.x + box.width / 2, y: box.y + 100 } })
+    await page.mouse.move(view.x, view.y)
+    await page.mouse.wheel({ deltaY: -Math.ceil(atBottom.inset - atBottom.card.top + 8) })
+    await until(async () => (await geometry(page, THIRD)).card.top >= atBottom.inset, 'third card scrolled into view')
+    await sleep(300)
+  }
   const before = await geometry(page, THIRD)
   assert(before.card.top >= before.inset && before.card.bottom <= before.visibleBottom, 'third card fully visible ' + JSON.stringify(before))
   await tab(page, THIRD)

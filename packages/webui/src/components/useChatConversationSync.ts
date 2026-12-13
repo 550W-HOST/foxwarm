@@ -1018,7 +1018,10 @@ export function useChatConversationSync(sessionId: string, webUiIdentityMode: bo
               batchHasGap ||= next.gapDetected
             }
           }
+          // A new history version means earlier rows were rewritten (compaction, or an audio
+          // budget marker on an older clip): appending alone would leave them stale.
           const stateMatches = historyVersion === sessionHistoryVersionRef.current
+            && historyVersion === representedHistoryVersionRef.current
             && data.messageCount === sessionMessageCountRef.current
             && data.queueLength === sessionQueueLengthRef.current
           if (!stateMatches || batchHasGap || pendingQueueAppendRef.current || historyInFlightRef.current?.sessionId === sessionId) {
