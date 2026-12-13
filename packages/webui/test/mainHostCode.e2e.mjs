@@ -202,9 +202,16 @@ try {
   const state = await authority(), native = state.history.flatMap(row => row.parts || []).find(part => part.functionResponse?.tool_use_id === 'code-read').functionResponse
   assert.equal(native.__meta.resolvedPaths[0].resolved, join(owned.work, 'notes.txt'))
   stage('embedded workbench file and selection')
-  await page.waitForSelector('[aria-label="Expand activity"]'); await page.click('[aria-label="Expand activity"]')
+  // The Activity button appears before Chat renders the final reply. Its position
+  // changes as the commit markers land and the timeline follows the bottom.
+  await page.waitForSelector('button[title="Open commit details in Code"]')
+  await page.locator('[aria-label="Expand activity"]').click()
   await page.waitForFunction(() => document.querySelector('[data-activity-expanded="true"]')?.style.height === '')
-  await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt'); await page.evaluate(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].find(element => element.textContent.endsWith(name)).click(), 'notes.txt'); await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-tool-card, [data-tool-group]')].every(node => !node.style.height)); await page.waitForSelector('a.foxwarm-code-link[data-code-label$="notes.txt"]'); await page.click('a.foxwarm-code-link[data-code-label$="notes.txt"]'); await page.waitForSelector('[data-context-menu-key="code"]'); await page.click('[data-context-menu-key="code"]')
+  await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt')
+  await page.evaluate(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].find(element => element.textContent.endsWith(name)).click(), 'notes.txt')
+  await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-tool-card, [data-tool-group]')].every(node => !node.style.height))
+  await page.locator('a.foxwarm-code-link[data-code-label$="notes.txt"]').click()
+  await page.waitForSelector('[data-context-menu-key="code"]'); await page.click('[data-context-menu-key="code"]')
   let code = await codeFrame(page); await code.waitForSelector('.editor-instance .view-lines', { timeout: 40000 })
   await code.waitForFunction(() => document.querySelector('.editor-instance .view-lines')?.textContent.replaceAll('\u00a0', ' ').includes('selected second'))
   await page.evaluate(() => { document.querySelector('iframe[src*="vscode-web"]').dataset.codeProof = 'same-frame' })
