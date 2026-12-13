@@ -12,7 +12,7 @@ import { join, resolve } from 'node:path'
 import puppeteer from 'puppeteer-core'
 import { writeModelFixture } from './mainModelFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
-import { appDocument, mainHostLaunch } from './mainHostFixture.mjs'
+import { appDocument, findMainPort, mainHostLaunch } from './mainHostFixture.mjs'
 import { functionCall } from './ctlModelCalls.mjs'
 import { createMcpOAuthFixture } from '../../../dotnet/Foxwarm.Tests/Mcp/Fixtures/mcp-oauth-fixture.mjs'
 assert(process.env.DOTNET_ROOT, 'Set DOTNET_ROOT to a .NET 10 SDK')
@@ -170,8 +170,6 @@ try {
   await mkdir(join(data, 'state'), { recursive: true }); await mkdir(work, { recursive: true })
   await writeFile(join(data, 'state/token'), token, { mode: 0o600 })
   peer = await createMcpOAuthFixture(); peer.state.browserConsent = true
-  const reserve = httpServer(); reserve.listen(0, '127.0.0.1'); await once(reserve, 'listening'); port = reserve.address().port
-  await new Promise(done => reserve.close(done))
   const certConfig = join(root, 'openssl.cnf')
   await writeFile(certConfig, '[req]\ndistinguished_name = subject\n[subject]\n')
   execFileSync('openssl', ['req', '-config', certConfig, '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', '/CN=localhost',
@@ -206,6 +204,7 @@ try {
   })
   provider.listen(0, '127.0.0.1'); await once(provider, 'listening')
   await writeModelFixture(data, { default: 'local', providers: { local: { providerType: 'openai-responses', baseUrl: `http://127.0.0.1:${provider.address().port}`, apiKey: providerToken, models: ['wire'] } } })
+  port = await findMainPort()
   await writeFile(join(data, 'state/config.yaml'), JSON.stringify({ url: url.replace(/\/$/, ''), bot: { enableWebUI: true, httpPort: port }, llm: { ollamaBaseUrl: 'http://127.0.0.1:1' }, access: { identities: { reader: { token: 'synthetic-scoped-reader', surfaces: { webui: { sessions: ['main/*'] } } } } } }))
   await writeFile(join(data, 'state/mcp.json'), JSON.stringify({ servers: { 'Fixture MCP': { url: peer.resource, transport: 'streamable-http' } } }), { mode: 0o600 })
   await start()
