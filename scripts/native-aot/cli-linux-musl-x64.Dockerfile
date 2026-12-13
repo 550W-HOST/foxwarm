@@ -38,6 +38,7 @@ COPY --from=build /publish/ /
 FROM build AS distribution-build
 ARG SDK_IMAGE=mcr.microsoft.com/dotnet/sdk:10.0.403-alpine3.24
 COPY scripts/native-aot/collect-notices.sh scripts/native-aot/
+COPY scripts/native-aot/notices/ scripts/native-aot/notices/
 RUN sh scripts/native-aot/collect-notices.sh /distribution
 FROM scratch AS distribution
 COPY --from=distribution-build /distribution/ /
