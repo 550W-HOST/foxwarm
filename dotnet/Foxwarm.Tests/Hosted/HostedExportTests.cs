@@ -28,7 +28,7 @@ public sealed partial class HostedExportTests
             new JsonArray(new JsonObject { ["question"] = "Continue?" }), "ask", false, context, 2);
         await File.WriteAllTextAsync(sessionPath, session.ToJsonString());
         var sourceAgents = new AgentCatalog(fixture.DataRoot, Path.Combine(fixture.DataRoot, "agents"), canonicalLayout: true);
-        await sourceAgents.CreateAsync("scripted", rules: new JsonObject
+        await sourceAgents.CreateAsync("scripted", displayName: "Writer", description: "Draft release notes", rules: new JsonObject
         {
             ["script"] = "return [{'id':'restricted', 'action':'deny'}]",
         });
@@ -100,6 +100,8 @@ public sealed partial class HostedExportTests
             Assert.Equal("Imported reply.", (string?)exportedCatalog.Get(fixture.SessionId)?["lastReplyExcerpt"]);
         var exportedAgents = new AgentCatalog(root, Path.Combine(root, "agents"), canonicalLayout: true);
         Assert.Equal(3, exportedAgents.MinimumReaderVersion());
+        Assert.Equal("Writer", exportedAgents.DisplayName("scripted"));
+        Assert.Equal("Draft release notes", exportedAgents.Description("scripted"));
         Assert.Equal("restricted", (string?)exportedAgents.RuleLayers("scripted").Single().PreviewRules[0]?["id"]);
         var key = InstanceKeys.Read(InstanceKeys.DefaultPath(root));
         Assert.NotEqual(sourceKey.KeyId, key.KeyId);

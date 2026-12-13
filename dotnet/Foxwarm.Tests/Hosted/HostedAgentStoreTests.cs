@@ -274,7 +274,14 @@ public sealed partial class HostedAgentStoreTests
         Assert.NotEmpty(store.List("main", "memory"));
         await fixture.Call("write_memory", new() { ["filePath"] = "deep/NOTE.md", ["content"] = "copied" });
 
-        await fixture.Manager.CreateAgentAsync("fresh", createMainSession: false, initialMemory: "M", initialSoul: "S");
+        await fixture.Manager.CreateAgentAsync("fresh", createMainSession: false, initialMemory: "M", initialSoul: "S",
+            displayName: "Writer", description: "Draft release notes");
+        Assert.Equal("Writer", fixture.Manager.AgentDisplayName("fresh"));
+        await fixture.Manager.AgentCatalog.SetDescriptionAsync("fresh", false, null, true, "Edit release notes");
+        var reopened = new AgentCatalog(fixture.Inner.Data, fixture.Inner.Work, canonicalLayout: true,
+            documents: fixture.Storage!.Documents, store: store);
+        Assert.Equal("Writer", reopened.DisplayName("fresh"));
+        Assert.Equal("Edit release notes", reopened.Description("fresh"));
         Assert.Equal(
             ["memory/MEMORY.md", "memory/SOUL.md"],
             store.Tree("fresh", "").Select(entry => entry.Path)

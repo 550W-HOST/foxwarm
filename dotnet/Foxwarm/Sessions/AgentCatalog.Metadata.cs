@@ -276,7 +276,6 @@ internal sealed partial class AgentCatalog
             try
             {
                 AtomicIndexWrite(
-                    indexPath,
                     Payload(List().Where(id => id != "main"), next).ToJsonText()
                 );
             }
