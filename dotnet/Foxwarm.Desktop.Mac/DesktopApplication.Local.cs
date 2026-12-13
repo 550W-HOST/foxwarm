@@ -18,6 +18,8 @@ internal sealed partial class DesktopApplication
     private Task<Uri?>? local;
     // A stop in progress; a window that asks for the local instance meanwhile waits for it.
     private Task? localStop;
+    // Main being drained and disposed; the installation lock is released only after it.
+    private Task? localDisposal;
     private bool stoppingLocal;
     // The local endpoint of the last start; Main keeps its port across restarts.
     private Uri? localEndpoint;
@@ -27,8 +29,9 @@ internal sealed partial class DesktopApplication
     /// <summary>Whether local Main runs (the menus offer to stop it).</summary>
     internal bool LocalRunning => host is not null && !stoppingLocal;
 
-    /// <summary>Whether local Main runs or is starting.</summary>
-    internal bool LocalStarted => local is not null;
+    /// <summary>Whether local Main has started and isn't stopping, so a window can open it right away.</summary>
+    internal bool LocalReady =>
+        local is { IsCompletedSuccessfully: true } started && started.Result is not null && !stoppingLocal;
 
     internal bool IsLocal(Uri target) => target == localEndpoint;
 
@@ -41,6 +44,9 @@ internal sealed partial class DesktopApplication
     {
         while (localStop is { IsCompleted: false } stopping)
             await stopping;
+        // Quit began while this start waited for a stop: Main must not start again.
+        if (Exiting)
+            return null;
         if (retry && local is { IsCompleted: true } previous && await previous is null)
             local = null;
         var starting = local is null;
@@ -194,11 +200,20 @@ internal sealed partial class DesktopApplication
         // A start in progress (Quit during a switch) finishes first, so its Main is drained too.
         if (local is { IsCompleted: false } pending)
             await pending;
+        // So does a stop that is still draining Main (Quit during Stop): the lock stays held until then.
+        while (localDisposal is { IsCompleted: false } draining)
+            await draining;
         var running = host;
         host = null;
         local = null;
         if (running is not null)
-            await running.DisposeAsync();
+        {
+            // Off the UI thread: Main's drain runs synchronously up to its first wait, which can
+            // include saving Sessions, and the windows stay responsive meanwhile. Quit waits for it above.
+            var disposal = Task.Run(async () => await running.DisposeAsync());
+            localDisposal = disposal;
+            await disposal;
+        }
         ReleaseLocalLock();
     }
 

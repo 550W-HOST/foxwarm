@@ -18,6 +18,8 @@ internal sealed partial class DesktopShell
     private Task? localSignIn;
     // A stop in progress; a window that asks for the local instance meanwhile waits for it.
     private Task? localStop;
+    // Main being drained and disposed; the installation lock is released only after it.
+    private Task? localDisposal;
     private string localToken = "";
     private bool stoppingLocal;
     // The local endpoint of the last start; Main keeps its port across restarts.
@@ -28,8 +30,9 @@ internal sealed partial class DesktopShell
     /// <summary>Whether local Main runs (the menus offer to stop it).</summary>
     internal bool LocalRunning => host is not null && !stoppingLocal;
 
-    /// <summary>Whether local Main runs or is starting.</summary>
-    internal bool LocalStarted => local is not null;
+    /// <summary>Whether local Main has started and isn't stopping, so a window can open it right away.</summary>
+    internal bool LocalReady =>
+        local is { IsCompletedSuccessfully: true } started && started.Result is not null && !stoppingLocal;
 
     internal bool IsLocal(Uri scope) => scope == localEndpoint;
 
@@ -43,6 +46,9 @@ internal sealed partial class DesktopShell
     {
         while (localStop is { IsCompleted: false } stopping)
             await stopping;
+        // Exit began while this start waited for a stop: Main must not start again.
+        if (Exiting)
+            return null;
         if (retry && local is { IsCompleted: true } previous && await previous is null)
             local = null;
         var starting = local is null;
@@ -153,13 +159,31 @@ internal sealed partial class DesktopShell
         var detail = DesktopInstances.StopLocalText(running.RunningSessionCount(), others, asking.Instance is null);
         if (!await asking.ConfirmStopAsync(detail) || !ReferenceEquals(host, running) || stoppingLocal || Exiting)
             return;
+        await StopLocalCoreAsync();
+    }
+
+    /// <summary>
+    /// After a window's web view failed to start: local Main stops through the ordinary stop
+    /// when no window with a working web view shows the local instance. Other windows keep it.
+    /// </summary>
+    private async Task StopUnusedLocalAsync()
+    {
+        if (host is null || stoppingLocal || Exiting || windows.Any(window => !window.ViewFailed && window.Instance is null))
+            return;
+        await StopLocalCoreAsync();
+    }
+
+    // Every window that shows the local instance shows it as stopping and then stopped (a window
+    // whose web view failed keeps its message); a window that selects it meanwhile waits for the stop.
+    private async Task StopLocalCoreAsync()
+    {
         stoppingLocal = true;
         var stopped = new TaskCompletionSource();
         localStop = stopped.Task;
         try
         {
             var showing = windows
-                .Where(window => window.Instance is null)
+                .Where(window => !window.ViewFailed && window.Instance is null)
                 .Select(window => (Window: window, Generation: window.BeginLocalStop()))
                 .ToArray();
             await StopLocalHostAsync();
@@ -178,12 +202,21 @@ internal sealed partial class DesktopShell
         // A start in progress (Quit during a switch) finishes first, so its Main is drained too.
         if (local is { IsCompleted: false } pending)
             await pending;
+        // So does a stop that is still draining Main (Exit during Stop): the lock stays held until then.
+        while (localDisposal is { IsCompleted: false } draining)
+            await draining;
         var running = host;
         host = null;
         local = null;
         localSignIn = null;
         if (running is not null)
-            await running.DisposeAsync();
+        {
+            // Off the UI thread: Main's drain runs synchronously up to its first wait, which can
+            // include saving Sessions, and the windows stay responsive meanwhile. Exit waits for it above.
+            var disposal = Task.Run(async () => await running.DisposeAsync());
+            localDisposal = disposal;
+            await disposal;
+        }
         ReleaseLocalLock();
     }
 

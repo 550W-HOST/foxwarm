@@ -84,10 +84,15 @@ internal sealed partial class DesktopShell
         await shown.Task;
         if (Exiting)
             return;
-        var started = main.StartAsync();
-        main.Startup = started;
-        if (!await started)
-            await StopLocalHostAsync();
+        main.Startup = StartWindowAsync(main);
+        await main.Startup;
+    }
+
+    // A window whose web view fails keeps its message; local Main stops only if no other window uses it.
+    private async Task StartWindowAsync(DesktopWindow window)
+    {
+        if (!await window.StartAsync())
+            await StopUnusedLocalAsync();
     }
 
     /// <summary>The app's one WebView2 environment and profile, created when a window is first shown.</summary>
@@ -158,7 +163,7 @@ internal sealed partial class DesktopShell
             }
         }
         window.Show();
-        window.Startup = window.StartAsync();
+        window.Startup = StartWindowAsync(window);
         if (from is not null)
             SaveWindows();
     }
@@ -192,6 +197,16 @@ internal sealed partial class DesktopShell
         else if (active == window)
             active = null;
         native.ActivateShortcut(active is not null);
+    }
+
+    /// <summary>
+    /// One of <paramref name="owner"/>'s app windows was activated: Switch instance… acts on
+    /// <paramref name="owner"/>. The hot key stays registered only while an instance window is active.
+    /// </summary>
+    internal void AppWindowActivated(DesktopWindow owner)
+    {
+        if (!owner.IsClosed)
+            lastActive = owner;
     }
 
     // Switch instance… in the tray menu: the window the user was in before the menu opened, or

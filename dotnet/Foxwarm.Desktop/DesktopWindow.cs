@@ -115,6 +115,9 @@ internal sealed partial class DesktopWindow : Window
 
     internal bool IsClosed { get; private set; }
 
+    /// <summary>Whether the window's web view failed to start; the window shows why and nothing else.</summary>
+    internal bool ViewFailed { get; private set; }
+
     /// <summary>The window's startup (web view, first switch); Exit waits for it.</summary>
     internal Task Startup { get; set; } = Task.CompletedTask;
 
@@ -217,6 +220,7 @@ internal sealed partial class DesktopWindow : Window
             webViews = new DesktopWebViews(environment, new Uri("http://127.0.0.1/"), shell.Downloads)
             {
                 InstanceMenu = (window, anchor) => OpenInstanceMenu(window, anchor),
+                Activated = () => shell.AppWindowActivated(this),
             };
             webViews.Configure(core, this);
             // The frame's one-way messages are the only page-to-host channel.
@@ -229,6 +233,7 @@ internal sealed partial class DesktopWindow : Window
         }
         catch (Exception error)
         {
+            ViewFailed = true;
             if (!Ending)
                 ShowMessage(
                     error.HResult == unchecked((int)0x80070002)
@@ -286,7 +291,8 @@ internal sealed partial class DesktopWindow : Window
             Uri target;
             if (remote is null)
             {
-                if (!shell.LocalStarted)
+                // The previous page goes away while local Main starts, so it opens no app window meanwhile.
+                if (!shell.LocalReady)
                     ShowMessage("Starting Foxwarm…");
                 var endpoint = await shell.EnsureLocalAsync(core, retry);
                 if (current != generation || Ending)
@@ -307,6 +313,8 @@ internal sealed partial class DesktopWindow : Window
                 target = remote;
             if (shownScope != target || view.Visibility != Visibility.Visible)
                 ShowMessage(shell.IsLocal(target) ? "Opening Foxwarm…" : "Opening " + DesktopInstances.Label(target) + "…");
+            // An app window the previous page opened while this switch waited belongs to it too.
+            webViews.CloseWindows();
             shownScope = target;
             webViews.Scope = target;
             await frame.SetScopeAsync(target);

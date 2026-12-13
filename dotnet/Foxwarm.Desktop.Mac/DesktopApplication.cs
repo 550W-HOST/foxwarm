@@ -58,6 +58,13 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
         var instancesMenu = new NSMenu("Instances") { Delegate = new InstancesMenuUpdater(this) };
         menu.AddItem(new NSMenuItem("Instances") { Submenu = instancesMenu });
         NSApplication.SharedApplication.MainMenu = menu;
+        // A second start shows the main window, like Open Foxwarm.
+        NSDistributedNotificationCenter.DefaultCenter.AddObserver(
+            new NSString(Program.OpenMainNotification),
+            null,
+            NSOperationQueue.MainQueue,
+            _ => main?.Show()
+        );
         data = Path.GetFullPath(
             Environment.GetEnvironmentVariable("FOXWARM_DATA_DIR")
                 ?? Path.Combine(
@@ -181,8 +188,9 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
 
     public override bool ApplicationShouldHandleReopen(NSApplication sender, bool hasVisibleWindows)
     {
-        // A Dock click or a second launch with every window closed or minimized shows the main
-        // window; otherwise activating the app is enough.
+        // A Dock or Finder reopen with every window closed or minimized shows the main window;
+        // otherwise activating the app is enough. A second start shows it in any case
+        // (Program.OpenMainNotification).
         if (!hasVisibleWindows)
             main?.Show();
         return true;

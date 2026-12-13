@@ -44,6 +44,9 @@ internal sealed class DesktopWebViews(CoreWebView2Environment environment, Uri s
     /// <summary>Opens the host's instance menu for a framed window's brand row.</summary>
     internal Action<Window, FrameRect>? InstanceMenu { get; init; }
 
+    /// <summary>An app window was activated: its instance window counts as the one in use.</summary>
+    internal Action? Activated { get; init; }
+
     internal bool IsAppUri(string? text) => DesktopNavigation.IsApp(Scope, text);
 
     /// <summary>

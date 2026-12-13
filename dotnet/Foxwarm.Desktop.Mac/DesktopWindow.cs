@@ -239,7 +239,8 @@ internal sealed class DesktopWindow
             Uri target;
             if (remote is null)
             {
-                if (!app.LocalStarted)
+                // The previous page goes away while local Main starts, so it opens no app window meanwhile.
+                if (!app.LocalReady)
                     ShowMessage("Starting Foxwarm…");
                 var endpoint = await app.EnsureLocalAsync(retry);
                 if (current != generation || Ending)
@@ -270,6 +271,8 @@ internal sealed class DesktopWindow
                 controller.AddContentRuleList(rules);
                 ruleList = rules;
             }
+            // An app window the previous page opened while this switch waited belongs to it too.
+            CloseAppWindows();
             scope = target;
             frame.SetScope(target);
             view.LoadRequest(new NSUrlRequest(new NSUrl(target.AbsoluteUri)));
