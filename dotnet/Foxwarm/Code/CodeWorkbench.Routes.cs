@@ -375,9 +375,7 @@ internal sealed partial class CodeWorkbench
             {
                 if (code?.AgentTarget(context) is { } file)
                 {
-                    context.Response.ContentType = "application/octet-stream";
-                    context.Response.Headers.CacheControl = "no-store";
-                    await context.Response.Body.WriteAsync(await file.ReadAsync(context.RequestAborted), context.RequestAborted);
+                    await ServeFileAsync(context, context.Request.Query["agentFiles"].ToString(), await file.ReadAsync(context.RequestAborted));
                     return;
                 }
                 if (code?.ReadWorkspace(context) is { } workspace)
@@ -409,16 +407,19 @@ internal sealed partial class CodeWorkbench
                             ),
                             CodeFileService.MaxFileBytes
                         );
-                context.Response.Headers.CacheControl = "no-store";
-                var type =
-                    context.Request.Query["inline"].FirstOrDefault() == "1"
-                        ? RawView(context.Response, Target(context), bytes)
-                        : "application/octet-stream";
-                // Byte ranges of the content already read, within the size limit: media players
-                // seek with them, and WebKit requires them for video.
-                await Results.Bytes(bytes, type, enableRangeProcessing: true).ExecuteAsync(context);
+                await ServeFileAsync(context, Target(context), bytes);
             }
         );
+
+    private static Task ServeFileAsync(HttpContext context, string path, byte[] bytes)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        var type = context.Request.Query["inline"].FirstOrDefault() == "1"
+            ? RawView(context.Response, path, bytes)
+            : "application/octet-stream";
+        // Media players seek with byte ranges, and WebKit requires them for video.
+        return Results.Bytes(bytes, type, enableRangeProcessing: true).ExecuteAsync(context);
+    }
 
     // The WebUI's "open in a new browser tab": the file as the browser renders it. Everything but
     // PDF (whose viewer refuses a sandboxed document) is a sandboxed document with an opaque

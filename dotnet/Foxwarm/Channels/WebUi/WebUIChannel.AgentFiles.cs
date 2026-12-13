@@ -57,7 +57,7 @@ internal sealed partial class WebUIChannel
                         );
                         var mime =
                             WebUiDownloadSignatures.Text(context.Request.Query, "preview") == "1"
-                                ? WebUiDownloadSignatures.RasterMime(name)
+                                ? WebUiDownloadSignatures.PreviewMime(name)
                                 : null;
                         DownloadDisposition(context.Response, filename, mime is not null);
                         context.Response.Headers.XContentTypeOptions = "nosniff";
@@ -74,7 +74,7 @@ internal sealed partial class WebUIChannel
                             path,
                             context.RequestAborted
                         );
-                        return Results.File(content.Bytes, mime ?? "application/octet-stream");
+                        return Results.File(content.Bytes, mime ?? "application/octet-stream", enableRangeProcessing: true);
                     }
                     catch (Exception error)
                         when (error is FileNotFoundException or DirectoryNotFoundException)
