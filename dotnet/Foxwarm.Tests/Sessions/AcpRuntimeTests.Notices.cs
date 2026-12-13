@@ -71,4 +71,66 @@ public sealed partial class AcpRuntimeTests
         Assert.Contains(resumed, text => text == ExternalSessionDriver.ContinueText);
         Assert.DoesNotContain(resumed, text => text.Contains("fourth input"));
     }
+
+    [Fact]
+    public async Task A_Node_the_agent_selected_is_known_and_a_later_switch_is_announced()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync();
+        await f.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
+        await f.RunAsync(
+            "select master",
+            async peer =>
+            {
+                var (_, mcp) = await peer.OpenAsync("s");
+                var prompt = await peer.NextAsync("session/prompt");
+                var result = await InboundMcpFixture.CallAsync(
+                    mcp,
+                    "ctl",
+                    new JsonObject
+                    {
+                        ["command"] = "node select master",
+                        ["summary"] = "Select master",
+                    }
+                );
+                Assert.NotEqual(true, result["isError"]?.GetValue<bool>());
+                Assert.Contains("master", result.ToJsonString());
+                await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
+            }
+        );
+        Assert.Null(f.Failure);
+        Assert.Equal(
+            "master",
+            SessionManager.ResolveExecutionNode(f.Owner.Entry.Snapshot().AuthorityEnvelope)
+        );
+        // The agent's own selection is not narrated back to it.
+        Assert.DoesNotContain(
+            await PromptTextsAsync(f, "next input"),
+            text => text.Contains("session-settings-changed")
+        );
+        // A user switch after it is.
+        await f.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
+        Assert.Contains(
+            await PromptTextsAsync(f, "after the switch"),
+            text => NodeNotice(text, "master", "other-node")
+        );
+    }
+
+    [Fact]
+    public async Task A_new_context_after_Clear_starts_without_a_Node_notice()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync();
+        await PromptTextsAsync(f, "first input");
+        Assert.True((await f.Main.Manager.ClearAsync(f.Owner)).Cleared);
+        Assert.Null(f.Owner.Entry.Snapshot().Meta["lastRuntimeNode"]);
+        await f.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
+        var fresh = await PromptTextsAsync(f, "after Clear");
+        Assert.DoesNotContain(fresh, text => text.Contains("session-settings-changed"));
+        // The new context learns its Node from its opening tag.
+        Assert.Contains(
+            fresh,
+            text =>
+                text.StartsWith("<foxwarm-system kind=\"session\"", StringComparison.Ordinal)
+                && text.Contains("currentNode=\"other-node\"", StringComparison.Ordinal)
+        );
+    }
 }

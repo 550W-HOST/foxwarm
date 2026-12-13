@@ -87,8 +87,10 @@ public sealed partial class SessionSaveLane
     /// Adopts the Node of an external runtime run at its input boundary, the counterpart of
     /// <see cref="AdoptEffectiveSelectionAsync"/>: a change since the previous run appends one
     /// notice row, which the run then submits with its input. The first run sets the baseline.
+    /// Without <paramref name="announce"/> only the baseline moves: the agent already knows the
+    /// Node, because its own tool call selected it.
     /// </summary>
-    internal async Task<bool> AdoptRuntimeNodeAsync(string node)
+    internal async Task<bool> AdoptRuntimeNodeAsync(string node, bool announce = true)
     {
         if (entry.WithState(state => SessionWait.Text(state.Meta["lastRuntimeNode"]) == node))
             return false;
@@ -99,10 +101,12 @@ public sealed partial class SessionSaveLane
             await CommitCanonicalAppendWithResultAsync(
                     state =>
                     {
-                        var notice = EffectiveRequestSelection.NodeNotice(
-                            SessionWait.Text(state.Meta["lastRuntimeNode"]),
-                            node
-                        );
+                        var notice = announce
+                            ? EffectiveRequestSelection.NodeNotice(
+                                SessionWait.Text(state.Meta["lastRuntimeNode"]),
+                                node
+                            )
+                            : null;
                         appended = notice is not null;
                         var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
                             state,
