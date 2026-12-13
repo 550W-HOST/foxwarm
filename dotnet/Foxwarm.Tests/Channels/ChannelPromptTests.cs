@@ -141,7 +141,7 @@ public sealed class ChannelPromptTests
         );
         await Until(() => channels.Text.Count == 1 && channels.Prompts.Count == 1);
         const string single =
-            "Question:\n\nWhich database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite\n\nReply to answer.";
+            "Which database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite";
         Assert.Equal(single, channels.Text.Single());
         var prompt = channels.Prompts.Single();
         Assert.Equal("question", prompt.Kind);
@@ -179,7 +179,7 @@ public sealed class ChannelPromptTests
         );
         await Until(() => channels.Text.Count == 4 && channels.Prompts.Count == 4);
         Assert.Equal(
-            "Questions:\n\n1. Which database should the service use?\n(choose one or more)\n   1) PostgreSQL (recommended) — Shared server\n   2) SQLite\n\n2. Any naming preference?\n\nReply to answer.",
+            "1. Which database should the service use?\n(choose one or more)\n   1) PostgreSQL (recommended) — Shared server\n   2) SQLite\n\n2. Any naming preference?",
             channels.Text.ElementAt(1)
         );
         Assert.Equal(single, channels.Text.ElementAt(2));
@@ -204,7 +204,7 @@ public sealed class ChannelPromptTests
         );
         await Until(() => channels.Text.Count == 1 && channels.Prompts.Count == 1);
         const string text =
-            "**Plan:** move the data first.\n\n- PostgreSQL is shared\n- SQLite is local\n\nQuestion:\n\nWhich database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite\n\nReply to answer.";
+            "**Plan:** move the data first.\n\n- PostgreSQL is shared\n- SQLite is local\n\nWhich database should the service use?\n1) PostgreSQL (recommended) — Shared server\n2) SQLite";
         Assert.Equal(text, channels.Text.Single());
         var prompt = channels.Prompts.Single();
         Assert.Equal(text, prompt.Text);
