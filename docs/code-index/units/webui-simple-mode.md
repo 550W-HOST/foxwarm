@@ -59,7 +59,7 @@ A presentation mode for non-technical users: one conversation, with longer work 
 ## API
 
 - `GET /api/webui/settings` additionally presents `mode` (`simple` or `full`) and `modeChoicePending`. `POST` accepts `mode` (and `locale` beside it, which only selects the welcome language); a recorded mode clears the pending choice, and answering a pending choice adds `firstSessionId` (the created first topic, or `null`); the receipt adds `refreshedSessions`.
-- `GET /api/sessions/{id}/subtree?limit=` (administrator; default 50, at most 100): `{ version, sessionId, root, total, truncated, sessions: [presentation + task?], requests: [{ sessionId, displayName, parentSessionId, revision, waitingQuestionIds, questions (open), approvals (pending, with canDecide) }] }`. Requests cover the root and all descendants, at most 32 Sessions.
+- `GET /api/sessions/{id}/subtree?limit=&offset=` (administrator; default 50, at most 100; `offset` skips that many descendants in the same newest-first order, for the [Session panel](./webui-session-panel.md)'s later pages, which carry no requests): `{ version, sessionId, root, total, truncated, sessions: [presentation + task?], requests: [{ sessionId, displayName, parentSessionId, revision, waitingQuestionIds, questions (open), approvals (pending, with canDecide) }] }`. Requests cover the root and all descendants, at most 32 Sessions.
 - `GET /api/session-list/topics?limit=` (administrator; default 20, at most 50): the default Agent's unarchived top-level Session presentations, newest first.
 
 ## Tests

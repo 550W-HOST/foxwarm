@@ -134,7 +134,8 @@ internal sealed class TaskService : IDisposable
         string? actor,
         int? httpLimit = null,
         long? anchor = null,
-        Action<SessionDelivery>? delivered = null
+        Action<SessionDelivery>? delivered = null,
+        int httpOffset = 0
     )
     {
         TaskStore.Validate(args, httpLimit);
@@ -202,7 +203,8 @@ internal sealed class TaskService : IDisposable
                 actor,
                 httpLimit,
                 selectedAnchor,
-                scopeSessionIds: scopeIds
+                scopeSessionIds: scopeIds,
+                httpOffset: httpOffset
             );
             fullDescription = result.Assignment is null
                 ? null
@@ -656,7 +658,8 @@ internal sealed class TaskService : IDisposable
     internal async Task<JsonObject> ExecuteForWebUiAsync(
         JsonObject args,
         string? targetSessionId,
-        int? limit = null
+        int? limit = null,
+        int offset = 0
     )
     {
         var action = Text(args["action"]);
@@ -664,7 +667,12 @@ internal sealed class TaskService : IDisposable
         {
             // A list may be scoped to one Session, which reads as that Session's actor.
             var payload = (
-                await ExecuteAsync(args, action == "list" ? targetSessionId : null, limit)
+                await ExecuteAsync(
+                    args,
+                    action == "list" ? targetSessionId : null,
+                    limit,
+                    httpOffset: offset
+                )
             ).Payload;
             if (action == "list" && payload["tasks"] is JsonArray tasks)
                 foreach (var item in tasks.OfType<JsonObject>())

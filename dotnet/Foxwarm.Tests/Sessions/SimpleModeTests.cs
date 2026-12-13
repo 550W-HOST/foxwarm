@@ -86,6 +86,23 @@ public sealed class SimpleModeTests
             group => group!["sessionId"]!.GetValue<string>() == grandchild.Id
         );
 
+        // Pages: the descendants after the first window in the same order, the requests on the first only.
+        var firstPage = await manager.SubtreeViewAsync(topic.Id, 1);
+        var secondPage = await manager.SubtreeViewAsync(topic.Id, 1, 1);
+        Assert.True(firstPage["truncated"]!.GetValue<bool>());
+        Assert.False(secondPage["truncated"]!.GetValue<bool>());
+        Assert.Equal(2, secondPage["total"]!.GetValue<long>());
+        Assert.Equal(
+            new HashSet<string> { child.Id, grandchild.Id },
+            firstPage["sessions"]!
+                .AsArray()
+                .Concat(secondPage["sessions"]!.AsArray())
+                .Select(row => row!["id"]!.GetValue<string>())
+                .ToHashSet()
+        );
+        Assert.NotEmpty(firstPage["requests"]!.AsArray());
+        Assert.Empty(secondPage["requests"]!.AsArray());
+
         // A subtree read from a child covers only that child's subtree.
         var below = await manager.SubtreeViewAsync(child.Id, 50);
         Assert.Equal(
@@ -256,6 +273,21 @@ public sealed class SimpleModeTests
             (
                 await client.GetAsync(
                     $"/api/sessions/{Uri.EscapeDataString(first)}/subtree?depth=2"
+                )
+            ).StatusCode
+        );
+        Assert.Empty(
+            (
+                await client.GetFromJsonAsync<JsonObject>(
+                    $"/api/sessions/{Uri.EscapeDataString(first)}/subtree?offset=50"
+                )
+            )!["sessions"]!.AsArray()
+        );
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (
+                await client.GetAsync(
+                    $"/api/sessions/{Uri.EscapeDataString(first)}/subtree?offset=-1"
                 )
             ).StatusCode
         );

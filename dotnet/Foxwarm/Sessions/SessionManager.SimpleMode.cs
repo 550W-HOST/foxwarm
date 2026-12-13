@@ -49,11 +49,13 @@ internal sealed partial class SessionManager
     /// up to <paramref name="limit"/> descendants, most recent first, each with the Task it works
     /// on, and the open questions and pending approvals of the root and its descendants, each
     /// group labelled with its Session. Answers still go to each owning Session's own routes.
+    /// A later page (<paramref name="offset"/> above 0) lists the descendants after that many in
+    /// the same order and leaves the requests to the first page.
     /// </summary>
-    internal async Task<JsonObject> SubtreeViewAsync(string requested, int limit)
+    internal async Task<JsonObject> SubtreeViewAsync(string requested, int limit, int offset = 0)
     {
         var runtime = new SessionRuntime(this);
-        var result = new SessionListQueries(runtime).Descendants(requested, limit);
+        var result = new SessionListQueries(runtime).Descendants(requested, limit, offset);
         var root = SessionCatalog.Text(result["sessionId"])!;
         var rows = (result["sessions"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var tasks = Tasks.SessionTasks(
@@ -64,16 +66,21 @@ internal sealed partial class SessionManager
                 row["task"] = task;
         var rootRow = runtime.Projection(root);
         // Persisted projections find requests beyond the listed descendants; live ones are newer.
-        var candidates = Catalog
-            .SubtreeQuestionSessions(root, SubtreeRequestLimit)
-            .Concat(
-                (rootRow is null ? rows : rows.Prepend(rootRow))
-                    .Where(row => (SessionCatalog.Number(row["questions"]?["open"]) ?? 0) > 0)
-                    .Select(row => SessionCatalog.Text(row["id"])!)
-            )
-            .Distinct(StringComparer.Ordinal)
-            .Take(SubtreeRequestLimit)
-            .ToArray();
+        var candidates =
+            offset > 0
+                ? []
+                : Catalog
+                    .SubtreeQuestionSessions(root, SubtreeRequestLimit)
+                    .Concat(
+                        (rootRow is null ? rows : rows.Prepend(rootRow))
+                            .Where(row =>
+                                (SessionCatalog.Number(row["questions"]?["open"]) ?? 0) > 0
+                            )
+                            .Select(row => SessionCatalog.Text(row["id"])!)
+                    )
+                    .Distinct(StringComparer.Ordinal)
+                    .Take(SubtreeRequestLimit)
+                    .ToArray();
         var requests = new JsonArray();
         foreach (var id in candidates)
         {
@@ -113,7 +120,7 @@ internal sealed partial class SessionManager
             ["sessionId"] = root,
             ["root"] = rootRow,
             ["total"] = result["total"]?.DeepClone(),
-            ["truncated"] = (SessionCatalog.Number(result["total"]) ?? 0) > rows.Length,
+            ["truncated"] = (SessionCatalog.Number(result["total"]) ?? 0) > offset + rows.Length,
             ["sessions"] = new JsonArray(rows.Select(row => (JsonNode?)row.DeepClone()).ToArray()),
             ["requests"] = requests,
         };

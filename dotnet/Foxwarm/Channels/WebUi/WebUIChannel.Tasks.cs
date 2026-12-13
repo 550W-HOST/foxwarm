@@ -33,7 +33,7 @@ internal sealed partial class WebUIChannel
                 try
                 {
                     foreach (var key in request.Query.Keys)
-                        if (key is not ("status" or "limit" or "sessionId"))
+                        if (key is not ("status" or "limit" or "offset" or "sessionId"))
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                     var args = new JsonObject { ["action"] = "list" };
                     if (request.Query.TryGetValue("status", out var status))
@@ -69,10 +69,21 @@ internal sealed partial class WebUIChannel
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                         limit = int.TryParse(raw, out var parsed) ? parsed : 51;
                     }
+                    // Paging for the Session panel: the rows after `offset` in the same order.
+                    var offset = 0;
+                    if (request.Query.TryGetValue("offset", out var rawOffset))
+                    {
+                        var raw = rawOffset.ToString();
+                        if (
+                            !System.Text.RegularExpressions.Regex.IsMatch(raw, "^(0|[1-9]\\d*)$")
+                            || !int.TryParse(raw, out offset)
+                        )
+                            throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
+                    }
                     return Results.Ok(
                         JsonData.WebNode(
                             sessions
-                                .Tasks.ExecuteForWebUiAsync(args, sessionId, limit)
+                                .Tasks.ExecuteForWebUiAsync(args, sessionId, limit, offset)
                                 .GetAwaiter()
                                 .GetResult()
                         )

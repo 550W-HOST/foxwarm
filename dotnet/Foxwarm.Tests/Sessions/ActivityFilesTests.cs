@@ -195,6 +195,14 @@ public sealed class ActivityFilesTests
         var fromChild = Group(tree, "changed").Single(item => Rel(item) == "child.txt");
         Assert.Equal(child.Id, Text(fromChild["sessionId"]));
         Assert.Equal(6, tree["changed"]!["total"]!.GetValue<int>());
+        // A later page holds each group's files after the offset, in the same order.
+        var page = manager.Activity.Files(manager.Activity.TreeSessions(root.Id), 4);
+        Assert.Equal(
+            Group(tree, "changed").Skip(4).Select(Rel),
+            Group(page, "changed").Select(Rel)
+        );
+        Assert.Equal(6, page["changed"]!["total"]!.GetValue<int>());
+        Assert.Empty(Group(page, "sent"));
 
         // An index of the previous version is rebuilt with what this one records.
         using (

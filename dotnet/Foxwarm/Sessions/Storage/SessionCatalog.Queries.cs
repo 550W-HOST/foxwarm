@@ -617,7 +617,8 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
 
     internal (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
         string id,
-        int limit
+        int limit,
+        int offset = 0
     )
     {
         lock (gate)
@@ -631,9 +632,9 @@ sum(CASE WHEN c.queue_length>0 THEN 1 ELSE 0 END) OVER() queuedTotal,
 sum(c.cached_tokens) OVER() cachedTokens,sum(c.input_tokens) OVER() inputTokens,sum(c.output_tokens) OVER() outputTokens,
 sum(c.cost) OVER() costTotal,count(c.cost) OVER() costCount
 FROM session_catalog c JOIN subtree s ON s.session_id=c.session_id WHERE c.session_id<>$p0)
-SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputTokens,costTotal,costCount FROM descendants ORDER BY recent_rank,session_id LIMIT $p1
+SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputTokens,costTotal,costCount FROM descendants ORDER BY recent_rank,session_id LIMIT $p1 OFFSET $p2
 """;
-            using var command = Command(db!, sql, id, limit);
+            using var command = Command(db!, sql, id, limit, offset);
             using var reader = command.ExecuteReader();
             var rows = new List<JsonObject>();
             var summary = new JsonObject

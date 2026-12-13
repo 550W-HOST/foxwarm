@@ -62,10 +62,10 @@ internal sealed partial class ActivityIndex
 
     /// <summary>
     /// Changed, Memory and Sent groups, each newest first and limited to <see cref="MaxFiles"/>
-    /// with its total. One read of the scope's rows through the index's Session key, aggregated
+    /// from <paramref name="offset"/> on, with its total. One read of the scope's rows through the index's Session key, aggregated
     /// here (measured faster than expanding the paths with json_each in SQL).
     /// </summary>
-    internal JsonObject Files(IReadOnlyCollection<string> sessions)
+    internal JsonObject Files(IReadOnlyCollection<string> sessions, int offset = 0)
     {
         var changed = new Dictionary<string, FileEntry>(StringComparer.Ordinal);
         var memory = new Dictionary<string, FileEntry>(StringComparer.Ordinal);
@@ -199,6 +199,7 @@ internal sealed partial class ActivityIndex
             var items = group
                 .Values.OrderByDescending(entry => entry.LastAt)
                 .ThenByDescending(entry => entry.LastSeq)
+                .Skip(offset)
                 .Take(MaxFiles)
                 .Select(entry =>
                 {

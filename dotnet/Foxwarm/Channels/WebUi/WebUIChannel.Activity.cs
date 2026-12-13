@@ -175,11 +175,23 @@ internal sealed partial class WebUIChannel
             {
                 IReadOnlyCollection<string> scope;
                 string root;
+                var offset = 0;
                 try
                 {
                     foreach (var key in request.Query.Keys)
-                        if (key != "tree")
+                        if (key is not ("tree" or "offset"))
                             throw new ArgumentException("Unknown files query parameter.");
+                    // Paging: each group's files after `offset`, in the same order.
+                    if (
+                        request.Query.TryGetValue("offset", out var rawOffset)
+                        && (
+                            !System.Text.RegularExpressions.Regex.IsMatch(
+                                rawOffset.ToString(),
+                                "^(0|[1-9][0-9]*)$"
+                            ) || !int.TryParse(rawOffset.ToString(), out offset)
+                        )
+                    )
+                        throw new ArgumentException("offset must be a non-negative integer.");
                     var tree = request.Query["tree"].ToString() switch
                     {
                         "" or "0" => false,
@@ -204,7 +216,7 @@ internal sealed partial class WebUIChannel
                     return ActivityError(error.Message);
                 }
                 var result = await Task.Run(
-                    () => sessions.Activity.Files(scope),
+                    () => sessions.Activity.Files(scope, offset),
                     request.HttpContext.RequestAborted
                 );
                 result["sessionId"] = root;

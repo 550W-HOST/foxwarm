@@ -16,10 +16,11 @@ internal sealed partial class WebUIChannel
             {
                 try
                 {
-                    SessionListQueries.Keys(request.Query.Keys, "limit");
+                    SessionListQueries.Keys(request.Query.Keys, "limit", "offset");
                     var view = await sessions.SubtreeViewAsync(
                         RouteIdentity(request) ?? id,
-                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100)
+                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
+                        SessionListQueries.Offset(Query(request.Query, "offset"))
                     );
                     foreach (
                         var group in (view["requests"] as JsonArray ?? []).OfType<JsonObject>()

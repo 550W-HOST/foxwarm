@@ -399,6 +399,20 @@ public sealed class WebUiStartupTests
                 .Select(task => task!["id"]!.GetValue<string>())
                 .ToArray();
         Assert.Equal([taskId], await SessionTasks(ownerId));
+        // Paging: the rows after `offset`, with the same total.
+        var paged = await h.Client.GetFromJsonAsync<JsonObject>(
+            $"/api/tasks?sessionId={Uri.EscapeDataString(ownerId)}&offset=1"
+        );
+        Assert.Empty(paged!["tasks"]!.AsArray());
+        Assert.Equal(1, paged["total"]!.GetValue<int>());
+        Assert.Equal(
+            HttpStatusCode.BadRequest,
+            (
+                await h.Client.GetAsync(
+                    $"/api/tasks?sessionId={Uri.EscapeDataString(ownerId)}&offset=-1"
+                )
+            ).StatusCode
+        );
         Assert.Equal(
             HttpStatusCode.NotFound,
             (await h.Client.GetAsync("/api/tasks?sessionId=no-such-session")).StatusCode
@@ -414,7 +428,7 @@ public sealed class WebUiStartupTests
         Assert.Equal([taskId], await SessionTasks(ownerId));
 
         // The Session panel's files: groups and coverage for one Session or its subtree.
-        foreach (var query in new[] { "", "?tree=1" })
+        foreach (var query in new[] { "", "?tree=1", "?tree=1&offset=200" })
         {
             var files = await h.Client.GetFromJsonAsync<JsonObject>(
                 $"/api/sessions/{Uri.EscapeDataString(ownerId)}/files{query}"
@@ -430,6 +444,7 @@ public sealed class WebUiStartupTests
             {
                 ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?tree=2", HttpStatusCode.BadRequest),
                 ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?limit=5", HttpStatusCode.BadRequest),
+                ($"/api/sessions/{Uri.EscapeDataString(ownerId)}/files?offset=x", HttpStatusCode.BadRequest),
                 ("/api/sessions/no-such-session/files", HttpStatusCode.NotFound),
             }
         )

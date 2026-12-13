@@ -52,7 +52,8 @@ internal sealed class TaskStore : IDisposable
         int? httpLimit = null,
         long? anchorSeq = null,
         string actorKind = "session",
-        IReadOnlyList<string>? scopeSessionIds = null
+        IReadOnlyList<string>? scopeSessionIds = null,
+        int httpOffset = 0
     )
     {
         if (actorKind == "user")
@@ -78,7 +79,8 @@ internal sealed class TaskStore : IDisposable
                         httpLimit ?? ListLimit,
                         anchorSeq,
                         actorKind,
-                        scopeSessionIds
+                        scopeSessionIds,
+                        httpOffset
                     );
                     tx.Commit();
                     return result;
@@ -103,7 +105,8 @@ internal sealed class TaskStore : IDisposable
                     httpLimit ?? ListLimit,
                     anchorSeq,
                     actorKind,
-                    scopeSessionIds
+                    scopeSessionIds,
+                    httpOffset
                 );
                 db.ExecuteNonQuery("COMMIT");
                 return result;
@@ -443,7 +446,8 @@ internal sealed class TaskStore : IDisposable
         int limit,
         long? anchorSeq,
         string actorKind,
-        IReadOnlyList<string>? scopeSessionIds
+        IReadOnlyList<string>? scopeSessionIds,
+        int offset
     )
     {
         var action = Text(args["action"])!;
@@ -475,10 +479,11 @@ internal sealed class TaskStore : IDisposable
             }
             var rows = Query(
                 db,
-                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {where} ORDER BY updatedAt DESC,id LIMIT $limit",
+                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {where} ORDER BY updatedAt DESC,id LIMIT $limit OFFSET $offset",
                 status,
                 Math.Min(ListLimit, Math.Max(1, limit)),
-                scopeIds: scoped
+                scopeIds: scoped,
+                offset: offset
             );
             rows = rows.Select(CanonicalReferences).ToList();
             var total = ScalarInt(
@@ -492,7 +497,7 @@ internal sealed class TaskStore : IDisposable
                 {
                     ["tasks"] = new JsonArray(rows.ToArray()),
                     ["total"] = total,
-                    ["omitted"] = total - rows.Count,
+                    ["omitted"] = Math.Max(0, total - offset - rows.Count),
                 }
             );
         }
@@ -1012,7 +1017,8 @@ internal sealed class TaskStore : IDisposable
         string? status,
         int limit,
         string? id = null,
-        IReadOnlyList<string>? scopeIds = null
+        IReadOnlyList<string>? scopeIds = null,
+        int? offset = null
     )
     {
         using var cmd = db.CreateCommand();
@@ -1020,6 +1026,8 @@ internal sealed class TaskStore : IDisposable
         if (status is not null)
             Add(cmd, "$status", status);
         Add(cmd, "$limit", limit);
+        if (offset is not null)
+            Add(cmd, "$offset", offset.Value);
         if (id is not null)
             Add(cmd, "$id", id);
         if (scopeIds is not null)
