@@ -197,12 +197,19 @@ public sealed class HostedVectorTests
         var server = await PostgresServer.SharedAsync();
         await using var database = await server.CreateDatabaseAsync(migrated: false);
         var owner = database.OpenOwner();
-        // The released pre-Vector migration set has the Archive without its derived tables.
-        var previous = SchemaMigrator.Embedded.Where(m => m.Version <= 1203 && m.Version is not (303 or 900)).ToArray();
+        // Migration numbers are allocated per track. Pin the pre-Vector set so a later
+        // Activity migration cannot enter the old schema without its underlying tables.
+        int[] versions =
+        [
+            1, 2, 3, 4, 5, 6, 7, 100, 200, 300, 301, 302, 400, 401, 500, 501, 600, 601,
+            700, 701, 1100, 1101, 1102, 1103, 1200, 1201, 1202, 1203,
+        ];
+        var previous = versions.Select(version => SchemaMigrator.Embedded.Single(m => m.Version == version)).ToArray();
         await database.ScalarAsync("DROP EXTENSION vector");
         await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole, previous);
         await database.ScalarAsync("CREATE EXTENSION vector WITH SCHEMA public");
         await SchemaMigrator.MigrateAsync(owner, PostgresServer.AppRole, PostgresServer.OperatorRole, PostgresServer.AccountsRole);
+        await SchemaMigrator.RequireCompatibleAsync(database.OpenApp());
         await SchemaMigrator.RequireCompatibleAsync(database.OpenApp(), previous);
         await SchemaMigrator.RequireCompatibleAsync(database.OpenApp(), previous.Where(m => m.Version <= 1202).ToArray());
     }
