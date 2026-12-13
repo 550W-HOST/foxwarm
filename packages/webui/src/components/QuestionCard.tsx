@@ -413,7 +413,7 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
       onClick={answerable && record && questions ? event => { if (!(event.target instanceof HTMLElement && event.target.closest('button'))) questions.requestDock(record.id) } : undefined}>
       <header className="mb-2 flex min-w-0 items-center gap-1.5 text-xs text-fw-text-muted">
         <MessageCircleQuestion size={14} aria-hidden="true" className={`shrink-0 ${tone === 'waiting' ? 'text-fw-warning' : tone === 'open' ? 'text-fw-accent' : ''}`} />
-        <span>{t('questions.forYou', { count: asked.length })}</span>
+        <span className="min-w-0 truncate">{t('questions.forYou', { count: asked.length })}</span>
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
       </header>
