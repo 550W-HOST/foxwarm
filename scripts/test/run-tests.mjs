@@ -17,7 +17,7 @@ import testEnvironment from './test-process-env.cjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(scriptDir, '../..')
-// A failed Chromium fixture gets the original attempt plus exactly eight retries.
+// A failed Chromium fixture must pass eight retries; the first failed retry is final.
 // Keep this runner-local: retries do not apply to preparation, other groups, or shards.
 const BROWSER_FIXTURE_RETRY_COUNT = 8
 const target = process.argv[2] || 'unit'
@@ -400,16 +400,14 @@ for (const group of groups) {
         })
         if (result.code === 0) {
           if (attempt === 0) return
-          // A retry only recovers the fixture after every retry has passed.
-          // Continue running the remaining attempts even after a pass.
-        } else {
-          if (attempt > 0) allRetriesPassed = false
-          if (!retryable) {
-            groupCode = result.code
-            if (step.prepareDependencies) preparationFailed = true
-          }
+        } else if (!retryable) {
+          groupCode = result.code
+          if (step.prepareDependencies) preparationFailed = true
+          return
+        } else if (attempt > 0) {
+          allRetriesPassed = false
+          break
         }
-        if (!retryable && result.code !== 0) return
       } finally {
         if (!groupLog) await new Promise(resolve => log.end(resolve))
       }
