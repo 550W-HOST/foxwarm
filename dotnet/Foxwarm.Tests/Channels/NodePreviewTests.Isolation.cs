@@ -145,13 +145,13 @@ public sealed partial class NodePreviewTests
         clock.Advance(TimeSpan.FromSeconds(61));
         Assert.Null(tickets.Consume(expiring, "abcdefghij", host));
         var session = tickets.Cookie("abcdefghij", host);
-        Assert.True(tickets.Authorized(session, "abcdefghij", host));
+        Assert.True(tickets.VerifyCookie(session, "abcdefghij", host, out _));
         // A credential rotation (a new version) or another key invalidates it.
-        Assert.False(new Foxwarm.Previews.PreviewTickets("key", "file", 1, clock).Authorized(session, "abcdefghij", host));
-        Assert.False(new Foxwarm.Previews.PreviewTickets("other", "file", 0, clock).Authorized(session, "abcdefghij", host));
-        Assert.False(new Foxwarm.Previews.PreviewTickets("key", "tenant-2", 0, clock).Authorized(session, "abcdefghij", host));
+        Assert.False(new Foxwarm.Previews.PreviewTickets("key", "file", 1, clock).VerifyCookie(session, "abcdefghij", host, out _));
+        Assert.False(new Foxwarm.Previews.PreviewTickets("other", "file", 0, clock).VerifyCookie(session, "abcdefghij", host, out _));
+        Assert.False(new Foxwarm.Previews.PreviewTickets("key", "tenant-2", 0, clock).VerifyCookie(session, "abcdefghij", host, out _));
         clock.Advance(Foxwarm.Previews.PreviewTickets.Lifetime);
-        Assert.False(tickets.Authorized(session, "abcdefghij", host));
+        Assert.False(tickets.VerifyCookie(session, "abcdefghij", host, out _));
     }
 
     private sealed class ManualClock(DateTimeOffset now) : TimeProvider

@@ -63,6 +63,31 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         internal readonly byte[] Digest = digest;
         internal readonly bool FromCookie = fromCookie;
         private IHttpRequestLifetimeFeature? lifetime = context.Features.GetRequiredFeature<IHttpRequestLifetimeFeature>();
+        private CancellationTokenSource? expiry;
+
+        // A preview must not refresh its parent login. A socket can remain open
+        // past that login's idle deadline, even if the browser never reconnects.
+        internal void WatchIdleDeadline(TimeSpan remaining)
+        {
+            expiry = new();
+            _ = WatchAsync(remaining, expiry.Token);
+        }
+
+        private async Task WatchAsync(TimeSpan remaining, CancellationToken token)
+        {
+            try
+            {
+                while (remaining > TimeSpan.Zero)
+                {
+                    // Task.Delay's maximum interval is shorter than the login lifetime.
+                    await Task.Delay(TimeSpan.FromDays(30) < remaining ? TimeSpan.FromDays(30) : remaining, token);
+                    remaining = await owner.RemainingAsync(Digest, token);
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception) { /* No proof of a live login: close this stream. */ }
+            Abort();
+        }
 
         internal void Abort()
         {
@@ -73,24 +98,41 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
         {
             lock (owner.active) owner.active.Remove(this);
             lock (this) lifetime = null;
+            expiry?.Cancel();
+            expiry?.Dispose();
         }
     }
 
-    internal async Task<Login?> AuthenticateAsync(HttpContext context)
+    private const string Remaining = "extract(epoch FROM last_used_at + interval '90 days' - clock_timestamp())::float8";
+
+    private Task<TimeSpan> RemainingAsync(byte[] digest, CancellationToken token) => db.ReadAsync(async (tx, ct) =>
+    {
+        await using var command = tx.Command($"SELECT {Remaining} FROM tenant_login_tokens WHERE digest=$1", digest);
+        return await command.ExecuteScalarAsync(ct) is double seconds ? TimeSpan.FromSeconds(seconds) : TimeSpan.Zero;
+    }, token: token);
+
+    internal async Task<IDisposable?> TrackPreviewAsync(HttpContext context, byte[] digest) =>
+        await AdmitAsync(context, digest, fromCookie: true, preview: true);
+
+    internal Task<Login?> AuthenticateAsync(HttpContext context)
     {
         var raw = Candidate(context.Request, out var fromCookie);
-        if (!LooksLikeToken(raw)) return null;
-        var digest = AccountSecrets.Hash(raw!);
+        return LooksLikeToken(raw) ? AdmitAsync(context, AccountSecrets.Hash(raw!), fromCookie, preview: false) : Task.FromResult<Login?>(null);
+    }
+
+    private async Task<Login?> AdmitAsync(HttpContext context, byte[] digest, bool fromCookie, bool preview)
+    {
         while (true)
         {
             long started;
             lock (active) started = revision;
-            var account = await db.WriteAsync<Guid?>(async (tx, ct) =>
+            var verified = await db.WriteAsync<(Guid Account, TimeSpan Remaining)?>(async (tx, ct) =>
             {
                 Guid account;
                 bool touch;
-                await using (var command = tx.Command("""
-                    SELECT digest,account_id,foxwarm_member_role(account_id),last_used_at<=now()-interval '1 hour'
+                TimeSpan remaining;
+                await using (var command = tx.Command($"""
+                    SELECT digest,account_id,foxwarm_member_role(account_id),last_used_at<=now()-interval '1 hour',{Remaining}
                     FROM tenant_login_tokens WHERE digest=$1 AND last_used_at>now()-interval '90 days'
                     """, digest))
                 await using (var row = await command.ExecuteReaderAsync(ct))
@@ -98,20 +140,23 @@ internal sealed class TenantAccounts(TenantDb db, Uri origin, string slug, int p
                     if (!await row.ReadAsync(ct) || !CryptographicOperations.FixedTimeEquals(digest, row.GetFieldValue<byte[]>(0))
                         || row.IsDBNull(2) || row.GetString(2) != "admin") return null;
                     account = row.GetGuid(1);
-                    touch = row.GetBoolean(3);
+                    touch = !preview && row.GetBoolean(3);
+                    remaining = TimeSpan.FromSeconds(row.GetDouble(4));
+                    if (remaining <= TimeSpan.Zero) return null;
                 }
                 if (touch) await tx.ExecuteAsync("UPDATE tenant_login_tokens SET last_used_at=now() WHERE digest=$1 AND last_used_at<=now()-interval '1 hour'", ct, digest);
-                return account;
+                return (account, remaining);
             }, token: context.RequestAborted);
-            if (account is null) return null;
+            if (verified is not { } session) return null;
             lock (active)
             {
                 // If a revocation crossed this lookup, the request must participate
                 // in its abort or check again against the committed database state.
                 if (started != revision) continue;
-                var login = new Login(this, context, account.Value, digest, fromCookie);
+                var login = new Login(this, context, session.Account, digest, fromCookie);
                 active.Add(login);
-                context.Features.Set(login);
+                if (preview) login.WatchIdleDeadline(session.Remaining);
+                else context.Features.Set(login);
                 return login;
             }
         }

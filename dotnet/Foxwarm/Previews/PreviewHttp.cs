@@ -23,6 +23,26 @@ internal sealed class PreviewHttp : IDisposable
     private readonly PreviewTransformer transformer;
     private readonly CancellationToken credentialRevoked;
     private readonly long? uploadLimit;
+#if FOXWARM_HOSTED
+    internal Hosted.Accounts.TenantAccounts? Accounts { private get; set; }
+#endif
+
+    private static byte[]? LoginDigest(HttpContext context)
+    {
+#if FOXWARM_HOSTED
+        return context.Features.Get<Hosted.Accounts.TenantAccounts.Login>()?.Digest;
+#else
+        return null;
+#endif
+    }
+
+    private Task<IDisposable?> TrackAsync(HttpContext context, byte[]? digest)
+    {
+#if FOXWARM_HOSTED
+        if (digest is not null && Accounts is { } accounts) return accounts.TrackPreviewAsync(context, digest);
+#endif
+        return Task.FromResult<IDisposable?>(null);
+    }
 
     /// <param name="foxwarmCredential">Whether a bearer value is a credential this server accepts; such values never reach a preview.</param>
     /// <param name="credentialRevoked">Cancelled when the tenant's credential rotates: open preview connections end.</param>
@@ -102,7 +122,9 @@ internal sealed class PreviewHttp : IDisposable
             await EnterAsync(context, preview, host);
             return;
         }
-        if (!previews.Tickets.Authorized(request.Cookies[previews.CookieName], preview.Id, host))
+        var verified = previews.Tickets.VerifyCookie(request.Cookies[previews.CookieName], preview.Id, host, out var digest);
+        using var login = verified ? await TrackAsync(context, digest) : null;
+        if (!verified || digest is not null && login is null)
         {
             if (Navigation(request))
             {
@@ -133,7 +155,9 @@ internal sealed class PreviewHttp : IDisposable
             response.StatusCode = StatusCodes.Status405MethodNotAllowed;
             return;
         }
-        if (previews.Tickets.Consume(context.Request.Query["grant"].FirstOrDefault(), preview.Id, host) is not { } path)
+        var grant = previews.Tickets.Consume(context.Request.Query["grant"].FirstOrDefault(), preview.Id, host);
+        using var login = await TrackAsync(context, grant?.Login);
+        if (grant is not { } ticket || ticket.Login is not null && login is null)
         {
             response.StatusCode = StatusCodes.Status403Forbidden;
             response.ContentType = "text/plain; charset=utf-8";
@@ -143,13 +167,13 @@ internal sealed class PreviewHttp : IDisposable
         var secure = previews.Settings.PublicOrigin.Scheme == "https";
         response.Headers.Append(
             "Set-Cookie",
-            previews.CookieName + "=" + previews.Tickets.Cookie(preview.Id, host)
+            previews.CookieName + "=" + previews.Tickets.Cookie(preview.Id, host, ticket.Login)
                 + "; Path=/; Max-Age=" + (long)PreviewTickets.Lifetime.TotalSeconds
                 + "; HttpOnly; SameSite=Lax" + (secure ? "; Secure" : "")
         );
         response.Headers["Referrer-Policy"] = "no-referrer";
         response.StatusCode = StatusCodes.Status303SeeOther;
-        response.Headers.Location = path;
+        response.Headers.Location = ticket.Path;
     }
 
     private async Task ProxyAsync(HttpContext context, Preview preview, string host)
@@ -271,14 +295,14 @@ internal sealed class PreviewHttp : IDisposable
             var preview = parsed is { } found && found.Slug == previews.Settings.Slug ? previews.Get(found.Id) : null;
             if (preview is null || previews.Host(preview) != host)
                 throw NotFound();
-            return new JsonObject { ["url"] = previews.Grant(preview, path), ["preview"] = previews.Present(preview) };
+            return new JsonObject { ["url"] = previews.Grant(preview, path, LoginDigest(context)), ["preview"] = previews.Present(preview) };
         });
         Map("POST", "/api/previews/{id}/grant", async context =>
         {
             var body = await Body(context);
             var path = SessionWait.Text(body["path"]) ?? "/";
             var preview = previews.Get(Route(context, "id")) ?? throw NotFound();
-            return new JsonObject { ["url"] = previews.Grant(preview, path), ["preview"] = previews.Present(preview) };
+            return new JsonObject { ["url"] = previews.Grant(preview, path, LoginDigest(context)), ["preview"] = previews.Present(preview) };
         });
     }
 

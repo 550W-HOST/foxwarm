@@ -130,12 +130,12 @@ internal sealed class PreviewService : IDisposable
         revocations.GetOrAdd(id, _ => new CancellationTokenSource()).Token;
 
     /// <summary>A grant URL for one navigation into the preview, valid for 60 seconds and once.</summary>
-    internal string Grant(Preview preview, string path)
+    internal string Grant(Preview preview, string path, byte[]? login)
     {
         if (!PreviewTickets.LocalPath(path))
             throw new CodeServiceException("InvalidArgument", "path must start with a single slash.", 400);
         var host = Host(preview);
-        return Origin(host) + EnterPath + "?grant=" + Uri.EscapeDataString(Tickets.Grant(preview.Id, host, path));
+        return Origin(host) + EnterPath + "?grant=" + Uri.EscapeDataString(Tickets.Grant(preview.Id, host, path, login));
     }
 
     /// <summary>The tenant WebUI's sign-in bounce for a preview host and path.</summary>

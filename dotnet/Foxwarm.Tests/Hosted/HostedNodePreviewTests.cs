@@ -4,6 +4,8 @@ using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text;
 using System.Text.Json.Nodes;
+using Foxwarm.Hosted.Accounts;
+using Foxwarm.Hosted.Postgres;
 using Xunit;
 
 namespace Foxwarm.Tests.Hosted;
@@ -54,22 +56,16 @@ public sealed class HostedNodePreviewTests
         return request;
     }
 
-    [Fact]
-    public async Task A_non_owner_front_routes_preview_hosts_to_the_tenant_and_its_sandbox_service()
+    private static async Task<string> ConfigureAsync(ReplicaProcessHarness cluster, TempDirectory temp)
     {
-        if (!OperatingSystem.IsLinux())
-            return;
-        await using var cluster = await ReplicaProcessHarness.CreateAsync();
         await cluster.AddTenantAsync(Slug);
         await cluster.Database.ExecuteOwnerAsync(
             $"INSERT INTO provider_grants (tenant_id, provider_id) SELECT tenant_id, 'sandbox' FROM tenants WHERE name = '{Slug}'"
         );
-        using var temp = new TempDirectory();
         var root = Path.Combine(temp.Path, "provider");
         Directory.CreateDirectory(Path.Combine(root, "work"));
         var dotnetRoot = Path.GetFullPath(Path.Combine(System.Runtime.InteropServices.RuntimeEnvironment.GetRuntimeDirectory(), "..", "..", ".."));
-        var config =
-            $"previewDomain: {Domain}\nnodeProviders:\n  sandbox: "
+        return $"previewDomain: {Domain}\nnodeProviders:\n  sandbox: "
             + new JsonObject
             {
                 ["type"] = "executable",
@@ -79,6 +75,127 @@ public sealed class HostedNodePreviewTests
                 ["timeoutSeconds"] = 20,
             }.ToJsonString()
             + "\n";
+    }
+
+    [Fact]
+    public async Task PreviewGrantsCookiesAndSocketsFollowTheirOwnAccountLoginAcrossTheMesh()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        await using var cluster = await ReplicaProcessHarness.CreateAsync();
+        using var temp = new TempDirectory();
+        var config = await ConfigureAsync(cluster, temp) + "url: 'https://{slug}.test'\naccounts: {url: 'https://test'}\n";
+        var owner = await cluster.StartAsync("owner", extraConfig: config);
+        using (var warm = await owner.GetAsync(Slug)) Assert.Equal(HttpStatusCode.Unauthorized, warm.StatusCode);
+        var edge = await cluster.StartAsync("edge", extraConfig: config);
+        var instance = await cluster.SignInTokenAsync(Slug);
+        var db = cluster.Database;
+        var tenant = await db.TenantIdAsync(Slug);
+        var accounts = new AccountStore(db.OpenApp(db.AccountsConnectionString), new(new("https://test"), "https://{slug}.test", null, null));
+        var member = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        await db.ExecuteOwnerAsync($"""
+            INSERT INTO accounts(account_id,display_name) VALUES ('{member}','one'),('{other}','two');
+            INSERT INTO tenant_members(tenant_id,account_id) VALUES ({tenant},'{member}'),({tenant},'{other}');
+            """);
+        await using var upstream = await Foxwarm.Tests.NodePreviewTests.Upstream.StartAsync();
+        using var browser = new HttpClient(Front(edge.FrontPort)) { BaseAddress = new Uri($"http://{Slug}.test/") };
+        async Task<string> SignIn(Guid id)
+        {
+            var enter = await accounts.GrantAsync(id, new JsonObject { ["tenant"] = Slug }, default);
+            var grant = new Uri(enter).Fragment["#grant=".Length..];
+            using var result = await browser.PostAsJsonAsync("api/auth", new JsonObject { ["grant"] = grant });
+            return (string)(await result.EnsureSuccessStatusCode().Content.ReadFromJsonAsync<JsonObject>())!["loginToken"]!;
+        }
+        async Task<JsonObject> Api(string token, string path, JsonObject? body = null, bool delete = false)
+        {
+            using var request = new HttpRequestMessage(delete ? HttpMethod.Delete : HttpMethod.Post, "api/" + path);
+            request.Headers.Add("Cookie", "foxwarm_token=" + token);
+            request.Headers.Add("Origin", $"https://{Slug}.test");
+            if (body is not null) request.Content = JsonContent.Create(body);
+            using var response = await browser.SendAsync(request);
+            response.EnsureSuccessStatusCode();
+            return response.StatusCode == HttpStatusCode.NoContent ? new() : (await response.Content.ReadFromJsonAsync<JsonObject>())!;
+        }
+        var preview = await Api(instance, "previews", new() { ["node"] = Node, ["port"] = upstream.Port });
+        var host = new Uri((string)preview["url"]!).Host;
+        async Task<string> Grant(string token, bool byHost = false)
+        {
+            var granted = byHost
+                ? await Api(token, "previews/grant", new() { ["host"] = host })
+                : await Api(token, $"previews/{preview["id"]}/grant", new());
+            return ((string)granted["url"]!).Replace("https://", "http://");
+        }
+        async Task<string> Enter(string token, bool byHost = false)
+        {
+            using var response = await browser.GetAsync(await Grant(token, byHost));
+            Assert.Equal(HttpStatusCode.SeeOther, response.StatusCode);
+            return Assert.Single(response.Headers.GetValues("Set-Cookie")).Split(';')[0];
+        }
+        async Task Expect(string cookie, HttpStatusCode status)
+        {
+            using var result = await browser.SendAsync(Get($"http://{host}/echo", cookie));
+            Assert.Equal(status, result.StatusCode);
+        }
+        async Task<ClientWebSocket> Connect(string cookie)
+        {
+            var socket = new ClientWebSocket();
+            socket.Options.SetRequestHeader("Cookie", cookie);
+            socket.Options.SetRequestHeader("Origin", $"https://{host}");
+            using var invoker = new HttpMessageInvoker(Front(edge.FrontPort));
+            using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+            await socket.ConnectAsync(new Uri($"ws://{host}/ws"), invoker, bound.Token);
+            Assert.Contains("localhost", await Foxwarm.Tests.NodePreviewTests.Receive(socket));
+            return socket;
+        }
+        static async Task Closed(ClientWebSocket socket)
+        {
+            using var bound = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+            try
+            {
+                var result = await socket.ReceiveAsync(new ArraySegment<byte>(new byte[4096]), bound.Token);
+                Assert.Equal(WebSocketMessageType.Close, result.MessageType);
+            }
+            catch (WebSocketException) { }
+        }
+
+        var first = await SignIn(member);
+        var second = await SignIn(member);
+        var cookie = await Enter(first);
+        var sibling = await Enter(second, byHost: true);
+        var independent = await Enter(instance);
+        await Expect(cookie, HttpStatusCode.OK);
+        using var firstSocket = await Connect(cookie);
+        using var secondSocket = await Connect(sibling);
+        var pending = await Grant(first);
+        await Api(first, "auth/signout");
+        await Closed(firstSocket);
+        await Expect(cookie, HttpStatusCode.Unauthorized);
+        using (var expired = await browser.GetAsync(pending)) Assert.Equal(HttpStatusCode.Forbidden, expired.StatusCode);
+        await Expect(sibling, HttpStatusCode.OK);
+        await secondSocket.SendAsync("still-live"u8.ToArray(), WebSocketMessageType.Text, true, default);
+        Assert.Equal("echo:still-live", await Foxwarm.Tests.NodePreviewTests.Receive(secondSocket));
+        await Api(instance, "setup/members/" + member, delete: true);
+        await Closed(secondSocket);
+        await Expect(sibling, HttpStatusCode.Unauthorized);
+
+        var idle = await SignIn(other);
+        var idleCookie = await Enter(idle);
+        var app = new TenantDb(db.OpenApp(), tenant, await cluster.EpochAsync(Slug));
+        app.Write(tx => tx.Execute("UPDATE tenant_login_tokens SET last_used_at=now()-interval '90 days'+interval '5 seconds' WHERE account_id=$1", other));
+        using var idleSocket = await Connect(idleCookie);
+        await Closed(idleSocket);
+        await Expect(idleCookie, HttpStatusCode.Unauthorized);
+        await Expect(independent, HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_non_owner_front_routes_preview_hosts_to_the_tenant_and_its_sandbox_service()
+    {
+        if (!OperatingSystem.IsLinux())
+            return;
+        await using var cluster = await ReplicaProcessHarness.CreateAsync();
+        using var temp = new TempDirectory();
+        var config = await ConfigureAsync(cluster, temp);
         var owner = await cluster.StartAsync("owner", extraConfig: config);
         using (var warm = await owner.GetAsync(Slug))
             Assert.Equal(HttpStatusCode.Unauthorized, warm.StatusCode);

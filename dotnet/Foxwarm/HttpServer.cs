@@ -211,6 +211,9 @@ internal sealed class HttpServer
                 credentialRevoked,
                 sessions.Capabilities.Limits?.UploadBytes ?? 1024L * 1024 * 1024
             );
+#if FOXWARM_HOSTED
+            previewHttp.Accounts = accounts;
+#endif
             sessions.Previews = previewService;
             app.Lifetime.ApplicationStopped.Register(previewHttp.Dispose);
         }
