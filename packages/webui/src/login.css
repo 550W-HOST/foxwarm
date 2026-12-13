@@ -47,6 +47,24 @@ body[data-state=success] .login-shell { opacity: 0; transition: opacity 180ms ea
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 @media (forced-colors: active) { .login-ambient { display: none; } .login-token-field { border-color: ButtonText; background: Field; color: FieldText; } .login-submit { background: Highlight; color: HighlightText; border: 1px solid ButtonText; } .login-art .fw-fox { --fw-fox-ink: LinkText; } }
 
+/* Account sign-in: provider buttons first, the token form behind a secondary action. */
+body[data-methods=pending] .login-panel { opacity: 0 !important; }
+.login-providers { display: grid; gap: 12px; }
+.login-providers[hidden], .login-status[hidden] { display: none; }
+.login-providers .login-error { margin: 0; min-height: 0; }
+.login-providers .login-error:empty { display: none; }
+.login-provider { display: flex; align-items: center; justify-content: center; gap: 10px; min-height: 48px; padding: 0 18px; border: 1px solid var(--foxwarm-color-border); border-radius: 10px; background: var(--foxwarm-color-surface); color: var(--foxwarm-color-text-strong); font-size: 14px; font-weight: 550; text-decoration: none; transition: border-color 180ms, transform 180ms, box-shadow 180ms; }
+.login-provider:hover { border-color: color-mix(in srgb, var(--foxwarm-color-text) 40%, var(--foxwarm-color-border)); transform: translateY(-1px); box-shadow: 0 2px 8px color-mix(in srgb, var(--foxwarm-color-text) 8%, transparent); }
+.login-provider:focus-visible, .login-alternate:focus-visible { outline: 2px solid var(--foxwarm-color-accent); outline-offset: 4px; }
+.provider-icon { flex: none; }
+.login-alternate { justify-self: center; min-height: 44px; margin-top: 10px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--foxwarm-color-text-muted); font-size: 13px; }
+.login-alternate:hover { color: var(--foxwarm-color-text-strong); background: color-mix(in srgb, var(--foxwarm-color-text) 5%, transparent); }
+.login-alternate[hidden] { display: none; }
+body[data-methods=accounts] #loginForm { margin-top: 22px; padding-top: 22px; border-top: 1px solid var(--foxwarm-color-border); }
+.login-status { display: flex; align-items: center; gap: 10px; min-height: 48px; color: var(--foxwarm-color-text); font-size: 14px; }
+.login-status-spinner { display: inline-flex; }
+@media (forced-colors: active) { .login-provider { border-color: ButtonText; } }
+
 #saveToken { display: grid; gap: 1rem; }
 #saveToken[hidden], #loginForm[hidden] { display: none; }
 #issuedToken { min-width: 0; width: 100%; min-height: 44px; padding: .5rem; color: var(--foxwarm-color-text-strong); background: var(--foxwarm-color-surface); border: 1px solid var(--foxwarm-color-border); border-radius: 7px; }

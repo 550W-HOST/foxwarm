@@ -1,0 +1,56 @@
+/* Account pages: the sign-in page's layout and palette (login.css precedes this file) plus the
+   account, space list and application form. */
+[hidden] { display: none !important; }
+.accounts-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.accounts-bar { position: relative; z-index: 1; display: flex; justify-content: flex-end; }
+.accounts-bar select { min-height: 36px; padding: 0 8px; border: 1px solid var(--foxwarm-color-border); border-radius: 8px; background: var(--foxwarm-color-surface); color: var(--foxwarm-color-text); font: inherit; font-size: 13px; }
+.accounts-shell { grid-template-columns: 320px minmax(0, 380px); max-width: 780px; }
+.login-panel h1 { margin-bottom: 10px; }
+.accounts-lead { margin: 0 0 22px; color: var(--foxwarm-color-text-muted); font-size: 14px; line-height: 1.55; }
+.accounts-lead:empty { display: none; }
+.accounts-notice { margin: 0 0 18px; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--foxwarm-color-danger) 35%, var(--foxwarm-color-border)); border-radius: 10px; background: color-mix(in srgb, var(--foxwarm-color-danger) 6%, var(--foxwarm-color-surface)); color: var(--foxwarm-color-text-strong); font-size: 13px; line-height: 1.5; }
+.accounts-notice:empty { display: none; }
+.accounts-notice strong, .accounts-form strong { overflow-wrap: anywhere; }
+body[data-view=loading] .login-panel h1 { display: none; }
+
+.accounts-identity { display: flex; align-items: center; gap: 10px; margin-bottom: 26px; padding-bottom: 16px; border-bottom: 1px solid var(--foxwarm-color-border); }
+.accounts-identity img { flex: none; width: 36px; height: 36px; border-radius: 50%; background: var(--foxwarm-color-border); }
+.accounts-identity-text { display: grid; min-width: 0; flex: 1; font-size: 13px; line-height: 1.35; }
+.accounts-identity-text strong { overflow: hidden; color: var(--foxwarm-color-text-strong); font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-identity-text span { overflow: hidden; color: var(--foxwarm-color-text-muted); text-overflow: ellipsis; white-space: nowrap; }
+.accounts-link-button, .accounts-secondary { flex: none; min-height: 44px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; color: var(--foxwarm-color-text-muted); font-size: 13px; }
+.accounts-link-button:hover, .accounts-secondary:hover { color: var(--foxwarm-color-text-strong); background: color-mix(in srgb, var(--foxwarm-color-text) 5%, transparent); }
+.accounts-secondary { border: 1px solid var(--foxwarm-color-border); color: var(--foxwarm-color-text-strong); }
+
+.accounts-spaces { display: grid; gap: 10px; margin: 0 0 22px; padding: 0; list-style: none; }
+.accounts-space { display: flex; align-items: center; gap: 12px; min-height: 60px; padding: 10px 14px; border: 1px solid var(--foxwarm-color-border); border-radius: 10px; background: var(--foxwarm-color-surface); color: inherit; text-decoration: none; transition: border-color 180ms, transform 180ms, box-shadow 180ms; }
+.accounts-space:hover { border-color: var(--foxwarm-color-accent); transform: translateY(-1px); box-shadow: 0 2px 8px color-mix(in srgb, var(--foxwarm-color-text) 8%, transparent); }
+.accounts-space:focus-visible { outline: 2px solid var(--foxwarm-color-accent); outline-offset: 3px; }
+.accounts-space-text { display: grid; min-width: 0; flex: 1; }
+.accounts-space-name { overflow: hidden; color: var(--foxwarm-color-text-strong); font-size: 15px; font-weight: 550; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-space-host { overflow: hidden; color: var(--foxwarm-color-text-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.accounts-badge { flex: none; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--foxwarm-color-text) 8%, transparent); color: var(--foxwarm-color-text); font-size: 11px; }
+.accounts-open { display: inline-flex; flex: none; align-items: center; gap: 4px; color: var(--foxwarm-color-accent); font-size: 13px; font-weight: 550; }
+
+.accounts-card { margin: 0 0 22px; padding: 14px 16px; border: 1px solid var(--foxwarm-color-border); border-radius: 10px; background: var(--foxwarm-color-surface); }
+.accounts-card h2 { margin: 0 0 10px; color: var(--foxwarm-color-text-strong); font-size: 14px; font-weight: 550; }
+.accounts-card dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 14px; margin: 0; font-size: 13px; }
+.accounts-card dt { color: var(--foxwarm-color-text-muted); }
+.accounts-card dd { margin: 0; color: var(--foxwarm-color-text-strong); overflow-wrap: anywhere; white-space: pre-wrap; }
+
+.accounts-form label { display: block; margin: 0 0 8px; font-size: 13px; font-weight: 500; }
+.accounts-form input, .accounts-form textarea { display: block; width: 100%; min-width: 0; border: 1px solid var(--foxwarm-color-border); border-radius: 10px; background: var(--foxwarm-color-surface); color: var(--foxwarm-color-text-strong); font: inherit; font-size: 16px; outline: 0; transition: border-color 180ms, box-shadow 180ms; }
+.accounts-form input { height: 48px; padding: 0 14px; }
+.accounts-form textarea { min-height: 88px; padding: 10px 14px; resize: vertical; line-height: 1.5; }
+.accounts-form input:focus, .accounts-form textarea:focus { border-color: var(--foxwarm-color-accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--foxwarm-color-accent) 10%, transparent); }
+.accounts-form input[aria-invalid=true] { border-color: var(--foxwarm-color-danger); }
+.accounts-form .login-hint { margin: 8px 0 18px; overflow-wrap: anywhere; }
+.accounts-form .login-hint strong { color: var(--foxwarm-color-text-strong); font-weight: 550; }
+.accounts-form .login-error { margin: 8px 0 12px; }
+
+@media (max-width: 700px) {
+  .accounts-shell { max-width: 380px; gap: 28px; }
+  .accounts-shell .login-art { width: 132px; height: 132px; }
+  .accounts-shell .login-art > svg { width: 112px; height: 112px; }
+}
+@media (forced-colors: active) { .accounts-space, .accounts-card, .accounts-form input, .accounts-form textarea { border-color: ButtonText; } }

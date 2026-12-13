@@ -4,6 +4,7 @@
 // Replicas share one deployment configuration except for the bind address: each listens on its
 // own loopback address with the same ports, as containers do on their own IPs.
 import { spawn, spawnSync } from 'node:child_process'
+import { request as httpRequest } from 'node:http'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, existsSync, createWriteStream } from 'node:fs'
 import { randomBytes } from 'node:crypto'
 import { join, dirname } from 'node:path'
@@ -28,7 +29,7 @@ export async function processEnvironment(options = {}) {
   const pgLib = join(pgPrefix, 'usr/lib/x86_64-linux-gnu')
   const pgEnv = { ...process.env, LD_LIBRARY_PATH: pgLib, LC_ALL: 'C.UTF-8' }
   const pgPort = await freePort()
-  const superPassword = secret(), ownerPassword = secret(), appPassword = secret(), operatorPassword = secret()
+  const superPassword = secret(), ownerPassword = secret(), appPassword = secret(), operatorPassword = secret(), accountsPassword = secret()
   const publicPort = await freePort(), healthPort = await freePort(), meshPort = await freePort()
   const slots = ['r1', 'r2', 'r3']
   const address = slot => `127.0.0.${11 + slots.indexOf(slot)}`
@@ -66,6 +67,11 @@ export async function processEnvironment(options = {}) {
     },
     get modelBaseUrl() {
       return `http://127.0.0.1:${mockPort}`
+    },
+    /** The account service's database URL; its role can sign in once `enableAccounts` ran. */
+    accountsDatabaseUrl: () => `postgres://foxwarm_accounts:${accountsPassword}@127.0.0.1:${pgPort}/foxwarm`,
+    enableAccounts() {
+      environment.psql(`ALTER ROLE foxwarm_accounts LOGIN PASSWORD '${accountsPassword}'`, 'postgres')
     },
 
     async setup() {
@@ -111,12 +117,14 @@ export async function processEnvironment(options = {}) {
       const operatorPort = await freePort()
       const operatorConfig = join(root,'deployment-operator.yaml')
       const operatorHost = '127.0.0.32'
-      environment.operatorUrl = `http://${operatorHost}:${operatorPort}`
+      // Callers with a public operator origin (behind their own ingress) reach it on this address.
+      environment.operatorAddress = `http://${operatorHost}:${operatorPort}`
+      environment.operatorUrl = options.operatorUrl || environment.operatorAddress
       const base = readFileSync(environment.deployment('r1'),'utf8')
         .replace(`httpHost: ${address('r1')}`,`httpHost: ${operatorHost}`)
         .replace(join(root,'s3-access'),join(operatorSecrets,'operator-s3-access-key-id'))
         .replace(join(root,'s3-secret'),join(operatorSecrets,'operator-s3-secret-access-key'))
-      writeFileSync(operatorConfig, base + `url: 'http://{slug}.test'\noperator: {url: 'http://${operatorHost}:${operatorPort}', port: ${operatorPort}}\n`)
+      writeFileSync(operatorConfig, base + (options.tenantUrl ? '' : `url: 'http://{slug}.test'\n`) + `operator: {url: '${environment.operatorUrl}', port: ${operatorPort}}\n`)
       const operatorEnvironment = environment.replicaEnv('r1')
       delete operatorEnvironment.FOXWARM_MIGRATE_DATABASE_URL
       const operator = background('operator',binary,['operator','serve'], {...operatorEnvironment,
@@ -124,7 +132,7 @@ export async function processEnvironment(options = {}) {
         FOXWARM_DEPLOYMENT_CONFIG: operatorConfig, FOXWARM_ROLE: 'operator' })
       await until(async () => {
         if (operator.exitCode !== null) throw new Error(`Operator exited ${operator.exitCode}`)
-        return (await fetch(`http://${operatorHost}:${operatorPort}/operator/v1/tenants`)).status === 401
+        return await new Promise(resolve => httpRequest({ host: operatorHost, port: operatorPort, path: '/operator/v1/tenants', headers: { host: new URL(environment.operatorUrl).host } }, response => { response.resume(); resolve(response.statusCode === 401) }).on('error', () => resolve(false)).end())
       }, 'the operator serves with its scoped credentials',10000)
       return migrate
     },
@@ -160,6 +168,8 @@ export async function processEnvironment(options = {}) {
         'egress:',
         '  allow:',
         "    hosted: ['127.0.0.1']",
+        // A caller's public tenant URL template, shared with the operator.
+        ...(options.tenantUrl ? [`url: '${options.tenantUrl}'`] : []),
         // Additional deployment keys of a caller, such as its nodeProviders.
         ...(options.deploymentExtra ? [options.deploymentExtra] : []),
         '',

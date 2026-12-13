@@ -1,0 +1,43 @@
+import type en from '../en/members'
+import type { Translation } from '../types'
+
+const zh: Translation<typeof en> = {
+  'members.tab': '成员',
+  'members.title': '成员',
+  'members.subtitle': '成员可以管理此空间中的一切。你可以通过 GitHub 用户名或 Google 邮箱邀请他人。',
+  'members.loading': '正在加载成员…',
+  'members.loadFailed': '无法加载成员。',
+  'members.retry': '重试',
+  'members.you': '你',
+  'members.added': '添加于 {time}',
+  'members.remove': '移除',
+  'members.removeLabel': '移除 {name}',
+  'members.removeConfirm': '要将 {name} 从此空间移除吗？对方会立即退出登录。',
+  'members.removeSelfConfirm': '要将你自己从此空间移除吗？你会立即退出登录。',
+  'members.removed': '已移除 {name}。',
+  'members.invites.title': '待接受的邀请',
+  'members.invites.expires': '{time} 过期',
+  'members.invites.cancel': '取消',
+  'members.invites.cancelLabel': '取消对 {name} 的邀请',
+  'members.invites.cancelConfirm': '要取消对 {name} 的邀请吗？',
+  'members.invites.cancelled': '已取消邀请。',
+  'members.invite.title': '邀请成员',
+  'members.invite.provider': '账号类型',
+  'members.invite.github': 'GitHub 用户名',
+  'members.invite.google': 'Google 邮箱',
+  'members.invite.hint': '对方下次用该账号登录时即会加入。邀请 7 天后过期。',
+  'members.invite.submit': '邀请',
+  'members.invite.submitting': '正在邀请…',
+  'members.invite.sent': '已添加对 {name} 的邀请。',
+  'members.error.invalidGithub': '请输入 GitHub 用户名，不带 @。',
+  'members.error.invalidGoogle': '请输入 Google 邮箱地址。',
+  'members.error.alreadyInvited': '此账号已有待接受的邀请。',
+  'members.error.lastMember': '空间至少需要一名成员。请先邀请其他人，再移除最后一名成员。',
+  'members.error.memberGone': '此成员已被移除。',
+  'members.error.inviteGone': '此邀请已不存在。',
+  'members.error.rateLimited': '邀请过于频繁，请稍等一分钟再试。',
+  'members.error.notMember': '你已不是此空间的成员。',
+  'members.error.failed': '无法保存更改，请重试。',
+}
+
+export default zh

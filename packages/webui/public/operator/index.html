@@ -40,7 +40,8 @@
         </div>
         <nav id="overviewNav">
           <button id="showTenants" aria-pressed="true"></button
-          ><button id="showReplicas" aria-pressed="false"></button>
+          ><button id="showReplicas" aria-pressed="false"></button
+          ><button id="showApplications" aria-pressed="false" hidden></button>
         </nav>
         <section id="tenants" aria-labelledby="showTenants">
           <div class="scroll">
@@ -74,6 +75,23 @@
                 </tr>
               </thead>
               <tbody id="replicaRows"></tbody>
+            </table>
+          </div>
+        </section>
+        <section id="applications" aria-labelledby="showApplications" hidden>
+          <div class="scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th id="colApplicant"></th>
+                  <th id="colRequested"></th>
+                  <th id="colNote"></th>
+                  <th id="colSubmitted"></th>
+                  <th id="colApplicationState"></th>
+                  <th id="colDecision"></th>
+                </tr>
+              </thead>
+              <tbody id="applicationRows"></tbody>
             </table>
           </div>
         </section>

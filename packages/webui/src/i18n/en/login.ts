@@ -23,4 +23,8 @@ export default {
   'login.connectFailed': 'Couldn’t connect. Try again.',
   'login.invalidLink': 'Invalid sign-in link.',
   'login.again': 'Sign in again',
+  'login.continueGithub': 'Continue with GitHub',
+  'login.continueGoogle': 'Continue with Google',
+  'login.useToken': 'Sign in with a token',
+  'login.grantExpired': 'This sign-in link has expired or was already used. Try again.',
 } as const

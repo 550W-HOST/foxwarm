@@ -1,0 +1,217 @@
+// Setup › Members for a hosted space with account sign-in, against a mock API: members and
+// pending invitations, inviting by GitHub username or Google email, cancelling and removing with
+// confirmation, the backend's refusals as product copy, Chinese, and its absence without accounts.
+import test, { after, before } from 'node:test'
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { readFile, readdir } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+import puppeteer from 'puppeteer-core'
+import { build } from './browserFixtureBundle.mjs'
+import { webuiReactAliases } from './reactRendererAliases.mjs'
+import { catalog } from './i18nCatalog.mjs'
+
+const chromiumPath = process.env.FOXWARM_E2E_CHROMIUM || '/usr/bin/chromium'
+const packageRoot = fileURLToPath(new URL('..', import.meta.url))
+const entry = (path) => JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))
+const assetsDirectory = new URL('../dist/assets/', import.meta.url)
+const screenshotDir = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const en = await catalog('members'),
+  zh = await catalog('members', 'zh-CN')
+const avatar = await readFile(new URL('../public/icon-192.png', import.meta.url))
+
+const alice = { id: '11111111-1111-4111-8111-111111111111', displayName: 'Alice Example', avatarUrl: 'https://avatars.example.test/alice.png', identities: [{ provider: 'github', value: 'alice', emailVerified: false }] }
+const bob = { id: '22222222-2222-4222-8222-222222222222', displayName: null, avatarUrl: null, identities: [{ provider: 'google', value: 'bob@example.test', emailVerified: true }] }
+let api, browser, server, origin
+
+function freshApi(accounts = true) {
+  return {
+    accounts,
+    requests: [],
+    members: [
+      { account: alice, role: 'admin', addedAt: '2026-12-10T08:00:00+00:00', addedBy: null },
+      { account: bob, role: 'admin', addedAt: '2026-12-12T08:00:00+00:00', addedBy: alice.id },
+    ],
+    invites: [{ id: '33333333-3333-4333-8333-333333333333', provider: 'github', value: 'carol', role: 'admin', createdAt: '2026-12-13T08:00:00+00:00', expiresAt: '2026-12-20T08:00:00+00:00', createdBy: alice.id }],
+    refuse: null,
+  }
+}
+
+async function fixtureBundle() {
+  const source = `
+    import React from 'react'
+    import { createRoot } from 'react-dom/client'
+    import SetupView from ${entry('../src/components/SetupView.tsx')}
+    import { setAccountLogin } from ${entry('../src/accountLogin.ts')}
+    import { initializeLocale } from ${entry('../src/i18n/index.ts')}
+    import { initializeThemeRuntime } from ${entry('../src/theme/index.ts')}
+    initializeThemeRuntime()
+    setAccountLogin(${JSON.stringify(alice.id)})
+    void initializeLocale().then(() => createRoot(document.getElementById('root')).render(
+      React.createElement('div', { style: { height: '100vh' } }, React.createElement(SetupView, { tabRequest: { tab: 'members', nonce: 1 } }))))
+  `
+  const result = await build({
+    absWorkingDir: packageRoot,
+    stdin: { contents: source, loader: 'tsx', resolveDir: packageRoot, sourcefile: 'setup-members-fixture.tsx' },
+    bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, loader: { '.css': 'empty' },
+    alias: webuiReactAliases, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent',
+  })
+  return result.outputFiles[0].text
+}
+
+const json = (response, code, body) => { response.writeHead(code, { 'Content-Type': 'application/json' }); response.end(body === undefined ? '' : JSON.stringify(body)) }
+
+before(async () => {
+  const cssAsset = (await readdir(assetsDirectory)).find((name) => /^index-.*\.css$/.test(name))
+  assert.ok(cssAsset, 'build packages/webui before running the Setup members test')
+  const css = await readFile(new URL(cssAsset, assetsDirectory), 'utf8')
+  const bundle = await fixtureBundle()
+  server = createServer(async (request, response) => {
+    const path = new URL(request.url, 'http://fixture').pathname
+    let body = ''
+    for await (const chunk of request) body += chunk
+    if (path.startsWith('/api/setup/members') || path === '/api/auth/methods') api.requests.push({ method: request.method, path, body })
+    if (path === '/api/auth/methods') return api.accounts ? json(response, 200, { accountsUrl: 'https://cloud.example.test', tenant: 'alpha', providers: ['github', 'google'] }) : json(response, 401, { error: 'Unauthorized' })
+    if (path.startsWith('/api/setup/members')) {
+      if (!api.accounts) return json(response, 404, { error: 'Not found' })
+      if (api.refuse) { const [status, code] = api.refuse; api.refuse = null; return json(response, status, { code, error: code }) }
+      if (request.method === 'GET') return json(response, 200, { members: api.members, invites: api.invites })
+      if (request.method === 'POST') {
+        const invite = JSON.parse(body)
+        api.invites.push({ id: '44444444-4444-4444-8444-444444444444', provider: invite.provider, value: invite.value.toLowerCase(), role: 'admin', createdAt: '2026-12-13T09:00:00+00:00', expiresAt: '2026-12-20T09:00:00+00:00', createdBy: alice.id })
+        return json(response, 201, { id: '44444444-4444-4444-8444-444444444444' })
+      }
+      const id = path.split('/').pop()
+      if (path.includes('/invites/')) api.invites = api.invites.filter(item => item.id !== id)
+      else api.members = api.members.filter(item => item.account.id !== id)
+      response.writeHead(204); response.end(); return
+    }
+    if (path === '/api/setup/status') return json(response, 200, { oobe: false, models: { exists: true, path: 'models.yaml', templatePath: '', providerCount: 1, defaultModel: 'm/m', rawYaml: 'default: m/m\n', hasPlaceholderSecrets: false, placeholderProviders: [] }, config: { appConfigPath: 'config.yaml', rawYaml: '', channelsYaml: '', channelCount: 0 }, channels: [] })
+    if (path === '/api/setup/authorization') return json(response, 200, { exists: false, yaml: '', revision: 'absent' })
+    if (path.startsWith('/api/')) return json(response, 404, { error: 'Not found' })
+    response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' })
+    response.end(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1"><style>${css}</style></head><body><div id="root"></div><script>${bundle}</script></body></html>`)
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  origin = `http://127.0.0.1:${server.address().port}`
+  browser = await puppeteer.launch({ executablePath: chromiumPath, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox', '--no-proxy-server'] })
+})
+
+after(async () => {
+  await browser?.close()
+  await new Promise((resolve) => server?.close(resolve))
+})
+
+async function open({ locale, mobile = false, accounts = true } = {}) {
+  api = freshApi(accounts)
+  const page = await browser.newPage()
+  await page.emulateTimezone('Asia/Shanghai')
+  await page.setViewport(mobile ? { width: 390, height: 844, isMobile: true, hasTouch: true } : { width: 1100, height: 900 })
+  await page.evaluateOnNewDocument((value) => {
+    if (value) localStorage.setItem('foxwarm_locale_v1', value)
+    else localStorage.removeItem('foxwarm_locale_v1')
+  }, locale ?? null)
+  await page.setRequestInterception(true)
+  page.on('request', request => request.url().startsWith('https://avatars.example.test/') ? request.respond({ status: 200, contentType: 'image/png', body: avatar }) : request.continue())
+  await page.goto(origin)
+  return page
+}
+const text = (page, selector) => page.$eval(selector, (element) => element.textContent)
+const waitText = (page, selector, value) => page.waitForFunction((s, v) => document.querySelector(s)?.textContent === v, {}, selector, value)
+async function shot(page, name) {
+  if (!screenshotDir) return
+  await page.waitForFunction(() => [...document.images].every(image => image.complete))
+  await page.screenshot({ path: `${screenshotDir}/${name}.png` })
+}
+/** Answers the next confirmation, returning its message. */
+const confirmNext = (page, accept) => new Promise(resolve => page.once('dialog', dialog => { resolve(dialog.message()); void (accept ? dialog.accept() : dialog.dismiss()) }))
+
+test('members and invitations list with the signed-in account marked, in both languages', async () => {
+  for (const [locale, messages] of [['en', en], ['zh-CN', zh]])
+    for (const mobile of [false, true]) {
+      const page = await open({ locale, mobile })
+      try {
+        await page.waitForSelector(`[data-member="${bob.id}"]`)
+        assert.equal(await text(page, '[data-setup-tab="members"]'), messages.text('members.tab'))
+        assert.equal(await text(page, `[data-member="${alice.id}"] [data-member-you]`), messages.text('members.you'))
+        assert.equal(await page.$(`[data-member="${bob.id}"] [data-member-you]`), null)
+        assert.match(await text(page, `[data-member="${alice.id}"]`), /GitHub · alice/)
+        assert.equal(await page.$eval('[data-invite] .break-all', element => element.textContent), 'GitHub · carol')
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
+        await shot(page, `setup-members-${mobile ? 'mobile' : 'desktop'}-${locale}`)
+      } finally { await page.close() }
+    }
+})
+
+test('inviting validates the handle, sends the provider and value, and shows refusals as product copy', async () => {
+  const page = await open()
+  try {
+    await page.waitForSelector('[data-invite]')
+    await page.type('#setup-member-value', '@dave')
+    await page.click('[data-setup-members] form button[type=submit]')
+    await waitText(page, '[data-setup-members] form [role=alert]', en.text('members.error.invalidGithub'))
+    await page.$eval('#setup-member-value', input => { input.select() })
+    await page.keyboard.press('Backspace')
+    await page.select('#setup-member-provider', 'google')
+    await page.type('#setup-member-value', 'Dave@Example.test')
+    api.refuse = [409, 'already_invited']
+    await page.click('[data-setup-members] form button[type=submit]')
+    await waitText(page, '[data-setup-members] form [role=alert]', en.text('members.error.alreadyInvited'))
+    await shot(page, 'setup-members-invite-error-desktop-en')
+    await page.click('[data-setup-members] form button[type=submit]')
+    await waitText(page, '[data-setup-members] [role=status]', en.text('members.invite.sent', { name: 'Google · dave@example.test' }))
+    assert.deepEqual(JSON.parse(api.requests.filter(r => r.method === 'POST').at(-1).body), { provider: 'google', value: 'Dave@Example.test' })
+    await page.waitForFunction(() => document.querySelectorAll('[data-invite]').length === 2)
+  } finally { await page.close() }
+})
+
+test('cancelling and removing ask first; the last member is protected', async () => {
+  const page = await open()
+  try {
+    await page.waitForSelector('[data-invite]')
+    const invite = api.invites[0].id
+    let question = confirmNext(page, false)
+    await page.click(`[data-invite="${invite}"] button`)
+    assert.equal(await question, en.text('members.invites.cancelConfirm', { name: 'GitHub · carol' }))
+    assert.equal(api.requests.some(r => r.method === 'DELETE'), false)
+    question = confirmNext(page, true)
+    await page.click(`[data-invite="${invite}"] button`)
+    await question
+    await waitText(page, '[data-setup-members] [role=status]', en.text('members.invites.cancelled'))
+    assert.ok(api.requests.some(r => r.method === 'DELETE' && r.path === `/api/setup/members/invites/${invite}`))
+
+    question = confirmNext(page, true)
+    await page.click(`[data-member="${bob.id}"] button`)
+    assert.equal(await question, en.text('members.removeConfirm', { name: 'bob@example.test' }))
+    await waitText(page, '[data-setup-members] [role=status]', en.text('members.removed', { name: 'bob@example.test' }))
+    await page.waitForFunction(id => !document.querySelector(`[data-member="${id}"]`), {}, bob.id)
+
+    api.refuse = [409, 'last_member']
+    question = confirmNext(page, true)
+    await page.click(`[data-member="${alice.id}"] button`)
+    assert.equal(await question, en.text('members.removeSelfConfirm'))
+    await waitText(page, '[data-setup-members] > section > [role=alert]', en.text('members.error.lastMember'))
+    await shot(page, 'setup-members-last-member-desktop-en')
+  } finally { await page.close() }
+})
+
+test('a Chinese refusal and the absence of Members without account sign-in', async () => {
+  let page = await open({ locale: 'zh-CN' })
+  try {
+    await page.waitForSelector(`[data-member="${bob.id}"]`)
+    api.refuse = [409, 'last_member']
+    const question = confirmNext(page, true)
+    await page.click(`[data-member="${bob.id}"] button`)
+    await question
+    await waitText(page, '[data-setup-members] > section > [role=alert]', zh.text('members.error.lastMember'))
+    await shot(page, 'setup-members-last-member-desktop-zh-CN')
+  } finally { await page.close() }
+  page = await open({ accounts: false })
+  try {
+    await page.waitForSelector('[data-setup-tab="appearance"]')
+    await page.waitForFunction(() => document.querySelector('[data-setup-tab="appearance"]'))
+    await new Promise(resolve => setTimeout(resolve, 300))
+    assert.equal(await page.$('[data-setup-tab="members"]'), null)
+    assert.equal(api.requests.some(r => r.path.startsWith('/api/setup/members')), false)
+  } finally { await page.close() }
+})

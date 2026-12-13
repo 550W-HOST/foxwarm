@@ -68,7 +68,7 @@ function classify(file) {
   if (/^packages\/vscode-web\/.*\/test\/.*\.test\.mjs$/.test(file)
     || /^packages\/vscode-web\/test\/.*\.test\.mjs$/.test(file)) return 'vscode-web'
   if (/^packages\/webui\/test\/.*\.test\.mjs$/.test(file)) return 'webui-unit'
-  if (file === 'packages/webui/test/hostedCode.e2e.mjs') return 'hosted-browser'
+  if (file === 'packages/webui/test/hostedCode.e2e.mjs' || file === 'packages/webui/test/hostedAccounts.e2e.mjs') return 'hosted-browser'
   if (/^packages\/webui\/test\/.*\.e2e\.mjs$/.test(file)) {
     return 'webui-browser'
   }

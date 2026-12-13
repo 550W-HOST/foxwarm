@@ -8,6 +8,37 @@ try {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(document.documentElement).getPropertyValue('--foxwarm-color-canvas').trim())
 } catch { /* Keep sign-in available with the standalone palette if theme enhancement fails. */ }
 
+/** Hosted account sign-in, published by the tenant when accounts are enabled. */
+type Methods = { accountsUrl: string; tenant: string; providers: Array<'github' | 'google'> }
+const PROVIDERS = ['github', 'google'] as const
+
+async function loadMethods(signal: AbortSignal): Promise<Methods | null> {
+  try {
+    const response = await fetch('./api/auth/methods', { credentials: 'same-origin', cache: 'no-store', signal })
+    if (!response.ok) return null
+    const value = await response.json()
+    const url = typeof value?.accountsUrl === 'string' ? new URL(value.accountsUrl) : null
+    const providers = Array.isArray(value?.providers) ? PROVIDERS.filter(name => value.providers.includes(name)) : []
+    if (!url || !/^https?:$/.test(url.protocol) || typeof value.tenant !== 'string' || !value.tenant || !providers.length) return null
+    return { accountsUrl: url.origin, tenant: value.tenant, providers }
+  } catch { return null } // File mode, older deployments and failures keep token sign-in only.
+}
+
+/** The account origin's sign-in for this tenant and host; it returns here with a single-use grant. */
+function providerLink(methods: Methods, provider: string) {
+  const link = new URL('/signin', methods.accountsUrl)
+  link.searchParams.set('provider', provider)
+  link.searchParams.set('tenant', methods.tenant)
+  link.searchParams.set('host', location.host)
+  const destination = signedInDestination()
+  if (destination !== './') link.searchParams.set('return', destination)
+  return link.href
+}
+
+/** A returned path is used only as a path on this origin. */
+const sameOriginPath = (value: unknown) =>
+  typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') && !value.includes('\\') ? value : null
+
 function mountLogin() {
   const form = document.getElementById('loginForm') as HTMLFormElement
   const input = document.getElementById('token') as HTMLInputElement
@@ -19,6 +50,28 @@ function mountLogin() {
   let copyKey: LoginKey = 'login.copyToken'
   let submitKey: LoginKey = 'login.signIn'
   let errorKey: LoginKey | null = null
+  const providers = document.getElementById('providers')!
+  const showToken = document.getElementById('showToken') as HTMLButtonElement
+  const grantStatus = document.getElementById('grantStatus')!
+  const grantError = document.getElementById('grantError')!
+  let methods: Methods | null = null
+  let grantPending = false
+  let grantErrorKey: LoginKey | null = null
+  let tokenOpen = location.hash.startsWith('#token=')
+  const layout = () => {
+    const accounts = !!methods
+    document.body.dataset.methods = accounts ? 'accounts' : 'token'
+    grantStatus.hidden = !grantPending
+    providers.hidden = !accounts || grantPending
+    form.hidden = grantPending || (accounts && !tokenOpen)
+    showToken.hidden = !accounts || tokenOpen
+    showToken.setAttribute('aria-expanded', String(!form.hidden))
+    for (const provider of PROVIDERS) {
+      const link = document.getElementById(provider === 'github' ? 'providerGithub' : 'providerGoogle') as HTMLAnchorElement
+      link.hidden = !methods?.providers.includes(provider)
+      if (methods && !link.hidden) link.href = providerLink(methods, provider)
+    }
+  }
   const render = () => {
     document.documentElement.lang = currentLocale()
     document.title = loginText('login.title')
@@ -37,6 +90,11 @@ function mountLogin() {
     copy.textContent = loginText(copyKey)
     label.textContent = loginText(submitKey)
     error.textContent = errorKey ? loginText(errorKey) : ''
+    document.getElementById('providerGithubLabel')!.textContent = loginText('login.continueGithub')
+    document.getElementById('providerGoogleLabel')!.textContent = loginText('login.continueGoogle')
+    showToken.textContent = loginText('login.useToken')
+    document.getElementById('grantStatusText')!.textContent = loginText('login.signingIn')
+    grantError.textContent = grantErrorKey ? loginText(grantErrorKey) : ''
   }
   render()
   window.addEventListener('storage', event => { if (!event.key || event.key === LOCALE_STORAGE_KEY) render() })
@@ -61,6 +119,64 @@ function mountLogin() {
     if (!matchMedia('(prefers-reduced-motion: reduce)').matches) error.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 180 })
   }
   input.addEventListener('input', () => { edited = true; recovery.abort(); clearError() })
+  showToken.addEventListener('click', () => {
+    tokenOpen = true
+    layout()
+    input.focus({ preventScroll: true })
+  })
+
+  // Provider buttons replace the token form as the primary action when the tenant publishes them.
+  // The panel stays transparent for this short check so the layout doesn't jump.
+  const hasGrant = location.hash.startsWith('#grant=')
+  if (!hasGrant) document.body.dataset.methods = 'pending'
+  const methodsRequest = new AbortController()
+  const methodsTimeout = window.setTimeout(() => methodsRequest.abort(), 3000)
+  const methodsReady = loadMethods(methodsRequest.signal).then(result => {
+    window.clearTimeout(methodsTimeout)
+    methods = result
+    // Something already typed into the token form keeps it open.
+    if (methods && (edited || input.value)) tokenOpen = true
+    layout()
+  })
+
+  // An account sign-in returns with a single-use grant, exchanged for this browser's own login.
+  const redeemGrant = async (grant: string) => {
+    grantPending = true
+    layout()
+    const controller = new AbortController()
+    request = controller
+    let timedOut = false
+    const timeout = window.setTimeout(() => { timedOut = true; controller.abort() }, 15000)
+    let failure: LoginKey | null = null
+    try {
+      const response = await fetch('./api/auth', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ grant }), signal: controller.signal,
+      })
+      const result = await response.json().catch(() => ({}))
+      if (response.status === 401) failure = 'login.grantExpired'
+      else if (!response.ok || typeof result?.loginToken !== 'string' || !result.loginToken) failure = 'login.signInFailed'
+      else {
+        writeBrowserAuthCookie(result.loginToken)
+        try { localStorage.setItem('foxwarm_token', result.loginToken) } catch { /* The authenticated cookie remains usable without browser storage. */ }
+        location.replace(sameOriginPath(result.return) ?? signedInDestination())
+        return
+      }
+    } catch {
+      if (controller.signal.aborted && !timedOut) return // The page is being left.
+      failure = timedOut ? 'login.timedOut' : 'login.connectFailed'
+    } finally {
+      window.clearTimeout(timeout)
+      if (request === controller) request = null
+    }
+    await methodsReady
+    grantPending = false
+    layout()
+    const key = failure ?? 'login.signInFailed'
+    if (methods) {
+      grantErrorKey = key
+      grantError.textContent = loginText(key)
+    } else fail(key)
+  }
   reveal.addEventListener('click', () => {
     const visible = input.type === 'password'
     input.type = visible ? 'text' : 'password'
@@ -149,8 +265,12 @@ function mountLogin() {
   })
   window.addEventListener('pagehide', () => { recovery.abort(); request?.abort() })
 
-  // Consume legacy sign-in links without retaining their credential in history.
-  if (location.hash.startsWith('#token=')) {
+  if (hasGrant) {
+    const grant = location.hash.slice(7)
+    try { history.replaceState(null, '', location.pathname + location.search) } catch { /* History may be restricted in an embed. */ }
+    void redeemGrant(grant)
+  } else if (location.hash.startsWith('#token=')) {
+    // Consume legacy sign-in links without retaining their credential in history.
     const encoded = location.hash.slice(7)
     try { history.replaceState(null, '', location.pathname + location.search) } catch { /* History may be restricted in an embed. */ }
     try {

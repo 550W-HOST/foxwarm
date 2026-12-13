@@ -35,6 +35,8 @@ All requests append to `API_BASE_PATH` and use normal authenticated WebUI routes
 | `POST /setup/weixin/login/start` | Start or replace a QR login session |
 | `POST /setup/weixin/login/wait` | Check one login session; on success update channel config and reload |
 
+A hosted space with account sign-in adds an eighth tab, Members (`MembersPanel.tsx`), last in the order and in arrow-key navigation; it appears only when `./api/auth/methods` publishes providers and never in first-run Setup. Its contract is in [Members in Setup](./hosted-accounts.md#members-in-setup).
+
 The Secrets tab (`SecretsPanel.tsx`) uses the `/setup/secrets` routes owned by the [secrets unit](./dotnet-secrets.md#setup); they never return stored values. It loads its own data when shown, and the Setup header (or mobile menu) Refresh action reloads it as well as `/setup/status`; the panel has no separate refresh control.
 
 The form saves through the same raw `{ yaml }` request as the YAML editor. The server's older structured `/setup/models` request shape remains a backend compatibility boundary that this view does not use.

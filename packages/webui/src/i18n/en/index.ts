@@ -1,5 +1,6 @@
 // The English catalog, bundled with the app. Each area file holds the keys of one extracted UI
 // area, all starting with `<area>.`; the zh-CN directory mirrors these files.
+import accounts from './accounts'
 import agentCreation from './agentCreation'
 import approvals from './approvals'
 import boot from './boot'
@@ -13,6 +14,7 @@ import format from './format'
 import historySearch from './historySearch'
 import language from './language'
 import login from './login'
+import members from './members'
 import previews from './previews'
 import nodeSetup from './nodeSetup'
 import nodes from './nodes'
@@ -43,7 +45,7 @@ import turnRail from './turnRail'
 import workbench from './workbench'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...historySearch, ...language, ...login, ...previews, ...nodeSetup, ...nodes, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
+const en = { ...accounts, ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...historySearch, ...language, ...login, ...members, ...previews, ...nodeSetup, ...nodes, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

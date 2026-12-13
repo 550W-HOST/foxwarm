@@ -26,6 +26,10 @@ const zh: Translation<typeof en> = {
   'login.connectFailed': '无法连接，请重试。',
   'login.invalidLink': '登录链接无效。',
   'login.again': '重新登录',
+  'login.continueGithub': '使用 GitHub 继续',
+  'login.continueGoogle': '使用 Google 继续',
+  'login.useToken': '使用令牌登录',
+  'login.grantExpired': '此登录链接已过期或已被使用，请重试。',
 }
 
 export default zh

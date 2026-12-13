@@ -23,6 +23,8 @@ const zh: Translation<typeof en> = {
   'simple.menu.switchToFull': '切换到完整模式',
   'simple.menu.switchToSimple': '切换到简洁模式',
   'simple.menu.switchFailed': '无法切换模式。',
+  'simple.menu.signOut': '退出登录',
+  'simple.menu.signOutFailed': '无法退出登录，请重试。',
   'simple.background.title': '后台工作',
   'simple.background.untitled': '未命名的工作',
   'simple.background.finished': '已完成 {count} 项',

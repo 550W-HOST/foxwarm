@@ -1,4 +1,5 @@
-import { ClipboardList, Code2, FileText, Lightbulb, MessageSquare, MoreHorizontal, Search, Settings, SquareTerminal, Network, X } from 'lucide-react'
+import { ClipboardList, Code2, FileText, Lightbulb, LogOut, MessageSquare, MoreHorizontal, Search, Settings, SquareTerminal, Network, X } from 'lucide-react'
+import { accountLoginId, signOutAccount } from '../accountLogin'
 import { ProposalCount } from './ProposalCount'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -118,6 +119,8 @@ export default function SessionList({
     { key: 'code', label: 'Code', icon: <Code2 size={16} />, onSelect: () => setUtility('code') },
     { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">{t('sidebar.mobile.terminal')}</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
     ...(onSelectLogs ? [{ key: 'logs', label: t('sidebar.mobile.logs'), icon: <FileText size={16} />, onSelect: onSelectLogs }] : []),
+    ...(accountLoginId() !== null ? [{ key: 'signOut', label: t('sidebar.settings.signOut'), icon: <LogOut size={16} />,
+      onSelect: () => { void signOutAccount().then(done => { if (!done) window.alert(t('sidebar.settings.signOutFailed')) }) } }] : []),
   ]
   const navClass = 'flex min-h-12 flex-1 flex-col items-center justify-center gap-1 rounded-lg px-2 text-xs hover:bg-fw-hover hover:text-fw-text-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring'
 

@@ -1,10 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, FileText, MessageCircle, RefreshCw, Settings } from 'lucide-react'
+import { ChevronDown, FileText, LogOut, MessageCircle, RefreshCw, Settings } from 'lucide-react'
 import { useTheme } from '../theme/useTheme'
 import ReloadAppButton from './ReloadAppButton'
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { useI18n } from '../i18n/react'
 import { saveWebUiMode, useWebUiMode } from '../webUiMode'
+import { accountLoginId, signOutAccount } from '../accountLogin'
 
 const COLOR_MODE_KEYS = {
   auto: 'sidebar.settings.colorMode.auto',
@@ -31,6 +32,10 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
   const modeSwitch = useWebUiMode().switchable
   const [switching, setSwitching] = useState(false)
   const [switchFailed, setSwitchFailed] = useState(false)
+  // Only an account login can sign out: it is revoked on the server and signs in again through the account.
+  const accountLogin = accountLoginId() !== null
+  const [signingOut, setSigningOut] = useState(false)
+  const [signOutFailed, setSignOutFailed] = useState(false)
   const menuId = useId()
   const rail = variant === 'rail'
   const menuTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -184,6 +189,12 @@ export default function GlobalUiSettingsMenu({ menuAlign = 'end', menuSide = 'bo
                 try { await saveWebUiMode('simple') } catch { setSwitchFailed(true) } finally { setSwitching(false) }
               }}><span className="inline-flex items-center gap-2"><MessageCircle className="h-3.5 w-3.5" aria-hidden="true" />{t('simple.menu.switchToSimple')}</span></button>}
               {switchFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('simple.menu.switchFailed')}</div>}
+              {accountLogin && <button type="button" data-account-sign-out className={menuButtonClass} disabled={signingOut} onClick={async () => {
+                setSigningOut(true)
+                setSignOutFailed(false)
+                if (!await signOutAccount()) { setSignOutFailed(true); setSigningOut(false) }
+              }}><span className="inline-flex items-center gap-2"><LogOut className="h-3.5 w-3.5" aria-hidden="true" />{t('sidebar.settings.signOut')}</span></button>}
+              {signOutFailed && <div role="alert" className="px-2 text-xs text-fw-danger">{t('sidebar.settings.signOutFailed')}</div>}
             </div>
           </div>
         </div>

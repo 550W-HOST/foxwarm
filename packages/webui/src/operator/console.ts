@@ -29,6 +29,17 @@ type Sample = {
 type Replica = { id: string; role: string; version: string; draining: boolean; heartbeatAt: string; heldGrants: number }
 type Quotas = Record<QuotaKey, Amount>
 type QuotaKey = 'nodes' | 'execs' | 'lifecycleActionsPerHour'
+type Applicant = { id: string; displayName?: string | null; identities?: Array<{ provider: string; value: string }> | null }
+type Application = {
+  id: string
+  account: Applicant | null
+  slug: string
+  note?: string
+  state: 'pending' | 'approved' | 'rejected'
+  createdAt: string
+  decidedAt?: string | null
+  tenantId?: number | null
+}
 type Defaults = { tenantUrl?: string; limits?: Record<string, Amount>; grants?: Record<string, Partial<Quotas>>; defaultWeeklyBudgetUsd?: Amount | null }
 
 const $ = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T
@@ -68,6 +79,12 @@ const providerReasons: Record<string, PlainKey> = {
   'describe-failed': 'operator.provider.describeFailed',
   'parent-not-granted': 'operator.provider.parentNotGranted',
 }
+const applicationStates: Record<string, PlainKey> = {
+  pending: 'operator.applications.pending',
+  approved: 'operator.applications.approved',
+  rejected: 'operator.applications.rejected',
+}
+const providerNames: Record<string, string> = { github: 'GitHub', google: 'Google' }
 const tenantStates: Record<string, PlainKey> = {
   active: 'operator.state.active',
   suspended: 'operator.state.suspended',
@@ -90,6 +107,13 @@ const staticText: Array<[string, PlainKey]> = [
   ['refresh', 'operator.refresh'],
   ['showTenants', 'operator.tenants'],
   ['showReplicas', 'operator.replicas'],
+  ['showApplications', 'operator.applications'],
+  ['colApplicant', 'operator.applications.account'],
+  ['colRequested', 'operator.applications.slug'],
+  ['colNote', 'operator.applications.note'],
+  ['colSubmitted', 'operator.applications.submitted'],
+  ['colApplicationState', 'operator.applications.state'],
+  ['colDecision', 'operator.applications.decision'],
   ['colTenant', 'operator.tenants.tenant'],
   ['colState', 'operator.tenants.state'],
   ['colOwner', 'operator.tenants.owner'],
@@ -166,6 +190,8 @@ let bearer = '',
   session = new AbortController(),
   tenants: Tenant[] = [],
   replicas: Replica[] = [],
+  // Null when the operator has no application review (an older operator or accounts disabled).
+  applications: Application[] | null = null,
   selected: Tenant | null = null,
   pending = false,
   defaults: Defaults | null | undefined,
@@ -242,10 +268,13 @@ function signOut() {
   selected = null
   tenants = []
   replicas = []
+  applications = null
   grants = null
   defaults = undefined
   $('tenantRows').replaceChildren()
   $('replicaRows').replaceChildren()
+  $('applicationRows').replaceChildren()
+  $('showApplications').hidden = true
   $('grants').replaceChildren()
   $<HTMLFormElement>('settings').reset()
   input('token').value = ''
@@ -458,9 +487,11 @@ function renderLists() {
     ])
       cell(row, value)
   }
+  renderApplications()
   for (const [tbody, empty, columns] of [
     ['tenantRows', text('operator.tenants.none'), spend ? 6 : 5],
     ['replicaRows', text('operator.replicas.none'), 7],
+    ['applicationRows', text('operator.applications.none'), 6],
   ] as const)
     if (!$<HTMLTableSectionElement>(tbody).rows.length) {
       const td = $<HTMLTableSectionElement>(tbody).insertRow().insertCell()
@@ -469,8 +500,70 @@ function renderLists() {
     }
 }
 
+const applicantName = (account: Applicant | null) => account?.displayName || account?.identities?.[0]?.value || account?.id || '—'
+const applicantIdentity = (account: Applicant | null) =>
+  (account?.identities ?? []).map(({ provider, value }) => `${providerNames[provider] ?? provider} · ${value}`).join(', ')
+
+/** Applications for a space, pending first (the API's order), with their decisions. */
+function renderApplications() {
+  const body = $<HTMLTableSectionElement>('applicationRows')
+  body.replaceChildren()
+  $('showApplications').hidden = applications === null
+  for (const application of applications ?? []) {
+    const row = body.insertRow(),
+      account = document.createElement('div'),
+      name = document.createElement('strong'),
+      identity = document.createElement('span')
+    row.dataset.application = application.id
+    account.className = 'account'
+    name.textContent = applicantName(application.account)
+    identity.textContent = applicantIdentity(application.account)
+    account.append(name, identity)
+    cell(row, account)
+    const address = tenantUrl(application.slug)
+    cell(row, address ? new URL(address).host : application.slug)
+    cell(row, application.note || null)
+    cell(row, formatDateTime(application.createdAt))
+    const state = applicationStates[application.state] ? text(applicationStates[application.state]) : application.state
+    cell(row, application.decidedAt ? `${state} · ${formatDateTime(application.decidedAt, { dateStyle: 'short', timeStyle: 'short' })}` : state)
+    if (application.state !== 'pending') {
+      cell(row, null)
+      continue
+    }
+    const buttons = document.createElement('div'),
+      approve = document.createElement('button'),
+      reject = document.createElement('button')
+    buttons.className = 'row-buttons'
+    approve.className = 'primary'
+    approve.textContent = text('operator.applications.approve')
+    approve.setAttribute('aria-label', text('operator.applications.approveLabel', { slug: application.slug }))
+    reject.textContent = text('operator.applications.reject')
+    reject.setAttribute('aria-label', text('operator.applications.rejectLabel', { slug: application.slug }))
+    approve.onclick = () => decide(application, true)
+    reject.onclick = () => decide(application, false)
+    buttons.append(approve, reject)
+    cell(row, buttons)
+  }
+}
+
+function decide(application: Application, approve: boolean) {
+  perform(async () => {
+    const slug = application.slug,
+      account = applicantName(application.account)
+    if (!confirm(text(approve ? 'operator.applications.approveConfirm' : 'operator.applications.rejectConfirm', { slug, account }))) return
+    await api(`applications/${encodeURIComponent(application.id)}/${approve ? 'approve' : 'reject'}`, 'POST')
+    await refresh()
+    notice(() => text(approve ? 'operator.applications.approvedNotice' : 'operator.applications.rejectedNotice', { slug }))
+  })
+}
+
 async function refresh() {
   const [list, placement] = await Promise.all([api<Tenant[]>('tenants'), api<{ tenants: Sample[]; replicas: Replica[] }>('placement')])
+  // An operator without application review (404) leaves the view out.
+  applications = await api<Application[]>('applications').catch((error) => {
+    if (error instanceof ConsoleError && error.status === 404) return null
+    throw error
+  })
   // Deployment configuration changes only with a restart, so it is read once per sign-in. An
   // operator without this route leaves the address preview out; creation returns the address.
   if (defaults === undefined)
@@ -792,16 +885,14 @@ $('access').onsubmit = (event) => {
 }
 $('signout').onclick = signOut
 $('refresh').onclick = () => perform(refresh)
-for (const [id, other] of [
-  ['Tenants', 'Replicas'],
-  ['Replicas', 'Tenants'],
-])
+const views = ['Tenants', 'Replicas', 'Applications']
+for (const id of views)
   $('show' + id).onclick = () => {
-    $(id.toLowerCase()).hidden = false
-    $(other.toLowerCase()).hidden = true
+    for (const view of views) {
+      $(view.toLowerCase()).hidden = view !== id
+      $('show' + view).setAttribute('aria-pressed', String(view === id))
+    }
     $('detail').hidden = id !== 'Tenants' || !selected
-    $('show' + id).setAttribute('aria-pressed', 'true')
-    $('show' + other).setAttribute('aria-pressed', 'false')
   }
 $('stateAction').onclick = () =>
   perform(async () => {

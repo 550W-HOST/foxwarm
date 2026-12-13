@@ -1,5 +1,6 @@
 // The Simplified Chinese catalog, loaded on demand when the UI language is zh-CN. Missing keys
 // fall back to English; `npm run check:i18n` reports them.
+import accounts from './accounts'
 import agentCreation from './agentCreation'
 import approvals from './approvals'
 import boot from './boot'
@@ -13,6 +14,7 @@ import format from './format'
 import historySearch from './historySearch'
 import language from './language'
 import login from './login'
+import members from './members'
 import previews from './previews'
 import nodeSetup from './nodeSetup'
 import nodes from './nodes'
@@ -44,6 +46,6 @@ import workbench from './workbench'
 import type { EnglishCatalog } from '../en'
 import type { Translation } from '../types'
 
-const zhCN: Translation<EnglishCatalog> = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...historySearch, ...language, ...login, ...previews, ...nodeSetup, ...nodes, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
+const zhCN: Translation<EnglishCatalog> = { ...accounts, ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...historySearch, ...language, ...login, ...members, ...previews, ...nodeSetup, ...nodes, ...operator, ...platformModels, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench }
 
 export default zhCN

@@ -1,4 +1,5 @@
 import { renewAuthenticatedBrowserCookie } from './browserAuth'
+import { setAccountLogin } from './accountLogin'
 import { Component, lazy, StrictMode, Suspense, useEffect, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import 'katex/dist/katex.min.css'
@@ -71,6 +72,7 @@ function AuthenticatedWebUiRoot() {
         setAuth({ role: 'webui', identityId: data.identityId, sessionIds: data.sessionIds.filter((id: unknown): id is string => typeof id === 'string') })
       } else if (data?.role === 'admin') {
         renewAuthenticatedBrowserCookie()
+        setAccountLogin(typeof data.accountId === 'string' ? data.accountId : null)
         setAuth({ role: 'admin' })
       } else setFailed(true)
     }).catch(() => { if (active) setFailed(true) })

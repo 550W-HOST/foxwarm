@@ -274,6 +274,26 @@ section.band {
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
+#applicationRows td:nth-child(3) {
+  min-width: 12rem;
+  max-width: 18rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#applicationRows .account span {
+  display: block;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+#applicationRows td:nth-child(2),
+#applicationRows td:nth-child(4),
+#applicationRows td:nth-child(6),
+#applicationRows button {
+  white-space: nowrap;
+}
+#applicationRows .row-buttons {
+  flex-wrap: nowrap;
+}
 button.danger {
   background: var(--danger);
   border-color: var(--danger);

@@ -163,6 +163,15 @@ public sealed class AccountProcessTests
         var aliceId = (string)me["account"]!["id"]!;
         Assert.Equal("Alice", (string?)me["account"]!["identities"]![0]!["value"]);
         Assert.Empty(me["spaces"]!.AsArray());
+        Assert.Equal("https://{slug}." + Apex + "/base", (string?)me["tenantUrl"]);
+        // The account pages are the WebUI build's fixed static files, served signed in or not.
+        var page = await Account("/?error=not_a_member");
+        Assert.Equal(200, page.Status);
+        Assert.Contains("./accounts/accounts.js", page.Text);
+        Assert.Equal(200, (await Account("/accounts/accounts.js")).Status);
+        Assert.Equal(200, (await Account("/accounts/accounts.css")).Status);
+        Assert.Equal(404, (await Account("/accounts/index.html")).Status);
+        Assert.Equal(404, (await Call(accountsPort, Tenant, "GET", "/")).Status);
         Assert.Equal(403, (await Call(accountsPort, Apex, "POST", "/api/applications", alice, "{}")).Status);
         Assert.Equal(403, (await Call(accountsPort, Apex, "POST", "/api/signout", alice, origin: "https://" + Tenant)).Status);
         Assert.Equal(400, (await Submit(alice, "preview")).Status);

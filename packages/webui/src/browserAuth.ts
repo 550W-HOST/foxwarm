@@ -18,6 +18,12 @@ export function writeBrowserAuthCookie(token: string) {
   document.cookie = `${cookieName}=${encodeURIComponent(token)}; path=${browserAuthPath()}; max-age=31536000; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`
 }
 
+/** Removes this deployment's sign-in from the browser: the cookie at the same path and the stored copy. */
+export function clearBrowserAuth() {
+  document.cookie = `${cookieName}=; path=${browserAuthPath()}; max-age=0; SameSite=Lax${location.protocol === 'https:' ? '; Secure' : ''}`
+  try { localStorage.removeItem(cookieName) } catch { /* Storage is optional. */ }
+}
+
 export function existingBrowserAuthToken(): string | null {
   try {
     const entry = document.cookie.split(';').map(value => value.trim()).find(value => value.startsWith(`${cookieName}=`))

@@ -117,6 +117,13 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Provider grant / quota | Provider 授权 / 配额 | Proposed |
 | Journal (hosted model request records) | 模型请求记录 | Coordinator decision |
 | Hot / busy Sessions (operator console) | 已加载会话 / 运行中会话 | Proposed |
+| Space (a Foxwarm Cloud tenant, as its users see it) | 空间 | Proposed |
+| Account (Foxwarm Cloud sign-in) | 账号 | Proposed |
+| Member / invitation (of a space) | 成员 / 邀请 | Proposed |
+| Application (for a space) / pending | 申请 / 待审核 | Proposed |
+| Approve / reject (an application) | 批准 / 驳回 | Proposed, as for Nodes and approval requests |
+| Sign out | 退出登录 | Existing operator console copy |
+| Continue with GitHub | 使用 GitHub 继续 | Proposed |
 
 ## Style
 

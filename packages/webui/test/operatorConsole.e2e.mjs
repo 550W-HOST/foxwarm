@@ -194,6 +194,24 @@ function operatorFixture() {
       res.end('{}')
       return
     }
+    // Application review, when this run enables it; otherwise the route is absent (404).
+    if (op.applications && path === 'applications' && req.method === 'GET') {
+      res.end(JSON.stringify(op.applications))
+      return
+    }
+    const decision = op.applications && req.method === 'POST' && /^applications\/([^/]+)\/(approve|reject)$/.exec(path)
+    if (decision) {
+      const application = op.applications.find((item) => item.id === decision[1])
+      if (op.refuseDecision) {
+        res.writeHead(409)
+        res.end(JSON.stringify({ error: op.refuseDecision }))
+        return
+      }
+      application.state = decision[2] === 'approve' ? 'approved' : 'rejected'
+      application.decidedAt = '2026-12-13T10:00:00Z'
+      res.end(JSON.stringify({ id: application.id, slug: application.slug, state: application.state, tenantId: decision[2] === 'approve' ? 7 : null }))
+      return
+    }
     res.writeHead(404)
     res.end()
   }
@@ -693,5 +711,84 @@ test('operator console works behind a same-origin cookie SSO gateway that still 
     await browser?.close()
     await close(gateway.server)
     await close(idp.server)
+  }
+})
+
+test('operator console reviews applications: pending first, approve and reject with confirmation, errors as received', async () => {
+  const op = operatorFixture()
+  const applicant = (name, login) => ({ id: login, displayName: name, avatarUrl: null, identities: [{ provider: 'github', value: login, emailVerified: false }] })
+  op.applications = [
+    { id: 'app-1', account: applicant('Alice Example', 'alice'), slug: 'reading-group', note: 'A shared space for our reading group.', state: 'pending', createdAt: '2026-12-13T09:30:00Z', decidedAt: null, tenantId: null },
+    { id: 'app-2', account: { ...applicant(null, 'bob@example.test'), identities: [{ provider: 'google', value: 'bob@example.test', emailVerified: true }] }, slug: 'bobs-lab', note: '', state: 'pending', createdAt: '2026-12-13T08:00:00Z', decidedAt: null, tenantId: null },
+    { id: 'app-3', account: applicant('Carol', 'carol'), slug: 'old-name', note: '', state: 'rejected', createdAt: '2026-12-10T08:00:00Z', decidedAt: '2026-12-11T08:00:00Z', tenantId: null },
+  ]
+  const { server, origin } = await listen(op.handle)
+  let browser
+  try {
+    browser = await launch()
+    for (const [locale, messages, width] of [['en', en, 1100], ['en', en, 390], ['zh-CN', zh, 1100], ['zh-CN', zh, 390]]) {
+      const page = await browser.newPage()
+      await page.setViewport(width < 700 ? { width, height: 844, isMobile: true, hasTouch: true } : { width, height: 900 })
+      await page.evaluateOnNewDocument((value) => localStorage.setItem('foxwarm_locale_v1', value), locale)
+      await signIn(page, origin)
+      assert.equal(await page.$eval('#showApplications', (e) => e.hidden), false)
+      await page.click('#showApplications')
+      assert.equal(await page.$eval('#tenants', (e) => e.hidden), true)
+      assert.equal(await page.$eval('#detail', (e) => e.hidden), true)
+      assert.deepEqual(await page.$$eval('#applicationRows tr', (rows) => rows.map((row) => row.dataset.application)), ['app-1', 'app-2', 'app-3'])
+      assert.equal(await page.$eval('[data-application="app-1"] td:nth-child(2)', (e) => e.textContent), 'reading-group.tenants.example')
+      assert.equal(await page.$eval('[data-application="app-2"] .account span', (e) => e.textContent), 'Google · bob@example.test')
+      assert.equal(await page.$('[data-application="app-3"] button'), null)
+      assert.match(await page.$eval('[data-application="app-3"] td:nth-child(5)', (e) => e.textContent), new RegExp('^' + messages.text('operator.applications.rejected')))
+      await screenshot(page, `operator-applications-${width < 700 ? 'mobile' : 'desktop'}-${locale}`)
+      await page.evaluate(() => localStorage.clear())
+      await page.close()
+    }
+
+    const page = await browser.newPage()
+    await page.setViewport({ width: 1100, height: 900 })
+    await signIn(page, origin)
+    await page.click('#showApplications')
+    // A dismissed confirmation sends nothing.
+    let question
+    page.once('dialog', (dialog) => { question = dialog.message(); void dialog.dismiss() })
+    await page.click('[data-application="app-1"] button.primary')
+    assert.equal(question, en.text('operator.applications.approveConfirm', { slug: 'reading-group', account: 'Alice Example' }))
+    assert.equal(lastRequest(op, 'POST', '/approve'), undefined)
+    // A refused decision shows the operator's error as received and leaves the row pending.
+    op.refuseDecision = 'The slug reading-group is no longer available.'
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.click('[data-application="app-1"] button.primary')
+    await noticeIs(page, 'The slug reading-group is no longer available.')
+    op.refuseDecision = null
+    page.once('dialog', (dialog) => dialog.accept())
+    await page.click('[data-application="app-1"] button.primary')
+    await noticeIs(page, en.text('operator.applications.approvedNotice', { slug: 'reading-group' }))
+    assert.equal(op.applications[0].state, 'approved')
+    assert.equal(await page.$('[data-application="app-1"] button'), null)
+    page.once('dialog', (dialog) => { question = dialog.message(); void dialog.accept() })
+    await page.click('[data-application="app-2"] button:not(.primary)')
+    assert.equal(question, en.text('operator.applications.rejectConfirm', { slug: 'bobs-lab', account: 'bob@example.test' }))
+    await noticeIs(page, en.text('operator.applications.rejectedNotice', { slug: 'bobs-lab' }))
+    assert.equal(op.applications[1].state, 'rejected')
+    await screenshot(page, 'operator-applications-decided-desktop-en')
+  } finally {
+    await browser?.close()
+    await close(server)
+  }
+})
+
+test('operator console without application review hides the view', async () => {
+  const op = operatorFixture()
+  const { server, origin } = await listen(op.handle)
+  let browser
+  try {
+    browser = await launch()
+    const page = await browser.newPage()
+    await signIn(page, origin)
+    assert.equal(await page.$eval('#showApplications', (e) => e.hidden), true)
+  } finally {
+    await browser?.close()
+    await close(server)
   }
 })

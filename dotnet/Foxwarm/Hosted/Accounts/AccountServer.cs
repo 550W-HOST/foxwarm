@@ -11,7 +11,7 @@ using Microsoft.Extensions.Logging;
 
 namespace Foxwarm.Hosted.Accounts;
 
-internal sealed class AccountServer(AccountSite site, AccountStore store, Dictionary<string, AccountOAuth> providers)
+internal sealed class AccountServer(AccountSite site, AccountStore store, Dictionary<string, AccountOAuth> providers, HttpAssets? assets = null, string? pagePrefix = null)
 {
     private const string SessionCookie = "__Host-foxwarm_account";
     private const string FlowCookie = "__Host-foxwarm_oauth";
@@ -47,7 +47,10 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
                 new EgressHandlerOptions { UseCookies = false, AllowAutoRedirect = false }, timeout: TimeSpan.FromSeconds(15));
             client.MaxResponseContentBufferSize = 256 * 1024;
             var providers = new[] { "github", "google" }.ToDictionary(name => name, name => AccountOAuth.Load(name, settings, site.Origin, client));
-            var server = new AccountServer(site, store, providers);
+            // The pages are fixed static files from the WebUI distribution, like the operator console.
+            var dist = HttpAssets.WebUiDirectory(HostPaths.Capture());
+            var server = new AccountServer(site, store, providers,
+                dist is null ? null : new HttpAssets(Path.GetDirectoryName(dist)!), Path.GetFileName(dist) + "/accounts/");
             var builder = WebApplication.CreateSlimBuilder();
             builder.Logging.ClearProviders();
             builder.WebHost.UseKestrel(options =>
@@ -102,6 +105,19 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
             || (request.Host.Port ?? 443) != site.Origin.Port)
         {
             response.StatusCode = 404;
+            return;
+        }
+        if (request.Method is "GET" or "HEAD" && Page(request.Path.Value) is { } page)
+        {
+            if (assets is null)
+            {
+                response.StatusCode = 404;
+                return;
+            }
+            // Avatars come from the identity providers' image hosts; the favicon is a data URL.
+            response.Headers.ContentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src https: data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+            response.Headers.XContentTypeOptions = "nosniff";
+            await assets.ServeAsync(context, pagePrefix + page);
             return;
         }
         try
@@ -201,6 +217,14 @@ internal sealed class AccountServer(AccountSite site, AccountStore store, Dictio
             default: return Results.NotFound();
         }
     }
+
+    private static string? Page(string? path) => path switch
+    {
+        "/" => "index.html",
+        "/accounts/accounts.js" => "accounts.js",
+        "/accounts/accounts.css" => "accounts.css",
+        _ => null,
+    };
 
     internal static IResult Json(JsonObject value, int status = 200) => Results.Content(value.ToJsonString(), "application/json", statusCode: status);
 }

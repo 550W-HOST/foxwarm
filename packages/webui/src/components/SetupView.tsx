@@ -1,7 +1,7 @@
 import MobilePageHeader from './MobilePageHeader'
 import ContextMenu from './ContextMenu'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, Bot, CheckCircle2, KeyRound, Palette, Plug, RefreshCw, Settings, ShieldCheck, SlidersHorizontal, XCircle } from 'lucide-react'
+import { Bell, Bot, CheckCircle2, KeyRound, Palette, Plug, RefreshCw, Settings, ShieldCheck, SlidersHorizontal, Users, XCircle } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { buildModelSetupYaml, defaultModelsYaml, formFromPreset, readModelSetupForm, validateModelSetupForm, type ModelSetupForm } from '../setupModels'
 import ModelSetupFormPanel from './ModelSetupFormPanel'
@@ -23,6 +23,7 @@ import PlatformModelsSection from './PlatformModelsSection'
 import { loadPlatformUsage, type PlatformUsage } from '../platformUsage'
 import { useI18n } from '../i18n/react'
 import SetupLoadState from './SetupLoadState'
+import MembersPanel from './MembersPanel'
 import { preloadYamlEditor } from '../codeEditor/loader'
 
 type SetupStatus = {
@@ -119,9 +120,21 @@ function StatusPill({ ok, label }: { ok: boolean; label: string }) {
 }
 
 type SaveResult = { kind: 'success' | 'error'; message: string }
-export type SetupTab = 'appearance' | 'models' | 'config' | 'authorization' | 'mcp' | 'secrets' | 'notifications'
+export type SetupTab = 'appearance' | 'models' | 'config' | 'authorization' | 'mcp' | 'secrets' | 'notifications' | 'members'
 type ModelsView = 'form' | 'yaml'
-const SETUP_TABS: SetupTab[] = ['appearance', 'models', 'config', 'authorization', 'mcp', 'secrets', 'notifications']
+const SETUP_TABS: SetupTab[] = ['appearance', 'models', 'config', 'authorization', 'mcp', 'secrets', 'notifications', 'members']
+
+/** Whether this space signs in through accounts (hosted), which makes Setup › Members available. */
+async function loadAccountsEnabled(): Promise<boolean> {
+  try {
+    const response = await fetch(`${API_BASE_PATH}/auth/methods`, { cache: 'no-store' })
+    if (!response.ok) return false
+    const methods = await response.json()
+    return typeof methods?.accountsUrl === 'string' && Array.isArray(methods.providers) && methods.providers.length > 0
+  } catch {
+    return false
+  }
+}
 
 function SaveFeedback({ section, result }: { section: 'models' | 'config'; result: SaveResult | null }) {
   if (!result) return null
@@ -209,6 +222,15 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const secretsTabRef = useRef<HTMLButtonElement | null>(null)
   const authorizationTabRef = useRef<HTMLButtonElement | null>(null)
   const mcpTabRef = useRef<HTMLButtonElement | null>(null)
+  const membersTabRef = useRef<HTMLButtonElement | null>(null)
+  const [membersAvailable, setMembersAvailable] = useState(false)
+  const setupTabs = membersAvailable ? SETUP_TABS : SETUP_TABS.filter(tab => tab !== 'members')
+  useEffect(() => {
+    if (forced) return
+    let active = true
+    void loadAccountsEnabled().then(enabled => { if (active) setMembersAvailable(enabled) })
+    return () => { active = false }
+  }, [forced])
   const rawModelsYamlRef = useRef(rawModelsYaml)
   const configYamlRef = useRef(configYaml)
   const modelsRevisionRef = useRef(0)
@@ -346,18 +368,18 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
 
   const activateTab = (tab: SetupTab, focus = false) => {
     setActiveTab(tab)
-    if (focus) requestAnimationFrame(() => ({ models: modelsTabRef, config: configTabRef, authorization: authorizationTabRef, mcp: mcpTabRef, appearance: appearanceTabRef, secrets: secretsTabRef, notifications: notificationsTabRef })[tab].current?.focus())
+    if (focus) requestAnimationFrame(() => ({ models: modelsTabRef, config: configTabRef, authorization: authorizationTabRef, mcp: mcpTabRef, appearance: appearanceTabRef, secrets: secretsTabRef, notifications: notificationsTabRef, members: membersTabRef })[tab].current?.focus())
   }
 
   const handleTabKeyDown = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return
     event.preventDefault()
-    const currentIndex = SETUP_TABS.indexOf(activeTab)
+    const currentIndex = setupTabs.indexOf(activeTab)
     const nextTab = event.key === 'Home'
-      ? SETUP_TABS[0]
+      ? setupTabs[0]
       : event.key === 'End'
-        ? SETUP_TABS[SETUP_TABS.length - 1]
-        : SETUP_TABS[(currentIndex + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + SETUP_TABS.length) % SETUP_TABS.length]
+        ? setupTabs[setupTabs.length - 1]
+        : setupTabs[(currentIndex + (event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1) + setupTabs.length) % setupTabs.length]
     activateTab(nextTab, true)
   }
 
@@ -662,6 +684,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         {key:'mcp',label:'MCP',checked:activeTab==='mcp',selection:'radio',icon:<Plug size={16}/>,onSelect:()=>activateTab('mcp')},
         {key:'secrets',label:'Secrets',checked:activeTab==='secrets',selection:'radio',icon:<KeyRound size={16}/>,onSelect:()=>activateTab('secrets')},
         {key:'notifications',label:'Notifications',checked:activeTab==='notifications',selection:'radio',icon:<Bell size={16}/>,onSelect:()=>activateTab('notifications')},
+        ...(membersAvailable ? [{key:'members',label:t('members.tab'),checked:activeTab==='members',selection:'radio' as const,icon:<Users size={16}/>,onSelect:()=>activateTab('members')}] : []),
         {key:'sep',type:'separator'}, {key:'refresh',label:'Refresh',icon:<RefreshCw size={16}/>,onSelect:refreshSetup},
       ]} />
 
@@ -794,6 +817,22 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
                   <Bell className="h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>Notifications</span>
                 </button>
+                {membersAvailable && <button
+                  ref={membersTabRef}
+                  id="setup-tab-members"
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'members'}
+                  aria-controls="setup-panel-members"
+                  tabIndex={activeTab === 'members' ? 0 : -1}
+                  data-setup-tab="members"
+                  onClick={() => activateTab('members')}
+                  onKeyDown={handleTabKeyDown}
+                  className={`inline-flex min-w-0 items-center gap-2 rounded-t-lg border-b-2 px-4 py-3 text-sm font-medium transition-colors ${activeTab === 'members' ? 'border-fw-accent-border text-fw-accent' : 'border-transparent text-fw-text hover:bg-fw-hover hover:text-fw-text-strong'}`}
+                >
+                  <Users className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{t('members.tab')}</span>
+                </button>}
               </div>
             </div>
 
@@ -832,6 +871,12 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
                 {activeTab === 'notifications' && <NotificationSettings />}
               </div>
             </section>
+
+            {membersAvailable && <section id="setup-panel-members" role="tabpanel" aria-labelledby="setup-tab-members" data-setup-section="members" hidden={activeTab !== 'members'} className="min-h-0 flex-1 overflow-y-auto p-4 md:p-5">
+              <div className="mx-auto w-full max-w-5xl">
+                {activeTab === 'members' && <MembersPanel refreshRequest={panelRefreshRequest} />}
+              </div>
+            </section>}
 
             <section id="setup-panel-config" role="tabpanel" aria-labelledby="setup-tab-config" data-setup-section="config" hidden={activeTab !== 'config'} className={`${activeTab === 'config' ? 'flex' : 'hidden'} min-h-0 flex-1 flex-col overflow-y-auto p-4 md:p-5`}>
               {!status ? <SetupLoadState error={loading ? null : error} onRetry={() => void loadStatus()} /> : <>

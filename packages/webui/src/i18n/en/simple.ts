@@ -21,6 +21,8 @@ export default {
   'simple.menu.switchToFull': 'Switch to full mode',
   'simple.menu.switchToSimple': 'Switch to simple mode',
   'simple.menu.switchFailed': 'The mode could not be changed.',
+  'simple.menu.signOut': 'Sign out',
+  'simple.menu.signOutFailed': 'Couldn’t sign out. Try again.',
   'simple.background.title': 'Working in the background',
   'simple.background.untitled': 'Untitled work',
   'simple.background.finished': '{count} finished',

@@ -15,6 +15,15 @@
     </div>
     <section class="login-panel" aria-labelledby="login-title">
       <h1 id="login-title"></h1>
+      <div class="login-status" id="grantStatus" role="status" hidden>
+        <span class="login-status-spinner" aria-hidden="true"><!-- foxwarm-login-spinner --></span><span id="grantStatusText"></span>
+      </div>
+      <div class="login-providers" id="providers" hidden>
+        <div class="login-error" id="grantError" role="alert" aria-live="polite"></div>
+        <a class="login-provider" id="providerGithub"><!-- foxwarm-login-github --><span id="providerGithubLabel"></span></a>
+        <a class="login-provider" id="providerGoogle"><!-- foxwarm-login-google --><span id="providerGoogleLabel"></span></a>
+        <button class="login-alternate" id="showToken" type="button" aria-controls="loginForm" aria-expanded="false"></button>
+      </div>
       <form id="loginForm">
         <label for="token"></label>
         <div class="login-token-field" id="tokenField">

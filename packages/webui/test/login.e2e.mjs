@@ -5,12 +5,15 @@ import { readFile, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import puppeteer from 'puppeteer-core'
+import { catalog } from './i18nCatalog.mjs'
 
 let browser, server, origin, html
 let status = 200, held = null, disconnect = false
 const requests = []
 const coldRequests = []
 let coldAuthStatus = 200, coldAlwaysLogin = false
+// A hosted tenant with account sign-in: methods published, grants exchanged for a login.
+const hosted = { grants: [], grantStatus: 200, held: null, methods: { accountsUrl: 'https://cloud.example.test', tenant: 'alpha', providers: ['github', 'google'] } }
 before(async () => {
   html = await readFile(new URL('../public/login.html', import.meta.url), 'utf8')
   server = createServer(async (req, res) => {
@@ -27,6 +30,18 @@ before(async () => {
       }
       res.writeHead(200, { 'Content-Type': 'text/html' })
       res.end(req.url === '/cold/' ? (hasCookie && !coldAlwaysLogin ? '<h1>Signed in</h1>' : html) : 'probe'); return
+    }
+    if (req.url.startsWith('/hosted/')) {
+      if (req.url === '/hosted/api/auth/methods') { res.writeHead(200, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(hosted.methods)); return }
+      if (req.url === '/hosted/api/auth' && req.method === 'POST') {
+        let body = ''; for await (const chunk of req) body += chunk
+        hosted.grants.push(JSON.parse(body))
+        if (hosted.held) await hosted.held
+        res.writeHead(hosted.grantStatus, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        res.end(JSON.stringify(hosted.grantStatus === 200 ? { success: true, loginToken: 'fwlogin_synthetic', return: hosted.return ?? '' } : { code: 'invalid_grant', error: 'invalid_grant' })); return
+      }
+      if (req.url.split('?')[0].endsWith('/login.html') || req.url.startsWith('/hosted/preview-enter')) { res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(html); return }
+      res.writeHead(200, { 'Content-Type': 'text/html' }); res.end(`<h1>Signed in</h1>`); return
     }
     if (req.url.endsWith('/api/auth')) {
       let body = ''; for await (const chunk of req) body += chunk
@@ -87,7 +102,10 @@ test('standalone login has real fox artwork, inherited light/dark themes and usa
       })
       assert.deepEqual(geometry, { overflow: false, controls: true, top: true })
       assert.deepEqual(await page.$$eval('.fw-fox-cub path', paths => paths.map(p => p.getAttribute('d')).sort()), ['back','haunch','tailTop','tailTip','head','chest','eyeLeft','eyeRight'].map(key => drawing.paths[key]).sort())
-      assert.ok(traffic.every(url => url === `${origin}/nested/login.html` || url.startsWith('data:')), 'login needs no unauthenticated app assets or API prefetch')
+      // The only request is the public sign-in method discovery; file mode answers 404 and keeps the token form.
+      assert.ok(traffic.every(url => url === `${origin}/nested/login.html` || url === `${origin}/nested/api/auth/methods` || url.startsWith('data:')), 'login needs no unauthenticated app assets or API prefetch')
+      assert.equal(await page.$eval('#providers', el => el.hidden), true)
+      assert.equal(await page.$eval('#loginForm', el => el.hidden), false)
       if ((options.height || 800) > 500) await screenshot(page, `login-${options.mode || 'light'}-${options.width || 1200}`)
       await page.$eval('#token', input => input.scrollIntoView({ block: 'center' }))
       assert.equal(await page.$eval('#token', el => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight }), true)
@@ -301,3 +319,85 @@ test('Chinese sign-in follows the browser-local choice through the hosted token 
     assert.equal(await page.$eval('#issuedToken', el => el.value), 'returned-tenant-token')
   } finally { await context.close() }
 })
+
+
+test('published account sign-in puts provider buttons first and keeps the token form behind a secondary action', async () => {
+  for (const [options, locale] of [[{}, 'en'], [{ width: 390, height: 844 }, 'en'], [{}, 'zh-CN'], [{ width: 390, height: 844 }, 'zh-CN']]) {
+    const { context, page } = await pageFor(options)
+    try {
+      if (locale !== 'en') await page.evaluateOnNewDocument(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+      await page.goto(`${origin}/hosted/login.html`)
+      await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
+      const links = await page.$$eval('.login-provider', items => items.map(link => link.href))
+      assert.deepEqual(links.map(link => { const url = new URL(link); return [url.origin + url.pathname, Object.fromEntries(url.searchParams)] }), ['github', 'google'].map(provider =>
+        ['https://cloud.example.test/signin', { provider, tenant: 'alpha', host: new URL(origin).host }]))
+      assert.equal(await page.$eval('#loginForm', el => el.hidden), true)
+      assert.equal(await page.$eval('#showToken', el => el.getAttribute('aria-expanded')), 'false')
+      const geometry = await page.evaluate(() => [...document.querySelectorAll('.login-provider, #showToken')].every(el => { const r = el.getBoundingClientRect(); return r.height >= 44 && r.left >= 0 && r.right <= innerWidth }))
+      assert.equal(geometry, true)
+      await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
+      await screenshot(page, `login-accounts-${options.width || 1200}-${locale}`)
+      await page.click('#showToken')
+      assert.equal(await page.$eval('#loginForm', el => el.hidden), false)
+      assert.equal(await page.$eval('#token', el => document.activeElement === el), true)
+      assert.equal(await page.$eval('#showToken', el => el.hidden), true)
+      await screenshot(page, `login-accounts-token-${options.width || 1200}-${locale}`)
+    } finally { await context.close() }
+  }
+})
+
+test('a preview entry asks the account origin to return to the preview', async () => {
+  const { context, page } = await pageFor()
+  try {
+    await page.goto(`${origin}/hosted/preview-enter?port=8080`)
+    await page.waitForFunction(() => document.body.dataset.methods === 'accounts')
+    const link = new URL(await page.$eval('#providerGithub', a => a.href))
+    assert.equal(link.searchParams.get('return'), '/hosted/preview-enter?port=8080')
+  } finally { await context.close() }
+})
+
+test('a sign-in grant is exchanged once, stored like token sign-in and removed from the address', async () => {
+  const { context, page } = await pageFor()
+  let release; hosted.held = new Promise(resolve => { release = resolve })
+  try {
+    hosted.grants.length = 0
+    hosted.return = '/hosted/session?x=1'
+    await page.goto(`${origin}/hosted/login.html#grant=synthetic-grant`)
+    await page.waitForFunction(() => !document.querySelector('#grantStatus').hidden)
+    assert.equal(new URL(page.url()).hash, '')
+    assert.equal(await page.$eval('#providers', el => el.hidden), true)
+    assert.equal(await page.$eval('#loginForm', el => el.hidden), true)
+    await screenshot(page, 'login-accounts-grant-pending')
+    release(); hosted.held = null
+    await page.waitForFunction(() => location.pathname === '/hosted/session')
+    assert.equal(new URL(page.url()).search, '?x=1')
+    assert.deepEqual(hosted.grants, [{ grant: 'synthetic-grant' }])
+    assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_token')), 'fwlogin_synthetic')
+    const cookie = (await context.cookies()).find(c => c.name === 'foxwarm_token')
+    assert.deepEqual([cookie.value, cookie.path, cookie.sameSite, cookie.httpOnly], ['fwlogin_synthetic', '/hosted/', 'Lax', false])
+    // Without a stored path the WebUI root follows; a foreign path is never followed.
+    for (const value of ['', '//evil.example/x']) {
+      hosted.return = value
+      await page.goto(`${origin}/hosted/login.html#grant=again`)
+      await page.waitForFunction(() => location.pathname === '/hosted/')
+    }
+  } finally { release(); hosted.held = null; hosted.return = undefined; await context.close() }
+})
+
+test('an expired or used grant says so and offers the providers again', async () => {
+  for (const locale of ['en', 'zh-CN']) for (const width of [1200, 390]) {
+    const { context, page } = await pageFor({ width, height: width < 701 ? 844 : 800 })
+    try {
+      await page.evaluateOnNewDocument(value => localStorage.setItem('foxwarm_locale_v1', value), locale)
+      hosted.grantStatus = 401
+      await page.goto(`${origin}/hosted/login.html#grant=used-grant`)
+      await page.waitForFunction(() => document.querySelector('#grantError').textContent !== '')
+      assert.equal(await page.$eval('#grantError', el => el.textContent), (await catalog('login', locale)).text('login.grantExpired'))
+      assert.equal(await page.$eval('#providers', el => el.hidden), false)
+      assert.equal(await page.evaluate(() => localStorage.getItem('foxwarm_token')), null)
+      await page.waitForFunction(() => document.getAnimations().filter(a => a.effect?.getTiming().iterations !== Infinity).every(a => a.playState === 'finished'))
+      await screenshot(page, `login-accounts-grant-expired-${width}-${locale}`)
+    } finally { hosted.grantStatus = 200; await context.close() }
+  }
+})
+

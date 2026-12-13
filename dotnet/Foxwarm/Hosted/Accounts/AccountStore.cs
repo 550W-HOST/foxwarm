@@ -97,6 +97,8 @@ internal sealed class AccountStore(PgDatabase database, AccountSite site)
         var result = JsonNode.Parse((string)(await Scalar(tx, sql, ct, account))!)!.AsObject();
         foreach (var space in result["spaces"]!.AsArray())
             space!["url"] = site.Primary((string)space["slug"]!).AbsoluteUri;
+        // The application form shows the address a requested name gets.
+        result["tenantUrl"] = site.Template;
         return result;
     }, token);
 
