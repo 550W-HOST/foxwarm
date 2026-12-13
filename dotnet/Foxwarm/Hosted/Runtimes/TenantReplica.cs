@@ -55,6 +55,7 @@ internal sealed record TenantReplicaOptions(
     internal Previews.PreviewDomain? PreviewDomain { get; init; }
 
     internal string? OperatorHostname { get; init; }
+    internal Uri? AccountsOrigin { get; init; }
 
     internal string? ScratchRoot { get; init; }
 
@@ -113,7 +114,7 @@ internal sealed class TenantReplica
         options.Timings.Validate();
         this.options = options;
         this.app = app;
-        hostnames = new HostnameDirectory(app, previewDomain: options.PreviewDomain);
+        hostnames = new HostnameDirectory(app, previewDomain: options.PreviewDomain, accountsHost: options.AccountsOrigin?.IdnHost);
         this.connectionString = connectionString;
         this.factory = factory;
         this.log = log;
@@ -287,7 +288,7 @@ internal sealed class TenantReplica
         var database = new TenantDb(app, context.Grant.TenantId, context.Grant.Epoch, maxInFlight: context.Grant.DbStatements ?? options.MaxInFlight);
         context.Fence.Attach(database);
         var slug = context.Generation.Tenant;
-        var server = new TenantServer(options.PublicUrl(slug), hostnames, context.Grant.TenantId) { Slug = slug };
+        var server = new TenantServer(options.PublicUrl(slug), hostnames, context.Grant.TenantId) { Slug = slug, AccountsOrigin = options.AccountsOrigin };
         var built = Interlocked.Read(ref operatorVersion);
         var runtime = await factory(new(context, database, server), token).ConfigureAwait(false);
         var wakeups = runtime is MainHostRuntime main ? new Autonomous.RuntimeWakeups(main.Host.Sessions, database) : null;
@@ -743,7 +744,7 @@ internal sealed record HostTenant(string Slug, int Id);
 /// nor trusted: it is repeated. Expired entries are evicted, and entries for unknown hosts are
 /// bounded. It routes only; suspension and deletion are the lease row's.
 /// </summary>
-internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock = null, Previews.PreviewDomain? previewDomain = null)
+internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock = null, Previews.PreviewDomain? previewDomain = null, string? accountsHost = null)
 {
     internal static readonly TimeSpan Lifetime = TimeSpan.FromSeconds(30);
 
@@ -803,7 +804,8 @@ internal sealed class HostnameDirectory(PgDatabase database, Func<long>? clock =
 
     internal bool ReservedForPreviews(string host) => previewDomain?.Contains(host) == true;
 
-    private string? RouteKey(string host) => !ReservedForPreviews(host) ? "host:" + Key(host)
+    private string? RouteKey(string host) => Key(host) == accountsHost ? null
+        : !ReservedForPreviews(host) ? "host:" + Key(host)
         : previewDomain!.Parse(host, hosted: true) is { Slug: { } slug } ? "slug:" + slug : null;
 
     internal bool TryCached(string host, out HostTenant? tenant)

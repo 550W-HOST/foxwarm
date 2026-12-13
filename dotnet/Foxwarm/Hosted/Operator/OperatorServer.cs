@@ -48,7 +48,10 @@ internal sealed record OperatorListener(Uri Origin, IPEndPoint Endpoint, Deploym
         string? hostname = null, JsonObject? limits = null, JsonObject? grants = null)
     {
         if (!TenantSlugs.IsValid(slug)) throw new OperatorProblem(400, "Tenant slug must be " + TenantSlugs.Rule + ".");
+        if (TenantSlugs.Reserved(slug)) throw new OperatorProblem(400, "That tenant slug is reserved.");
         var primary = CheckHostname(slug, hostname);
+        if (Previews.PreviewDomain.Read(Deployment.Root)?.Contains(primary) == true)
+            throw new OperatorProblem(400, "That tenant slug is reserved for previews.");
         limits ??= Deployment.DefaultLimits;
         TenantLimits.RequireKnown(limits);
         var validator = new Providers.ProviderGrants(Deployment);
@@ -136,7 +139,8 @@ internal static class OperatorServer
         var grantRoute = segments is ["tenants", _, "provider-grants"] && request.Method is "GET" or "PUT" or "DELETE";
         var domainRoute = (request.Method, segments) is ("GET" or "POST", ["tenants", _, "domains"])
             or ("POST", ["tenants", _, "domains", _, "verify"]) or ("DELETE", ["tenants", _, "domains", _]);
-        if (!domainRoute && !grantRoute && (request.Method, segments) is not ("GET", ["defaults"] or ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
+        var applicationRoute = (request.Method, segments) is ("GET", ["applications"]) or ("POST", ["applications", _, "approve" or "reject"]);
+        if (!applicationRoute && !domainRoute && !grantRoute && (request.Method, segments) is not ("GET", ["defaults"] or ["placement"] or ["deletions"] or ["tenants"] or ["tenants", _] or ["profiles", _, "ceiling"])
             and not ("POST", ["replicas", "drain"] or ["tenants"] or ["tenants", _, "rotate" or "rotate-dek" or "collect-blobs" or "suspend" or "resume" or "move" or "release"]) and not ("DELETE", ["tenants", _]) and not ("PATCH", ["tenants", _]) and not ("PUT", ["profiles", _, "ceiling"]))
         {
             response.StatusCode = 404;
@@ -168,6 +172,13 @@ internal static class OperatorServer
                     result = await store.VerifyDomainAsync(listener, slug, hostnameToVerify, ct); break;
                 case ("DELETE", ["tenants", var slug, "domains", var hostnameToRemove]):
                     result = await store.RemoveDomainAsync(slug, hostnameToRemove, ct); break;
+                case ("GET", ["applications"]):
+                    result = await store.ApplicationsAsync(request.Query["state"].ToString(), ct);
+                    break;
+                case ("POST", ["applications", var application, "approve" or "reject"]):
+                    if (!Guid.TryParseExact(application, "D", out var applicationId)) throw new OperatorProblem(400, "Invalid application ID.");
+                    result = await store.DecideAsync(applicationId, segments[2] == "approve", listener, ct);
+                    break;
                 case ("GET", ["deletions"]): result = await store.ReadDeletionsAsync(ct); break;
                 case ("GET", ["tenants", var slug, "provider-grants"]): result = await store.ReadGrantsAsync(slug, ct); break;
                 case ("PUT" or "DELETE", ["tenants", var slug, "provider-grants"]):

@@ -26,6 +26,7 @@ internal sealed record DeploymentConfiguration(
 )
 {
     internal const string Variable = "FOXWARM_DEPLOYMENT_CONFIG";
+    internal Uri? AccountsOrigin { get; init; }
     internal PlatformModels? Platform { get; init; }
     internal PlatformVectorSettings? PlatformVector { get; init; }
     internal JsonObject DefaultLimits { get; init; } = new();
@@ -88,19 +89,19 @@ internal sealed record DeploymentConfiguration(
     private static string Expand(string template, string slug) =>
         template.Replace(SlugPlaceholder, slug, StringComparison.Ordinal);
 
-    internal static DeploymentConfiguration Load(string path)
+    internal static DeploymentConfiguration Load(string path) => Parse(ReadText(path));
+
+    internal static string ReadText(string path)
     {
-        string text;
         try
         {
-            text = File.ReadAllText(path, new UTF8Encoding(false, true));
+            return File.ReadAllText(path, new UTF8Encoding(false, true));
         }
         catch (Exception error)
             when (error is IOException or UnauthorizedAccessException or DecoderFallbackException)
         {
             throw new HostedBootstrapException($"{Variable} can't be read: {error.Message}");
         }
-        return Parse(text);
     }
 
     internal static DeploymentConfiguration Parse(string text)
@@ -109,6 +110,8 @@ internal sealed record DeploymentConfiguration(
         {
             var root = ConfigurationYaml.Parse(text.TrimStart('\uFEFF'), "deployment configuration");
             AppConfigurationSplit.RequireDeploymentDocument(root);
+            var accountsOrigin = root.ContainsKey("accounts") ? Accounts.AccountSite.Read(root).Origin : null;
+            root.Remove("accounts");
             // A template is valid when its expansion is: the placeholder stands for a DNS label.
             var validated = root;
             if (SessionWait.Text(root["url"]) is { } url && url.Contains(SlugPlaceholder, StringComparison.Ordinal))
@@ -128,7 +131,7 @@ internal sealed record DeploymentConfiguration(
                 RequiredHealthPort(root),
                 BlobSettings.Parse(root["blobs"]),
                 Foxwarm.Net.EgressRules.Parse(root["egress"])
-            ) { Platform = platform, PlatformVector = platformVector };
+            ) { Platform = platform, PlatformVector = platformVector, AccountsOrigin = accountsOrigin };
             if (root["operator"] is JsonObject op && op.TryGetPropertyValue("tenantDefaults", out var rawDefaults))
             {
                 if (rawDefaults is not JsonObject groups || groups.Any(p => p.Key is not ("limits" or "grants") || p.Value is not JsonObject))

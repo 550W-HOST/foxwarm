@@ -65,6 +65,11 @@ internal static partial class TenantSlugs
 {
     internal const string Rule = "a DNS label: lowercase letters, digits and inner hyphens, at most 63 characters";
 
+    // Reserved at creation only. Existing DNS labels still route and can be administered.
+    internal static bool Reserved(string name) => name is "www" or "api" or "auth" or "accounts" or "account"
+        or "admin" or "operator" or "preview" or "status" or "mail" or "cloud" or "app" or "docs" or "help"
+        or "support" or "login" or "signin" or "signup";
+
     internal static bool IsValid(string name) => Pattern().IsMatch(name);
 
     [System.Text.RegularExpressions.GeneratedRegex("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\\z")]

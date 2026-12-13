@@ -68,6 +68,7 @@ internal sealed class TenantServer : IServer
     }
 
     internal Func<string, CancellationToken, Task<bool>>? OwnsHostname { get; }
+    internal Uri? AccountsOrigin { get; init; }
     internal string? Slug { get; init; }
     internal int TenantId { get; }
     internal Uri PublicUrl { get; }

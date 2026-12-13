@@ -16,6 +16,7 @@ This module documents current .NET source behavior. Cross-module contracts belon
 - [Installation lock](../units/installation-lock.md): one Main process per data directory.
 - [Hosted database access, schema and fencing](../units/hosted-database.md): the hosted build switch, the transaction helper, migrations and the tenant write fence.
 - [Hosted runtime](../units/hosted-runtime.md): tenant lease, self-fencing, standby forwarding, health and the PostgreSQL storage context.
+- [Hosted accounts](../units/hosted-accounts.md): GitHub and Google sign-in, approved signup, tenant membership and browser credentials.
 - [Hosted operator](../units/hosted-operator.md): separate control-plane process, tenant provisioning, settings, placement observations and first-run credential exchange.
 - [Hosted runtimes host](../units/hosted-runtimes-host.md): placement and eligibility at acquisition, and the replica that serves many tenants on one front.
 - [Hosted timers and wake-ups](../units/hosted-channels-timers.md): release deadlines, scheduled cron handoff and autonomous grant recovery.

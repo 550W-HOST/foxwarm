@@ -148,6 +148,7 @@ public sealed class OperatorProcessTests
                 using var refused=await client.SendAsync(foreign);
                 Assert.Equal(HttpStatusCode.Forbidden,refused.StatusCode);
             }
+            Assert.Empty(JsonNode.Parse(await Cli("--url", origin, "--token-file", tokenFile, "applications", "list", "pending"))!.AsArray());
             var create = new JsonObject { ["slug"] = "alpha", ["profile"] = "hosted", ["primaryHostname"] = "custom.test" };
             Assert.Equal(HttpStatusCode.BadRequest, (await Call(HttpMethod.Post, "/tenants", create)).Status);
             var created = JsonNode.Parse(await Cli("--url", origin, "--token-file", tokenFile, "tenant", "create", "alpha", "hosted", "alpha.test"))!;

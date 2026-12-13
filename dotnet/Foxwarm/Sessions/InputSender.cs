@@ -4,8 +4,8 @@ namespace Foxwarm.Sessions;
 
 /// <summary>
 /// Who sent WebUI input, kept on the committed user message as <c>__meta.sender</c>:
-/// <c>{kind:"administrator"}</c> or <c>{kind:"identity", id}</c>, the shape approval decisions
-/// use. It and the turn initiator on tool rows (<c>__meta.initiator</c>, which can repeat the
+/// <c>{kind:"administrator", accountId?}</c> or <c>{kind:"identity", id}</c>. It and the
+/// turn initiator on tool rows (<c>__meta.initiator</c>, which can repeat the
 /// sender) are administrator-only evidence: scoped WebUI projections and every model-facing
 /// copy of stored messages remove both, wherever the message is nested.
 /// </summary>
@@ -16,6 +16,8 @@ internal static class InputSender
     private static readonly string[] AuditFields = [Field, TurnInitiator.Field];
 
     internal static JsonObject Administrator() => new() { ["kind"] = "administrator" };
+
+    internal static JsonObject Account(string id) => new() { ["kind"] = "administrator", ["accountId"] = id };
 
     internal static JsonObject Identity(string id) => new() { ["kind"] = "identity", ["id"] = id };
 

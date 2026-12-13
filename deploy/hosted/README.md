@@ -51,14 +51,15 @@ Keep the key-encryption key safe and backed up. The tenant's secrets are encrypt
 
 | Command | Use |
 | --- | --- |
-| `db migrate [--app-role <role>] [--operator-role <role>]` | applies schema migrations without creating any tenant; needs the migration URL |
+| `accounts serve` | serves [Cloud accounts](../../docs/code-index/units/hosted-accounts.md) on its own listener with the accounts database role and OAuth client secrets |
+| `db migrate [--app-role <role>] [--operator-role <role>] [--accounts-role <role>]` | applies schema migrations without creating any tenant; needs the migration URL |
 | `db status` | lists applied and pending migrations and which key-encryption key wraps each tenant's data key |
 | `hosted token [--tenant <name>]` | prints the tenant's sign-in token; needs the database URL and the key-encryption key |
 | `hosted import --data-root <dir> …` | copies a stopped file-mode installation into a new tenant |
 | `hosted export --tenant <slug> --data-root <new-dir> [--journal]` | copies a suspended tenant into a standalone installation; see [offline export](../../docs/code-index/units/hosted-export.md#d-hosted-export) |
 | `hosted health [--ready]` | the container health check |
 
-Create three database roles before the first migration: the schema owner, which `db migrate` connects as; the runtime role the replicas use (`foxwarm_app` by default, `NOSUPERUSER NOBYPASSRLS`); and the operator role that owns tenant administration (`foxwarm_operator` by default, also `NOBYPASSRLS`, without a login until the operator surface connects as it). `FOXWARM_APP_ROLE` and `FOXWARM_OPERATOR_ROLE` name other roles. A database keeps the roles it was first migrated with.
+Create four distinct database roles before migration: the schema owner, which `db migrate` connects as; the runtime role the replicas use (`foxwarm_app` by default, `NOSUPERUSER NOBYPASSRLS`); the operator role that owns tenant administration (`foxwarm_operator` by default, also `NOBYPASSRLS`, without a login until the operator surface connects as it); and the accounts role (`foxwarm_accounts`, `NOSUPERUSER NOBYPASSRLS`, `NOLOGIN` until enabling the accounts listener). Existing installations must create that fourth role before upgrading to migration 1302. `FOXWARM_APP_ROLE`, `FOXWARM_OPERATOR_ROLE` and `FOXWARM_ACCOUNTS_ROLE` name other roles. A database keeps the roles it was first migrated with.
 
 A replica exits with 0 after a confirmed shutdown, 75 if it cannot confirm a stop or hand-back, 78 for an incompatible schema or invalid bootstrap settings, and 1 for other startup failures. A tenant that cannot start does not take down other tenants on the same boot.
 

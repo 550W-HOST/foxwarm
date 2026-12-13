@@ -95,6 +95,11 @@ internal sealed class HttpServer
         access.Start();
         WebUiEnabled =
             webUiEnabled ?? HttpServerSettings.Enabled(sessions.Models.ConfigurationOwner);
+#if FOXWARM_HOSTED
+        var accounts = WebUiEnabled && sessions.Storage is Hosted.PostgresStorageContext storage
+            && server is Hosted.Runtimes.TenantServer { AccountsOrigin: { } accountsOrigin, Slug: { } accountSlug } tenant
+            ? new Hosted.Accounts.TenantAccounts(storage.Database, accountsOrigin, accountSlug, tenant.PublicUrl.Port) : null;
+#endif
         var browserCookie = versioned ? null : Convert
             .ToHexString(
                 HMACSHA256.HashData(
@@ -192,10 +197,17 @@ internal sealed class HttpServer
                     || listening == port
                     || app.Urls.Any(url => Uri.TryCreate(url.Replace("*", "localhost").Replace("+", "localhost"), UriKind.Absolute, out var bound) && bound.Port == listening)
             );
+            bool IsCredential(string candidate)
+            {
+#if FOXWARM_HOSTED
+                if (accounts is not null && Hosted.Accounts.TenantAccounts.LooksLikeToken(candidate)) return true;
+#endif
+                return matches(candidate) || WebUiEnabled && accessConfiguration.Authenticate(candidate) is not null;
+            }
             previewHttp = new(
                 previewService,
                 app.Services.GetRequiredService<Yarp.ReverseProxy.Forwarder.IHttpForwarder>(),
-                candidate => matches(candidate) || WebUiEnabled && accessConfiguration.Authenticate(candidate) is not null,
+                IsCredential,
                 credentialRevoked,
                 sessions.Capabilities.Limits?.UploadBytes ?? 1024L * 1024 * 1024
             );
@@ -290,6 +302,9 @@ internal sealed class HttpServer
                     || McpOAuthRoutes.IsPublic(context.Request)
                     || code?.IsCapabilityRequest(context) == true
                     || McpNodeFileDownload.IsRequest(context.Request)
+#if FOXWARM_HOSTED
+                        && (accounts is null || !Hosted.Accounts.TenantAccounts.HasCandidate(context.Request))
+#endif
                     || WebhookHttp.IsRequest(context.Request.Path)
                 )
                 {
@@ -316,6 +331,13 @@ internal sealed class HttpServer
                     await next();
                     return;
                 }
+#if FOXWARM_HOSTED
+                if (accounts is not null && context.Request.Method == "GET" && context.Request.Path == "/api/auth/methods")
+                {
+                    await next();
+                    return;
+                }
+#endif
                 var admin = Authorized(context.Request, matches, browserCookie, out var adminCookie);
 #if FOXWARM_HOSTED
                 if (admin && sessions.Storage.Credentials is Hosted.Postgres.PgInstanceCredentials adminCredential)
@@ -336,7 +358,18 @@ internal sealed class HttpServer
                     });
                 }
 #endif
-                var scoped = !admin && WebUiEnabled ? access.Authenticate(context) : null;
+                BrowserPrincipal? principal = admin ? BrowserPrincipal.Instance : null;
+#if FOXWARM_HOSTED
+                using var login = !admin && accounts is not null ? await accounts.AuthenticateAsync(context) : null;
+                if (login is not null)
+                {
+                    principal = BrowserPrincipal.Account(login.Account);
+                    adminCookie = login.FromCookie;
+                }
+#endif
+                var scoped = principal is null && WebUiEnabled ? access.Authenticate(context) : null;
+                if (scoped is not null) principal = BrowserPrincipal.Identity(scoped.IdentityId);
+                if (principal is not null) context.Features.Set(principal);
                 if ((adminCookie || scoped?.FromCookie == true)
                     && (context.WebSockets.IsWebSocketRequest || context.Request.Method is "POST" or "PUT" or "PATCH" or "DELETE")
                     && !await CookieOriginAllowedAsync(context, cookieOrigin, hosted, ownsHostname, previewDomain))
@@ -345,7 +378,7 @@ internal sealed class HttpServer
                     await context.Response.WriteAsync("Cross-origin request refused.");
                     return;
                 }
-                var valid = admin || scoped is not null;
+                var valid = principal?.Role == "admin" || scoped is not null;
                 var staticEntry =
                     WebUiEnabled
                     && distRoot is not null
@@ -458,6 +491,9 @@ internal sealed class HttpServer
                 await next();
             });
         }
+#if FOXWARM_HOSTED
+        accounts?.Register(app);
+#endif
         if (WebUiEnabled || versioned)
         {
             app.MapPost(
@@ -473,6 +509,10 @@ internal sealed class HttpServer
                     {
                         return Results.BadRequest(new JsonObject { ["error"] = "Invalid JSON" });
                     }
+#if FOXWARM_HOSTED
+                    if (accounts is not null && body is { Count: 1 } && SessionWait.Text(body["grant"]) is { } grant)
+                        return await accounts.RedeemAsync(context, grant);
+#endif
                     if (
                         body is null
                         || body.Count != 1
@@ -501,17 +541,7 @@ internal sealed class HttpServer
         {
             app.MapGet(
                 "/api/auth/session",
-                (HttpContext context) =>
-                    Results.Ok(
-                        JsonData.WebNode(
-                            WebUiAccess.Request(context)?.AuthPayload()
-                                ?? new JsonObject
-                                {
-                                    ["role"] = "admin",
-                                    ["features"] = WebUiAccess.Features(true),
-                                }
-                        )
-                    )
+                (HttpContext context) => Results.Ok(JsonData.WebNode(WebUiAccess.AuthPayload(context)))
             );
             code?.Register(app);
         }
@@ -519,7 +549,8 @@ internal sealed class HttpServer
             app,
             sessions,
             accessConfiguration,
-            request => Authorized(request, matches, browserCookie, out _),
+            request => request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "account", Role: "admin" }
+                || Authorized(request, matches, browserCookie, out _),
             context => Foxwarm.Code.CodeWorkbench.DownloadAsync(context, sessions.NodeProviders, code)
         );
         app.MapGet("/health", () => Results.Ok(new JsonObject { ["status"] = "ready" }));

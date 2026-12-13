@@ -62,7 +62,7 @@ Npgsql is pinned to 10.0.4. Npgsql 11 requires `Microsoft.Extensions.*` 11, whic
 
 ### D-hosted-tenant-tables
 
-**User decision U5(a) (shared schema, `tenant_id`, RLS), with derived rules.** Every table in the schema is either one of the cluster tables or a tenant table. The cluster tables are `tenants`, `replicas`, `tenant_leases`, `schema_migrations`, `schema_info`, `tenant_hostnames`, `tenant_wakeups`, `provider_grants`, `operator_documents`, `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges`, `operator_blob_gc` and `tenant_platform_spend` ([platform spend](./hosted-platform-models.md), [cluster tables](#d-hosted-cluster-tables)).
+**User decision U5(a) (shared schema, `tenant_id`, RLS), with derived rules.** Every table in the schema is either one of the cluster tables or a tenant table. The cluster tables are `tenants`, `replicas`, `tenant_leases`, `schema_migrations`, `schema_info`, `tenant_hostnames`, `tenant_wakeups`, `provider_grants`, `operator_documents`, `operator_credentials`, `tenant_auth`, `operator_deletions`, `operator_provider_namespaces`, `operator_object_receipts`, `operator_domain_challenges`, `operator_blob_gc`, `tenant_platform_spend`, and the [account tables](./hosted-accounts.md#database-boundaries) ([platform spend](./hosted-platform-models.md), [cluster tables](#d-hosted-cluster-tables)).
 
 **A tenant table has:**
 - a non-null `tenant_id integer` defaulting to `current_setting('foxwarm.tenant')`;
@@ -84,7 +84,7 @@ Migration 0402 adds the [proposal, review and fact ledgers](./proposals.md#store
 - **Deletion.** Tenant rows are removed in bounded chunks by the operator's sweep over `foxwarm_deletion_tables()`. A cascade would delete them all in the one statement that removes the `tenants` row.
 - Cluster tables keyed by tenant, such as `tenant_leases`, `tenant_auth` and `operator_deletions`, may reference `tenants`.
 
-**Roles.** The runtime role and the operator role are the roles named at the first migration, recorded in `schema_info` (`app_role`, `operator_role`). Both must exist before migrating and must differ; later migrations must name the same roles. A database migrated before the operator role existed records it at its next migration. The runtime role has DML only on tenant tables and isn't the table owner, so forced RLS applies to it. The operator role has no grant on tenant tables. The migrating role owns the schema. Migrations read the role names from the transaction settings `foxwarm.app_role` and `foxwarm.operator_role`.
+**Roles.** The runtime, operator and accounts roles are recorded in `schema_info` (`app_role`, `operator_role`, `accounts_role`). All three must exist before migrating and must differ; later migrations must name the same roles. An older database records new roles on its next migration. The accounts role can have `NOLOGIN` until the separate [accounts service](./hosted-accounts.md) is enabled. The runtime role has DML only on tenant tables and isn't the table owner, so forced RLS applies to it. The operator role has no grant on tenant tables. The migrating role owns the schema. Migrations read the role names from the transaction settings `foxwarm.app_role`, `foxwarm.operator_role` and `foxwarm.accounts_role`.
 
 ### D-hosted-cluster-tables
 
@@ -123,7 +123,7 @@ Migration 0402 adds the [proposal, review and fact ledgers](./proposals.md#store
 - **Variables.**
   - `FOXWARM_MODE` is `file` (the default) or `hosted`; any other value is an error.
   - `FOXWARM_TENANT` is the tenant name, default `default`.
-  - `FOXWARM_APP_ROLE` is the runtime role for migrations, default `foxwarm_app`; `FOXWARM_OPERATOR_ROLE` the operator role, default `foxwarm_operator` (`db migrate --app-role`, `--operator-role`).
+  - `FOXWARM_APP_ROLE` is the runtime role for migrations, default `foxwarm_app`; `FOXWARM_OPERATOR_ROLE` the operator role, default `foxwarm_operator`; `FOXWARM_ACCOUNTS_ROLE` the accounts role, default `foxwarm_accounts` (`db migrate --app-role`, `--operator-role`, `--accounts-role`).
   - `FOXWARM_DATABASE_URL` is the runtime connection.
   - `FOXWARM_MIGRATE_DATABASE_URL` is the schema owner's connection; it falls back to the runtime URL.
 - **Secrets.** The URLs also accept a `_FILE` form naming a mounted secret. Setting both forms is an error.
@@ -136,7 +136,7 @@ Migration 0402 adds the [proposal, review and fact ledgers](./proposals.md#store
 - **`PostgresServer`** starts one disposable cluster per test process, selected by one of two variables, both read only in the test assembly:
   - `FOXWARM_TEST_PG_PREFIX`: an extracted PGDG prefix. The fixture runs `initdb` under a short `/tmp` path with a Unix socket only, SCRAM authentication, durability settings off and a watcher that removes it when the test process ends.
   - `FOXWARM_TEST_PG_URL`: an existing server with a superuser.
-- **`PostgresServer` setup.** It creates non-superuser owner, runtime and operator roles and migrates a template database once.
+- **`PostgresServer` setup.** It creates non-superuser owner, runtime, operator and accounts roles and migrates a template database once.
 - **`HostedTestDatabase`** gives each test its own copy of the template.
 - **`PgTcpProxy`** is a loopback proxy whose directions can be held or severed, which simulates partitions and lost `COMMIT` replies.
 - **`S3Server`** (classes with `[Trait("Backend", "s3")]`) runs one VersityGW per process with its POSIX backend under a short `/tmp` path, root credentials passed through the environment, and an ephemeral loopback port. It is selected by `FOXWARM_TEST_VERSITYGW`, or by `FOXWARM_TEST_S3_URL` with its key variables; each test takes its own bucket name.

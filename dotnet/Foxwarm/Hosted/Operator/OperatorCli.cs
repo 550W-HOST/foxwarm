@@ -16,6 +16,7 @@ internal static class OperatorCli
                foxwarm operator --url ORIGIN --token-file FILE COMMAND
         Commands:
           tenants | placement | deletions
+          applications list [pending|approved|rejected] | applications approve ID | applications reject ID
           tenant create SLUG PROFILE HOSTNAME | tenant get SLUG | tenant rotate SLUG | tenant set SLUG JSON-FILE
           tenant rotate-dek SLUG | tenant suspend SLUG | tenant resume SLUG | tenant delete SLUG
           tenant collect-blobs SLUG [--mark-only]
@@ -75,6 +76,10 @@ internal static class OperatorCli
         }
         return args switch
         {
+            ["applications", "list"] => (HttpMethod.Get, "/applications", null),
+            ["applications", "list", "pending" or "approved" or "rejected"] => (HttpMethod.Get, "/applications?state=" + args[2], null),
+            ["applications", "approve" or "reject", var application] when Guid.TryParseExact(application, "D", out _) =>
+                (HttpMethod.Post, "/applications/" + application + "/" + args[1], null),
             ["tenants"] => (HttpMethod.Get, "/tenants", null),
             ["tenant", "get", var slug] => (HttpMethod.Get, Tenant(slug), null),
             ["tenant", "create", var slug, var profile, var hostname] => (HttpMethod.Post, "/tenants", new JsonObject { ["slug"] = slug, ["profile"] = profile, ["primaryHostname"] = hostname }.ToJsonString()),

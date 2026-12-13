@@ -66,21 +66,28 @@ internal sealed partial class OperatorStore(PgDatabase database, KeyEncryptionKe
     internal Task<JsonObject> CreateAsync(string slug, string profile, TenantProvisioning settings, CancellationToken token) =>
         database.ClusterAsync(async (tx, ct) =>
         {
-            await RequireCurrentReplicas(tx, ct);
-            var id = (int)(await Scalar(tx, "INSERT INTO tenants(name,profile,pinned_role,credential_version,limits) VALUES ($1,$2,$3,1,$4::jsonb) RETURNING tenant_id", ct, slug, profile, Pin(profile), settings.Limits.ToJsonString()))!;
-            await settings.BindAsync(tx, id, ct);
-            var setup = await IssueSetupAsync(tx, id, 1, ct);
-            await tx.ExecuteAsync("INSERT INTO tenant_leases(tenant_id,epoch,state) VALUES ($1,1,'active')", ct, id);
-            var keyId = InstanceKeys.NewKeyId();
-            var key = RandomNumberGenerator.GetBytes(InstanceKeys.KeyBytes);
-            try
-            {
-                var (nonce, wrapped) = kek.Wrap(id, keyId, key);
-                await tx.ExecuteAsync("SELECT foxwarm_provision_key($1,$2,$3,$4,$5)", ct, id, keyId, kek.KeyId, nonce, wrapped);
-            }
-            finally { CryptographicOperations.ZeroMemory(key); }
+            var (_, setup) = await ProvisionAsync(tx, slug, profile, settings, ct);
             return new JsonObject { ["slug"] = slug, ["primaryHostname"] = settings.Hostname, ["setupToken"] = setup };
         }, token);
+
+    private async Task<(int Id, string Setup)> ProvisionAsync(PgTx tx, string slug, string profile,
+        TenantProvisioning settings, CancellationToken ct)
+    {
+        await RequireCurrentReplicas(tx, ct);
+        var id = (int)(await Scalar(tx, "INSERT INTO tenants(name,profile,pinned_role,credential_version,limits) VALUES ($1,$2,$3,1,$4::jsonb) RETURNING tenant_id", ct, slug, profile, Pin(profile), settings.Limits.ToJsonString()))!;
+        await settings.BindAsync(tx, id, ct);
+        var setup = await IssueSetupAsync(tx, id, 1, ct);
+        await tx.ExecuteAsync("INSERT INTO tenant_leases(tenant_id,epoch,state) VALUES ($1,1,'active')", ct, id);
+        var keyId = InstanceKeys.NewKeyId();
+        var key = RandomNumberGenerator.GetBytes(InstanceKeys.KeyBytes);
+        try
+        {
+            var (nonce, wrapped) = kek.Wrap(id, keyId, key);
+            await tx.ExecuteAsync("SELECT foxwarm_provision_key($1,$2,$3,$4,$5)", ct, id, keyId, kek.KeyId, nonce, wrapped);
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+        return (id, setup);
+    }
 
     private const string TenantJson = $$"""
         SELECT jsonb_build_object('slug',name,'profile',profile,'state',state,'limits',limits,'journal',settings->'journal','dekRotation',foxwarm_dek_status(t.tenant_id,t.dek_request),

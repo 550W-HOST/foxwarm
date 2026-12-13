@@ -8,6 +8,20 @@ namespace Foxwarm.Tests.Hosted;
 public sealed class DeploymentConfigurationTests
 {
     [Fact]
+    public void AccountsRequireAnIndependentHttpsApexAndDoNotEnterTenantConfiguration()
+    {
+        const string settings = "url: 'https://{slug}.example.test'\nhealth: {port: 3081}\nblobs: {backend: postgres}\n";
+        const string accounts = "accounts: {url: 'https://example.test'}\n";
+        var parsed = DeploymentConfiguration.Parse(settings + accounts);
+        Assert.Equal("example.test", parsed.AccountsOrigin!.Host);
+        Assert.False(parsed.ForTenant("alpha").Root.ContainsKey("accounts"));
+        foreach (var invalid in new[] { "http://example.test", "https://foo.example.test", "https://example.test/path" })
+            Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(settings + $"accounts: {{url: '{invalid}'}}"));
+        Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(settings + accounts + "operator: {url: 'https://example.test', port: 3100}"));
+        Assert.Throws<HostedBootstrapException>(() => DeploymentConfiguration.Parse(settings + accounts + "previewDomain: example.test"));
+    }
+
+    [Fact]
     public void TheRuntimesHostRequiresItsOwnMeshPortAdvertisedAddressAndKey()
     {
         const string deployment = "bot: {httpHost: 127.0.0.1}\nhealth: {port: 3081}\nblobs: {backend: postgres}\n";

@@ -5,6 +5,13 @@ using Microsoft.AspNetCore.Routing;
 
 namespace Foxwarm.Channels.WebUi;
 
+internal sealed record BrowserPrincipal(string Kind, string? Id, string Role)
+{
+    internal static readonly BrowserPrincipal Instance = new("instance", null, "admin");
+    internal static BrowserPrincipal Identity(string id) => new("identity", id, "guest");
+    internal static BrowserPrincipal Account(Guid id) => new("account", id.ToString(), "admin");
+}
+
 internal sealed class WebUiAccessException()
     : InvalidOperationException("WebUI identity session binding changed.");
 
@@ -28,11 +35,21 @@ internal sealed class WebUiAccess(SessionRuntime runtime, AccessConfiguration co
 
     internal static WebUiRequest? Request(HttpRequest request) => Request(request.HttpContext);
 
-    // Who is sending WebUI input or answers: a scoped identity, otherwise the administrator.
+    internal static JsonObject AuthPayload(HttpContext context)
+    {
+        if (Request(context) is { } scoped) return scoped.AuthPayload();
+        var payload = new JsonObject { ["role"] = "admin", ["features"] = Features(true) };
+        if (context.Features.Get<BrowserPrincipal>() is { Kind: "account" } account)
+            payload["accountId"] = account.Id;
+        return payload;
+    }
+
     internal static JsonObject Sender(HttpRequest request) =>
-        Request(request) is { } scoped
-            ? InputSender.Identity(scoped.IdentityId)
-            : InputSender.Administrator();
+        request.HttpContext.Features.Get<BrowserPrincipal>() is { Kind: "account", Id: { } id }
+            ? InputSender.Account(id)
+            : Request(request) is { } scoped
+                ? InputSender.Identity(scoped.IdentityId)
+                : InputSender.Administrator();
 
     internal void Start()
     {
