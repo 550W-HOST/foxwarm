@@ -152,7 +152,8 @@ internal sealed class HttpAssets(string root, string packName = "foxwarm.assets"
     }
 
     // `immutableIfHashed` lets a route whose file names come from a bundler mark the
-    // content-hashed ones immutable. Only found files get it: a 404 must not be cached.
+    // content-hashed ones immutable. Only the representation and its revalidation get it
+    // (200, 206, 304): a 404, 412 or 416 must not be cached for a year.
     internal async Task ServeAsync(HttpContext context, string? path, bool immutableIfHashed = false)
     {
         using var asset = Open(path, context.Request);
@@ -162,7 +163,12 @@ internal sealed class HttpAssets(string root, string packName = "foxwarm.assets"
             return;
         }
         if (immutableIfHashed && ContentHashed(path!))
-            context.Response.Headers.CacheControl = ImmutableCacheControl;
+            context.Response.OnStarting(() =>
+            {
+                if (context.Response.StatusCode is 200 or 206 or 304)
+                    context.Response.Headers.CacheControl = ImmutableCacheControl;
+                return Task.CompletedTask;
+            });
         if (asset.Packed)
             context.Features.Set(asset);
         if (asset.Brotli)

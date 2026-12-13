@@ -1,6 +1,6 @@
 # Unit: WebUI fox loaders
 
-Files: packages/webui/src/updateReload.ts, packages/webui/src/components/FoxLoaders.tsx, packages/webui/src/components/FoxLoaders.css, packages/webui/src/components/FoxThinkingText.tsx, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaderPreview.tsx, packages/webui/src/boot.ts, packages/webui/src/boot.css, packages/webui/src/bootTypes.d.ts, packages/webui/build/bootHtml.ts, packages/webui/build/startupPreload.ts, packages/webui/src/catalogPreload.ts, packages/webui/test/startupPreload.e2e.mjs
+Files: packages/webui/src/updateReload.ts, packages/webui/src/components/FoxLoaders.tsx, packages/webui/src/components/FoxLoaders.css, packages/webui/src/components/FoxThinkingText.tsx, packages/webui/src/components/foxDrawing.json, packages/webui/src/components/FoxLoaderPreview.tsx, packages/webui/src/boot.ts, packages/webui/src/boot.css, packages/webui/src/bootTypes.d.ts, packages/webui/build/bootHtml.ts, packages/webui/build/startupPreload.ts, packages/webui/src/bootPreload.ts, packages/webui/src/bootRoot.ts, packages/webui/test/startupPreload.e2e.mjs
 Secondary files: packages/webui/src/index.css, packages/webui/tsconfig.node.json, packages/webui/index.html, packages/webui/vite.config.ts, packages/webui/src/main.tsx, packages/webui/src/App.tsx, packages/webui/src/components/ProcessingStatus.tsx
 
 ## Purpose
@@ -49,15 +49,29 @@ Fatal bootstrap recovery uses a compact 88px fox, centered heading/action row, a
 
 **Decision (user, 2026-12-13): a cold load fetches the startup chain's lazy chunks with the entry instead of one after another.** Before, the entry, the language catalog, `/api/auth/session`, the mode root and the workbench each waited for the previous step, about six dependent round trips before App and Chat began downloading.
 
-- `startupPreloadPlugin` runs at build time, after the boot transform. It adds `modulepreload` links for the static closure of `WebUiModeRoot` and `App` (Chat and its direct dependencies included), minus what the entry already loads. Simple mode, the mode choice, Setup and the other lazy workbench views, charts, scoped-identity, popup and embedded roots stay on demand. The build fails if a listed startup module has no chunk.
-- The catalog is locale-dependent, so the plugin inlines `catalogPreload.ts` (bundled with esbuild, the chunk URLs per language injected) after the entry. It picks the language with `currentLocale` from `i18n/locale.ts`, the same rule `initializeLocale` uses, and appends a `modulepreload` for that catalog. English is bundled and preloads nothing.
+- `startupPreloadPlugin` runs at build time, after the boot transform. It computes three chunk lists, each minus what the entry already loads:
+  - the catalog chunks per language;
+  - the static closure of `WebUiModeRoot`;
+  - the rest of the closure of `App` (Chat and its direct dependencies).
+  
+  It inlines `bootPreload.ts` with those lists, bundled with esbuild, after the entry. The build emits no static links for them. Simple mode, the mode choice, Setup and the other lazy workbench views, charts, and the scoped-identity, popup and embedded roots stay on demand. The build fails if a listed startup module has no chunk.
+- The catalog preload is unconditional: the language comes from `currentLocale` in `i18n/locale.ts`, the same rule `initializeLocale` uses. English is bundled and preloads nothing.
+- The mode root and workbench preloads apply only to a standalone page. Popup and embedded URLs are told apart with the same strict parsers `main.tsx` uses.
+- Simple mode and scoped identities are known only from the API, so the last standalone start's outcome is remembered in `localStorage` (`foxwarm_boot_root_v1`, `bootRoot.ts`):
+  - `WebUiModeRoot` writes `workbench` or `simple` once it has resolved;
+  - `main.tsx` writes `identity` for a scoped identity.
+  
+  A remembered `simple` preloads the mode root only; `identity` preloads neither. A first visit, or one without storage, preloads both. A wrong guess only costs or misses a preload.
 - URLs use the configured relative base (`./assets/...`), so deployment prefixes work unchanged.
-- The preloads are hints, not startup-owned resources: they lack `data-foxwarm-boot-resource`, so a failed preload doesn't show recovery by itself. A failure surfaces only when the app imports the module (root boundary or catalog fallback to English), as it did without preloading.
+- The preloads are hints, not startup-owned resources: they lack `data-foxwarm-boot-resource`, so a failed preload doesn't show recovery by itself. A failure surfaces only when the app imports the module, through the same startup recovery as without preloading; this holds for the catalog too.
 - With per-request bandwidth sharing, the entry chunk now finishes later because the preloaded chunks share the link. The chain after it is three round trips shorter, so content still appears earlier.
 
 ## Verification
 
-`startupPreload.e2e.mjs` checks the built `index.html` preload set and, in Chromium under a deployment prefix, that the catalog preload follows the browser language and the stored choice.
+`startupPreload.e2e.mjs` checks the inline step's chunk lists in the built `index.html`, and in Chromium under a deployment prefix:
+
+- the catalog preload follows the browser language and the stored choice;
+- popup and embedded URLs and a remembered simple-mode or identity start emit no workbench preload.
 
 The HTML boot fixture loads its actual Vite configuration with the supported runner loader, allowing the retained resource-failure and geometry scenarios to run with read-only installed dependencies.
 

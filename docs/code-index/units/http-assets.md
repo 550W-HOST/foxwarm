@@ -30,7 +30,7 @@ Each response holds its own shared-delete file handle and bounded positional str
 
 ## D-http-asset-cache-lifetime
 
-**User decision (2026-12-13): content-hashed files are cached as immutable; everything else keeps its policy.** Without `Cache-Control`, a repeat visit revalidated the WebUI module graph chunk by chunk, one round trip per import wave. Routes whose file names come from a bundler pass `immutableIfHashed` to `ServeAsync`; a found file whose name is content-hashed then gets `Cache-Control: public, max-age=31536000, immutable`, in loose and packed (raw or Brotli) form, including 304 responses. A miss (404) never gets it, so a hashed URL requested before its deployment cannot stick.
+**User decision (2026-12-13): content-hashed files are cached as immutable; everything else keeps its policy.** Without `Cache-Control`, a repeat visit revalidated the WebUI module graph chunk by chunk, one round trip per import wave. Routes whose file names come from a bundler pass `immutableIfHashed` to `ServeAsync`; a found file whose name is content-hashed then gets `Cache-Control: public, max-age=31536000, immutable`, in loose and packed (raw or Brotli) form. The header is written when the response starts, and only for 200, 206 and 304. A miss (404), a failed precondition (412) or an unsatisfiable range (416) never gets it, so neither a hashed URL requested before its deployment nor an error answer can stick for a year.
 
 `ContentHashed` recognizes bundler names, `<name>-<hash>.<ext>` with an eight-character hash: Vite/Rolldown base64url and esbuild base32. The hash must contain an uppercase letter or a digit, which keeps hyphenated words (`addon-progress.js`, `kebab-vertical.svg`) out; a rare hash without one only loses the long lifetime. Applied to:
 

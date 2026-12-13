@@ -170,6 +170,21 @@ public sealed class HttpAssetCacheTests
         Assert.Equal(HttpStatusCode.NotModified, revalidated.StatusCode);
         Assert.Equal(Immutable, CacheControl(revalidated));
 
+        if (!packed)
+        {
+            // Raw entries support Range; an unsatisfiable range is not cacheable for a year.
+            using var range = new HttpRequestMessage(HttpMethod.Get, "/" + Hashed);
+            range.Headers.Range = new(1_000_000, null);
+            using var unsatisfiable = await f.Client.SendAsync(range);
+            Assert.Equal(HttpStatusCode.RequestedRangeNotSatisfiable, unsatisfiable.StatusCode);
+            Assert.Null(CacheControl(unsatisfiable));
+            using var partial = new HttpRequestMessage(HttpMethod.Get, "/" + Hashed);
+            partial.Headers.Range = new(0, 9);
+            using var part = await f.Client.SendAsync(partial);
+            Assert.Equal(HttpStatusCode.PartialContent, part.StatusCode);
+            Assert.Equal(Immutable, CacheControl(part));
+        }
+
         using var unhashed = await f.Get("/" + Unhashed);
         Assert.Equal(HttpStatusCode.OK, unhashed.StatusCode);
         Assert.Null(unhashed.Headers.CacheControl);

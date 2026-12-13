@@ -5,21 +5,21 @@ import type { Plugin } from 'vite'
 const webui = new URL('../', import.meta.url)
 
 /**
- * Lazy modules every standalone start needs: the mode root and the default desktop workbench.
- * Without preloading, each is requested only after the previous step (entry, language catalog,
- * `/api/auth/session`, mode root) has finished. Simple mode, Setup, mobile-only, chart and Code
- * views stay on demand.
+ * Lazy modules of a standalone start: the mode root (workbench and simple mode) and the default
+ * desktop workbench. Without preloading, each is requested only after the previous step (entry,
+ * language catalog, `/api/auth/session`, mode root) has finished. Simple mode, Setup, mobile-only,
+ * chart and Code views stay on demand.
  */
-const STARTUP_MODULES = ['src/WebUiModeRoot.tsx', 'src/App.tsx']
+const MODE_ROOT = 'src/WebUiModeRoot.tsx'
+const WORKBENCH = 'src/App.tsx'
 const CATALOG = /\/src\/i18n\/([^/]+)\/index\.ts$/
 
 type Chunk = { type: 'chunk'; fileName: string; imports: string[]; facadeModuleId: string | null }
 
 /**
- * Adds modulepreload links for the startup chunks to the built index.html, and an inline step
- * that preloads the catalog of the language the page will use. Runs after the boot transform,
- * so these hints are not startup-owned resources: a failed preload surfaces, if at all, when the
- * app imports the module.
+ * Adds an inline step to the built index.html that preloads the startup chunks this page will use
+ * (src/bootPreload.ts decides which). Runs after the boot transform, so these hints are not
+ * startup-owned resources: a failed preload surfaces, if at all, when the app imports the module.
  */
 export function startupPreloadPlugin(): Plugin {
   let base = './'
@@ -47,12 +47,13 @@ export function startupPreloadPlugin(): Plugin {
         const extra = (start: Chunk) => [...closure(start, new Set())].filter(name => !loaded.has(name))
         const href = (name: string) => base + name
 
-        const startup = new Set<string>()
-        for (const module of STARTUP_MODULES) {
-          const chunk = chunks.find(candidate => candidate.facadeModuleId?.endsWith('/' + module))
-          if (!chunk) throw new Error(`Startup preload: no chunk for ${module}`)
-          for (const name of extra(chunk)) startup.add(name)
+        const chunkFor = (path: string) => {
+          const chunk = chunks.find(candidate => candidate.facadeModuleId?.endsWith('/' + path))
+          if (!chunk) throw new Error(`Startup preload: no chunk for ${path}`)
+          return chunk
         }
+        const modeRoot = extra(chunkFor(MODE_ROOT))
+        const workbench = extra(chunkFor(WORKBENCH)).filter(name => !modeRoot.includes(name))
         const catalogs: Record<string, string[]> = {}
         for (const chunk of chunks) {
           const locale = chunk.facadeModuleId?.match(CATALOG)?.[1]
@@ -61,16 +62,13 @@ export function startupPreloadPlugin(): Plugin {
         if (!Object.keys(catalogs).length) throw new Error('Startup preload: no language catalog chunks')
 
         const script = await build({
-          entryPoints: [fileURLToPath(new URL('src/catalogPreload.ts', webui))],
+          entryPoints: [fileURLToPath(new URL('src/bootPreload.ts', webui))],
           bundle: true, format: 'iife', platform: 'browser', target: 'es2020', minify: true, write: false, logLevel: 'silent',
-          define: { FOXWARM_CATALOG_CHUNKS: JSON.stringify(catalogs) },
+          define: { FOXWARM_STARTUP_CHUNKS: JSON.stringify({ catalogs, modeRoot: modeRoot.map(href), workbench: workbench.map(href) }) },
         })
         return {
           html,
-          tags: [
-            { tag: 'script', attrs: { 'data-foxwarm-catalog-preload': true }, children: script.outputFiles[0].text.replace(/<\/script/gi, '<\\/script'), injectTo: 'head' },
-            ...[...startup].map(name => ({ tag: 'link', attrs: { rel: 'modulepreload', crossorigin: true, href: href(name) }, injectTo: 'head' as const })),
-          ],
+          tags: [{ tag: 'script', attrs: { 'data-foxwarm-startup-preload': true }, children: script.outputFiles[0].text.replace(/<\/script/gi, '<\\/script'), injectTo: 'head' }],
         }
       },
     },

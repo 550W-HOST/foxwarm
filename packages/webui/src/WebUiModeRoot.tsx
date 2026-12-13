@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import { BootReadySignal } from './components/FoxLoaders'
 import { enableWebUiModeSwitch, loadWebUiMode, useWebUiMode } from './webUiMode'
+import { rememberBootRoot } from './bootRoot'
 
 const App = lazy(() => import('./App'))
 const SimpleApp = lazy(() => import('./SimpleApp'))
@@ -51,8 +52,12 @@ export default function WebUiModeRoot() {
     return () => { active = false }
   }, [mode.mode, mode.choicePending])
 
-  if (!mode.loaded || setupPending === null) return <Shell />
   const simple = mode.mode === 'simple' && !setupPending
+  const resolved = mode.loaded && setupPending !== null
+  // The next start's inline step preloads the workbench only if this one showed it.
+  useEffect(() => { if (resolved) rememberBootRoot(simple ? 'simple' : 'workbench') }, [resolved, simple])
+
+  if (!resolved) return <Shell />
   return (
     <>
       <Suspense fallback={<Shell />}>
