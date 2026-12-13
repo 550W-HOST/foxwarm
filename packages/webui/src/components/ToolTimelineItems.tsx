@@ -285,8 +285,15 @@ const toolHeaderToneClasses: Record<ToolThreadTone, string> = {
   error: '-ml-2 bg-fw-danger-surface/85 pl-2 pr-0 py-1 dark:bg-fw-danger-surface-strong/20',
 }
 
-export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, onExpand, expanded = false, children }: {
+/** A usage badge under a card without a header line, right-aligned. */
+export const TrailingBadgeRow = ({ children }: { children: ReactNode }) => (
+  <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1">{children}</div>
+)
+
+export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, onExpand, expanded = false, headerEnd, children }: {
   items: ToolTagItem[]
+  /** Ends the header line: the collapsed group's usage badge. */
+  headerEnd?: ReactNode
   onExpand: () => void
   expanded?: boolean
   children?: ReactNode
@@ -312,6 +319,7 @@ export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, 
         onClick={expanded ? (event) => { event.stopPropagation(); onExpand() } : undefined}
       >
         <ToolTagList items={countedItems} />
+        {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
       {expanded && <div className="foxwarm-tool-group-body mt-1 min-w-0 max-w-full pl-2">{children}</div>}
     </div>
@@ -862,6 +870,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   hideCollapsedContent = false,
   neutralSuccess = false,
   reasoningBadges,
+  headerEnd,
 }: {
   call?: FunctionCall
   responses: FunctionResponse[]
@@ -878,6 +887,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   hideCollapsedContent?: boolean
   neutralSuccess?: boolean
   reasoningBadges?: readonly ReasoningBadgeInfo[]
+  /** Ends the header line, after the duration; the call summary truncates first. */
+  headerEnd?: ReactNode
 }) {
   useI18n()
   // Result media: images and audio clips of this call.
@@ -1026,6 +1037,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
         {!expanded && audioParts.length > 0 && <ToolAudioIndicator count={audioParts.length} />}
         {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('tools.duration')}><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
         <ReasoningTokenBadge badges={reasoningBadges} />
+        {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
       {includeExpandedCall && expandedCallContent && (
         <div data-search-surface="call" className="foxwarm-tool-call-args min-w-0 max-w-full pt-1 pr-2" onClick={(e) => e.stopPropagation()}>
@@ -1190,6 +1202,8 @@ export const getGroupedToolEntries = (msg: Message, nextMsg: Message, messageKey
 }
 
 interface ToolDisclosureProps {
+  /** The request's usage badge: it ends the last call card's header, or follows an ask_user card in a row. */
+  trailingBadge?: ReactNode
   reasoningBadges?: readonly (readonly ReasoningBadgeInfo[] | undefined)[]
   hideCollapsedContent?: boolean
   neutralSuccess?: boolean
@@ -1201,7 +1215,7 @@ const toolCallDisclosureKey = (call: FunctionCall, index: number): string => (
   call.id ? `call-id-${call.id}` : `call-index-${index}`
 )
 
-export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, nextMsg, messageKeyPrefix, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges }: { msg: Message; runningTool?: boolean; nextMsg: Message; messageKeyPrefix: string; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, nextMsg, messageKeyPrefix, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, trailingBadge }: { msg: Message; runningTool?: boolean; nextMsg: Message; messageKeyPrefix: string; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const entries = useMemo(() => getGroupedToolEntries(msg, nextMsg, messageKeyPrefix), [messageKeyPrefix, msg, nextMsg])
 
@@ -1212,6 +1226,7 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
       ) : (
         <ToolCallResponseItem
           key={entry.key}
+          headerEnd={index === entries.length - 1 ? trailingBadge : undefined}
           reasoningBadges={entry.call ? reasoningBadges?.[index] : undefined}
           manualExpanded={expandedToolKeys?.has(entry.call ? toolCallDisclosureKey(entry.call, index) : entry.key)}
           onExpandedChange={onToolToggle ? expanded => onToolToggle(entry.call ? toolCallDisclosureKey(entry.call, index) : entry.key, expanded) : undefined}
@@ -1228,11 +1243,12 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
           onOpenCodeFile={onOpenCodeFile}
         />
       ))}
+      {trailingBadge && entries.length > 0 && entries[entries.length - 1].call && isAskUserCall(entries[entries.length - 1].call!) && <TrailingBadgeRow>{trailingBadge}</TrailingBadgeRow>}
     </div>
   )
 })
 
-export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, trailingBadge }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const functionCalls = useMemo(() => msg.parts.filter(p => p.functionCall).map(p => p.functionCall!), [msg.parts])
   if (functionCalls.length === 0) return null
@@ -1244,6 +1260,7 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
       ) : (
         <ToolCallResponseItem
           key={`call-${call.id || callIdx}`}
+          headerEnd={callIdx === functionCalls.length - 1 ? trailingBadge : undefined}
           reasoningBadges={reasoningBadges?.[callIdx]}
           manualExpanded={expandedToolKeys?.has(toolCallDisclosureKey(call, callIdx))}
           onExpandedChange={onToolToggle ? expanded => onToolToggle(toolCallDisclosureKey(call, callIdx), expanded) : undefined}
@@ -1259,6 +1276,7 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
           onOpenCodeFile={onOpenCodeFile}
         />
       ))}
+      {trailingBadge && isAskUserCall(functionCalls[functionCalls.length - 1]) && <TrailingBadgeRow>{trailingBadge}</TrailingBadgeRow>}
     </div>
   )
 })

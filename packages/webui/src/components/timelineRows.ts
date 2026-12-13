@@ -131,7 +131,6 @@ export interface TimelineRowView {
   readonly suppressWebSearchCards: boolean
   readonly usageBadge: TimelineUsageBadgeView | null
   readonly timeMarker: TimelineTimeMarker | null
-  readonly usageAnchorRelative: boolean
   readonly systemLikeMessage: boolean
   readonly interleavedToolGroup: boolean
   readonly marginClass: string
@@ -145,7 +144,6 @@ export interface TimelineRowsInput {
   /** Original part ownership supplied to the nested Conversation detail timeline. */
   readonly reasoningPresentation?: ReasoningPresentation
   readonly isRunningTool?: boolean
-  readonly isMobile: boolean
   readonly showInterAgentMessages?: boolean
   readonly showCommentary?: boolean
   readonly timelineView: TimelineView
@@ -621,7 +619,6 @@ const sameRowView = (a: TimelineRowView, b: TimelineRowView): boolean => (
   && a.widthClass === b.widthClass
   && a.anchorKey === b.anchorKey
   && a.scrollbarAnchorKey === b.scrollbarAnchorKey
-  && a.usageAnchorRelative === b.usageAnchorRelative
   && (a.timeMarker === b.timeMarker || a.timeMarker?.timestamp === b.timeMarker?.timestamp)
   && sameRequestTiming(a.requestTiming, b.requestTiming)
   && sameUsageBadge(a.usageBadge, b.usageBadge)
@@ -728,7 +725,7 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
     messages: input.messages.filter(message => !preview(message)),
     ...(input.historyMessages ? { historyMessages: input.historyMessages.filter(message => !preview(message)) } : {}),
   }
-  const { messages, isRunningTool = false, isMobile, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
+  const { messages, isRunningTool = false, timelineView, showInterAgentMessages = true, showCommentary = true, showUsageBadge, showTimeDividers, nestedDepth, expandedGroupKeys, activityDetails, historyMessages } = input
   const grouped = timelineView === 'grouped'
   const reasoningPresentation = input.reasoningPresentation || deriveReasoningPresentation(messages, message => (
     !!getContextBlockMetaFromMessage(message) || message.role === 'user' && !isGroupableSystemMessage(message)
@@ -801,17 +798,13 @@ export const buildTimelineRows = (input: TimelineRowsInput, previous: TimelineRo
       suppressWebSearchCards: collapsedGroup,
       usageBadge,
       timeMarker: ownsAnchor ? timeMarkers[index] ?? null : null,
-      usageAnchorRelative: usageBadge !== null && !isMobile,
       systemLikeMessage,
       interleavedToolGroup: pairedToolResponse !== null,
       marginClass: activityDetails ? '' : nestedDepth > 0 ? 'mt-2' : (shouldSkipMargin ? '' : 'mt-4'),
-      widthClass: systemLikeMessage
-        ? (isMobile || nestedDepth > 0 ? 'w-full' : 'w-full max-w-[80%]')
-        : msg.role === 'user'
-          ? (nestedDepth > 0 ? 'max-w-[85%]' : 'max-w-[80%]')
-          : isMobile || nestedDepth > 0
-            ? 'w-full'
-            : 'w-full max-w-[80%]',
+      // Non-user messages fill the timeline's content width; user bubbles keep their cap.
+      widthClass: !systemLikeMessage && msg.role === 'user'
+        ? (nestedDepth > 0 ? 'max-w-[85%]' : 'max-w-[80%]')
+        : 'w-full',
       ...(nestedDepth === 0 && ownsAnchor ? { anchorKey: getMessageViewportAnchorKey(msg) || undefined } : {}),
       ...(nestedDepth === 0 && ownsAnchor ? { scrollbarAnchorKey: getContextScrollbarAnchorKey(msg) || undefined } : {}),
     }
