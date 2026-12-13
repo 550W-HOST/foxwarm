@@ -2235,7 +2235,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
               />
             </div>
           )}
-          <div ref={messagesContentRef} data-full-width={fullWidth} className="foxwarm-chat-messages-content foxwarm-content-column">
+          <div ref={messagesContentRef} data-full-width={fullWidth} className="foxwarm-chat-messages-content foxwarm-chat-column">
             {historyMode === 'active' && hiddenMessageCount > 0 && !showFullTimeline && (
               <div className="mb-3 rounded-lg border border-fw-border bg-fw-surface/80 px-3 py-2 text-xs text-fw-text-muted shadow-sm dark:border-fw-border dark:bg-fw-surface/80 dark:text-fw-text">
                 {t('chat.history.showingLatest', { visible: visibleMessages.length, count: hiddenMessageCount })}

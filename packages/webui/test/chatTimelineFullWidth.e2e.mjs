@@ -25,6 +25,7 @@ before(async () => {
     import { createRoot } from 'react-dom/client'
     import Chat from './src/components/Chat'
     import { initializeThemeRuntime, setThemeSelection } from './src/theme'
+    import { setLocalePreference } from './src/i18n'
     const params = new URLSearchParams(location.search)
     initializeThemeRuntime()
     setThemeSelection({ themeId: 'foxwarm.default', colorMode: 'light' })
@@ -66,7 +67,7 @@ before(async () => {
       }) }
     }
     window.WebSocket = Socket
-    createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} />)
+    setLocalePreference(params.get('lang') || 'en').then(() => createRoot(document.getElementById('root')).render(<Chat historyMode="active" sessionId="fixture/width" canonicalSessionId="fixture/width" sessionDisplayName="Full width" timelineView={params.get('view') || 'detailed'} fullWidth={params.get('fullWidth') !== 'false'} />))
   `
   const bundle = await build({ stdin: { contents: source, resolveDir: webui, sourcefile: 'chat-full-width-fixture.tsx', loader: 'tsx' }, bundle: true, format: 'iife', platform: 'browser', target: 'chrome120', write: false, define: { 'process.env.NODE_ENV': JSON.stringify('test') }, logLevel: 'silent' })
   server = createServer((_request, response) => {
@@ -81,12 +82,12 @@ before(async () => {
 })
 after(async () => { await browser?.close(); if (server) await new Promise(resolve => server.close(resolve)) })
 
-async function mount(view, width = 1200) {
+async function mount(view, width = 1200, { fullWidth = true, lang = 'en' } = {}) {
   await page.setViewport({ width, height: 1000 })
-  await page.goto(`${fixtureUrl}/?view=${view}`, { waitUntil: 'load' })
+  await page.goto(`${fixtureUrl}/?view=${view}&fullWidth=${fullWidth}&lang=${lang}`, { waitUntil: 'load' })
   await page.waitForFunction(() => document.querySelector('[data-chat-timeline="committed"]')?.textContent.includes('PLAIN-REPLY'))
   await wait(300)
-  if (shots) await page.screenshot({ path: join(shots, `${view}-${width}.png`) })
+  if (shots) await page.screenshot({ path: join(shots, `${view}-${width}${fullWidth ? '' : '-column'}${lang === 'en' ? '' : '-' + lang}.png`) })
 }
 
 /** The committed row whose text includes `text`; the last match wins. */
@@ -242,3 +243,34 @@ test('Grouped puts the aggregate badge on the group header and per-row badges in
   assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 4)
   if (shots) await page.screenshot({ path: join(shots, 'grouped-expanded-1200.png') })
 })
+
+// With Full width off, Chat reads in its own 880px column (other pages keep the shared 1100px),
+// centred, with the composer aligned to it; Full width fills the pane.
+const columns = () => page.evaluate(() => {
+  const box = selector => { const rect = document.querySelector(selector).getBoundingClientRect(); return { left: rect.left, right: rect.right, width: rect.width } }
+  return { content: box('.foxwarm-chat-messages-content'), composer: box('.foxwarm-chat-composer-inner'), scroller: box('.foxwarm-chat-messages') }
+})
+for (const [view, width, lang] of [['detailed', 1440, 'en'], ['conversation', 1440, 'zh-CN'], ['detailed', 1920, 'zh-CN'], ['conversation', 1920, 'en']]) {
+  test(`Chat reads in an 880px column unless Full width is on (${view}, ${width}px, ${lang})`, async () => {
+    await mount(view, width, { fullWidth: false, lang })
+    const narrow = await columns()
+    assert.ok(near(narrow.content.width, 880), JSON.stringify(narrow))
+    assert.ok(near(narrow.composer.left, narrow.content.left) && near(narrow.composer.right, narrow.content.right), JSON.stringify(narrow))
+    // Centred in the scroller's content box, whose right padding also holds the overview column.
+    const style = await page.$eval('.foxwarm-chat-messages', element => { const value = getComputedStyle(element); return { left: parseFloat(value.paddingLeft), right: parseFloat(value.paddingRight) } })
+    const innerLeft = narrow.scroller.left + style.left, innerRight = narrow.scroller.right - style.right - (await page.$eval('.foxwarm-chat-messages', element => element.offsetWidth - element.clientWidth))
+    assert.ok(near(narrow.content.left - innerLeft, innerRight - narrow.content.right, 2), JSON.stringify({ narrow, innerLeft, innerRight }))
+    // Replies fill the column; a user bubble keeps its 80% cap of it.
+    const timeline = await timelineBox()
+    const reply = view === 'conversation'
+      ? await page.$$eval('[data-chat-timeline="committed"] [data-conversation-body]', rows => { const box = rows.find(row => row.textContent.includes('PLAIN-REPLY')).firstElementChild.getBoundingClientRect(); return { left: box.left, right: box.right } })
+      : await wrapperBox(await rowWith('PLAIN-REPLY'))
+    assert.ok(near(reply.left, timeline.left) && near(reply.right, timeline.right), JSON.stringify({ reply, timeline }))
+    const bubble = await (await rowWith('Please check the build')).evaluate(element => element.querySelector('.foxwarm-user-message-bubble').getBoundingClientRect().width)
+    assert.ok(bubble <= 880 * 0.8 + 1)
+
+    await mount(view, width, { fullWidth: true, lang })
+    const wide = await columns()
+    assert.ok(wide.content.width > 880 + 100, JSON.stringify(wide))
+  })
+}

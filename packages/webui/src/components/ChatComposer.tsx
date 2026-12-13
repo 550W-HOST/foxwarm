@@ -1538,7 +1538,7 @@ const ChatComposer = memo(function ChatComposer({
       )}
 
       <div
-        className="foxwarm-chat-composer-inner foxwarm-content-column pointer-events-auto"
+        className="foxwarm-chat-composer-inner foxwarm-chat-column pointer-events-auto"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}

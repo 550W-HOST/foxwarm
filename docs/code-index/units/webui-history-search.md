@@ -24,7 +24,7 @@ The independent workbench Search tab shows authenticated Archive search groups a
 - Managed History routes apply the [known hosted display allowlist](./webui-message-transport.md#history-hosted-display-projection) before this viewer receives messages. Shared hosted cards consume search/query/URL display fields and citation annotations; provider replay source lists are not needed by this consumer. Ordinary Chat uses its separate message transport.
 - Targeted browser checks cover visible/hidden retained-tab and mobile focus, delayed capability responses preserving scope-field focus, and exact references while Vector search is disabled. Browser fixtures also verify Timeline grouping, independent paging, tool/CTX/image behavior, reference paste and deployment subpath. Backend HTTP fixtures and the shared source contract are described in [context compaction and recall](../threads/archive-and-recall.md#d-context-history-search-viewer).
 
-The search form and result sections share the centered reading-column cap and outer gutter with non-full-width Chat and Tasks, without reserving minimap space. Individual result cards retain their internal padding. Geometry is canonical in [D-webui-shared-content-width](../modules/webui.md#d-webui-shared-content-width).
+The search form and result sections share the centered 1100px reading-column cap and outer gutter with Tasks (Chat has its own narrower column), without reserving minimap space. Individual result cards retain their internal padding. Geometry is canonical in [D-webui-shared-content-width](../modules/webui.md#d-webui-shared-content-width).
 
 ## Workbench header integration
 
