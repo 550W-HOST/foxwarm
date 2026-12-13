@@ -46,9 +46,16 @@ internal sealed partial class SessionManager
     {
         using var admission = owner is null ? null : BeginOwnerMutation(owner);
         var image = isImage ?? Foxwarm.Images.ImageInputPolicy.IsImageInput(mime);
+        return await SaveAdmittedChannelFileAsync(platform, owner?.Agent ?? "main", bytes, filename, mime, caption, token, image);
+    }
+
+    private async Task<IReadOnlyList<JsonObject>> SaveAdmittedChannelFileAsync(
+        string platform, string agent, byte[] bytes, string filename, string mime, string caption,
+        CancellationToken token, bool image
+    )
+    {
         // Inbound channel files are stored under the receiving Agent's directory: on master, or
         // in the Agent store.
-        var agent = owner?.Agent ?? "main";
         var relative = ChannelFileRelativePath(platform, filename, mime);
         var node = Capabilities.MasterNode ? "master" : AgentStorePaths.Endpoint;
         if (Capabilities.Limits is not null && bytes.LongLength > ReceivedFileLimit)
@@ -77,37 +84,32 @@ internal sealed partial class SessionManager
             if (!await FileToolWrite.WriteBytesAtomic(path, bytes, false, () => { }, token))
                 throw new IOException("Inbound file already exists.");
         }
-        var audio = image
-            ? null
-            : await Images.AudioAttachmentAsync(bytes, filename, node, path, token);
-        var descriptor =
-            audio?.Descriptor ?? ChannelFileNames.Descriptor(filename, path, mime, node, image);
-        var parts = new List<JsonObject>
+        try
         {
-            new()
+            var audio = image
+                ? null
+                : await Images.AudioAttachmentAsync(bytes, filename, node, path, token);
+            var descriptor = audio?.Descriptor ?? ChannelFileNames.Descriptor(filename, path, mime, node, image);
+            var parts = new List<JsonObject>
             {
-                ["text"] = string.IsNullOrEmpty(caption)
-                    ? descriptor
-                    : caption + "\n\n" + descriptor,
-            },
-        };
-        if (audio is { } clip)
-            parts.Add(clip.Part);
-        if (image)
-        {
-            try { parts.Add(await SavedChannelImagePartAsync(bytes, mime, token)); }
-            catch when (polled)
-            {
-                // Materialization failed before admission: this attempt's newly created file
-                // has no Session reference. Never delete a replacement Agent-store generation.
-                if (generation is { } created)
-                    await AgentStore!.DeleteAsync(agent, relative, false, created, CancellationToken.None);
-                else if (path is not null)
-                    File.Delete(path);
-                throw;
-            }
+                new() { ["text"] = string.IsNullOrEmpty(caption) ? descriptor : caption + "\n\n" + descriptor },
+            };
+            if (audio is { } clip)
+                parts.Add(clip.Part);
+            if (image)
+                parts.Add(await SavedChannelImagePartAsync(bytes, mime, token));
+            return parts;
         }
-        return parts;
+        catch when (polled)
+        {
+            // Materialization failed before admission: this attempt's newly created file
+            // has no Session reference. Never delete a replacement Agent-store generation.
+            if (generation is { } created)
+                await AgentStore!.DeleteAsync(agent, relative, false, created, CancellationToken.None);
+            else
+                File.Delete(path);
+            throw;
+        }
     }
 
     private async Task<JsonObject> SavedChannelImagePartAsync(byte[] bytes, string mime, CancellationToken token)

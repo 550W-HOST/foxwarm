@@ -29,7 +29,7 @@ internal sealed partial class BlobGarbageCollector
 
     private static readonly UTF8Encoding Strict = new(false, true);
 
-    [GeneratedRegex(@"^([a-f0-9]{64})\.(?:png|gif|jpg|webp|bin|svg)\z")]
+    [GeneratedRegex(@"^([a-f0-9]{64})\.(?:png|gif|jpg|webp|bin|svg|wav|mp3|m4a|webm|ogg)\z")]
     private static partial Regex Image();
 
     [GeneratedRegex(@"^(art_[a-f0-9]{32})/(?:[1-9][0-9]*\.json|resources/([a-f0-9]{64}))\z")]

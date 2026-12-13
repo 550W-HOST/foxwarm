@@ -156,7 +156,7 @@ internal sealed class WebUiUploadedFiles(SessionManager sessions)
                     continue;
                 }
                 // A supported clip within the per-clip limits is also heard, like an image is seen.
-                var audioBytes = isImage
+                var audioBytes = isImage || stored
                     ? null
                     : await ImageBlobStore.ReadAudioCandidateAsync(source, token);
                 await StageAsync(owner, "before-copy");
@@ -176,6 +176,8 @@ internal sealed class WebUiUploadedFiles(SessionManager sessions)
                     }
                     scoped?.Require(owner.Id);
                     destination = await sessions.SaveStoredChannelFileAsync(owner.Agent, relative, bytes, token);
+                    if (!isImage)
+                        audioBytes = bytes;
                 }
                 else
                 {

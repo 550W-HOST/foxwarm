@@ -32,20 +32,9 @@ internal sealed partial class SessionManager
                 throw new InvalidDataException("Image exceeds the inline limit.");
             if (AgentStore is null)
                 return await UnkeptChannelFileAsync(image ? await File.ReadAllBytesAsync(source, token) : null, filename, mime, "", image, token, size);
-            var bytes = await File.ReadAllBytesAsync(source, token);
-            string stored;
-            try
-            {
-                stored = await SaveStoredChannelFileAsync(owner.Agent, ChannelFileRelativePath(platform, filename, mime), bytes, token);
-            }
-            catch (AgentStoreQuotaException error)
-            {
-                return UnkeptStoredFile(filename, mime, "", size, error.Message);
-            }
-            var saved = new List<JsonObject> { new() { ["text"] = ChannelFileNames.Descriptor(filename, stored, mime, AgentStorePaths.Endpoint, image) } };
-            if (image)
-                saved.Add(await SavedChannelImagePartAsync(bytes, mime, token));
-            return saved;
+            return await SaveAdmittedChannelFileAsync(
+                platform, owner.Agent, await File.ReadAllBytesAsync(source, token), filename, mime, "", token, image
+            );
         }
         var path = Path.Combine(AgentDirectory(owner.Agent), ChannelFileRelativePath(platform, filename, mime));
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);

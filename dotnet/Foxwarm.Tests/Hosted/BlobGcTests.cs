@@ -37,8 +37,8 @@ public sealed class BlobGcTests
         var tenant = new TenantDb(db.OpenApp(), id, await db.TakeLeaseAsync(id));
         await using var op = new PgDatabase(db.OperatorConnectionString, "gc");
         var gc = new OperatorStore(op, HostedTestBackend.Kek);
-        var referenced = new string('c', 64) + ".png";
-        var orphan = new string('b', 64) + ".png";
+        var referenced = new string('c', 64) + ".wav";
+        var orphan = new string('b', 64) + ".ogg";
         var blobs = new PgBlobStore(tenant, "images");
         foreach (var key in new[] { referenced, orphan })
             await blobs.CreateAsync(key, "image"u8.ToArray(), true, default);

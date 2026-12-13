@@ -23,6 +23,18 @@ public sealed partial class HostedAgentStoreTests
         Assert.StartsWith("$fw_agentdir/.temp/channel-files/webui/", path);
         Assert.Contains("node=\"@agent\"", SessionWait.Text(Assert.Single(upload.Parts)["text"]));
         Assert.False(File.Exists(source));
+        var wave = AudioClipTests.Wav(0.2);
+        var audioPath = Path.Combine(uploads.Root, "tone.wav");
+        await File.WriteAllBytesAsync(audioPath, wave);
+        var audio = await uploads.PrepareAsync(new() { ["uploadedFiles"] = new JsonArray(JsonValue.Create(audioPath)) }, f.Inner.Owner, default);
+        Assert.Equal("@agent", (string?)audio.Parts[1]["audioMeta"]!["node"]);
+        Assert.Equal(wave, await f.Manager.Images.ReadAudioAsync(audio.Parts[1]["audioRef"]!.AsObject()));
+        await File.WriteAllBytesAsync(audioPath, wave);
+        var spool = await f.Manager.SaveInboundChannelFileFromPathAsync(
+            f.Inner.Owner, "qq", audioPath, wave.Length, "tone.wav", "audio/wav", false, default
+        );
+        Assert.Equal("@agent", (string?)spool[1]["audioMeta"]!["node"]);
+        Assert.Equal(wave, await f.Manager.Images.ReadAudioAsync(spool[1]["audioRef"]!.AsObject()));
         var png = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
         var image = await f.Manager.SaveInboundChannelFileAsync("telegram", "room", png, "dot.png", "image/png", "caption", default);
         Assert.StartsWith("caption\n\n<foxwarm-image", SessionWait.Text(image[0]["text"]));

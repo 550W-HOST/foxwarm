@@ -8,6 +8,7 @@ using Foxwarm.Tools;
 namespace Foxwarm.Tests;
 
 // Audio through the real ingress, persistence, hydration and serializers, against fake providers.
+[Trait("Backend", "neutral")]
 public sealed class AudioInputTests
 {
     private const string Model = "gpt-6.3-astra";
@@ -590,13 +591,11 @@ public sealed class AudioInputTests
         Assert.Equal(2, clips.Length);
         Assert.Equal("budget", clips[0]["audioRef"]!["omitted"]!.GetValue<string>());
         Assert.Null(clips[1]["audioRef"]!["omitted"]);
-        var authority = await File.ReadAllTextAsync(
-            Path.Combine(temp.Path, "data", "state", "sessions", owner.Id + ".json")
-        );
+        var authority = (await manager.Storage.Authority.ReadRawAsync(owner.Id))!.Document!;
         Assert.Single(
             System.Text.RegularExpressions.Regex.Matches(
-                authority,
-                "\"omitted\"\\s*:\\s*\"budget\""
+                authority.ToJsonString(),
+                "\"omitted\":\"budget\""
             )
         );
         // Archive keeps the clip as it arrived.
