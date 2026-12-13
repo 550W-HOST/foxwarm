@@ -133,10 +133,11 @@ function FileGroup({ id, title, icon, files, total, render, loadPage }: {
   if (!files.length) return null
   const visible = Math.min(shown, loaded.length)
   // Whether the server holds files beyond those read, from its own paging.
-  const serverMore = later.more ?? total > files.length
+  const serverMore = later.hasMore ?? total > files.length
   const more = async () => {
     const target = visible + SESSION_PANEL_STEP
-    if (loaded.length >= target || !serverMore || await later.loadMore(rows => loaded.length + rows.length >= target)) setShown(target)
+    // `rows` is every file read after the first read, the earlier pages included.
+    if (loaded.length >= target || !serverMore || await later.loadMore(rows => files.length + rows.length >= target)) setShown(target)
   }
   return (
     <div data-session-panel-files={id} className="pb-1">
@@ -278,11 +279,13 @@ function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (sessio
   const finishedTotal = Math.max(finished.length, subtree.total - active)
   const visible = Math.min(finishedShown, finished.length)
   // Whether the server holds descendants beyond those read, from its own paging.
-  const serverMore = later.more ?? subtree.truncated
+  const serverMore = later.hasMore ?? subtree.truncated
   if (!subtree.total && !subtree.sessions.length) return muted(t('sessionPanel.noChildren'))
   const more = async () => {
     const target = visible + SESSION_PANEL_STEP
-    const enough = (page: SubtreeSession[]) => finished.length + page.filter(session => !isActiveChild(progressState(session))).length >= target
+    // `rows` is every descendant read after the first window, the earlier pages included.
+    const finishedIn = (rows: readonly SubtreeSession[]) => rows.filter(session => !isActiveChild(progressState(session))).length
+    const enough = (rows: SubtreeSession[]) => finishedIn(subtree.sessions) + finishedIn(rows) >= target
     if (finished.length >= target || !serverMore || await later.loadMore(enough)) setFinishedShown(target)
   }
   return (

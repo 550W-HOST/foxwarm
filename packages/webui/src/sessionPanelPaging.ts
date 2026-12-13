@@ -1,5 +1,5 @@
 // Later pages of a Session panel list whose first window the panel keeps current on its own.
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 
 /** One page after the first window: its rows, and whether the server holds rows after them. */
 export interface LaterPage<T> { rows: T[]; more: boolean }
@@ -15,50 +15,101 @@ async function readFrom<T>(readPage: (offset: number) => Promise<LaterPage<T>>, 
 }
 
 /**
- * The pages a list read after its first window (`windowSize` rows, whose membership is
- * `windowKey`). They belong to the window they followed: when its membership changes, rows have
- * shifted across the boundary, so the pages read so far are read again from the new boundary while
- * the old ones stay on screen, and a response for an older window is dropped. `more` is the
- * server's answer for the last page, null before any page was read. `loadMore` resolves to
- * whether the read succeeded; nothing changes when it fails.
+ * The pages a list read after its first window. They belong to the window they followed: when
+ * its membership changes, rows have shifted across the boundary, so `windowChanged` reads the
+ * pages read so far again from the new boundary while the old ones stay, and a response for an
+ * older window is dropped. A failed re-read keeps the old rows and marks them stale: `hasMore`
+ * stays true and the next `loadMore` reads from the boundary again. `busy` holds while any read is
+ * in flight, whether it lands, fails or is dropped.
+ */
+export class LaterPages<T> {
+  rows: T[] = []
+  private more: boolean | null = null
+  private stale = false
+  private inflight = 0
+  private generation = 0
+
+  constructor(
+    private readPage: (offset: number) => Promise<LaterPage<T>>,
+    private windowSize: number,
+    private onChange: () => void = () => {},
+  ) {}
+
+  /** The reader and first window size of the current render. */
+  update(readPage: (offset: number) => Promise<LaterPage<T>>, windowSize: number) {
+    this.readPage = readPage
+    this.windowSize = windowSize
+  }
+
+  get busy() { return this.inflight > 0 }
+  /** Whether the server holds rows after those read; null before any page was read. */
+  get hasMore(): boolean | null { return this.stale ? true : this.more }
+
+  private async run<R>(work: () => Promise<R>): Promise<R> {
+    this.inflight += 1
+    this.onChange()
+    try { return await work() } finally {
+      this.inflight -= 1
+      this.onChange()
+    }
+  }
+
+  /** The first window's membership changed: read the later pages again from its new boundary. */
+  async windowChanged(): Promise<void> {
+    const mine = ++this.generation
+    const count = this.rows.length
+    if (!count) return
+    await this.run(async () => {
+      try {
+        const result = await readFrom(this.readPage, this.windowSize, rows => rows.length >= count)
+        if (mine !== this.generation) return
+        this.rows = result.rows
+        this.more = result.more
+        this.stale = false
+      } catch {
+        if (mine === this.generation) this.stale = true
+      }
+    })
+  }
+
+  /**
+   * Reads further pages until `enough` holds for all the later rows (those already read and the
+   * new ones), and resolves to whether the read landed; nothing changes when it fails or a newer
+   * window made it stale. Stale rows are read again from the boundary first.
+   */
+  async loadMore(enough: (rows: T[]) => boolean): Promise<boolean> {
+    const mine = this.generation
+    const stale = this.stale
+    const start = stale ? [] : this.rows
+    const previous = this.rows.length
+    return this.run(async () => {
+      try {
+        const result = await readFrom(this.readPage, this.windowSize + start.length, rows => rows.length >= previous - start.length && enough([...start, ...rows]))
+        if (mine !== this.generation) return false
+        this.rows = [...start, ...result.rows]
+        this.more = result.more
+        this.stale = false
+        return true
+      } catch {
+        return false
+      }
+    })
+  }
+}
+
+/**
+ * `LaterPages` for a list whose first window has `windowSize` rows with membership `windowKey`;
+ * the component re-renders when its state changes.
  */
 export function useLaterPages<T>(windowKey: string, windowSize: number, readPage: (offset: number) => Promise<LaterPage<T>>) {
-  const [pages, setPages] = useState<{ rows: T[]; more: boolean | null }>({ rows: [], more: null })
-  const [busy, setBusy] = useState(false)
-  const generation = useRef(0)
-  const readRef = useRef(readPage)
-  readRef.current = readPage
-  const pagesRef = useRef(pages)
-  pagesRef.current = pages
-  const sizeRef = useRef(windowSize)
-  sizeRef.current = windowSize
-
+  const [, setTick] = useState(0)
+  const pages = useRef<LaterPages<T> | null>(null)
+  pages.current ??= new LaterPages<T>(readPage, windowSize, () => setTick(value => value + 1))
+  pages.current.update(readPage, windowSize)
+  const first = useRef(true)
   useEffect(() => {
-    const mine = ++generation.current
-    const count = pagesRef.current.rows.length
-    if (!count) return
-    setBusy(true)
-    readFrom(readRef.current, sizeRef.current, rows => rows.length >= count)
-      .then(result => { if (generation.current === mine) setPages(result) })
-      .catch(() => { /* the old pages stay until the next change */ })
-      .finally(() => { if (generation.current === mine) setBusy(false) })
+    if (first.current) { first.current = false; return }
+    void pages.current!.windowChanged()
   }, [windowKey])
-
-  const loadMore = useCallback(async (enough: (rows: T[]) => boolean): Promise<boolean> => {
-    const mine = generation.current
-    const start = pagesRef.current.rows
-    setBusy(true)
-    try {
-      const result = await readFrom(readRef.current, sizeRef.current + start.length, rows => enough([...start, ...rows]))
-      if (generation.current !== mine) return false
-      setPages({ rows: [...start, ...result.rows], more: result.more })
-      return true
-    } catch {
-      return false
-    } finally {
-      if (generation.current === mine) setBusy(false)
-    }
-  }, [])
-
-  return { rows: pages.rows, more: pages.more, busy, loadMore }
+  return pages.current
 }

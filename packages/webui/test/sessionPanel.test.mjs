@@ -98,3 +98,60 @@ test('Task pages list each Task once and read again when a Task arrives during t
     assert.deepEqual(reads, [0, 50, 0, 50])
   } finally { globalThis.fetch = native }
 })
+
+test('a Task that changes status between the reads appears once, as the later read saw it', async () => {
+  const native = globalThis.fetch
+  const moved = { id: 'moved', title: 'Moved', updatedAt: 5 }
+  globalThis.fetch = async input => {
+    const status = new URL(String(input)).searchParams.get('status')
+    // The active read lands last and still sees the Task as active.
+    if (status === 'active') await new Promise(resolve => setTimeout(resolve, 20))
+    const rows = status === 'active' ? [{ ...moved, status: 'active' }] : status === 'completed' ? [{ ...moved, status: 'completed' }, { id: 'done', title: 'Done', status: 'completed', updatedAt: 1 }] : []
+    return new Response(JSON.stringify({ tasks: rows, total: rows.length }))
+  }
+  try {
+    const result = await fetchSessionTasks('s', 10, new AbortController().signal)
+    assert.deepEqual(result.tasks.map(task => [task.id, task.status]), [['moved', 'active'], ['done', 'completed']])
+  } finally { globalThis.fetch = native }
+})
+
+const { LaterPages } = await loadTypeScriptModule('../src/sessionPanelPaging.ts')
+
+const deferred = () => { let resolve, reject; const promise = new Promise((yes, no) => { resolve = yes; reject = no }); return { promise, resolve, reject } }
+
+test('later pages: a read dropped for a newer window still ends busy', async () => {
+  const pending = deferred()
+  const pages = new LaterPages(() => pending.promise, 50)
+  const read = pages.loadMore(rows => rows.length >= 5)
+  assert.equal(pages.busy, true)
+  // The first window's membership changes while the first later read is in flight.
+  await pages.windowChanged()
+  pending.resolve({ rows: ['a', 'b'], more: true })
+  assert.equal(await read, false)
+  assert.equal(pages.busy, false)
+  assert.deepEqual(pages.rows, [])
+})
+
+test('later pages: a failed re-read keeps the rows and the next read starts at the boundary again', async () => {
+  const offsets = []
+  let fail = false
+  const server = ['c', 'd', 'e', 'f']
+  const pages = new LaterPages(async offset => {
+    offsets.push(offset)
+    if (fail) throw new Error('offline')
+    return { rows: server.slice(offset - 50, offset - 50 + 2), more: offset - 50 + 2 < server.length }
+  }, 50)
+  assert.equal(await pages.loadMore(rows => rows.length >= 2), true)
+  assert.deepEqual(pages.rows, ['c', 'd'])
+  fail = true
+  await pages.windowChanged()
+  assert.deepEqual(pages.rows, ['c', 'd'], 'nothing disappears')
+  assert.equal(pages.busy, false)
+  assert.equal(pages.hasMore, true, 'the control stays')
+  fail = false
+  server.unshift('b')
+  offsets.length = 0
+  assert.equal(await pages.loadMore(rows => rows.length >= 4), true)
+  assert.deepEqual(offsets, [50, 52])
+  assert.deepEqual(pages.rows, ['b', 'c', 'd', 'e'])
+})

@@ -48,16 +48,18 @@ async function taskPage(sessionId: string, status: string, limit: number, offset
  * A Task that moves between pages appears once; when the total changes during the read (a Task
  * created, finished or reopened), the prefix is read once more so a new one isn't skipped.
  */
-async function taskRun(sessionId: string, status: string, count: number, signal: AbortSignal) {
+async function taskRun(sessionId: string, status: string, count: number, signal: AbortSignal, readOrder: () => number) {
   for (let attempt = 0; ; attempt++) {
-    const tasks = new Map<string, PanelTask>()
+    // Each Task with the order of the read that returned it.
+    const tasks = new Map<string, { task: PanelTask; read: number }>()
     let read = 0, total = -1, changed = false
     do {
       const page = await taskPage(sessionId, status, Math.min(TASK_PAGE, Math.max(1, count - tasks.size)), read, signal)
       if (total >= 0 && page.total !== total) changed = true
       total = page.total
       read += page.tasks.length
-      for (const task of page.tasks) if (!tasks.has(task.id)) tasks.set(task.id, task)
+      const order = readOrder()
+      for (const task of page.tasks) if (!tasks.has(task.id)) tasks.set(task.id, { task, read: order })
       if (!page.tasks.length) break
     } while (tasks.size < Math.min(count, total) && read < total)
     if (!changed || attempt > 0) return { tasks: [...tasks.values()].slice(0, count), total }
@@ -72,7 +74,12 @@ const byUpdated = (a: PanelTask, b: PanelTask) => (b.updatedAt ?? 0) - (a.update
  * Task of the Session, all of which further reads reach.
  */
 export async function fetchSessionTasks(sessionId: string, count: number, signal: AbortSignal): Promise<{ tasks: PanelTask[]; total: number }> {
-  const [active, open, completed, cancelled] = await Promise.all(['active', 'open', 'completed', 'cancelled'].map(status => taskRun(sessionId, status, count, signal)))
+  let reads = 0
+  const runs = await Promise.all(['active', 'open', 'completed', 'cancelled'].map(status => taskRun(sessionId, status, count, signal, () => ++reads)))
+  // A Task that changed status between the reads appears once, as the more recent read saw it.
+  const latest = new Map<string, number>()
+  for (const run of runs) for (const { task, read } of run.tasks) if ((latest.get(task.id) ?? -1) < read) latest.set(task.id, read)
+  const [active, open, completed, cancelled] = runs.map(run => ({ total: run.total, tasks: run.tasks.filter(({ task, read }) => latest.get(task.id) === read).map(({ task }) => task) }))
   const finished = [...completed.tasks, ...cancelled.tasks].sort(byUpdated)
   return {
     tasks: [...active.tasks, ...open.tasks, ...finished].slice(0, count),
