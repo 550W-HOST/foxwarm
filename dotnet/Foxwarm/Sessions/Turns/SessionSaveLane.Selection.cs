@@ -20,8 +20,7 @@ public sealed partial class SessionSaveLane
                 EffectiveRequestSelection.Read(state.Meta["lastEffectiveRequest"]) == selection
                 && (
                     !messageEffort
-                    || MessageEffort.InForce(state.History, selection.ModelId)
-                        is not { } inForce
+                    || MessageEffort.InForce(state.History, selection.ModelId) is not { } inForce
                     || inForce == selection.Effort
                 )
             )
@@ -66,6 +65,64 @@ public sealed partial class SessionSaveLane
                             {
                                 publish(live);
                                 live.Meta["lastEffectiveRequest"] = selection.ToJson();
+                            },
+                        };
+                    },
+                    notifyMessages: false
+                )
+                .ConfigureAwait(false);
+        }
+        catch (AuthorityCommittedException)
+        {
+            entry.InvokeHistoryAppended(rows);
+            entry.InvokeCommitted(entry.Snapshot());
+            throw;
+        }
+        entry.InvokeHistoryAppended(rows);
+        entry.InvokeCommitted(entry.Snapshot());
+        return appended;
+    }
+
+    /// <summary>
+    /// Adopts the Node of an external runtime run at its input boundary, the counterpart of
+    /// <see cref="AdoptEffectiveSelectionAsync"/>: a change since the previous run appends one
+    /// notice row, which the run then submits with its input. The first run sets the baseline.
+    /// </summary>
+    internal async Task<bool> AdoptRuntimeNodeAsync(string node)
+    {
+        if (entry.WithState(state => SessionWait.Text(state.Meta["lastRuntimeNode"]) == node))
+            return false;
+        var appended = false;
+        IReadOnlyList<JsonObject> rows = [];
+        try
+        {
+            await CommitCanonicalAppendWithResultAsync(
+                    state =>
+                    {
+                        var notice = EffectiveRequestSelection.NodeNotice(
+                            SessionWait.Text(state.Meta["lastRuntimeNode"]),
+                            node
+                        );
+                        appended = notice is not null;
+                        var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
+                            state,
+                            notice is null ? [] : [notice],
+                            [],
+                            false,
+                            false,
+                            () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                        );
+                        var meta = (JsonObject)operation.StagedSnapshot.Meta.DeepClone();
+                        meta["lastRuntimeNode"] = node;
+                        var publish = operation.Publish;
+                        rows = operation.AppendedMessages;
+                        return operation with
+                        {
+                            StagedSnapshot = operation.StagedSnapshot with { Meta = meta },
+                            Publish = live =>
+                            {
+                                publish(live);
+                                live.Meta["lastRuntimeNode"] = node;
                             },
                         };
                     },

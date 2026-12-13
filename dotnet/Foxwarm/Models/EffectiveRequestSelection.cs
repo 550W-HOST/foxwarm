@@ -78,6 +78,27 @@ internal sealed record EffectiveRequestSelection(
             attrs["requestedModel"] = MissingModelKey!;
             attrs["fallback"] = "global-default";
         }
+        return NoticeRow(attrs);
+    }
+
+    // An external runtime chooses its own model, so its adopted selection is the Node alone.
+    internal static JsonObject? NodeNotice(string? previous, string current)
+    {
+        if (previous is null || previous == current)
+            return null;
+        return NoticeRow(
+            new Dictionary<string, string>
+            {
+                ["kind"] = "session-settings-changed",
+                ["reason"] = "effective-selection",
+                ["oldNode"] = previous,
+                ["newNode"] = current,
+            }
+        );
+    }
+
+    private static JsonObject NoticeRow(Dictionary<string, string> attrs)
+    {
         attrs["time"] = ArchiveBlockRecord.LocalTimestamp(
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         );

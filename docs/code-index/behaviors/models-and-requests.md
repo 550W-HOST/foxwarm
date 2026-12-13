@@ -43,7 +43,7 @@ A progressing stream need not finish within a fixed short total duration. Watchd
 
 **Selected behavior; directly clarified for live model changes.** Adopt a changed selection at a real request boundary while keeping the conversation and remaining attempt budget. Notices, captured catalogs and effective-setting metadata implement that behavior; they do not retroactively retarget an in-flight request.
 
-Saving settings and adopting request configuration are separate actions. Model/Node setters do not wake an idle or waiting Session and do not insert speculative switch notices. Normal authoritative attempts compare the canonical concrete model and Node actually adopted with the preceding adopted configuration, before preparing the provider-visible history. This informs the next attempt about effective changes, including automatic failover and missing-key fallback, without narrating every UI edit.
+Saving settings and adopting request configuration are separate actions. Model/Node setters do not wake an idle or waiting Session and do not insert speculative switch notices. Normal authoritative attempts compare the canonical concrete model and Node actually adopted with the preceding adopted configuration, before preparing the provider-visible history. This informs the next attempt about effective changes, including automatic failover and missing-key fallback, without narrating every UI edit. An external runtime Session (ACP, Claude Code) chooses its own model, so its run adopts only the Node, at its input boundary, with the same notice ([ACP run protocol](../units/session-acp-runtime.md#run-protocol)).
 
 | Action while work exists | What changes |
 | --- | --- |

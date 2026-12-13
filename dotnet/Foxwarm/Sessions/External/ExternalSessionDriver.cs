@@ -121,6 +121,14 @@ internal abstract class ExternalSessionDriver(
             ValidateResume();
         Checkpoint["cwd"] = Cwd;
         PrepareCheckpoint();
+        // A Node change made outside the agent's own tool calls reaches it as it reaches a native
+        // Session's model: one persisted notice, submitted with the next input.
+        if (
+            await owner.Entry.SaveLane.AdoptRuntimeNodeAsync(
+                SessionManager.ResolveExecutionNode(Snapshot.AuthorityEnvelope)
+            )
+        )
+            Snapshot = owner.Entry.Snapshot();
         var inputParts = await InputAsync(token);
         Checkpoint["submittedThroughSeq"] ??= 0;
         Checkpoint["status"] = "running";
@@ -252,6 +260,7 @@ internal abstract class ExternalSessionDriver(
             )
             .ToArray();
         var inputParts = new List<JsonObject>();
+        var notices = 0;
         if (messages.Length > 0)
         {
             var hydrated = await manager.Images.HydrateAsync(messages, "anthropic", token: token);
@@ -259,12 +268,20 @@ internal abstract class ExternalSessionDriver(
             foreach (var part in (row["parts"] as JsonArray ?? []).OfType<JsonObject>())
             {
                 if (SessionWait.Text(part["text"] ?? part["system"]) is { } value)
+                {
                     inputParts.Add(TextInput(value));
+                    if (
+                        part["system"] is not null
+                        && value.StartsWith(SettingsNotice, StringComparison.Ordinal)
+                    )
+                        notices++;
+                }
                 if (part["inlineData"] is JsonObject inline)
                     inputParts.Add(ImageInput(inline));
             }
         }
-        if (inputParts.Count == 0)
+        // A settings notice alone is not input: it accompanies Continue or waits for input.
+        if (inputParts.Count == notices)
         {
             if (!ExternalRuntimeState.Interrupted(Snapshot.AuthorityEnvelope))
                 throw new ExternalRuntimeException("No unsubmitted input is available.");
@@ -272,6 +289,8 @@ internal abstract class ExternalSessionDriver(
         }
         return inputParts;
     }
+
+    private const string SettingsNotice = "<foxwarm-system kind=\"session-settings-changed\"";
 
     // The committed instruction snapshot, after the same secret stage as model requests.
     protected string Instructions() =>
