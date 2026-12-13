@@ -1,4 +1,6 @@
-import { memo, type ReactNode, useCallback, useMemo, useState } from 'react'
+import { memo, type ReactNode, useCallback, useContext, useMemo, useState } from 'react'
+import { Lightbulb } from 'lucide-react'
+import { ReviewBlockContext } from './SessionReviewBar'
 import { API_BASE_PATH } from '../config'
 import {
   clampContentStyle,
@@ -151,6 +153,8 @@ interface ContextBlockCardProps {
   renderNestedMessages: (messages: Message[], keyPrefix: string, nestedDepth: number) => ReactNode
   searchReveal?: boolean
   searchPartIndex?: number
+  /** Ends the header line; the block label truncates first. */
+  headerEnd?: ReactNode
 }
 
 const ContextBlockCard = memo(function ContextBlockCard({
@@ -162,8 +166,10 @@ const ContextBlockCard = memo(function ContextBlockCard({
   renderNestedMessages,
   searchReveal = false,
   searchPartIndex,
+  headerEnd,
 }: ContextBlockCardProps) {
   const { t } = useI18n()
+  const reviewBlock = useContext(ReviewBlockContext)
   const [expanded, setExpanded] = useState(false)
   const { ref: heightRef, prepare } = useThreadCardHeightTransition(expanded)
   const [expansion, setExpansion] = useState<ExpansionState>({})
@@ -240,6 +246,15 @@ const ContextBlockCard = memo(function ContextBlockCard({
       >
         <ToolTag name="ctx-block" label="CTX-BLOCK" tone="neutral" className="foxwarm-context-block-tag" />
         <span ref={headerFade.ref} {...headerFade.overflowFadeProps} className="foxwarm-context-block-preview min-w-0 flex-1 truncate text-[11px] font-medium leading-[18px] text-fw-text-muted" title={blockMetaLabel}>{blockMetaLabel}</span>
+        {reviewBlock && !block.inherited && (!block.sourceSessionId || block.sourceSessionId === sessionId) && <button
+          type="button"
+          data-context-block-review={block.id}
+          className="shrink-0 rounded p-0.5 text-fw-text-muted opacity-0 transition hover:bg-fw-hover hover:text-fw-accent focus-visible:opacity-100 group-hover:opacity-100"
+          title={t('proposals.review.block', { id: block.id })}
+          aria-label={t('proposals.review.block', { id: block.id })}
+          onClick={event => { event.stopPropagation(); reviewBlock(block.id) }}
+        ><Lightbulb className="h-3.5 w-3.5" /></button>}
+        {headerEnd && <span className="flex shrink-0 items-center">{headerEnd}</span>}
       </div>
 
       <div className="min-w-0 space-y-2">

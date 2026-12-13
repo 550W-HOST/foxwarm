@@ -29,8 +29,6 @@ internal sealed record TaskStoreResult(
 internal sealed class TaskStore : IDisposable
 {
     private const int ListLimit = 50;
-    private const int ChildLimit = 20;
-    private const int NoteLimit = 10;
     private readonly string path;
     private readonly Func<string, string?> resolveAlias;
     private readonly Func<string, IReadOnlyList<string>> aliases;
@@ -54,7 +52,8 @@ internal sealed class TaskStore : IDisposable
         int? httpLimit = null,
         long? anchorSeq = null,
         string actorKind = "session",
-        IReadOnlyList<string>? scopeSessionIds = null
+        IReadOnlyList<string>? scopeSessionIds = null,
+        int httpOffset = 0
     )
     {
         if (actorKind == "user")
@@ -80,7 +79,8 @@ internal sealed class TaskStore : IDisposable
                         httpLimit ?? ListLimit,
                         anchorSeq,
                         actorKind,
-                        scopeSessionIds
+                        scopeSessionIds,
+                        httpOffset
                     );
                     tx.Commit();
                     return result;
@@ -105,7 +105,8 @@ internal sealed class TaskStore : IDisposable
                     httpLimit ?? ListLimit,
                     anchorSeq,
                     actorKind,
-                    scopeSessionIds
+                    scopeSessionIds,
+                    httpOffset
                 );
                 db.ExecuteNonQuery("COMMIT");
                 return result;
@@ -445,7 +446,8 @@ internal sealed class TaskStore : IDisposable
         int limit,
         long? anchorSeq,
         string actorKind,
-        IReadOnlyList<string>? scopeSessionIds
+        IReadOnlyList<string>? scopeSessionIds,
+        int offset
     )
     {
         var action = Text(args["action"])!;
@@ -477,10 +479,11 @@ internal sealed class TaskStore : IDisposable
             }
             var rows = Query(
                 db,
-                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {where} ORDER BY updatedAt DESC,id LIMIT $limit",
+                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {where} ORDER BY updatedAt DESC,id LIMIT $limit OFFSET $offset",
                 status,
                 Math.Min(ListLimit, Math.Max(1, limit)),
-                scopeIds: scoped
+                scopeIds: scoped,
+                offset: offset
             );
             rows = rows.Select(CanonicalReferences).ToList();
             var total = ScalarInt(
@@ -490,14 +493,12 @@ internal sealed class TaskStore : IDisposable
                 scopeIds: scoped
             );
             return new(
-                TaskJson(
-                    new JsonObject
-                    {
-                        ["tasks"] = new JsonArray(rows.ToArray()),
-                        ["total"] = total,
-                        ["omitted"] = total - rows.Count,
-                    }
-                )
+                new JsonObject
+                {
+                    ["tasks"] = new JsonArray(rows.ToArray()),
+                    ["total"] = total,
+                    ["omitted"] = Math.Max(0, total - offset - rows.Count),
+                }
             );
         }
         var taskId = Text(args["taskId"]);
@@ -536,7 +537,7 @@ internal sealed class TaskStore : IDisposable
             );
             cmd.ExecuteNonQuery();
             return new(
-                TaskJson(new JsonObject { ["task"] = Public(db, id) }),
+                new JsonObject { ["task"] = Public(db, id) },
                 notifyNew ? new TaskAssignmentPlan(1, requestedOwner, null, actorKind) : null
             );
         }
@@ -546,7 +547,7 @@ internal sealed class TaskStore : IDisposable
             Read(db, taskId)
             ?? throw new TaskError("TASK_NOT_FOUND", $"Task {taskId} not found.", 404);
         if (action == "get")
-            return new(TaskJson(Details(db, task["id"]!.GetValue<string>())));
+            return new(Details(db, task["id"]!.GetValue<string>()));
         if (action == "comment")
         {
             var note = Text(args["note"]);
@@ -555,7 +556,7 @@ internal sealed class TaskStore : IDisposable
             AddNote(db, taskId, actorKind == "session" ? actor : null, actorKind, note, Now());
             Update(db, taskId, "updatedAt", Now());
             return new(
-                TaskJson(new JsonObject { ["task"] = Public(db, taskId) }),
+                new JsonObject { ["task"] = Public(db, taskId) },
                 CommentOwner: args["notifySession"]?.GetValue<bool>() == true
                     ? Canonical(Text(task["ownerSessionId"]))
                     : null
@@ -767,7 +768,7 @@ internal sealed class TaskStore : IDisposable
             }
         }
         var payload = new JsonObject { ["task"] = Public(db, taskId) };
-        return new(TaskJson(payload), plan, completed, commentOwner);
+        return new(payload, plan, completed, commentOwner);
     }
 
     private JsonObject Details(SqliteConnection db, string id)
@@ -861,6 +862,84 @@ internal sealed class TaskStore : IDisposable
         return result;
     }
 
+    /// <summary>
+    /// The most recent Task each Session works on: the Task it was created for, otherwise the
+    /// newest Task it owns. Sessions without one are absent. At most 100 Sessions are read.
+    /// </summary>
+    internal Dictionary<string, JsonObject> SessionTasks(IReadOnlyList<string> sessionIds)
+    {
+        var result = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var ids = sessionIds.Distinct(StringComparer.Ordinal).Take(100).ToArray();
+        if (ids.Length == 0 || !File.Exists(path))
+            return result;
+        lock (gate)
+        {
+            var db = Open();
+            using var cmd = db.CreateCommand();
+            var names = ids.Select((_, index) => "$s" + index).ToArray();
+            var list = string.Join(",", names);
+            cmd.CommandText =
+                $"SELECT id,title,status,attachedSessionId,ownerSessionId FROM tasks WHERE attachedSessionId IN ({list}) OR ownerSessionId IN ({list}) ORDER BY createdAt DESC,id DESC";
+            for (var index = 0; index < ids.Length; index++)
+                Add(cmd, names[index], ids[index]);
+            var owned = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+            {
+                var task = new JsonObject
+                {
+                    ["taskId"] = reader.GetString(0),
+                    ["title"] = reader.GetString(1),
+                    ["status"] = reader.GetString(2),
+                };
+                if (!reader.IsDBNull(3) && ids.Contains(reader.GetString(3)))
+                    result.TryAdd(reader.GetString(3), task);
+                if (!reader.IsDBNull(4) && ids.Contains(reader.GetString(4)))
+                    owned.TryAdd(reader.GetString(4), (JsonObject)task.DeepClone());
+            }
+            foreach (var (id, task) in owned)
+                result.TryAdd(id, task);
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// The open or active Tasks a Session owns, under any of its identities, with their creator.
+    /// </summary>
+    internal IReadOnlyList<JsonObject> OpenOwnedTasks(string ownerSessionId)
+    {
+        var result = new List<JsonObject>();
+        if (!File.Exists(path))
+            return result;
+        var references = References(ownerSessionId).Distinct(StringComparer.Ordinal).ToArray();
+        if (references.Length == 0)
+            return result;
+        lock (gate)
+        {
+            var db = Open();
+            using var cmd = db.CreateCommand();
+            var names = references.Select((_, index) => "$o" + index).ToArray();
+            cmd.CommandText =
+                $"SELECT id,title,createdByKind,createdBySessionId FROM tasks WHERE status IN ('open','active') AND ownerSessionId IN ({string.Join(",", names)}) ORDER BY createdAt,id";
+            for (var index = 0; index < references.Length; index++)
+                Add(cmd, names[index], references[index]);
+            using var reader = cmd.ExecuteReader();
+            while (reader.Read())
+                result.Add(
+                    new JsonObject
+                    {
+                        ["id"] = reader.GetString(0),
+                        ["title"] = reader.GetString(1),
+                        ["createdByKind"] = reader.GetString(2),
+                        ["createdBySessionId"] = reader.IsDBNull(3)
+                            ? null
+                            : Canonical(reader.GetString(3)),
+                    }
+                );
+        }
+        return result;
+    }
+
     // Status only, for surfaces that must not expose Task content. Unknown IDs are absent.
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids)
     {
@@ -930,8 +1009,6 @@ internal sealed class TaskStore : IDisposable
         return row;
     }
 
-    private static JsonObject TaskJson(JsonObject value) => value;
-
     private bool Exists(SqliteConnection db, string id) => Read(db, id) is not null;
 
     private List<JsonObject> Query(
@@ -940,7 +1017,8 @@ internal sealed class TaskStore : IDisposable
         string? status,
         int limit,
         string? id = null,
-        IReadOnlyList<string>? scopeIds = null
+        IReadOnlyList<string>? scopeIds = null,
+        int? offset = null
     )
     {
         using var cmd = db.CreateCommand();
@@ -948,6 +1026,8 @@ internal sealed class TaskStore : IDisposable
         if (status is not null)
             Add(cmd, "$status", status);
         Add(cmd, "$limit", limit);
+        if (offset is not null)
+            Add(cmd, "$offset", offset.Value);
         if (id is not null)
             Add(cmd, "$id", id);
         if (scopeIds is not null)
@@ -1399,12 +1479,6 @@ internal sealed class TaskStore : IDisposable
                 $"{key} must be a string of at most {max} characters."
             );
     }
-}
-
-internal static class TaskJsonExtensions
-{
-    internal static bool IsIn(this string? value, params string[] values) =>
-        value is not null && values.Contains(value, StringComparer.Ordinal);
 }
 
 internal static class SqliteTaskExtensions

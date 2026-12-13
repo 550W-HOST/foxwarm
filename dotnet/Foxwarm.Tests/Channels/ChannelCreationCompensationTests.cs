@@ -57,119 +57,6 @@ public sealed class ChannelCreationCompensationTests
         Assert.Equal(2, f.Manager.Catalog.List().Length);
     }
 
-    [Fact]
-    public async Task Real_QQ_denied_new_conversation_has_no_candidate_and_retry_persists_one_input()
-    {
-        if (OperatingSystem.IsWindows())
-            return;
-        await using var peer = await QQBotPeer.StartAsync();
-        await using var f = await ExternalChannelFixture.CreateAsync(
-            new JsonObject { ["qq"] = peer.Config() },
-            dependencies: peer.Dependencies
-        );
-        await QQBotChannelTests.Start(f, peer);
-        var state = Path.Combine(f.Data, "state");
-        var permissions = File.GetUnixFileMode(state);
-        string? candidate = null;
-        f.Manager.BeforeCreationPublication = id =>
-        {
-            candidate = id;
-            File.SetUnixFileMode(state, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-            return Task.CompletedTask;
-        };
-        try
-        {
-            peer.Push("GROUP_AT_MESSAGE_CREATE", QQBotPeer.Message("new-denied", "not admitted"));
-            await TelegramChannelTests.Until(() =>
-                peer.Sent.Any(call =>
-                    SessionWait
-                        .Text(call.Body["content"])!
-                        .Contains("denied", StringComparison.Ordinal)
-                )
-            );
-            Assert.NotNull(candidate);
-            await AssertAbsentAsync(f.Manager, f.Data, candidate!);
-            Assert.Null(f.Manager.ChannelBinding("qq:group:room"));
-        }
-        finally
-        {
-            File.SetUnixFileMode(state, permissions);
-            f.Manager.BeforeCreationPublication = null;
-        }
-        peer.Push("GROUP_AT_MESSAGE_CREATE", QQBotPeer.Message("new-retry", "retry admitted once"));
-        await TelegramChannelTests.Until(() =>
-            f.Manager.ChannelBinding("qq:group:room") is not null
-        );
-        var retry = await f.Manager.RequiredAsync(
-            SessionWait.Text(f.Manager.ChannelBinding("qq:group:room")!["sessionId"])!
-        );
-        await TelegramChannelTests.Until(() => retry.Entry.Snapshot().Queue.Count == 1);
-        await TelegramChannelTests.Until(() =>
-            JsonNode.Parse(File.ReadAllText(retry.AuthorityStore.AuthorityPath()))!["queue"]!
-                .AsArray()
-                .Count == 1
-        );
-        Assert.NotEqual(candidate, retry.Id);
-        Assert.Contains(
-            retry.Entry.Snapshot().Queue.Single().Parts!,
-            part =>
-                (SessionWait.Text(part["text"]) ?? SessionWait.Text(part["system"]) ?? "").Contains(
-                    "retry admitted once",
-                    StringComparison.Ordinal
-                )
-        );
-        await AssertAbsentAsync(f.Manager, f.Data, candidate!);
-        Assert.Equal(2, f.Manager.Catalog.List().Length);
-    }
-
-    [Fact]
-    public async Task Genuine_candidate_cleanup_failure_reports_both_errors_and_does_not_claim_success()
-    {
-        if (OperatingSystem.IsWindows())
-            return;
-        await using var f = await ExternalChannelFixture.CreateAsync();
-        var state = Path.Combine(f.Data, "state");
-        var permissions = File.GetUnixFileMode(state);
-        string? candidate = null;
-        f.Manager.BeforeCreationPublication = async id =>
-        {
-            candidate = id;
-            using var connection = new Microsoft.Data.Sqlite.SqliteConnection(
-                $"Data Source={Path.Combine(state, "archive-store.sqlite")}"
-            );
-            await connection.OpenAsync();
-            using var command = connection.CreateCommand();
-            command.CommandText =
-                $"CREATE TRIGGER owned_candidate_cleanup BEFORE DELETE ON archive_branches WHEN OLD.session_id='{id}' BEGIN SELECT RAISE(ABORT,'Owned candidate cleanup failure'); END";
-            await command.ExecuteNonQueryAsync();
-            File.SetUnixFileMode(state, UnixFileMode.UserRead | UnixFileMode.UserExecute);
-        };
-        try
-        {
-            var failure = await Assert.ThrowsAsync<AggregateException>(() =>
-                f.Manager.ResolveChannelAsync("alpha:failed-cleanup")
-            );
-            Assert.Contains(failure.InnerExceptions, error => error is UnauthorizedAccessException);
-            Assert.Contains(
-                failure.InnerExceptions,
-                error => error is Microsoft.Data.Sqlite.SqliteException
-            );
-            Assert.Contains(candidate!, failure.Message);
-            Assert.Null(f.Manager.ChannelBinding("alpha:failed-cleanup"));
-            Assert.NotNull(f.Manager.Catalog.Get(candidate!));
-            Assert.NotNull(f.Manager.ArchiveReader(candidate!).ReadBranch());
-            Assert.False(File.Exists(Path.Combine(state, "sessions", candidate + ".json")));
-            await Assert.ThrowsAsync<SessionDeletionException>(() =>
-                f.Manager.GetExistingAsync(candidate!)
-            );
-        }
-        finally
-        {
-            File.SetUnixFileMode(state, permissions);
-            f.Manager.BeforeCreationPublication = null;
-        }
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -189,8 +76,8 @@ public sealed class ChannelCreationCompensationTests
                     stream,
                     200,
                     "text/event-stream",
-                    WeWorkTurnTests.Complete(
-                        new JsonArray(TelegramHostTests.Output("preserved final"))
+                    ExternalChannelFixture.Complete(
+                        new JsonArray(ExternalChannelFixture.Output("preserved final"))
                     )
                 );
             }

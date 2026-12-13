@@ -85,6 +85,12 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       return path ? `path:${path}` : null
     }
     if (!url.pathname.startsWith(`${apiBase}/`)) return null
+    // The file viewer and file-link menu read Node files through Code's read route; the demo
+    // has the recorded downloads of the Main server.
+    if (url.pathname === `${apiBase}/vscode-web/fs/read-file`) {
+      const path = url.searchParams.get('path')
+      return path ? `path:${path}` : null
+    }
     let path = url.pathname.slice(apiBase.length).replace(/\/download$/, '')
     const scoped = /^\/sessions\/[^/]+(\/blobs\/.+)$/.exec(path)
     if (scoped) path = scoped[1]
@@ -153,6 +159,55 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return { ...recorded.body, mode, scope: 'flat', sessions, children: [], nextCursor: null }
   }
 
+  // The showcase has no proposals and runs no reviews. Unless the snapshot recorded these reads,
+  // they answer as a quiet installation: nothing open, nothing running, review off for every
+  // Agent. Turning review on, deciding or starting a review are writes and get the read-only notice.
+  const agentNames = (): string[] => {
+    const agents = getIndex.get('/agents')?.get('')?.body?.agents
+    return Array.isArray(agents) ? agents.map((agent: Json) => agent?.id || agent?.agentId || agent?.name).filter((name: unknown) => typeof name === 'string') : []
+  }
+  const quietAgent = (name: string) => ({ name, review: false, facts: 'off', factsRunning: false })
+  function quietProposals(path: string): Json | null {
+    if (path === '/proposals/summary') return { openCount: 0, reviewing: [] }
+    if (path === '/proposals') return { proposals: [], openCount: 0, agents: agentNames().map(name => ({ ...quietAgent(name), open: 0 })) }
+    const agent = /^\/proposals\/agents\/([^/]+)$/.exec(path)
+    if (agent) {
+      const name = decodeURIComponent(agent[1])
+      return { ...quietAgent(name), family: [name], runs: [] }
+    }
+    const review = /^\/sessions\/([^/]+)\/review$/.exec(path)
+    if (review) {
+      const sessionId = decodeURIComponent(review[1])
+      return { sessionId, agent: sessionId.split('/')[0], review: false, running: false, reviewedThrough: null, runs: [] }
+    }
+    return null
+  }
+
+  // A Session's subtree (the Session panel and simple mode) from the recorded rows and children,
+  // with the open requests of any recorded question views in it.
+  function computedSubtree(sessionId: string, limit: number): Json | null {
+    const root = snapshot.rows[sessionId]
+    if (!root) return null
+    const sessions: Json[] = []
+    const visit = (id: string) => {
+      for (const row of snapshot.children[id] || []) {
+        if (!row?.id || sessions.some(item => item.id === row.id)) continue
+        sessions.push(snapshot.rows[row.id] ?? row)
+        visit(row.id)
+      }
+    }
+    visit(sessionId)
+    const requests = [root, ...sessions].flatMap((row: Json) => {
+      const view = getIndex.get(`/sessions/${encodeURIComponent(row.id)}/questions`)?.get('')?.body
+      const questions = (view?.questions || []).filter((record: Json) => record?.status === 'open')
+      const approvals = (view?.approvals || []).filter((record: Json) => record?.status === 'pending')
+      return questions.length + approvals.length
+        ? [{ sessionId: row.id, displayName: row.displayName, parentSessionId: row.parentSessionId, revision: view.revision, waitingQuestionIds: view.waitingQuestionIds, questions, approvals }]
+        : []
+    })
+    return { version: 1, sessionId, root, total: sessions.length, truncated: sessions.length > limit, sessions: sessions.slice(0, limit), requests }
+  }
+
   function answerGet(url: URL): Response {
     const path = url.pathname.slice(apiBase.length)
     if (path === '/auth/session') return json({ role: 'admin' })
@@ -185,11 +240,40 @@ export function createDemoServer(snapshot: DemoSnapshot) {
       const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(query))
       return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(0, limit), hasMore: matches.length > limit })
     }
+    // A recorded file is a file; anything else is unavailable, which the file-link menu and viewer show.
+    if (path === '/vscode-web/fs/stat') {
+      const entry = snapshot.binary[`path:${url.searchParams.get('path') ?? ''}`]
+      return entry ? json({ type: 1, ctime: 0, mtime: 0, size: Math.floor(entry.base64.length * 3 / 4) }) : json({ error: 'File unavailable' }, 404)
+    }
+    if (path === '/vscode-web/fs/read-file') return json({ error: 'File unavailable' }, 404)
     const state = /^\/sessions\/([^/]+)\/state$/.exec(path)
     if (state) {
       const row = snapshot.rows[decodeURIComponent(state[1])]
       if (row) return json(row)
     }
+    const subtree = /^\/sessions\/([^/]+)\/subtree$/.exec(path)
+    if (subtree) {
+      const computed = computedSubtree(decodeURIComponent(subtree[1]), Number(url.searchParams.get('limit')) || 50)
+      if (computed) return json(computed)
+    }
+    // The Session panel: a Session's Tasks from every recorded Task list, and no file activity
+    // (the demo records no activity index).
+    if (path === '/tasks' && url.searchParams.has('sessionId')) {
+      const sessionId = url.searchParams.get('sessionId')
+      const status = url.searchParams.get('status')
+      const limit = Number(url.searchParams.get('limit')) || 50
+      const seen = new Map<string, Json>()
+      for (const entry of getIndex.get('/tasks')?.values() ?? []) for (const task of entry.body?.tasks || []) if (task?.id && !seen.has(task.id)) seen.set(task.id, task)
+      const tasks = [...seen.values()].filter(task => (task.ownerSessionId === sessionId || task.createdBySessionId === sessionId)
+        && (status ? task.status === status : task.status === 'open' || task.status === 'active'))
+      return json({ tasks: tasks.slice(0, limit), total: tasks.length })
+    }
+    if (/^\/sessions\/[^/]+\/files$/.test(path)) {
+      const empty = { items: [], total: 0 }
+      return json({ changed: empty, memory: empty, sent: empty, coverage: { complete: true }, cwd: null, cwdNode: 'master' })
+    }
+    const proposals = quietProposals(path)
+    if (proposals) return json(proposals)
     if (path === '/history/search') return json({ error: 'History search is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)
     // Recorded usage depends on the visitor's current day, so the demo leaves the status bar Total out.
     if (path === '/usage') return json({ error: 'Usage is not available in the demo.', code: 'DEMO_UNAVAILABLE' }, 503)

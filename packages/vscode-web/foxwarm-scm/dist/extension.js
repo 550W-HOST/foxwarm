@@ -46,7 +46,7 @@ function isCoreNodeId(value) {
   return typeof value === "string" && value.length <= MAX_CORE_NODE_ID_LENGTH && (/^[A-Za-z0-9._:-]{1,128}$/.test(value) || /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(value));
 }
 
-// src/foxwarmUri.ts
+// ../foxwarm-fs/src/foxwarmUri.ts
 function decodePathSegment(segment) {
   try {
     return decodeURIComponent(segment);
@@ -64,7 +64,11 @@ function parseFoxwarmUri(uri) {
       throw new Error(`Missing node id in foxwarm URI \`${uri.toString(true)}\`.`);
     }
     const realPathSegments2 = uri.path.split("/").filter(Boolean).map(decodePathSegment);
-    return { namespace: "node", nodeId: nodeId2, realPath: `/${realPathSegments2.join("/")}` };
+    return {
+      namespace: "node",
+      nodeId: nodeId2,
+      realPath: `/${realPathSegments2.join("/")}`
+    };
   }
   if (uri.authority !== "node") {
     throw new Error(`Unsupported foxwarm URI authority \`${uri.authority}\`; expected \`node+<nodeId>\`.`);
@@ -74,8 +78,16 @@ function parseFoxwarmUri(uri) {
     throw new Error(`Missing node id in foxwarm URI \`${uri.toString(true)}\`.`);
   }
   const nodeId = decodePathSegment(rawSegments[0]);
+  if (!nodeId) {
+    throw new Error(`Missing node id in foxwarm URI \`${uri.toString(true)}\`.`);
+  }
   const realPathSegments = rawSegments.slice(1).map(decodePathSegment);
-  return { namespace: "node", nodeId, realPath: `/${realPathSegments.join("/")}` };
+  const realPath = `/${realPathSegments.join("/")}`;
+  return {
+    namespace: "node",
+    nodeId,
+    realPath
+  };
 }
 function buildFoxwarmNodeUriString(nodeId, realPath) {
   if (!isCoreNodeId(nodeId)) {
@@ -84,9 +96,12 @@ function buildFoxwarmNodeUriString(nodeId, realPath) {
   if (!realPath.startsWith("/")) {
     throw new Error("realPath must be absolute.");
   }
+  const encodedNodeId = encodeURIComponent(nodeId);
   const encodedPath = realPath.split("/").map((segment, index) => index === 0 ? "" : encodeURIComponent(segment)).join("/");
-  return `foxwarm://node+${encodeURIComponent(nodeId)}${encodedPath}`;
+  return `foxwarm://node+${encodedNodeId}${encodedPath}`;
 }
+
+// src/gitPath.ts
 function normalizeGitRelativePath(value) {
   const normalized = value.replace(/\\/g, "/").replace(/^\/+/, "");
   const segments = normalized.split("/").filter(Boolean);

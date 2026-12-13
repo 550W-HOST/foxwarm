@@ -1,6 +1,6 @@
 # Unit: Archive branches, blocks, and reservations
 
-Files: `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBlocks.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBranches.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveReservations.cs`
+Files: `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBlocks.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveBranches.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveCoverage.cs`, `dotnet/Foxwarm/Sessions/Storage/SqliteArchiveReservations.cs`
 
 ## Purpose
 
@@ -10,6 +10,7 @@ Stores immutable compaction blocks, branch/fork caps, and committed Session-ID r
 
 - Branch helpers create/read/rollback one owned branch with parent identity, message cap, and block cap.
 - Block helpers write/read exact block summaries and source ranges, expose effective block high-water, and roll back only newly inserted owned blocks after a failed authority precommit.
+- Coverage lookups serve recall navigation through effective lineage: `EffectiveLeafBlocksCovering` returns the L1 blocks overlapping a message range (bounded count) and `EffectiveParentBlock` the one block that names a block as its source, by `source_block_ids_json` when present and otherwise by the legacy `source_start..source_end` ID range. Each is one exact query per lineage part over that part's capped block rows (parents only among later IDs); neither reads messages or walks the tree. No index or column was added.
 - Reservation helpers maintain SQLite identity mappings mirrored by `CommittedArchiveIdentity`; conflicting mappings and cycles fail closed.
 
 Callers: `SessionSaveLane.CommitCompactionAsync`, `SessionManager.ForkAsync`, `ArchiveContextReader`, `CommittedArchiveIdentity`, and Archive lineage tests.
@@ -24,7 +25,7 @@ Failed creation compensation resolves its recorded parent through committed iden
 
 Nested effective reads apply cumulative fork caps: late parent/child rows do not leak into a descendant after its fork point. Parent rows are never copied or deleted when a child branch is compensated. Block pruning in a compaction operation concerns active context selection; it does not rewrite immutable Archive rows or alter committed branch identity.
 
-Block reads, exact replay and compensation accept legacy block-backed ascending source ranges without `sourceBlockIds`, preserving SQL NULL and omitted context metadata. Serialized JSON null/non-array values are not SQL NULL and still fail admission on reads. This matches the [active authority read/save contract](./session-authority-json.md); current compaction still generates explicit source IDs and applies its existing stricter candidate rules.
+Exact and numeric block ranges share the stored-value decoder. Block reads, exact replay and compensation accept legacy block-backed ascending source ranges without `sourceBlockIds`, preserving SQL NULL and omitted context metadata. Serialized JSON null/non-array values are not SQL NULL and still fail admission on reads. This matches the [active authority read/save contract](./session-authority-json.md); current compaction still generates explicit source IDs and applies its existing stricter candidate rules.
 
 `ArchiveBlockRecord.FrictionScore` is nullable and part of immutable block identity, duplicate-write comparison, and compensation. Initialization adds the nullable `friction_score` column to an otherwise valid old block schema; read-only old-schema readers project a missing column as null without migrating it. Owned/effective reads preserve scores, including zero, through cumulative fork caps and restart. Context metadata and rendered summaries expose a score only when present.
 

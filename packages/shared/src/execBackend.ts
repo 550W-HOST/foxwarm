@@ -14,16 +14,3 @@ export interface ProviderExecReference {
   providerId: string;
   ref: string;
 }
-
-export interface ExecStarted {
-  ref: string;
-  outputPath: string;
-  cwd: string;
-  startedAt?: string;
-  pid?: number;
-}
-
-export type ExecSnapshot =
-  | { state: 'running'; cwd?: string }
-  | { state: 'finished'; exitCode: number | null; finishedAt?: string; durationMs?: number; cwd?: string; error?: string }
-  | { state: 'lost'; reason: string };

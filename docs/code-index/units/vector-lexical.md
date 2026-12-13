@@ -41,4 +41,4 @@ Both rollout flags remain default false; the opted-in derived lifecycle supports
 
 ## Tests
 
-`VectorLexicalTests` qualifies document/checkpoint rollback, real literal/Han FTS and scope, independent deadlines from a drained lexical startup baseline, actual shadow promotion failure/resume and actual rebuild space rejection. `VectorLexicalTests.UnicodeUpgrade.cs` loads a captured Unicode-16 index, holds the actual shadow catchup, checks unavailable metadata before promotion, and verifies successful contextual-sigma queries after rebuild while preserving authority/history and dense rows. `VectorMainCallerTests` qualifies ready partial-hit recall versus bounded unavailable-index fallback, alias rename and legitimate captured lineage after a cross-Agent move; `VectorSearchQualityTests` compares recorded TypeScript hybrid selection/fusion.
+`VectorLexicalTests` verifies document/checkpoint rollback and reopening a current database. Its Unicode upgrade test verifies a captured Unicode-16 database rebuilds without changing authority or dense rows. `VectorSearchQualityTests` compares recorded TypeScript hybrid selection and fusion.

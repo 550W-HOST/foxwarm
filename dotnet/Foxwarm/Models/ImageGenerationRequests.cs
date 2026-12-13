@@ -41,6 +41,23 @@ internal static class ImageGenerationRequests
             ? (leaf.ProviderKey + "/" + imageModel, ImagesApiProviderType)
             : (leaf.Key, leaf.ProviderType);
 
+    // Output options shared by the Images API and the Responses image tool.
+    internal static IEnumerable<(string Field, JsonNode Value)> WireImageOptions(JsonObject configuration)
+    {
+        foreach (
+            var (key, field) in new[]
+            {
+                ("size", "size"),
+                ("quality", "quality"),
+                ("background", "background"),
+                ("outputFormat", "output_format"),
+                ("outputCompression", "output_compression"),
+            }
+        )
+            if (configuration[key] is JsonNode value)
+                yield return (field, value.DeepClone());
+    }
+
     internal static ResponsesClientOptions Prepare(ResponsesClientOptions options) =>
         options with
         {

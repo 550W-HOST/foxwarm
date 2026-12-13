@@ -262,7 +262,57 @@ internal static class AgentToolDefinitions
                         ["defaultCwd"] = String(
                             "Absolute working directory for new Sessions that start on the effective default Node (the installation default, else master, when defaultNode is omitted). This sets the initial cwd and does not grant access."
                         ),
+                        ["displayName"] = String(
+                            "Name shown for the Agent in lists and the WebUI, on one line. Defaults to the Agent name."
+                        ),
+                        ["description"] = String(
+                            "What the Agent is for. Agent lists show it, so say which work belongs in this Agent's Sessions."
+                        ),
                     },
+                    "agentName"
+                )
+            ),
+            Tool(
+                "update_agent",
+                "Change an Agent's display name or description. An empty string clears a field. The Agent name itself can't be changed.",
+                Parameters(
+                    new JsonObject
+                    {
+                        ["agentName"] = String("Agent to update."),
+                        ["displayName"] = String("New display name, on one line."),
+                        ["description"] = String("New description."),
+                    },
+                    "agentName"
+                )
+            ),
+            Tool(
+                "export_agent",
+                "Freeze an Agent and export its files and Sessions to a new standalone installation. The Agent stays frozen afterwards; agent unfreeze resumes it.",
+                Parameters(
+                    new JsonObject
+                    {
+                        ["agentName"] = String("Agent to export."),
+                        ["out"] = String("New directory on the Main server. It must not exist."),
+                        ["journal"] = Boolean(
+                            "Include model requests, attempts and their objects. Usage is always copied."
+                        ),
+                        ["wait"] = new JsonObject
+                        {
+                            ["type"] = "number",
+                            ["minimum"] = 0,
+                            ["description"] =
+                                "Seconds to wait for the Agent's running turns to finish. Defaults to 0.",
+                        },
+                    },
+                    "agentName",
+                    "out"
+                )
+            ),
+            Tool(
+                "unfreeze_agent",
+                "Allow an Agent frozen for transfer to start turns again.",
+                Parameters(
+                    new JsonObject { ["agentName"] = String("Agent to unfreeze.") },
                     "agentName"
                 )
             ),
@@ -287,10 +337,8 @@ internal static class AgentToolDefinitions
                 Parameters(
                     new JsonObject
                     {
-                        ["runtime"] = Choice(
-                            "Model loop for the new Session: foxwarm (default), or claude-code using the installed Claude Code configuration. Choose the runtime when creating the Session.",
-                            "foxwarm",
-                            "claude-code"
+                        ["runtime"] = String(
+                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server. Choose the runtime when creating the Session."
                         ),
                         ["agentName"] = String("Existing agent that will own the session."),
                         ["sessionName"] = String(
@@ -325,10 +373,8 @@ internal static class AgentToolDefinitions
                 Parameters(
                     new JsonObject
                     {
-                        ["runtime"] = Choice(
-                            "Model loop for the new Session: foxwarm (default), or claude-code using the installed Claude Code configuration.",
-                            "foxwarm",
-                            "claude-code"
+                        ["runtime"] = String(
+                            "Model loop for the new Session: foxwarm (default), claude-code using the installed Claude Code configuration, or the name of an ACP runtime configured on the Main server."
                         ),
                         ["agentName"] = String(
                             "Existing Agent that will own the child. Omit to use this Session's Agent."

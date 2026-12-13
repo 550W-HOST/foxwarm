@@ -231,22 +231,8 @@ public sealed partial class SqliteArchiveMessageStore
             .ToArray();
 
     /// <summary>
-    /// Effective <c>user</c>-role rows after <paramref name="after"/> through <paramref name="last"/>:
-    /// the inputs a turn index classifies, without reading tool or model rows.
-    /// </summary>
-    internal IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessages(long after, long last) =>
-        Lineage()
-            .SelectMany(part =>
-                part.Store.ReadMessagesNumericRange(after + 1, MinCap(last, part.Messages), role: "user")
-            )
-            .OrderBy(row => row.Seq)
-            .ThenBy(row => row.Timestamp)
-            .ToArray();
-
-    /// <summary>
     /// At most <paramref name="limit"/> effective <c>user</c>-role rows after
-    /// <paramref name="after"/> through <paramref name="last"/>, newest first: a backward page
-    /// of the same rows <see cref="ReadEffectiveInputMessages"/> reads.
+    /// <paramref name="after"/> through <paramref name="last"/>, newest first.
     /// </summary>
     internal IReadOnlyList<ArchiveMessageRecord> ReadEffectiveInputMessagesDescending(
         long after,

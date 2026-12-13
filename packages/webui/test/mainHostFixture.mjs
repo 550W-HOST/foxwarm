@@ -43,19 +43,6 @@ export async function openModelsYaml(page) {
 export async function clickSaveModels(page) {
   await page.evaluate(() => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save models' || button.textContent === 'Save and continue')?.click())
 }
-export async function saveModelsInOriginalApp(page, raw, modelPath) {
-  await page.evaluate(() => { location.hash = 'setup' })
-  await openModelsYaml(page)
-  const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
-  await page.waitForSelector(editor); await page.focus(editor)
-  await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
-  await page.keyboard.sendCharacter(raw.replaceAll('\r\n', '\n').replaceAll('\n', '\r\n'))
-  await clickSaveModels(page)
-  await until(async () => (await readFile(modelPath, 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === raw.replaceAll('\r\n', '\n'), 'original Models saved')
-  await page.reload({ waitUntil: 'domcontentloaded' })
-  await page.waitForFunction(() => !!window.foxwarmTest?.switchToSession)
-  await waitForWebUiReady(page)
-}
 // Launch for drivers that spawn their own owned Main: FOXWARM_TEST_MAIN_EXECUTABLE selects a
 // published Main executable, such as a NativeAOT publication; otherwise the managed assembly runs.
 export function mainHostLaunch(assembly) {
@@ -160,5 +147,5 @@ export async function createHostFixture(name, options = {}) {
     // On Windows a command the test started can still hold its working directory for a moment.
     if (process.env.FOXWARM_KEEP_E2E_ROOT !== '1') await rm(root, { recursive: true, force: true, maxRetries: 40, retryDelay: 250 }); else console.log('Retained owned root: ' + root)
   }
-  return { root, data, work, modelPath, origin, token, port, api, start, openApp, save, stop, signalStop, waitForExit, crash, sql, retainDiagnostics, cleanup, hostPids, get output() { return host?.output } }
+  return { root, data, work, modelPath, origin, token, port, api, start, openApp, save, stop, signalStop, waitForExit, sql, retainDiagnostics, cleanup, hostPids, get output() { return host?.output } }
 }

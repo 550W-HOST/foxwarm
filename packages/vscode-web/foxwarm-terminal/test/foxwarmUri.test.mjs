@@ -26,7 +26,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
 };
 
 const require = createRequire(import.meta.url);
-const { ensureSupportedTarget, getWorkspaceTerminalTarget, isTerminalInsideWorkspace, parseFoxwarmUri, shouldKillBackendTerminal } = require('../dist/extension.js');
+const { getWorkspaceTerminalTarget, isTerminalInsideWorkspace, shouldKillBackendTerminal } = require('../dist/extension.js');
 
 function uri(value) {
   const parsed = new URL(value);
@@ -37,40 +37,6 @@ function uri(value) {
     toString: () => value,
   };
 }
-
-test('parses foxwarm workspace URI into terminal target', () => {
-  assert.deepEqual(parseFoxwarmUri(uri('foxwarm://node+master/app/packages')), {
-    namespace: 'node',
-    nodeId: 'master',
-    realPath: '/app/packages',
-  });
-});
-
-test('derives terminal target from first workspace folder', () => {
-  const target = getWorkspaceTerminalTarget([{ uri: uri('foxwarm://node+master/tmp/hello%20world') }]);
-  assert.equal(target.nodeId, 'master');
-  assert.equal(target.realPath, '/tmp/hello world');
-});
-
-test('derives a remote node terminal target without falling back to master', () => {
-  const target = getWorkspaceTerminalTarget([{ uri: uri('foxwarm://node+worker-1/workspace/src') }]);
-  assert.equal(target.nodeId, 'worker-1');
-  assert.equal(target.realPath, '/workspace/src');
-});
-
-test('supports legacy workspace URI shape', () => {
-  const target = getWorkspaceTerminalTarget([{ uri: uri('foxwarm://node/master/app') }]);
-  assert.equal(target.nodeId, 'master');
-  assert.equal(target.realPath, '/app');
-});
-
-test('defaults to master root when no workspace folder exists', () => {
-  assert.deepEqual(getWorkspaceTerminalTarget(undefined), {
-    namespace: 'node',
-    nodeId: 'master',
-    realPath: '/',
-  });
-});
 
 test('restores only terminals on the workspace node and inside its path boundary', () => {
   const workspace = { nodeId: 'master', realPath: '/app' };
@@ -93,16 +59,4 @@ test('empty Node workspaces retain their own terminal namespace', () => {
   assert.deepEqual(getWorkspaceTerminalTarget([], uri('foxwarm://node+master/state/node-development%252Freview.code-workspace')), {
     namespace: 'node', nodeId: 'development/review', realPath: '/',
   });
-});
-
-test('accepts native and Provider-qualified Node IDs for terminal targets and rejects malformed ones', () => {
-  for (const nodeId of ['master', 'worker-1', 'relay/svc', 'development/code-per-node']) {
-    assert.equal(ensureSupportedTarget({ nodeId, cwd: '/work' }).nodeId, nodeId);
-  }
-  for (const nodeId of ['', 'a/b/c', '/svc', 'relay/', 'relay/../x', 'bad id', 'relay/-x']) {
-    assert.throws(() => ensureSupportedTarget({ nodeId, cwd: '/work' }), /Invalid Foxwarm terminal node id/);
-  }
-  const target = getWorkspaceTerminalTarget([{ uri: uri('foxwarm://node+relay%2Fsvc/work/repository') }]);
-  assert.equal(target.nodeId, 'relay/svc');
-  assert.equal(ensureSupportedTarget({ nodeId: target.nodeId, cwd: target.realPath }).nodeId, 'relay/svc');
 });

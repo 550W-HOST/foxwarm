@@ -11,12 +11,19 @@ interface Command { path: string; aliases?: string[]; ingress?: string[]; target
 const commands = (registry as { commands: Command[] }).commands
 const kebab = (name: string) => name.replace(/_/g, '-').replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase()
 
+// A word that starts with a Windows drive path, or an option whose inline value does, keeps its
+// unquoted backslashes as typed (CtlLexer.DriveWord).
+const drivePath = /^[A-Za-z]:\\/
+const driveWord = (rest: string) =>
+  drivePath.test(rest) || /^--[^\s'"\\=]*=[A-Za-z]:\\/.test(rest)
+
 function words(text: string): string[] | null {
   const result: string[] = []
   let index = 0
   while (index < text.length) {
     while (index < text.length && /\s/.test(text[index])) index++
     if (index >= text.length) break
+    const drive = driveWord(text.slice(index))
     let word = ''
     while (index < text.length && !/\s/.test(text[index])) {
       const char = text[index]
@@ -34,7 +41,7 @@ function words(text: string): string[] | null {
           word += text[index++]
         }
         if (!closed) return null
-      } else if (char === '\\') {
+      } else if (char === '\\' && !drive) {
         if (index + 1 >= text.length) return null
         word += text[index + 1]
         index += 2

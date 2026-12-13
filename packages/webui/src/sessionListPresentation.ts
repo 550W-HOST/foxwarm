@@ -1,23 +1,10 @@
 export type SessionListOrderMode = 'default' | 'time' | 'flat-time'
 
-export interface SessionListSortable {
-  id: string
-  lastMessageTime: number
-  archived?: boolean
-  pinned?: boolean
-  sidebarOrder?: number | null
-}
-
 export function getSessionListChildDisclosure(options: {
-  bounded: boolean
-  loadedCount: number
   boundedTotal?: number
   itemTotal?: number
   allowTree: boolean
 }): { total: number | null; canExpand: boolean } {
-  if (!options.bounded) {
-    return { total: options.loadedCount, canExpand: options.loadedCount > 0 }
-  }
   const rawTotal = typeof options.boundedTotal === 'number' ? options.boundedTotal : options.itemTotal
   if (typeof rawTotal !== 'number') return { total: null, canExpand: false }
   const total = Math.max(0, rawTotal)
@@ -57,34 +44,7 @@ export function getSessionListAutoExpandedPath(
   return expandedPath
 }
 
-function getSidebarOrder(session: SessionListSortable): number | undefined {
-  return typeof session.sidebarOrder === 'number' && Number.isFinite(session.sidebarOrder)
-    ? session.sidebarOrder
-    : undefined
-}
-
-export function compareSessionListSessions(
-  a: SessionListSortable,
-  b: SessionListSortable,
-  mode: SessionListOrderMode,
-): number {
-  if (!!a.pinned !== !!b.pinned) return a.pinned ? -1 : 1
-  if (!!a.archived !== !!b.archived) return a.archived ? 1 : -1
-
-  if (mode === 'default') {
-    const aOrder = getSidebarOrder(a)
-    const bOrder = getSidebarOrder(b)
-    if (aOrder !== undefined && bOrder !== undefined && aOrder !== bOrder) return aOrder - bOrder
-    if (aOrder !== undefined && bOrder === undefined) return -1
-    if (aOrder === undefined && bOrder !== undefined) return 1
-  }
-
-  const timeDelta = (b.lastMessageTime || 0) - (a.lastMessageTime || 0)
-  if (timeDelta !== 0) return timeDelta
-  return a.id.localeCompare(b.id)
-}
-
-export function shouldElevateSessionToRoot(session: Pick<SessionListSortable, 'pinned'> & { questions?: { open?: number } | null }, mode: SessionListOrderMode): boolean {
+export function shouldElevateSessionToRoot(session: { pinned?: boolean; questions?: { open?: number } | null }, mode: SessionListOrderMode): boolean {
   // Open questions elevate a Session like pinning, without changing its pinned flag.
   return mode === 'flat-time' || !!session.pinned || (session.questions?.open ?? 0) > 0
 }
@@ -120,10 +80,19 @@ export function getAgentMainSessionId(agent: string): string {
 }
 
 /**
- * Agent tag for a top-level tree row: any unpinned row other than its Agent's main Session,
- * except rows of the default `main` Agent and rows whose visible title already names the Agent.
+ * Agent tag of a tree row, as the Agent ID. A top-level row: any unpinned row other than its
+ * Agent's main Session, except rows of the default `main` Agent and rows whose visible title
+ * already names the Agent. A child row: whenever its Agent differs from its parent row's Agent.
  */
-export function getSessionListAgentTag(session: { id: string; agent?: string; pinned?: boolean }, title: string): string | null {
+export function getSessionListAgentTag(
+  session: { id: string; agent?: string; pinned?: boolean },
+  title: string,
+  parent?: { agent?: string } | null,
+): string | null {
+  if (parent) {
+    const agent = session.agent || 'main'
+    return agent === (parent.agent || 'main') ? null : agent
+  }
   const agent = session.agent
   if (!agent || agent === 'main' || session.pinned || session.id === getAgentMainSessionId(agent)) return null
   return title.startsWith(`${agent}/`) ? null : agent

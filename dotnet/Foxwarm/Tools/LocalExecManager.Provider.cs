@@ -102,19 +102,37 @@ internal sealed partial class LocalExecManager
         return await ExecOutput.Completion(record.ToJson(), status, files);
     }
 
+    // One result's view of the log: the display capture and the programmatic content state its
+    // size once and reuse a read of the same range, so both describe the same snapshot. Each
+    // Provider request is an adapter process. A failed request is not remembered.
     private ExecOutput.Files ProviderOutput(ExecRecord record, string? cwd, CancellationToken token)
     {
         var files = ProviderBackend(record).Files(cwd);
+        var sizes = new Dictionary<string, long>(StringComparer.Ordinal);
+        (string Path, long Offset, int Count, byte[] Bytes)? read = null;
         return new(
             async path =>
             {
                 token.ThrowIfCancellationRequested();
-                return (await files.StatAsync(path, token).WaitAsync(token)).Size;
+                if (sizes.TryGetValue(path, out var known))
+                    return known;
+                var size = (await files.StatAsync(path, token).WaitAsync(token)).Size;
+                sizes[path] = size;
+                return size;
             },
             async (path, offset, count) =>
             {
                 token.ThrowIfCancellationRequested();
-                return await files.ReadAsync(path, offset, count, token).WaitAsync(token);
+                if (
+                    read is { } last
+                    && last.Path == path
+                    && last.Offset == offset
+                    && last.Count == count
+                )
+                    return last.Bytes;
+                var bytes = await files.ReadAsync(path, offset, count, token).WaitAsync(token);
+                read = (path, offset, count, bytes);
+                return bytes;
             }
         );
     }

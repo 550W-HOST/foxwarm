@@ -25,7 +25,8 @@ internal sealed record CtlToken(string Text, bool Quoted, int Start, int Plain)
 
 // POSIX-style word splitting without any expansion. Shell operators are rejected for callers
 // that might expect a shell (shell: true); user commands treat them as ordinary characters. Tokens are read on demand so a trailing
-// rest parameter can take the remaining raw text without tokenizing it.
+// rest parameter can take the remaining raw text without tokenizing it (WholeQuoted unquotes
+// rest text that is one quoted string, for model and external callers).
 internal sealed class CtlLexer(string text, bool shell = true)
 {
     private int position;
@@ -51,6 +52,52 @@ internal sealed class CtlLexer(string text, bool shell = true)
         return rest;
     }
 
+    // The content of text that is exactly one complete quoted string, optionally followed by
+    // whitespace, read by the same quote rules as Next: double quotes take `\"` and `\\`, single
+    // quotes take everything literally. Null for any other text, including an unbalanced quote.
+    internal static string? WholeQuoted(string text)
+    {
+        if (text.Length == 0 || text[0] is not ('\'' or '"'))
+            return null;
+        int end;
+        string content;
+        if (text[0] == '\'')
+        {
+            end = text.IndexOf('\'', 1);
+            if (end < 0)
+                return null;
+            content = text[1..end];
+        }
+        else
+        {
+            var builder = new StringBuilder();
+            end = -1;
+            for (var index = 1; index < text.Length; index++)
+            {
+                var inner = text[index];
+                if (inner == '"')
+                {
+                    end = index;
+                    break;
+                }
+                if (inner == '\\' && index + 1 < text.Length && text[index + 1] is '"' or '\\')
+                {
+                    builder.Append(text[index + 1]);
+                    index++;
+                    continue;
+                }
+                builder.Append(inner);
+            }
+            if (end < 0)
+                return null;
+            content = builder.ToString();
+        }
+        for (var index = end + 1; index < text.Length; index++)
+            if (!char.IsWhiteSpace(text[index]))
+                return null;
+        return content;
+    }
+
     internal bool PeekStartsWith(string prefix)
     {
         SkipSpace();
@@ -70,6 +117,32 @@ internal sealed class CtlLexer(string text, bool shell = true)
             : value is '\t' or '\n' or '\v' or '\f' or '\r' or ' ' or '\u00A0' or '\u1680' or '\u2028' or '\u2029' or '\u202F' or '\u205F' or '\u3000' or '\uFEFF'
                 || value is >= '\u2000' and <= '\u200A';
 
+    // A word that starts with a Windows drive path (`C:\work\a`), or an option whose inline value
+    // does (`--target-path=C:\work\a`), keeps its unquoted backslashes as typed. Quoted parts of
+    // the word follow the ordinary rules.
+    private bool DriveWord(int start)
+    {
+        if (DrivePath(start))
+            return true;
+        if (string.CompareOrdinal(text, start, "--", 0, 2) != 0)
+            return false;
+        for (var index = start + 2; index < text.Length; index++)
+        {
+            var current = text[index];
+            if (current == '=')
+                return DrivePath(index + 1);
+            if (Space(current) || current is '\'' or '"' or '\\')
+                return false;
+        }
+        return false;
+    }
+
+    private bool DrivePath(int index) =>
+        index + 2 < text.Length
+        && char.IsAsciiLetter(text[index])
+        && text[index + 1] == ':'
+        && text[index + 2] == '\\';
+
     internal CtlToken? Next()
     {
         SkipSpace();
@@ -79,10 +152,11 @@ internal sealed class CtlLexer(string text, bool shell = true)
         var builder = new StringBuilder();
         var quoted = false;
         var plain = -1;
+        var drive = DriveWord(start);
         while (position < text.Length && !Space(text[position]))
         {
             var current = text[position];
-            if (current is '\'' or '"' or '\\' && plain < 0)
+            if ((current is '\'' or '"' || current == '\\' && !drive) && plain < 0)
                 plain = builder.Length;
             if (current == '\'')
             {
@@ -123,7 +197,7 @@ internal sealed class CtlLexer(string text, bool shell = true)
                 if (!closed)
                     throw new InvalidDataException("Unterminated double quote.");
             }
-            else if (current == '\\')
+            else if (current == '\\' && !drive)
             {
                 if (position + 1 >= text.Length)
                     throw new InvalidDataException("A trailing backslash escapes nothing.");

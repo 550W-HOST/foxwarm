@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Models;
 using Foxwarm.Sessions;
@@ -27,7 +28,8 @@ internal sealed class ExternalChannelFixture : IAsyncDisposable
     internal static async Task<ExternalChannelFixture> CreateAsync(
         JsonObject? channels = null,
         Uri? provider = null,
-        Foxwarm.Channels.ChannelTransportDependencies? dependencies = null
+        Foxwarm.Channels.ChannelTransportDependencies? dependencies = null,
+        JsonObject? providerFields = null
     )
     {
         var f = new ExternalChannelFixture();
@@ -50,12 +52,15 @@ internal sealed class ExternalChannelFixture : IAsyncDisposable
                 ["default"] = "local/wire",
                 ["providers"] = new JsonObject
                 {
-                    ["local"] = new JsonObject
-                    {
-                        ["providerType"] = "openai-responses",
-                        ["baseUrl"] = endpoint.ToString(),
-                        ["models"] = new JsonArray("wire"),
-                    },
+                    ["local"] = Merge(
+                        new JsonObject
+                        {
+                            ["providerType"] = "openai-responses",
+                            ["baseUrl"] = endpoint.ToString(),
+                            ["models"] = new JsonArray("wire"),
+                        },
+                        providerFields
+                    ),
                 },
             }.ToJsonString()
         );
@@ -96,6 +101,13 @@ internal sealed class ExternalChannelFixture : IAsyncDisposable
         return f;
     }
 
+    private static JsonObject Merge(JsonObject target, JsonObject? fields)
+    {
+        foreach (var (key, value) in fields ?? [])
+            target[key] = value?.DeepClone();
+        return target;
+    }
+
     internal async Task<JsonNode?> ToolAsync(
         string name,
         JsonObject args,
@@ -129,4 +141,25 @@ internal sealed class ExternalChannelFixture : IAsyncDisposable
         await Manager.DisposeAsync();
         Temp.Dispose();
     }
+
+    internal static byte[] Complete(JsonArray output) =>
+        Encoding.UTF8.GetBytes(
+            "data: "
+                + new JsonObject
+                {
+                    ["type"] = "response.completed",
+                    ["response"] = new JsonObject { ["status"] = "completed", ["output"] = output },
+                }.ToJsonString()
+                + "\n\n"
+        );
+
+    internal static JsonObject Output(string text) =>
+        new()
+        {
+            ["type"] = "message",
+            ["role"] = "assistant",
+            ["content"] = new JsonArray(
+                new JsonObject { ["type"] = "output_text", ["text"] = text }
+            ),
+        };
 }

@@ -32,11 +32,12 @@ Active `CancelAsync` requests the run token; the worker/host-call boundary settl
 
 ## Host effects and result shaping
 
-`HostCallAsync` exposes only `call_tool`, `ask_agent`, and `request_model_without_context` here. `call_tool` normalizes shorthand/descriptors into the unified registry/authorization path; Monty OS functions and mounts are not exposed. `request_model_without_context` uses the current owner’s prompt-cache/effort boundary and returns normalized text/parts; promoted image references stay in the shared image store rather than run JSON/base64/text. Nested calls publish progress and are retained in the run record, not appended as ordinary outer-session tool history.
+`HostCallAsync` exposes only `call_tool`, `ctl`, `ask_agent`, `request_model_without_context` and `request_model` here. `call_tool` normalizes shorthand/descriptors into the unified registry/authorization path; Monty OS functions and mounts are not exposed. `request_model_without_context` uses the current owner’s prompt-cache/effort boundary and returns normalized text/parts; promoted image references stay in the shared image store rather than run JSON/base64/text. `request_model` sends the script's own system prompt, canonical messages and function declarations as one low-level request under the same gate and prompt-cache key, executes no tool, and returns text, tool calls, the canonical model message, usage and the answering model ([D-toolscript-request-model](../units/toolscript.md#d-toolscript-request-model)); its inputs are not copied into the run record. Nested calls publish progress and are retained in the run record, not appended as ordinary outer-session tool history.
 
 ## Canonical units and tests
 
 - [ToolScript runtime](../units/toolscript.md)
 - [Unified tools](../units/tools-registry.md)
 - [Tool authorization](../units/tool-authorization.md)
-- `MainToolScriptTests`, `ToolScriptBudgetTests`, `ToolScriptHostTests`, `ToolScriptLifecycleTests`, `ToolScriptOwnershipTests`.
+
+`MainToolScriptTests`, `ToolScriptBudgetTests`, `ToolScriptHostTests`, `ToolScriptLifecycleTests` and `ToolScriptRequestModelTests` cover owned dispatch, bounded results, nested calls and persisted continuations.

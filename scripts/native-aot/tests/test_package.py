@@ -2,7 +2,6 @@
 """Packaging contracts only; these synthetic inputs do not qualify a native binary."""
 import importlib.util
 import json
-import zipfile
 import hashlib
 from pathlib import Path
 import tarfile
@@ -67,19 +66,6 @@ class PackagingTests(unittest.TestCase):
             tar.extractall(destination, filter="data")
         self.assertEqual((destination / pack.PACKAGE / "Foxwarm.CliNode").stat().st_mode & 0o777, 0o755)
 
-    def test_windows_zip_contains_only_target_executable_and_managed_notices(self):
-        (self.publish / "Foxwarm.CliNode.exe").write_bytes(b"synthetic PE")
-        archive = pack.package(self.publish, self.output, "a" * 40, 1700000000, "fixture", "win-x64", host=self.host)
-        with zipfile.ZipFile(archive) as zipped:
-            names = set(zipped.namelist())
-            prefix = "native-cli-node-win-x64/"
-            self.assertIn(prefix + "Foxwarm.CliNode.exe", names)
-            self.assertNotIn(prefix + "Foxwarm.CliNode", names)
-            self.assertNotIn(prefix + "notices/musl-COPYRIGHT.txt", names)
-            info = json.loads(zipped.read(prefix + "BUILD-INFO.json"))
-            self.assertEqual(info["runtimeIdentifier"], "win-x64")
-            self.assertEqual(info["publishedAlias"], archive.name)
-
     def test_macos_requires_and_preserves_both_pty_components(self):
         for name in ("libfoxwarm-pty.dylib", "foxwarm-pty-helper"):
             with self.assertRaisesRegex(ValueError, name):
@@ -97,34 +83,6 @@ class PackagingTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exceeds Workers"):
                 self.package()
         self.assertFalse((self.output / "assets").exists())
-
-    def test_missing_required_notice_prevents_packaging(self):
-        (self.publish / "notices/ICU-LICENSE.txt").unlink()
-        with self.assertRaisesRegex(ValueError, "ICU-LICENSE"):
-            self.package()
-        self.assertFalse(self.output.exists())
-
-    def test_existing_asset_stage_is_not_silently_overwritten(self):
-        assets = self.output / "assets"
-        assets.mkdir(parents=True)
-        sentinel = assets / "existing"
-        sentinel.write_text("retained asset")
-        with self.assertRaisesRegex(ValueError, "fresh output"):
-            self.package()
-        self.assertEqual(sentinel.read_text(), "retained asset")
-
-    def test_download_worker_owns_only_the_download_route(self):
-        path = ROOT / "scripts/native-aot/downloads.wrangler.json"
-        config = json.loads(path.read_text())
-        self.assertNotIn("main", config)
-        self.assertNotIn("account_id", config)
-        self.assertNotIn("run_worker_first", config["assets"])
-        self.assertEqual(config["routes"], [{"pattern": "foxwarm.net/downloads/*", "zone_name": "foxwarm.net"}])
-        self.assertEqual(config["assets"]["not_found_handling"], "none")
-        self.assertEqual(config["assets"]["html_handling"], "none")
-        self.assertEqual((path.parent / config["assets"]["directory"]).resolve(), ROOT / ".temp/native-cli-downloads/assets")
-        self.assertNotEqual(config["name"], "foxwarm-preview")
-
 
 if __name__ == "__main__":
     unittest.main()

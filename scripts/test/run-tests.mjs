@@ -17,7 +17,7 @@ import testEnvironment from './test-process-env.cjs'
 
 const scriptDir = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(scriptDir, '../..')
-// A failed Chromium fixture gets the original attempt plus exactly eight retries.
+// A failed Chromium fixture must pass eight retries; the first failed retry is final.
 // Keep this runner-local: retries do not apply to preparation, other groups, or shards.
 const BROWSER_FIXTURE_RETRY_COUNT = 8
 const target = process.argv[2] || 'unit'
@@ -148,7 +148,6 @@ function publishedGroup() {
     name: 'published-core',
     steps: [
       directStep('publish', 'dotnet', ['publish', 'dotnet/Foxwarm/Foxwarm.csproj', '-c', 'Release', '--self-contained', 'false', '-o', payload], 600_000),
-      directStep('multica-bin', process.execPath, ['--test', '--test-name-pattern=^public package bin ', 'scripts/multicaBridge.test.js'], 30_000),
       directStep('original-app', process.execPath, ['packages/webui/test/publishedCore.e2e.mjs'], 240_000),
     ],
     env: {
@@ -211,14 +210,7 @@ function browserGroup() {
       // Cold Code assets plus the serial managed builds take nearly ten minutes in CI.
       { ...directStep('prepare', process.execPath, ['scripts/test/prepare-browser.mjs'], 900_000), prepareDependencies: true },
       ...files.map(file => ({
-        ...nodeTestStep(path.basename(file), [file], {
-          concurrency: 1,
-          // Workbench exercises many complete application mounts and navigation paths. Its serial tests take
-          // about 340 s on a CI runner and a loaded shard is a few percent slower, so the budget is about twice that.
-          timeoutMs: path.basename(file) === 'workbenchPreview.e2e.mjs' ? 720_000 : 240_000,
-        }),
-        // This fixture rebuilds the WebUI dist consumed by its peers.
-        exclusive: path.basename(file) === 'setupModels.e2e.mjs',
+        ...nodeTestStep(path.basename(file), [file], { concurrency: 1, timeoutMs: 240_000 }),
         browserFixture: true,
       })),
     ],
@@ -408,16 +400,14 @@ for (const group of groups) {
         })
         if (result.code === 0) {
           if (attempt === 0) return
-          // A retry only recovers the fixture after every retry has passed.
-          // Continue running the remaining attempts even after a pass.
-        } else {
-          if (attempt > 0) allRetriesPassed = false
-          if (!retryable) {
-            groupCode = result.code
-            if (step.prepareDependencies) preparationFailed = true
-          }
+        } else if (!retryable) {
+          groupCode = result.code
+          if (step.prepareDependencies) preparationFailed = true
+          return
+        } else if (attempt > 0) {
+          allRetriesPassed = false
+          break
         }
-        if (!retryable && result.code !== 0) return
       } finally {
         if (!groupLog) await new Promise(resolve => log.end(resolve))
       }
@@ -434,10 +424,9 @@ for (const group of groups) {
     // Preparation and shared-output writers are barriers; independent files
     // between them share a bounded queue without changing their own test order.
     for (let start = 0; start < group.steps.length && !interrupted && !preparationFailed;) {
-      const exclusive = step => step.prepareDependencies || step.exclusive
       let end = start + 1
-      if (!exclusive(group.steps[start])) {
-        while (end < group.steps.length && !exclusive(group.steps[end])) end++
+      if (!group.steps[start].prepareDependencies) {
+        while (end < group.steps.length && !group.steps[end].prepareDependencies) end++
       }
       let next = start
       await Promise.all(Array.from({ length: Math.min(group.concurrency || 1, end - start) }, async () => {

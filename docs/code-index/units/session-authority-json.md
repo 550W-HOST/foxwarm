@@ -9,7 +9,7 @@ Secondary files: `dotnet/Foxwarm.NodePrimitives/AtomicJsonFile.cs`
 
 Defines and durably writes the active per-Session JSON authority. `SessionAuthorityDocument` validates the supported semantic shape before any write; the shared [`AtomicJsonFile`](./dotnet-node-primitives.md#durable-state-files) performs temp-file write, file fsync, rename, and directory-sync classification.
 
-[Claude Code Sessions](./session-claude-runtime.md) use version 2 with a validated external checkpoint; Foxwarm authority remains version 1. Normalization preserves the supported version/runtime combination rather than coercing an external Session into the provider loop. The external unit owns its checkpoint and compatibility rationale.
+External ([ACP](./session-acp-runtime.md), including Claude Code) Sessions use version 2 with `runtime: "acp"` and a validated external checkpoint; Foxwarm authority remains version 1. Validation first rewrites an authority with the earlier `runtime: "claude-code"` shape ([legacy rewrite](./session-claude-runtime.md#input-and-persistence)), so every load path returns the current shape. Normalization preserves the supported version/runtime combination rather than coercing an external Session into the provider loop. The external unit owns its checkpoint and compatibility rationale.
 
 ## Stable symbols and callers
 
@@ -46,10 +46,10 @@ Callers: `PersistentSessionAuthorityStore` builds the authority envelope; `Sessi
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Storage/PersistencePrimitiveTests.cs`; `AuthorityStreamingTests.cs` (streamed/document value equivalence including raw and compacted history, open values, bounded chunks, invalid immutable history and partial-stream cleanup); `dotnet/Foxwarm.Tests/Memory/MessageJsonTests.cs`; `dotnet/Foxwarm.Tests/Storage/JavaScriptJsonParityTests.cs` (`EcmaJson`/`EcmaNumber` against platform `JSON.stringify` through `Fixtures/json-stringify-oracle.mjs`); `dotnet/Foxwarm.Tests/Sessions/PersistentSessionTurnTests.cs`; `LegacyBlockAuthorityTests.cs`.
+`PersistencePrimitiveTests` checks historical authority and the pre- and post-rename boundary. `AuthorityStreamingTests` checks cleanup after partial streaming failure; `LegacyHistoryAuthorityTests` exercises legacy metadata, catalog topology and the current Archive admission boundary.
 
-`SessionUpgradeCompatibilityTests` and `WebUiStartupTests.SessionRecovery.cs` exercise cursor preservation, local unavailable members, safe recoverable/fatal diagnostics through real Main/API callers, and strict recovery-save commit classification.
+`SessionUpgradeCompatibilityTests` exercises retained persisted data and recovery-save commit classification.
 
-`SessionQueuedContentTests` and the real Main queued-content case in `WebUiStartupTests.SessionRecovery.cs` exercise both persisted queue content forms: shared inspection diagnostics, healthy startup/HTTP, no failed-owner publication, no image publication before a later malformed part, retained bad authority bytes and ordinary admission after repair. Image I/O and later persistence/global failures remain outside the local shape-error boundary.
+`SessionQueuedContentTests` exercises the persisted queue forms and malformed-content diagnostics without rewriting authority or publishing staged images. Image I/O and later persistence/global failures remain outside the local shape-error boundary.
 
 `LegacyHistoryAuthorityTests*.cs` cover history with missing metadata: catalog topology for null parents, unrelaxed Archive admission, and compaction/pruning that retains unaddressable history and its partial-identity tool exchanges while numbered work remains usable.

@@ -8,7 +8,8 @@ using Xunit.Abstractions;
 namespace Foxwarm.Tests;
 
 // Opt-in measurement of the activity index on a large synthetic Archive:
-// FOXWARM_ACTIVITY_BENCH=<tool rows> dotnet test --filter ActivityIndexBenchmark
+// FOXWARM_ACTIVITY_BENCH=<tool rows> [FOXWARM_ACTIVITY_BENCH_SESSIONS=<Sessions, default 200>]
+// dotnet test --filter ActivityIndexBenchmark
 public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
 {
     [Fact]
@@ -47,8 +48,14 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
             await first.LoadAsync();
             await first.ShutdownAsync();
         }
+        var sessionCount = int.TryParse(
+            Environment.GetEnvironmentVariable("FOXWARM_ACTIVITY_BENCH_SESSIONS"),
+            out var configured
+        )
+            ? Math.Max(1, configured)
+            : 200;
         var generate = Stopwatch.StartNew();
-        Generate(archive, toolRows);
+        Generate(archive, toolRows, sessionCount);
         output.WriteLine(
             $"generated {toolRows} tool rows ({new FileInfo(archive).Length / 1048576} MiB) in {generate.Elapsed.TotalSeconds:F1}s"
         );
@@ -138,7 +145,22 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
                 $"query {query with { Sessions = null }} sessions={query.Sessions?.Count}: {watch.ElapsedMilliseconds} ms, {page["items"]!.AsArray().Count} items"
             );
         }
+        // The Session panel's Files: one Session, and a scope of several.
+        foreach (
+            var scope in new[] { 1, 5, 50 }.Select(count => Math.Min(count, sessionCount)).Distinct()
+        )
+        {
+            var ids = Enumerable.Range(0, scope).Select(i => "s-" + i).ToArray();
+            manager.Activity.Files(ids);
+            var watch = Stopwatch.StartNew();
+            var files = manager.Activity.Files(ids);
+            output.WriteLine(
+                $"files sessions={scope} (~{toolRows / sessionCount * scope} tool rows): {watch.ElapsedMilliseconds} ms, changed={files["changed"]!["total"]}"
+            );
+        }
+        var coverageWatch = Stopwatch.StartNew();
         Assert.True(manager.Activity.Coverage()["complete"]!.GetValue<bool>());
+        output.WriteLine($"coverage: {coverageWatch.ElapsedMilliseconds} ms");
     }
 
     private static SqliteConnection Open(string path)
@@ -148,7 +170,7 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
         return connection;
     }
 
-    private static void Generate(string path, int toolRows)
+    private static void Generate(string path, int toolRows, int sessions)
     {
         SqliteArchiveMessageStore.InitializeDatabase(path);
         using var connection = Open(path);
@@ -163,7 +185,6 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
         var role = insert.Parameters.Add("$r", SqliteType.Text);
         var json = insert.Parameters.Add("$j", SqliteType.Text);
         var output = new string('x', 2000);
-        var sessions = 200;
         var next = new long[sessions];
         var clock = 1_700_000_000_000L;
         void Row(int s, string r, JsonObject message)
@@ -196,7 +217,8 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
                         ["__meta"] = new JsonObject { ["sender"] = InputSender.Administrator() },
                     }
                 );
-            var tool = tools[index % tools.Length];
+            // Every Session gets every tool, whatever the Session count.
+            var tool = tools[index / sessions % tools.Length];
             var id = "call_" + index;
             var args =
                 tool == "exec"
@@ -239,7 +261,7 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
                                 ["tool_use_id"] = id,
                                 ["name"] = tool,
                                 ["response"] =
-                                    index % 50 == 0
+                                    index / sessions % 50 == 7
                                         ? new JsonObject
                                         {
                                             ["error"] = new JsonObject
@@ -257,6 +279,17 @@ public sealed class ActivityIndexBenchmark(ITestOutputHelper output)
                                         ["name"] = tool,
                                         ["node"] = "worker-" + index % 10,
                                     },
+                                    ["resolvedPaths"] =
+                                        tool == "exec"
+                                            ? null
+                                            : new JsonArray(
+                                                new JsonObject
+                                                {
+                                                    ["raw"] = "f" + index % 1000 + ".txt",
+                                                    ["resolved"] =
+                                                        "/srv/project/src/f" + index % 1000 + ".txt",
+                                                }
+                                            ),
                                 },
                             },
                         }

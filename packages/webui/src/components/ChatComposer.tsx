@@ -1,4 +1,5 @@
 import { formatUsdCostCompact } from '../usageCost'
+import { isExternalRuntime, type SessionRuntimeKind } from '../agentCreation'
 import { BEFORE_UPDATE_RELOAD } from '../updateReload'
 import { useMobileChatViewport } from '../chatPreferences'
 import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -25,9 +26,10 @@ import InlineComposerEditor, { type InlineComposerEditorHandle } from './InlineC
 import NodePicker from './NodePicker'
 import ComposerAttachmentGrid from './ComposerAttachmentGrid'
 import { shouldShowImageInputHint } from '../imageInputSupport'
+import { shouldShowAudioInputHint } from '../audioInputSupport'
 import { isImeComposing, isSendKey, sendShortcutLabel } from '../sendKey'
 import { deliveryForSendKey, deliveryShortcutLabel, type SendDelivery } from '../sendDelivery'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import {
   clearComposerDraft,
   getPlainComposerDraftText,
@@ -55,14 +57,19 @@ export type ModelOption = {
   allowedEfforts?: string[]
   defaultEffort?: string | null
   imageInput?: boolean
+  audioInput?: boolean
 }
 
 interface ChatComposerProps {
   compactModelSelector?: boolean
   sessionId: string
-  sessionRuntime?: 'foxwarm' | 'claude-code'
+  sessionRuntime?: SessionRuntimeKind
+  /** Product label of an external runtime, for example Claude Code. */
+  externalRuntimeLabel?: string | null
   externalCostEstimate?: number
   webUiIdentityMode?: boolean
+  /** Simple mode: no model, Node or delivery choices, and plain copy. */
+  simple?: boolean
   currentNode?: string
   onChangeNode?: (nodeId: string, signal: AbortSignal) => Promise<void>
   sessionMissing: boolean
@@ -142,15 +149,6 @@ function formatEffortLabel(value: string): string {
 /** An effort level inside a sentence (`high`); unknown levels show as stored. */
 function formatEffortValue(value: string): string {
   return known(EFFORT_VALUES, value) ? t(EFFORT_VALUES[value]) : value
-}
-
-function getBrowserScrollbarWidth(): number {
-  const probe = document.createElement('div')
-  probe.style.cssText = 'position:absolute;visibility:hidden;overflow:scroll;width:100px;height:100px;'
-  document.body.appendChild(probe)
-  const width = probe.offsetWidth - probe.clientWidth
-  probe.remove()
-  return width
 }
 
 function EffortRangeControl({
@@ -337,7 +335,6 @@ function ModelSelector({
   const [filterQuery, setFilterQuery] = useState('')
   const [childFilterQuery, setChildFilterQuery] = useState('')
   const [popupStyle, setPopupStyle] = useState<React.CSSProperties>({ position: 'fixed', visibility: 'hidden' })
-  const [scrollbarWidth] = useState(() => getBrowserScrollbarWidth())
   const rootRef = useRef<HTMLDivElement | null>(null)
   const buttonRef = useRef<HTMLButtonElement | null>(null)
   const popupRef = useRef<HTMLDivElement | null>(null)
@@ -653,11 +650,7 @@ function ModelSelector({
         <div
           ref={popupRef}
           className="foxwarm-model-selector-popup z-[1000] flex flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl dark:border-fw-border dark:bg-fw-canvas"
-          style={{
-            ...popupStyle,
-            height: popupStyle.maxHeight,
-            '--foxwarm-model-selector-scrollbar-width': `${scrollbarWidth}px`,
-          } as React.CSSProperties}
+          style={{ ...popupStyle, height: popupStyle.maxHeight }}
           role="dialog"
           aria-modal="false"
           aria-label={t('composer.model.selection')}
@@ -761,10 +754,12 @@ function ModelSelector({
 
 const ChatComposer = memo(function ChatComposer({
   sessionRuntime,
+  externalRuntimeLabel,
   externalCostEstimate,
   compactModelSelector,
   sessionId,
   webUiIdentityMode = false,
+  simple = false,
   currentNode,
   onChangeNode,
   sessionMissing,
@@ -1106,8 +1101,10 @@ const ChatComposer = memo(function ChatComposer({
     return file ? [{ ref: segment.ref, file }] : []
   }), [attachmentSegments, sessionId])
   const hasMissingAttachments = availableAttachments.length !== attachmentSegments.length
-  const showImageInputHint = sessionRuntime !== 'claude-code'
+  const showImageInputHint = !isExternalRuntime(sessionRuntime)
     && shouldShowImageInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
+  const showAudioInputHint = !isExternalRuntime(sessionRuntime)
+    && shouldShowAudioInputHint(modelOptions, currentModelKey || defaultModelKey, attachmentSegments)
 
   const handleSubmit = useCallback(async (e?: React.FormEvent, delivery: SendDelivery = 'now') => {
     if (e) e.preventDefault()
@@ -1154,7 +1151,7 @@ const ChatComposer = memo(function ChatComposer({
     }
   }, [attachmentSegments.length, availableAttachments, hasMissingAttachments, loading, onSend, sessionId, sessionMissing])
 
-  const [sendMenuAnchor, setSendMenuAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [sendMenuAnchor, setSendMenuAnchor] = useState<HTMLElement | null>(null)
   const sendMenuEntries = useMemo((): ContextMenuEntry[] => {
     const choice = (delivery: SendDelivery, icon: ReactNode, label: string, description: string) => ({
       key: delivery,
@@ -1541,7 +1538,7 @@ const ChatComposer = memo(function ChatComposer({
       )}
 
       <div
-        className="foxwarm-chat-composer-inner foxwarm-content-column pointer-events-auto"
+        className="foxwarm-chat-composer-inner foxwarm-chat-column pointer-events-auto"
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
@@ -1653,7 +1650,7 @@ const ChatComposer = memo(function ChatComposer({
           placeholder={sessionMissing
             ? t('composer.placeholder.missing')
             : answersQuestion ? t('composer.placeholder.answer')
-            : mobileUi ? '' : t(webUiIdentityMode ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
+            : mobileUi ? '' : t(webUiIdentityMode || simple ? 'composer.placeholder.identity' : 'composer.placeholder.sessionMessage', { key: sendShortcutLabel(sendKeyMode) })}
           onChange={(nextDraft) => {
             commitDraft(nextDraft)
             setDismissedSlashQuery(null)
@@ -1673,6 +1670,7 @@ const ChatComposer = memo(function ChatComposer({
         />
         {draftPersistenceError && <div className="px-3 pb-1 text-xs text-fw-danger" role="alert">{draftPersistenceError}</div>}
         {showImageInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-image-input-hint="true">{t('composer.imageUnsupported')}</div>}
+        {showAudioInputHint && <div className="px-3 pb-1 text-xs text-fw-warning" role="status" data-audio-input-hint="true">{t('composer.audioUnsupported')}</div>}
         <div className="flex items-center justify-between gap-2 px-2 pb-1">
           <div className="flex min-w-0 flex-1 items-center gap-1">
             <div className="flex min-w-0 shrink-0 items-center gap-1 overflow-x-auto pb-0.5">
@@ -1698,8 +1696,8 @@ const ChatComposer = memo(function ChatComposer({
                 </button>
               )}
             </div>
-            {!webUiIdentityMode && sessionRuntime === 'claude-code' && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.claudeCode.title')}>Claude Code · {currentModelKey || t('composer.claudeCode.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.claudeCode.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
-            {!webUiIdentityMode && sessionRuntime !== 'claude-code' && <ModelSelector
+            {!webUiIdentityMode && !simple && isExternalRuntime(sessionRuntime) && <span className="min-w-0 truncate px-2 text-xs text-fw-text-muted" title={t('composer.externalRuntime.title', { name: externalRuntimeLabel || '' })}>{externalRuntimeLabel} · {currentModelKey || t('composer.externalRuntime.configuredModel')}{typeof externalCostEstimate === 'number' && Number.isFinite(externalCostEstimate) && ` · ${t('composer.externalRuntime.estimate', { cost: formatUsdCostCompact(externalCostEstimate) })}`}</span>}
+            {!webUiIdentityMode && !simple && !isExternalRuntime(sessionRuntime) && <ModelSelector
               compact={compactModelSelector}
               options={modelOptions}
               currentModelKey={currentModelKey}
@@ -1727,7 +1725,7 @@ const ChatComposer = memo(function ChatComposer({
               onRefreshModels={onRefreshModels}
               onOpenModelSettings={onOpenModelSettings}
             />}
-            {!webUiIdentityMode && onChangeNode && <NodePicker
+            {!webUiIdentityMode && !simple && onChangeNode && <NodePicker
               key={sessionId}
               sessionId={sessionId}
               currentNode={currentNode}
@@ -1738,10 +1736,7 @@ const ChatComposer = memo(function ChatComposer({
           {sendDeliveryChoices && !showStop && <button
             type="button"
             disabled={sessionMissing || recordingLocked || loading || (!input.trim() && attachmentSegments.length === 0 && !pendingCompositionText)}
-            onClick={(event) => {
-              const rect = event.currentTarget.getBoundingClientRect()
-              setSendMenuAnchor(sendMenuAnchor ? null : { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
-            }}
+            onClick={(event) => setSendMenuAnchor(sendMenuAnchor ? null : event.currentTarget)}
             className="foxwarm-composer-send-options -mr-1 inline-flex h-8 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted transition hover:bg-fw-hover hover:text-fw-text-strong disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent"
             aria-haspopup="menu"
             aria-expanded={!!sendMenuAnchor}
@@ -1752,7 +1747,7 @@ const ChatComposer = memo(function ChatComposer({
           </button>}
           <ContextMenu
             open={!!sendMenuAnchor}
-            anchorRect={sendMenuAnchor}
+            anchor={sendMenuAnchor}
             preferredPlacement="bottom-end"
             onClose={() => setSendMenuAnchor(null)}
             entries={sendMenuEntries}
@@ -1769,8 +1764,7 @@ const ChatComposer = memo(function ChatComposer({
             className="foxwarm-composer-send-button inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-fw-text-strong text-fw-surface transition hover:bg-fw-text disabled:bg-fw-border-strong disabled:text-fw-text-muted disabled:cursor-not-allowed"
             onContextMenu={sendDeliveryChoices && !showStop ? (event) => {
               event.preventDefault()
-              const rect = event.currentTarget.getBoundingClientRect()
-              setSendMenuAnchor({ left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height })
+              setSendMenuAnchor(event.currentTarget)
             } : undefined}
             data-composer-action={showStop ? 'stop' : 'send'}
             aria-label={showStop ? t('composer.stop') : t('composer.send')}

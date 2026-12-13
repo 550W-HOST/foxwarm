@@ -7,12 +7,12 @@
 // - every English key is referenced literally somewhere in the WebUI source.
 import { readFile, readdir } from 'node:fs/promises'
 import path from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 
 const webuiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const i18nRoot = path.join(webuiRoot, 'src/i18n')
-export const TRANSLATIONS = ['zh-CN']
+const TRANSLATIONS = ['zh-CN']
 
 async function load(file) {
   const result = await build({ entryPoints: [file], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent' })
@@ -35,7 +35,7 @@ async function sourceFiles(directory) {
 }
 
 /** All problems found, as readable lines; empty when the catalogs are consistent. */
-export async function checkCatalogs() {
+async function checkCatalogs() {
   const problems = []
   const areas = (await readdir(path.join(i18nRoot, 'en'))).filter(name => name.endsWith('.ts') && name !== 'index.ts').map(name => name.slice(0, -3)).sort()
   const english = {}
@@ -76,12 +76,10 @@ export async function checkCatalogs() {
   return problems
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
-  const problems = await checkCatalogs()
-  if (problems.length) {
-    console.error(`WebUI catalogs: ${problems.length} problem(s)`)
-    for (const problem of problems) console.error(`  ${problem}`)
-    process.exit(1)
-  }
-  console.log('WebUI catalogs: complete')
+const problems = await checkCatalogs()
+if (problems.length) {
+  console.error(`WebUI catalogs: ${problems.length} problem(s)`)
+  for (const problem of problems) console.error(`  ${problem}`)
+  process.exit(1)
 }
+console.log('WebUI catalogs: complete')

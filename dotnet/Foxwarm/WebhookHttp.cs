@@ -414,9 +414,9 @@ internal sealed class WebhookHttp
                 action,
                 delivery,
                 target,
-                () =>
+                shutdown =>
                     Current(id, identity, hook)
-                        ? runtime.RunWebhookScriptAsync(target, script, id)
+                        ? runtime.RunWebhookScriptAsync(target, script, id, shutdown)
                         : throw new InvalidOperationException(
                             "The webhook configuration changed before its handler ran."
                         )

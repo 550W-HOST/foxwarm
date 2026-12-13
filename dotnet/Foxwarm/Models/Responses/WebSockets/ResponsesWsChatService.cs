@@ -105,10 +105,13 @@ internal sealed class ResponsesWsChatService(
                                 ? "compact-plan"
                             : scope == ModelRequestScope.Canonical ? "chat"
                             : scope == ModelRequestScope.Btw ? "btw"
+                            : scope == ModelRequestScope.Review ? "review"
                             : "low-level",
                         token,
                         options.WsSettings,
-                        backgroundPlanner: scope == ModelRequestScope.BackgroundCompactPlan,
+                        backgroundPlanner: scope
+                            is ModelRequestScope.BackgroundCompactPlan
+                                or ModelRequestScope.Review,
                         steering: steering
                     )
                     .ConfigureAwait(false);

@@ -214,8 +214,6 @@ public sealed record SessionSnapshot(
         ) { }
 }
 
-public sealed record DisplayNameChange(bool Changed, string? Previous, string? Current);
-
 public enum SaveKind
 {
     Strict,

@@ -11,6 +11,51 @@ internal sealed partial class AgentCatalog
             return (JsonObject)metadata.DeepClone();
     }
 
+    internal bool FrozenForTransfer(string name)
+    {
+        lock (stateGate)
+            return metadata[name] is JsonObject row && row.ContainsKey("transferFreeze");
+    }
+
+    internal async Task SetTransferFreezeAsync(string name, JsonObject? freeze)
+    {
+        ValidateName(name);
+        await createGate.WaitAsync();
+        try
+        {
+            if (!Exists(name))
+                throw new InvalidDataException($"Agent '{name}' does not exist.");
+            var next = MetadataSnapshot();
+            var row = next[name] as JsonObject ?? new JsonObject();
+            if (JsonNode.DeepEquals(row["transferFreeze"], freeze))
+                return;
+            next[name] = row;
+            if (freeze is null)
+                row.Remove("transferFreeze");
+            else
+                row["transferFreeze"] = freeze.DeepClone();
+            try
+            {
+                AtomicIndexWrite(
+                    indexPath,
+                    Payload(List().Where(id => id != "main"), next).ToJsonText()
+                );
+            }
+            catch (AuthorityCommittedException)
+            {
+                lock (stateGate)
+                    metadata = next;
+                throw;
+            }
+            lock (stateGate)
+                metadata = next;
+        }
+        finally
+        {
+            createGate.Release();
+        }
+    }
+
     internal string? Inherit(string name)
     {
         lock (stateGate)
@@ -150,6 +195,132 @@ internal sealed partial class AgentCatalog
                 row.Remove("inherit");
             else
                 row["inherit"] = inherit;
+            try
+            {
+                AtomicIndexWrite(
+                    indexPath,
+                    Payload(List().Where(id => id != "main"), next).ToJsonText()
+                );
+            }
+            catch (AuthorityCommittedException)
+            {
+                lock (stateGate)
+                    metadata = next;
+                throw;
+            }
+            lock (stateGate)
+                metadata = next;
+        }
+        finally
+        {
+            createGate.Release();
+        }
+    }
+
+    internal string? DisplayName(string name)
+    {
+        lock (stateGate)
+            return metadata[name] is JsonObject row ? SessionWait.Text(row["displayName"]) : null;
+    }
+
+    internal string? Description(string name)
+    {
+        lock (stateGate)
+            return metadata[name] is JsonObject row ? SessionWait.Text(row["description"]) : null;
+    }
+
+    // A display name is one trimmed line; blank means unset.
+    internal static string? NormalizeDisplayName(string? value)
+    {
+        var trimmed = value?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return null;
+        if (trimmed.Contains('\n') || trimmed.Contains('\r'))
+            throw new InvalidDataException("displayName must be a single line.");
+        return trimmed;
+    }
+
+    // A description is trimmed plain text; blank means unset.
+    internal static string? NormalizeDescription(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed.ReplaceLineEndings("\n");
+    }
+
+    internal async Task SetDescriptionAsync(
+        string name,
+        bool setDisplayName,
+        string? displayName,
+        bool setDescription,
+        string? description
+    )
+    {
+        ValidateName(name);
+        displayName = NormalizeDisplayName(displayName);
+        description = NormalizeDescription(description);
+        await createGate.WaitAsync();
+        try
+        {
+            if (!Exists(name))
+                throw new InvalidDataException("Agent not found.");
+            var next = MetadataSnapshot();
+            var row = next[name] as JsonObject ?? new JsonObject();
+            next[name] = row;
+            if (setDisplayName && displayName is null)
+                row.Remove("displayName");
+            else if (setDisplayName)
+                row["displayName"] = displayName;
+            if (setDescription && description is null)
+                row.Remove("description");
+            else if (setDescription)
+                row["description"] = description;
+            try
+            {
+                AtomicIndexWrite(
+                    indexPath,
+                    Payload(List().Where(id => id != "main"), next).ToJsonText()
+                );
+            }
+            catch (AuthorityCommittedException)
+            {
+                lock (stateGate)
+                    metadata = next;
+                throw;
+            }
+            lock (stateGate)
+                metadata = next;
+        }
+        finally
+        {
+            createGate.Release();
+        }
+    }
+
+    // The Agent's `review` settings (memory and skill proposals), or an empty object. Like
+    // defaultNode, they belong to the Agent itself and are not inherited.
+    internal JsonObject ReviewSettings(string name)
+    {
+        lock (stateGate)
+            return metadata[name] is JsonObject row && row["review"] is JsonObject review
+                ? (JsonObject)review.DeepClone()
+                : new JsonObject();
+    }
+
+    internal async Task SetReviewSettingsAsync(string name, JsonObject? review)
+    {
+        ValidateName(name);
+        await createGate.WaitAsync();
+        try
+        {
+            if (!Exists(name))
+                throw new InvalidDataException($"Agent '{name}' does not exist.");
+            var next = MetadataSnapshot();
+            var row = next[name] as JsonObject ?? new JsonObject();
+            next[name] = row;
+            if (review is null || review.Count == 0)
+                row.Remove("review");
+            else
+                row["review"] = review.DeepClone();
             try
             {
                 AtomicIndexWrite(

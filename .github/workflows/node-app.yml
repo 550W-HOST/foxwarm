@@ -10,6 +10,10 @@ on:
         description: Upload each package directly and keep build evidence separate
         type: boolean
         default: false
+      skip-macos:
+        description: Build only the Windows app (the release workflow's pushes to testing)
+        type: boolean
+        default: false
   workflow_dispatch:
 
 permissions:
@@ -115,6 +119,8 @@ jobs:
           retention-days: 7
   macos:
     name: Node app osx-arm64
+    # Negated so that a direct manual run, which has no workflow_call inputs, builds it.
+    if: ${{ !inputs.skip-macos }}
     runs-on: macos-15
     timeout-minutes: 60
     env:

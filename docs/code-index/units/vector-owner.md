@@ -2,8 +2,6 @@
 
 Files: `dotnet/Foxwarm/Vector/VectorService.cs`, `dotnet/Foxwarm/Vector/VectorWire.cs`, `dotnet/Foxwarm/Vector/VectorChild.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Vector.cs`
 
-Secondary files: `dotnet/Foxwarm.Tests/Vector/VectorStartupTests.cs`, `dotnet/Foxwarm.Tests/scripts/qualify-vector-startup.mjs`
-
 ## Purpose
 
 Provides the single enabled Vector owner and the small Main-facing facade used by committed Archive hooks, recall, history search and lifecycle. It is not Session Worker placement, a generic RPC registry, a Node provider or a second Main server.
@@ -41,10 +39,4 @@ Console and optional Desktop dispatch the private child branch before ordinary M
 
 ## Tests and limits
 
-`VectorStorageTests` exercises both actual placements, disabled side effects, worker loss with a held request, pending rejection and replacement. `VectorRecallTurnTests` drives ordinary Session ingress and the owner runner with real Responses HTTP/SSE and embedding HTTP peers: both placements pair a query-embedding 503 error, send it in the second model request and commit the final answer; successful recall has the same continuation and Archive pairing controls. Stop during a dispatched query settles its result without another model request or replay. `VectorMainCallerTests` invokes ordinary Main append, model tool dispatch, same/cross-Agent move, captured fork, administrator HTTP and `/session index`. `VectorCompactionTests` uses the actual Main planner/commit and verifies drained fact publication after restart.
-
-`VectorPendingInitializationTests` gates the real local owner through its existing missing-source diagnostic, after the source lookup has disposed its Archive connections. It verifies retained mutation dispatch and fact/checkpoint results, runs actual Main move/fork before releasing initialization, and proves shutdown cancels pending hook waits before owner disposal. It does not suspend a process inside SQLite shared-memory initialization. Child handshake, repair interruption and disposal remain covered by `VectorInitializationTests`. Clear continues retaining committed sources; reset coverage uses an uncommitted derived lifetime.
-
-`VectorInitializationTests` exercises a real 4,096-block historical child upgrade with 33 native commits (32 batches and one completion marker), post-initialization status/search dispatch, reopen without repeated metadata writes, disposal and parent disconnect during repair, and initialization failure/recovery. Both placements start real Main HTTP and serve health/Session requests while repair is pending, reject direct dense search as unavailable, and resume after interrupted host disposal. `VectorStartupTests` opens a real table, truncates its latest manifest, then checks unavailable direct operations and disposal in both placements. `qualify-vector-startup.mjs` reuses the owned Main process fixture for healthy seed, corrupt local/child startup, disabled controls, semantic API/model-tool failure, canonical message/Archive persistence across restart, admin/signal shutdown and fatal corrupt Catalog/Archive controls. Each exchange requires the marked canonical user input, its later recall response and a still-later final model answer, including after restart; earlier history cannot satisfy it. No fixture repairs the derived manifest.
-
-These fixtures are separate disposable runtimes. They do not establish Windows Desktop runtime qualification, deployment readiness, stronger parent-loss fencing or a Session Worker platform.
+`VectorStorageTests` covers local and child indexing, disabled startup and worker replacement. `VectorStartupRecoveryTests` checks that derived manifest corruption keeps the child unavailable until repair and reopening. `VectorSourceTimeTests` exercises historical source-time repair and retains content and vectors across it. `VectorRecallTurnTests` checks success and paired failure continuation through an ordinary Session turn. These disposable runtimes do not qualify Windows Desktop placement.

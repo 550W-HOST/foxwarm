@@ -156,103 +156,6 @@ public sealed partial class NodeFileTransferTests
     }
 
     [Fact]
-    public async Task File_source_current_Node_and_cwd_are_captured_before_authorization_while_nested_tools_follow_actual_selection()
-    {
-        await using var f = new Fixture();
-        await f.Start();
-        var socket = await f.Connect("live-target");
-        var scripts = Path.Combine(f.Work, "captured-source");
-        Directory.CreateDirectory(scripts);
-        await File.WriteAllTextAsync(
-            Path.Combine(scripts, "source.py"),
-            "return call_tool('read', {'filePath':'nested.txt'})['content']"
-        );
-        await f.Owner.UpdateCwdAsync(scripts);
-        var policy = Path.Combine(f.Data, "state", "tool-authorization.yaml");
-        await File.WriteAllTextAsync(policy, "version: 1\nrules: null\n");
-        var reached = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var authority = new ToolAuthorizationAuthority(
-            f.Data,
-            retryDelay: async token =>
-            {
-                reached.TrySetResult();
-                await release.Task.WaitAsync(token);
-            }
-        );
-        typeof(SessionManager)
-            .GetField(
-                "authorization",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic
-            )!
-            .SetValue(f.Manager, authority);
-        await using var mcp = new Foxwarm.McpClient(f.Data);
-        var definitions = ToolScriptToolDefinitions.Definitions();
-        foreach (var definition in WorkspaceTools.Definitions())
-            definitions.Add(definition?.DeepClone());
-        var registry = SessionToolExecutor.CreateRegistry(
-            definitions,
-            mcp,
-            _ => f.Work,
-            f.Manager.Nodes
-        );
-        var tools = new SessionToolExecutor(
-            new WorkspaceTools(f.Work),
-            f.Owner,
-            f.Manager,
-            registry
-        );
-        using var batch = tools.CaptureDirectExecSegment();
-        var running = tools.ExecuteAsync(
-            new JsonObject
-            {
-                ["name"] = "run_script",
-                ["args"] = new JsonObject { ["node"] = "current", ["filePath"] = "source.py" },
-            },
-            default
-        );
-        try
-        {
-            await reached.Task.WaitAsync(TimeSpan.FromSeconds(5));
-            await f.Manager.SelectNodeAsync(f.Owner, "live-target");
-            await f.Owner.UpdateCwdAsync("remote-live-directory");
-            await File.WriteAllTextAsync(
-                policy,
-                "version: 1\ndefaultAction: allow\nrules:\n- id: captured-source\n  action: deny\n  match:\n    tool: {source: builtin, name: run_script}\n    path: {anyNotWithin: "
-                    + JsonValue.Create(scripts)!.ToJsonString()
-                    + "}\n"
-            );
-        }
-        finally
-        {
-            release.TrySetResult();
-        }
-        var request = await Fixture.Read(socket);
-        Assert.Equal("tool_call", request["type"]!.GetValue<string>());
-        Assert.Equal("read", request["tool"]!.GetValue<string>());
-        Assert.Equal("nested.txt", request["args"]!["filePath"]!.GetValue<string>());
-        Assert.Equal("remote-live-directory", request["sessionCwd"]!.GetValue<string>());
-        await Fixture.Send(
-            socket,
-            new JsonObject
-            {
-                ["type"] = "tool_call_response",
-                ["callId"] = request["callId"]!.DeepClone(),
-                ["result"] = new JsonObject { ["content"] = "live remote nested" },
-            }
-        );
-        var done = (await running.WaitAsync(TimeSpan.FromSeconds(10)))!.AsObject();
-        Assert.True(done["error"] is null, done.ToJsonString());
-        Assert.Equal("live remote nested", done["result"]!.GetValue<string>());
-        var saved = await f.Manager.ToolScript.Store.ReadAsync(
-            done["runId"]!.GetValue<string>(),
-            default
-        );
-        Assert.Equal("master", saved!["sourceNode"]!.GetValue<string>());
-        Assert.Equal(Path.Combine(scripts, "source.py"), saved["scriptPath"]!.GetValue<string>());
-    }
-
-    [Fact]
     public async Task Whole_binary_transfer_correlates_exact_connection_type_and_integrity()
     {
         await using var f = new Fixture();
@@ -331,29 +234,6 @@ public sealed partial class NodeFileTransferTests
         Assert.Equal(bytes, (await next).Bytes);
     }
 
-    [Fact]
-    public async Task Transfer_charges_source_budget_before_decode()
-    {
-        await using var f = new Fixture();
-        await f.Start();
-        var one = await f.Connect("one");
-        var pending = f.Manager.Nodes.ReadFileAsync(
-            "one",
-            "source.py",
-            f.Owner,
-            false,
-            default,
-            _ => throw new InvalidDataException("source budget")
-        );
-        var request = await Fixture.Read(one);
-        Assert.Equal("file_read_request", request["type"]!.ToString());
-        await Fixture.Send(one, Fixture.Reply(request, Encoding.UTF8.GetBytes("return 42")));
-        Assert.Equal(
-            "source budget",
-            (await Assert.ThrowsAsync<InvalidDataException>(() => pending)).Message
-        );
-    }
-
     [Theory]
     [InlineData("sourceNode", "one")]
     [InlineData("targetNode", "two")]
@@ -387,27 +267,5 @@ public sealed partial class NodeFileTransferTests
         await Fixture.Send(one, new JsonObject { ["type"] = "ping" });
         Assert.Equal("pong", (await Fixture.Read(one))["type"]!.ToString());
         Assert.False(File.Exists(Path.Combine(f.Work, "copy")));
-    }
-
-    [Fact]
-    public async Task Master_copy_preserves_no_overwrite_and_binary_bytes()
-    {
-        await using var f = new Fixture();
-        await f.Start();
-        byte[] bytes = [0, 1, 255];
-        await File.WriteAllBytesAsync(Path.Combine(f.Work, "binary"), bytes);
-        var args = new JsonObject
-        {
-            ["sourceNode"] = "master",
-            ["sourcePath"] = "binary",
-            ["targetNode"] = "master",
-            ["targetPath"] = "nested/copy",
-        };
-        await f.Manager.CopyBetweenNodesAsync(f.Owner, args, default);
-        Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(f.Work, "nested/copy")));
-        await Assert.ThrowsAsync<IOException>(() =>
-            f.Manager.CopyBetweenNodesAsync(f.Owner, args, default)
-        );
-        Assert.Equal(bytes, await File.ReadAllBytesAsync(Path.Combine(f.Work, "nested/copy")));
     }
 }

@@ -19,7 +19,9 @@ internal sealed record AgentListEntry(
     string? CreatedBy,
     int RuleCount,
     string? DefaultNode,
-    string? DefaultCwd
+    string? DefaultCwd,
+    string? DisplayName,
+    string? Description
 );
 
 internal sealed record AgentMemoryManifest(string MemoryRoot, IReadOnlyList<AgentMemoryFile> Files);
@@ -108,10 +110,15 @@ internal sealed partial class SessionManager
             var agent = new JsonObject
             {
                 ["id"] = row.Id,
-                ["sessionCount"] = row.SessionCount,
             };
+            if (row.DisplayName is not null)
+                agent["displayName"] = row.DisplayName;
+            if (row.Description is not null)
+                agent["description"] = row.Description;
+            agent["sessionCount"] = row.SessionCount;
             if (row.Inherit is not null)
                 agent["inherit"] = row.Inherit;
+            if (agents.FrozenForTransfer(row.Id)) agent["frozenForTransfer"] = true;
             if (row.CreatedBy is not null)
                 agent["createdBy"] = row.CreatedBy;
             agent["ruleCount"] = row.RuleCount;
@@ -127,30 +134,7 @@ internal sealed partial class SessionManager
     internal AgentListEntry[] AgentListEntries()
     {
         var counts = Catalog.AgentActivityCounts();
-        var lastActivity = Catalog.AgentLastActivity();
-        var local = LocalProjections();
-        var persisted = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var chunk in local.Select(row => SessionCatalog.Text(row["id"])!).Chunk(200))
-        foreach (var row in Catalog.GetMany(chunk))
-            persisted[SessionCatalog.Text(row["id"])!] = row;
-        foreach (var row in local)
-        {
-            var current = Metadata(row);
-            // A live row can be newer than its persisted catalog entry.
-            if (SessionCatalog.Number(row["lastMessageTime"]) is { } time && time > lastActivity.GetValueOrDefault(current.Agent))
-                lastActivity[current.Agent] = time;
-            var previous = persisted.GetValueOrDefault(current.Id) is { } old
-                ? Metadata(old)
-                : null;
-            var count = counts.GetValueOrDefault(current.Agent);
-            counts[current.Agent] = (
-                count.Total + (previous is null ? 1 : 0),
-                count.Active + (current.Busy ? 1 : 0) - (previous?.Busy == true ? 1 : 0),
-                count.Queued
-                    + (current.QueueLength > 0 ? 1 : 0)
-                    - (previous?.QueueLength > 0 ? 1 : 0)
-            );
-        }
+        OverlayLiveAgentSessions(counts);
         return Agents()
             .Select(name =>
             {
@@ -164,10 +148,46 @@ internal sealed partial class SessionManager
                     agents.CreatedBy(name),
                     agents.ExpandedRuleCount(name),
                     agents.DefaultNode(name),
-                    agents.DefaultCwd(name)
+                    agents.DefaultCwd(name),
+                    agents.DisplayName(name),
+                    agents.Description(name)
                 );
             })
             .ToArray();
+    }
+
+    private void OverlayLiveAgentSessions(
+        Dictionary<string, (int Total, int Active, int Queued)> counts,
+        Dictionary<string, double>? lastActivity = null
+    )
+    {
+        var local = LocalProjections();
+        var persisted = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var chunk in local.Select(row => SessionCatalog.Text(row["id"])!).Chunk(200))
+        foreach (var row in Catalog.GetMany(chunk))
+            persisted[SessionCatalog.Text(row["id"])!] = row;
+        foreach (var row in local)
+        {
+            var current = Metadata(row);
+            // A live row can be newer than its persisted catalog entry.
+            if (
+                lastActivity is not null
+                && SessionCatalog.Number(row["lastMessageTime"]) is { } time
+                && time > lastActivity.GetValueOrDefault(current.Agent)
+            )
+                lastActivity[current.Agent] = time;
+            var previous = persisted.GetValueOrDefault(current.Id) is { } old
+                ? Metadata(old)
+                : null;
+            var count = counts.GetValueOrDefault(current.Agent);
+            counts[current.Agent] = (
+                count.Total + (previous is null ? 1 : 0),
+                count.Active + (current.Busy ? 1 : 0) - (previous?.Busy == true ? 1 : 0),
+                count.Queued
+                    + (current.QueueLength > 0 ? 1 : 0)
+                    - (previous?.QueueLength > 0 ? 1 : 0)
+            );
+        }
     }
 
     internal AgentMemoryManifest AgentManifest(string name) => memory.Manifest(name);
@@ -234,29 +254,7 @@ internal sealed partial class SessionManager
     {
         var counts = Catalog.AgentActivityCounts();
         var lastActivity = Catalog.AgentLastActivity();
-        var local = LocalProjections();
-        var persisted = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var chunk in local.Select(row => SessionCatalog.Text(row["id"])!).Chunk(200))
-        foreach (var row in Catalog.GetMany(chunk))
-            persisted[SessionCatalog.Text(row["id"])!] = row;
-        foreach (var row in local)
-        {
-            var current = Metadata(row);
-            // A live row can be newer than its persisted catalog entry.
-            if (SessionCatalog.Number(row["lastMessageTime"]) is { } time && time > lastActivity.GetValueOrDefault(current.Agent))
-                lastActivity[current.Agent] = time;
-            var previous = persisted.GetValueOrDefault(current.Id) is { } old
-                ? Metadata(old)
-                : null;
-            var count = counts.GetValueOrDefault(current.Agent);
-            counts[current.Agent] = (
-                count.Total + (previous is null ? 1 : 0),
-                count.Active + (current.Busy ? 1 : 0) - (previous?.Busy == true ? 1 : 0),
-                count.Queued
-                    + (current.QueueLength > 0 ? 1 : 0)
-                    - (previous?.QueueLength > 0 ? 1 : 0)
-            );
-        }
+        OverlayLiveAgentSessions(counts, lastActivity);
         return Agents()
             .Select(name =>
             {
@@ -267,6 +265,8 @@ internal sealed partial class SessionManager
                 var row = new JsonObject
                 {
                     ["id"] = name,
+                    ["displayName"] = agents.DisplayName(name),
+                    ["description"] = agents.Description(name),
                     ["inherit"] = AgentInherit(name),
                     ["inheritanceChain"] = JsonData.Node(AgentChain(name)),
                     ["createdBy"] = agents.CreatedBy(name),
@@ -275,6 +275,7 @@ internal sealed partial class SessionManager
                     ["expandedRules"] = expandedRules,
                     ["ruleCount"] = expandedRules.Count,
                     ["defaultNode"] = agents.DefaultNode(name),
+                    ["frozenForTransfer"] = agents.FrozenForTransfer(name),
                     ["defaultCwd"] = agents.DefaultCwd(name),
                     ["inheritable"] = agents.Inheritable(name),
                     ["restricted"] = RestrictedLayer(name, rawRules),

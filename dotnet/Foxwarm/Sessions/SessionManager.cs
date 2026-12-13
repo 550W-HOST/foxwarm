@@ -36,6 +36,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.McpClient OutboundMcp => mcp;
     internal SessionRuntimeCredentialStore RuntimeCredentials { get; } = new();
     internal Uri? RuntimeMcpEndpoint { get; set; }
+
+    // Configured ACP runtimes of the active startup configuration.
+    internal IReadOnlyDictionary<string, AcpRuntimeConfiguration> AcpRuntimes =>
+        AcpRuntimeConfiguration.Capture(Models.ConfigurationOwner?.AppConfiguration);
     internal Foxwarm.Channels.ChannelRegistry ChannelRegistry { get; } = new();
     internal Foxwarm.Nodes.NodeConnectionHub Nodes { get; }
     internal Foxwarm.Nodes.NodeProviderRegistry NodeProviders { get; }
@@ -52,6 +56,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
     internal Foxwarm.Vector.VectorService Vector { get; }
     private readonly Foxwarm.Persistence.SqliteWriterOwners.Lease archiveWriter;
     internal TaskService Tasks { get; }
+    internal Foxwarm.Proposals.ProposalService Proposals { get; }
+    internal AgentCatalog AgentStore => agents;
     private readonly AnthropicThreadAvailability threadAvailability = new();
     private readonly ResponsesWsTransport websockets;
     private readonly ToolRegistry tools;
@@ -160,6 +166,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 ),
             installDefaultNode: () => models.ConfigurationOwner?.AgentDefaultNode
         );
+        Proposals = new Foxwarm.Proposals.ProposalService(this, this.root);
         skills = new Skills(
             agents,
             Path.GetFullPath(
@@ -173,7 +180,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
             skills,
             FrameworkPrompt.TemplatePath(hostPaths?.ResourceRoot ?? AppContext.BaseDirectory),
             models,
-            skillAccess: CatalogSkillAccess
+            skillAccess: CatalogSkillAccess,
+            simpleMode: () => WebUiMode.IsSimple(this.root)
         );
         executor = new LocalExecManager(
             this.root,
@@ -259,7 +267,11 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in MainLocalToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         foreach (var definition in AgentToolDefinitions.Definitions())
+        {
+            if (Storage is not Foxwarm.Storage.FileStorageContext && SessionWait.Text(definition?["name"]) is "export_agent" or "unfreeze_agent")
+                continue;
             definitions.Add(definition?.DeepClone());
+        }
         foreach (var definition in TimerToolDefinitions.Definitions())
             definitions.Add(definition?.DeepClone());
         if (Foxwarm.ToolScript.MontyWorker.IsSupported)
@@ -272,6 +284,8 @@ internal sealed partial class SessionManager : IAsyncDisposable
         foreach (var definition in ObservationToolDefinitions.Definitions())
             definitions.Add(definition);
         foreach (var definition in SessionSettingsDefinitions.Definitions())
+            definitions.Add(definition?.DeepClone());
+        foreach (var definition in Foxwarm.Proposals.ProposalTools.Definitions())
             definitions.Add(definition?.DeepClone());
         definitions.Add(CompactToolDefinition.Definition());
         definitions.Add(CompactPrompt.ToolDefinition());
@@ -446,11 +460,15 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     private async Task StartVectorAsync(bool logStartup)
     {
+        // Vector starts before HTTP and continues beside it; its elapsed time shows the overlap.
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
         try
         {
             await Vector.StartAsync();
             if (logStartup)
-                Console.WriteLine($"Vector startup: mode={Vector.Mode}, ready={Vector.Ready}.");
+                Console.WriteLine(
+                    $"Vector startup: mode={Vector.Mode}, ready={Vector.Ready}, elapsedMs={MainPhaseTimeline.ElapsedMilliseconds(started)}."
+                );
         }
         catch (Exception error)
             when (Vector.Stopping
@@ -458,7 +476,9 @@ internal sealed partial class SessionManager : IAsyncDisposable
             )
         {
             // Main stopped while the Vector owner was still starting; nothing failed.
-            Console.WriteLine("Vector startup stopped because Main is shutting down.");
+            Console.WriteLine(
+                $"Vector startup stopped because Main is shutting down: elapsedMs={MainPhaseTimeline.ElapsedMilliseconds(started)}."
+            );
         }
         catch (Exception error)
         {
@@ -471,14 +491,18 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     public Task LoadAsync() => LoadOwnersAsync(startMainServices: false);
 
-    private async Task LoadOwnersAsync(bool startMainServices)
+    private async Task LoadOwnersAsync(bool startMainServices, MainPhaseTimeline? phases = null)
     {
         await EnsureIdentityStartupAsync();
+        phases?.Mark("identity");
         // Legacy isolation is no longer enforced: every isolated Agent gets its generated
         // layer before any Session can run a tool.
         await MigrateLegacyIsolationCatalogAsync();
+        phases?.Mark("isolationMigration");
         _ = StartVectorAsync(startMainServices);
+        phases?.Mark("vectorStart");
         await timers.LoadAsync();
+        phases?.Mark("timers");
         var catalogRows = Catalog.List();
         foreach (var row in catalogRows)
         {
@@ -489,12 +513,15 @@ internal sealed partial class SessionManager : IAsyncDisposable
                     "Catalog Session binding is unsupported or its Agent is missing."
                 );
         }
+        phases?.Mark("catalog");
         await executor.RegisterRecordsAsync(id => Catalog.Get(id) is not null);
+        phases?.Mark("execRecords");
         if (startMainServices)
         {
             Usage.StartBackfill(admissionStop.Token);
             Activity.StartBackfill(admissionStop.Token);
         }
+        phases?.Mark("backfillStart");
         var ids = Catalog
             .RestartIds()
             .Concat(Catalog.PendingApprovalIds())
@@ -512,8 +539,10 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
         var mandatory = ids.Select(RecoverOwnerAsync).ToList();
         await Task.WhenAll(mandatory);
+        phases?.Mark("ownerRecovery");
         // Before any Session starts processing or a timer fires.
         await MaterializeMigratedPlacementAsync();
+        phases?.Mark("placement");
         foreach (var row in catalogRows)
         {
             var id = SessionCatalog.Text(row["id"])!;
@@ -525,6 +554,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
             )
                 await owner.Entry.SaveLane.ClearLostBackgroundWaitsAsync();
         }
+        phases?.Mark("lostWaits");
         if (startMainServices)
             Console.WriteLine($"Session startup: loadedOwners={sessions.Count}.");
         servicesReady = true;
@@ -536,21 +566,24 @@ internal sealed partial class SessionManager : IAsyncDisposable
             )
         )
             waitLiveness.Transition(id);
+        phases?.Mark("waitTransitions");
         if (startMainServices)
-            await StartMainServicesAsync();
+            await StartMainServicesAsync(phases);
         await executor.ReconcileNowAsync();
         executor.StartReconciliation();
+        phases?.Mark("execReconcile");
         foreach (var owner in sessions.Values)
         {
             var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
             if (
                 (
-                    !ClaudeRuntimeState.IsExternal(envelope)
+                    !ExternalRuntimeState.IsExternal(envelope)
                     || SessionWait.Text(envelope["externalRuntime"]?["status"]) == "complete"
                 ) && owner.Registry.HasRunnableWork(owner.Entry)
             )
                 _ = owner.StartProcessing();
         }
+        phases?.Mark("ownerProcessing");
     }
 
     private async Task RecoverOwnerAsync(string id)
@@ -568,11 +601,15 @@ internal sealed partial class SessionManager : IAsyncDisposable
         }
     }
 
-    private async Task StartMainServicesAsync()
+    private async Task StartMainServicesAsync(MainPhaseTimeline? phases)
     {
         foreach (var owner in sessions.Values)
             await ReconcileTimerWaitsAsync(owner);
+        phases?.Mark("timerWaits");
         timers.Start();
+        phases?.Mark("timerStart");
+        Proposals.Start();
+        phases?.Mark("proposals");
     }
 
     public IEnumerable<SessionOwner> Owners() => sessions.Values;
@@ -606,6 +643,34 @@ internal sealed partial class SessionManager : IAsyncDisposable
         TopologyChanged?.Invoke();
     }
 
+    // Detached: the owner's processor is still finishing its turn, and the delivery commits to
+    // the creators' Sessions.
+    private void NotifyTaskOwnerInterrupted(SessionOwner owner, bool failed)
+    {
+        if (!Accepting || IsDeletionClaimed(owner.Id))
+            return;
+        var error = failed ? owner.Entry.LastBackgroundProcessorFailure?.Message : null;
+        var pending = Task.Run(() => Tasks.NotifyOwnerInterruptedAsync(owner.Id, failed, error));
+        lock (taskOwnerNotifications)
+            taskOwnerNotifications.Add(pending);
+        _ = pending.ContinueWith(
+            done =>
+            {
+                lock (taskOwnerNotifications)
+                    taskOwnerNotifications.Remove(done);
+            },
+            TaskScheduler.Default
+        );
+    }
+
+    private readonly HashSet<Task> taskOwnerNotifications = [];
+
+    private Task DrainTaskOwnerNotificationsAsync()
+    {
+        lock (taskOwnerNotifications)
+            return Task.WhenAll(taskOwnerNotifications.ToArray());
+    }
+
     private void WaitTransition(string id)
     {
         if (!IsDeletionClaimed(id))
@@ -618,12 +683,22 @@ internal sealed partial class SessionManager : IAsyncDisposable
     private void BindMutations(SessionOwner owner)
     {
         owner.Entry.MutationAdmission = () => BeginOwnerMutation(owner);
+        owner.Entry.InputAdmission = () => BeginTransferInput(owner);
         owner.Entry.ExternalTurn = (host, token) =>
-            new ClaudeSessionDriver(this, owner, host).RunAsync(token);
+            new AcpSessionDriver(this, owner, host).RunAsync(token);
         owner.Entry.RevokeExternalRun = () => RuntimeCredentials.Revoke(owner);
         owner.Entry.ToolProgress = (call, start) => ChannelToolProgress(owner, call, start);
         owner.Entry.StructuredProgress = progress => ChannelStructuredProgress(owner, progress);
-        owner.Entry.TurnStopped = () => ChannelStoppedAsync(owner);
+        owner.Entry.TurnStopped = async () =>
+        {
+            await ChannelStoppedAsync(owner);
+            NotifyTaskOwnerInterrupted(owner, failed: false);
+        };
+        owner.Entry.TurnFailed = () =>
+        {
+            NotifyTaskOwnerInterrupted(owner, failed: true);
+            return Task.CompletedTask;
+        };
         owner.Entry.AssistantCommitted = message => ChannelAssistantCommittedAsync(owner, message);
         owner.Entry.RetryPresented = (retry, initial, same) =>
             ChannelRetryAsync(owner, retry, initial, same);
@@ -742,7 +817,7 @@ internal sealed partial class SessionManager : IAsyncDisposable
         };
         registry.OnTurnCompleted = (_, result) =>
         {
-            if (ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
+            if (ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope))
                 return Task.CompletedTask;
             // Detached; never delays continuation maintenance or the next turn.
             StartAutoTitle(hosted);
@@ -755,15 +830,15 @@ internal sealed partial class SessionManager : IAsyncDisposable
             await FinishChannelTurnAsync(hosted, error, interrupted, suspended);
         };
         registry.OnBeforeContinuation = (_, result, consume, token) =>
-            ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+            ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
                 : hosted.Compactor.BeforeContinuationAsync(result, consume, token);
         registry.OnSafePoint = _ =>
-            ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+            ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
                 : hosted.Compactor.SafePointAsync();
         registry.OnRetrySafePoint = _ =>
-            ClaudeRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
+            ExternalRuntimeState.IsExternal(hosted.Entry.Snapshot().AuthorityEnvelope)
                 ? Task.CompletedTask
                 : hosted.Compactor.SafePointAsync(propagateFailure: true);
         registry.OnChildReportMissing = (_, parent, reply) =>
@@ -804,18 +879,23 @@ internal sealed partial class SessionManager : IAsyncDisposable
 
     private Task? shutdown;
 
-    public Task ShutdownAsync()
+    public Task ShutdownAsync() => ShutdownAsync(null);
+
+    /// <param name="phases">Main's shutdown timeline; marked only by the call that starts shutdown.</param>
+    internal Task ShutdownAsync(MainPhaseTimeline? phases)
     {
         BeginShutdown();
         lock (lifecycle)
-            return shutdown ??= ShutdownCoreAsync();
+            return shutdown ??= ShutdownCoreAsync(phases);
     }
 
-    private async Task ShutdownCoreAsync()
+    private async Task ShutdownCoreAsync(MainPhaseTimeline? phases)
     {
         SessionOwner[] current;
         lock (lifecycle)
             current = sessions.Values.ToArray();
+        var timerDrain = timers.DisposeAsync().AsTask();
+        var webhookDrain = Webhooks.DrainAsync();
         // Start bounded foreground settlement immediately; accepted effects retain
         // their dependencies throughout grace and cancellation.
         await Task.WhenAll(
@@ -825,10 +905,13 @@ internal sealed partial class SessionManager : IAsyncDisposable
                 )
             )
         );
-        await timers.DisposeAsync();
-        // Webhook handlers are ToolScript runs too; settle them before ToolScript closes.
-        await Webhooks.DrainAsync();
+        phases?.Mark("turnDrain");
+        await webhookDrain;
+        phases?.Mark("webhooks");
+        await timerDrain;
+        phases?.Mark("timers");
         await DrainPublicationsAsync();
+        phases?.Mark("publications");
         lock (lifecycle)
             current = sessions.Values.ToArray();
         // An accepted creation can publish during closure, but its runner is fenced.
@@ -840,25 +923,32 @@ internal sealed partial class SessionManager : IAsyncDisposable
             )
         );
         await Task.WhenAll(current.Select(session => session.DrainForegroundAsync()));
+        // Deliveries are best-effort: one that meets the closed host only logs.
+        await DrainTaskOwnerNotificationsAsync();
+        phases?.Mark("turnDrain");
         await DrainCopyTransfersAsync();
         await waitTimeouts.DrainAsync();
         await waitLiveness.DrainAsync();
+        phases?.Mark("transfersAndWaits");
         // Planners are independently owned. Release foreground waits first, then
         // cancel/drain planning without reclassifying interruption as user Stop.
         await Task.WhenAll(current.Select(session => session.Compactor.DrainIdleAsync()));
         await Task.WhenAll(current.Select(session => session.Compactor.StopAsync()));
+        phases?.Mark("compaction");
         await Task.WhenAll(current.Select(session => session.DrainAsync()));
+        phases?.Mark("ownerDrain");
         ToolScript.BeginShutdown();
         executor.BeginShutdown();
         mcp.BeginShutdown();
         Nodes.BeginShutdown();
         websockets.BeginShutdown();
         await ToolScript.DrainAsync();
-        foreach (var session in current)
-            if (!session.Entry.Retired)
-                await session.Entry.SaveLane.SaveStrictAsync();
+        phases?.Mark("toolScript");
+        await SaveFinalOwnersAsync(current);
+        phases?.Mark("saves");
         await DrainVectorHooksAsync();
         await Vector.DisposeAsync();
+        phases?.Mark("vector");
         foreach (var session in current)
             session.CloseSubscribers();
     }
@@ -868,47 +958,62 @@ internal sealed partial class SessionManager : IAsyncDisposable
         RuntimeCredentials.Close();
         mcp.StopNotificationProducer();
         timers.StopFuture();
+        Webhooks.CloseAdmission();
+        Proposals.CancelRuns();
         // Detached runs do not survive the process; end them before draining their owners.
         ToolScript.CancelDetached();
+        SessionOwner[] current;
         lock (lifecycle)
         {
             accepting = false;
-            foreach (var session in sessions.Values)
+            current = sessions.Values.ToArray();
+            foreach (var session in current)
             {
                 session.Registry.Runner.CloseAdmission();
                 session.Compactor.StopIdleScheduling();
             }
         }
+        // All owners are fenced before provider cancellation runs transport callbacks.
+        foreach (var session in current)
+            session.Registry.Runner.CancelPendingProvider();
         admissionStop.Cancel();
         waitTimeouts.Stop();
         waitLiveness.Stop();
     }
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync() => DisposeAsync(null);
+
+    /// <param name="phases">Main's shutdown timeline, which receives one mark per group.</param>
+    internal async ValueTask DisposeAsync(MainPhaseTimeline? phases)
     {
         BeginShutdown();
         // A failed drain is not permission to close dependencies beneath its owner.
-        await ShutdownAsync();
-        await timers.DisposeAsync();
+        await ShutdownAsync(phases);
         await DrainPublicationsAsync();
         await waitTimeouts.DisposeAsync();
         await waitLiveness.DisposeAsync();
         await ToolScript.DisposeAsync();
         await executor.DisposeAsync();
         await Browser.DisposeAsync();
+        phases?.Mark("services");
         await mcp.DisposeAsync();
         await NodeProviders.DisposeAsync();
         Nodes.Dispose();
         await websockets.DisposeAsync();
+        phases?.Mark("nodesAndTransports");
+        // Each waits for its backfill to observe cancellation.
         await Usage.DisposeAsync();
         await Activity.DisposeAsync();
+        phases?.Mark("backfills");
         await Journal.DisposeAsync();
+        phases?.Mark("journal");
         await archiveWriter.DisposeAsync();
+        phases?.Mark("archive");
         Tasks.Dispose();
+        await Proposals.DisposeAsync();
         admissionStop.Dispose();
         Catalog.Dispose();
         http.Dispose();
+        phases?.Mark("stores");
     }
-
-    internal static bool IsOwnedId(string id) => SessionIdentity.IsValid(id);
 }

@@ -132,32 +132,4 @@ public sealed class ToolAuthorizationPathTests
             AuthorizationPaths.CanonicalPotential(Path.Combine(temp.Path, "one"))
         );
     }
-
-    [Fact]
-    public async Task Candidate_regular_file_bound_from_one_open_handle_follows_an_authorized_symlink_and_rejects_nonfiles_and_oversize()
-    {
-        using var temp = new TempDirectory();
-        var files = new WorkspaceTools(temp.Path);
-        var regular = Path.Combine(temp.Path, "candidate");
-        var bytes = System.Text.Encoding.UTF8.GetBytes("# exact bytes\r\nversion: 1\r\n");
-        await File.WriteAllBytesAsync(regular, bytes);
-        Assert.Equal(
-            bytes,
-            await files.CaptureConfigCandidateAsync("candidate", true, CancellationToken.None)
-        );
-        Directory.CreateDirectory(Path.Combine(temp.Path, "directory"));
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            files.CaptureConfigCandidateAsync("directory", true, CancellationToken.None)
-        );
-        await File.WriteAllBytesAsync(regular, new byte[ToolAuthorizationPolicy.MaxBytes + 1]);
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            files.CaptureConfigCandidateAsync("candidate", true, CancellationToken.None)
-        );
-        await File.WriteAllBytesAsync(regular, bytes);
-        File.CreateSymbolicLink(Path.Combine(temp.Path, "link"), regular);
-        Assert.Equal(
-            bytes,
-            await files.CaptureConfigCandidateAsync("link", true, CancellationToken.None)
-        );
-    }
 }

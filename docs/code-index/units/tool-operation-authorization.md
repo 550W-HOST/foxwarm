@@ -1,6 +1,6 @@
 # Unit: Tool operation authorization
 
-Files: `dotnet/Foxwarm/Tools/Authorization/OperationPlan.cs`, `dotnet/Foxwarm/Tools/Authorization/OperationAttribution.cs`, `dotnet/Foxwarm.Tests/Tools/OperationAttributionTests.cs`, `dotnet/Foxwarm.Tests/Tools/Fixtures/operation-decisions.json`
+Files: `dotnet/Foxwarm/Tools/Authorization/OperationPlan.cs`, `dotnet/Foxwarm/Tools/Authorization/OperationAttribution.cs`
 
 Secondary files: `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationEvaluation.cs`, `dotnet/Foxwarm/Tools/Authorization/ToolAuthorizationToolDefinition.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Authorization.cs`, `dotnet/Foxwarm/Sessions/SessionManager.AuthorizationExplain.cs`
 
@@ -106,7 +106,7 @@ Subsumed internal work belongs to an effect's purpose and changes no further pro
 
 ### Model requests from scripts
 
-ToolScript `request_model_without_context` calls a configured model directly, not through `call_tool`. It is the operation `model.request(model)`, with the resolved catalog key including the default selection. It is gated at the host call like a nested call: own approval scope, the run's unattended deadline and wait accounting, and never covered by an outer approval. Version-1 rules match it as the invocation that runs the slice: `run_script`, `start_toolscript_run` or `continue_script` with its raw arguments, or `run_script` with a timer's stored script arguments. Policies that deny that invocation therefore keep denying model requests. A version-1 ask is answered once per slice ([decision](#d-auth-operation-script-ask-once)).
+ToolScript `request_model_without_context` and `request_model` call a configured model directly, not through `call_tool`. Each call is one request. It is the operation `model.request(model)`, with the resolved catalog key including the default selection. It is gated at the host call like a nested call: own approval scope, the run's unattended deadline and wait accounting, and never covered by an outer approval. Version-1 rules match it as the invocation that runs the slice: `run_script`, `start_toolscript_run` or `continue_script` with its raw arguments, or `run_script` with a timer's stored script arguments. Policies that deny that invocation therefore keep denying model requests. A version-1 ask is answered once per slice ([decision](#d-auth-operation-script-ask-once)).
 
 ## Evaluation
 
@@ -176,7 +176,7 @@ Phase 3 changes generated-layer decisions in two ways. Artifact `get` becomes se
 | **3. Operation rules** (implemented) | Parsing and writing `op` rules, reader marker 2, two-domain evaluator, handler-consumed normalizer, self exemption with the `model.request` gate, fail-closed derivation and mandatory declarations, operation-aware visibility | Operation rules, self exemption, unresolved rejection, per-command help |
 | **4. Authoring aids** | Placement diagnostics, the optional converter and explain compare inputs for candidate Agent-local layers and external identities | None to stored policies |
 
-Coordinator decisions (2026-11-16; implementation facts, not user decisions): handlers do not yet consume the normalizer's output, which stays deferred (the plan's normalizer mirrors each handler's parsing, checked by the conformance corpus); explain compare inputs for candidate Agent-local layers and external identities move to phase 4, which needs them for the converter. The version-1 changes phase 3 makes are listed per case in `version1-equality.json`.
+Coordinator decisions (2026-11-16; implementation facts, not user decisions): handlers do not yet consume the normalizer's output, which stays deferred (the plan's normalizer mirrors each handler's parsing); explain compare inputs for candidate Agent-local layers and external identities move to phase 4, which needs them for the converter. Mixed policies keep the version-1 whole-call predicates and evaluate the operation rules for the relevant resources.
 
 Acceptance tests by phase:
 
@@ -207,7 +207,7 @@ Acceptance tests by phase:
 
 ## Tests
 
-Phase 1 adds `OperationAttributionTests` (attribution and decision equality) and the [catalog coverage tests](./tool-operation-catalog.md#coverage-and-conformance). Phase 2 tests are listed under [approval staging](./tool-operation-approval-staging.md#tests), phase 3 tests under [operation rules](./tool-operation-rules.md#tests).
+Phase 2 tests are listed under [approval staging](./tool-operation-approval-staging.md#tests), phase 3 tests under [operation rules](./tool-operation-rules.md#tests).
 
 ## Open Questions
 

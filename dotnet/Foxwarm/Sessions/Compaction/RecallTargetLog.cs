@@ -16,8 +16,6 @@ internal sealed class RecallTargetLog(string dataRoot)
     private readonly string path = Path.Combine(dataRoot, "state", "logs", "recall-targets.jsonl");
     private readonly SemaphoreSlim writes = new(1, 1);
 
-    internal string FilePath => path;
-
     internal Task BlockAsync(
         string caller,
         string session,

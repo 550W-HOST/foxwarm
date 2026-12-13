@@ -2,7 +2,7 @@ import type { TimelineView } from '../chatPreferences'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from '../config'
 import type { Message } from './chatShared'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import { useI18n } from '../i18n/react'
 
 type SessionFilePayload = {
@@ -161,11 +161,10 @@ export default function SessionDebugModal({ source, onClose }: SessionDebugModal
   if (sessionChanged) return null
 
   return (
-    <JsonInspectorDialog
+    <FileViewerDialog
       title={t('sessionMenu.debugInfo')}
-      text={snapshotText}
+      content={{ kind: 'text', text: snapshotText, language: 'json', loading }}
       snapshotVersion={snapshotVersion}
-      loading={loading}
       onRefresh={captureSnapshot}
       onClose={handleClose}
       status={error && <div role="alert" className="shrink-0 border-b border-fw-danger-border bg-fw-danger-surface px-4 py-2 text-xs text-fw-danger">{error}</div>}

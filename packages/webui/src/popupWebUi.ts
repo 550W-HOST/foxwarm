@@ -7,6 +7,7 @@ export type FoxwarmPopupTarget =
   | { kind: 'search' }
   | { kind: 'logs' }
   | { kind: 'tasks' }
+  | { kind: 'proposals' }
   | { kind: 'nodes' }
   | { kind: 'setup' }
 
@@ -25,6 +26,7 @@ export function parseFoxwarmPopupTarget(search: string): FoxwarmPopupTarget | nu
   if (kind === 'agents') return { kind: 'agents' }
   if (kind === 'nodes') return { kind: 'nodes' }
   if (kind === 'tasks') return { kind: 'tasks' }
+  if (kind === 'proposals') return { kind: 'proposals' }
   if (kind === 'logs') return { kind: 'logs' }
   if (kind === 'search') return { kind: 'search' }
   if (kind === 'setup') return { kind: 'setup' }

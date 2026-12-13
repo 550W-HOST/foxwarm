@@ -104,7 +104,7 @@ For a `services` profile, `list` declares `vscode-fs`, `vscode-git` and `vscode-
 
 ## Tests (source checkout only)
 
-`../../tests/test_container_provider.py` runs the adapter against `../../tests/fake_container_engine.py`, a minimal engine stand-in, and needs no real engine. `packages/webui/test/mainHostProviderContainer.e2e.mjs` is an opt-in qualification through a real C# Main server and a real engine:
+`../../tests/test_container_provider.py` checks that the adapter rejects disallowed inputs before starting an engine. `packages/webui/test/mainHostProviderContainer.e2e.mjs` qualifies the full path through a real C# Main server and a real engine:
 
 ```sh
 FOXWARM_TEST_CONTAINER_ENGINE=podman FOXWARM_TEST_CONTAINER_IMAGE=localhost/foxwarm-sandbox:latest \

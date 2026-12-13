@@ -107,19 +107,3 @@ export function inferSimpleLanguage(filePath?: string): SimpleLanguage {
       return 'plaintext'
   }
 }
-
-export function getMonacoLanguage(filePath?: string): string {
-  const language = inferSimpleLanguage(filePath)
-  switch (language) {
-    case 'shell':
-      return 'shell'
-    case 'cpp':
-      return 'cpp'
-    case 'csharp':
-      return 'csharp'
-    case 'plaintext':
-      return 'plaintext'
-    default:
-      return language
-  }
-}

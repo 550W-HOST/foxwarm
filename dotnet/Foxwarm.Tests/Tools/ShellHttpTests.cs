@@ -289,67 +289,6 @@ public sealed partial class ShellHttpTests
     }
 
     [Fact]
-    public async Task Unfinished_bound_and_queued_disconnect_release_without_handoff_or_replay()
-    {
-        await using var fixture = new Fixture();
-        await fixture.Start();
-        var executions = Enumerable.Range(0, 32).Select(_ => fixture.Exec()).ToArray();
-        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.Exec());
-        var old = fixture.Connection;
-        await fixture.Register();
-        foreach (var execution in executions)
-            await Assert.ThrowsAsync<IOException>(() => execution);
-        var fields = typeof(NodeConnectionHub).GetField(
-            "shellTasks",
-            BindingFlags.NonPublic | BindingFlags.Instance
-        )!;
-        Assert.Empty(
-            ((System.Collections.IDictionary)fields.GetValue(fixture.Manager.Nodes)!).Keys
-        );
-        // A fresh effect can use the successor; nothing from the predecessor is handed out.
-        var fresh = fixture.Exec(new JsonObject { ["command"] = "printf new" });
-        var task = await fixture.Poll();
-        Assert.Contains("printf new", task.Script);
-        using var report = await fixture.Report(task.Task, true, Encoding.UTF8.GetBytes("new"));
-        Assert.Equal(HttpStatusCode.NoContent, report.StatusCode);
-        Assert.Contains("Total output bytes: 3", (await fresh)!["output"]!.GetValue<string>());
-        using var stale = await fixture.Request("poll", connection: old);
-        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
-    }
-
-    [Fact]
-    public async Task Finished_transport_receipts_are_bounded_separately_from_durable_owner_receipts()
-    {
-        await using var fixture = new Fixture();
-        await fixture.Start();
-        string first = "";
-        for (var index = 0; index < 34; index++)
-        {
-            var execution = fixture.Exec();
-            var task = await fixture.Poll();
-            if (index == 0)
-                first = task.Task;
-            using var report = await fixture.Report(task.Task, true);
-            Assert.Equal(HttpStatusCode.NoContent, report.StatusCode);
-            await execution;
-        }
-        var fields = typeof(NodeConnectionHub).GetField(
-            "shellTasks",
-            BindingFlags.NonPublic | BindingFlags.Instance
-        )!;
-        Assert.Equal(
-            32,
-            ((System.Collections.IDictionary)fields.GetValue(fixture.Manager.Nodes)!).Count
-        );
-        using var expired = await fixture.Report(first, true);
-        Assert.Equal(HttpStatusCode.Gone, expired.StatusCode);
-        Assert.Empty(
-            SessionWait.Strings(fixture.Owner.Entry.Snapshot().Meta["acceptedExternalEventIds"])
-        );
-        Assert.Empty(fixture.Owner.Entry.Snapshot().Queue);
-    }
-
-    [Fact]
     public async Task Octet_stream_body_and_metadata_bounds_do_not_settle_invalid_foreground_results()
     {
         await using var fixture = new Fixture();

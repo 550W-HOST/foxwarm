@@ -13,10 +13,11 @@ internal sealed partial class SessionManager
     internal async Task<AskUserResult> AskUserAsync(
         SessionOwner owner,
         JsonObject args,
-        string? toolCallId
+        string? toolCallId,
+        long? callSeq = null
     )
     {
-        Keys(args, ["questions", "afterAsk", "close", "closeNote"], []);
+        Keys(args, ["questions", "context", "afterAsk", "close", "closeNote"], []);
         var asking = args.ContainsKey("questions");
         var closing = args.ContainsKey("close");
         if (asking == closing)
@@ -25,6 +26,8 @@ internal sealed partial class SessionManager
         {
             if (args.ContainsKey("afterAsk"))
                 throw new InvalidDataException("afterAsk applies only when asking questions.");
+            if (args.ContainsKey("context"))
+                throw new InvalidDataException("context applies only when asking questions.");
             var target = RequiredString(args, "close").Trim();
             if (target.Length == 0)
                 throw new InvalidDataException("close must name an open question.");
@@ -55,31 +58,46 @@ internal sealed partial class SessionManager
         if (args.ContainsKey("closeNote"))
             throw new InvalidDataException("closeNote applies only with close.");
         var questions = SessionQuestions.ParseQuestions(args["questions"]);
+        var context = SessionQuestions.ParseContext(args["context"]);
         RequireNewSecretNames(
             questions.OfType<JsonObject>().Select(SessionQuestions.SecretName).OfType<string>()
         );
-        var external = ClaudeRuntimeState.IsExternal(owner.Entry.Snapshot().AuthorityEnvelope);
+        var envelope = owner.Entry.Snapshot().AuthorityEnvelope;
+        var external = ExternalRuntimeState.IsExternal(envelope);
         var after = OptionalString(args, "afterAsk") ?? (external ? "continue" : "wait");
         if (after is not ("wait" or "continue"))
             throw new InvalidDataException("afterAsk must be wait or continue.");
         if (external && after == "wait")
             throw new InvalidOperationException(
-                "Claude Code runtime supports only afterAsk=continue."
+                "The "
+                    + ExternalRuntimeState.DisplayName(envelope)
+                    + " runtime supports only afterAsk=continue."
             );
         var id = SessionQuestions.NewId();
         JsonObject? record = null;
         await owner.Entry.SaveLane.MutateQuestionsAsync(meta =>
         {
             record = (JsonObject)
-                SessionQuestions.Add(meta, id, questions, toolCallId, after == "wait").DeepClone();
+                SessionQuestions
+                    .Add(meta, id, questions, toolCallId, after == "wait", context, callSeq)
+                    .DeepClone();
             return id;
         });
         if (record is null)
             throw new InvalidOperationException(
                 "The Session is stopping; the question was not asked."
             );
-        // External channels have no answer card; they receive the question as plain text.
-        BroadcastTransientText(owner, SessionQuestions.ChannelText(record));
+        // External channels have no answer card; they receive the question as text, and a channel
+        // that renders buttons may add the options of a single-select question.
+        BroadcastPrompt(
+            owner,
+            new(
+                "question",
+                id,
+                SessionQuestions.ChannelText(record),
+                SessionQuestions.ChannelChoices(record)
+            )
+        );
         return new(
             new JsonObject
             {
@@ -174,7 +192,7 @@ internal sealed partial class SessionManager
                 () =>
                 {
                     if (!Accepting)
-                        throw new InvalidOperationException("Host is shutting down.");
+                        throw new HostShuttingDownException();
                 }
             );
         }

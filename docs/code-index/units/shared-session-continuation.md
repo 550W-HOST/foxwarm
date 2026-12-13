@@ -1,7 +1,7 @@
 # Unit: shared-session-continuation
 
-Files: packages/shared/src/sessionContinuation.ts, packages/shared/src/sessionContinuation.test.ts
-Secondary files: dotnet/Foxwarm/Sessions/SessionContinuation.cs, dotnet/Foxwarm.Tests/Sessions/TerminalBatchErrorTests.cs, dotnet/Foxwarm.Tests/Sessions/TerminalBatchErrorTests.Success.cs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/conversationTiming.ts, packages/webui/src/components/timelineRows.ts, packages/webui/test/mainHostWait.e2e.mjs
+Files: packages/shared/src/sessionContinuation.ts
+Secondary files: dotnet/Foxwarm/Sessions/SessionContinuation.cs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/conversationTiming.ts, packages/webui/src/components/timelineRows.ts
 
 ## Purpose
 
@@ -23,6 +23,5 @@ The history and Continue contract is canonical in [D-pipeline-control-commands](
 ## Integration and tests
 
 - Browser callers import its source directly, without importing backend runtime types; managed Main has its own `SessionContinuation.cs` port. The maintained C# `SessionContinuation` applies the same batch-error rule for exact-owner Continue admission. A paired handoff suppressed by a batch error remains incomplete after interruption, including beneath transparent display/compact rows. The root build compiles shared first.
-- `sessionContinuation.test.ts` owns the canonical classifier behavior table, moved from the former server/browser parity suite. It covers display-only and temporary rows, retry notices, compact completion/reminders, segmented Responses completion, legacy waits/handoffs, and complete call/response pairing.
-- `packages/webui/test/mainHostWait.e2e.mjs` clicks the original App Continue button, observes its public `/continue` request, and follows the real provider continuation through a single file effect and child report. Server Router/runner tests cover admission; mounted Chat and Conversation fixtures retain rendering and control coverage.
+It covers display-only and temporary rows, retry notices, compact completion/reminders, segmented Responses completion, legacy waits/handoffs, and complete call/response pairing.
 - Compact-maintenance timing uses this same implementation through `conversationTiming` and `timelineRows`; authored marker text or extra real content does not become canonical maintenance.

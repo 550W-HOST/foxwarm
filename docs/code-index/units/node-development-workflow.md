@@ -1,6 +1,6 @@
 # Unit: node-development-workflow
 
-Files: skills/node-setup/examples/development_workflow.py, skills/node-setup/tests/test_development_workflow.py, skills/node-setup/tests/development-workflow.test.js
+Files: skills/node-setup/examples/development_workflow.py, skills/node-setup/tests/development-workflow.test.js
 Secondary files: skills/node-setup/SKILL.md, skills/node-setup/references/development-workflow.md, skills/agent-management/references/memory-templates/restricted-worker.rules.json, Dockerfile
 
 ## Purpose
@@ -33,4 +33,4 @@ A portable public ToolScript example for development assignments on a non-master
 
 The runtime Dockerfile ships `skills/`, not root examples/docs. Keeping the helper, workflow reference and canonical SSH adapter under the skill makes their required runtime files available in an installed/copied skill directory. Optional protocol deep reading is not a runtime dependency.
 
-Python fixtures cover provision (create, a refused existing ID, unready inspection, refused IDs) and release (confirmation mismatch, stop before destroy, call order), and execute real local Git preparation, committed bundle roundtrip, dirty reporting, evidence-only receipt, partial copy/setup failures, pending collection and Task/child receipt handling. Installed-shape fixtures copy only the skill and run preparation plus SSH `describe` without network. JavaScript tests run the ToolScript under the locked Monty runtime with local Git and synthetic public-tool responses, including the provision and release call order. Existing generic transfer/policy and opt-in loopback SSH transport tests remain their own coverage; these examples do not introduce another transport or policy engine.
+The JavaScript test runs the installed-shape ToolScript under Monty with a local Git workspace: prepare from a source bundle, snapshot with and without commits, and receive a bundle without importing it into the source workspace. Existing transfer/policy and opt-in loopback SSH transport tests cover their own boundaries.

@@ -740,10 +740,12 @@ internal static partial class CtlParser
 
     private static Input Literal(JsonNode? node) => new(null, node, true);
 
-    // Rest text is the raw remainder, without quote processing. Only text that is exactly one @name binds; a leading @@
-    // stands for a literal @.
+    // Rest text is the raw remainder, without quote processing, except that text which is exactly one quoted string
+    // is unquoted (model and external ingress; user commands keep quotes). Only text that is exactly one @name binds;
+    // a leading @@ stands for a literal @. Both apply to the unquoted text too, as they do to a quoted word.
     private static Input RestValue(string raw)
     {
+        raw = CtlLexer.WholeQuoted(raw) ?? raw;
         var trimmed = raw.TrimEnd();
         if (trimmed.Length > 1 && trimmed[0] == '@' && ValueName().IsMatch(trimmed[1..]))
             return Text(trimmed);

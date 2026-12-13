@@ -37,12 +37,12 @@ internal sealed class WindowsLoginStart : INodeAppLoginStart
 
 // Windows Error Reporting restarts the app with `--background` after a crash once it has run
 // for 60 seconds. Normal exits (Quit, the installer's --exit) don't restart.
-internal sealed class WindowsCrashRestart(NodeAppLog log) : INodeAppCrashRestart
+internal sealed class WindowsCrashRestart(NodeAppLog log)
 {
     private const uint NoRestartOnReboot = 0x8;
     private const uint NoRestartOnPatch = 0x4;
 
-    public void Register()
+    internal void Register()
     {
         var result = Native.RegisterApplicationRestart("--background", NoRestartOnReboot | NoRestartOnPatch);
         if (result != 0)

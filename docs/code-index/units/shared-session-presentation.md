@@ -1,6 +1,6 @@
 # Unit: shared-session-presentation
 
-Files: packages/shared/src/toolActivity.ts, packages/shared/src/toolActivity.test.ts, packages/shared/src/sessionNotice.ts, packages/shared/src/sessionControlFeedback.ts
+Files: packages/shared/src/toolActivity.ts, packages/shared/src/sessionNotice.ts, packages/shared/src/sessionControlFeedback.ts
 
 ## Purpose and exports
 

@@ -155,16 +155,13 @@ internal sealed partial class CodeWorkbench
     }
 
     private static void WriteWorkspace(string path, JsonObject workspace) =>
-        new AtomicJsonFile(
-            Path.GetDirectoryName(path)!,
-            Path.GetFileName(path)
-        ).WriteTextPayload(workspace.ToJsonText(indented: true), default);
+        new AtomicJsonFile(Path.GetDirectoryName(path)!, Path.GetFileName(path)).WriteTextPayload(
+            workspace.ToJsonText(indented: true),
+            default
+        );
 
-    private void MigrateWorkspace()
+    internal static Dictionary<string, JsonNode?[]> LegacyWorkspaceFolders(JsonObject legacy)
     {
-        if (!File.Exists(workspacePath))
-            return;
-        var legacy = JsonNode.Parse(File.ReadAllText(workspacePath))!.AsObject();
         var groups = (legacy["folders"]?.AsArray() ?? new JsonArray())
             .GroupBy(folder =>
                 folder?["uri"] is JsonValue uri ? FolderNode(uri.GetValue<string>()) : "master"
@@ -172,20 +169,37 @@ internal sealed partial class CodeWorkbench
             .ToDictionary(group => group.Key, group => group.ToArray());
         if (groups.Count == 0)
             groups["master"] = Array.Empty<JsonNode?>();
-        foreach (var (nodeId, group) in groups)
+        return groups;
+    }
+
+    internal static JsonObject NodeWorkspace(
+        JsonObject? existing,
+        JsonObject legacy,
+        JsonNode?[] group
+    )
+    {
+        var workspace = (existing ?? legacy).DeepClone().AsObject();
+        var folders = existing != null ? workspace["folders"]!.AsArray() : new JsonArray();
+        foreach (var folder in group)
+            if (!folders.Any(item => JsonNode.DeepEquals(item, folder)))
+                folders.Add(folder!.DeepClone());
+        if (folders.Parent == null)
+            workspace["folders"] = folders;
+        return workspace;
+    }
+
+    private void MigrateWorkspace()
+    {
+        if (!File.Exists(workspacePath))
+            return;
+        var legacy = JsonNode.Parse(File.ReadAllText(workspacePath))!.AsObject();
+        foreach (var (nodeId, group) in LegacyWorkspaceFolders(legacy))
         {
             var destination = NodeWorkspacePath(nodeId);
-            var workspace = File.Exists(destination)
+            var existing = File.Exists(destination)
                 ? JsonNode.Parse(File.ReadAllText(destination))!.AsObject()
-                : legacy.DeepClone().AsObject();
-            var folders = File.Exists(destination)
-                ? workspace["folders"]!.AsArray()
-                : new JsonArray();
-            foreach (var folder in group)
-                if (!folders.Any(existing => JsonNode.DeepEquals(existing, folder)))
-                    folders.Add(folder!.DeepClone());
-            workspace["folders"] = folders.Parent is null ? folders : folders.DeepClone();
-            WriteWorkspace(destination, workspace);
+                : null;
+            WriteWorkspace(destination, NodeWorkspace(existing, legacy, group));
         }
         File.Move(workspacePath, workspacePath + ".migrated", true);
     }

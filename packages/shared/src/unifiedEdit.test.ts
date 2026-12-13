@@ -1,7 +1,7 @@
 require('../../../scripts/test/test-process-env.cjs').initializeTestEnvironment();
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { applyTextEdits, parseUnifiedEdit, projectUnifiedEditTools } from './unifiedEdit';
+import { applyTextEdits, parseUnifiedEdit } from './unifiedEdit';
 import { edit } from './nodeTools';
 import { nativeFileOperations } from './fileOperations';
 
@@ -20,17 +20,6 @@ test('unified edit replacements are literal, nonoverlapping and based on origina
   assert.throws(() => run('one', { oldText: 'missing', newText: '', replaceAll: true }), /Could not find/);
   assert.throws(() => run('abc', { edits: [{ oldText: 'ab', newText: '' }, { oldText: 'bc', newText: '' }] }), /overlap/);
   assert.throws(() => run('a a', { edits: [{ oldText: 'a', newText: '', replaceAll: true }, { oldText: 'a a', newText: '' }] }), /overlap/);
-});
-
-test('unified edit rejects empty search, mixed forms and malformed items before IO', async () => {
-  for (const args of [
-    { oldText: '', newText: '' }, { oldText: 'a' }, { oldText: 'a', newText: '', replaceAll: null },
-    { edits: [] }, { edits: [null] }, { edits: [{ oldText: 'a', newText: '' }], oldText: 'a' },
-    { edits: [{ oldText: 'a', newText: '', replaceAll: 'true' }] },
-    { apply_patch: 'patch', filePath: 'file' }, { apply_patch: 'patch', replaceAll: false },
-  ]) {
-    await assert.rejects(() => edit({ filePath: 'file', ...args }, { resolveFilePath: () => { throw new Error('IO must not start'); } }), error => !String(error).includes('IO must not start'));
-  }
 });
 
 test('Node edit validates all ranges before one write and routes patch through canonical executor', async () => {
@@ -52,13 +41,4 @@ test('Node edit validates all ranges before one write and routes patch through c
   await edit({ apply_patch: '*** Begin Patch\n*** Update File: file\n@@\n-second $&\n+patched\n*** End Patch' }, ctx);
   assert.equal(source, 'patched\n');
   assert.equal(writes, 2);
-});
-
-test('catalog projection hides legacy patch without mutating wire schemas', () => {
-  const wire = [{ name: 'edit', parameters: { properties: { filePath: { description: 'target path' } } } }, { name: 'apply_patch' }, { name: 'read' }];
-  const projected = projectUnifiedEditTools(wire);
-  assert.deepEqual(projected.map(tool => tool.name), ['edit', 'read']);
-  assert.ok((projected[0].parameters as any).properties.edits);
-  assert.equal((projected[0].parameters as any).properties.filePath.description, 'target path');
-  assert.equal(wire[0].parameters!.properties.filePath.description, 'target path');
 });

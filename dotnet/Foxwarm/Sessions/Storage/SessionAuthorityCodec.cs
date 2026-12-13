@@ -22,7 +22,7 @@ internal static class SessionAuthorityCodec
             SessionCatalog.OverlayAuthorityContext(root, main);
         foreach (var field in new[] { "archived", "pinned", "sidebarOrder" })
             root.Remove(field);
-        root["sessionStateVersion"] = ClaudeRuntimeState.IsExternal(root) ? 2 : 1;
+        root["sessionStateVersion"] = ExternalRuntimeState.IsExternal(root) ? 2 : 1;
         if (root["goalState"] is JsonObject goal)
             goal.Remove("remindOnTurnEnd");
         root["agent"] = agent;

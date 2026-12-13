@@ -12,7 +12,7 @@ import { waitForWebUiReady } from './webuiReadiness.mjs'
 import { until } from './mainHostFixture.mjs'
 import { publishedToolOutcomes } from './publishedToolOutcomes.mjs'
 import { browserEnvironment } from '../../browser-host/test/fixture.mjs'
-import { functionCall, responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
+import { responsesHistory, responsesSystemPrompt } from './ctlModelCalls.mjs'
 
 const payload = process.env.FOXWARM_PUBLISHED_CORE
 assert(payload, 'Set FOXWARM_PUBLISHED_CORE to an owned complete Core publish directory.')
@@ -65,7 +65,10 @@ const peer = createServer(async (request, response) => {
       : requests.length === 3
       ? [{ type: 'function_call', call_id: 'packaged-browser-image', name: 'browser_screenshot', arguments: JSON.stringify({ tabId: 1 }) }]
       : requests.length === 4
-      ? [functionCall('packaged-react-artifact', 'artifact', { action: 'publish', filePath: join(payload, 'skills/react-artifacts/examples/sorting.json') })]
+      ? [{ type: 'function_call', call_id: 'packaged-react-artifact', name: 'ctl', arguments: JSON.stringify({
+        command: 'artifact publish @file',
+        values: { file: join(payload, 'skills/react-artifacts/examples/sorting.json') },
+      }) }]
       : [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'PACKAGED-NATIVE-DONE' }] }]
     lastProviderReply = outputRows[0].name || outputRows[0].type
     response.writeHead(200, { 'content-type': 'text/event-stream' })
@@ -124,22 +127,20 @@ try {
   assert.equal(await page.$('#setup-tab-models'), null)
   await page.waitForSelector('[data-setup-first-run] [data-models-view="yaml"]'); await page.click('[data-setup-first-run] [data-models-view="yaml"]')
   const editor = '[aria-label="Models YAML editor"] [role="textbox"]'
-  await page.waitForSelector(editor)
-  await page.evaluate(async value => {
-    const moduleUrl = performance.getEntriesByType('resource').map(entry => entry.name)
-      .find(name => /(?:\/|^)(?:monaco-editor|editor\.main)(?:-[^/]+)?\.js(?:\?|$)/.test(new URL(name).pathname))
-    const imported = await import(moduleUrl), monaco = imported.a ?? imported.default ?? imported
-    const editor = monaco.editor.getEditors().find(candidate => candidate.getModel()?.uri.toString() === 'inmemory://foxwarm/setup/foxwarm-models.yaml')
-    if (!editor) throw Error('Original Models editor is missing')
-    editor.getModel().setValue(value)
-  }, models)
+  await page.waitForSelector(editor); await page.focus(editor)
+  await page.keyboard.down('Control'); await page.keyboard.press('A'); await page.keyboard.up('Control')
+  await page.keyboard.sendCharacter(models)
   const saved = page.waitForResponse(response => response.url().endsWith('/api/setup/models') && response.request().method() === 'POST')
   await page.evaluate(() => [...document.querySelectorAll('[data-setup-first-run] button')].find(button => button.textContent === 'Save and continue')?.click())
   const saveResponse = await saved
   assert.equal(saveResponse.status(), 200, await saveResponse.text())
   await until(async () => (await readFile(join(data, 'state/models.yaml'), 'utf8').catch(() => '')).replaceAll('\r\n', '\n') === models, 'original setup saves model configuration')
   assert.equal((await api('GET', '/api/setup/status')).body.oobe, false)
-  // The save's welcome Session replaces the first-run surface.
+  // The mode choice follows; choosing full mode creates the welcome Session, which replaces the
+  // first-run surface.
+  await page.waitForSelector('[data-mode-choice]', { timeout: 15000 })
+  await page.click('[data-mode-option="full"]')
+  await page.click('[data-mode-choice-continue]')
   await page.waitForFunction(() => document.querySelector('.foxwarm-chat-root')?.dataset.chatSessionId === 'main'
     && !document.querySelector('[data-first-run-surface]'), { timeout: 15000 })
   assert.equal(requests.length, 0)
@@ -151,13 +152,12 @@ try {
   // Cover the full scripted turn, including cold browser startup and artifact preparation.
   await until(async () => {
     qualificationHistory = (await api('GET', '/api/sessions/' + encodeURIComponent(id) + '/history')).body
-    return JSON.stringify(qualificationHistory).includes('PACKAGED-NATIVE-DONE')
+    return qualificationHistory.session?.busy === false && JSON.stringify(qualificationHistory.messages).includes('PACKAGED-NATIVE-DONE')
   }, 'packaged native/browser/image/artifact turn', 60_000)
   assert.equal(requests.length, 5)
   assert.match(JSON.stringify(responsesHistory(requests[2])), /Packaged browser/)
   assert.match(JSON.stringify(responsesHistory(requests[3])), /input_image/)
-  const history = (await api('GET', '/api/sessions/' + encodeURIComponent(id) + '/history')).body
-  const artifactIds = [...new Set(JSON.stringify(history).match(/art_[a-f0-9]{32}/g) || [])]
+  const artifactIds = [...new Set(JSON.stringify(qualificationHistory.messages).match(/art_[a-f0-9]{32}/g) || [])]
   assert.equal(artifactIds.length, 1)
   const artifact = await api('GET', `/api/sessions/${encodeURIComponent(id)}/artifacts/${artifactIds[0]}/1`)
   assert.equal(artifact.status, 200)

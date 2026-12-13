@@ -91,13 +91,18 @@ try {
   const remote = join(fixture.root, 'official-cli'); await mkdir(join(remote, 'agents/main'), { recursive: true })
   const credentialPath = join(remote, 'state/credentials.json')
   let cli = client(remote, ['--id', 'official-cli', '--token', pairingToken, '--credentials-file', credentialPath])
-  const pending = await until(async () => (await fixture.api('GET', '/api/nodes/onboarding/pending')).body.items.find(value => value.requestedName === 'official-cli'), 'official pending request')
-  assert(pending.connected)
+  const pending = await until(async () => {
+    const { body } = await fixture.api('GET', '/api/nodes/onboarding/pending')
+    return body.items.find(item => item.requestedName === 'official-cli' && item.connected)
+  }, 'connected official pending request')
   const publicPending = JSON.stringify((await fixture.api('GET', '/api/nodes/onboarding/pending')).body)
   assert(!publicPending.includes('tokenHash')); assert(!publicPending.includes(pairingToken))
   assert.equal((await fixture.api('POST', '/api/nodes/onboarding/approve', { pendingId: pending.id })).status, 200)
   await online('official-cli')
-  const credential = JSON.parse(await readFile(credentialPath, 'utf8'))
+  const credential = await until(async () => {
+    try { return JSON.parse(await readFile(credentialPath, 'utf8')) }
+    catch (error) { if (error.code !== 'ENOENT' && !(error instanceof SyntaxError)) throw error }
+  }, 'official client saved its pairing credential')
   assert.equal(credential.nodeId, 'official-cli'); assert(credential.authToken)
   const actor = await create('actor')
   let state = await turn(actor, 'select-write', [call('select', 'node', { action: 'select', nodeId: 'official-cli' }), call('write', 'write', { filePath: 'remote.txt', content: 'remote-one' })])

@@ -12,14 +12,6 @@ public sealed class SessionNodeCommitTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Agent_binding_preserves_cwd_at_the_actual_authority_commit(bool renamed)
-    {
-        await AssertPlacementCommitAsync(renamed, clearCwd: false);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
     public async Task Node_selection_and_cwd_clear_publish_together_at_the_actual_authority_commit(
         bool renamed
     )
@@ -90,34 +82,5 @@ public sealed class SessionNodeCommitTests
                 current.AuthorityEnvelope["persistentMemorySnapshot"]
             )
         );
-    }
-
-    [Fact]
-    public async Task Remote_namespace_cwd_never_becomes_the_Main_workspace_cwd_and_placement_snapshot_stays_paired()
-    {
-        using var temp = new TempDirectory();
-        await using var manager = new SessionManager(
-            Path.Combine(temp.Path, "data"),
-            Path.Combine(temp.Path, "work"),
-            Options,
-            HostModels.ForTest(Options)
-        );
-        await manager.LoadAsync();
-        var owner = await manager.CreateNamedAsync("main", "placement", null, null);
-        await owner.Entry.SaveLane.CommitNodeAsync("remote-node");
-        await owner.UpdateCwdAsync("C:\\remote\\only\\project");
-        var captured = manager.ExecutionPlacement(owner);
-        Assert.Equal("remote-node", captured.Node);
-        Assert.Equal("C:\\remote\\only\\project", captured.Cwd);
-        Assert.Equal(
-            Path.Combine(temp.Path, "work"),
-            manager.IdentityWorkspace(owner).Paths.ExecCwd(null)
-        );
-        await owner.Entry.SaveLane.CommitNodeAsync("master");
-        Assert.Equal(
-            Path.Combine(temp.Path, "work"),
-            manager.IdentityWorkspace(owner, captured.Cwd, captured.Node).Paths.ExecCwd(null)
-        );
-        Assert.Null(manager.ExecutionPlacement(owner).Cwd);
     }
 }

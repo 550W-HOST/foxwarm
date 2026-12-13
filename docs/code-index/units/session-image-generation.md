@@ -1,7 +1,7 @@
 # Unit: Separate image generation
 
 Files: `dotnet/Foxwarm/Sessions/SessionManager.ImageGeneration.cs`, `dotnet/Foxwarm/Models/ImageGenerationRequests.cs`, `dotnet/Foxwarm/Models/ImagesApiChatService.cs`
-Secondary files: `dotnet/Foxwarm/Models/SessionChatService.cs`, `dotnet/Foxwarm/Models/ConfiguredModelRequests.cs`, `dotnet/Foxwarm/Models/HostModels.Resolve.cs`, `dotnet/Foxwarm/Sessions/SessionOwner.cs`, `dotnet/Foxwarm/Tools/MainLocalToolDefinitions.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Authorization.cs`, `dotnet/Foxwarm.Tests/Models/SeparateImageGenerationTests.cs`, `dotnet/Foxwarm.Tests/Models/ImagesApiImageGenerationTests.cs`, `dotnet/Foxwarm.Tests/Models/ImagesApiImageGenerationTests.Usage.cs`, `dotnet/Foxwarm/Models/ModelUsageCost.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Models/ModelRoutingFingerprint.cs`
+Secondary files: `dotnet/Foxwarm/Models/SessionChatService.cs`, `dotnet/Foxwarm/Models/ConfiguredModelRequests.cs`, `dotnet/Foxwarm/Models/HostModels.Resolve.cs`, `dotnet/Foxwarm/Sessions/SessionOwner.cs`, `dotnet/Foxwarm/Tools/MainLocalToolDefinitions.cs`, `dotnet/Foxwarm/Tools/SessionToolExecutor.cs`, `dotnet/Foxwarm/Sessions/SessionManager.Authorization.cs`, `dotnet/Foxwarm.Tests/Models/ImagesApiImageGenerationTests.cs`, `dotnet/Foxwarm/Models/ModelUsageCost.cs`, `dotnet/Foxwarm/Models/ModelRequestOwner.cs`, `dotnet/Foxwarm/Models/ModelRoutingFingerprint.cs`
 
 `imageGeneration.mode: separate` exposes `generate_image` instead of the native conversation image tool. Omitted mode and `hosted` keep native hosted generation. The earlier `isolated` spelling remains accepted as a compatibility alias; new configurations should use `separate`, avoiding confusion with legacy Agent isolation metadata. No file rewrite is required to keep existing configurations working.
 
@@ -36,9 +36,8 @@ A failed separate request, local preparation failure or journal preparation fail
 
 ## Tests
 
-`SeparateImageGenerationTests` exercises Responses-backend HTTP/WS tool loops for concrete, failover and session-hash selections, including a failed primary, exact image-leaf affinity, mixed-mode failover rejecting a guessed separate call, normal high-effort preservation, ownership and journal references, one-attempt failures and cancellation. Declaration/discovery/direct/unified authorization tests cover hosted, disabled, separate and legacy modes. Wire policy tests reject reasoning and ordinary-history overrides from `extraFields`.
+`ImagesApiImageGenerationTests` drives ordinary Session turns through `generate_image`: JSON generation and multipart edit with two owned reference images, exact auth and option mapping, and continuation after a paired result.
 
-`ImagesApiImageGenerationTests` runs normal turns against a local HTTP fixture for HTTP and WS providers: JSON generations with option mapping, credentials and extra headers; multipart edits with two `image[]` parts; provider error bodies as persisted tool errors with a continuing turn and a journal failure record; URL-only results; usage without conversation pricing; inheritance and validation; and WS base-URL mapping. `ImagesApiImageGenerationTests.Usage.cs` covers attribution of generations and edits in the journal attempt start, requested model, usage ledger (including a rebuilt ledger) and the model/purpose usage groupings with an image model absent from the catalog; cost from text and image input details, missing pricing and counts that do not fit the prices; pricing validation, inheritance and the routing fingerprint. Its Responses-backend regression test proves a failed forced-image request persists a tool error and the turn makes its follow-up model request.
 
 ## Design decisions
 

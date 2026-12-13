@@ -17,5 +17,3 @@ The `node` list uses the projection below. It relies on the known-argument `Visi
 - Hiding is not confidentiality: Node IDs remain visible through Session status, histories, errors and `explain_tool_authorization`.
 
 ## Tests
-
-`NodeAuthorizationTreeTests.ListVisibility.cs` covers name-only rows with discovery and inspection keeping the definitions, list admission by work facets versus broad `node` grants, ancestry and created children, offline and copy-only Nodes, `current:true`, conditional and ask rules, Agent layers, Provider action filtering, omission of a Provider without lifecycle actions while its Node is listed, the catalog-only picker check and fail-closed policy unavailability. `pickerOpenCentering.e2e.mjs` checks that a hinted picker option stays selectable. Existing `ProviderFileConsumerTests.Lifecycle.cs` keeps unrestricted list and Provider rows.

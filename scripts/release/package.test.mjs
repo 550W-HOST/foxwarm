@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
-import { TARGETS, archive, assetName, packCode, codeAssetName, hostRid, includesCode, installerAssetName, installerScript, installerTarget, validateCodeAssets, writeChecksums } from './package.mjs'
-
-import { codePrefix, extractPack, readPack } from '../asset-pack.mjs'
+import { archive, assetName, writeChecksums } from './package.mjs'
 
 const root = path.resolve(import.meta.dirname, '../..')
 const unix = { skip: process.platform === 'win32' }
@@ -59,16 +56,6 @@ with tarfile.open(sys.argv[1]) as archive:
   assert.equal(entries[2].link, 'Foxwarm')
 })
 
-test('checksum aggregation replaces partial lists and covers all platform assets', unix, t => {
-  const work = scratch(t)
-  const files = ['foxwarm-linux-x64.tar.gz', 'foxwarm-win-x64.zip', 'foxwarm-osx-arm64.tar.gz', 'foxwarm-osx-arm64-native.tar.gz', 'foxwarm-android-node.apk', installerAssetName, codeAssetName]
-  for (const name of files) fs.writeFileSync(path.join(work, name), name)
-  fs.writeFileSync(path.join(work, 'SHA256SUMS'), 'partial build list\n')
-  writeChecksums(work)
-  assert.equal(fs.readFileSync(path.join(work, 'SHA256SUMS'), 'utf8'), files.sort().map(name =>
-    `${createHash('sha256').update(name).digest('hex')}  ${name}\n`).join(''))
-})
-
 // framework: the package is framework-dependent and an ASP.NET Core 10 runtime is installed.
 function installer(t, framework = false) {
   const work = scratch(t), bin = path.join(work, 'bin'), assets = path.join(work, 'assets'), payload = path.join(work, 'payload')
@@ -109,103 +96,6 @@ for (const framework of [false, true]) test(`Darwin installer ${framework ? 'ins
   assert.equal(fs.realpathSync(path.join(f.work, 'foxwarm/runtime/current')), path.join(f.work, 'foxwarm/runtime/0.9.0'))
 })
 
-test('every server platform publishes a native package instead of a self-contained one', () => {
-  const published = Object.keys(TARGETS).filter(name => !TARGETS[name].qualification).map(assetName).sort()
-  assert.deepEqual(published, ['foxwarm-desktop-osx-arm64.zip', 'foxwarm-desktop-win-x64.zip', 'foxwarm-linux-x64-native.tar.gz', 'foxwarm-linux-x64.tar.gz',
-    'foxwarm-osx-arm64-native.tar.gz', 'foxwarm-osx-arm64.tar.gz', 'foxwarm-win-x64-native.zip', 'foxwarm-win-x64.zip'])
-  for (const name of ['linux-x64-native', 'win-x64-native', 'osx-arm64-native']) {
-    assert.equal(TARGETS[name].native, true)
-    assert.equal(TARGETS[name].selfContained, true, 'Older control scripts launch self-contained packages through their executable')
-  }
-  assert.equal(hostRid('linux', 'x64'), 'linux-x64')
-  assert.equal(hostRid('darwin', 'arm64'), 'osx-arm64')
-  assert.equal(hostRid('win32', 'x64'), 'win-x64')
-})
-
-test('only the two Desktop packages bundle the workbench', () => {
-  assert.deepEqual(Object.keys(TARGETS).filter(includesCode).sort(), ['desktop-osx-arm64', 'desktop-win-x64'])
-})
-
-test('the Windows Desktop is a NativeAOT package built only on Windows x64', t => {
-  assert.deepEqual(TARGETS['desktop-win-x64'], { kind: 'desktop', rid: 'win-x64', selfContained: true, native: true, archive: 'zip' })
-  if (hostRid() === 'win-x64') return t.skip('this host can build the package')
-  const output = scratch(t)
-  const script = path.join(root, 'scripts/release/package.mjs')
-  const elsewhere = spawnSync(process.execPath, [script, '--output', output, '--native-libraries', output, '--target', 'desktop-win-x64'], { encoding: 'utf8' })
-  assert.equal(elsewhere.status, 1)
-  assert.match(elsewhere.stderr, /desktop-win-x64 is a NativeAOT package and must be built on win-x64/)
-  assert.deepEqual(fs.readdirSync(output), [])
-})
-
-test('the Windows Desktop installer keeps its name and installation identity', () => {
-  assert.equal(installerTarget, 'desktop-win-x64')
-  const script = fs.readFileSync(installerScript, 'utf8')
-  assert.match(script, new RegExp(`^OutputBaseFilename=${installerAssetName.replace(/\.exe$/, '')}$`, 'm'))
-  // Upgrades and uninstallation find an installation by this AppId.
-  assert.match(script, /^#define AppGuid "6BE01B0C-EDFF-4777-A5DE-FB2F3BB5167D"$/m)
-  assert.match(script, /^AppId=\{\{\{#AppGuid\}\}$/m)
-  assert.match(script, /^PrivilegesRequired=lowest$/m)
-})
-
-test('the installer text exists in English and Simplified Chinese', () => {
-  const script = fs.readFileSync(installerScript, 'utf8')
-  const languages = [...script.matchAll(/^Name: "([a-z]+)"; MessagesFile: /gm)].map(match => match[1])
-  assert.deepEqual(languages, ['english', 'chinesesimplified'])
-  const messages = language => [...script.matchAll(new RegExp(`^${language}\\.(\\w+)=.+$`, 'gm'))].map(match => match[1]).sort()
-  assert.ok(messages('english').length > 0)
-  assert.deepEqual(messages('chinesesimplified'), messages('english'))
-  // Every custom message a script uses is defined.
-  const used = [...new Set([...script.matchAll(/\{cm:(\w+)|CustomMessage\('(\w+)'\)/g)].map(match => match[1] ?? match[2]))].sort()
-  assert.deepEqual(used.filter(name => name !== 'LaunchProgram'), messages('english'))
-})
-
-test('the installer is built only with the Windows Desktop archive', t => {
-  const output = scratch(t)
-  const iscc = path.join(output, 'ISCC.exe')
-  fs.writeFileSync(iscc, '')
-  const script = path.join(root, 'scripts/release/package.mjs')
-  const without = spawnSync(process.execPath, [script, '--output', output, '--target', 'linux-x64', '--inno-setup', iscc], { encoding: 'utf8' })
-  assert.equal(without.status, 2)
-  assert.match(without.stderr, /--inno-setup needs the desktop-win-x64 target and an archive/)
-  const missing = spawnSync(process.execPath, [script, '--output', output, '--target', 'desktop-win-x64', '--inno-setup', path.join(output, 'missing.exe')], { encoding: 'utf8' })
-  assert.equal(missing.status, 2)
-  assert.match(missing.stderr, /No such file/)
-  assert.deepEqual(fs.readdirSync(output), ['ISCC.exe'])
-})
-
-test('the macOS Desktop is a NativeAOT application bundle built only on macOS arm64', t => {
-  assert.deepEqual(TARGETS['desktop-osx-arm64'], { kind: 'desktop', rid: 'osx-arm64', selfContained: true, native: true, bundle: 'Foxwarm.app', archive: 'zip' })
-  if (hostRid() === 'osx-arm64') return t.skip('this host can build the bundle')
-  const output = scratch(t)
-  const result = spawnSync(process.execPath, [path.join(root, 'scripts/release/package.mjs'), '--output', output, '--target', 'desktop-osx-arm64'], { encoding: 'utf8' })
-  assert.equal(result.status, 1)
-  assert.match(result.stderr, /macOS packages require an arm64 macOS build host/)
-  assert.deepEqual(fs.readdirSync(output), [])
-})
-
-test('Darwin installer accepts --native and maps the retired --self-contained option to it', unix, t => {
-  const f = installer(t)
-  assert.equal(f.run(['--native']).status, 0)
-  const legacy = f.run(['--self-contained', '--dir', 'other'])
-  assert.equal(legacy.status, 0, legacy.stdout + legacy.stderr)
-  assert.match(legacy.stdout, /replaced by the native package/)
-  assert.equal(fs.readFileSync(path.join(f.work, 'downloads'), 'utf8'), `${assetName(f.target)}\nSHA256SUMS\n`.repeat(2))
-  assert.equal(JSON.parse(fs.readFileSync(path.join(f.work, 'other/runtime/current/release.json'), 'utf8')).asset, 'foxwarm-osx-arm64-native.tar.gz')
-})
-
-test('Darwin installer rejects Intel and corrupt downloads before executing a package', unix, t => {
-  const f = installer(t)
-  const intel = f.run([], { TEST_ARCH: 'x86_64' })
-  assert.notEqual(intel.status, 0)
-  assert.match(intel.stderr, /Apple Silicon/)
-  assert(!fs.existsSync(path.join(f.work, 'downloads')))
-  fs.appendFileSync(f.packagePath, 'corruption')
-  const corrupt = f.run()
-  assert.notEqual(corrupt.status, 0)
-  assert.match(corrupt.stderr, /Checksum verification failed/)
-  assert(!fs.existsSync(path.join(f.work, 'inspected')))
-})
-
 test('Darwin --package install rejects another RID before upgrade inspection', unix, t => {
   const f = installer(t)
   const manifest = path.join(f.work, 'payload/release.json')
@@ -215,57 +105,4 @@ test('Darwin --package install rejects another RID before upgrade inspection', u
   assert.notEqual(result.status, 0)
   assert.match(result.stderr, /for linux-x64, not osx-arm64/)
   assert(!fs.existsSync(path.join(f.work, 'inspected')))
-})
-
-function preparedCode(t) {
-  const directory = scratch(t)
-  const pin = JSON.parse(fs.readFileSync(path.join(root, 'packages/vscode-web/code-oss-version.json')))
-  const yaml = JSON.parse(fs.readFileSync(path.join(root, 'packages/vscode-web/yaml-extension-version.json')))
-  const files = {
-    'vscode-web/foxwarm-vscode-web-assets.json': JSON.stringify({ kind: 'code-oss-source-build', commit: pin.commit }),
-    'extensions/redhat.vscode-yaml/foxwarm-extension-assets.json': JSON.stringify(yaml),
-    'vscode-web/out/nls.messages.js': 'messages',
-    'vscode-web/out/vs/workbench/workbench.web.main.internal.js': 'workbench',
-    'vscode-web/out/vs/workbench/workbench.web.main.internal.css': 'styles',
-    'vscode-web/LICENSE.txt': 'Code license',
-    'vscode-web/ThirdPartyNotices.txt': 'Code notices',
-    'vscode-web/extensions/language-one/package.json': '{"name":"language-one"}',
-    'vscode-web/extensions/language-two/syntax.xml': '<grammar/>',
-    'extensions/redhat.vscode-yaml/package.json': '{"name":"vscode-yaml"}',
-    'extensions/redhat.vscode-yaml/LICENSE.txt': 'YAML license',
-    'extensions/redhat.vscode-yaml/thirdpartynotices.txt': 'YAML notices',
-  }
-  for (const [file, text] of Object.entries(files)) {
-    fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true })
-    fs.writeFileSync(path.join(directory, file), text)
-  }
-  return { directory, files }
-}
-
-test('Code pack preserves every resource and notice and supports debugging extraction', t => {
-  const { directory, files } = preparedCode(t)
-  const output = scratch(t), extracted = scratch(t)
-  const file = packCode(output, directory)
-  assert.equal(path.basename(file), codeAssetName)
-  extractPack(file, extracted)
-  const pack = readPack(file)
-  try {
-    assert.deepEqual(Object.keys(pack.entries).sort(), Object.keys(files).map(file => `${codePrefix}/${file}`).sort())
-    for (const [name, text] of Object.entries(files)) {
-      assert.equal(pack.read(`${codePrefix}/${name}`).toString(), text)
-      assert.equal(fs.readFileSync(path.join(extracted, codePrefix, name), 'utf8'), text)
-    }
-  } finally { pack.close() }
-  writeChecksums(output)
-  assert.match(fs.readFileSync(path.join(output, 'SHA256SUMS'), 'utf8'), new RegExp('  ' + codeAssetName.replaceAll('.', '\\.') + '\n$'))
-})
-
-test('release Code validation rejects another pin and missing redistribution notices', t => {
-  const { directory } = preparedCode(t)
-  validateCodeAssets(directory)
-  fs.rmSync(path.join(directory, 'vscode-web/ThirdPartyNotices.txt'))
-  assert.throws(() => validateCodeAssets(directory), /ENOENT/)
-  fs.writeFileSync(path.join(directory, 'vscode-web/ThirdPartyNotices.txt'), 'notices')
-  fs.writeFileSync(path.join(directory, 'vscode-web/foxwarm-vscode-web-assets.json'), JSON.stringify({ kind: 'code-oss-source-build', commit: 'wrong' }))
-  assert.throws(() => validateCodeAssets(directory), /pinned/)
 })

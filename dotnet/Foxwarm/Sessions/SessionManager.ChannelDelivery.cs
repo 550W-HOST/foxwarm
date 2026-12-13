@@ -40,6 +40,20 @@ internal sealed partial class SessionManager
             );
     }
 
+    // Offers a pending question or approval to the normal attachments: a channel with a prompt
+    // hook receives the prompt, every other channel its text exactly as BroadcastTransientText.
+    internal void BroadcastPrompt(SessionOwner owner, Foxwarm.Channels.ChannelPrompt prompt)
+    {
+        foreach (var (_, conversation, channel) in AutomaticTargets(owner.Id))
+            _ = Foxwarm.Channels.ChannelProgress.BestEffortAsync(
+                value =>
+                    channel.SendPrompt is { } send
+                        ? send(conversation, prompt, CancellationToken.None)
+                        : channel.Send(conversation, value, new(), CancellationToken.None),
+                prompt.Text
+            );
+    }
+
     internal void PresentChannelText(string id, string text)
     {
         var data = new JsonObject

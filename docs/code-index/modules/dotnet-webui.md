@@ -9,6 +9,7 @@ The .NET HTTP/WebSocket surface consumed by the React WebUI. `HttpServer` owns a
 - [WebUI history, Session list, and bounded replay routes](../units/dotnet-webui-history-list.md)
 - [WebUI files, images, and uploads](../units/dotnet-webui-files-images.md)
 - [WebUI tasks, relations, and architecture actions](../units/dotnet-webui-tasks-relations.md)
+- [WebUI Proposals routes](../units/webui-proposals.md#routes)
 - [WebUI Agent, setup, and model configuration routes](../units/dotnet-webui-agents-setup.md)
 - [WebUI deletion and terminal routes](../units/dotnet-webui-lifecycle-terminal.md)
 - [Managed Main Logs and file diagnostics](../units/dotnet-webui-logs.md)

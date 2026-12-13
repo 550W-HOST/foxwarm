@@ -5,11 +5,12 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import puppeteer from 'puppeteer-core'
 import { startMockProvider } from './mock-provider.mjs'
 import { ensureBranch, openArchive, writeMessages } from '../../dotnet/Foxwarm.Tests/Fixtures/archive-store-seed.mjs'
 import testEnvironment from '../../scripts/test/test-process-env.cjs'
-import { appRuntimeE2e } from '../../scripts/test/test-inventory.mjs'
+import { appHarnessE2e } from '../../scripts/test/test-inventory.mjs'
 
 const repoRoot = path.resolve(new URL('../..', import.meta.url).pathname)
 const artifactRoot = path.resolve(process.env.FOXWARM_APP_E2E_ARTIFACT_DIR || path.join(repoRoot, 'test/.temp/app-e2e'))
@@ -65,23 +66,15 @@ function sessionHistory(id, count, offset, base = 1_700_000_000_000) {
 async function seedData() {
   const sessions = {}
   await fs.mkdir(path.join(stateRoot, 'sessions'), { recursive: true })
-  const ids = ['main', 'app-e2e-long-a', 'app-e2e-long-b', 'core-compact-sync', 'core-compact-background', 'core-btw', ...Array.from({ length: 36 }, (_, index) => `app-e2e-list-${String(index + 1).padStart(2, '0')}`), ...Array.from({ length: 14 }, (_, index) => `app-e2e-dormant-${String(index + 1).padStart(2, '0')}`)]
+  const ids = ['main', 'app-e2e-long-a', 'core-compact-sync', 'core-compact-background', 'core-btw']
   for (const [offset, id] of ids.entries()) {
-    const count = id.includes('long') ? 140 : id.startsWith('core-compact-') ? 20 : 2
-    // Dormant Sessions are older than every other seed and sit on a Node missing from the
-    // directory, so Node grouping has a group without recent members.
-    const dormant = id.startsWith('app-e2e-dormant-')
-    const base = dormant ? 1_600_000_000_000 : 1_700_000_000_000
-    const currentNode = dormant ? 'retired-node' : 'master'
+    const count = id === 'app-e2e-long-a' ? 140 : id.startsWith('core-compact-') ? 20 : 2
+    const base = 1_700_000_000_000
     const history = sessionHistory(id, count, offset * 1000, base)
-    const cwd = id === 'app-e2e-list-01' ? path.join(runRoot, 'synthetic-cwd') : undefined
-    const displayName = id === 'app-e2e-list-01' ? 'Synthetic named session' : undefined
     const model = id === 'core-compact-background' ? 'wsbg/mock-ws-bg' : id.startsWith('core-') ? 'ws/mock-ws' : undefined
     const promptCacheKey = id.startsWith('core-') ? `00000000-0000-4000-8000-${String(offset + 1).padStart(12, '0')}` : undefined
     const metadata = {
-      id, agent: 'main', busy: false, queue: [], currentNode,
-      ...(cwd ? { cwd } : {}),
-      ...(displayName ? { displayName } : {}),
+      id, agent: 'main', busy: false, queue: [], currentNode: 'master',
       ...(model ? { model, effort: 'none', promptCacheKey } : {}),
       stats: { totalCachedTokens: 0, totalInputTokens: 0, totalOutputTokens: 0, lastUsage: null },
       meta: { lastMessageTime: base + offset * 1000 + count, messageCount: count },
@@ -90,7 +83,7 @@ async function seedData() {
     await fs.writeFile(path.join(stateRoot, 'sessions', `${id}.json`), JSON.stringify({
       sessionStateVersion: 1, history, persistentMemorySnapshot: 'Synthetic app E2E prompt.', queue: [], systemPromptFiles: [],
       historyVersion: 0, stats: metadata.stats, meta: metadata.meta, agent: 'main', busy: false,
-      currentNode, ...(cwd ? { cwd } : {}), ...(displayName ? { displayName } : {}),
+      currentNode: 'master',
       ...(model ? { model, effort: 'none', promptCacheKey } : {}), nextMessageSeq: count + 1, lastAppliedMailboxId: 0,
     }, null, 2))
   }
@@ -133,9 +126,7 @@ async function startApplication() {
   appPort = await reservePort()
   throwIfCancelled()
   baseUrl = `http://127.0.0.1:${appPort}`
-  const providerDelayMs = process.env.FOXWARM_APP_E2E_PROVIDER_ALLOCATION_DELAY === '1' ? 2000 : 0
-  if (providerDelayMs) console.log('APP_E2E_PROVIDER_ALLOCATION_PENDING')
-  const createdProvider = await startMockProvider({ toolFile, log: appendProviderLog, readyDelayMs: providerDelayMs, enforceSequence: selectedFiles.length === 0 })
+  const createdProvider = await startMockProvider({ toolFile, log: appendProviderLog, enforceSequence: selectedFiles.length === 0 })
   if (receivedSignal) {
     await createdProvider.close()
     throwIfCancelled()
@@ -176,7 +167,13 @@ async function spawnApplication(logName) {
 // that persisted content survives a real process restart. The port comes from
 // the written config file, so the existing base URL stays valid.
 async function restartApplication() {
-  await stopOwnedProcess(app)
+  const response = await fetch(`${baseUrl}/admin/shutdown`, {
+    method: 'POST', headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5_000),
+  })
+  assert.equal(response.status, 202, 'Owned Main accepted the shutdown')
+  if (app.exitCode === null && app.signalCode === null) {
+    await once(app, 'exit', { signal: AbortSignal.timeout(15_000) })
+  }
   assert.equal(app.exitCode, 0, 'Managed Main must drain normally before restart')
   app = undefined
   if (appLog) {
@@ -257,18 +254,7 @@ async function waitForReady(baseUrl) {
 }
 
 async function diagnosticScreenshot(baseUrl, label) {
-  const pendingBrowser = puppeteer.launch({ executablePath: chromium, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
-    .then(browser => ({ browser }), error => ({ error }))
-  if (process.env.FOXWARM_APP_E2E_DIAGNOSTIC_ALLOCATION_DELAY === '1') {
-    console.log('APP_E2E_DIAGNOSTIC_ALLOCATION_PENDING')
-    await new Promise(resolve => setTimeout(resolve, 2000))
-  }
-  const launched = await pendingBrowser
-  if (launched.error) {
-    throwIfCancelled()
-    throw launched.error
-  }
-  const browser = launched.browser
+  const browser = await puppeteer.launch({ executablePath: chromium, headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] })
   if (receivedSignal) {
     await browser.close()
     throwIfCancelled()
@@ -327,34 +313,12 @@ async function runTestFile(file, baseUrl) {
 try {
   await startApplication()
   await waitForReady(baseUrl)
-  if (process.env.FOXWARM_APP_E2E_DIAGNOSTIC_ALLOCATION_DELAY === '1') {
-    await diagnosticScreenshot(baseUrl, 'allocation-probe')
-  }
-  const files = selectedFiles.length > 0
-    ? selectedFiles.map(value => value.startsWith('restart:')
-      ? { file: value.slice('restart:'.length), restartBefore: true }
-      : value)
-    : process.env.FOXWARM_APP_E2E_CORE_ONLY === '1'
-    ? ['test/app-e2e/core.e2e.mjs']
-    : [
-      'test/app-e2e/core.e2e.mjs',
-      'test/app-e2e/conversationHistory.e2e.mjs',
-      ...appRuntimeE2e,
-      'test/app-e2e/logs.e2e.mjs',
-      'test/app-e2e/imageGeneration.e2e.mjs',
-      // Runs after a real application restart against the same data root.
-      { file: 'test/app-e2e/imageGenerationRestart.e2e.mjs', restartBefore: true },
-      'test/app-e2e/artifacts.e2e.mjs',
-    ]
+  const files = selectedFiles.length > 0 ? selectedFiles : appHarnessE2e.map(file =>
+    file === 'test/app-e2e/imageGenerationRestart.e2e.mjs' ? `restart:${file}` : file)
   for (const entry of files) {
-    const file = typeof entry === 'string' ? entry : entry.file
-    if (receivedSignal) throw new Error(`Full-application E2E cancelled by ${receivedSignal}`)
-    if (typeof entry !== 'string' && entry.restartBefore) {
-      console.log('APP_E2E_RESTART_PENDING')
-      await restartApplication()
-      console.log('APP_E2E_RESTART_READY')
-    }
-    await runTestFile(file, baseUrl)
+    throwIfCancelled()
+    if (entry.startsWith('restart:')) await restartApplication()
+    await runTestFile(entry.replace(/^restart:/, ''), baseUrl)
   }
   provider.assertConsumed()
   assert.equal(app.exitCode, null, 'Foxwarm app exited before tests completed')

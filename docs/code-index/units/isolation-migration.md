@@ -125,12 +125,13 @@ Archive reads of cleared and deleted Sessions stay within the layer's same-Agent
 
 ## Installation reader level
 
-`state/installation.json` may carry `minimumReaderVersion`. `AgentCatalog` refuses to load when that value exceeds its `ReaderVersion`, which is currently 3.
+`state/installation.json` may carry `minimumReaderVersion`. `AgentCatalog` refuses to load when that value exceeds the binary's supported `ReaderVersion`.
 
 The marker is computed per level: each level counts only data that earlier readers would ignore.
 - Level 1 is required by `legacyIsolation` markers and `inheritable: false`.
 - Level 2 is required by Agent-local rules containing operation (`op`) rules ([reader marker](./tool-operation-rules.md#reader-marker)).
 - Level 3 is required by Agent-local rules stored in the scripted `{ script, data? }` object form ([policy scripts](./tool-authorization.md#policy-scripts)).
+- Level 4 is required by an [Agent transfer freeze](./agent-export.md#d-agent-export).
 - Creator links and plain version-1 rule arrays do not raise it, because earlier binaries already enforce them.
 - Node ancestry is not covered.
 
@@ -186,6 +187,6 @@ The generated layer provides a conservative migration baseline, not a requiremen
 - the per-level reader marker;
 - the resumable backfill.
 
-`ToolAuthorizationEffectsTests.IsolationStartup.cs` covers the startup migration of a pre-R1 isolated Agent (layer, marker, retained fields, placement, report, idempotent restart), the generator 1 upgrade with edited and unedited layers, the generator 2 to 3 regeneration of an unedited layer (skill copy and runs allowed for the Agent's own skills, not for another Agent's, `advisor` runs and forks denied) and the edited layer kept, the fail-closed cases and their clearing by new rules, and global rules that name a migrated Agent. `ToolAuthorizationEffectsTests.IsolationFence.cs` covers the parsed restriction check (disabled, shorthand and creator denies), the registry label, real R1-written data with unchanged and changed `toolRules`, a later fence change after an accepted edit, an unreadable migrated layer, an unreadable creator layer before and after repair, and the fence recorded for an accepted unedited layer. `ToolAuthorizationEffectsTests.IsolationReconcile.cs` covers reconciliation with the fence an older release left: an edited layer that no longer restricts the Agent, an edited layer that still ends in a deny, a re-bound Agent with an unchanged and an edited layer, a cleared fence, and an unreadable layer of another Agent during the startup write. `GuestTemplateTests` covers guest provisioning.
+`ToolAuthorizationEffectsTests.IsolationStartup.cs` covers the startup migration of a pre-R1 isolated Agent (layer, marker, retained fields, placement, report, idempotent restart), the generator 1 upgrade with edited and unedited layers, the generator 2 to 3 regeneration of an unedited layer (skill copy and runs allowed for the Agent's own skills, not for another Agent's, `advisor` runs and forks denied) and the edited layer kept, the fail-closed cases and their clearing by new rules, and global rules that name a migrated Agent. `ToolAuthorizationEffectsTests.IsolationFence.cs` covers the parsed restriction check (disabled, shorthand and creator denies), the registry label, real R1-written data with unchanged and changed `toolRules`, a later fence change after an accepted edit, an unreadable migrated layer, an unreadable creator layer before and after repair, and the fence recorded for an accepted unedited layer. `ToolAuthorizationEffectsTests.IsolationReconcile.cs` covers reconciliation with the fence an older release left: an edited layer that no longer restricts the Agent, an edited layer that still ends in a deny, a re-bound Agent with an unchanged and an edited layer, a cleared fence, and an unreadable layer of another Agent during the startup write.
 
-`IsolationMigrationHttpTests` covers the administrator routes. `mainHostIsolationMigration.e2e.mjs` starts a real host on a legacy catalog and checks the startup report, the registry, the recorded placement and a restart; it is part of the native smoke.
+`mainHostIsolationMigration.e2e.mjs` starts a real host on a legacy catalog and checks the startup report, the registry, the recorded placement and a restart; it is part of the native smoke.

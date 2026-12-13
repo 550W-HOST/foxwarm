@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Foxwarm.Sessions;
+using Foxwarm.ToolScript;
 
 namespace Foxwarm.Timers;
 
@@ -251,6 +252,9 @@ internal sealed partial class MainTimers
         var delivered = false;
         JsonObject? outcome = null;
         string? failure = null;
+        var shutdown = TimerArguments.Script(captured)
+            ? scriptShutdown.Token
+            : CancellationToken.None;
         try
         {
             try
@@ -259,8 +263,13 @@ internal sealed partial class MainTimers
                     await before(record.Id);
                 var payload = (JsonObject)captured.DeepClone();
                 payload["__timerFiredAt"] = firedAt;
-                outcome = await deliver(payload);
+                shutdown.ThrowIfCancellationRequested();
+                outcome = await deliver(payload, shutdown);
                 delivered = true;
+            }
+            catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+            {
+                outcome = new JsonObject { ["status"] = "interrupted" };
             }
             catch (Exception error)
             {
@@ -305,6 +314,8 @@ internal sealed partial class MainTimers
         catch (Exception error)
         {
             Report("Timer completion save failed: " + record.Id, error);
+            if (Text(outcome?["status"]) == "interrupted")
+                accepted.TrySetException(error);
         }
         finally
         {
@@ -337,7 +348,8 @@ internal sealed partial class MainTimers
         {
             var status = Text(outcome?["status"]);
             entry["outcome"] =
-                !delivered ? "failed"
+                status == "interrupted" ? "interrupted"
+                : !delivered ? "failed"
                 : outcome is null ? "completed"
                 : status switch
                 {
@@ -484,10 +496,16 @@ internal sealed partial class MainTimers
     public async ValueTask DisposeAsync()
     {
         StopFuture();
-        Task[] tasks;
+        Task scripts;
+        Task all;
         lock (gate)
-            tasks = clocks.Concat(deliveries).ToArray();
-        await Task.WhenAll(tasks);
+        {
+            scripts = Task.WhenAll(scriptInvocations.Values);
+            all = Task.WhenAll(clocks.Concat(deliveries));
+        }
+        await MainToolScript.DrainUnattendedAsync(scripts, scriptShutdown);
+        await all;
+        scriptShutdown.Dispose();
         await saveLane.WaitAsync();
         saveLane.Release();
     }

@@ -2,7 +2,7 @@
 // by Node); each row's count opens the Sessions list filtered to that Node.
 import { Fragment, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, MoreHorizontal, Plus, RefreshCw, Trash2 } from 'lucide-react'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import type { Session } from './SessionListCore'
 import { canReconnectNode, missingNodeTarget, type WebUiNodeTarget } from '../nodeTargets'
 import { NodeTargetStatus } from './StatusBadge'
@@ -54,7 +54,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
   const [onboardingOpen, setOnboardingOpen] = useState(false)
   const [deleting, setDeleting] = useState<WebUiNodeTarget | null>(null)
   const [reconnecting, setReconnecting] = useState<WebUiNodeTarget | null>(null)
-  const [menu, setMenu] = useState<{ node: WebUiNodeTarget; anchor: ContextMenuAnchorRect; trigger: HTMLButtonElement } | null>(null)
+  const [menu, setMenu] = useState<{ node: WebUiNodeTarget; trigger: HTMLButtonElement } | null>(null)
   const [expanded, setExpanded] = useState<string | null>(null)
   const ownPending = useNodePendingApprovals(!sharedPending)
   const pending = sharedPending ?? ownPending
@@ -94,7 +94,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
   const launchActions = (node: WebUiNodeTarget) => launch ? <NodeLaunchActions node={node} path={nodeLaunchDefaultPath(node.id, launch.current)} onOpenCode={launch.onOpenCode} onOpenTerminal={launch.onOpenTerminal} /> : null
   const actions = (node: WebUiNodeTarget) => node.credentialManaged ? (
     <button type="button" aria-label={t('systemNodes.moreActions', { node: node.displayName })} aria-haspopup="menu" aria-expanded={menu?.node.id === node.id} data-node-menu={node.id}
-      onClick={event => setMenu({ node, anchor: event.currentTarget.getBoundingClientRect(), trigger: event.currentTarget })}
+      onClick={event => setMenu({ node, trigger: event.currentTarget })}
       className="rounded-md p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text"><MoreHorizontal className="h-4 w-4" /></button>
   ) : null
   const menuEntries: ContextMenuEntry[] = menu ? [
@@ -158,7 +158,7 @@ export default function SystemNodes({ nodes, loaded = true, error, sessions, ses
           </table>
         )}
       </div>
-      <ContextMenu open={!!menu} entries={menuEntries} anchorRect={menu?.anchor} preferredPlacement="bottom-end"
+      <ContextMenu open={!!menu} entries={menuEntries} anchor={menu?.trigger} preferredPlacement="bottom-end"
         onClose={() => { const trigger = menu?.trigger; setMenu(null); if (trigger?.isConnected) trigger.focus() }} />
       {deleting ? <NodeActionsModal key={deleting.id} node={deleting} onClose={() => setDeleting(null)} onNodesChanged={onNodesChanged} /> : null}
       {onboardingOpen || reconnecting ? <NodeOnboardingModal key={reconnecting?.id ?? ''} pending={pending} reconnect={reconnecting ?? undefined} onClose={() => { setOnboardingOpen(false); setReconnecting(null) }} onNodesChanged={onNodesChanged} nodes={rows} /> : null}

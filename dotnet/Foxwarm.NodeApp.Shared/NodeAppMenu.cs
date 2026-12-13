@@ -24,6 +24,8 @@ internal enum NodeAppCommand
     // macOS: the standard About panel and the app's own Uninstall (design 5.2).
     About,
     Uninstall,
+    // Allow desktop control: the desktop_* tools on or off.
+    DesktopControl,
 }
 
 internal enum NodeAppMenuItemKind
@@ -57,6 +59,8 @@ internal sealed record NodeAppMenuItem(NodeAppMenuItemKind Kind, string Text = "
 internal sealed record NodeAppMenuOptions(string Version)
 {
     internal bool StartAtLogin { get; init; }
+    // Allow desktop control, checked or not; null when the host has no desktop tools.
+    internal bool? DesktopControl { get; init; }
     // A newer version from the update check, if any.
     internal string? UpdateVersion { get; init; }
     // macOS: Open logs folder moves into a More submenu with About and Uninstall, since
@@ -137,6 +141,13 @@ internal static class NodeAppMenu
                 items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuPause], NodeAppCommand.Pause));
             else if (state.Status == NodeAppStatus.Paused)
                 items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuResume], NodeAppCommand.Resume));
+            if (options.DesktopControl is { } desktop)
+                items.Add(
+                    NodeAppMenuItem.Action(strings[NodeAppText.MenuDesktopControl], NodeAppCommand.DesktopControl) with
+                    {
+                        Checked = desktop,
+                    }
+                );
             items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuOpenFiles], NodeAppCommand.OpenFiles));
             if (!pasteListed)
                 items.Add(NodeAppMenuItem.Action(strings[NodeAppText.MenuPastePairingCode], NodeAppCommand.PastePairingCode));

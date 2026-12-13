@@ -317,7 +317,44 @@ internal sealed partial class SessionManager
         }
         checks.AddRange(PromptFileChecks(owner, resolved));
         checks.AddRange(ConfigReadChecks(owner, resolved));
+        checks.AddRange(ProposalChecks(owner, resolved));
         return checks;
+    }
+
+    // Deciding a proposal: the caller's own write of the target file or Task creation, built
+    // from the stored proposal as ProposalTools.AuthorizeAsync builds them. A proposal that is
+    // missing, outside the caller's family or already decided is left to the handler.
+    private IEnumerable<PlannedCheck> ProposalChecks(SessionOwner owner, ResolvedTool resolved)
+    {
+        if (
+            resolved is not { Source: "builtin", Name: Foxwarm.Proposals.ProposalTools.Name }
+            || SessionWait.Text(resolved.Args["action"]) is not ("accept" or "reject")
+            || SessionWait.Text(resolved.Args["proposalId"])?.Trim() is not { Length: > 0 } id
+            || Proposals.Store.Get(id) is not { } proposal
+            || proposal.Status
+                is not (Foxwarm.Proposals.ProposalStatuses.Open
+                    or Foxwarm.Proposals.ProposalStatuses.Stale)
+            || !Foxwarm.Proposals.ProposalService.InFamily(proposal, Proposals.Family(owner.Agent))
+        )
+            return [];
+        var handoff =
+            SessionWait.Text(resolved.Args["action"]) == "accept"
+            && SessionWait.Text(resolved.Args["sessionId"])?.Trim() is { Length: > 0 } session
+                ? session
+                : null;
+        IReadOnlyList<(string Id, ResolvedTool Request)> requests;
+        try
+        {
+            requests = Foxwarm.Proposals.ProposalTools.Requests(this, proposal, handoff);
+        }
+        catch (InvalidDataException)
+        {
+            return [];
+        }
+        var files = Foxwarm.Proposals.ProposalTools.RequestFiles(this, owner);
+        return requests.Select(
+            (item, index) => new PlannedCheck($"{item.Id}:{index}", item.Request, files)
+        );
     }
 
     private string? ProbedSession(string? reference)

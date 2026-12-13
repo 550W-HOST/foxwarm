@@ -25,14 +25,7 @@ internal sealed partial class WebUIChannel
                 if (!WorkspaceTools.RegularFile(path))
                     return Results.NotFound(new JsonObject { ["error"] = "File not found." });
                 var grant = downloads.Issue("path", path, input);
-                request.HttpContext.Response.Headers.CacheControl = "no-store";
-                return Results.Ok(
-                    new JsonObject
-                    {
-                        ["url"] = "download" + grant.Query,
-                        ["expiresAt"] = grant.ExpiresAt,
-                    }
-                );
+                return SignedDownload(request, "download", grant);
             }
         );
         app.MapMethods(
@@ -76,12 +69,18 @@ internal sealed partial class WebUIChannel
                         );
                         var mime =
                             WebUiDownloadSignatures.Text(context.Request.Query, "preview") == "1"
-                                ? WebUiDownloadSignatures.RasterMime(path)
+                                ? WebUiDownloadSignatures.PreviewMime(path)
                                 : null;
                         DownloadDisposition(context.Response, filename, mime is not null);
                         context.Response.Headers.XContentTypeOptions = "nosniff";
                         context.Response.Headers.CacheControl = "private, no-cache";
-                        return Results.File(stream, mime ?? "application/octet-stream");
+                        // Byte ranges let media players seek (WebKit requires them for video)
+                        // and let a download resume.
+                        return Results.File(
+                            stream,
+                            mime ?? "application/octet-stream",
+                            enableRangeProcessing: true
+                        );
                     }
                     catch (Exception error)
                         when (error is FileNotFoundException or DirectoryNotFoundException)
@@ -100,6 +99,18 @@ internal sealed partial class WebUIChannel
                 }
             )
             .WithMetadata(new WebUiDownloadResource("path"));
+    }
+
+    private static IResult SignedDownload(
+        HttpRequest request,
+        string path,
+        (string Query, long ExpiresAt) grant
+    )
+    {
+        request.HttpContext.Response.Headers.CacheControl = "no-store";
+        return Results.Ok(
+            new JsonObject { ["url"] = path + grant.Query, ["expiresAt"] = grant.ExpiresAt }
+        );
     }
 
     private static void DownloadDisposition(HttpResponse response, string filename, bool inline)

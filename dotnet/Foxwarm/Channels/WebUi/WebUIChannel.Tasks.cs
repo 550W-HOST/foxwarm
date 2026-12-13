@@ -12,6 +12,18 @@ internal sealed partial class WebUIChannel
             statusCode: error.StatusCode
         );
 
+    private static IResult TaskUnavailable(bool comment = false) =>
+        Results.Json(
+            new JsonObject
+            {
+                ["code"] = comment ? "TASK_WRITE_FAILED" : "TASK_READ_FAILED",
+                ["error"] = comment
+                    ? "Task operation could not be completed."
+                    : "Tasks could not be loaded.",
+            },
+            statusCode: 500
+        );
+
     private void RegisterTaskRoutes(WebApplication app)
     {
         app.MapGet(
@@ -21,11 +33,34 @@ internal sealed partial class WebUIChannel
                 try
                 {
                     foreach (var key in request.Query.Keys)
-                        if (key is not ("status" or "limit"))
+                        if (key is not ("status" or "limit" or "offset" or "sessionId"))
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                     var args = new JsonObject { ["action"] = "list" };
                     if (request.Query.TryGetValue("status", out var status))
                         args["status"] = status.ToString();
+                    // One Session's Tasks (created or owned, through its aliases), as that
+                    // Session's own `current-session` list sees them.
+                    string? sessionId = null;
+                    if (request.Query.TryGetValue("sessionId", out var rawSession))
+                    {
+                        var requested = rawSession.ToString().Trim();
+                        if (requested.Length == 0)
+                            throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
+                        // Through the catalog, so a Session nobody has opened since a restart
+                        // resolves too.
+                        var resolution = sessions.Catalog.Resolve(requested);
+                        sessionId =
+                            SessionCatalog.Text(resolution["kind"]) is "exact" or "alias"
+                                ? SessionCatalog.Text(resolution["sessionId"])
+                                : null;
+                        if (sessionId is null)
+                            throw new TaskError(
+                                "TASK_SESSION_NOT_FOUND",
+                                "Target Session was not found.",
+                                404
+                            );
+                        args["scope"] = "current-session";
+                    }
                     int? limit = null;
                     if (request.Query.TryGetValue("limit", out var rawLimit))
                     {
@@ -34,10 +69,21 @@ internal sealed partial class WebUIChannel
                             throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
                         limit = int.TryParse(raw, out var parsed) ? parsed : 51;
                     }
+                    // Paging for the Session panel: the rows after `offset` in the same order.
+                    var offset = 0;
+                    if (request.Query.TryGetValue("offset", out var rawOffset))
+                    {
+                        var raw = rawOffset.ToString();
+                        if (
+                            !System.Text.RegularExpressions.Regex.IsMatch(raw, "^(0|[1-9]\\d*)$")
+                            || !int.TryParse(raw, out offset)
+                        )
+                            throw new TaskError("TASK_INVALID_ARGS", "Invalid task query.");
+                    }
                     return Results.Ok(
                         JsonData.WebNode(
                             sessions
-                                .Tasks.ExecuteForWebUiAsync(args, null, limit)
+                                .Tasks.ExecuteForWebUiAsync(args, sessionId, limit, offset)
                                 .GetAwaiter()
                                 .GetResult()
                         )
@@ -49,14 +95,7 @@ internal sealed partial class WebUIChannel
                 }
                 catch
                 {
-                    return Results.Json(
-                        new JsonObject
-                        {
-                            ["code"] = "TASK_READ_FAILED",
-                            ["error"] = "Tasks could not be loaded.",
-                        },
-                        statusCode: 500
-                    );
+                    return TaskUnavailable();
                 }
             }
         );
@@ -87,14 +126,7 @@ internal sealed partial class WebUIChannel
                 }
                 catch
                 {
-                    return Results.Json(
-                        new JsonObject
-                        {
-                            ["code"] = "TASK_READ_FAILED",
-                            ["error"] = "Tasks could not be loaded.",
-                        },
-                        statusCode: 500
-                    );
+                    return TaskUnavailable();
                 }
             }
         );
@@ -105,7 +137,7 @@ internal sealed partial class WebUIChannel
         MapTaskWrite(app, "/api/tasks/{id}", "update", true, 200, "PATCH");
         MapTaskWrite(app, "/api/tasks/{id}/complete", "complete", true, 200);
         MapTaskWrite(app, "/api/tasks/{id}/cancel", "cancel", true, 200);
-        MapUserTaskWrite(app, "/api/tasks/{id}/comments", "comment");
+        MapTaskWrite(app, "/api/tasks/{id}/comments", "comment", true, 200);
     }
 
     private void MapTaskWrite(
@@ -117,6 +149,7 @@ internal sealed partial class WebUIChannel
         string method = "POST"
     )
     {
+        var comment = action == "comment";
         RequestDelegate handler = async context =>
         {
             try
@@ -133,7 +166,7 @@ internal sealed partial class WebUIChannel
                         "Task operations require a JSON object body."
                     );
                 string? target = null;
-                if (body.ContainsKey("sessionId"))
+                if (!comment && body.ContainsKey("sessionId"))
                 {
                     if (action == "create")
                         throw new TaskError(
@@ -161,7 +194,7 @@ internal sealed partial class WebUIChannel
                 if (hasId)
                     body["taskId"] = context.Request.RouteValues["id"]?.ToString();
                 var result =
-                    action is "create" or "assign" && target is null
+                    comment || (action is "create" or "assign" && target is null)
                         ? await sessions.Tasks.ExecuteAsUserAsync(body)
                         : await sessions.Tasks.ExecuteForWebUiAsync(body, target);
                 context.Response.StatusCode = success;
@@ -183,82 +216,12 @@ internal sealed partial class WebUIChannel
             }
             catch
             {
-                await Results
-                    .Json(
-                        new JsonObject
-                        {
-                            ["code"] = "TASK_READ_FAILED",
-                            ["error"] = "Tasks could not be loaded.",
-                        },
-                        statusCode: 500
-                    )
-                    .ExecuteAsync(context);
+                await TaskUnavailable(comment).ExecuteAsync(context);
             }
         };
         if (method == "PATCH")
             app.MapMethods(route, ["PATCH"], handler);
         else
             app.MapPost(route, handler);
-    }
-
-    private void MapUserTaskWrite(WebApplication app, string route, string action)
-    {
-        app.MapPost(
-            route,
-            async context =>
-            {
-                try
-                {
-                    if (context.Request.Query.Count > 0)
-                        throw new TaskError(
-                            "TASK_INVALID_ARGS",
-                            "Task operations do not accept query parameters."
-                        );
-                    var body =
-                        await JsonNode.ParseAsync(context.Request.Body) as JsonObject
-                        ?? throw new TaskError(
-                            "TASK_INVALID_ARGS",
-                            "Task operations require a JSON object body."
-                        );
-                    if (body.ContainsKey("action") || body.ContainsKey("taskId"))
-                        throw new TaskError(
-                            "TASK_INVALID_ARGS",
-                            "The route selects the task and action."
-                        );
-                    body["action"] = action;
-                    body["taskId"] = context.Request.RouteValues["id"]?.ToString();
-                    var result = await sessions.Tasks.ExecuteAsUserAsync(body);
-                    context.Response.StatusCode = 200;
-                    await Results.Json(JsonData.WebNode(result)).ExecuteAsync(context);
-                }
-                catch (TaskError error)
-                {
-                    await TaskErrorResult(error).ExecuteAsync(context);
-                }
-                catch (JsonException)
-                {
-                    await TaskErrorResult(
-                            new TaskError(
-                                "TASK_INVALID_ARGS",
-                                "Task operations require a JSON object body."
-                            )
-                        )
-                        .ExecuteAsync(context);
-                }
-                catch
-                {
-                    await Results
-                        .Json(
-                            new JsonObject
-                            {
-                                ["code"] = "TASK_WRITE_FAILED",
-                                ["error"] = "Task operation could not be completed.",
-                            },
-                            statusCode: 500
-                        )
-                        .ExecuteAsync(context);
-                }
-            }
-        );
     }
 }

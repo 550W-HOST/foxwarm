@@ -85,7 +85,7 @@ async function runModelCli(argv, options = {}) {
     printHelp(stdout);
     return 0;
   }
-  return (options.backend || runCoreCli)('model', args, options);
+  return runCoreCli('model', args, options);
 }
 
 async function main(argv = process.argv.slice(2)) {

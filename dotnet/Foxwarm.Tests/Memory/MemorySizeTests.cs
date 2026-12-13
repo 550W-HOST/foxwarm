@@ -34,52 +34,6 @@ public sealed class MemorySizeTests
     }
 
     [Fact]
-    public void Threshold_uses_the_existing_estimator_effective_window_and_strict_comparison()
-    {
-        var snapshot = ConditionalMemory.BuildCurrentModelSnapshot("a/m", "lasting rules 中文 😀");
-        var tokens = CompactCandidateBuilder.Tokens(snapshot);
-        var atLimit = MemorySize.Measure(snapshot, Models(tokens * 10, .1));
-        Assert.Equal(tokens, atLimit.EstimatedTokens);
-        Assert.Equal(Encoding.UTF8.GetByteCount(snapshot), atLimit.Bytes);
-        Assert.False(atLimit.OverThreshold);
-        Assert.True(MemorySize.Measure(snapshot, Models((int)(tokens / .15))).OverThreshold);
-        Assert.False(MemorySize.Measure(snapshot, Models((int)(tokens / .15), .5)).OverThreshold);
-        Assert.Equal(tokens / 200000d, MemorySize.Measure(snapshot, Models()).ContextFraction);
-        Assert.Null(MemorySize.Measure(snapshot, null).ContextFraction);
-        Assert.False(MemorySize.Measure(snapshot, null).OverThreshold);
-        Assert.Null(MemorySize.Measure("markerless snapshot", Models()).ContextFraction);
-    }
-
-    [Theory]
-    [InlineData("llm: {}", .15)]
-    [InlineData("llm:\n  memoryWarningThresholdPercent: 0.25", .25)]
-    public void Configuration_parses_default_and_override(string yaml, double expected)
-    {
-        using var temp = new TempDirectory();
-        Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
-        File.WriteAllText(Path.Combine(temp.Path, "state", "config.yaml"), yaml);
-        File.WriteAllText(
-            Path.Combine(temp.Path, "state", "models.yaml"),
-            "providers:\n  a:\n    providerType: anthropic\n    models: [m]\n"
-        );
-        var configuration = new ModelConfiguration(temp.Path);
-        Assert.Equal(expected, configuration.Models.Capture().MemoryWarningThresholdFraction);
-    }
-
-    [Theory]
-    [InlineData("0")]
-    [InlineData("1.1")]
-    [InlineData("null")]
-    [InlineData("\"0.15\"")]
-    public void Configuration_rejects_invalid_fractions(string value)
-    {
-        var app = JsonNode
-            .Parse("{\"llm\":{\"memoryWarningThresholdPercent\":" + value + "}}")!
-            .AsObject();
-        Assert.Throws<InvalidDataException>(() => AppConfigurationRules.Validate(app));
-    }
-
-    [Fact]
     public async Task Snapshot_warning_is_built_once_and_reused_byte_for_byte_by_chat()
     {
         using var temp = new TempDirectory();

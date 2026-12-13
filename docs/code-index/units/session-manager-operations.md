@@ -65,14 +65,8 @@ Script self-delivery uses the existing send API and its ordinary checks; provena
 
 ## Tests
 
-Agent/knowledge/setup, file-delivery, wait, compact, authorization, settings, and Session manager operation tests. `SessionCreationNodeDefaultTests` covers missing-main non-allocation, offline main fallback, explicit master, child/fork placement, main-Agent exclusion, binding precedence and main aliases. The Node file-consumer host driver covers actual named/automatic WebUI creation.
+`SessionCreationParityTests` checks ordinary tool creation with creator policy, requested parent and separate display name. Its `.PromptFiles.cs` case checks selected prompt-file authority at the creator. `LegacyWaitAuthorityTests` exercises retained wait migration.
 
-`SessionCreationParityTests.Agents.cs` exercises registered/direct and unified creation, raw settings and source precedence, missing-source publication and archived controls, one-time copy versus ongoing inheritance, conversion, explicit inactive-target refresh, legacy rule effects, and guest allocation/retry. Its guest-name comparison executes the actual Source generator. `SessionCreationParityTests.AgentClosure.cs` covers supported configured-model removal/restoration, inherited effort filtering, concrete/virtual fallback snapshots, strict ordinary creation controls, source conversion, alias/child/channel/settings effects, authorization and ordinary move rejections, reserved targets, and existing persistence-failure rollback. `AgentSnapshotParityTests` covers virtual deferral and recorded-leaf refresh without a provider request.
-
-`CreationModelParameterTests` drives `create_session`, `create_child_session` and fork creation through the real tool path for the `model`/`forceModel`/child-setting precedence matrix, the pair rule, strict validation, Claude Code Sessions and the creation-result source line. `SessionManager.CreationModel.cs` owns `PlanCreationModel` and `DescribeCreationModel`.
-
-`SessionCreationParityTests.PromptFiles.cs` covers direct/unified tool creator read authority, operator-command authority, denial before publication, target-relative/outside selection and bound-Node precedence. `SessionCreationParityTests.PromptLifecycle.cs` covers concrete/virtual admission, actual deferred provider materialization, compaction reread, refresh, fork/fresh-child inheritance and reload. `SelectedPromptTests` retains normalization/symlink behavior and empty selection.
+`SessionManager.CreationModel.cs` owns `PlanCreationModel` and `DescribeCreationModel`.
 
 `MainFileDeliveryTests` and the native nested-delivery test in `MainToolScriptTests` cover successful structured receipts, failure exclusion, destination identity and unchanged history/queue. The original-App continuous/download driver checks target filtering and native downloads; `mainHostNodeFiles.e2e.mjs` checks direct/nested receipt provenance and real staging through official CLI clients.
-
-`WaitDeclarationTests.cs` checks omission-equivalent empty placeholders through direct, unified and native ToolScript consumers, persisted effective declarations, source-free rejection, nonempty cardinality/identity checks, active and queued exec fallback behavior, schema cardinalities, and the separate legacy persisted-state validator.

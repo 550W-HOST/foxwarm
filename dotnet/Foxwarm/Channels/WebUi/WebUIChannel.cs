@@ -82,6 +82,22 @@ internal sealed partial class WebUIChannel(
                         )
                         .ExecuteAsync(context);
                 }
+                catch (HostShuttingDownException) when (!context.Response.HasStarted)
+                {
+                    // Main is stopping; the same request succeeds against the restarted Main.
+                    context.Response.Headers.RetryAfter = "5";
+                    await Results
+                        .Json(
+                            new JsonObject
+                            {
+                                ["error"] = "Main server is shutting down.",
+                                ["code"] = "MAIN_SERVER_STOPPING",
+                                ["retryable"] = true,
+                            },
+                            statusCode: 503
+                        )
+                        .ExecuteAsync(context);
+                }
                 catch (BadHttpRequestException error) when (!context.Response.HasStarted)
                 {
                     await Results
@@ -233,6 +249,7 @@ internal sealed partial class WebUIChannel(
         RegisterHistoryRoutes(app);
         RegisterTaskRoutes(app);
         RegisterTimerRoutes(app);
+        RegisterProposalRoutes(app);
         RegisterUsageRoutes(app);
         RegisterRedactionRoutes(app);
         RegisterActivityRoutes(app);
@@ -240,6 +257,7 @@ internal sealed partial class WebUIChannel(
         RegisterFileRoutes(app);
         RegisterArtifactRoutes(app);
         RegisterQuestionRoutes(app);
+        RegisterSimpleModeRoutes(app);
         RegisterApprovalRoutes(app);
         app.MapPost(
             "/api/sessions/{id}/message",
@@ -554,6 +572,30 @@ internal sealed partial class WebUIChannel(
                 {
                     return Results.Problem(error.Message, statusCode: 500);
                 }
+            }
+        );
+        // Retry now ({waitId}): the exact owner ends the retry backoff its projection named.
+        // A wait that already ended, or an unknown ID, is a no-op.
+        app.MapPost(
+            "/api/sessions/{id}/retry-now",
+            async (string id, HttpRequest request) =>
+            {
+                JsonObject? input;
+                try
+                {
+                    input = await JsonNode.ParseAsync(request.Body) as JsonObject;
+                }
+                catch (JsonException)
+                {
+                    return Results.BadRequest(new JsonObject { ["error"] = "Invalid JSON" });
+                }
+                var waitId = input is { Count: 1 } ? SessionWait.Text(input["waitId"]) : null;
+                if (waitId is null || waitId.Length > 64)
+                    return Results.BadRequest(new JsonObject { ["error"] = "Invalid waitId" });
+                var hosted = await FindRouteAsync(request, id);
+                if (hosted is null)
+                    return Results.NotFound(new JsonObject { ["error"] = "Session not found" });
+                return Results.Ok(new JsonObject { ["retried"] = hosted.RetryNow(waitId) });
             }
         );
         // A user's own queued WebUI message: change its delivery (POST {delivery}) or remove it.

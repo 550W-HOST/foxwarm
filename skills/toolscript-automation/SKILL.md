@@ -47,7 +47,7 @@ A skill listed with a `<run>` element ships its own entry script: `ctl skill run
 - Existing files defining `def main(args):` are called automatically after the source loads. Waiting runs continue from their stored snapshot, without reparsing or rewriting the source.
 - Keep the script self-contained. Imports of neighboring `.py` files are unavailable.
 - `print(...)` writes to the run's captured stdout; it does not emit a normal outer-session message.
-- Host-call failures enter the script as runtime exceptions. Catch `Exception` when a failure is recoverable.
+- Host-call failures enter the script as runtime exceptions, including a tool call that completes with an error (an unmatched `edit`, a `write` onto an existing file). The exception message is the tool's error text. Catch `Exception` when a failure is recoverable.
 
 ```python
 def read_optional(path):
@@ -126,11 +126,12 @@ Common shapes:
 | `read` on a directory | string containing a formatted directory listing |
 | `read` on an image | dictionary with image metadata and inline data |
 | `exec` | dictionary with `output`, captured `content` when available, `truncated`, `status`, completion `exitCode`, `execId` and log metadata |
-| `write` / `edit` | success string; failure raises an exception |
-| `edit` with `apply_patch` | string summarizing changed files |
+| `write` / `edit` | dictionary with the success text in `output`; failure raises an exception |
+| `edit` with `apply_patch` | dictionary whose `output` summarizes the changed files |
 | `ctl` with `tool search` | dictionary with `tools` rows (`toolId`, `kind`, `summary`, `description`; `command` and `usage` for commands; `inputSchema` unless `--no-schema`) and actual warnings when present |
 | `ctl` with another command | the native value of the tool the command runs |
 | `request_model_without_context` | dictionary containing `text` and `parts` (text and stored-image references) |
+| `request_model` | dictionary containing `text`, `toolCalls`, `message`, `usage` and `model` |
 
 Use `ctl tool search` in the normal agent loop before scripting an unfamiliar tool. Tool discovery describes inputs; it does not guarantee a uniform output schema.
 
@@ -250,6 +251,62 @@ return result
 ```
 
 Returned images become tool-result images that the session can display and access with the image tools. Reading only `result["text"]` does not return the images.
+
+### `request_model(...)`
+
+This performs one model request with a system prompt, messages and tool declarations that the script supplies. The owner session's conversation history isn't included. Tools aren't executed: the result returns the model's tool calls, and the script decides what to do with them.
+
+```python
+result = request_model(
+    [{"role": "user", "parts": [{"text": args["question"]}]}],
+    system="Answer questions about the repository. Call read_file to see a file.",
+    tools=[{
+        "name": "read_file",
+        "description": "Read a repository file.",
+        "parameters": {
+            "type": "object",
+            "properties": {"path": {"type": "string"}},
+            "required": ["path"],
+        },
+    }],
+    model="provider/model",
+)
+```
+
+- `messages` is a list in Foxwarm's message format. `role` is `user`, `model` or `tool`. `parts` holds `{"text": ...}`; in a `model` message, `{"functionCall": {"id": ..., "name": ..., "args": {...}}}`; in a `tool` message, `{"functionResponse": {"tool_use_id": ..., "name": ..., "response": {...}}}`.
+- `system` is the system prompt. Without it, the request has none.
+- `tools` lists declarations with `name`, `description` and a JSON Schema `parameters`. Without it, the model has no tools.
+- `model` selects a configured model; without it, the owner session's model is used. `effort` selects an effort level; without it, the model's default applies.
+
+The result contains:
+
+- `text`: the response text;
+- `toolCalls`: the model's tool calls, each with `id`, `name` and `args`;
+- `message`: the complete model message, including reasoning;
+- `usage`: `inputTokens`, `cachedTokens`, `outputTokens`, and `cost` when the model has pricing;
+- `model`: the model that answered.
+
+To continue the exchange, append `message` and then a `tool` message with a result for each call. Requests that extend the same messages with the same system prompt, tools and model can reuse the provider's prompt cache. Reasoning in a model message is sent back only to the model that wrote it; other models receive the message without it.
+
+```python
+messages = [{"role": "user", "parts": [{"text": args["task"]}]}]
+for step in range(8):
+    result = request_model(messages, system=args["system"], tools=args["tools"], model="provider/model")
+    messages.append(result["message"])
+    if not result["toolCalls"]:
+        return result["text"]
+    messages.append({"role": "tool", "parts": [
+        {"functionResponse": {
+            "tool_use_id": call["id"],
+            "name": call["name"],
+            "response": {"output": run_tool(call)},
+        }}
+        for call in result["toolCalls"]
+    ]})
+return "step limit reached"
+```
+
+Here `run_tool` stands for the script's own handling, for example a `call_tool("read", ...)` limited to the paths the script allows.
 
 ## Run lifecycle
 

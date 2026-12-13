@@ -17,7 +17,6 @@ import {
   readBoundedFileSamples,
 } from './boundedTextExcerpt';
 import {
-  type ProcessOperations,
   type ProcessSnapshotEntry,
 } from './processOperations';
 
@@ -156,15 +155,9 @@ export interface PersistentExecManagerOptions {
   registryPath?: string;
   nodeId?: string;
   completionDispatcher?: ExecCompletionDispatcher;
-  processOperations?: ProcessOperations;
   resolveBackend?: (providerId: string, nodeId: string) => ExecBackend;
-  processSnapshotProvider?: () => Promise<ProcessSnapshotEntry[]>;
   onRegistryIdle?: () => void;
   onTrackingExpired?: (entry: RunningExecEntry) => void;
-  /** Test seam for petname selection. Production uses crypto.randomInt. */
-  randomInt?: (maxExclusive: number) => number;
-  /** Test seam for elapsed display and completion-retention checks. Production uses Date.now. */
-  now?: () => number;
   logger?: {
     info?: (payload?: any, message?: string) => void;
     warn?: (payload?: any, message?: string) => void;
@@ -417,7 +410,7 @@ export class PersistentExecManager {
         return requested;
       }
       for (let attempt = 0; attempt < PERSISTENT_EXEC_ID_MAX_ATTEMPTS; attempt++) {
-        const candidate = generatePersistentExecPetname(this.options.randomInt);
+        const candidate = generatePersistentExecPetname();
         if (this.runningExecs.has(candidate) || this.reservedExecIds.has(candidate) || this.recentExecIds.includes(candidate)) continue;
         this.reservedExecIds.add(candidate);
         return candidate;
@@ -844,7 +837,7 @@ export class PersistentExecManager {
     const trailingNewlineLine = !partialOutput.capturedOutputWasEmpty && !partialOutput.capturedOutputEndedWithLf
       ? 'Partial output captured so far had no trailing newline.\n'
       : '';
-    const elapsed = formatExecDuration((this.options.now?.() ?? Date.now()) - entry.startedAt);
+    const elapsed = formatExecDuration((Date.now()) - entry.startedAt);
     return `Partial Output:\n${partialOutput.text}${footerSeparator}---\n${fullNotice}\n${trailingNewlineLine}${warningLine}execId: ${entry.id}\nElapsed: ${elapsed ?? 'unknown'}\n${nodeLine}${pidLine}${processTree ? `${processTree}\n` : ''}Log file: ${entry.logPath}${sizeLine}${conversionNote}`;
   }
 
@@ -870,7 +863,7 @@ export class PersistentExecManager {
   private async reconcileRunningExecs(): Promise<void> {
     await Promise.all(Array.from(this.runningExecs.values()).map(async entry => {
       if (!entry.notifyOnCompletion) return;
-      if ((this.options.now?.() ?? Date.now()) - entry.startedAt > BACKGROUND_COMPLETION_EVENT_RETENTION_MS) {
+      if ((Date.now()) - entry.startedAt > BACKGROUND_COMPLETION_EVENT_RETENTION_MS) {
         try {
           this.options.onTrackingExpired?.(entry);
           await this.removeRunningExec(entry.id);

@@ -1,6 +1,6 @@
 # Unit: WebUI interactive artifacts
 
-Files: packages/webui/src/artifacts/ArtifactView.tsx, packages/webui/src/artifacts/ChartRenderer.tsx, packages/webui/src/artifacts/ReactRenderer.tsx, packages/webui/src/artifacts/ImageRenderer.tsx, packages/webui/src/artifacts/downloads.ts, packages/webui/src/artifacts/registry.ts, packages/webui/src/artifacts/projection.ts, packages/webui/src/artifacts/sandbox.ts, packages/webui/src/artifacts/artifacts.css, packages/webui/test/artifacts.test.mjs, packages/webui/test/artifacts.e2e.mjs
+Files: packages/webui/src/artifacts/ArtifactView.tsx, packages/webui/src/artifacts/ChartRenderer.tsx, packages/webui/src/artifacts/ReactRenderer.tsx, packages/webui/src/artifacts/ImageRenderer.tsx, packages/webui/src/artifacts/downloads.ts, packages/webui/src/artifacts/registry.ts, packages/webui/src/artifacts/projection.ts, packages/webui/src/artifacts/sandbox.ts, packages/webui/src/artifacts/artifacts.css, packages/webui/test/artifacts.test.mjs
 Secondary files: packages/webui/src/components/ChatTimeline.tsx, packages/webui/src/index.css
 
 ## Purpose

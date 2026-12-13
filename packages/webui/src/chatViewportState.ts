@@ -162,10 +162,6 @@ export function storeChatViewportState(sessionId: string, state: ChatViewportSta
   viewportStateBySession.set(`${sessionId}\0${historyMode}`, state)
 }
 
-export function clearStoredChatViewportStatesForTests(): void {
-  viewportStateBySession.clear()
-}
-
 /** Opens a Session positioned at one of its messages. */
 export function openSessionAtSeq(sessionId: string, seq: number | undefined, open: (sessionId: string) => void) {
   if (seq !== undefined && Number.isSafeInteger(seq) && seq > 0) {

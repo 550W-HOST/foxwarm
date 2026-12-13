@@ -1,10 +1,10 @@
-# Unit: Image blobs, codecs, transport, and provider parts
+# Unit: Image and audio blobs, codecs, transport, and provider parts
 
-Files: `dotnet/Foxwarm/Images/HeifDecoder.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.Provider.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.cs`, `dotnet/Foxwarm/Images/ImageTokenEstimate.cs`, `dotnet/Foxwarm/Images/ImageTransport.cs`, `dotnet/Foxwarm/Images/ProviderImageDedup.cs`, `dotnet/Foxwarm/Images/RasterCodec.cs`, `dotnet/Foxwarm/Images/ImageInputPolicy.cs`, `dotnet/Foxwarm/Images/TiffMetadata.cs`
+Files: `dotnet/Foxwarm/Images/ImageBlobStore.Audio.cs`, `dotnet/Foxwarm/Images/AudioBudget.cs`, `dotnet/Foxwarm/Models/ProviderAudioParts.cs`, `dotnet/Foxwarm/Images/HeifDecoder.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.Provider.cs`, `dotnet/Foxwarm/Images/ImageBlobStore.cs`, `dotnet/Foxwarm/Images/ImageTokenEstimate.cs`, `dotnet/Foxwarm/Images/ImageTransport.cs`, `dotnet/Foxwarm/Images/ProviderImageDedup.cs`, `dotnet/Foxwarm/Images/RasterCodec.cs`, `dotnet/Foxwarm/Images/ImageInputPolicy.cs`, `dotnet/Foxwarm/Images/TiffMetadata.cs`
 
 ## Purpose
 
-Stores canonical image blobs, probes/decodes raster and HEIF data, converts API transport forms, deduplicates provider payloads, and estimates image tokens.
+Stores canonical image and audio blobs, probes/decodes raster and HEIF data, converts API transport forms, deduplicates provider payloads, and estimates image and audio tokens. Audio contracts are owned by [D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input) and [D-audio-request-budget](../threads/image-blob-lifecycle.md#d-audio-request-budget).
 
 ## Stable methods and callers
 
@@ -12,6 +12,8 @@ Stores canonical image blobs, probes/decodes raster and HEIF data, converts API 
 - Shared [native primitives](./dotnet-node-primitives.md) own `RasterImageMime.Detect`, which recognizes PNG/JPEG/WebP/GIF/BMP from at most twelve header bytes without decoding or validating the file. Native/provider file reads and hosted Responses image classification share it; hosted generation still excludes BMP.
 - `RasterCodec.Probe/Decode` and `HeifDecoder` normalize dimensions, MIME/orientation, transparency, and encoded variants.
 - `ImageTransport` registers JSON converters for image references/inline forms; `ProviderImageDedup` emits refs-only provider parts when a canonical image has already been sent; `ImageTokenEstimate` supplies bounded model cost estimates. `HydrateAsync(imageInput: false)` marks ordinary-vision parts unsupported for a text-only concrete target under [D-image-provider-image-input](../threads/image-blob-lifecycle.md#d-image-provider-image-input); `ProviderImageParts` emits the label and placeholder text.
+
+- Audio (`ImageBlobStore.Audio.cs`): `PutAudioAsync` stores a supported clip unchanged and returns its `audioRef` (container recognition and duration come from the shared [native primitive](./dotnet-node-primitives.md) `AudioClip`); `AudioAttachmentAsync` gives attachment ingress the `foxwarm-audio` descriptor and part, or null for an ordinary file; `ExternalizeMessageAsync` turns top-level audio `inlineData` and tool-result audio carriers into `audioRef` parts (tool clips get `<toolUseId>#a<n>` IDs). `HydrateAsync(audioInput:)` gives each attempt clone its label as part text and, for an audio-capable Responses leaf, attaches the bytes in `ProviderAudioParts`' weak side table; other targets get the unsupported, omitted, duplicate or unavailable reason. `AudioBudget.Apply` marks the oldest clips past the per-request budget during canonical append. `ImageTransport` exposes `audioRef` with an authenticated `apiPath` and never audio bytes; `SafeAudioMime` is the inline-playback allowlist of the blob routes. `ImageTokenEstimate` counts a clip at the target protocol's rate (Responses 10 tokens/s, others 32/s).
 
 Callers: `WebUIChannel.Images/Files`, `PersistentSessionAuthorityStore.LoadAsync` image externalization, `ProviderImageParts`, Responses/Anthropic/Completions serializers, and file delivery.
 
@@ -31,14 +33,6 @@ Model image input is limited to PNG, JPEG, WebP, GIF and HEIF, plus TIFF at ingr
 
 ## Tests
 
-`UnsupportedImageInputTests.cs` checks SVG upload as an ordinary file and retained SVG/TIFF/BMP references as provider-only file guidance across all three serializers, preserving original bytes and canonical history.
-
-`dotnet/Foxwarm.Tests/Models/GeneratedImageReplayAdmissionTests.cs` exercises normal generated output, canonical authority/Archive append, exact-concrete, alias and declared model/provider-compatible replay, foreign Responses/Completions placeholder requests after owned blob deletion, compatible-model no-send failures, and same-key protocol reconfiguration through the normal configuration owner against a loopback peer.
-
-`HostedResponsesWsImageTests.cs` additionally checks compatible-variant original-byte replay on a distinct internal-model connection and subsequent same-model chain reuse.
-
-`dotnet/Foxwarm.Tests/Models/ModelImageInputTests*.cs` covers `imageInput` inheritance/validation/model-list exposure, per-protocol serialization with the flag false and true (user, tool and legacy inline images), unread missing references, and one Session switching between text-only Completions/Anthropic/WebSocket targets, an image-capable Responses target, and a failover route whose failed text-only attempt is followed by an image-carrying capable attempt.
-
-`dotnet/Foxwarm.Tests/Images/ImageBlobStore*Tests.cs`; `ImageCodecTests.cs` (synthetic HEIF assets in `dotnet/Foxwarm.Tests/Images/Fixtures/`); `ImagePipelineTests.cs`; `ImageIdentityGuidanceTests.cs`; `ImageLegacyLifecycleTests.cs`; `VisionInputParityTests.cs` and `dotnet/Foxwarm.Tests/Fixtures/vision-input-fixture.mjs` (real rasters plus the TypeScript preflight and hydration results recorded at the final TypeScript revision) compare genuine over-byte/over-pixel images, descriptors, tool-result placement, serialization and canonical persistence.
+`ImagePipelineTests` covers original-byte identity, safe tool-carried references and state-confined legacy references. `ImageLegacyLifecycleTests` preserves an existing reference across move, fork, deletion and restart. `UnsupportedImageInputTests` verifies provider-only file fallback; `AudioClipTests` covers container recognition, durations, limits and diagnostics redaction on FFmpeg-made fixtures (`packages/shared/src/audio-fixtures`); `AudioInputTests` drives Telegram voice, `read`, the Anthropic placeholder, text redaction, the budget marker and the HTTP/WebSocket Responses bodies through real ingress against fake providers; `ImageCodecTests` uses synthetic HEIC assets for native decoding and variants. `GeneratedImageReplayAdmissionTests` exercises compatible native replay and foreign-model file guidance after loss of an original blob.
 
 The optional decode-chain build and licensing prerequisites are documented in `docs/native-image-prerequisites.md`; the helper is `dotnet/scripts/build-image-decoder.sh`.

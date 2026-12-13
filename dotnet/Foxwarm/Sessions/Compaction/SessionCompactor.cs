@@ -118,14 +118,6 @@ internal sealed partial class SessionCompactor
                     && !run.Cancellation.IsCancellationRequested;
         }
     }
-    public string? Phase
-    {
-        get
-        {
-            lock (gate)
-                return active?.Phase;
-        }
-    }
 
     public async Task DrainAsync()
     {
@@ -145,7 +137,7 @@ internal sealed partial class SessionCompactor
     {
         lock (gate)
         {
-            ClaudeRuntimeState.RequireFoxwarm(hosted, "Foxwarm context compaction");
+            ExternalRuntimeState.RequireFoxwarm(hosted, "Foxwarm context compaction");
             if (hosted.Entry.HistoryMutation)
                 return null;
             if (active is not null)
@@ -247,7 +239,7 @@ internal sealed partial class SessionCompactor
 
     private async Task<CompactAdmission> StartAsync(string? guidance, double? keepPercent, bool idle)
     {
-        ClaudeRuntimeState.RequireFoxwarm(hosted, "Foxwarm context compaction");
+        ExternalRuntimeState.RequireFoxwarm(hosted, "Foxwarm context compaction");
         if (hosted.Entry.HistoryMutation)
             throw new InvalidOperationException("Session history change is in progress.");
         using var admission = hosted.Entry.AdmitMutation();
@@ -872,7 +864,8 @@ internal sealed partial class SessionCompactor
             hosted.Id,
             modelId,
             token,
-            AgentMemory.Selection(live.AuthorityEnvelope)
+            AgentMemory.Selection(live.AuthorityEnvelope),
+            topLevel: AgentMemory.TopLevel(live.AuthorityEnvelope)
         );
     }
 }

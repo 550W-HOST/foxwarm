@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
-import { ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react'
+import { ChevronRight, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react'
 import {
   ApprovalDecisionError,
   approvalArgsText,
   approvalCheckLines,
+  approvalPlainSummary,
   approvalOriginLabel,
   approvalTargets,
   approvalTimeLeft,
@@ -67,13 +68,20 @@ function ApprovalArguments({ record, sessionId }: { record: ToolApprovalRecord; 
   )
 }
 
-/** Review and decision form for one pending tool approval. */
-export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken = 0 }: {
+/**
+ * Review and decision form for one pending tool approval. The `simple` presentation leads with
+ * a plain line and the request's own summary (or the kind of action) and keeps every technical
+ * detail behind one collapsed disclosure; the decision and its rules are the same.
+ */
+export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken = 0, simple = false, lead }: {
   record: ToolApprovalRecord
   sessionId: string
   onDecide: (body: ApprovalDecisionBody) => Promise<void>
   /** Changing a nonzero value moves keyboard focus into the form. */
   focusToken?: number
+  simple?: boolean
+  /** Simple presentation: who asks, e.g. "“Research” needs your approval". */
+  lead?: string
 }) {
   const { t } = useI18n()
   const [note, setNote] = useState('')
@@ -101,13 +109,16 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
   const origin = approvalOriginLabel(record.origin)
   const timeLeft = approvalTimeLeft(record.expiresAt, now)
   const workingDirectory = approvalWorkingDirectoryLabel(record)
-  return (
-    <div ref={rootRef} tabIndex={-1} data-approval-form={record.id} className="min-w-0 outline-none">
+  const [detailsOpen, setDetailsOpen] = useState(false)
+  useEffect(() => { setDetailsOpen(false) }, [record.id])
+  const plainSummary = approvalPlainSummary(record)
+  const details = (
+    <>
       <div className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
         <span className="font-mono text-sm font-medium text-fw-text-strong">{approvalToolLabel(record.tool)}</span>
         {record.tool.executionNode && <span className="text-xs text-fw-text-muted">{t('approvals.onNode', { node: record.tool.executionNode })}</span>}
         {origin && <span className="text-xs text-fw-text-muted">· {origin}</span>}
-        {timeLeft && <span data-approval-deadline className="ml-auto text-xs text-fw-text-muted">{timeLeft}</span>}
+        {timeLeft && !simple && <span data-approval-deadline className="ml-auto text-xs text-fw-text-muted">{timeLeft}</span>}
       </div>
       {record.summary && <div className="mt-1 line-clamp-3 whitespace-pre-wrap break-all font-mono text-xs text-fw-text">{record.summary}</div>}
       {workingDirectory && <div data-approval-cwd className="mt-0.5 min-w-0 truncate font-mono text-xs text-fw-text-muted" title={workingDirectory}>{workingDirectory}</div>}
@@ -139,13 +150,31 @@ export function ApprovalDecisionForm({ record, sessionId, onDecide, focusToken =
         </ul>
       )}
       <ApprovalArguments record={record} sessionId={sessionId} />
+    </>
+  )
+  return (
+    <div ref={rootRef} tabIndex={-1} data-approval-form={record.id} data-approval-presentation={simple ? 'simple' : undefined} className="min-w-0 outline-none">
+      {simple ? (
+        <>
+          {lead && <div data-approval-lead className="text-xs font-medium text-fw-text-muted">{lead}</div>}
+          <div className="mt-1 flex min-w-0 items-baseline gap-2">
+            <div data-approval-plain-summary className="min-w-0 flex-1 whitespace-pre-wrap break-words text-sm text-fw-text-strong">{plainSummary}</div>
+            {timeLeft && <span data-approval-deadline className="shrink-0 text-xs text-fw-text-muted">{timeLeft}</span>}
+          </div>
+          <button type="button" data-approval-details aria-expanded={detailsOpen} onClick={() => setDetailsOpen(value => !value)}
+            className="mt-2 inline-flex items-center gap-1 text-xs text-fw-text-muted hover:text-fw-text hover:underline">
+            <ChevronRight size={12} aria-hidden="true" className={detailsOpen ? 'rotate-90' : ''} />{t('approvals.plain.details')}
+          </button>
+          {detailsOpen && <div data-approval-details-body className="mt-1.5 min-w-0 rounded-md border border-fw-border-muted px-2.5 py-2">{details}</div>}
+        </>
+      ) : details}
       {record.canDecide === false ? (
         <div className="mt-3 text-xs text-fw-text-muted">{t('approvals.waitingForApprover')}</div>
       ) : (
         <>
           <label className="mt-2 block text-xs text-fw-text-muted">
-            {t('approvals.note')}
-            <textarea value={note} onChange={event => setNote(event.target.value)} rows={1} disabled={pending} placeholder={t('approvals.notePlaceholder')}
+            {simple ? t('approvals.plain.note') : t('approvals.note')}
+            <textarea value={note} onChange={event => setNote(event.target.value)} rows={1} disabled={pending} placeholder={simple ? undefined : t('approvals.notePlaceholder')}
               className="mt-1 block w-full resize-y rounded-md border border-fw-border bg-fw-surface px-2 py-1.5 text-sm text-fw-text-strong outline-none placeholder:text-fw-text-muted focus:border-fw-accent-border focus:ring-1 focus:ring-fw-focus-ring" />
           </label>
           {error && <div role="alert" className="mt-2 text-xs text-fw-danger">{error}</div>}

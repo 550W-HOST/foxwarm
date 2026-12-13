@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Foxwarm.Nodes;
 using Foxwarm.Sessions;
 using Foxwarm.ToolScript;
 
@@ -28,6 +29,7 @@ internal sealed partial class SessionToolExecutor
         return descriptor;
     }
     internal bool Programmatic => scriptScope.Value is not null;
+    internal CancellationToken ScriptShutdown { get; init; }
 
     // The gate of a ToolScript model request, in its own approval scope like a nested call: an
     // outer approval never covers it, and a wait keeps the slice's deadline and wait accounting.
@@ -156,6 +158,9 @@ internal sealed partial class SessionToolExecutor
                     effectiveDetach,
                     rootCallId
                 );
+                // The subcall's Node discovery here is the one its execution reuses.
+                var resolution = new ToolCallResolution();
+                using var calling = NodeProviderRegistry.EnterToolCall(resolution);
                 try
                 {
                     var resolved = await registry.ResolveAsync(
@@ -191,7 +196,8 @@ internal sealed partial class SessionToolExecutor
                         },
                         currentToken,
                         scriptDelivery: subCallDelivery,
-                        command: command
+                        command: command,
+                        resolution: resolution
                     );
                     if (execution.SessionMessages is { Count: > 0 } deliveries)
                         foreach (var delivery in deliveries.OfType<JsonObject>())
@@ -208,6 +214,8 @@ internal sealed partial class SessionToolExecutor
                         context.ExecPlacementObserved?.Invoke(placement);
                     if (execution.Target is { } target)
                         context.TargetObserved?.Invoke(target);
+                    if (execution.ResolvedPaths is { Count: > 0 } paths)
+                        context.PathsObserved?.Invoke(paths);
                     // Unattended and detached calls have no Session tool row; they are recorded directly.
                     if (unattended || detached)
                         sessions.Activity.RecordDirect(() =>
@@ -248,6 +256,9 @@ internal sealed partial class SessionToolExecutor
                             new ToolAuthorizationUnavailableException()
                         );
                     hosted.Entry.RequireIdentityAuthority();
+                    // A failed call raises in the script, as a Main-side failure already does.
+                    if (ToolScriptFailure(execution.Response) is { } failure)
+                        throw new ToolScriptToolFailedException(failure);
                     return await sessions.NormalizeToolScriptResultAsync(
                         execution.Response,
                         resolved.Name,
@@ -264,8 +275,9 @@ internal sealed partial class SessionToolExecutor
                     scriptScope.Value = previous;
                 }
             },
-            async (prompt, model, budget, currentToken) =>
+            async (call, budget, currentToken) =>
             {
+                var model = call.Model;
                 // An unknown model is still authorized first, under the name the script gave, so
                 // a denied slice reports its denial rather than the model error.
                 string key;
@@ -282,13 +294,21 @@ internal sealed partial class SessionToolExecutor
                 await AuthorizeModelRequestAsync(slice, sliceScope, sliceFiles, key, currentToken);
                 if (unknown is not null)
                     throw unknown;
-                return await sessions.RequestToolScriptModelAsync(
-                    hosted,
-                    prompt,
-                    key,
-                    budget,
-                    currentToken
-                );
+                return call.Conversation is { } conversation
+                    ? await sessions.RequestToolScriptConversationAsync(
+                        hosted,
+                        conversation,
+                        key,
+                        budget,
+                        currentToken
+                    )
+                    : await sessions.RequestToolScriptModelAsync(
+                        hosted,
+                        call.Prompt!,
+                        key,
+                        budget,
+                        currentToken
+                    );
             },
             async (file, budget, currentToken) =>
             {
@@ -407,6 +427,7 @@ internal sealed partial class SessionToolExecutor
             rootCall?.ScriptSource?.Node
         )
         {
+            Shutdown = ScriptShutdown,
             WaitScope = waitScope,
             Detach = detach,
             SourceSkill = skill,
@@ -446,4 +467,26 @@ internal sealed partial class SessionToolExecutor
             throw;
         }
     }
+
+    // The message a nested call's failure raises in the script, or null for a result. A failed
+    // tool reports a top-level string `error` (ToolFailure); its other top-level fields, such as a
+    // `code`, follow as JSON so the script sees every hint the model would.
+    internal static string? ToolScriptFailure(JsonNode? response)
+    {
+        if (
+            response is not JsonObject result
+            || result["error"] is not JsonValue error
+            || !error.TryGetValue<string>(out var message)
+        )
+            return null;
+        var details = new JsonObject();
+        foreach (var (key, value) in result)
+            if (key != "error")
+                details[key] = value?.DeepClone();
+        return details.Count == 0 ? message : message + "\n" + details.ToJsonString();
+    }
 }
+
+// A nested tool call that completed with a failure result. It reaches the script as RuntimeError.
+internal sealed class ToolScriptToolFailedException(string message)
+    : InvalidOperationException(message);

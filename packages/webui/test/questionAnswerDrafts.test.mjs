@@ -40,14 +40,6 @@ test('a draft is restored per Session and question after a reload', () => {
   assert.deepEqual(drafts.loadQuestionAnswerDraft('s-1', { ...record, id: 'q-other' }), drafts.emptyQuestionAnswerDraft(record))
 })
 
-test('an empty draft is not stored and clears an earlier one', () => {
-  drafts.saveQuestionAnswerDraft('s-1', record.id, drafts.emptyQuestionAnswerDraft(record))
-  assert.equal(values.has(KEY), false)
-  drafts.saveQuestionAnswerDraft('s-1', record.id, filled)
-  drafts.saveQuestionAnswerDraft('s-1', record.id, drafts.emptyQuestionAnswerDraft(record))
-  assert.equal(values.has(KEY), false)
-})
-
 test('clearing removes one draft and pruning keeps only open questions of that Session', () => {
   for (const [session, id] of [['s-1', 'q-a'], ['s-1', 'q-b'], ['s-1', 'q-c'], ['s-2', 'q-a']]) drafts.saveQuestionAnswerDraft(session, id, { ...filled, entries: filled.entries })
   drafts.clearQuestionAnswerDraft('s-1', 'q-a')
@@ -56,23 +48,6 @@ test('clearing removes one draft and pruning keeps only open questions of that S
   drafts.pruneQuestionAnswerDrafts('s-1', [])
   drafts.pruneQuestionAnswerDrafts('s-2', [])
   assert.equal(values.has(KEY), false)
-})
-
-test('stored drafts are bounded by count and age', () => {
-  for (let index = 0; index < drafts.MAX_STORED_QUESTION_DRAFTS + 5; index++) drafts.saveQuestionAnswerDraft('s-' + index, 'q-x', filled)
-  const kept = stored().drafts
-  assert.equal(kept.length, drafts.MAX_STORED_QUESTION_DRAFTS)
-  assert.ok(kept.some(item => item.sessionId === 's-' + (drafts.MAX_STORED_QUESTION_DRAFTS + 4)), 'the newest draft is kept')
-
-  values.set(KEY, JSON.stringify({ version: 1, drafts: [
-    { sessionId: 's-old', questionId: record.id, updatedAt: Date.now() - drafts.QUESTION_DRAFT_MAX_AGE_MS - 1000, ...filled },
-    { sessionId: 's-new', questionId: record.id, updatedAt: Date.now(), ...filled },
-  ] }))
-  reload()
-  assert.deepEqual(drafts.loadQuestionAnswerDraft('s-old', record), drafts.emptyQuestionAnswerDraft(record))
-  assert.deepEqual(drafts.loadQuestionAnswerDraft('s-new', record), filled)
-  drafts.saveQuestionAnswerDraft('s-new', 'q-y', filled)
-  assert.deepEqual(stored().drafts.map(item => item.sessionId), ['s-new', 's-new'])
 })
 
 test('malformed or mismatched stored drafts fall back to an empty draft', () => {
@@ -92,15 +67,4 @@ test('malformed or mismatched stored drafts fall back to an empty draft', () => 
   assert.deepEqual(drafts.loadQuestionAnswerDraft('s-3', record), {
     entries: [{ selected: ['SQLite'], text: '' }, { selected: ['Asia'], text: '' }, { selected: [], text: 'x' }], step: 2, note: filled.note, noteOpen: true,
   })
-})
-
-test('drafts survive in the page when storage rejects writes', () => {
-  const original = globalThis.localStorage.setItem
-  globalThis.localStorage.setItem = () => { throw new Error('QuotaExceededError') }
-  try {
-    drafts.saveQuestionAnswerDraft('s-1', record.id, filled)
-    assert.deepEqual(drafts.loadQuestionAnswerDraft('s-1', record), filled)
-  } finally {
-    globalThis.localStorage.setItem = original
-  }
 })

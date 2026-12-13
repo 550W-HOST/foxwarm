@@ -3,6 +3,7 @@ import Chat from './components/Chat'
 import TerminalView from './components/TerminalView'
 import HistorySearchView from './components/HistorySearchView'
 import { API_BASE_PATH } from './config'
+import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { readEmbeddedSessionLink } from './embeddedWebUi'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { useChatPreferences } from './chatPreferences'
@@ -14,17 +15,8 @@ import { FoxwarmMark } from './components/FoxwarmMark'
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
 const TasksView = lazy(() => import('./components/TasksView'))
+const ProposalsView = lazy(() => import('./components/ProposalsView'))
 const SetupView = lazy(() => import('./components/SetupView'))
-
-type WebUiSettings = { instanceName: string; tabIcon: string }
-
-function normalizeSettings(value: unknown): WebUiSettings {
-  const raw = value && typeof value === 'object' ? value as Partial<WebUiSettings> : {}
-  return {
-    instanceName: typeof raw.instanceName === 'string' ? raw.instanceName : '',
-    tabIcon: typeof raw.tabIcon === 'string' ? raw.tabIcon : '',
-  }
-}
 
 function PopupLeafFallback({ label }: { label: string }) {
   return <div className="flex h-full items-center justify-center bg-fw-canvas text-sm text-fw-text-muted">Loading {label}…</div>
@@ -33,14 +25,14 @@ function PopupLeafFallback({ label }: { label: string }) {
 export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }) {
   useTheme()
   const preferences = useChatPreferences()
-  const [settings, setSettings] = useState<WebUiSettings>({ instanceName: '', tabIcon: '' })
+  const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
 
   const navigate = useCallback((next: FoxwarmPopupTarget) => {
     window.location.assign(makeFoxwarmPopupUrl(window.location.href, next).toString())
   }, [])
 
   const framed = useSyncExternalStore(subscribeWindowFrame, windowFrameActive, () => false)
-  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
+  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
 
   useEffect(() => {
     document.title = `${title} · Foxwarm`
@@ -62,24 +54,12 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     const response = await fetch(`${API_BASE_PATH}/webui/settings`)
     if (!response.ok) return
     const data = await response.json().catch(() => ({}))
-    setSettings(normalizeSettings(data?.settings))
+    setSettings(normalizeWebUiBranding(data?.settings))
   }, [])
 
   useEffect(() => {
     if (target.kind === 'setup') void fetchSettings()
   }, [fetchSettings, target.kind])
-
-  const saveSetting = async (field: 'instanceName' | 'tabIcon', value: string) => {
-    const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ [field]: value }),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(data?.error || `Failed to save ${field === 'instanceName' ? 'instance name' : 'tab icon'}`)
-    const normalized = normalizeSettings(data?.settings)
-    setSettings(current => ({ ...current, [field]: normalized[field] }))
-  }
 
   const openCommit = (commit: CodeCommitTarget) => {
     window.open(
@@ -111,6 +91,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
         onShowUsageBadgeChange={preferences.setShowUsageBadge}
         onShowUserMessageMetadataChange={preferences.setShowUserMessageMetadata}
         onOpenModelSettings={() => navigate({ kind: 'setup' })}
+        onOpenSession={sessionId => navigate({ kind: 'chat', sessionId })}
         onOpenCodeCommit={openCommit}
       />
     )
@@ -120,6 +101,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section="nodes" onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'tasks') {
     content = <Suspense fallback={<PopupLeafFallback label="Tasks" />}><TasksView onOpenSession={(sessionId) => navigate({ kind: 'chat', sessionId })} /></Suspense>
+  } else if (target.kind === 'proposals') {
+    content = <Suspense fallback={<PopupLeafFallback label="Proposals" />}><ProposalsView onOpenSession={(sessionId) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'logs') {
     content = <Suspense fallback={<PopupLeafFallback label="Logs" />}><LogsView /></Suspense>
   } else if (target.kind === 'search') {
@@ -135,8 +118,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
       <Suspense fallback={<PopupLeafFallback label="Setup" />}>
         <SetupView
           webUiSettings={settings}
-          onInstanceNameChange={(value) => saveSetting('instanceName', value)}
-          onTabIconChange={(value) => saveSetting('tabIcon', value)}
+          onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setSettings)}
+          onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setSettings)}
         />
       </Suspense>
     )

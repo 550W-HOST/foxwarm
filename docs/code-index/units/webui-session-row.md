@@ -1,6 +1,6 @@
 # Unit: webui-session-row
 
-Files: packages/webui/src/components/SessionRowContent.tsx, packages/webui/src/sessionListDensity.ts, packages/webui/src/sessionListFields.ts, packages/webui/src/sessionNode.ts, packages/webui/test/sessionListDensity.test.mjs, packages/webui/test/sessionListFields.test.mjs, packages/webui/test/sessionListDensity.e2e.mjs
+Files: packages/webui/src/components/SessionRowContent.tsx, packages/webui/src/sessionListDensity.ts, packages/webui/src/sessionListFields.ts, packages/webui/src/sessionNode.ts
 
 ## Purpose
 
@@ -22,6 +22,7 @@ Owns Session row presentation across Normal (compact) and Detailed densities, in
 - Normal (compact) rows render a single-line title, Agent tag, question badge, archived/unread/remote-node markers, descendant busy indicator, and canonical runtime status dot/spinner.
 - Detailed rows render three fixed parts: Title line (with relative last-activity time via `formatRelativeTime` ([WebUI i18n](./webui-i18n.md))), Status line (fixed priority, shown by default and hideable with the `Status` toggle, omitted when empty), and Field line (user-selectable fields in fixed order, separated by `·`, truncated from the end at narrow widths, omitted when no enabled field has content). A row with children leads the Field line with its children control, otherwise the Status line, otherwise the title line ([D-webui-session-list-detailed-rows](#d-webui-session-list-detailed-rows)).
 - Detailed rows are compact: 6px vertical padding, an 18px title line, 15px Status and Field lines (a three-line row is 60px in the default theme) and the 2px inter-row gap of Normal rows. Themes that set their own small-text line height (console treatment) may add a pixel per line. Tree connectors meet the middle of the title line (15px).
+- The Agent tag (`agentTag: {id, label}`) shows the Agent's display name, else its ID, with a tooltip naming both, and `data-session-agent-tag=<id>`; the mobile row's Agent line takes the same name (`agentName`). Which rows carry a tag is [D-webui-session-list-agent-tags](./webui-session-list.md#d-webui-session-list-agent-tags).
 - The drag overlay renders the same `SessionRowContent` with `preview={true}`, preserving density, title, Agent tag, status line/markers, and Detailed field selection (with a non-interactive children summary) without `data-session-*` hooks.
 - Both density and Detailed field preferences stay browser-local (no backend writes) and fall back to defaults on missing, malformed, or blocked `localStorage`.
 
@@ -29,7 +30,7 @@ Owns Session row presentation across Normal (compact) and Detailed densities, in
 
 ### D-webui-session-list-density
 
-[2026-09-15; updated 2026-09-25] Sidebar Normal density is the default single-line presentation with retained tree controls and accessible canonical runtime-status indicators in semantic theme colors; Detailed renders the multi-line layout ([D-webui-session-list-detailed-rows](#d-webui-session-list-detailed-rows)). The existing browser-local storage key (`foxwarm_session_list_compact_v1`) and explicit `true`/`false` meanings remain unchanged, while missing/invalid/unavailable storage selects Normal. Density changes presentation only: order, parent relationships, selection, unread attention, context menus, and mobile touch behavior keep their existing authority. `sessionListDensity.e2e.mjs` mounts the real list in an isolated synthetic browser fixture and covers defaults, persistence/synchronization, runtime states, shared Normal/Detailed/rail/timeline busy rings versus waiting/unread dots, stepped animation and reduced motion, themes, tree controls, search/order independence, row drop targets, and coarse-pointer affordances without live backend data.
+[2026-09-15; updated 2026-09-25] Sidebar Normal density is the default single-line presentation with retained tree controls and accessible canonical runtime-status indicators in semantic theme colors; Detailed renders the multi-line layout ([D-webui-session-list-detailed-rows](#d-webui-session-list-detailed-rows)). The existing browser-local storage key (`foxwarm_session_list_compact_v1`) and explicit `true`/`false` meanings remain unchanged, while missing/invalid/unavailable storage selects Normal. Density changes presentation only: order, parent relationships, selection, unread attention, context menus, and mobile touch behavior keep their existing authority.
 
 ### D-webui-session-list-detailed-rows
 

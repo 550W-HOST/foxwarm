@@ -16,6 +16,7 @@ Main-owned [authorization forests](../behaviors/nodes-workspaces-and-permissions
 - [.NET Node core library](../units/dotnet-node-core.md) — the embeddable Node core under the CLI and other host executables, and its host options.
 - [Node app shared layer](../units/node-app-shared.md) — the UI-neutral layer of the Foxwarm Node desktop apps: pairing links, settings, connection-state presentation, en/zh-CN strings and the controller over the Node core.
 - [Foxwarm Node for Windows](../units/node-app-windows.md) — the NativeAOT tray app, its Windows integration, per-user installer and qualification.
+- [Node app desktop tools](../units/node-app-desktop.md) — `desktop_status`, `desktop_screenshot` and `desktop_action`: the host-tool seam, frames and coordinates, validated serialized input, the Allow desktop control toggle and the Windows driver.
 - [Foxwarm Node for macOS](../units/node-app-macos.md) — the NativeAOT menu-bar app bundle, its LaunchAgent, login-shell environment, Uninstall item, zip and qualification.
 - [Native CLI interactive entry](../units/dotnet-cli-interactive.md) — explicit console mode with bounded Session history/message input and ordinary-tool approval.
 - [Managed browser host](../units/browser-host.md) — hidden `browser_*` capabilities hosted by Main on `master` and by the CLI Node on its own Node, backed by one JavaScript host.

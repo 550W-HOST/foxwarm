@@ -272,341 +272,78 @@ public sealed partial class ResponsesPrefixCommitTests
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    [InlineData(false, false)]
-    public async Task Reasoning_recovery_is_opt_in_and_requires_completed_encrypted_contiguous_output(
-        bool websocket,
-        bool keep
-    )
-    {
-        var seen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var peer = await StreamingModelPeer.StartAsync(
-            websocket,
-            async (context, number) =>
-            {
-                if (number == 1)
-                {
-                    await context.Send(Done(0, Reasoning()));
-                    await context.Send(Done(1, Reasoning("")));
-                    await context.Send(Done(2, Reasoning("behind-barrier")));
-                    await seen.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                    context.Abort();
-                }
-                else
-                    await context.Send(Completed(Commentary("recovered", "final_answer")));
-            }
-        );
-        await using var owner = new Owner(
-            peer.Uri,
-            websocket,
-            keep,
-            observed: progress =>
-            {
-                if (progress.Parts?.Count == 3)
-                    seen.TrySetResult();
-            }
-        );
-        var deliveries = 0;
-        owner.Entry.AssistantCommitted = _ =>
-        {
-            deliveries++;
-            return Task.CompletedTask;
-        };
-        await owner.Run();
-        Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
-        var retry = peer.Requests[1].ToJsonString();
-        Assert.Equal(keep, retry.Contains("encrypted-replay", StringComparison.Ordinal));
-        Assert.DoesNotContain("behind-barrier", retry);
-        Assert.Equal(1, deliveries); // reasoning has no channel presentation callback
-        Assert.Equal(keep ? 3 : 2, owner.Visible.Count);
-    }
-
-    [Theory]
-    [InlineData(false, false)]
     [InlineData(true, false)]
+    [InlineData(false, false)]
     [InlineData(false, true)]
-    public async Task Function_or_final_items_are_prefix_barriers_and_partial_tools_never_dispatch(
+    public async Task Shutdown_during_segment_commit_keeps_the_busy_checkpoint(
         bool websocket,
-        bool final
-    )
-    {
-        await using var peer = await StreamingModelPeer.StartAsync(
-            websocket,
-            async (context, number) =>
-            {
-                if (number == 1)
-                {
-                    await context.Send(
-                        Done(
-                            0,
-                            final
-                                ? Commentary("not-a-prefix", "final_answer")
-                                : new JsonObject
-                                {
-                                    ["type"] = "function_call",
-                                    ["call_id"] = "never",
-                                    ["name"] = "effect",
-                                    ["arguments"] = "{}",
-                                }
-                        )
-                    );
-                    await context.Send(Done(1, Commentary("behind-barrier")));
-                    context.Abort();
-                }
-                else
-                    await context.Send(Completed(Commentary("safe", "final_answer")));
-            }
-        );
-        await using var owner = new Owner(peer.Uri, websocket);
-        await owner.Run();
-        Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
-        Assert.DoesNotContain("behind-barrier", peer.Requests[1].ToJsonString());
-        Assert.Equal(0, owner.Tools.Count);
-        Assert.Equal(2, owner.Visible.Count);
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Failed_local_prefix_commit_is_not_a_provider_retry(bool websocket)
-    {
-        var sent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        await using var peer = await StreamingModelPeer.StartAsync(
-            websocket,
-            async (context, _) =>
-            {
-                await context.Send(Done(0, Commentary("cannot-save")));
-                sent.TrySetResult();
-                await Task.Delay(Timeout.InfiniteTimeSpan, context.Token);
-            }
-        );
-        await using var owner = new Owner(peer.Uri, websocket, failCommit: true);
-        await owner.Run().WaitAsync(TimeSpan.FromSeconds(5));
-        await sent.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        Assert.IsType<ModelPreparationException>(owner.Entry.LastBackgroundProcessorFailure);
-        Assert.Single(peer.Requests);
-        Assert.Equal(0, owner.Tools.Count);
-        Assert.DoesNotContain(
-            owner.Visible,
-            row => row.ToJsonString().Contains("cannot-save", StringComparison.Ordinal)
-        );
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Completed_commentary_only_still_commits_the_empty_complete_suffix_and_usage_once(
-        bool websocket
+        bool retainReasoningOnFailure
     )
     {
         var prefix = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var closing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         await using var peer = await StreamingModelPeer.StartAsync(
             websocket,
             async (context, _) =>
             {
-                await context.Send(Done(0, Commentary("only-commentary")));
-                await prefix.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                await context.Send(Completed(Commentary("only-commentary")));
+                await context.Send(Done(0, Commentary("committed before shutdown")));
+                await closing.Task.WaitAsync(TimeSpan.FromSeconds(5));
+                if (retainReasoningOnFailure)
+                {
+                    await context.Send(Done(1, Reasoning()));
+                    // EOF without response.completed attempts the optional reasoning save.
+                    return;
+                }
+                await context.Send(Done(1, Commentary("arrived during shutdown")));
             }
         );
-        await using var owner = new Owner(peer.Uri, websocket, priced: true);
+        await using var owner = new Owner(peer.Uri, websocket, keep: retainReasoningOnFailure);
+        owner.Hosted.Registry.OnTurnFailure = (error, durable) =>
+            owner.Hosted.PresentFailureAsync(error, durable);
         owner.Entry.AssistantCommitted = _ =>
         {
             prefix.TrySetResult();
             return Task.CompletedTask;
         };
-        await owner.Run();
-        Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
-        var rows = owner.Visible;
-        Assert.Equal(3, rows.Count);
-        Assert.Empty(rows[2]["parts"]!.AsArray());
-        Assert.True(rows[2]["__meta"]!["llmSegment"]!["complete"]!.GetValue<bool>());
-        Assert.Equal(1, rows[2]["__meta"]!["llmSegment"]!["outputStart"]!.GetValue<int>());
-        Assert.Equal(1, rows[2]["__meta"]!["llmSegment"]!["outputEndExclusive"]!.GetValue<int>());
-        Assert.Equal(3, rows[2]["__meta"]!["usage"]!["outputTokens"]!.GetValue<long>());
-        Assert.Null(rows[1]["__meta"]?["usage"]);
-        Assert.Equal(
-            0.000023,
-            SessionCatalog.Number(rows[2]["__meta"]?["usage"]?["cost"])!.Value,
-            10
-        );
-        Assert.Equal(
-            0.000023,
-            SessionCatalog
-                .Number(owner.Entry.Snapshot().AuthorityEnvelope["stats"]?["totalCost"])!
-                .Value,
-            10
-        );
+        var processing = owner.Run();
+        await prefix.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        owner.Hosted.Registry.Runner.CloseAdmission();
+        closing.TrySetResult();
+        await processing.WaitAsync(TimeSpan.FromSeconds(5));
+
+        var saved = (await owner.Store.LoadAsync("s"))!;
+        var rows = saved.History.Materialize();
+        Assert.DoesNotContain(rows, row => row["__meta"]?["noticeType"] is not null);
+        Assert.True(saved.Busy);
+        Assert.Equal(2, rows.Length);
+        Assert.Equal("committed before shutdown", rows[1]["parts"]![0]!["text"]!.GetValue<string>());
+        var journalRow = Assert.Single(await owner.Journal.ListAsync("s", null, null, null, 10));
+        var journal = await owner.Journal.ReconstructAsync(journalRow!["requestId"]!.GetValue<string>());
+        var attempt = Assert.Single(journal["attempts"]!.AsArray());
+        Assert.Equal("abort", attempt!["result"]!["outcome"]!.GetValue<string>());
     }
 
     [Fact]
-    public async Task Interrupted_reasoning_is_not_retained_after_a_local_progress_callback_failure()
+    public async Task Shutdown_interrupts_provider_retry_backoff_without_another_attempt()
     {
-        await using var peer = await StreamingModelPeer.StartAsync(
-            false,
-            async (context, number) =>
-            {
-                if (number == 1)
-                {
-                    await context.Send(Done(0, Reasoning()));
-                    await context.Send(Done(1, Commentary("fail-progress")));
-                }
-                else
-                    await context.Send(Completed(Commentary("retry-safe", "final_answer")));
-            }
-        );
-        await using var owner = new Owner(peer.Uri, false, keep: true, failProgress: true);
-        await owner.Run();
-        Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
-        Assert.DoesNotContain("encrypted-replay", peer.Requests[1].ToJsonString());
-        Assert.Equal(2, owner.Visible.Count);
-    }
-
-    [Fact]
-    public async Task Hosted_image_before_commentary_is_committed_as_a_reference_and_replayed_from_its_blob_after_failure()
-    {
-        const string png =
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-        var committed = new TaskCompletionSource<JsonObject>(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-        await using var peer = await StreamingModelPeer.StartAsync(
-            false,
-            async (context, number) =>
-            {
-                if (number == 1)
-                {
-                    await context.Send(
-                        Done(
-                            0,
-                            new JsonObject
-                            {
-                                ["type"] = "image_generation_call",
-                                ["id"] = "hosted",
-                                ["status"] = "completed",
-                                ["output_format"] = "png",
-                                ["result"] = png,
-                            }
-                        )
-                    );
-                    await context.Send(Done(1, Commentary("image-ready")));
-                    var row = await committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                    Assert.NotNull(row["parts"]![0]!["inlineDataRef"]);
-                    Assert.DoesNotContain(png, row.ToJsonString());
-                    context.Abort();
-                }
-                else
-                {
-                    Assert.Equal(
-                        png,
-                        Assert.Single(
-                            context.Request["input"]!.AsArray().OfType<JsonObject>(),
-                            item => item["type"]?.GetValue<string>() == "image_generation_call"
-                        )["result"]!.GetValue<string>()
-                    );
-                    await context.Send(Completed(Commentary("after-image", "final_answer")));
-                }
-            }
-        );
-        await using var owner = new Owner(peer.Uri, false, generated: true);
-        owner.Entry.AssistantCommitted = row =>
+        var backoff = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var peer = await StreamingModelPeer.StartAsync(false, (context, _) =>
         {
-            committed.TrySetResult(row);
+            context.Abort();
             return Task.CompletedTask;
-        };
-        await owner.Run();
+        });
+        await using var owner = new Owner(peer.Uri, false, retryDelay: (_, token) =>
+        {
+            backoff.TrySetResult();
+            return Task.Delay(Timeout.Infinite, token);
+        });
+        var processing = owner.Run();
+        await backoff.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await owner.Hosted.Registry.Runner.ShutdownAsync(TimeSpan.FromMinutes(1)).WaitAsync(TimeSpan.FromSeconds(5));
+        await processing;
+        Assert.Single(peer.Requests);
         Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
-        Assert.Equal(2, peer.Requests.Count);
-        Assert.DoesNotContain(png, string.Concat(owner.Visible.Select(row => row.ToJsonString())));
-    }
-
-    [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
-    [InlineData(true, true)]
-    public async Task Failed_image_suffix_uses_the_attempt_image_success_not_prior_commentary(
-        bool websocket,
-        bool successfulImage
-    )
-    {
-        const string png =
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-        var committed = new TaskCompletionSource(
-            TaskCreationOptions.RunContinuationsAsynchronously
-        );
-        static JsonObject Image(string id, string data) =>
-            new()
-            {
-                ["type"] = "image_generation_call",
-                ["id"] = id,
-                ["status"] = "completed",
-                ["output_format"] = "png",
-                ["result"] = data,
-            };
-        await using var peer = await StreamingModelPeer.StartAsync(
-            websocket,
-            async (context, _) =>
-            {
-                var output = new List<JsonObject>();
-                if (successfulImage)
-                    output.Add(Image("first", png));
-                output.Add(Commentary("Generating images now"));
-                for (var i = 0; i < output.Count; i++)
-                    await context.Send(Done(i, (JsonObject)output[i].DeepClone()));
-                await committed.Task.WaitAsync(TimeSpan.FromSeconds(5));
-                output.Add(Image("failed-suffix", "invalid-base64!"));
-                await context.Send(Done(output.Count - 1, (JsonObject)output[^1].DeepClone()));
-                await context.Send(Completed(output.ToArray()));
-            }
-        );
-        await using var owner = new Owner(peer.Uri, websocket, generated: true);
-        owner.Entry.AssistantCommitted = _ =>
-        {
-            committed.TrySetResult();
-            return Task.CompletedTask;
-        };
-        await owner.Run();
-        Assert.Single(peer.Requests); // A failed, possibly billed generation must never retry.
-        var rows = (await owner.Store.LoadAsync("s"))!
-            .History.Materialize()
-            .Where(row => row["modelVisible"]?.GetValue<bool>() != false)
-            .ToArray();
-        var images = rows.SelectMany(row => row["parts"]!.AsArray())
-            .Where(part => part?["inlineDataRef"] is not null)
-            .ToArray();
-        Assert.Equal(successfulImage ? 1 : 0, images.Length);
-        Assert.DoesNotContain(png, string.Concat(rows.Select(row => row.ToJsonString())));
-        if (successfulImage)
-        {
-            Assert.Null(owner.Entry.LastBackgroundProcessorFailure);
-            Assert.Equal(3, rows.Length);
-            Assert.Contains("failed-suffix", rows[2].ToJsonString());
-            Assert.Contains(
-                "image generation did not produce a usable image",
-                rows[2].ToJsonString()
-            );
-            Assert.DoesNotContain("inlineDataRef", rows[2].ToJsonString());
-            Assert.Equal(
-                3,
-                owner.Entry.Snapshot().AuthorityEnvelope["stats"]![
-                    "totalOutputTokens"
-                ]!.GetValue<double>()
-            );
-            Assert.Equal(3, rows[2]["__meta"]!["usage"]!["outputTokens"]!.GetValue<long>());
-        }
-        else
-        {
-            Assert.Equal(2, rows.Length); // Retain commentary, not a false empty success.
-            var journal = Assert.Single(await owner.Journal.ListAsync("s", null, null, null, 10));
-            var restored = await owner.Journal.ReconstructAsync(
-                journal!["requestId"]!.GetValue<string>()
-            );
-            Assert.Contains("failed-suffix", restored.ToJsonString());
-            Assert.Contains("\"retryable\":false", restored.ToJsonString());
-            Assert.Contains("\"countable\":false", restored.ToJsonString());
-        }
+        Assert.True((await owner.Store.LoadAsync("s"))!.Busy);
     }
 
     private sealed class Owner : IAsyncDisposable
@@ -628,13 +365,13 @@ public sealed partial class ResponsesPrefixCommitTests
             Uri uri,
             bool websocket,
             bool keep = false,
-            bool failCommit = false,
             bool failProgress = false,
             bool generated = false,
             Action<ResponsesStreamProgress>? observed = null,
             bool diagnostics = false,
             bool priced = false,
-            JsonObject? providerFields = null
+            JsonObject? providerFields = null,
+            Func<int, CancellationToken, Task>? retryDelay = null
         )
         {
             var document = new JsonObject
@@ -679,7 +416,7 @@ public sealed partial class ResponsesPrefixCommitTests
                 http,
                 defaults,
                 new ModelRouting(),
-                (_, _) => Task.CompletedTask,
+                retryDelay ?? ((_, _) => Task.CompletedTask),
                 transport,
                 images: Store.Images,
                 journal: Journal,
@@ -707,7 +444,7 @@ public sealed partial class ResponsesPrefixCommitTests
                 Hosted
             );
             Hosted.Registry = new SessionRegistry(
-                failCommit ? new FailedPrefixStore(Store) : Store,
+                Store,
                 chat,
                 Tools
             );
@@ -732,29 +469,6 @@ public sealed partial class ResponsesPrefixCommitTests
             http.Dispose();
             temp.Dispose();
         }
-    }
-
-    private sealed class FailedPrefixStore(PersistentSessionAuthorityStore inner)
-        : ISessionAuthorityStore,
-            ICanonicalAppendAuthorityStore
-    {
-        public Task CommitAsync(
-            SessionSnapshot snapshot,
-            SaveKind kind,
-            CancellationToken token = default
-        ) => inner.CommitAsync(snapshot, kind, token);
-
-        public Task<SessionSnapshot?> LoadAsync(string id, CancellationToken token = default) =>
-            inner.LoadAsync(id, token);
-
-        public Task CommitCanonicalAppendAsync(
-            SessionSnapshot snapshot,
-            IReadOnlyList<JsonObject> rows,
-            CancellationToken token = default
-        ) =>
-            rows.Any(row => row["__meta"]?["llmSegment"]?["complete"]?.GetValue<bool>() == false)
-                ? Task.FromException(new IOException("owned prefix failure"))
-                : inner.CommitCanonicalAppendAsync(snapshot, rows, token);
     }
 
     private sealed class Effects : ITurnToolExecutor

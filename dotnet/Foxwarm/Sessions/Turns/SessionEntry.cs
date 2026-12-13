@@ -17,11 +17,7 @@ public sealed class SessionEntry
     private int bestEffortFailures;
     private int postCommitNotificationFailures;
     private int backgroundProcessorFailures;
-    private Exception? lastPostCommitNotificationFailure;
     private Exception? lastBackgroundProcessorFailure;
-    private readonly TaskCompletionSource<Exception> backgroundProcessorFailureSignal = new(
-        TaskCreationOptions.RunContinuationsAsynchronously
-    );
 
     private Exception? identityUnavailable;
 
@@ -69,9 +65,13 @@ public sealed class SessionEntry
     /// <summary>Who started the current turn: the latest committed input that names a starter.</summary>
     internal ToolEffectInitiator? ActivityInitiator { get; set; }
     internal Func<Task>? TurnStopped { get; set; }
+
+    /// <summary>Runs after a turn's release committed the <c>llm-failed</c> state.</summary>
+    internal Func<Task>? TurnFailed { get; set; }
     internal Func<JsonObject, Task>? AssistantCommitted { get; set; }
     internal Func<Foxwarm.Models.ModelRetryEvent, bool, bool, Task>? RetryPresented { get; set; }
     internal Func<IDisposable>? MutationAdmission { get; set; }
+    internal Func<IDisposable>? InputAdmission { get; set; }
 
     internal IDisposable? AdmitMutation()
     {
@@ -102,20 +102,15 @@ public sealed class SessionEntry
         return scope;
     }
 
-    internal static void DetachTurnScope() => currentTurn.Value = null;
-
     internal bool CanSettleDuringShutdown =>
         currentTurn.Value is { Active: true } scope && ReferenceEquals(scope.Entry, this);
 
     public SessionState State { get; }
     public SessionSaveLane SaveLane { get; }
-    public object StateGate => stateGate;
     public int BestEffortFailureCount => Volatile.Read(ref bestEffortFailures);
     public int ProcessorClaimCount => Volatile.Read(ref processorClaimCount);
     public int PostCommitNotificationFailureCount =>
         Volatile.Read(ref postCommitNotificationFailures);
-    public Exception? LastPostCommitNotificationFailure =>
-        Volatile.Read(ref lastPostCommitNotificationFailure);
     public int BackgroundProcessorFailureCount => Volatile.Read(ref backgroundProcessorFailures);
     public Exception? LastBackgroundProcessorFailure =>
         Volatile.Read(ref lastBackgroundProcessorFailure);
@@ -145,9 +140,8 @@ public sealed class SessionEntry
     internal void RecordBestEffortFailure(Exception error) =>
         Interlocked.Increment(ref bestEffortFailures);
 
-    internal void RecordPostCommitNotificationFailure(Exception error)
+    internal void RecordPostCommitNotificationFailure()
     {
-        Volatile.Write(ref lastPostCommitNotificationFailure, error);
         Interlocked.Increment(ref postCommitNotificationFailures);
     }
 
@@ -155,11 +149,7 @@ public sealed class SessionEntry
     {
         Volatile.Write(ref lastBackgroundProcessorFailure, error);
         Interlocked.Increment(ref backgroundProcessorFailures);
-        backgroundProcessorFailureSignal.TrySetResult(error);
     }
-
-    public Task<Exception> WaitForBackgroundProcessorFailureAsync() =>
-        backgroundProcessorFailureSignal.Task;
 
     internal bool HistoryMutation => Volatile.Read(ref historyMutation) != 0;
 
@@ -190,6 +180,7 @@ public sealed class SessionEntry
 
     public bool TryClaimProcessor()
     {
+        using var input = InputAdmission?.Invoke();
         using var admission = AdmitMutation();
         return TryClaimAdmittedProcessor();
     }
@@ -282,27 +273,6 @@ public sealed class SessionEntry
             return true;
         }
     }
-
-    internal bool ReleaseBusy()
-    {
-        lock (stateGate)
-        {
-            if (!State.Busy && State.BusyStartedAt is null)
-                return false;
-            State.Busy = false;
-            State.BusyStartedAt = null;
-            State.RequestToken = null;
-            return true;
-        }
-    }
-
-    public CancellationHandle RegisterCancellationForTest(CancellationTokenSource source) =>
-        RegisterCancellation(source)
-        ?? throw new InvalidOperationException("Cancellation registration was not created.");
-
-    public void ClearCancellationForTest(CancellationHandle handle) => ClearCancellation(handle);
-
-    public void SetStoppingForTest(bool value) => WithState(state => state.Stopping = value);
 
     internal CancellationHandle? RegisterCancellation(CancellationTokenSource source)
     {
@@ -403,18 +373,6 @@ public sealed class SessionEntry
         }
     }
 
-    public CancellationHandle? TakeCancellationForTest() => BeginStop();
-
-    internal IReadOnlyList<QueueItem> TakeAllQueueForStop()
-    {
-        lock (stateGate)
-        {
-            var items = State.Queue.Select(item => item.CloneItem()).ToArray();
-            State.Queue.Clear();
-            return items;
-        }
-    }
-
     // Scheduling seam after the successful canonical save and before its append-owned notification.
     internal Func<Task>? BeforeCanonicalNotification { get; set; }
 
@@ -430,9 +388,9 @@ public sealed class SessionEntry
         {
             Committed?.Invoke(snapshot);
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            RecordPostCommitNotificationFailure(error);
+            RecordPostCommitNotificationFailure();
         }
     }
 
@@ -451,9 +409,9 @@ public sealed class SessionEntry
             else
                 Committed?.Invoke(snapshot);
         }
-        catch (Exception error)
+        catch (Exception)
         {
-            RecordPostCommitNotificationFailure(error);
+            RecordPostCommitNotificationFailure();
         }
     }
 }

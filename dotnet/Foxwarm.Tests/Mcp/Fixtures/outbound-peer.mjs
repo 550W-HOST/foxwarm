@@ -21,6 +21,16 @@ const record = event => {
 await record({ kind: 'process' });
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2nS0AAAAASUVORK5CYII=';
 const text = value => ({ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) });
+// A 0.1 s, 8 kHz, 8-bit mono PCM WAV of silence.
+function wav() {
+  const samples = 800;
+  const bytes = Buffer.alloc(44 + samples, 0x80);
+  bytes.write('RIFF', 0); bytes.writeUInt32LE(36 + samples, 4); bytes.write('WAVEfmt ', 8);
+  bytes.writeUInt32LE(16, 16); bytes.writeUInt16LE(1, 20); bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(8000, 24); bytes.writeUInt32LE(8000, 28); bytes.writeUInt16LE(1, 32); bytes.writeUInt16LE(8, 34);
+  bytes.write('data', 36); bytes.writeUInt32LE(samples, 40);
+  return bytes.toString('base64');
+}
 function result(kind) {
   const structured = { b: [2, null], a: 1 };
   switch (kind) {
@@ -37,12 +47,13 @@ function result(kind) {
     case 'meta': return { content: [text(structured)], structuredContent: structured, _meta: { retained: true } };
     case 'error': return { content: [text(structured)], structuredContent: structured, isError: true };
     case 'audio': return { content: [{ type: 'audio', data: 'AA==', mimeType: 'audio/wav' }, text('audio remains data')] };
+    case 'wav': return { content: [text('a short clip'), { type: 'audio', data: wav(), mimeType: 'audio/wav' }] };
     case 'resource': return { content: [{ type: 'resource', resource: { uri: 'data:application/octet-stream;base64,AA==', mimeType: 'application/octet-stream', blob: 'AA==' } }] };
     case 'image': return { content: [text('pixels and explanation'), { type: 'image', data: png, mimeType: 'image/png', annotations: { audience: ['assistant'] }, _meta: { imageNote: 'retained' } }], _meta: { note: 'mixed' } };
     default: return { content: [text({ kind })] };
   }
 }
-function peer(id, authorization = "", transport, notifications = false, delayedList = false) {
+function peer(id, authorization = "", transport, notifications = false, delayedList = false, pagedList = false) {
   const invalidResults = new Map();
   if (transport) {
     const send = transport.send.bind(transport);
@@ -60,11 +71,17 @@ function peer(id, authorization = "", transport, notifications = false, delayedL
     };
   }
   const server = new Server({ name: 'outbound-qualification-peer', version: '1' }, { capabilities: { tools: {}, ...(notifications ? { experimental: { 'foxwarm/session-notifications': { version: 1 } } } : {}) } });
-  server.setRequestHandler(ListToolsRequestSchema, async () => {
+  server.setRequestHandler(ListToolsRequestSchema, async ({ params }) => {
     await record({ kind: 'list', id });
     if (delayedList && !delayedListUsed) {
       delayedListUsed = true;
       await new Promise(resolve => setTimeout(resolve, 61000));
+    }
+    if (pagedList) {
+      const tool = name => ({ name, inputSchema: { type: 'object' } });
+      return params?.cursor === 'second'
+        ? { tools: [tool('second_page')] }
+        : { tools: [tool('first_page')], nextCursor: 'second' };
     }
     return { tools: ['probe', 'result', 'hold', 'fail'].map(name => ({ name, description: 'Synthetic outbound qualification', inputSchema: { type: 'object', additionalProperties: true } })).concat(authorization ? [{ name: 'unsafe_descriptor', description: authorization, inputSchema: { type: 'object' } }] : []) };
   });
@@ -172,7 +189,7 @@ if (mode === 'stdio') {
       if (!bound && req.method === 'POST' && body?.method === 'initialize') {
         const session = randomUUID();
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: () => session });
-        const server = peer(session, url.searchParams.get("descriptorSecret") ?? req.headers.authorization ?? "", transport, url.searchParams.has('notifications'), url.searchParams.has('delayedList'));
+        const server = peer(session, url.searchParams.get("descriptorSecret") ?? req.headers.authorization ?? "", transport, url.searchParams.has('notifications'), url.searchParams.has('delayedList'), url.searchParams.has('pagedList'));
         bound = { transport, server };
         connections.set(session, bound);
         await server.connect(transport);

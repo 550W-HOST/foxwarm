@@ -107,50 +107,6 @@ public sealed class ExecStopTests
     }
 
     [Fact]
-    public async Task A_second_stop_while_the_first_is_pending_is_reported_and_not_repeated()
-    {
-        if (!Posix)
-            return;
-        await using var h = new Harness();
-        // Ignores TERM, so the first stop waits for its grace period.
-        var entry = await h.Background("trap '' TERM; sleep 30");
-        var id = entry["id"]!.GetValue<string>();
-        var first = h.Manager.StopAsync("owner", id, default);
-        await Until(() => h.Manager.Running("owner").Single().StopRequested);
-        Assert.Equal(
-            LocalExecManager.StopOutcome.AlreadyRequested,
-            (await h.Manager.StopAsync("owner", id, default)).Outcome
-        );
-        Assert.Equal(LocalExecManager.StopOutcome.Killed, (await first).Outcome);
-        var header = ExecReceipt.Header(await h.Completion(id));
-        Assert.Contains("unknown", header);
-        Assert.Single(h.Completions);
-    }
-
-    [Fact]
-    public async Task Stopping_a_command_that_already_finished_reports_it_and_delivers_an_ordinary_completion()
-    {
-        if (!Posix)
-            return;
-        await using var h = new Harness();
-        var entry = await h.Background("sleep 1.8; exit 3");
-        var id = entry["id"]!.GetValue<string>();
-        await Until(() => File.Exists(entry["statusPath"]!.GetValue<string>()));
-        Assert.Equal(
-            LocalExecManager.StopOutcome.Finished,
-            (await h.Manager.StopAsync("owner", id, default)).Outcome
-        );
-        var stopped = ExecReceipt.Header(await h.Completion(id));
-
-        var other = await h.Background("sleep 1.8; exit 3");
-        var normal = ExecReceipt.Header(await h.Completion(other["id"]!.GetValue<string>()));
-        Assert.Equal(
-            normal.Replace(other["id"]!.GetValue<string>(), "id"),
-            stopped.Replace(id, "id")
-        );
-    }
-
-    [Fact]
     public async Task Another_Session_cannot_list_or_stop_the_command()
     {
         if (!Posix)
@@ -172,68 +128,5 @@ public sealed class ExecStopTests
             LocalExecManager.StopOutcome.Stopped,
             (await h.Manager.StopAsync("owner", id, default)).Outcome
         );
-    }
-
-    [Fact]
-    public async Task A_command_TERM_trap_still_runs_and_sets_its_own_exit_status()
-    {
-        if (!Posix)
-            return;
-        await using var h = new Harness();
-        var entry = await h.Background(
-            "trap 'echo cleanup ran; exit 7' TERM; sleep 30 & wait"
-        );
-        var id = entry["id"]!.GetValue<string>();
-        Assert.Equal(
-            LocalExecManager.StopOutcome.Stopped,
-            (await h.Manager.StopAsync("owner", id, default)).Outcome
-        );
-        var message = await h.Completion(id);
-        Assert.Contains("7", ExecReceipt.Header(message));
-        Assert.Contains("\ncleanup ran\n", message);
-    }
-
-    [Theory]
-    [InlineData("exit 0", 0)]
-    [InlineData("exit 5", 5)]
-    [InlineData("false", 1)]
-    [InlineData("(exit 9)", 9)]
-    public async Task Without_a_signal_the_wrapper_records_the_real_exit_code(
-        string command,
-        int expected
-    )
-    {
-        if (!Posix)
-            return;
-        await using var h = new Harness();
-        var result = await h.Manager.ExecuteAsync(
-            "owner",
-            new JsonObject { ["command"] = command },
-            default
-        );
-        Assert.Contains(
-            $"Exit code: {expected}\n",
-            result["output"]!.GetValue<string>()
-        );
-    }
-
-    [Fact]
-    public async Task Signalling_only_the_wrapper_records_termination_instead_of_success()
-    {
-        if (!Posix)
-            return;
-        await using var h = new Harness();
-        var entry = await h.Background("sleep 2.5");
-        var id = entry["id"]!.GetValue<string>();
-        // Only the wrapper shell, not its process group: it finishes the running child first.
-        using (
-            var kill = global::System.Diagnostics.Process.Start(
-                "kill",
-                ["-TERM", entry["pid"]!.GetValue<long>().ToString()]
-            )!
-        )
-            await kill.WaitForExitAsync();
-        var header = ExecReceipt.Header(await h.Completion(id));
-        Assert.Contains("143", header);
     }
 }

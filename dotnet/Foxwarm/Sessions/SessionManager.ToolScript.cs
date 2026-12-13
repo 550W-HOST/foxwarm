@@ -32,16 +32,21 @@ internal sealed partial class SessionManager
         await Images.ExternalizeMessageAsync(message);
         var envelope = message["parts"]![0]!["functionResponse"]!.AsObject();
         var result = envelope["response"];
+        // Image and audio parts both travel back to the script as result parts.
         var images = message["parts"]!
             .AsArray()
             .OfType<JsonObject>()
-            .Where(part => part.ContainsKey("inlineDataRef"))
+            .Where(part => part.ContainsKey("inlineDataRef") || part.ContainsKey("audioRef"))
             .ToArray();
-        // Only the parts externalized from the response are image results of the call.
+        // Only the parts externalized from the response are media results of the call.
         if (imageProduced is not null)
             foreach (var image in images)
                 if (
-                    Foxwarm.Images.ImageBlobStore.NormalizeToolReference(image) is { } reference
+                    (
+                        Foxwarm.Images.ImageBlobStore.NormalizeToolReference(image)
+                        ?? Foxwarm.Images.ImageBlobStore.NormalizeAudioReference(image)
+                    )
+                        is { } reference
                     && SessionWait.Text(reference["blobId"]) is { Length: > 0 } blob
                 )
                     imageProduced(blob);
@@ -200,6 +205,29 @@ internal sealed partial class SessionManager
         );
     }
 
+    private async Task RequireToolScriptModelCallerAsync(SessionOwner owner, CancellationToken token)
+    {
+        await WaitForIdentityMutationAsync(owner.Id, token);
+        owner.Entry.RequireIdentityAuthority();
+        if (!IsCurrentOwner(owner))
+            throw new InvalidOperationException(
+                "ToolScript model caller is no longer the current owner."
+            );
+    }
+
+    private ModelRequestOwner ToolScriptModelRequests() =>
+        new(
+            http,
+            clientOptions,
+            modelRouting,
+            websockets: websockets,
+            images: Images,
+            journal: Journal,
+            diagnostics: diagnostics,
+            retryIntervals: models.GetRetryIntervals,
+            secrets: secrets
+        );
+
     internal async Task<JsonObject> RequestToolScriptModelAsync(
         SessionOwner owner,
         string prompt,
@@ -208,12 +236,7 @@ internal sealed partial class SessionManager
         CancellationToken token
     )
     {
-        await WaitForIdentityMutationAsync(owner.Id, token);
-        owner.Entry.RequireIdentityAuthority();
-        if (!IsCurrentOwner(owner))
-            throw new InvalidOperationException(
-                "ToolScript model caller is no longer the current owner."
-            );
+        await RequireToolScriptModelCallerAsync(owner, token);
         if (model is "")
             model = null;
         var snapshot = owner.Entry.Snapshot();
@@ -228,17 +251,7 @@ internal sealed partial class SessionManager
             );
         if (model is not null && !catalog.Contains(model))
             throw new InvalidDataException("Unknown model: " + model);
-        var requests = new ModelRequestOwner(
-            http,
-            clientOptions,
-            modelRouting,
-            websockets: websockets,
-            images: Images,
-            journal: Journal,
-            diagnostics: diagnostics,
-            retryIntervals: models.GetRetryIntervals,
-            secrets: secrets
-        );
+        var requests = ToolScriptModelRequests();
         var captured = requests.Capture(catalog, route, selection.RawEffort);
         var cache = await owner.Entry.SaveLane.EnsurePromptCacheKeyAsync();
         var result = await requests.RequestAsync(
@@ -273,6 +286,144 @@ internal sealed partial class SessionManager
             ?? new JsonObject { ["role"] = "model", ["parts"] = new JsonArray() };
         await Images.ExternalizeMessageAsync(message);
         return ProjectToolScriptModelMessage(message, budget);
+    }
+
+    // `request_model`: one low-level request with the script's system prompt, messages and
+    // function declarations, outside the owner's history. The messages take the ordinary request
+    // path (repair, visibility, reasoning kept only for a compatible model, image hydration) and
+    // share the owner's prompt-cache key, so calls that extend one message prefix reuse the
+    // provider cache. Nothing is executed: tool calls return to the script.
+    internal async Task<JsonObject> RequestToolScriptConversationAsync(
+        SessionOwner owner,
+        ToolScriptConversation conversation,
+        string model,
+        ToolScriptDataBudget budget,
+        CancellationToken token
+    )
+    {
+        await RequireToolScriptModelCallerAsync(owner, token);
+        var catalog = models.Capture();
+        if (!catalog.Contains(model))
+            throw new InvalidDataException("Unknown model: " + model);
+        var route = catalog.Resolve(model);
+        // An omitted effort is the model's configured default. A virtual route's targets each
+        // apply their own default to an effort they don't offer, as for a Session.
+        if (
+            conversation.Effort is { } effort
+            && !route.IsVirtual
+            && !route.AllowedEfforts.Contains(effort)
+        )
+            throw new InvalidDataException(
+                "Model "
+                    + model
+                    + " doesn't offer the effort "
+                    + effort
+                    + ". Its efforts are "
+                    + string.Join(", ", route.AllowedEfforts)
+                    + "."
+            );
+        var requests = ToolScriptModelRequests();
+        var captured = requests.Capture(catalog, model, conversation.Effort);
+        var cache = await owner.Entry.SaveLane.EnsurePromptCacheKeyAsync();
+        var result = await requests.RequestAsync(
+            owner.Id,
+            captured,
+            cache,
+            owner.LogicalTurnId,
+            conversation.Messages,
+            (_, _) => Task.FromResult(conversation.System),
+            null,
+            () => { },
+            null,
+            owner.Entry.RecordBestEffortFailure,
+            token,
+            ModelRequestScope.LowLevel,
+            _ => (JsonArray)conversation.Tools.DeepClone(),
+            null,
+            ToolScriptRequestPurpose,
+            0
+        );
+        if (result.AssistantMessage is not null)
+            budget.JsonValue(result.AssistantMessage);
+        result.FinalizeHistory(null); // Detached result is not an accepted normal-history prefix.
+        var message =
+            result.AssistantMessage
+            ?? new JsonObject { ["role"] = "model", ["parts"] = new JsonArray() };
+        // An empty response has no assistant message; the settled attempt still names its model.
+        if (
+            SessionWait.Text((message["__meta"] as JsonObject)?["modelId"]) is null
+            && result.ConcreteModelId is { } answered
+        )
+        {
+            var meta = message["__meta"] as JsonObject ?? new JsonObject();
+            meta["modelId"] = answered;
+            if (meta.Parent is null)
+                message["__meta"] = meta;
+        }
+        await Images.ExternalizeMessageAsync(message);
+        return ProjectToolScriptConversationResult(message, result.Usage, budget);
+    }
+
+    // Journal and usage-ledger purpose of `request_model`.
+    internal const string ToolScriptRequestPurpose = "toolscript-request";
+
+    internal static JsonObject ProjectToolScriptConversationResult(
+        JsonObject message,
+        JsonObject? usage,
+        ToolScriptDataBudget budget
+    )
+    {
+        budget.JsonValue(message);
+        var modelId = SessionWait.Text((message["__meta"] as JsonObject)?["modelId"]);
+        // The canonical model message as a later request reads it: its parts with reasoning and
+        // provider metadata, and of its metadata only the model that wrote it.
+        var canonical = new JsonObject();
+        foreach (var (key, value) in message)
+            if (key != "__meta")
+                canonical[key] = value?.DeepClone();
+        canonical["role"] = "model";
+        if (canonical["parts"] is not JsonArray)
+            canonical["parts"] = new JsonArray();
+        if (modelId is not null)
+            canonical["__meta"] = new JsonObject { ["modelId"] = modelId };
+        var text = new System.Text.StringBuilder();
+        var calls = new JsonArray();
+        foreach (var part in canonical["parts"]!.AsArray().OfType<JsonObject>())
+        {
+            if (part["functionCall"] is JsonObject call)
+                calls.Add(
+                    new JsonObject
+                    {
+                        ["id"] = call["id"]?.DeepClone(),
+                        ["name"] = call["name"]?.DeepClone(),
+                        ["args"] = call["args"]?.DeepClone() ?? new JsonObject(),
+                    }
+                );
+            else if (
+                part["thinking"] is null
+                && part["functionResponse"] is null
+                && SessionWait.Text(part["text"]) is string content
+            )
+                text.Append(content);
+        }
+        var reported = new JsonObject
+        {
+            ["inputTokens"] = usage?["inputTokens"]?.DeepClone(),
+            ["cachedTokens"] = usage?["cachedTokens"]?.DeepClone(),
+            ["outputTokens"] = usage?["outputTokens"]?.DeepClone(),
+        };
+        if (usage?["cost"] is { } cost)
+            reported["cost"] = cost.DeepClone();
+        var result = new JsonObject
+        {
+            ["text"] = text.ToString(),
+            ["toolCalls"] = calls,
+            ["message"] = canonical,
+            ["usage"] = reported,
+            ["model"] = modelId,
+        };
+        budget.JsonValue(result);
+        return result;
     }
 
     internal static JsonObject ProjectToolScriptModelMessage(

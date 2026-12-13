@@ -3,7 +3,6 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Foxwarm.Secrets;
 using Foxwarm.Sessions;
-using ModelContextProtocol.Protocol;
 
 namespace Foxwarm;
 
@@ -301,16 +300,8 @@ internal sealed partial class McpClient
             await using (connection)
             {
                 var count = 0;
-                string? cursor = null;
-                do
-                {
-                    var page = await connection.Client.ListToolsAsync(
-                        new ListToolsRequestParams { Cursor = cursor },
-                        entry.Token
-                    );
+                await foreach (var page in ListToolPagesAsync(connection.Client, entry.Token))
                     count += page.Tools.Count;
-                    cursor = page.NextCursor;
-                } while (cursor is not null);
                 return count;
             }
         }

@@ -464,20 +464,7 @@ public sealed partial class SqliteArchiveMessageStore
         command.CommandText =
             "SELECT agent,seq,timestamp,role,message_json FROM archive_messages WHERE session_id=$session ORDER BY seq";
         command.Parameters.AddWithValue("$session", canonical);
-        using var reader = command.ExecuteReader();
-        var records = new List<ArchiveMessageRecord>();
-        while (reader.Read())
-            records.Add(
-                ArchiveMessageRecord.FromStored(
-                    canonical,
-                    reader.GetString(0),
-                    reader.GetInt64(1),
-                    reader.GetDouble(2),
-                    reader.GetString(3),
-                    reader.GetString(4)
-                )
-            );
-        return records;
+        return ReadMessageRows(command, canonical);
     }
 
     public IReadOnlyList<ArchiveMessageRecord> ReadMessagesRange(long startSeq, long endSeq)
@@ -497,20 +484,7 @@ public sealed partial class SqliteArchiveMessageStore
         command.Parameters.AddWithValue("$session", canonical);
         command.Parameters.AddWithValue("$first", startSeq);
         command.Parameters.AddWithValue("$last", endSeq);
-        using var reader = command.ExecuteReader();
-        var records = new List<ArchiveMessageRecord>();
-        while (reader.Read())
-            records.Add(
-                ArchiveMessageRecord.FromStored(
-                    canonical,
-                    reader.GetString(0),
-                    reader.GetInt64(1),
-                    reader.GetDouble(2),
-                    reader.GetString(3),
-                    reader.GetString(4)
-                )
-            );
-        return records;
+        return ReadMessageRows(command, canonical);
     }
 
     internal IReadOnlyList<ArchiveMessageRecord> ReadMessagesNumericRange(
@@ -542,21 +516,30 @@ public sealed partial class SqliteArchiveMessageStore
         command.Parameters.AddWithValue("$startTime", (object?)startTime ?? DBNull.Value);
         command.Parameters.AddWithValue("$endTime", (object?)endTime ?? DBNull.Value);
         command.Parameters.AddWithValue("$role", (object?)role ?? DBNull.Value);
+        return ReadMessageRows(command, canonical);
+    }
+
+    private static IReadOnlyList<ArchiveMessageRecord> ReadMessageRows(
+        SqliteCommand command,
+        string canonical
+    )
+    {
         using var reader = command.ExecuteReader();
         var records = new List<ArchiveMessageRecord>();
         while (reader.Read())
-            records.Add(
-                ArchiveMessageRecord.FromStored(
-                    canonical,
-                    reader.GetString(0),
-                    reader.GetInt64(1),
-                    reader.GetDouble(2),
-                    reader.GetString(3),
-                    reader.GetString(4)
-                )
-            );
+            records.Add(ReadMessageRow(reader, canonical));
         return records;
     }
+
+    private static ArchiveMessageRecord ReadMessageRow(SqliteDataReader reader, string canonical) =>
+        ArchiveMessageRecord.FromStored(
+            canonical,
+            reader.GetString(0),
+            reader.GetInt64(1),
+            reader.GetDouble(2),
+            reader.GetString(3),
+            reader.GetString(4)
+        );
 
     internal bool HasReadOnlyIdentity()
     {
@@ -612,16 +595,7 @@ public sealed partial class SqliteArchiveMessageStore
         command.Parameters.AddWithValue("$session", canonical);
         command.Parameters.AddWithValue("$seq", seq);
         using var reader = command.ExecuteReader();
-        return reader.Read()
-            ? ArchiveMessageRecord.FromStored(
-                canonical,
-                reader.GetString(0),
-                reader.GetInt64(1),
-                reader.GetDouble(2),
-                reader.GetString(3),
-                reader.GetString(4)
-            )
-            : null;
+        return reader.Read() ? ReadMessageRow(reader, canonical) : null;
     }
 
     private SqliteConnection OpenExistingReadOnly()

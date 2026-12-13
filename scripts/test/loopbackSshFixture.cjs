@@ -1,4 +1,4 @@
-// Owned loopback-only transport shared by the Source and .NET adapter qualifications.
+// Owned loopback-only transport shared by the Linux SSH adapter qualification.
 const fs = require('node:fs/promises');
 const net = require('node:net');
 const os = require('node:os');

@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ChevronRight } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import UsageDetails, { formatUsageNumber as usageNumber, type TokenUsage } from './TokenUsageDetails'
 import { getSessionRuntimeTone } from '../sessionRuntimeState'
-import { listenForFocusIntoFrame } from './menuPositioning'
+import { listenForFocusIntoFrame, useAnchorBox } from './menuPositioning'
 import { formatDuration } from '../i18n'
 import { useI18n } from '../i18n/react'
+import { webUiRealtime } from '../realtime'
 
 /**
  * First column of the Usage tables. Below md the table keeps its natural layout inside a
@@ -41,36 +42,38 @@ export const getStatusTone = (session: Session) => {
 
 export function UsagePie({ usage, loaded = false, global = false }: { usage?: TokenUsage; loaded?: boolean; global?: boolean }) {
   const { t } = useI18n()
-  const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
+  const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement>(null)
+  // The popover follows its trigger while open, below it or above when there is no room.
+  const box = useAnchorBox(trigger.current, open)
+  const position = box ? { left: Math.max(8, Math.min(box.right - 280, window.innerWidth - 288)), top: box.bottom + 210 < window.innerHeight ? box.bottom + 8 : Math.max(8, box.top - 210) } : null
   const popup = useRef<HTMLDivElement>(null)
   const total = usage ? usage.cachedTokens + usage.inputTokens + usage.outputTokens : 0
   const cached = total ? usage!.cachedTokens / total * 100 : 0
   const inputEnd = cached + (total ? usage!.inputTokens / total * 100 : 0)
   useEffect(() => {
-    if (!position) return
+    if (!open) return
     const dismiss = (event: PointerEvent) => {
-      if (!popup.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setPosition(null)
+      if (!popup.current?.contains(event.target as Node) && !trigger.current?.contains(event.target as Node)) setOpen(false)
     }
-    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setPosition(null); trigger.current?.focus() } }
-    const close = () => setPosition(null)
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') { setOpen(false); trigger.current?.focus() } }
+    const close = () => setOpen(false)
     document.addEventListener('pointerdown', dismiss)
     document.addEventListener('keydown', escape)
     window.addEventListener('resize', close)
-    window.addEventListener('scroll', close, true)
     const stopFrameFocus = listenForFocusIntoFrame(close)
-    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close); window.removeEventListener('scroll', close, true) }
-  }, [position])
+    return () => { stopFrameFocus(); document.removeEventListener('pointerdown', dismiss); document.removeEventListener('keydown', escape); window.removeEventListener('resize', close) }
+  }, [open])
   return <>
-    <button ref={trigger} type="button" aria-label={global ? t('system.usagePie.global') : loaded ? t('system.usagePie.loaded') : t('system.usagePie.label')} aria-haspopup="dialog" aria-expanded={!!position}
+    <button ref={trigger} type="button" aria-label={global ? t('system.usagePie.global') : loaded ? t('system.usagePie.loaded') : t('system.usagePie.label')} aria-haspopup="dialog" aria-expanded={open}
       title={usage ? t(global ? 'system.usagePie.globalTitle' : loaded ? 'system.usagePie.loadedTitle' : 'system.usagePie.title', { tokens: usageNumber(total) }) : t('system.usagePie.unavailable')}
       onKeyDown={event => event.stopPropagation()}
-      onClick={event => { event.stopPropagation(); const rect = event.currentTarget.getBoundingClientRect(); setPosition(position ? null : { left: Math.max(8, Math.min(rect.right - 280, window.innerWidth - 288)), top: rect.bottom + 210 < window.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - 210) }) }}
+      onClick={event => { event.stopPropagation(); setOpen(!open) }}
       className={`flex shrink-0 items-center rounded-lg transition-colors hover:bg-fw-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fw-focus-ring ${global ? 'gap-3 px-3 py-1.5 text-left' : 'h-8 w-8 justify-center'}`}>
       <span aria-hidden="true" className={`${global ? 'h-8 w-8' : 'h-5 w-5'} shrink-0 rounded-full ring-1 ring-inset ring-fw-border/30`} style={{ background: total ? `conic-gradient(var(--foxwarm-color-text-subtle) 0% ${cached}%, var(--foxwarm-color-accent) ${cached}% ${inputEnd}%, var(--foxwarm-color-special) ${inputEnd}% 100%)` : 'var(--foxwarm-color-border)' }} />
       {global ? <>
         <span className="flex flex-col gap-0.5"><span className="text-[10px] font-medium tracking-wide text-fw-text-muted">{t('system.usagePie.turns')}</span><strong className="text-lg font-semibold leading-none tabular-nums text-fw-text-strong">{usage ? usageNumber(total) : '—'}</strong></span>
-        <ChevronRight aria-hidden="true" className={`ml-1 h-3.5 w-3.5 text-fw-text-muted transition-transform ${position ? '-rotate-90' : 'rotate-90'}`} />
+        <ChevronRight aria-hidden="true" className={`ml-1 h-3.5 w-3.5 text-fw-text-muted transition-transform ${open ? '-rotate-90' : 'rotate-90'}`} />
       </> : null}
     </button>
     {position ? createPortal(<div ref={popup} role="dialog" aria-label={t('system.usagePie.label')} onClick={event => event.stopPropagation()} onKeyDown={event => event.stopPropagation()}
@@ -80,3 +83,71 @@ export function UsagePie({ usage, loaded = false, global = false }: { usage?: To
     </div>, document.body) : null}
   </>
 }
+
+/** Owns a list's reload generation on the shared realtime connection. */
+export function useLiveSystemRows<T>(load: () => Promise<T[]>, eventType: 'timers-changed' | 'webhooks-changed') {
+  const [rows, setRows] = useState<T[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [error, setError] = useState('')
+  const generation = useRef(0)
+  const reload = useCallback(async () => {
+    const current = ++generation.current
+    try {
+      const next = await load()
+      if (current !== generation.current) return
+      setRows(next)
+      setError('')
+    } catch (cause) {
+      if (current === generation.current) setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      if (current === generation.current) setLoaded(true)
+    }
+  }, [load])
+  useEffect(() => {
+    setLoaded(false)
+    void reload()
+    let pending: number | null = null
+    const schedule = () => {
+      if (pending === null) pending = window.setTimeout(() => {
+        pending = null
+        void reload()
+      }, 250)
+    }
+    const unsubscribe = webUiRealtime.subscribeSessionList([], {
+      onOpen: schedule,
+      onMessage: message => { if (message.type === eventType) schedule() },
+    })
+    return () => {
+      if (pending !== null) window.clearTimeout(pending)
+      unsubscribe()
+      generation.current++
+    }
+  }, [reload, eventType])
+  return { rows, setRows, loaded, error, reload }
+}
+
+export function useSystemRelativeTime() {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => { const timer = window.setInterval(() => setNow(Date.now()), 30_000); return () => window.clearInterval(timer) }, [])
+  return now
+}
+
+const toneClasses = {
+  success: 'bg-fw-success-surface text-fw-success',
+  danger: 'bg-fw-danger-surface text-fw-danger',
+  warning: 'bg-fw-warning-surface text-fw-warning',
+  muted: 'bg-fw-surface-sunken text-fw-text-muted',
+  active: 'bg-fw-accent-surface text-fw-accent',
+}
+export const SystemOutcomeBadge = ({ tone, children, title }: { tone: keyof typeof toneClasses; children: ReactNode; title?: string }) =>
+  <span title={title} className={`inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${toneClasses[tone]}`}>{children}</span>
+
+export const SystemInspectorField = ({ label, children, mono = false }: { label: string; children: ReactNode; mono?: boolean }) => (
+  <div className="grid grid-cols-[96px_minmax(0,1fr)] gap-2 py-1 text-xs">
+    <dt className="text-fw-text-muted">{label}</dt>
+    <dd className={`min-w-0 break-words text-fw-text-strong ${mono ? 'font-mono' : ''}`}>{children}</dd>
+  </div>
+)
+
+export const SYSTEM_INSPECTOR_SECTION_CLASS = 'mt-4 border-t border-fw-border-muted pt-4'
+export const SYSTEM_INSPECTOR_HEADING_CLASS = 'text-[11px] font-semibold uppercase tracking-[0.14em] text-fw-text-muted'

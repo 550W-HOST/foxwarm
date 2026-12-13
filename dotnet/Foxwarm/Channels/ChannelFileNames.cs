@@ -83,4 +83,14 @@ internal static class ChannelFileNames
         (isImage ?? mime.StartsWith("image/", StringComparison.Ordinal))
             ? $"<foxwarm-image name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" />"
             : $"<foxwarm-file name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" mime=\"{Escape(mime)}\" />";
+
+    // A saved clip the model can hear; its audio part follows the descriptor.
+    internal static string AudioDescriptor(
+        string filename,
+        string path,
+        string mime,
+        string node,
+        long durationMs
+    ) =>
+        $"<foxwarm-audio name=\"{Escape(filename)}\" node=\"{Escape(node)}\" path=\"{Escape(path)}\" mime=\"{Escape(mime)}\" duration=\"{Foxwarm.Audio.AudioClip.FormatDuration(durationMs)}\" />";
 }

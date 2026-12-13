@@ -196,7 +196,8 @@ internal sealed class ModelRequestOwner(
         CompactPlannerHistory? plannerHistory = null,
         SessionSteering? steering = null,
         Func<bool>? steeringSettingsUnchanged = null,
-        Func<ChatResult, bool>? steeringNeedsSafePoint = null
+        Func<ChatResult, bool>? steeringNeedsSafePoint = null,
+        RetryBackoffWake? retryWake = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(maxAttempts, 1);
@@ -354,6 +355,12 @@ internal sealed class ModelRequestOwner(
                         HistoryBaseEffort = MessageEffort.BaseEffort(records, leaf.Key) ?? effort,
                     };
                 }
+                // Attribution of the finished response, like its model; never request input.
+                var responseEffort = MessageEffort.Response(
+                    options,
+                    history.Messages,
+                    leaf.ProviderType == "anthropic"
+                );
                 var redactionStats = options.TextRedaction is null
                     ? null
                     : new TextRedactionStats();
@@ -437,6 +444,30 @@ internal sealed class ModelRequestOwner(
                 if (journal is not null && currentJournalRequestId is not null)
                     journalRequestStarted?.Invoke(currentJournalRequestId);
                 var attemptPrepared = false;
+                async Task RecordFailedAttemptAsync(string outcome, JsonObject error)
+                {
+                    if (!attemptPrepared)
+                        return;
+                    if (journal is not null && currentJournalRequestId is not null)
+                        try
+                        {
+                            await journal
+                                .AppendAttemptResultAsync(
+                                    currentJournalRequestId,
+                                    currentJournalAttempt,
+                                    outcome,
+                                    null,
+                                    error
+                                )
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception journalError)
+                        {
+                            warning?.Invoke(journalError);
+                        }
+                    if (redactionStats is { Completed: true })
+                        await RecordRedactionAsync(null).ConfigureAwait(false);
+                }
                 options = options with
                 {
                     CommitAssistantSegment =
@@ -448,6 +479,10 @@ internal sealed class ModelRequestOwner(
                                     meta["llmRequestId"] = currentJournalRequestId;
                                 meta["llmAttempt"] = currentJournalAttempt;
                                 meta["modelId"] = leaf.Key;
+                                if (responseEffort is null)
+                                    meta.Remove("effort");
+                                else
+                                    meta["effort"] = responseEffort;
                                 if (request is not null)
                                     meta["virtualModelKey"] = route.Key;
                                 return await commitAssistantSegment(message, deliver)
@@ -479,7 +514,11 @@ internal sealed class ModelRequestOwner(
                 };
                 async Task<ChatResult> SettleAsync(ChatResult result)
                 {
-                    result = result with { Usage = ModelUsageCost.Complete(leaf, result) };
+                    result = result with
+                    {
+                        Usage = ModelUsageCost.Complete(leaf, result),
+                        ConcreteModelId = attributedModel,
+                    };
                     var completedAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
                     var duration = Stopwatch
                         .GetElapsedTime(requestStarted ?? Stopwatch.GetTimestamp())
@@ -495,6 +534,10 @@ internal sealed class ModelRequestOwner(
                             ["durationMs"] = duration,
                         };
                         meta["modelId"] = attributedModel;
+                        if (responseEffort is null)
+                            meta.Remove("effort");
+                        else
+                            meta["effort"] = responseEffort;
                         if (currentJournalRequestId is not null)
                         {
                             meta["llmRequestId"] = currentJournalRequestId;
@@ -674,7 +717,8 @@ internal sealed class ModelRequestOwner(
                             token: cancellationToken,
                             concreteModelId: leaf.Key,
                             compatibility: options.HistoryCompatibility,
-                            imageInput: leaf.ImageInput
+                            imageInput: leaf.ImageInput,
+                            audioInput: leaf.AudioInput
                         );
                     }
                     catch (Foxwarm.Images.ImageInputException error)
@@ -708,35 +752,13 @@ internal sealed class ModelRequestOwner(
                     succeeded = true;
                     return result;
                 }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                catch (OperationCanceledException error)
+                    when (error is SessionTurnShutdownException || cancellationToken.IsCancellationRequested)
                 {
-                    if (
-                        attemptPrepared
-                        && journal is not null
-                        && currentJournalRequestId is not null
-                    )
-                        try
-                        {
-                            await journal
-                                .AppendAttemptResultAsync(
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
-                                    "abort",
-                                    null,
-                                    new JsonObject
-                                    {
-                                        ["message"] = "Request cancelled.",
-                                        ["kind"] = "abort",
-                                    }
-                                )
-                                .ConfigureAwait(false);
-                        }
-                        catch (Exception journalError)
-                        {
-                            warning?.Invoke(journalError);
-                        }
-                    if (attemptPrepared && redactionStats is { Completed: true })
-                        await RecordRedactionAsync(null).ConfigureAwait(false);
+                    await RecordFailedAttemptAsync(
+                        "abort",
+                        new JsonObject { ["message"] = "Request cancelled.", ["kind"] = "abort" }
+                    ).ConfigureAwait(false);
                     throw;
                 }
                 catch (TextRedactionException error) when (!attemptPrepared)
@@ -796,35 +818,20 @@ internal sealed class ModelRequestOwner(
                             instructions,
                             requestDefaults.Instructions,
                             requestDefaults.Tools,
-                            history
+                            history,
+                            ProviderAudioParts.TokensPerSecondForProvider(leaf.ProviderType)
                         );
-                    if (journal is not null && currentJournalRequestId is not null)
-                        try
+                    await RecordFailedAttemptAsync(
+                        "failure",
+                        new JsonObject
                         {
-                            await journal
-                                .AppendAttemptResultAsync(
-                                    currentJournalRequestId,
-                                    currentJournalAttempt,
-                                    "failure",
-                                    null,
-                                    new JsonObject
-                                    {
-                                        ["kind"] = failure.Kind,
-                                        ["message"] =
-                                            failure.Message
-                                            + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic),
-                                        ["retryable"] = failure.Retryable,
-                                        ["countable"] = failure.Countable,
-                                    }
-                                )
-                                .ConfigureAwait(false);
+                            ["kind"] = failure.Kind,
+                            ["message"] =
+                                failure.Message + (sizeDiagnostic is null ? "" : "\n" + sizeDiagnostic),
+                            ["retryable"] = failure.Retryable,
+                            ["countable"] = failure.Countable,
                         }
-                        catch (Exception journalError)
-                        {
-                            warning?.Invoke(journalError);
-                        }
-                    if (attemptPrepared && redactionStats is { Completed: true })
-                        await RecordRedactionAsync(null).ConfigureAwait(false);
+                    ).ConfigureAwait(false);
                 }
                 finally
                 {
@@ -887,6 +894,8 @@ internal sealed class ModelRequestOwner(
                         attempt,
                         retryIntervals?.Invoke(captured.RouteKey) ?? route.RetryIntervalsMs
                     );
+                // Armed before the notice, so Retry now also ends a wait that hasn't started yet.
+                using var backoff = final ? null : retryWake?.Arm(cancellationToken);
                 var value = new ModelRetryEvent(
                     attempt,
                     maxAttempts,
@@ -899,7 +908,8 @@ internal sealed class ModelRequestOwner(
                     final ? null : retryDelay,
                     final,
                     cause,
-                    explanation
+                    explanation,
+                    backoff?.Id
                 );
                 var delivered = false;
                 if (retry is not null)
@@ -929,10 +939,17 @@ internal sealed class ModelRequestOwner(
                     {
                         TerminalNoticeDelivered = delivered,
                     };
-                if (delay is null)
-                    await Task.Delay(retryDelay, cancellationToken);
-                else
-                    await delay(retryDelay, cancellationToken);
+                try
+                {
+                    // Yield, so Retry now's caller never runs the next attempt inline.
+                    await (delay ?? Task.Delay)(retryDelay, backoff?.Token ?? cancellationToken)
+                        .ConfigureAwait(ConfigureAwaitOptions.ForceYielding);
+                }
+                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+                {
+                    // Retry now ended the backoff.
+                }
+                backoff?.Dispose();
                 cancellationToken.ThrowIfCancellationRequested();
                 // Semantic owner preparation is awaited outside provider failure/health handling.
                 if (scope == ModelRequestScope.Canonical && prepareRetry is not null)

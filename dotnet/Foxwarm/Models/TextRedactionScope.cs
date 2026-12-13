@@ -233,9 +233,6 @@ internal sealed class TextRedactionScope(
     internal string[] MaskKnownRun(string[] texts) =>
         redactor.RedactRun(texts, MaskKnown(string.Concat(texts)), registered);
 
-    internal async Task<string[]> RedactRunAsync(string[] texts) =>
-        MaskKnownRun(await DetectRunAsync(texts).ConfigureAwait(false));
-
     internal string[] RestoreRun(string[] texts) => redactor.RestoreRun(texts, registered);
 
     internal string RestoreProgress(string text) => redactor.RestoreProgress(text, registered);

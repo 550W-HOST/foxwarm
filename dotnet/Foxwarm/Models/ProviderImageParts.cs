@@ -38,6 +38,10 @@ internal static class ProviderImageParts
         || Foxwarm.Images.ProviderImageDedup.IsDeduplicated(part)
         || IsUnsupported(part);
 
+    // Image or audio: the parts that travel with a tool result rather than as message text.
+    internal static bool IsMedia(JsonObject part) =>
+        IsImage(part) || ProviderAudioParts.IsAudio(part);
+
     internal static JsonObject? Block(JsonObject part, string protocol)
     {
         if (part["inlineData"] is not JsonObject inline)
@@ -84,6 +88,12 @@ internal static class ProviderImageParts
 
     internal static void AddOccurrence(JsonArray blocks, JsonObject part, string protocol)
     {
+        // Audio's label is already the part's text; only a sent clip adds a block.
+        if (ProviderAudioParts.Block(part, protocol) is { } audio)
+        {
+            blocks.Add(audio);
+            return;
+        }
         if (!IsImage(part))
             return;
         var image = Block(part, protocol);
@@ -186,7 +196,7 @@ internal static class ProviderImageParts
                 pending.Clear();
                 group.Add(part);
             }
-            else if (IsImage(part))
+            else if (IsMedia(part))
             {
                 if (string.IsNullOrEmpty(id))
                     pending.Add(part);

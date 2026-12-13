@@ -37,7 +37,7 @@ History-compatible missing generated blob and other local preparation/persistenc
 
 ## Retry and journal ordering
 
-`LocalSessionTurnHost.PrepareRetryAsync` reaches the save-lane safe point, drains leading queue inputs, and reports whether committed context changed. Normal provider retry applies backoff and preserves the outer retry budget. Enabled text-detection failures have a dedicated pre-send classification in that same budget; transient detection failures retry without provider health/failover or an attempt-start record. Other pre-send preparation failures remain outside this retry path. A Task reminder appended before the request is committed history, so retries resend it unchanged and it never changes the logical request by itself. Unchanged-input failover keeps the same ID, and a later leaf prompt override remains on that ID. Retry does not reset the outer budget.
+`LocalSessionTurnHost.PrepareRetryAsync` reaches the save-lane safe point, drains leading queue inputs, and reports whether committed context changed. Normal provider retry applies backoff and preserves the outer retry budget. A Session's [Retry now](./session-runtime-presentation.md#d-session-retry-now) ends the pending backoff it names (a transient `waitId` on the retry event) early through the request's `RetryBackoffWake`; the attempt count and budget are unchanged. Enabled text-detection failures have a dedicated pre-send classification in that same budget; transient detection failures retry without provider health/failover or an attempt-start record. Other pre-send preparation failures remain outside this retry path. A Task reminder appended before the request is committed history, so retries resend it unchanged and it never changes the logical request by itself. Unchanged-input failover keeps the same ID, and a later leaf prompt override remains on that ID. Retry does not reset the outer budget.
 
 Attempt-start persistence is required before provider transport; failure to make it durable is `LlmJournalPreparationException` and prevents sending that attempt. Result-write failure after a successful provider result is diagnostic-only: the result is returned and provider retry is not duplicated. Journal records are not active Session authority or child-handoff receipts.
 
@@ -72,8 +72,6 @@ Authority validates optional saved cost fields. Catalog schema v3 projects nulla
 
 [2026-11-09] Installation-wide usage aggregates the same recorded per-request `usage.cost` values through the journal's [usage ledger](./llm-request-journal.md#d-llm-request-journal-usage-ledger), across every request purpose. Its backfill copies recorded results; it does not reprice requests that were saved without a cost, which remain tokens-only. Setup model checks now save their computed cost in their journal result, like other purposes; they still add nothing to Session stats.
 
-Evidence: `ModelUsageCostTests`, `SessionUsageTests`, `ResponsesPrefixCommitTests`, `ResponsesWsTests`, `ModelConfigurationFormTests`, `SessionCatalogTests`, and `packages/webui/test/usageCost.e2e.mjs` cover configuration, concrete request capture, protocol normalization, completion ownership, persistence, bounded summaries and rendered consumers.
-
 ## Canonical units and tests
 
 - [Model configuration/routing](../units/model-configuration.md)
@@ -81,4 +79,4 @@ Evidence: `ModelUsageCostTests`, `SessionUsageTests`, `ResponsesPrefixCommitTest
 - [Anthropic/Completions](../units/model-anthropic-completions.md)
 - [Responses](../units/model-responses.md)
 - [Journal](../units/model-journal.md)
-- `RoutingAttemptsTests`, provider request/streaming tests, `RequestHistoryRepairTests`, `LlmRequestJournalQualificationTests`, `PreparedCancellationTests` (normal owner serializer/notice/draft boundaries, queued durable start cancellation and real ToolScript one-shot), retry safe-point tests, `HostedResponsesWsImageTests`, and generated-image non-retryable/all-fail tests.
+- The model adapter and journal units map retained provider-wire, retry, and durability coverage.

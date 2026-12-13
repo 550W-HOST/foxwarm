@@ -113,8 +113,9 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
     internal MainNativePaths Paths { get; private set; } = null!;
     internal Action<JsonArray>? ResolvedPaths { get; set; }
 
+    // On a Provider Node the paths are that Node's; the caller's capture names the Node.
     private void ReportPaths(params (string Raw, string Path)[] paths) =>
-        (targetFiles is null ? ResolvedPaths : null)?.Invoke(
+        ResolvedPaths?.Invoke(
             new JsonArray(
                 paths
                     .Select(pair =>
@@ -218,10 +219,9 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
                 var first = Bound("startLine");
                 var last = Bound("endLine");
                 var path = ResolveReadWrite(pathText, read: true);
-                if (
-                    !await DirectoryExistsAsync(path, cancellationToken)
-                    && !await RegularFileAsync(path, cancellationToken)
-                )
+                if (targetFiles is not null)
+                    return await ReadTargetAsync(path, pathText, first, last, cancellationToken);
+                if (!Directory.Exists(path) && !RegularFile(path))
                 {
                     if (Programmatic)
                         throw new FileNotFoundException(
@@ -230,35 +230,45 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
                         );
                     return Error("Regular file or directory not found.");
                 }
-                var directory = await DirectoryExistsAsync(path, cancellationToken);
+                var directory = Directory.Exists(path);
                 var mime = directory
                     ? null
                     : Foxwarm.Images.RasterImageMime.Detect(
-                        await ReadHeaderAsync(path, cancellationToken)
+                        await ReadNativeHeaderAsync(path, cancellationToken)
                     );
                 JsonObject? data = null;
+                var audio =
+                    directory || mime is not null
+                        ? null
+                        : await Foxwarm.Audio.AudioRead.TryFileAsync(
+                            path,
+                            pathText,
+                            cancellationToken
+                        );
                 if (ScriptBudget is not null)
                     ScriptBudget.Charge(
-                        mime is not null
-                            ? checked(12L * await SizeAsync(path, cancellationToken))
+                        mime is not null || audio?["inlineData"] is not null
+                            ? checked(12L * new FileInfo(path).Length)
                             : 32L * MaxBytes
                     );
-                var result = mime is not null
-                    ? new JsonObject
-                    {
-                        ["output"] = "[Image loaded: " + pathText + "]",
-                        ["mimeType"] = mime,
-                        ["inlineData"] = new JsonObject
+                var result =
+                    audio is not null ? audio
+                    : mime is not null
+                        ? new JsonObject
                         {
+                            ["output"] = "[Image loaded: " + pathText + "]",
                             ["mimeType"] = mime,
-                            ["data"] = Convert.ToBase64String(
-                                await ReadBytesAsync(path, cancellationToken)
-                            ),
-                        },
-                    }
+                            ["inlineData"] = new JsonObject
+                            {
+                                ["mimeType"] = mime,
+                                ["data"] = Convert.ToBase64String(
+                                    await File.ReadAllBytesAsync(path, cancellationToken)
+                                ),
+                            },
+                        }
                     : new JsonObject
                     {
-                        ["output"] = await ReadFormattedAsync(
+                        ["output"] = await FileToolCore.Read(
                             path,
                             pathText,
                             first,
@@ -405,6 +415,28 @@ public sealed partial class WorkspaceTools : ITurnToolExecutor
             return Paths.FilePath(path);
         TargetFileContent.RequirePath(path);
         return path;
+    }
+
+    private static async Task<byte[]> ReadNativeHeaderAsync(string path, CancellationToken token)
+    {
+        var count = (int)
+            Math.Min(Foxwarm.Images.RasterImageMime.HeaderBytes, new FileInfo(path).Length);
+        await using var stream = new FileStream(
+            path,
+            FileMode.Open,
+            FileAccess.Read,
+            FileShare.ReadWrite,
+            4096,
+            FileOptions.Asynchronous
+        );
+        var header = new byte[count];
+        var read = await stream.ReadAtLeastAsync(
+            header,
+            count,
+            throwOnEndOfStream: false,
+            cancellationToken: token
+        );
+        return header[..read];
     }
 
     internal static bool RegularFile(string path)

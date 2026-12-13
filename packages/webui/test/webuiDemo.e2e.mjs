@@ -130,6 +130,29 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
       await phone.close()
     }
 
+    // A file link's menu answers from the recorded files. Open in new tab would leave the
+    // recorded data for the static site, so the demo doesn't offer it.
+    await page.evaluate(() => localStorage.setItem('foxwarm_timeline_view_v1', 'detailed'))
+    await page.reload({ waitUntil: 'networkidle0' })
+    await page.evaluate(() => { location.hash = '#tab/chat:gallery/files' })
+    const fileLink = '[data-chat-timeline="committed"] a.foxwarm-code-link[data-code-label$="revenue-by-plan.png"]'
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-tool-card')].some(card => card.textContent.includes('revenue-by-plan.png')), { timeout: 15000 })
+    if (!await page.$(fileLink)) {
+      const card = await page.evaluateHandle(() => [...document.querySelectorAll('[data-chat-timeline="committed"] .foxwarm-tool-card')].find(card => card.textContent.includes('revenue-by-plan.png')))
+      await card.evaluate(element => element.scrollIntoView({ block: 'center' }))
+      await (await card.$('.foxwarm-tool-header-toggle')).click()
+    }
+    await page.waitForSelector(fileLink, { visible: true })
+    await page.$eval(fileLink, element => element.scrollIntoView({ block: 'center' }))
+    await page.click(fileLink)
+    await page.waitForFunction(() => { const view = document.querySelector('[role="menu"] [data-context-menu-key="view"]'); return view && !view.disabled }, { timeout: 5000 })
+    const menuKeys = await page.$$eval('[role="menu"] [data-context-menu-key]', items => items.map(item => item.dataset.contextMenuKey))
+    assert.deepEqual(menuKeys, ['view', 'code', 'download', 'copy'])
+    await page.click('[role="menu"] [data-context-menu-key="view"]')
+    await page.waitForFunction(() => document.querySelector('[data-image-preview] img')?.naturalWidth > 0, { timeout: 10000 })
+    await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !document.querySelector('[data-image-preview]'))
+
     // A write action is refused with the read-only notice and changes nothing.
     await page.evaluate(() => { location.hash = '#tab/chat:gallery/markdown' })
     await page.waitForSelector('[role="textbox"][aria-label="Message"]')
@@ -137,6 +160,32 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     await page.type('[role="textbox"][aria-label="Message"]', 'Hello from the demo')
     await page.click('button[aria-label="Send message"]')
     await page.waitForFunction(() => document.getElementById('foxwarm-demo-notice')?.textContent === 'Demo mode — read-only' && document.getElementById('foxwarm-demo-notice').style.opacity === '1', { timeout: 5000 })
+
+    // Proposals: nothing open and review off everywhere; turning review on is refused like
+    // the other writes and leaves the switch off.
+    const noticeShown = () => page.waitForFunction(() => document.getElementById('foxwarm-demo-notice')?.style.opacity === '1', { timeout: 5000 })
+    await page.evaluate(() => { document.getElementById('foxwarm-demo-notice').style.opacity = '0'; location.hash = '#tab/system:proposals' })
+    await page.waitForSelector('[data-proposals-empty] [data-proposal-open-settings]', { visible: true })
+    await page.click('[data-proposal-open-settings]')
+    const reviewSwitch = '[data-proposal-agent-panel] [data-proposal-setting="review"]'
+    await page.waitForSelector(reviewSwitch, { visible: true })
+    await page.click(reviewSwitch)
+    await noticeShown()
+    assert.equal(await page.$eval(reviewSwitch, node => node.getAttribute('aria-checked')), 'false')
+
+    // The Session panel reads the subtree from the recorded rows and question views.
+    await page.evaluate(() => { location.hash = '#tab/chat:tidepool/release' })
+    await page.waitForSelector('[data-status-session-panel]')
+    await page.click('[data-status-session-panel]')
+    // Both children have finished, so they sit behind "Show finished".
+    await page.waitForSelector('[data-session-panel="tidepool/release"] [data-session-panel-finished]', { timeout: 10000 })
+    await page.click('[data-session-panel-finished]')
+    await page.waitForSelector('[data-session-panel="tidepool/release"] [data-session-panel-child="tidepool/release_changelog"]', { timeout: 10000 })
+    assert.ok(await page.$('[data-session-panel-child="tidepool/release_prorate-audit"]'))
+    await page.evaluate(() => { location.hash = '#tab/chat:gallery/questions' })
+    await page.waitForSelector('[data-session-panel="gallery/questions"] [data-session-panel-own-requests]', { timeout: 10000 })
+    await page.click('[data-status-session-panel]')
+    await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
 
     // The WebUI logs the refused send as an ordinary failed request.
     assert.deepEqual(problems.filter(problem => !/Failed to send message \(403\)/.test(problem)), [])

@@ -30,7 +30,13 @@ internal static class ConfiguredModelRequests
             throw new InvalidDataException(
                 "Image generation requires the OpenAI Responses protocol."
             );
-        var featurePurpose = purpose is "background" or "setup-test";
+        // These requests declare no provider-native tools (web search, image generation). A
+        // ToolScript `request_model` gets exactly the tools its caller declares.
+        var featurePurpose =
+            purpose
+            is "background"
+                or "setup-test"
+                or Foxwarm.Sessions.SessionManager.ToolScriptRequestPurpose;
         var imageRequest = purpose == ImageGenerationRequests.Purpose;
         var separateImages = ImageGenerationRequests.UsesSeparateRequest(model);
         if (imageRequest && !separateImages)
@@ -226,6 +232,7 @@ internal static class ConfiguredModelRequests
                         is ModelRequestScope.Canonical
                             or ModelRequestScope.CompactPlan
                             or ModelRequestScope.BackgroundCompactPlan
+                            or ModelRequestScope.Review
                 )
             : throw new InvalidDataException(
                 "Unsupported providerType: " + model.ProviderType + "."

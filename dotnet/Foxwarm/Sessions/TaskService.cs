@@ -43,8 +43,6 @@ internal sealed class TaskService : IDisposable
 
     internal string? CreatorSessionId(string taskId) => store.CreatorSessionId(taskId);
 
-    internal long? OwnerAssignedAt(string taskId) => store.OwnerAssignedAt(taskId);
-
     internal async Task<JsonObject> ExecuteAsUserAsync(JsonObject args)
     {
         var normalized = (JsonObject)args.DeepClone();
@@ -125,6 +123,9 @@ internal sealed class TaskService : IDisposable
 
     internal JsonObject Summaries(IReadOnlyList<string> ids) => store.Summaries(ids);
 
+    internal Dictionary<string, JsonObject> SessionTasks(IReadOnlyList<string> sessionIds) =>
+        store.SessionTasks(sessionIds);
+
     internal IReadOnlyDictionary<string, string> Statuses(IReadOnlyList<string> ids) =>
         store.Statuses(ids);
 
@@ -133,7 +134,8 @@ internal sealed class TaskService : IDisposable
         string? actor,
         int? httpLimit = null,
         long? anchor = null,
-        Action<SessionDelivery>? delivered = null
+        Action<SessionDelivery>? delivered = null,
+        int httpOffset = 0
     )
     {
         TaskStore.Validate(args, httpLimit);
@@ -167,7 +169,9 @@ internal sealed class TaskService : IDisposable
                 && ownerString.TryGetValue<string>(out var ownerId)
             )
                 normalizedArgs["ownerSessionId"] = resolveSessionId(ownerId) ?? ownerId;
-            var selectedAnchor = actor is null ? null : anchor ?? anchorSeq(actor);
+            // A list never uses the anchor, and reading it loads the actor's whole Session.
+            var selectedAnchor =
+                actor is null || action == "list" ? null : anchor ?? anchorSeq(actor);
             IReadOnlyList<string>? scopeIds = null;
             if (action == "list" && Text(args["scope"]) is string scope && scope != "all")
             {
@@ -176,27 +180,31 @@ internal sealed class TaskService : IDisposable
                         "TASK_SESSION_REQUIRED",
                         "A current Session is required for this task list scope."
                     );
-                var agent =
-                    resolveSessionAgent(actor)
-                    ?? throw new TaskError(
-                        "TASK_SESSION_NOT_FOUND",
-                        "The current Session Agent could not be resolved for this task list scope.",
-                        404
-                    );
-                scopeIds = scope is "current-session" or "owned"
-                    ? new[] { actor }
-                    : manager
+                if (scope is "current-session" or "owned")
+                    scopeIds = [actor];
+                else
+                {
+                    var agent =
+                        resolveSessionAgent(actor)
+                        ?? throw new TaskError(
+                            "TASK_SESSION_NOT_FOUND",
+                            "The current Session Agent could not be resolved for this task list scope.",
+                            404
+                        );
+                    scopeIds = manager
                         .Catalog.List()
                         .Where(row => Text(row["agent"]) == agent)
                         .Select(row => Text(row["id"])!)
                         .ToArray();
+                }
             }
             result = store.Execute(
                 normalizedArgs,
                 actor,
                 httpLimit,
                 selectedAnchor,
-                scopeSessionIds: scopeIds
+                scopeSessionIds: scopeIds,
+                httpOffset: httpOffset
             );
             fullDescription = result.Assignment is null
                 ? null
@@ -429,6 +437,68 @@ internal sealed class TaskService : IDisposable
         return newOwnerDelivered;
     }
 
+    internal const int OwnerErrorSummaryLength = 400;
+
+    /// <summary>
+    /// [2026-12-09, user decision] When a Task's owner stops working on it because its turn
+    /// failed (<c>llm-failed</c>) or was stopped, each open or active Task it owns notifies its
+    /// creator once, like a completion. Self-created and user-created Tasks notify nobody; the
+    /// Task's status and owner don't change.
+    /// </summary>
+    internal async Task NotifyOwnerInterruptedAsync(
+        string ownerSessionId,
+        bool failed,
+        string? error
+    )
+    {
+        var owner = resolveSessionId(ownerSessionId) ?? ownerSessionId;
+        foreach (var task in store.OpenOwnedTasks(owner))
+        {
+            var creator =
+                Text(task["createdByKind"]) == "session" ? Text(task["createdBySessionId"]) : null;
+            if (creator is null || (resolveSessionId(creator) ?? creator) == owner)
+                continue;
+            var taskId = Text(task["id"])!;
+            var title = Text(task["title"]) ?? taskId;
+            var message = failed
+                ? $"Task owner failed: {taskId} — {title}\nOwner: {owner}\nError: {Bounded(error)}\nThe Task is still active and assigned to the owner. Send the owner a message to continue, reassign the Task, or cancel it."
+                : $"Task owner stopped: {taskId} — {title}\nOwner: {owner}\nThe owner's turn was stopped before the Task was completed. The Task is still active and assigned to the owner. Send the owner a message to continue, reassign the Task, or cancel it.";
+            try
+            {
+                await manager.SendTaskNotificationAsync(
+                    owner,
+                    creator,
+                    message,
+                    true,
+                    taskId,
+                    failed ? "failed" : "stopped",
+                    "completion"
+                );
+            }
+            catch (Exception failure)
+            {
+                MainLog.Diagnostic(
+                    $"Task {taskId} owner notification was not delivered: "
+                        + MainLog.SafeFailure(failure),
+                    failure: true
+                );
+            }
+        }
+
+        static string Bounded(string? text)
+        {
+            var value = string.Join(
+                ' ',
+                (text ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+            );
+            if (value.Length == 0)
+                return "The model request failed.";
+            return value.Length > OwnerErrorSummaryLength
+                ? value[..(OwnerErrorSummaryLength - 1)] + "…"
+                : value;
+        }
+    }
+
     private async Task DeliverCompletionAsync(
         JsonObject task,
         string actor,
@@ -588,13 +658,22 @@ internal sealed class TaskService : IDisposable
     internal async Task<JsonObject> ExecuteForWebUiAsync(
         JsonObject args,
         string? targetSessionId,
-        int? limit = null
+        int? limit = null,
+        int offset = 0
     )
     {
         var action = Text(args["action"]);
         if (action is "list" or "get")
         {
-            var payload = (await ExecuteAsync(args, null, limit)).Payload;
+            // A list may be scoped to one Session, which reads as that Session's actor.
+            var payload = (
+                await ExecuteAsync(
+                    args,
+                    action == "list" ? targetSessionId : null,
+                    limit,
+                    httpOffset: offset
+                )
+            ).Payload;
             if (action == "list" && payload["tasks"] is JsonArray tasks)
                 foreach (var item in tasks.OfType<JsonObject>())
                 {

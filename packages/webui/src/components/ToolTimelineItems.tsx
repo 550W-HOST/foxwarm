@@ -1,7 +1,7 @@
 import { memo, useCallback, useContext, useMemo, useState } from 'react'
 import { normalizeCodePath } from '../vscodeWeb'
 import type { ReactNode } from 'react'
-import { FileJson, Download, Timer, Copy, Check } from 'lucide-react'
+import { FileJson, Download, Timer, Copy, Check, Image as ImageIcon, Music } from 'lucide-react'
 import {
   IconToggleButton,
   copyTextToClipboard,
@@ -28,18 +28,20 @@ import {
 } from './chatShared'
 import { ToolCallActivityContext } from './ToolCallActivityContext'
 import { ToolScriptProgressContext } from './ToolScriptProgressContext'
-import JsonInspectorDialog from './JsonInspectorDialog'
+import FileViewerDialog from './FileViewerDialog'
 import { toolActivitySummary, toolActivityTarget } from '../../../shared/src/toolActivity'
 import { shouldUseStreamingToolPlaceholder } from '../../../shared/src/webuiToolRendering'
 import { dumpToolYaml } from '../../../shared/src/toolResponseYaml'
 import { formatToolArguments, formatToolArgumentValue, formatToolResponsePayload, formatToolScriptExecutionResponse } from '../../../shared/src/toolResponseFormatting'
 import ImageParts from './ImageParts'
+import AudioParts, { isAudioPart } from './AudioParts'
 import { SyntaxHighlightedText } from './SyntaxHighlightedText'
 import { buildPathDownloadUrl, requestPathDownloadUrl, triggerBrowserDownload } from './downloadShared'
 import DiffPreview, { getUnifiedDiffSearchText } from './DiffPreview'
 import { ExecCommandText, ExecOutputText } from './ToolExecText'
 import { withLeadingExecLink } from './execLinks'
 import { CodeFileLink, type OpenCodeFileHandler, type ResolvedCodePath } from './CodeFileLink'
+import { useCodeLinkMenu } from './CodeLinkMenu'
 import ThreadLineButton from './ThreadLineButton'
 import { formatCompactDuration } from '../usageTiming'
 import type { SessionSearchMatch } from './chatSessionSearch'
@@ -283,8 +285,10 @@ const toolHeaderToneClasses: Record<ToolThreadTone, string> = {
   error: '-ml-2 bg-fw-danger-surface/85 pl-2 pr-0 py-1 dark:bg-fw-danger-surface-strong/20',
 }
 
-export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, onExpand, expanded = false, children }: {
+export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, onExpand, expanded = false, headerEnd, children }: {
   items: ToolTagItem[]
+  /** Ends the header line: the collapsed group's usage badge. */
+  headerEnd?: ReactNode
   onExpand: () => void
   expanded?: boolean
   children?: ReactNode
@@ -310,6 +314,7 @@ export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, 
         onClick={expanded ? (event) => { event.stopPropagation(); onExpand() } : undefined}
       >
         <ToolTagList items={countedItems} />
+        {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
       {expanded && <div className="foxwarm-tool-group-body mt-1 min-w-0 max-w-full pl-2">{children}</div>}
     </div>
@@ -364,8 +369,9 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
 }) {
   useI18n()
   const pathFade = useThreadCardOverflowFade<HTMLSpanElement>('right', collapsed)
+  const codeLinks = useCodeLinkMenu(onOpenCodeFile)
   const displayPath = typeof filePath === 'string' ? filePath : t('tools.pathUnavailable')
-  const canOpenCode = !collapsed && typeof filePath === 'string' && !!onOpenCodeFile && (!!target || !!normalizeCodePath(filePath))
+  const canOpenCode = !collapsed && typeof filePath === 'string' && !!codeLinks.activate && (!!target || !!normalizeCodePath(filePath))
   const layoutClass = collapsed
     ? 'foxwarm-tool-code-path-collapsed min-w-0 max-w-full truncate whitespace-nowrap'
     : 'min-w-0 max-w-full whitespace-normal break-words'
@@ -379,7 +385,8 @@ const ToolCodePath = memo(function ToolCodePath({ filePath, lines, onOpenCodeFil
   return (
     <span className={layoutClass}>
       {prefix}
-      <CodeFileLink label={displayPath} lines={definedLines} target={target} onOpen={onOpenCodeFile} className={pathClass}>{displayPath}</CodeFileLink>
+      <CodeFileLink label={displayPath} lines={definedLines} target={target} onActivate={codeLinks.activate!} className={pathClass}>{displayPath}</CodeFileLink>
+      {codeLinks.element}
     </span>
   )
 })
@@ -647,7 +654,7 @@ const renderToolCallExpandedContent = (call: FunctionCall, diffViewMode: 'unifie
     const message = formatToolArgumentValue(call.args.message)
     return (
       <div className="space-y-1">
-        <div className="whitespace-pre-wrap break-all"><span className="foxwarm-tool-session-prefix mr-1">{t('timeline.communication.to')}</span>{isSpecialSessionAlias(targetSessionId) ? <span className="font-mono">{targetSessionId}</span> : <SessionHashLink sessionId={targetSessionId} />}<span>:</span></div>
+        <div className="whitespace-pre-wrap break-all"><span className="foxwarm-tool-session-prefix mr-1 whitespace-nowrap">{t('timeline.communication.to')}</span>{isSpecialSessionAlias(targetSessionId) ? <span className="font-mono">{targetSessionId}</span> : <SessionHashLink sessionId={targetSessionId} />}<span>:</span></div>
         <div className="whitespace-pre-wrap break-all">{message}</div>
       </div>
     )
@@ -821,10 +828,32 @@ const renderToolScriptResultContent = (resp: FunctionResponse, expanded: boolean
   )
 }
 
+/** Collapsed-header mark for a result that carries audio clips; the count is in its label. */
+const ToolAudioIndicator = ({ count }: { count: number }) => {
+  const label = t('tools.audio', { count })
+  return (
+    <span data-tool-audio-indicator={count} role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] tabular-nums text-fw-text-muted">
+      <Music aria-hidden="true" size={11} />
+      {count > 1 && <span aria-hidden="true">{count}</span>}
+    </span>
+  )
+}
+
+/** Collapsed-header mark for a result that carries images; the count is in its label. */
+const ToolImageIndicator = ({ count }: { count: number }) => {
+  const label = t('tools.images', { count })
+  return (
+    <span data-tool-image-indicator={count} role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] tabular-nums text-fw-text-muted">
+      <ImageIcon aria-hidden="true" size={11} />
+      {count > 1 && <span aria-hidden="true">{count}</span>}
+    </span>
+  )
+}
+
 const ToolCallResponseItem = memo(function ToolCallResponseItem({
   call: storedCall,
   responses: storedResponses,
-  imageParts,
+  imageParts: mediaParts,
   modelMessage,
   responseMessage,
   runningTool = false,
@@ -836,6 +865,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   hideCollapsedContent = false,
   neutralSuccess = false,
   reasoningBadges,
+  headerEnd,
 }: {
   call?: FunctionCall
   responses: FunctionResponse[]
@@ -852,8 +882,13 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   hideCollapsedContent?: boolean
   neutralSuccess?: boolean
   reasoningBadges?: readonly ReasoningBadgeInfo[]
+  /** Ends the header line, after the duration; the call summary truncates first. */
+  headerEnd?: ReactNode
 }) {
   useI18n()
+  // Result media: images and audio clips of this call.
+  const imageParts = useMemo(() => mediaParts.filter(part => !isAudioPart(part)), [mediaParts])
+  const audioParts = useMemo(() => mediaParts.filter(isAudioPart), [mediaParts])
   // A ctl command renders as the call it runs; the command stays visible beside it.
   const ctlCommand = ctlCommandText(storedCall)
   // Its own summary, unless the tool it runs states one; shown like an exec purpose.
@@ -896,21 +931,21 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const toolScriptSubCalls = responseSubCalls || progressSubCalls
   const hasToolScriptProgress = !!toolScriptSubCalls && toolScriptSubCalls.length > 0
 
-  const pairStatus = getToolPairStatus(responses, imageParts)
+  const pairStatus = getToolPairStatus(responses, mediaParts)
   const isError = pairStatus === 'error'
   const tagTone = neutralSuccess && pairStatus === 'success' ? 'neutral' : pairStatus
   const partialToolCall = shouldUseStreamingToolPlaceholder({
     modelMessageMeta: modelMessage?.__meta,
     hasCall: !!call,
     responseCount: responses.length,
-    imagePartCount: imageParts.length,
+    imagePartCount: mediaParts.length,
   })
   const primaryResponse = responses[0]
   const invocationDurationMs = getToolInvocationDuration(primaryResponse?.executionTiming)
   const primaryName = call?.name || primaryResponse?.name || (imageParts.length > 0 ? 'image' : 'tool')
   // A ctl command is tagged with its command path; the icon stays the tool it runs.
   const primaryLabel = storedCall ? getToolDisplayLabel(storedCall) : primaryName
-  const hasResponseContent = responses.length > 0 || imageParts.length > 0
+  const hasResponseContent = responses.length > 0 || mediaParts.length > 0
   const runningCallIds = useContext(ToolCallActivityContext)
   const showRunning = (runningCallIds ? !!call?.id && runningCallIds.has(call.id) : runningTool) && !!call && !hasResponseContent && !partialToolCall
   // Approval of this call: the Session's live record while it waits, then the stored outcome.
@@ -919,7 +954,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   const pendingApproval = liveApproval?.status === 'pending' ? liveApproval : undefined
   const approval = pendingApproval || primaryResponse?.__meta?.approval
   const approvalNotice = approval && (
-    <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
+    <ToolApprovalNotice approval={approval} onReview={pendingApproval && sessionQuestions && !sessionQuestions.readOnly ? () => sessionQuestions.requestDock(pendingApproval.id) : undefined} />
   )
   const showDiffToggles = !!call && !partialToolCall && (isLegacyDiffToolName(call.name) || isPatchCall(call))
 
@@ -939,10 +974,13 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       return previewNode
     }
     if (imageParts.length > 0) {
-      return <div>{imageParts.length} image{imageParts.length > 1 ? 's' : ''}</div>
+      return <div>{t('tools.images', { count: imageParts.length })}</div>
+    }
+    if (audioParts.length > 0) {
+      return <div>{t('tools.audio', { count: audioParts.length })}</div>
     }
     return null
-  }, [call, hideCollapsedContent, imageParts.length, responses])
+  }, [audioParts.length, call, hideCollapsedContent, imageParts.length, responses])
 
   const baseTextClass = 'font-mono text-fw-text'
   const hasBody = expanded || !hideCollapsedContent && (!!responsePreview || hasToolScriptProgress || showRunning) || !!approvalNotice
@@ -966,7 +1004,7 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
 
   const viewButtons = (
     <div className={`foxwarm-tool-action-buttons ${actionButtonsToneClass} absolute right-0 top-1/2 -translate-y-1/2 flex gap-0.5 opacity-0 transition-opacity`}>
-      <IconToggleButton onClick={(e) => { e.stopPropagation(); setJsonSnapshot(JSON.stringify({ modelMessage, call: storedCall, responses: storedResponses, imageParts }, null, 2)) }} active={jsonSnapshot !== null} title="JSON"><FileJson size={14} /></IconToggleButton>
+      <IconToggleButton onClick={(e) => { e.stopPropagation(); setJsonSnapshot(JSON.stringify({ modelMessage, call: storedCall, responses: storedResponses, imageParts: mediaParts }, null, 2)) }} active={jsonSnapshot !== null} title="JSON"><FileJson size={14} /></IconToggleButton>
       <SentVersionButton targets={sentVersionTargets([
         call?.id ? { meta: modelMessage?.__meta, callId: call.id } : undefined,
         responseMessage && (call?.id || responses[0]?.tool_use_id) ? { meta: responseMessage.__meta, callId: call?.id || responses[0]?.tool_use_id } : undefined,
@@ -990,8 +1028,11 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
             : renderToolCallPreview(call, { partial: partialToolCall, purposeOnly: hideCollapsedContent, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths })}</div>}
           {viewButtons}
         </div>
+        {!expanded && imageParts.length > 0 && <ToolImageIndicator count={imageParts.length} />}
+        {!expanded && audioParts.length > 0 && <ToolAudioIndicator count={audioParts.length} />}
         {invocationDurationMs !== null && invocationDurationMs >= 1000 && <span data-tool-execution-time className="ml-auto inline-flex shrink-0 items-center gap-1 font-mono text-[10px] tabular-nums text-fw-text-muted" title={t('tools.duration')}><Timer aria-hidden="true" size={11} />{formatCompactDuration(invocationDurationMs)}</span>}
         <ReasoningTokenBadge badges={reasoningBadges} />
+        {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
       {includeExpandedCall && expandedCallContent && (
         <div data-search-surface="call" className="foxwarm-tool-call-args min-w-0 max-w-full pt-1 pr-2" onClick={(e) => e.stopPropagation()}>
@@ -1048,6 +1089,11 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
                       <ImageParts imageParts={imageParts} keyPrefix={`tool-pair-${call?.id || primaryName}`} />
                     </div>
                   )}
+                  {audioParts.length > 0 && (
+                    <div className={responses.length > 0 || imageParts.length > 0 ? resultSeparatorClass : ''}>
+                      <AudioParts parts={audioParts} keyPrefix={`tool-pair-audio-${call?.id || primaryName}`} />
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -1063,13 +1109,18 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
                       </div>
                     ) : null
                   })}
+
+                  {imageParts.length > 0 && (
+                    <ImageParts imageParts={imageParts} keyPrefix={`tool-pair-${call?.id || primaryName}`} />
+                  )}
+                  <AudioParts parts={audioParts} keyPrefix={`tool-pair-audio-${call?.id || primaryName}`} />
                 </div>
               )}
             </div>
           )}
         </div>
       )}
-      {jsonSnapshot !== null && <JsonInspectorDialog text={jsonSnapshot} onClose={() => setJsonSnapshot(null)} />}
+      {jsonSnapshot !== null && <FileViewerDialog title="JSON" content={{ kind: 'text', text: jsonSnapshot, language: 'json' }} onClose={() => setJsonSnapshot(null)} />}
     </div>
   )
 })
@@ -1101,7 +1152,7 @@ export const getGroupedToolEntries = (msg: Message, nextMsg: Message, messageKey
     responseEntriesById.set(toolId, entries)
   })
 
-  nextMsg.parts.filter(p => p.inlineData || p.inlineDataRef || p.inlineDataUnavailable).forEach(part => {
+  nextMsg.parts.filter(p => p.inlineData || p.inlineDataRef || p.inlineDataUnavailable || p.audioRef).forEach(part => {
     if (part.toolUseId) {
       const entries = imageEntriesById.get(part.toolUseId) || []
       entries.push(part)
@@ -1146,6 +1197,8 @@ export const getGroupedToolEntries = (msg: Message, nextMsg: Message, messageKey
 }
 
 interface ToolDisclosureProps {
+  /** The request's usage badge: it ends the header line of the last call card, an ask_user card included. */
+  trailingBadge?: ReactNode
   reasoningBadges?: readonly (readonly ReasoningBadgeInfo[] | undefined)[]
   hideCollapsedContent?: boolean
   neutralSuccess?: boolean
@@ -1157,17 +1210,18 @@ const toolCallDisclosureKey = (call: FunctionCall, index: number): string => (
   call.id ? `call-id-${call.id}` : `call-index-${index}`
 )
 
-export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, nextMsg, messageKeyPrefix, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges }: { msg: Message; runningTool?: boolean; nextMsg: Message; messageKeyPrefix: string; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, nextMsg, messageKeyPrefix, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, trailingBadge }: { msg: Message; runningTool?: boolean; nextMsg: Message; messageKeyPrefix: string; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const entries = useMemo(() => getGroupedToolEntries(msg, nextMsg, messageKeyPrefix), [messageKeyPrefix, msg, nextMsg])
 
   return (
     <div>
       {entries.map((entry, index) => entry.call && isAskUserCall(entry.call) ? (
-        <AskUserToolCard key={entry.key} call={entry.call} response={entry.responses[0]} />
+        <AskUserToolCard key={entry.key} call={entry.call} response={entry.responses[0]} headerEnd={index === entries.length - 1 ? trailingBadge : undefined} />
       ) : (
         <ToolCallResponseItem
           key={entry.key}
+          headerEnd={index === entries.length - 1 ? trailingBadge : undefined}
           reasoningBadges={entry.call ? reasoningBadges?.[index] : undefined}
           manualExpanded={expandedToolKeys?.has(entry.call ? toolCallDisclosureKey(entry.call, index) : entry.key)}
           onExpandedChange={onToolToggle ? expanded => onToolToggle(entry.call ? toolCallDisclosureKey(entry.call, index) : entry.key, expanded) : undefined}
@@ -1188,7 +1242,7 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
   )
 })
 
-export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
+export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, onOpenCodeFile, searchTarget, expandedToolKeys, onToolToggle, hideCollapsedContent, neutralSuccess, reasoningBadges, trailingBadge }: { msg: Message; runningTool?: boolean; onOpenCodeFile?: OpenCodeFileHandler; searchTarget?: SessionSearchMatch | null } & ToolDisclosureProps) {
   useI18n()
   const functionCalls = useMemo(() => msg.parts.filter(p => p.functionCall).map(p => p.functionCall!), [msg.parts])
   if (functionCalls.length === 0) return null
@@ -1196,10 +1250,11 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
   return (
     <div>
       {functionCalls.map((call, callIdx) => isAskUserCall(call) ? (
-        <AskUserToolCard key={`call-${call.id || callIdx}`} call={call} />
+        <AskUserToolCard key={`call-${call.id || callIdx}`} call={call} headerEnd={callIdx === functionCalls.length - 1 ? trailingBadge : undefined} />
       ) : (
         <ToolCallResponseItem
           key={`call-${call.id || callIdx}`}
+          headerEnd={callIdx === functionCalls.length - 1 ? trailingBadge : undefined}
           reasoningBadges={reasoningBadges?.[callIdx]}
           manualExpanded={expandedToolKeys?.has(toolCallDisclosureKey(call, callIdx))}
           onExpandedChange={onToolToggle ? expanded => onToolToggle(toolCallDisclosureKey(call, callIdx), expanded) : undefined}

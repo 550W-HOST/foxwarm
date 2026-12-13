@@ -17,8 +17,8 @@ providers:
     baseUrl: https://api.openai.com/v1
     apiKey: your-openai-key
     models:
-      - gpt-6-astra
-      - gpt-6.1-sol
+      - gpt-6.3-astra
+      - gpt-6.2-sol
       - gpt-6.1-terra
       - gpt-6-luna
 
@@ -35,7 +35,7 @@ providers:
   sticky:
     providerType: session-hash
     targets:
-      - openai/gpt-6-astra
+      - openai/gpt-6.3-astra
       - anthropic/claude-opus-5-5
 
   resilient:

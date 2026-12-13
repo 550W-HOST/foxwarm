@@ -1,6 +1,6 @@
 # Unit: webui-session-sequence
 
-Files: packages/webui/src/sessionSequence.ts, packages/webui/src/components/SessionSequenceView.tsx, packages/webui/src/components/useSequencePaging.ts, packages/webui/src/components/SessionSequenceItems.tsx, packages/webui/test/sessionSequence.test.mjs, packages/webui/test/mainHostSessionSequence.e2e.mjs
+Files: packages/webui/src/sessionSequence.ts, packages/webui/src/components/SessionSequenceView.tsx, packages/webui/src/components/useSequencePaging.ts, packages/webui/src/components/SessionSequenceItems.tsx
 Secondary files: packages/webui/src/components/SystemView.tsx, packages/webui/src/chatViewportState.ts, packages/webui/src/realtime.ts, packages/webui/src/components/SessionMessageCard.tsx, packages/webui/src/components/ToolTimelineItems.tsx, packages/webui/src/components/timelineTime.ts
 
 ## Purpose
@@ -36,4 +36,4 @@ Renders the System Sessions **Timeline** defined by [D-session-sequence-view](..
 
 ## Tests
 
-`sessionSequence.test.mjs` covers column order and state, item placement (input, both delivery halves, text phases, suppressed delivery tags), fixed minute buckets and grouping, wait times, live and older-page merges (a delivery completed by an older page), loaded-range rows and trimming, column hysteresis, row windows, width animation with scroll compensation, and Connected. `mainHostSessionSequence.e2e.mjs` drives a real C# Main with a scripted coordinator and two workers: exact pairing highlight, tool groups and failures, commentary/final text, live append without reload and opening the receiver in default Conversation, expanding the exact received Activity when its body is folded. It then renders a denser synthetic window (Tasks, timer, unread delivery, running work) and a six-hour synthetic paged history: bottom start and follow, older pages loading with the visible row kept in place, a column appearing and another leaving on scroll and returning at the newest activity, and no render loop once settled. Screenshot variables: `FOXWARM_SEQUENCE_SCREENSHOT`, `FOXWARM_SEQUENCE_DENSE_SCREENSHOT`, `FOXWARM_SEQUENCE_BOTTOM_SCREENSHOT`, `FOXWARM_SEQUENCE_SCROLLED_SCREENSHOT`.
+It then renders a denser synthetic window (Tasks, timer, unread delivery, running work) and a six-hour synthetic paged history: bottom start and follow, older pages loading with the visible row kept in place, a column appearing and another leaving on scroll and returning at the newest activity, and no render loop once settled. Screenshot variables: `FOXWARM_SEQUENCE_SCREENSHOT`, `FOXWARM_SEQUENCE_DENSE_SCREENSHOT`, `FOXWARM_SEQUENCE_BOTTOM_SCREENSHOT`, `FOXWARM_SEQUENCE_SCROLLED_SCREENSHOT`.

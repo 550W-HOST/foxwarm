@@ -1,14 +1,15 @@
-import { ClipboardList, Code2, FileText, MessageSquare, MoreHorizontal, Search, Settings, SquareTerminal, Network, X } from 'lucide-react'
+import { ClipboardList, Code2, FileText, Lightbulb, MessageSquare, MoreHorizontal, Search, Settings, SquareTerminal, Network, X } from 'lucide-react'
+import { ProposalCount } from './ProposalCount'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import ContextMenu, { type ContextMenuAnchorRect, type ContextMenuEntry } from './ContextMenu'
+import ContextMenu, { type ContextMenuEntry } from './ContextMenu'
 import SessionListCore from './SessionListCore'
 import type { BoundedSessionListPresentationProps, Session } from './SessionListCore'
 import type { SessionIdleNotificationMode } from '../sessionIdleNotifications'
 import CreateTabButton from './CreateTabButton'
 import CodeLaunchButton from './CodeLaunchButton'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
-import type { AgentSettingsChanges, AgentSummary } from '../agentCreation'
+import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import { RunningTerminalCount, type TerminalListOptions } from './TerminalList'
 import { useI18n } from '../i18n/react'
@@ -19,7 +20,7 @@ interface SessionListProps {
   sessions: Session[]
   agents: AgentSummary[]
   currentSession?: string
-  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
+  currentView: 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
   currentSessionRecord?: Session
   onSelectSession: (sessionId: string) => void
   onKeepSession?: (sessionId: string) => void
@@ -28,6 +29,8 @@ interface SessionListProps {
   onSelectSetup: () => void
   onSelectLogs?: () => void
   onSelectTasks?: () => void
+  onSelectProposals?: () => void
+  openProposalCount?: number
   codePath: string
   codeNodeId: string
   codeOpenInNewWindow: boolean
@@ -41,15 +44,17 @@ interface SessionListProps {
   onCreateTerminalTab: (options?: { nodeId?: string; path?: string }) => void
   terminalList?: TerminalListOptions
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
-  onCreateSession: (agentId: string, sessionId?: string, runtime?: 'foxwarm' | 'claude-code', parentSessionId?: string) => Promise<void>
+  onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
   unreadSessionIds?: ReadonlySet<string>
   onToggleIdleNotificationMode: (sessionId: string, mode: SessionIdleNotificationMode) => void
-  bounded?: BoundedSessionListPresentationProps
+  bounded: BoundedSessionListPresentationProps
 }
 
 export default function SessionList({
   renderPage,
+  onSelectProposals,
+  openProposalCount = 0,
   sessions,
   agents,
   currentSession,
@@ -91,7 +96,7 @@ export default function SessionList({
     {id: 'search' as const, label: t('sidebar.nav.search'), icon: Search},
     {id: 'setup' as const, label: t('sidebar.mobile.settings'), icon: Settings},
   ]
-  const [moreAnchor, setMoreAnchor] = useState<ContextMenuAnchorRect | null>(null)
+  const [moreAnchor, setMoreAnchor] = useState<HTMLElement | null>(null)
   const [utility, setUtility] = useState<'code' | 'terminal' | null>(null)
   const moreRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDialogElement>(null)
@@ -106,6 +111,7 @@ export default function SessionList({
 
   const moreEntries: ContextMenuEntry[] = [
     { key: 'agents', label: t('sidebar.nav.system'), icon: <Network size={16} />, onSelect: onSelectArchitecture },
+    ...(onSelectProposals ? [{ key: 'proposals', label: <span className="flex min-w-0 items-center gap-2"><span className="min-w-0 truncate">{t('sidebar.nav.proposals')}</span><span className="ml-auto"><ProposalCount count={openProposalCount} /></span></span>, icon: <Lightbulb size={16} />, onSelect: onSelectProposals }] : []),
     { key: 'code', label: 'Code', icon: <Code2 size={16} />, onSelect: () => setUtility('code') },
     { key: 'terminal', label: <span className="flex min-w-0 items-center gap-2" data-workspace-tool="terminal"><span className="min-w-0 truncate">{t('sidebar.mobile.terminal')}</span><RunningTerminalCount terminals={terminalList?.terminals} className="ml-auto" /></span>, icon: <SquareTerminal size={16} />, onSelect: () => setUtility('terminal') },
     ...(onSelectLogs ? [{ key: 'logs', label: t('sidebar.mobile.logs'), icon: <FileText size={16} />, onSelect: onSelectLogs }] : []),
@@ -116,16 +122,16 @@ export default function SessionList({
     <div data-mobile-session-home
       className="foxwarm-safe-area-shell foxwarm-fixed-viewport-shell fixed inset-x-0 flex flex-col bg-fw-canvas">
       <section id="mobile-panel-sessions" role="tabpanel" aria-labelledby="mobile-tab-sessions" className="min-h-0 flex-1 flex-col" style={{display: primaryTab === 'sessions' ? 'flex' : 'none'}}>
-      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchorRect={moreAnchor} preferredPlacement="bottom-end"
+      <ContextMenu open={!!moreAnchor} entries={moreEntries} anchor={moreAnchor} preferredPlacement="bottom-end"
         onClose={() => { setMoreAnchor(null); if (moreRef.current?.isConnected) moreRef.current.focus() }} />
 
       <div className="relative min-h-0 flex-1">
-        <SessionListCore sessions={sessions} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
+        <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
           bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest}
           onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
-          onClick={() => setMoreAnchor(moreRef.current!.getBoundingClientRect())}
+          onClick={() => setMoreAnchor(moreRef.current)}
           className="mobile-header-circle">
           <MoreHorizontal className="h-5 w-5" />
         </button>

@@ -204,7 +204,7 @@ try {
   stage('embedded workbench file and selection')
   await page.waitForSelector('[aria-label="Expand activity"]'); await page.click('[aria-label="Expand activity"]')
   await page.waitForFunction(() => document.querySelector('[data-activity-expanded="true"]')?.style.height === '')
-  await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt'); await page.evaluate(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].find(element => element.textContent.endsWith(name)).click(), 'notes.txt'); await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-tool-card, [data-tool-group]')].every(node => !node.style.height)); await page.waitForSelector('a.foxwarm-code-link[title="Open notes.txt in Code"]'); await page.click('a.foxwarm-code-link[title="Open notes.txt in Code"]')
+  await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt'); await page.evaluate(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].find(element => element.textContent.endsWith(name)).click(), 'notes.txt'); await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-tool-card, [data-tool-group]')].every(node => !node.style.height)); await page.waitForSelector('a.foxwarm-code-link[data-code-label$="notes.txt"]'); await page.click('a.foxwarm-code-link[data-code-label$="notes.txt"]'); await page.waitForSelector('[data-context-menu-key="code"]'); await page.click('[data-context-menu-key="code"]')
   let code = await codeFrame(page); await code.waitForSelector('.editor-instance .view-lines', { timeout: 40000 })
   await code.waitForFunction(() => document.querySelector('.editor-instance .view-lines')?.textContent.replaceAll('\u00a0', ' ').includes('selected second'))
   await page.evaluate(() => { document.querySelector('iframe[src*="vscode-web"]').dataset.codeProof = 'same-frame' })
@@ -275,8 +275,20 @@ try {
   await page.click('[data-tab-id="vscode-web:master"]')
   stage('official Code terminal and helper')
   await palette(code, 'Foxwarm: New Terminal')
-  await until(async () => (await owned.api('GET', '/api/terminals')).body.terminals.length === 1, 'official Code terminal backend', 30000)
-  await code.waitForSelector('.xterm-screen canvas', { timeout: 30000 }); await code.click('.xterm-screen'); await code.page().keyboard.type("printf 'CODE-PTY\\n' > ui-pty.txt"); await code.page().keyboard.press('Enter')
+  const codeTerminal = await until(async () => (await owned.api('GET', '/api/terminals')).body.terminals.find(row => row.nodeId === 'master'), 'official Code terminal backend', 30000)
+  assert.equal(codeTerminal.cwd, owned.work)
+  await code.waitForSelector('.xterm-screen canvas', { visible: true, timeout: 30000 })
+  // The terminal exists before the Code socket attaches. A viewport resize is visible
+  // at the backend only after the Code client can send through that socket.
+  const viewport = page.viewport()
+  await page.setViewport({ ...viewport, width: viewport.width + 120 })
+  await until(async () => {
+    const { body } = await owned.api('GET', '/api/terminals/' + encodeURIComponent(codeTerminal.id))
+    return body.terminal?.cols > codeTerminal.cols
+  }, 'official Code terminal receives resized columns', 30000)
+  await code.click('.xterm-screen')
+  await code.waitForFunction(() => document.activeElement?.classList.contains('xterm-helper-textarea'))
+  await page.keyboard.type("printf 'CODE-PTY\\n' > ui-pty.txt"); await page.keyboard.press('Enter')
   await until(async () => (await readFile(join(owned.work, 'ui-pty.txt'), 'utf8').catch(() => '')) === 'CODE-PTY\n', 'official Code keyboard reached PTY', 30000)
   await code.click('.xterm-screen'); await code.page().keyboard.type("code --goto notes.txt:2:1"); await code.page().keyboard.press('Enter'); await code.waitForFunction(() => document.body.innerText.includes('Ln 2, Col 1'))
   stage('official Code file save')
@@ -409,8 +421,8 @@ try {
   }
   await clickReadableAction('[aria-label="Expand activity"]')
   await page.waitForFunction(() => document.querySelector('[data-activity-expanded="true"]')?.style.height === '')
-  if (!await page.$('a.foxwarm-code-link[title="Open notes.txt in Code"]')) { await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt'); await page.evaluate(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].find(element => element.textContent.endsWith(name)).click(), 'notes.txt'); await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-tool-card, [data-tool-group]')].every(node => !node.style.height)); }
-  await clickReadableAction('a.foxwarm-code-link[title="Open notes.txt in Code"]'); code = await codeFrame(page)
+  if (!await page.$('a.foxwarm-code-link[data-code-label$="notes.txt"]')) { await page.waitForFunction(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].some(element => element.textContent.endsWith(name)), {}, 'notes.txt'); await page.evaluate(name => [...document.querySelectorAll('.foxwarm-tool-code-path')].find(element => element.textContent.endsWith(name)).click(), 'notes.txt'); await page.waitForFunction(() => [...document.querySelectorAll('.foxwarm-tool-card, [data-tool-group]')].every(node => !node.style.height)); }
+  await clickReadableAction('a.foxwarm-code-link[data-code-label$="notes.txt"]'); await page.waitForSelector('[data-context-menu-key="code"]'); await page.click('[data-context-menu-key="code"]'); code = await codeFrame(page)
   await code.waitForFunction(() => document.querySelector('.monaco-workbench')
     && document.querySelector('.tab.active')?.getAttribute('aria-label')?.includes('notes.txt')
     && document.querySelector('.editor-instance .view-lines')?.textContent.replaceAll('\u00a0', ' ').includes('selected second'), { timeout: 30000 })

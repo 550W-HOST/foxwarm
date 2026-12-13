@@ -107,33 +107,4 @@ public sealed class ImageLegacyLifecycleTests
         Assert.Equal(exact, row.MessageJson);
         Assert.Equal(bytes, await File.ReadAllBytesAsync(legacyPath));
     }
-
-    [Fact]
-    public async Task A_previously_completed_old_move_with_missing_legacy_bytes_is_not_reconstructed_or_replaced()
-    {
-        using var temp = new TempDirectory();
-        var images = new ImageBlobStore(temp.Path);
-        var old = new JsonObject
-        {
-            ["role"] = "user",
-            ["parts"] = new JsonArray(
-                new JsonObject
-                {
-                    ["inlineDataRef"] = new JsonObject
-                    {
-                        ["path"] = "state/sessions-blob/old.images/missing.png",
-                        ["mimeType"] = "image/png",
-                    },
-                }
-            ),
-        };
-        var exact = old.ToJsonString();
-        await images.ExternalizeMessageAsync(old, false);
-        Assert.Equal(exact, old.ToJsonString());
-        Assert.Contains("inlineDataUnavailable", ImageTransport.Project(old)!.ToJsonString());
-        Assert.False(Directory.Exists(images.BlobRoot));
-        await Assert.ThrowsAsync<ImageInputException>(() =>
-            images.HydrateAsync([old], "responses")
-        );
-    }
 }

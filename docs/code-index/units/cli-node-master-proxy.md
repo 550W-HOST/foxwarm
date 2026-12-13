@@ -1,6 +1,6 @@
 # Unit: cli-node-master-proxy
 
-Files: packages/cli-node/src/masterProxy.ts, packages/cli-node/src/masterProxy.test.ts
+Files: packages/cli-node/src/masterProxy.ts
 
 ## Purpose
 
@@ -22,7 +22,6 @@ Provides proxy-aware WebSocket connection support for the CLI node's master conn
 | `sanitizeProxyUrl(proxyUrl)` | ~29–38 | Redacts password from proxy URL, returns safe string |
 | `getMasterProxyInfo(targetUrl)` | ~40–51 | Resolves proxy URL from env vars and returns structured info or null |
 | `createMasterWebSocketOptions(wsUrl)` | ~53–64 | Creates WebSocket ClientOptions with HttpProxyAgent or HttpsProxyAgent |
-| `withProxyEnv(env, run)` (test helper) | ~20–38 | Temporarily sets proxy env vars, restores originals after callback |
 
 ## Dependencies
 

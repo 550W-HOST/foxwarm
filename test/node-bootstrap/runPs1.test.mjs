@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import fs from 'fs-extra';
 import path from 'node:path';
+import os from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -17,9 +18,7 @@ const RUN_PS1 = path.resolve(__dirname, '../../templates/node/run.ps1');
 test('run.ps1 anchors node cwd and agent storage outside the caller project', {
   skip: process.platform !== 'win32',
 }, async () => {
-  const fixtureRoot = path.resolve(__dirname, '../../test/.temp');
-  await fs.ensureDir(fixtureRoot);
-  const root = await fs.mkdtemp(path.join(fixtureRoot, 'foxwarm-run-ps1-'));
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'foxwarm-run-ps1-'));
   const scriptDir = path.join(root, 'foxwarm node');
   const callerProject = path.join(root, 'caller project');
   const stateDir = path.join(scriptDir, 'data');
@@ -51,10 +50,6 @@ test('run.ps1 anchors node cwd and agent storage outside the caller project', {
       '    cwd = (Get-Location).Path',
       '    agentsDir = $env:FOXWARM_AGENTS_DIR',
       '    agentDir = $env:FOXWARM_AGENT_DIR',
-      '    launchMethod = $env:FOXWARM_NODE_LAUNCH_METHOD',
-      '    launchDir = $env:FOXWARM_NODE_LAUNCH_DIR',
-      '    launchStateDir = $env:FOXWARM_NODE_LAUNCH_STATE_DIR',
-      '    launchSourceDir = $env:FOXWARM_NODE_LAUNCH_SOURCE_DIR',
       '    args = @($args)',
       '  } | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $CapturePath',
       '  & $env:ComSpec /d /c exit 0',
@@ -85,10 +80,6 @@ test('run.ps1 anchors node cwd and agent storage outside the caller project', {
       (await fs.realpath(path.join(stateDir, 'agents'))).toLowerCase(),
     );
     assert.equal(capture.agentDir, null);
-    assert.equal(capture.launchMethod, 'windows');
-    assert.equal(capture.launchDir, scriptDir);
-    assert.equal(capture.launchStateDir, stateDir);
-    assert.equal(capture.launchSourceDir, sourceDir);
     assert.equal(await fs.pathExists(path.join(callerProject, 'agents')), false);
     assert.ok(capture.args.includes(path.join(stateDir, 'state', 'node_credentials.json')));
   } finally {

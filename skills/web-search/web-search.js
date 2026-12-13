@@ -998,10 +998,3 @@ async function main() {
 if (require.main === module) {
   main();
 }
-
-module.exports = {
-  DEFAULT_OPENAI_MODEL,
-  findGptModelCandidates,
-  chooseGptCandidate,
-  WEB_SEARCH_REQUEST_TIMEOUT_MS,
-};

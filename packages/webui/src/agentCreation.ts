@@ -1,9 +1,48 @@
 import { t } from './i18n/core'
 
-export type SessionRuntimeKind = 'foxwarm' | 'claude-code'
+/** Persisted model loop of a Session. An `acp` Session also reports its `runtimeName`: `claude-code` or a configured ACP runtime. */
+export type SessionRuntimeKind = 'foxwarm' | 'acp'
+
+/** Creation choice: `foxwarm`, `claude-code` or the name of a configured ACP runtime. */
+export type SessionRuntimeSelection = string
+
+export type RuntimeChoice = { value: SessionRuntimeSelection; label: string; available: boolean }
+
+export const isExternalRuntime = (runtime: string | null | undefined) => runtime === 'acp'
+
+/** External runtimes offered by `/api/setup/status`, Claude Code first. */
+export function runtimeChoices(capabilities: unknown): RuntimeChoice[] {
+  const source = capabilities && typeof capabilities === 'object' ? capabilities as Record<string, unknown> : {}
+  const claude = source.claudeCode as { available?: unknown } | undefined
+  const choices: RuntimeChoice[] = [{ value: 'claude-code', label: 'Claude Code', available: claude?.available === true }]
+  for (const entry of Array.isArray(source.acpRuntimes) ? source.acpRuntimes : []) {
+    const runtime = entry as { name?: unknown; label?: unknown; available?: unknown }
+    if (typeof runtime.name !== 'string' || !runtime.name) continue
+    choices.push({ value: runtime.name, label: typeof runtime.label === 'string' && runtime.label ? runtime.label : runtime.name, available: runtime.available === true })
+  }
+  return choices
+}
+
+/** Product label of an external Session, or null for a Foxwarm Session. */
+export function externalRuntimeLabel(session: { runtime?: string | null; runtimeName?: string | null } | null | undefined): string | null {
+  if (session?.runtime !== 'acp') return null
+  return session.runtimeName === 'claude-code' ? 'Claude Code' : session.runtimeName || 'ACP'
+}
+
+export type ExternalRunResult = { cost?: { amount?: unknown; currency?: unknown }; total_cost_usd?: unknown }
+
+/** The agent's USD cost estimate for its context, as of its last completed run. */
+export function externalCostEstimate(result: ExternalRunResult | null | undefined): number | undefined {
+  const amount = result?.cost?.currency === 'USD' ? result.cost.amount : result?.total_cost_usd
+  return typeof amount === 'number' && Number.isFinite(amount) ? amount : undefined
+}
 
 export type AgentSummary = {
   id: string
+  /** Optional single-line name shown in place of the ID. */
+  displayName?: string | null
+  /** Optional plain-text description of what the Agent is for. */
+  description?: string | null
   inherit?: string | null
   inheritable?: boolean
   defaultNode?: string | null
@@ -12,15 +51,32 @@ export type AgentSummary = {
 
 /** Mutable Agent settings as sent to the Agent API; null clears a setting. */
 export type AgentSettingsChanges = {
+  displayName: string | null
+  description: string | null
   inheritAgent: string | null
   defaultNode: string | null
   defaultCwd: string | null
 }
 
+/** The name the UI shows for an Agent: its display name, else its ID. */
+export function agentDisplayName(agentId: string, agent?: Pick<AgentSummary, 'displayName'> | null): string {
+  return agent?.displayName?.trim() || agentId
+}
+
+/** Display names by Agent ID, for surfaces that only know a Session's Agent ID. */
+export function agentDisplayNames(agents: readonly AgentSummary[] | undefined): ReadonlyMap<string, string> {
+  const names = new Map<string, string>()
+  for (const agent of agents || []) {
+    const name = agent.displayName?.trim()
+    if (name) names.set(agent.id, name)
+  }
+  return names
+}
+
 /** Creation sends only the settings that were chosen. */
 export function buildAgentCreationBody(agentId: string, settings?: Partial<AgentSettingsChanges>): { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> {
   const body: { agentId: string } & Partial<Record<keyof AgentSettingsChanges, string>> = { agentId: agentId.trim() }
-  for (const key of ['inheritAgent', 'defaultNode', 'defaultCwd'] as const) {
+  for (const key of ['displayName', 'description', 'inheritAgent', 'defaultNode', 'defaultCwd'] as const) {
     const value = settings?.[key]?.trim()
     if (value) body[key] = value
   }
@@ -51,8 +107,8 @@ export function validateSessionId(sessionId: string): string | null {
   return null
 }
 
-export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeKind = 'foxwarm', parentSessionId?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeKind; parentSessionId?: string } {
-  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeKind; parentSessionId?: string } = { agentId }
+export function buildSessionCreationBody(agentId: string, sessionId: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string): { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } {
+  const body: { agentId: string; sessionId?: string; runtime?: SessionRuntimeSelection; parentSessionId?: string } = { agentId }
   if (runtime !== 'foxwarm') body.runtime = runtime
   const trimmed = sessionId.trim()
   if (trimmed) body.sessionId = trimmed

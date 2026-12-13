@@ -14,11 +14,12 @@ export function isRawHistoryMessage(message: Message): boolean {
 function withArchiveImageProof(message: Message): Message {
   let changed = false
   const parts = message.parts.map(part => {
-    const ref = part.inlineDataRef
-    if (!ref?.blobId || /[?&]archiveSeq=/.test(ref.apiPath || '')) return part
+    const key = part.inlineDataRef ? 'inlineDataRef' as const : part.audioRef ? 'audioRef' as const : undefined
+    const ref = key && part[key]
+    if (!key || !ref?.blobId || /[?&]archiveSeq=/.test(ref.apiPath || '')) return part
     changed = true
     const apiPath = ref.apiPath || `/blobs/${encodeURIComponent(ref.blobId)}`
-    return { ...part, inlineDataRef: { ...ref, apiPath: `${apiPath}${apiPath.includes('?') ? '&' : '?'}archiveSeq=${message.__meta!.seq}` } }
+    return { ...part, [key]: { ...ref, apiPath: `${apiPath}${apiPath.includes('?') ? '&' : '?'}archiveSeq=${message.__meta!.seq}` } }
   })
   return changed ? { ...message, parts } : message
 }

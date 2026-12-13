@@ -86,23 +86,6 @@ internal sealed class CronLocalDate
         );
     }
 
-    internal void SetMilliseconds(int milliseconds)
-    {
-        var wall = Local;
-        SetLocal(
-            new DateTime(
-                wall.Year,
-                wall.Month,
-                wall.Day,
-                wall.Hour,
-                wall.Minute,
-                wall.Second,
-                milliseconds,
-                DateTimeKind.Unspecified
-            )
-        );
-    }
-
     internal bool LastDay()
     {
         var probe = Clone();

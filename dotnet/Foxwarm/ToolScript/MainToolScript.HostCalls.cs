@@ -25,6 +25,10 @@ internal sealed partial class MainToolScript
         };
         record["lastHostCall"] = last;
         var watch = Stopwatch.StartNew();
+        // Like a tool call's duration, a host call's leaves out approval waits, including those
+        // of nested calls; its startedAt moves later by that wait.
+        var approvalWait = new Foxwarm.Tools.ToolApprovalWaitMeter();
+        using var waiting = Foxwarm.Tools.ToolApprovalWaitMeter.Enter(approvalWait);
         JsonObject? subcall = null;
         try
         {
@@ -70,6 +74,7 @@ internal sealed partial class MainToolScript
                     var previousDeliveryCapture = context.SessionMessageDelivered;
                     var previousPlacementCapture = context.ExecPlacementObserved;
                     var previousTargetCapture = context.TargetObserved;
+                    var previousPathsCapture = context.PathsObserved;
                     var previousImageCapture = context.ImageProduced;
                     var previousRunId = context.ToolScriptRunId;
                     var previousOrdinal = context.SubCallOrdinal;
@@ -105,6 +110,8 @@ internal sealed partial class MainToolScript
                         context.ExecPlacementObserved = placement =>
                             subcall["exec"] = placement.DeepClone();
                         context.TargetObserved = target => subcall["target"] = target.DeepClone();
+                        context.PathsObserved = paths =>
+                            subcall["resolvedPaths"] = paths.DeepClone();
                         context.ImageProduced = blob => NoteProducedImage(record, blob);
                         context.ToolScriptRunId = Required(record, "runId");
                         context.SubCallOrdinal = ordinal;
@@ -116,12 +123,23 @@ internal sealed partial class MainToolScript
                         context.SessionMessageDelivered = previousDeliveryCapture;
                         context.ExecPlacementObserved = previousPlacementCapture;
                         context.TargetObserved = previousTargetCapture;
+                        context.PathsObserved = previousPathsCapture;
                         context.ImageProduced = previousImageCapture;
                         context.ToolScriptRunId = previousRunId;
                         context.SubCallOrdinal = previousOrdinal;
                         context.RunSubCallOrdinal = previousRunOrdinal;
                     }
                     budget.JsonValue(result);
+                    // The same bounded effect facts a direct call's response gives the activity
+                    // index, kept because a subcall's result is not persisted.
+                    if (
+                        Foxwarm.Sessions.ArchiveToolEffects.ResultEffect(
+                            Text((subcall["target"] as JsonObject)?["name"]) ?? toolName,
+                            result
+                        )
+                        is { } effect
+                    )
+                        subcall["effect"] = effect;
                     (
                         record["executedTools"] as JsonArray
                         ?? throw new InvalidDataException("Missing ToolScript tool history.")
@@ -140,10 +158,26 @@ internal sealed partial class MainToolScript
                         throw new InvalidDataException(
                             "request_model_without_context model must be a string."
                         );
-                    var answer = await context.RequestModel(prompt, model, budget, run.Token);
+                    var answer = await context.RequestModel(
+                        new ToolScriptModelCall(model, prompt),
+                        budget,
+                        run.Token
+                    );
                     budget.JsonValue(answer);
                     NoteModelImages(record, answer);
                     return answer;
+                case "request_model":
+                    var call = RequestModelCall(positional, kwargs);
+                    // The host's own copy of the messages and declarations.
+                    foreach (var message in call.Conversation!.Messages)
+                        budget.JsonValue(message);
+                    budget.JsonValue(call.Conversation.Tools);
+                    AdmitRequestReferences(context.Owner, record, call.Conversation);
+                    var response = await context.RequestModel(call, budget, run.Token);
+                    budget.JsonValue(response);
+                    if (response["message"] is JsonObject produced)
+                        NoteModelImages(record, produced);
+                    return response;
                 case "session_create":
                 case "session_step":
                 case "session_recv":
@@ -155,7 +189,7 @@ internal sealed partial class MainToolScript
                     throw new InvalidDataException(
                         "Unknown ToolScript host function: "
                             + name
-                            + ". Available functions are call_tool, ctl, ask_agent and request_model_without_context."
+                            + ". Available functions are call_tool, ctl, ask_agent, request_model_without_context and request_model."
                     );
             }
         }
@@ -172,13 +206,22 @@ internal sealed partial class MainToolScript
         }
         finally
         {
-            var durationMs = WholeMilliseconds(watch.Elapsed);
+            var elapsed = watch.Elapsed;
+            var durationMs = Math.Max(0, WholeMilliseconds(elapsed - approvalWait.Total));
+            var waitedMs = WholeMilliseconds(elapsed) - durationMs;
+            void Shift(JsonObject value)
+            {
+                if (waitedMs > 0)
+                    value["startedAt"] = (long)Number(value["startedAt"], 0) + waitedMs;
+            }
             last["durationMs"] = durationMs;
+            Shift(last);
             if (Text(last["status"]) == "running")
                 last["status"] = "completed";
             if (subcall is not null)
             {
                 subcall["durationMs"] = durationMs;
+                Shift(subcall);
                 if (Text(subcall["status"]) == "running")
                     subcall["status"] = "completed";
                 Emit();
@@ -365,21 +408,43 @@ internal sealed partial class MainToolScript
                         && (admitted is null || admitted.Contains(Text(reference["blobId"])!))
                     )
                     .ToArray();
-                if (images.Length > 0)
+                // Audio is promoted only when admitted; records from before audio admission
+                // never carried audio parts.
+                var audio = parts
+                    .OfType<JsonObject>()
+                    .Where(part =>
+                        Foxwarm.Images.ImageBlobStore.NormalizeAudioReference(part) is { } reference
+                        && admitted?.Contains(Text(reference["blobId"])!) == true
+                    )
+                    .ToArray();
+                if (images.Length > 0 || audio.Length > 0)
                 {
-                    output["imageParts"] = new JsonArray(
-                        images.Select(part => part.DeepClone()).ToArray()
-                    );
+                    if (images.Length > 0)
+                        output["imageParts"] = new JsonArray(
+                            images.Select(part => part.DeepClone()).ToArray()
+                        );
+                    if (audio.Length > 0)
+                        output["audioParts"] = new JsonArray(
+                            audio.Select(part => part.DeepClone()).ToArray()
+                        );
+                    var promoted = images.Concat(audio).ToArray();
                     var survivors = new JsonArray(
                         parts
-                            .Where(part => !images.Contains(part))
+                            .Where(part => !promoted.Contains(part))
                             .Select(part => part?.DeepClone())
                             .ToArray()
                     );
                     foreach (var image in images)
                         if (Text(image["text"]) is { Length: > 0 } imageText)
                             survivors.Add(new JsonObject { ["text"] = imageText });
-                    var placeholder = $"[{images.Length} image part(s) promoted]";
+                    var placeholder = string.Join(
+                        " ",
+                        new[]
+                        {
+                            images.Length > 0 ? $"[{images.Length} image part(s) promoted]" : null,
+                            audio.Length > 0 ? $"[{audio.Length} audio part(s) promoted]" : null,
+                        }.OfType<string>()
+                    );
                     if (survivors.Count > 0)
                     {
                         survivors.Add((System.Text.Json.Nodes.JsonNode?)(placeholder));

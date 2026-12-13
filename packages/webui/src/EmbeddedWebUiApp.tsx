@@ -8,7 +8,8 @@ import AgentCreationMenu, { type SessionCreationRequest } from './components/Age
 import GlobalUiSettingsMenu from './components/GlobalUiSettingsMenu'
 import CreateTabButton from './components/CreateTabButton'
 import { API_BASE_PATH } from './config'
-import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary } from './agentCreation'
+import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
+import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
 import { postFoxwarmEmbedHostMessage, readEmbeddedSessionLink, readFoxwarmActiveTargetMessage, readFoxwarmFocusModelsMessage, readFoxwarmVisibleSessionIdsMessage, type FoxwarmActiveTarget, type FoxwarmEmbeddedTarget } from './embeddedWebUi'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
 import { useBoundedSessionList } from './boundedSessionList'
@@ -19,16 +20,6 @@ import { useDragAccessibility } from './components/dragAccessibility'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const SetupView = lazy(() => import('./components/SetupView'))
-
-type WebUiSettings = { instanceName: string; tabIcon: string }
-
-function normalizeSettings(value: unknown): WebUiSettings {
-  const raw = value && typeof value === 'object' ? value as Partial<WebUiSettings> : {}
-  return {
-    instanceName: typeof raw.instanceName === 'string' ? raw.instanceName : '',
-    tabIcon: typeof raw.tabIcon === 'string' ? raw.tabIcon : '',
-  }
-}
 
 export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'sidebar' }> }) {
   useTheme()
@@ -43,7 +34,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   const fetchSessions = boundedSessions.refresh
   const loadError = ''
   const boundedPresentation = {
-    serverOrdered: true as const, hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
+    hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
     descendantBusy: boundedSessions.descendantBusy, invalidationVersion: boundedSessions.invalidationVersion,
     onModeChange: boundedSessions.setMode, onFilterChange: boundedSessions.setQuery,
@@ -115,7 +106,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
     openSession(data.sessionId)
   }
 
-  const createSession = async (agentId: string, sessionId?: string, runtime: 'foxwarm' | 'claude-code' = 'foxwarm', parentSessionId?: string) => {
+  const createSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string) => {
     const response = await fetch(`${API_BASE_PATH}/sessions`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(buildSessionCreationBody(agentId, sessionId || '', runtime, parentSessionId)),
     })
@@ -185,7 +176,7 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
           </div>}
         </div>
         <div className="min-h-0 flex-1 border-t border-fw-border">
-          <SessionListCore sessions={sidebarSessions} currentSession={currentSession} onSelectSession={openSession} onKeepSession={openSession} toolbarContainerClassName="p-2 pb-1" listContainerClassName="p-2 pt-1" dragEnabled={false} idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={toggleIdleNotificationMode} bounded={boundedPresentation} onRequestSession={setCreationRequest} />
+          <SessionListCore sessions={sidebarSessions} agents={agents} currentSession={currentSession} onSelectSession={openSession} onKeepSession={openSession} toolbarContainerClassName="p-2 pb-1" listContainerClassName="p-2 pt-1" dragEnabled={false} idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={toggleIdleNotificationMode} bounded={boundedPresentation} onRequestSession={setCreationRequest} />
         </div>
       </div>
     </DndContext>
@@ -212,7 +203,7 @@ export function EmbeddedAgentsApp({ target }: { target: Extract<FoxwarmEmbeddedT
 
 export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTarget, { kind: 'setup' }> }) {
   useTheme()
-  const [settings, setSettings] = useState<WebUiSettings>({ instanceName: '', tabIcon: '' })
+  const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
   const [focusModelsRequest, setFocusModelsRequest] = useState(0)
   const handleFocusModelsRequestHandled = useCallback((handled: number) => {
     setFocusModelsRequest((current) => (current === handled ? 0 : current))
@@ -221,27 +212,9 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
     const response = await fetch(`${API_BASE_PATH}/webui/settings`)
     if (!response.ok) return
     const data = await response.json()
-    setSettings(normalizeSettings(data.settings))
+    setSettings(normalizeWebUiBranding(data.settings))
   }, [])
   useEffect(() => { void fetchSettings() }, [fetchSettings])
-  const saveInstanceName = async (instanceName: string) => {
-    const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ instanceName }),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(data.error || 'Failed to save WebUI settings')
-    const normalized = normalizeSettings(data.settings)
-    setSettings(current => ({ ...current, instanceName: normalized.instanceName }))
-  }
-  const saveTabIcon = async (tabIcon: string) => {
-    const response = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tabIcon }),
-    })
-    const data = await response.json().catch(() => ({}))
-    if (!response.ok) throw new Error(data.error || 'Failed to save WebUI settings')
-    const normalized = normalizeSettings(data.settings)
-    setSettings(current => ({ ...current, tabIcon: normalized.tabIcon }))
-  }
   useEffect(() => {
     const handleHostMessage = (event: MessageEvent) => {
       if (event.source !== window.parent) return
@@ -260,8 +233,8 @@ export function EmbeddedSetupApp({ target }: { target: Extract<FoxwarmEmbeddedTa
           focusModelsRequest={focusModelsRequest}
           onFocusModelsRequestHandled={handleFocusModelsRequestHandled}
           webUiSettings={settings}
-          onInstanceNameChange={saveInstanceName}
-          onTabIconChange={saveTabIcon}
+          onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setSettings, 'Failed to save WebUI settings')}
+          onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setSettings, 'Failed to save WebUI settings')}
         />
       </Suspense>
     </div>
@@ -304,6 +277,7 @@ export function EmbeddedChatApp({ target }: { target: Extract<FoxwarmEmbeddedTar
         onShowUsageBadgeChange={preferences.setShowUsageBadge}
         onShowUserMessageMetadataChange={preferences.setShowUserMessageMetadata}
         onOpenModelSettings={() => postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-setup', focus: 'models' })}
+        onOpenSession={sessionId => postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-session', sessionId })}
         onOpenCodeCommit={(commit) => postFoxwarmEmbedHostMessage(target.nonce, {
           type: 'open-commit', nodeId: commit.nodeId, path: commit.path, commitId: commit.commitId,
         })}

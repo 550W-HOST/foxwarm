@@ -594,7 +594,3 @@ export const useWorkbenchStore = create<WorkbenchStoreState>()(persist((set) => 
     }
   },
 }))
-
-export function getWorkbenchTabById(tabId: string): WorkbenchTab | null {
-  return useWorkbenchStore.getState().tabsById[tabId] || null
-}

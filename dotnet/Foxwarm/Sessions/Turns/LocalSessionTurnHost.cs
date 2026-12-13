@@ -17,7 +17,6 @@ public sealed partial class LocalSessionTurnHost
     private readonly Func<long> clock;
     private readonly Func<string?>? parentSessionResolver;
     private readonly Func<string, string, Task>? childReportMissing;
-    private int releaseCommits;
     private readonly Action? assertCanContinue;
     private readonly Func<bool>? closing;
     private bool Closing => closing?.Invoke() == true;
@@ -70,8 +69,6 @@ public sealed partial class LocalSessionTurnHost
 
     internal Task SafePointAsync() => safePoint?.Invoke() ?? Task.CompletedTask;
 
-    public int ReleaseCommitCount => Volatile.Read(ref releaseCommits);
-
     public async Task<bool> TryClaimBusyAsync(bool continuing = false)
     {
         var version = entry.MarkBusy(continuing, out var previousLlmFailed);
@@ -110,7 +107,9 @@ public sealed partial class LocalSessionTurnHost
         return appended.Count > 0;
     }
 
-    public async Task<ChatResult> ChatAsync(string turnId)
+    public Task<ChatResult> ChatAsync(string turnId) => ChatAsync(turnId, default);
+
+    internal async Task<ChatResult> ChatAsync(string turnId, CancellationToken providerShutdown)
     {
         var requestCts = new CancellationTokenSource();
         CancellationHandle? handle = null;
@@ -126,7 +125,7 @@ public sealed partial class LocalSessionTurnHost
                 control.BeginTurn();
             if (
                 entry.ExternalTurn is { } external
-                && entry.WithState(state => ClaudeRuntimeState.IsExternal(state.AuthorityEnvelope))
+                && entry.WithState(state => ExternalRuntimeState.IsExternal(state.AuthorityEnvelope))
             )
                 return await external(this, registered.Token).ConfigureAwait(false);
             for (var iteration = 0; iteration < maxToolIterations; iteration++)
@@ -143,19 +142,34 @@ public sealed partial class LocalSessionTurnHost
                 var history = entry.WithState(state => state.History.Snapshot());
                 var steering = new SessionSteering(this, entry, maxToolIterations - iteration - 1);
                 entry.Steering = steering;
-                var result = chat is ISessionChatService ordinary
-                    ? await ordinary
-                        .ChatAsync(
-                            entry.State.Id,
-                            history,
-                            PrepareRetryAsync,
-                            CommitAssistantSegmentAsync,
-                            registered.Token,
-                            iteration
-                        )
-                        .ConfigureAwait(false)
-                    : await chat.ChatAsync(entry.State.Id, history.Materialize(), registered.Token)
-                        .ConfigureAwait(false);
+                // Shutdown interrupts the provider and its retry delay, never the tool batch
+                // or authoritative append that takes ownership of a returned result.
+                ChatResult result;
+                using (var request = CancellationTokenSource.CreateLinkedTokenSource(registered.Token, providerShutdown))
+                {
+                    try
+                    {
+                        request.Token.ThrowIfCancellationRequested();
+                        result = chat is ISessionChatService ordinary
+                            ? await ordinary
+                                .ChatAsync(
+                                    entry.State.Id,
+                                    history,
+                                    PrepareRetryAsync,
+                                    CommitAssistantSegmentAsync,
+                                    request.Token,
+                                    iteration
+                                )
+                                .ConfigureAwait(false)
+                            : await chat.ChatAsync(entry.State.Id, history.Materialize(), request.Token)
+                                .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                        when (providerShutdown.IsCancellationRequested && !registered.Token.IsCancellationRequested)
+                    {
+                        throw new SessionTurnShutdownException();
+                    }
+                }
                 try
                 {
                     iteration += steering.Successors;
@@ -594,21 +608,19 @@ public sealed partial class LocalSessionTurnHost
     public async Task ReleaseBusyAsync(bool llmFailed = false, bool releaseHeld = false)
     {
         var releaseForeground = entry.CaptureForegroundRelease?.Invoke();
-        var beforeBusy = false;
         var beforeLlmFailed = false;
-        long? beforeBusyStartedAt = null;
-        object? beforeToken = null;
+        var markedLlmFailed = false;
         List<QueueItem>? beforeQueue = null;
         var changed = entry.WithState(state =>
         {
             if (!state.Busy && state.BusyStartedAt is null)
                 return false;
-            beforeBusy = state.Busy;
             beforeLlmFailed = state.Meta["llmFailed"]?.GetValue<bool>() == true;
             if (llmFailed && !state.Stopping && !entry.ShutdownCancellationRequested)
+            {
                 state.Meta["llmFailed"] = true;
-            beforeBusyStartedAt = state.BusyStartedAt;
-            beforeToken = state.RequestToken;
+                markedLlmFailed = true;
+            }
             if (releaseHeld && !state.Stopping && state.Queue.Any(item => item.Held))
             {
                 beforeQueue = state.Queue.ToList();
@@ -625,31 +637,30 @@ public sealed partial class LocalSessionTurnHost
             releaseForeground?.Invoke();
             return;
         }
-        Interlocked.Increment(ref releaseCommits);
         try
         {
             await entry.SaveLane.SaveStrictAsync().ConfigureAwait(false);
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not AuthorityCommittedException)
         {
-            if (error is not AuthorityCommittedException)
-                entry.WithState(state =>
-                {
-                    if (!state.Busy && state.BusyStartedAt is null)
-                    {
-                        if (!beforeLlmFailed)
-                            state.Meta.Remove("llmFailed");
-                        state.Busy = beforeBusy;
-                        state.BusyStartedAt = beforeBusyStartedAt;
-                        state.RequestToken = beforeToken;
-                        if (beforeQueue is not null)
-                            RestoreHeld(state.Queue, beforeQueue);
-                    }
-                });
+            // The processor is exiting even if the busy checkpoint remains on disk.
+            // Roll back only the uncommitted outcome and delivery changes.
+            entry.WithState(state =>
+            {
+                if (markedLlmFailed && !beforeLlmFailed)
+                    state.Meta.Remove("llmFailed");
+                if (beforeQueue is not null)
+                    RestoreHeld(state.Queue, beforeQueue);
+            });
             throw;
         }
-        releaseForeground?.Invoke();
+        finally
+        {
+            releaseForeground?.Invoke();
+        }
         entry.InvokeCommitted(entry.Snapshot());
+        if (markedLlmFailed && entry.TurnFailed is { } turnFailed)
+            await turnFailed().ConfigureAwait(false);
     }
 
     // Undoes an uncommitted release: each released item that is still queued becomes held again.
@@ -689,7 +700,6 @@ public sealed partial class LocalSessionTurnHost
             )
             .ConfigureAwait(false);
         NoteInitiator(appended);
-        Interlocked.Increment(ref releaseCommits);
         releaseForeground?.Invoke();
         if (entry.TurnStopped is { } stopped)
             await stopped();
@@ -851,8 +861,17 @@ public sealed partial class LocalSessionTurnHost
             canonicalMessages.Add(message);
         }
 
+        // New audio may push the oldest clips past the per-request budget; their omission
+        // marker is written with this append, once.
+        var budgetMarks = Foxwarm.Images.AudioBudget.Apply(
+            state.History.Snapshot(),
+            canonicalMessages
+        );
         var appended = canonicalMessages.Select(HistoryMessage.FromJson).ToArray();
-        var stagedHistory = state.History.Snapshot().Append(appended);
+        var baseHistory = state.History.Snapshot();
+        foreach (var (index, marked) in budgetMarks)
+            baseHistory = baseHistory.Replace(index, marked);
+        var stagedHistory = baseHistory.Append(appended);
         var selected = new HashSet<QueueItem>(selectedItems, ReferenceEqualityComparer.Instance);
         var stagedQueue = state
             .Queue.Where(item => !selected.Contains(item))
@@ -865,7 +884,7 @@ public sealed partial class LocalSessionTurnHost
         var stagedEnvelope = (JsonObject)state.AuthorityEnvelope.DeepClone();
         if (externalRuntime is not null)
             stagedEnvelope["externalRuntime"] = externalRuntime.DeepClone();
-        if (ClaudeRuntimeState.IsExternal(stagedEnvelope))
+        if (ExternalRuntimeState.IsExternal(stagedEnvelope))
         {
             var latestUser =
                 SessionWait.Number(state.AuthorityEnvelope["externalRuntime"]?["lastUserSeq"]) ?? 0;
@@ -906,7 +925,10 @@ public sealed partial class LocalSessionTurnHost
         if (updateLastMessageTime)
             stagedMeta["lastMessageTime"] = clock();
         stagedMeta["messageCount"] = stagedHistory.Count;
-        var stagedHistoryVersion = capturedHistoryVersion;
+        // Replacing already-published rows is a history rewrite: the new version tells observers
+        // that holding earlier seqs isn't enough. A pure append keeps the version.
+        var stagedHistoryVersion =
+            budgetMarks.Count > 0 ? capturedHistoryVersion + 1 : capturedHistoryVersion;
         var staged = new SessionSnapshot(
             state.Id,
             stagedHistory,
@@ -941,13 +963,15 @@ public sealed partial class LocalSessionTurnHost
                         "Selected queue items disappeared before publish."
                     );
                 live.Queue.RemoveAll(item => selected.Contains(item));
+                foreach (var (index, marked) in budgetMarks)
+                    live.History.Replace(index, marked);
                 live.History.AddRange(appended);
                 live.NextMessageSeq = nextSeq;
                 live.HistoryVersion = stagedHistoryVersion;
                 live.Meta["messageCount"] = live.History.Count;
                 if (startsForeground)
                     live.Meta.Remove("llmFailed");
-                if (ClaudeRuntimeState.IsExternal(stagedEnvelope))
+                if (ExternalRuntimeState.IsExternal(stagedEnvelope))
                     live.AuthorityEnvelope["externalRuntime"] = stagedEnvelope[
                         "externalRuntime"
                     ]!.DeepClone();

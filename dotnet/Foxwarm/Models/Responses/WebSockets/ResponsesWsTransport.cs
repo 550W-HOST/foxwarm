@@ -7,7 +7,6 @@ namespace Foxwarm.Models;
 
 internal sealed class ResponsesWsTransport(
     TimeProvider? clock = null,
-    Func<ClientWebSocket>? socketFactory = null,
     Action<JsonObject>? diagnostics = null,
     ModelConfiguration? configuration = null
 ) : IAsyncDisposable
@@ -47,15 +46,6 @@ internal sealed class ResponsesWsTransport(
                 return idle.Count;
         }
     }
-    internal int ResourceCount
-    {
-        get
-        {
-            lock (gate)
-                return resources.Count;
-        }
-    }
-
     internal void Log(
         ResponsesWsResource resource,
         string boundary,
@@ -307,7 +297,7 @@ internal sealed class ResponsesWsTransport(
         {
             if (resource is null)
             {
-                var socket = socketFactory?.Invoke() ?? new ClientWebSocket();
+                var socket = new ClientWebSocket();
                 socket.Options.KeepAliveInterval =
                     settings.KeepAliveMs == 0
                         ? Timeout.InfiniteTimeSpan

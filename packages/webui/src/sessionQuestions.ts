@@ -45,9 +45,24 @@ export interface QuestionRecord {
   createdAt?: number
   resolvedAt?: number
   toolCallId?: string
+  /** Seq of the history message holding the asking ask_user call (its timeline card); absent for a ToolScript's ask. */
+  callSeq?: number
+  /** Markdown the agent gave for the whole set: what to weigh before answering. */
+  context?: string
   questions: QuestionItem[]
   answer?: { answers?: QuestionAnswerEntry[]; text?: string; note?: string; viaMessage?: true }
   closeNote?: string
+}
+
+/**
+ * The context of an ask as the Session stores it (`SessionQuestions.ParseContext`): leading blank
+ * lines and trailing whitespace dropped, the first line's indentation kept, blank as absent. A
+ * card whose record is no longer kept reads its call's argument through this, so the Markdown
+ * means the same as it did while the record was kept.
+ */
+export function normalizeQuestionContext(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  return value.trimEnd().replace(/^(?:[ \t]*\r?\n)+/, '') || undefined
 }
 
 export interface SessionQuestionsView {
@@ -67,6 +82,8 @@ export interface SessionQuestionsProjection {
   approvals?: number
   revision?: number
   waiting?: true
+  /** The questions the current wait lists, as the questions view's `waitingQuestionIds`. */
+  waitingQuestionIds?: string[]
 }
 
 export type SessionQuestionAttention = 'waiting' | 'open' | null

@@ -81,7 +81,7 @@ It calls models via the production `foxwarm model` CLI (no Foxwarm server proces
 
 ### Prerequisites
 
-- Build Foxwarm first with `npm run build`; the CLI reuses `lib/config.js` and `lib/llm.js` rather than maintaining a second provider stack.
+- Build the source checkout with `npm run build` when using its `foxwarm model` CLI; an installed CLI also works.
 - If an installed `foxwarm` executable is not on `PATH`, the generator automatically uses the repo-local `node scripts/foxwarm.js` entry. `FOXWARM_CLI` or `--foxwarm-cli` can explicitly select another command.
 - The selected model key must be available through Foxwarm's normal model-config resolution.
 
@@ -204,144 +204,11 @@ A unit doc written this way can say “this file implements the parser half of b
 
 ## Compaction and Interruption Safety
 
-Long-running agent sessions can be compacted: older turns may be summarized so the model can keep working within context limits. Even without automatic compaction, an agent can simply lose detail after reading too much.
-
-So initialization must be checkpoint-safe.
-
-### Bad Pattern
-
-```text
-1. Read all files under a/b1: c1 ... c20.
-2. Keep your evolving understanding of b1 only in conversation context.
-3. Plan to update modules/a/b1.md after every file has been read.
-4. The session compacts or gets interrupted halfway.
-5. Detailed understanding is lost, and parent docs never receive it.
-```
-
-### Good Pattern
-
-```text
-1. Read c1.
-2. Write/update units/a-b1-c1.md.
-3. Immediately update modules/a/b1.md with current navigation and behavior revealed by c1.
-4. Update modules/a.md, a thread, or overview.md if the new fact changes its owned architecture or contract; link rather than copying decisions owned lower down.
-5. Mark c1 complete in _work state only after those docs are flushed.
-6. Move to c2, reloading parent docs from disk if needed.
-```
-
-Do not try to guess when compaction will happen. Use this invariant instead:
-
-> Never keep more than one small micro-batch of new source understanding only in conversation context. Flush it into index docs before moving on.
-
-## Context Stack
-
-Before processing a source unit, the child session should have the current ancestor context.
-
-For source `a/b1/c2`, the context stack may be:
-
-```text
-overview.md
-modules/a.md
-modules/a/b1.md
-units/a-b1-c1.md       # optional sibling context, useful if c1 was already inspected
-```
-
-If the child is unsure whether these docs are still in context, it should read them again from disk. Do not spend effort inferring whether compaction happened. Rereading concise docs is normal; the docs are the durable memory for the indexing run.
-
-## Micro-Batch Safe Points
-
-A micro-batch may be:
-
-- one normal source file;
-- a small group of closely related tiny files;
-- one test file plus the source file it validates;
-- one section/class/export of a very large file.
-
-After each micro-batch, reach a safe point:
-
-1. Unit doc is written or updated.
-2. Nearest parent module doc is updated.
-3. Important navigation and current behavior are propagated upward; decisions remain at their selected canonical owner, and uncertainty is explicitly recorded as `Unconfirmed` in open questions.
-4. `_work` state is updated only after docs are flushed.
-
-If interrupted before `_work` is updated, repeat or reconcile that micro-batch later. Duplicate work is acceptable. Losing understanding is not.
-
-## Rolling Parent Docs
-
-Do not wait for an entire directory to be complete before writing a parent module doc. Parent docs should be useful while partial, but rolling updates must not turn unit/module/thread/overview layers into duplicate decision logs.
-
-Example:
-
-```markdown
-# Module: a/b1
-
-## Responsibility
-Current understanding: b1 appears to own parsing incoming records into normalized objects used by the rest of a.
-
-## Status
-Partially initialized. c1 inspected; c2 and c3 pending.
-
-## Children / Units
-- `units/a-b1-c1.md` — source reader and first-stage parser. Inspected.
-- `a/b1/c2` — pending; likely validation based on references from c1.
-- `a/b1/c3` — pending.
-
-## Interfaces and Relationships
-- c1 appears to produce objects consumed by c2.
-- b1 likely feeds b2, but b2 has not been inspected yet.
-
-## Open Questions / Incomplete Areas
-- Need to inspect c2 to confirm validation behavior.
-- Need to inspect b2 to confirm downstream consumers.
-
-## Design Decisions
-```
-
-As more units are inspected, revise the parent doc to replace uncertainty with confirmed structure.
-
-## `_work` State
-
-Use `_work/` to make initialization resumable. It records progress, not final architecture knowledge.
-
-Suggested file:
-
-```text
-~/code-index/{project}/_work/top-down-init.md
-```
-
-Suggested contents:
-
-```markdown
-# Top-Down Code Index Init State
-
-## Scope
-- source root: /path/to/project
-- index root: ~/code-index/project
-- assigned source scope: a/b1
-- module convention: nested modules, e.g. modules/a/b1.md
-- unit convention: kebab path names, e.g. units/a-b1-c1.md
-
-## Context Stack for Current Scope
-- overview.md
-- modules/a.md
-- modules/a/b1.md
-
-## Queue
-- [x] a/b1/c1
-- [ ] a/b1/c2
-- [ ] a/b1/c3
-
-## In Progress
-- none
-
-## Skipped / Deferred
-- none
-
-## Open Questions
-- Need to inspect c2 before confirming whether validation belongs in b1 or b2.
-```
-
-Do not store important architecture understanding only in `_work`; put real knowledge in `overview.md`, `modules/`, `units/`, or `threads/`.
+Flush each source micro-batch before reading the next: write the unit, update
+its nearest parent, then mark the batch complete in `_work`. See
+[`TOP_DOWN_CHILD.md`](TOP_DOWN_CHILD.md) for the context stack, checkpoint loop,
+rolling parent updates, and `_work` state format. The same workflow applies
+when a coordinator traverses the code directly.
 
 ## Top-Down Child/Subagent Handoff
 

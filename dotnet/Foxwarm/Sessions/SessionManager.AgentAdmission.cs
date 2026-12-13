@@ -49,6 +49,8 @@ internal sealed partial class SessionManager
         lock (lifecycle)
         {
             foreach (var name in names)
+                RequireTransferAdmission(name);
+            foreach (var name in names)
                 if (
                     removingAgents.Contains(name)
                     && agentAdmissionContext.Value?.AlreadyAccepted(name) != true

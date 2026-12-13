@@ -158,16 +158,13 @@ export interface FunctionResponse {
   response: any
 }
 
-/** Shared semantic status for tool cards and non-card timeline summaries. */
-export const getToolResponseStatus = (resp: FunctionResponse): 'success' | 'error' => {
-  if (resp.response?.error !== undefined && resp.response?.error !== null) {
-    return 'error'
-  }
-  if (resp.name === 'edit') {
-    return resp.response?.output === 'File edited successfully' ? 'success' : 'error'
-  }
-  return 'success'
-}
+/**
+ * Shared semantic status for tool cards and non-card timeline summaries. A call failed exactly when
+ * its result carries a top-level `error`: the current string or the legacy `{type, message}` object.
+ * Success text is the tool's own receipt and is never compared.
+ */
+export const getToolResponseStatus = (resp: FunctionResponse): 'success' | 'error' =>
+  resp.response?.error !== undefined && resp.response?.error !== null ? 'error' : 'success'
 
 export interface OpenAIResponsesAnnotation {
   type?: string
@@ -230,6 +227,17 @@ export interface MessagePart {
     width?: number
     height?: number
   }
+  /** A stored audio clip; the browser plays it through its authenticated route. */
+  audioRef?: {
+    audioId?: string
+    blobId?: string
+    mimeType?: string
+    apiPath?: string
+    sizeBytes?: number
+    durationMs?: number
+    omitted?: string
+  }
+  audioMeta?: { name?: string; node?: string; path?: string }
 }
 
 /** UI-only evidence of one committed Session-sourced delivery; `task` describes a Task notification. */
@@ -405,8 +413,10 @@ export const handleMarkdownLinkClick = (e: MouseEvent<HTMLDivElement>) => {
   }
 }
 
-export const IconToggleButton = ({ active, title, onClick, children }: { active: boolean; title: string; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode }) => (
+export const IconToggleButton = ({ active, title, onClick, children, ...attributes }: { active: boolean; title: string; onClick: (e: MouseEvent<HTMLButtonElement>) => void; children: ReactNode; 'aria-label'?: string } & { [data: `data-${string}`]: string | boolean | undefined }) => (
   <button
+    type="button"
+    {...attributes}
     onClick={onClick}
     title={title}
     data-active={active}
@@ -688,11 +698,6 @@ export const getSystemMessagePreviewDescriptor = (message: Message): SystemMessa
     }
   }
   return { kind: 'system', source: 'legacy', previewPrefix: '' }
-}
-
-export const getSystemMessageKind = (message: Message): SystemMessageKind => {
-  const { kind, source } = getSystemMessagePreviewDescriptor(message)
-  return { kind, source }
 }
 
 export const clampContentStyle = (lines: number, extraHeightRem = 0): CSSProperties => ({
@@ -979,7 +984,7 @@ export const ToolTag = ({ name, label = name, tone = 'neutral', className = '', 
   const Icon = getToolIcon(resolvedIconName, iconName?.startsWith('system-') ? Bell : Wrench)
 
   return (
-    <span role={reasoningTag ? 'img' : undefined} title={reasoningTag ? label : undefined} aria-label={reasoningTag ? label : undefined} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
+    <span role={reasoningTag ? 'img' : undefined} title={reasoningTag ? label : undefined} aria-label={reasoningTag ? label : undefined} data-tool-tag-tone={tone} data-tool-call-tag={toolCall || undefined} className={`inline-flex h-[18px] items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-[10px] font-semibold ${toolCall ? '' : 'uppercase'} tracking-wide leading-none align-middle ${toolTagToneClasses[tone]} ${className}`.trim()}>
       <Icon size={12} aria-hidden={reasoningTag || undefined} />
       {visibleLabel && <span>{visibleLabel}</span>}
     </span>

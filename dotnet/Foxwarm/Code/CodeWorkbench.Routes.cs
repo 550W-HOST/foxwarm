@@ -269,11 +269,87 @@ internal sealed partial class CodeWorkbench
                             ),
                             CodeFileService.MaxFileBytes
                         );
-                context.Response.ContentType = "application/octet-stream";
                 context.Response.Headers.CacheControl = "no-store";
-                await context.Response.Body.WriteAsync(bytes, context.RequestAborted);
+                var type =
+                    context.Request.Query["inline"].FirstOrDefault() == "1"
+                        ? RawView(context.Response, Target(context), bytes)
+                        : "application/octet-stream";
+                // Byte ranges of the content already read, within the size limit: media players
+                // seek with them, and WebKit requires them for video.
+                await Results.Bytes(bytes, type, enableRangeProcessing: true).ExecuteAsync(context);
             }
         );
+
+    // The WebUI's "open in a new browser tab": the file as the browser renders it. Everything but
+    // PDF (whose viewer refuses a sandboxed document) is a sandboxed document with an opaque
+    // origin, so an HTML or SVG file can't act with the WebUI's credentials. A `.pdf` file goes
+    // unsandboxed only when it carries the PDF header; anything else under that name downloads.
+    // Sets the view's headers and returns its content type.
+    private static string RawView(HttpResponse response, string path, byte[] bytes)
+    {
+        var name = path[(path.LastIndexOf('/') + 1)..];
+        var extension = Path.GetExtension(name).ToLowerInvariant();
+        var type = RawViewTypes.GetValueOrDefault(extension);
+        if (type == "application/pdf" && !IsPdf(bytes))
+            return RawAttachment(response, name);
+        if (type is null && !bytes.AsSpan(0, Math.Min(bytes.Length, 8192)).Contains((byte)0))
+            type = "text/plain; charset=utf-8";
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(
+            type is null ? "attachment" : "inline"
+        );
+        disposition.SetHttpFileName(name.Length == 0 ? "download" : name);
+        response.Headers.ContentDisposition = disposition.ToString();
+        response.Headers.XContentTypeOptions = "nosniff";
+        if (type != "application/pdf")
+            response.Headers.ContentSecurityPolicy =
+                "sandbox allow-scripts allow-popups allow-modals";
+        return type ?? "application/octet-stream";
+    }
+
+    // PDF readers accept the header within the first kilobyte.
+    private static bool IsPdf(byte[] bytes) =>
+        bytes.AsSpan(0, Math.Min(bytes.Length, 1024)).IndexOf("%PDF-"u8) >= 0;
+
+    private static string RawAttachment(HttpResponse response, string name)
+    {
+        var disposition = new Microsoft.Net.Http.Headers.ContentDispositionHeaderValue(
+            "attachment"
+        );
+        disposition.SetHttpFileName(name.Length == 0 ? "download" : name);
+        response.Headers.ContentDisposition = disposition.ToString();
+        response.Headers.XContentTypeOptions = "nosniff";
+        response.Headers.ContentSecurityPolicy = "sandbox";
+        return "application/octet-stream";
+    }
+
+    private static readonly Dictionary<string, string> RawViewTypes = new(StringComparer.Ordinal)
+    {
+        [".pdf"] = "application/pdf",
+        [".html"] = "text/html; charset=utf-8",
+        [".htm"] = "text/html; charset=utf-8",
+        [".svg"] = "image/svg+xml",
+        [".png"] = "image/png",
+        [".jpg"] = "image/jpeg",
+        [".jpeg"] = "image/jpeg",
+        [".gif"] = "image/gif",
+        [".webp"] = "image/webp",
+        [".avif"] = "image/avif",
+        [".bmp"] = "image/bmp",
+        [".ico"] = "image/x-icon",
+        [".mp4"] = "video/mp4",
+        [".m4v"] = "video/mp4",
+        [".webm"] = "video/webm",
+        [".mov"] = "video/quicktime",
+        [".mp3"] = "audio/mpeg",
+        [".m4a"] = "audio/mp4",
+        [".aac"] = "audio/aac",
+        [".wav"] = "audio/wav",
+        [".ogg"] = "audio/ogg",
+        [".oga"] = "audio/ogg",
+        [".opus"] = "audio/ogg",
+        [".flac"] = "audio/flac",
+        [".json"] = "application/json; charset=utf-8",
+    };
 
     internal void Register(WebApplication app)
     {
@@ -650,7 +726,9 @@ internal sealed partial class CodeWorkbench
                         {
                             context.Response.ContentType = "text/html; charset=utf-8";
                             await context.Response.WriteAsync(
-                                PatchPre(await CodeAssets.ReadTextAsync(file, context.RequestAborted)),
+                                PatchPre(
+                                    await CodeAssets.ReadTextAsync(file, context.RequestAborted)
+                                ),
                                 context.RequestAborted
                             );
                         }
@@ -685,6 +763,8 @@ internal sealed partial class CodeWorkbench
             );
         }
         else
-            await assets.ServeAsync(context, file);
+            // Code's own paths are unversioned; only bundler-hashed files (extension chunks and
+            // fonts) are immutable.
+            await assets.ServeAsync(context, file, immutableIfHashed: true);
     }
 }

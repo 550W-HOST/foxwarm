@@ -18,6 +18,8 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-session-list](../units/webui-session-list.md) — hierarchy, search, order, pinning, and drag behavior.
 - [webui-sidebar-navigation](../units/webui-sidebar-navigation.md) — the Sidebar navigation row, the Nodes menu and the rail entries.
 - [webui-session-row](../units/webui-session-row.md) — Normal/Detailed row rendering, browser-local density and field preferences, status line priority, and Node display.
+- [webui-simple-mode](../units/webui-simple-mode.md) — one-conversation mode: mode setting and first-run choice, topics, progress cards with read-only views, the topic's subtree dock and the behaviour prompt section.
+- [webui-session-panel](../units/webui-session-panel.md) — the workbench's optional right panel for the context Session: its subtree's requests and child Sessions.
 - [webui-session-question-hint](../units/webui-session-question-hint.md) — floating hint that leads back to the scrolled-away `Needs your answer` section.
 - [webui-nodes](../units/webui-nodes.md) — System's Nodes section: Node directory, status, Session placement and onboarding.
 - [webui-system-view](../units/webui-system-view.md) — System page: Agents, Sessions and Nodes sections, navigation and saved-layout normalization.
@@ -25,6 +27,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 - [webui-chat](../units/webui-chat.md) — per-session history, logical realtime events, sending/commands, ASR, and viewport state.
 - [webui-chat-viewport](../units/webui-chat-viewport.md) — scrolling, follow intent, and viewport state.
 - [webui-tasks](../units/webui-tasks.md) — read-only bounded task Table/Board, details, manual refresh and singleton/popup navigation.
+- [webui-proposals](../units/webui-proposals.md) — memory and skill proposals: list, decisions including edit then accept, per-Agent review settings, and a Session's review bar.
 - [webui-logs](../units/webui-logs.md) — bounded fixed-file logger history, live tail, and approximate date navigation.
 - [webui-realtime](../units/webui-realtime.md) — one page-scoped multiplexed WebSocket, revisioned logical subscriptions, and server hub.
 - [webui-demo](../units/webui-demo.md) — separate static demo build that replays recorded API and realtime data read-only for the website.
@@ -99,11 +102,11 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 
 ### D-webui-shared-content-width
 
-[2026-10-13] `index.css` owns the shared reading-column geometry: `--foxwarm-content-width` is 1100px, `.foxwarm-content-column` bounds and centers a padding-free column, and `--foxwarm-content-gutter` supplies 16px outer horizontal spacing. Non-full-width Chat Timeline, Composer, History's search/results column, and Tasks' Table/Board column use that contract; individual cards and modal dialogs retain their own padding and sizing. Composer always keeps the reading cap, even when Full width removes only Timeline's cap.
+[2026-10-13] `index.css` owns the shared reading-column geometry: `--foxwarm-content-width` is 1100px, `.foxwarm-content-column` bounds and centers a padding-free column, and `--foxwarm-content-gutter` supplies 16px outer horizontal spacing. History's search/results column, Tasks' Table/Board column and Proposals use that contract; individual cards and modal dialogs retain their own padding and sizing. Chat has its own narrower column, below.
+
+[2026-12-14, user decision] Chat's Timeline and Composer share `.foxwarm-chat-column`, capped by `--foxwarm-chat-content-width`: 880px, the width replies had at 80% of the old 1100px column. Non-user messages fill the column since 2026-12-13 ([chat timeline](../units/webui-chat-timeline.md#design-decisions)), so the narrower column keeps their reading width, centred and without an empty right gutter; user bubbles keep their 80%/85% caps of it. Full width removes only the Timeline's cap; Composer then keeps the shared 1100px page cap, as before (`.foxwarm-chat-root` switches the variable while the Timeline is full width). Simple mode renders the same Chat and follows the same column.
 
 Desktop Chat reserves `--foxwarm-context-minimap-width` (20px) outside both columns before centering them, based on the effective minimap or Conversation turn-scrollbar visibility and the owning Chat's 768px layout band. View-specific visibility follows [Conversation scroll display](#d-webui-conversation-scroll-display). Disabling the minimap removes both reservations; History and Tasks have no minimap reservation. Chat's existing content/scroller ResizeObserver publishes only the real native scrollbar gutter to `--foxwarm-chat-scrollbar-gutter`, so Composer also centers inside the scroller's usable width when a native scrollbar occupies space. Column sizing stays CSS-owned without another observer, React width state, or scroll owner. Tasks' filter row follows its main column, including the existing desktop inspector clearance; narrow details and New task remain independent modal layouts.
-
-The focused `workbenchPreview.e2e.mjs` geometry case uses visible native scrollbars to check actual left/right edges through pane/window resizing and minimap changes, shared maximum widths, and narrow overflow containment. `tasksView.e2e.mjs` checks Table/Board widths and filter alignment beside the retained desktop inspector.
 
 ### D-webui-react18-runtime
 

@@ -71,37 +71,7 @@ internal sealed partial class ModelConfiguration
                         .Select(value => (JsonNode?)JsonValue.Create(value))
                         .ToArray()
                 );
-                foreach (
-                    var field in new[]
-                    {
-                        "models",
-                        "model",
-                        "baseUrl",
-                        "apiKey",
-                        "requestCompression",
-                        "extraFields",
-                        "extraHeaders",
-                        "webSearch",
-                        "imageGeneration",
-                        "pricing",
-                        "contextLimit",
-                        "maxOutput",
-                        "providerImageOutputFormat",
-                        "imageInput",
-                        "textRedaction",
-                        "streamContentInactivityTimeoutMs",
-                        "effort",
-                        "historyReasoningField",
-                        "asyncCompact",
-                        "idleCompactMinutes",
-                        "idleCompactMinContextPercent",
-                        "disallowEmptyResponse",
-                        "keepReasoningOnError",
-                        MessageEffort.Option,
-                        "messageThreads",
-                        "sameProviderAs",
-                    }.Concat(ResponsesWsSettings.Fields)
-                )
+                foreach (var field in HostModels.VirtualProviderConcreteFields)
                     config.Remove(field);
                 foreach (var field in new[] { "failureThreshold", "cooldownMs" })
                 {

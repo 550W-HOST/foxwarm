@@ -47,10 +47,11 @@ export default {
   'tools.expand': 'Expand {name} tool',
   'tools.collapse': 'Collapse {name} tool',
   'tools.running': 'Running...',
+  'tools.images': { one: '{count} image', other: '{count} images' },
+  'tools.audio': { one: '{count} audio clip', other: '{count} audio clips' },
   'tools.exec.showFinish': 'Show when it finished',
   'tools.exec.showStart': 'Show where it started',
   'tools.exec.notFinished': 'Not finished yet',
   'tools.exec.startNotLoaded': 'Start is not loaded',
-  'tools.openInCode': 'Open {label} in Code',
   'tools.fieldValue': '{label}: {value}',
 } as const

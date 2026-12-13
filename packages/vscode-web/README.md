@@ -204,11 +204,9 @@ Launch URLs are derived from the dynamic WebUI API base path and preserve revers
 ## Validation commands
 
 ```sh
-npm --prefix packages/shared run build
-npx tsc --noEmit
+npm run build
 npm --prefix packages/vscode-web test
-npm --prefix packages/vscode-web run test:e2e:yaml
-node --test lib/vscodeWebRoutes.test.js
+npm run test:webui:e2e
 ```
 
-The YAML E2E skips when the optional official workbench, pinned YAML extension, or Chromium is absent.
+The owned workbench E2E covers YAML diagnostics against Main and uses the browser lane’s Code asset preparation.

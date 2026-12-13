@@ -2,6 +2,8 @@ import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHi
 import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
 import type { TaskFocusRequest } from './components/TasksView'
+import type { ProposalFocusRequest } from './components/ProposalsView'
+import { OPEN_PROPOSALS_EVENT, useOpenProposalCount, type OpenProposalsDetail } from './proposals'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { DndContext, DragOverlay, PointerSensor, pointerWithin, useSensor, useSensors, type DragEndEvent, type DragStartEvent, type Modifier } from '@dnd-kit/core'
 import { getEventCoordinates } from '@dnd-kit/utilities'
@@ -19,6 +21,7 @@ import { WorkbenchTabDragPreview } from './components/WorkbenchTabs'
 import VscodeWebFrameHost, { createCodeFrame, useCodeFrames } from './components/VscodeWebFrameHost'
 import type { SessionMoveRequest } from './components/SessionListCore'
 import { API_BASE_PATH } from './config'
+import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { isSessionRuntimeActive } from './sessionRuntimeState'
 import { selectVisibleSessionIds, shouldAcknowledgeSessionNavigation, type SessionNavigationOrigin } from './sessionIdleAttention'
 import { useSessionIdleNotifications } from './sessionIdleNotifications'
@@ -29,8 +32,8 @@ import type { SystemSection } from './components/SystemView'
 import type { UsagePeriod } from './usageOverview'
 import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, getFlattenedTabIds, getPaneIds, getPaneNodes } from './workbench/utils'
 import { makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileTarget, type CodeTarget, type CodeOpenRequest } from './vscodeWeb'
-import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary } from './agentCreation'
-import { getNodeTargetAvailability, MASTER_NODE_TARGET, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
+import { getNodeTargetAvailability, MASTER_NODE_TARGET, missingNodeTarget, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
 import type { NodesMenuOptions } from './components/NodesMenu'
@@ -38,21 +41,19 @@ import { useNodePendingApprovals } from './components/NodeOnboardingModal'
 import type { SystemNodeLaunch } from './components/SystemNodes'
 import { parseTerminalRegistry, requestTerminalKill, terminalKillConfirmation, type TerminalRegistryRecord } from './terminalRegistry'
 import { reloadInstallationChatDefaults, useChatPreferences } from './chatPreferences'
+import { reloadWebUiMode, useWebUiMode } from './webUiMode'
 import { makeFoxwarmPopupUrl, type FoxwarmPopupTarget } from './popupWebUi'
 import { FoxwarmMark } from './components/FoxwarmMark'
 import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
+import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
+import { isSessionPanelShortcut, toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
 
-type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks'
+type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
 // systemSection carries a section route (#nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
 type RouteState = { view: 'tab'; tabId: string | null; systemSection?: SystemSection }
-
-type WebUiSettings = {
-  instanceName: string
-  tabIcon: string
-}
 
 type ApiErrorPayload = {
   error?: string
@@ -78,6 +79,7 @@ const SEARCH_TAB_ID = 'system:search'
 const HISTORY_TAB_PREFIX = 'history:'
 const LOGS_TAB_ID = 'system:logs'
 const TASKS_TAB_ID = 'system:tasks'
+const PROPOSALS_TAB_ID = 'system:proposals'
 const NODES_TAB_ID = 'system:nodes'
 const LAST_VISITED_SESSION_STORAGE_KEY = 'foxwarm_last_visited_session_v1'
 const LAST_ACTIVE_TAB_STORAGE_KEY = 'foxwarm_last_active_tab_v1'
@@ -100,16 +102,9 @@ let originalFaviconLinks: OriginalFaviconLink[] | null = null
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
 const TasksView = lazy(() => import('./components/TasksView'))
+const ProposalsView = lazy(() => import('./components/ProposalsView'))
 const SetupView = lazy(() => import('./components/SetupView'))
 const TerminalView = lazy(() => import('./components/TerminalView'))
-
-function normalizeWebUiSettingsPayload(settings: unknown): WebUiSettings {
-  const raw = settings && typeof settings === 'object' ? settings as Partial<WebUiSettings> : {}
-  return {
-    instanceName: typeof raw.instanceName === 'string' ? raw.instanceName : '',
-    tabIcon: typeof raw.tabIcon === 'string' ? raw.tabIcon : '',
-  }
-}
 
 function getStoredAuthToken() {
   try {
@@ -481,7 +476,7 @@ function makeHistoryTab(): Extract<WorkbenchTab, { type: 'search' }> {
 }
 
 function isRestorableRouteTabId(tabId: string): boolean {
-  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID
+  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID || tabId === PROPOSALS_TAB_ID
 }
 
 function App() {
@@ -516,7 +511,9 @@ function App() {
   })
   const [sidebarCollapsed, setSidebarCollapsed] = useState<boolean>(() => localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true')
   const { sendKeyMode, setSendKeyMode, timelineView, setTimelineView, showUsageBadge, setShowUsageBadge, showUserMessageMetadata, setShowUserMessageMetadata, showInterAgentMessages, setShowInterAgentMessages, showCommentary, setShowCommentary, fullWidth, setFullWidth } = useChatPreferences()
-  const [webUiSettings, setWebUiSettings] = useState<WebUiSettings>({ instanceName: '', tabIcon: '' })
+  const [webUiSettings, setWebUiSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
+  // Setup edits the browser name and icon only once the saved values are known, never the empty defaults.
+  const [webUiSettingsLoaded, setWebUiSettingsLoaded] = useState(false)
   const codeFrames = useCodeFrames(request => {
     void requestEmbeddedCode(request, request).catch(error => {
       if (error instanceof Error && error.name === 'AbortError') return
@@ -614,7 +611,7 @@ function App() {
     onOpenSession: (sessionId) => notificationOpenSessionRef.current?.(sessionId),
   })
   const boundedPresentation = {
-    serverOrdered: true as const, hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
+    hasMoreRoots: boundedSessions.hasMoreRoots, childPages: boundedSessions.childPages,
     branchLoadStates: boundedSessions.branchLoadStates,
     descendantBusy: boundedSessions.descendantBusy, invalidationVersion: boundedSessions.invalidationVersion,
     onModeChange: boundedSessions.setMode, onFilterChange: boundedSessions.setQuery,
@@ -627,6 +624,21 @@ function App() {
     groupView: boundedSessions.groupView,
   }
   const currentContextSessionRecord = sessions.find((session) => session.id === currentContextSessionId || session.aliases?.includes(currentContextSessionId))
+  // The Session panel follows the context Session: the focused Chat, else the last one visited.
+  const [sessionPanel, updateSessionPanel] = useSessionPanelPreference()
+  // State, not a ref: the panel measures the row after it attaches, which follows the panel's own effects.
+  const [sessionPanelRow, setSessionPanelRow] = useState<HTMLDivElement | null>(null)
+  const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
+  useEffect(() => {
+    if (isMobile) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isSessionPanelShortcut(event)) return
+      event.preventDefault()
+      toggleSessionPanel()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isMobile])
   const currentView: AppView = focusedActiveTab?.type === 'agents'
     ? 'agents'
     : focusedActiveTab?.type === 'setup'
@@ -635,7 +647,9 @@ function App() {
         ? 'logs'
         : focusedActiveTab?.type === 'tasks'
           ? 'tasks'
-          : 'session'
+          : focusedActiveTab?.type === 'proposals'
+            ? 'proposals'
+            : 'session'
   const busyCount = boundedSessions.globalSummary?.busy ?? sessions.filter((session) => isSessionRuntimeActive(session)).length
 
   const fetchWebUiSettings = async () => {
@@ -645,38 +659,11 @@ function App() {
         return
       }
       const data = await res.json()
-      setWebUiSettings(normalizeWebUiSettingsPayload(data?.settings))
+      setWebUiSettings(normalizeWebUiBranding(data?.settings))
+      setWebUiSettingsLoaded(true)
     } catch (error) {
       console.warn('Failed to load WebUI settings', error)
     }
-  }
-
-  const saveWebUiInstanceName = async (name: string) => {
-    const res = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ instanceName: name }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data?.error || 'Failed to save instance name')
-    }
-    const normalized = normalizeWebUiSettingsPayload(data?.settings)
-    setWebUiSettings(current => ({ ...current, instanceName: normalized.instanceName }))
-  }
-
-  const saveWebUiTabIcon = async (tabIcon: string) => {
-    const res = await fetch(`${API_BASE_PATH}/webui/settings`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ tabIcon }),
-    })
-    const data = await res.json().catch(() => ({}))
-    if (!res.ok) {
-      throw new Error(data?.error || 'Failed to save tab icon')
-    }
-    const normalized = normalizeWebUiSettingsPayload(data?.settings)
-    setWebUiSettings(current => ({ ...current, tabIcon: normalized.tabIcon }))
   }
 
   useEffect(() => {
@@ -733,12 +720,18 @@ function App() {
 
   const setupOobeRef = useRef(false)
   // A first-run save receipt names the welcome Session; it opens once status confirms that setup is done.
-  const firstRunReceiptRef = useRef<{ sessionId: string | null } | null>(null)
+  const firstRunReceiptRef = useRef<{ sessionId: string | null; deferred: boolean } | null>(null)
   const [welcomeSessionId, setWelcomeSessionId] = useState<string | null>(null)
-  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown }) => {
+  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown; modeChoicePending?: unknown }) => {
     if (!setupOobeRef.current || !('firstSessionId' in receipt)) return
-    firstRunReceiptRef.current = { sessionId: typeof receipt.firstSessionId === 'string' && receipt.firstSessionId ? receipt.firstSessionId : null }
+    firstRunReceiptRef.current = {
+      sessionId: typeof receipt.firstSessionId === 'string' && receipt.firstSessionId ? receipt.firstSessionId : null,
+      deferred: receipt.modeChoicePending === true,
+    }
   }, [])
+  // A pending mode choice creates the welcome topic; full mode opens it like a first-run receipt.
+  const choiceSessionId = useWebUiMode().firstSessionId
+  useEffect(() => { if (choiceSessionId) setWelcomeSessionId(choiceSessionId) }, [choiceSessionId])
   // A first-run save without a welcome Session in its receipt: if `main` exists anyway, place
   // it next to Setup so closing Setup lands in a conversation instead of an empty pane.
   const openFirstRunSession = async () => {
@@ -764,10 +757,15 @@ function App() {
       setSetupOobe(isOobe)
       if (completedFirstRun) {
         void reloadInstallationChatDefaults()
+        // The first save records the pending mode choice, which the page root then shows.
+        void reloadWebUiMode()
         const welcome = firstRunReceiptRef.current?.sessionId
+        const deferred = firstRunReceiptRef.current?.deferred
         firstRunReceiptRef.current = null
         if (welcome) setWelcomeSessionId(welcome)
-        else {
+        else if (deferred) {
+          // The mode choice now covers the page and creates the welcome topic.
+        } else {
           // No welcome was created: ordinary Setup takes over, still on Models.
           setFocusModelsRequest((current) => current + 1)
           void openFirstRunSession()
@@ -1159,6 +1157,25 @@ function App() {
     openTasksTabRef.current()
   }, [])
 
+  const openProposalsTab = () => {
+    upsertTab({ id: PROPOSALS_TAB_ID, type: 'proposals', title: 'Proposals' }, { activate: true })
+    navigateToTab(PROPOSALS_TAB_ID)
+  }
+  const [proposalFocus, setProposalFocus] = useState<ProposalFocusRequest | null>(null)
+  const openProposalsTabRef = useRef(openProposalsTab)
+  openProposalsTabRef.current = openProposalsTab
+  // Review bars and other places ask for the view through an event, so Chat needs no new props.
+  useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<OpenProposalsDetail>).detail || {}
+      setProposalFocus(current => ({ ...detail, nonce: (current?.nonce || 0) + 1 }))
+      openProposalsTabRef.current()
+    }
+    window.addEventListener(OPEN_PROPOSALS_EVENT, open)
+    return () => window.removeEventListener(OPEN_PROPOSALS_EVENT, open)
+  }, [])
+  const openProposalCount = useOpenProposalCount()
+
   const openLogsTab = () => {
     upsertTab({ id: LOGS_TAB_ID, type: 'logs', title: 'Logs' }, { activate: true })
     navigateToTab(LOGS_TAB_ID)
@@ -1416,6 +1433,8 @@ function App() {
           ? { kind: 'terminal', terminalId: targetTab.terminalId!, title: targetTab.title }
           : targetTab.type === 'tasks'
             ? { kind: 'tasks' }
+          : targetTab.type === 'proposals'
+            ? { kind: 'proposals' }
           : targetTab.type === 'logs'
             ? { kind: 'logs' }
           : targetTab.type === 'search'
@@ -1611,7 +1630,7 @@ function App() {
     openChatTab(data.sessionId)
   }
 
-  const handleCreateSession = async (agentId: string, sessionId?: string, runtime: 'foxwarm' | 'claude-code' = 'foxwarm', parentSessionId?: string) => {
+  const handleCreateSession = async (agentId: string, sessionId?: string, runtime: SessionRuntimeSelection = 'foxwarm', parentSessionId?: string) => {
     const res = await fetch(`${API_BASE_PATH}/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -1698,6 +1717,11 @@ function App() {
       return
     }
 
+    if (route.tabId === PROPOSALS_TAB_ID) {
+      upsertTab({ id: PROPOSALS_TAB_ID, type: 'proposals', title: 'Proposals' }, { activate: true })
+      return
+    }
+
     if (route.tabId === LOGS_TAB_ID) {
       upsertTab({ id: LOGS_TAB_ID, type: 'logs', title: 'Logs' }, { activate: true })
       return
@@ -1776,6 +1800,16 @@ function App() {
           }}
           onOpenCodeCommit={openCodeCommit}
           onOpenModelSettings={() => openSetupView({ focusModels: true })}
+          onOpenSession={openChatTab}
+          sessionPanelOpen={isMobile ? undefined : sessionPanel.open}
+          onToggleSessionPanel={isMobile ? undefined : toggleSessionPanel}
+          resolveSessionName={id => sessions.find(session => session.id === id || session.aliases?.includes(id))?.displayName}
+          nodeLaunch={{
+            resolveNode: id => nodeTargets.find(node => node.id === id) ?? missingNodeTarget(id, !nodeTargetsLoaded),
+            onRefresh: () => { void fetchNodeTargets() },
+            onOpenCode: (nodeId, path) => openCode(resolveSessionCodeTarget(nodeId, path)),
+            onOpenTerminal: (nodeId, path) => openTerminalTab({ nodeId, path: path || '/', sourcePaneId }),
+          }}
           sendKeyMode={sendKeyMode}
           timelineView={timelineView}
           showUsageBadge={showUsageBadge}
@@ -1795,6 +1829,8 @@ function App() {
     }
 
     if (tab.type === 'tasks') return <Suspense fallback={<LazyViewFallback label="Loading tasks…" />}><TasksView mobileHome={tab.id.startsWith('mobile:')} onBack={onBack} onOpenSession={openChatTab} focus={taskFocus} /></Suspense>
+
+    if (tab.type === 'proposals') return <Suspense fallback={<LazyViewFallback label="Loading proposals…" />}><ProposalsView onBack={onBack} onOpenSession={openChatTab} focus={proposalFocus} /></Suspense>
 
     if (tab.type === 'logs') return <Suspense fallback={<LazyViewFallback label="Loading logs…" />}><LogsView onBack={onBack} /></Suspense>
 
@@ -1853,9 +1889,9 @@ function App() {
             focusModelsRequest={focusModelsRequest}
             tabRequest={setupTabRequest}
             onFocusModelsRequestHandled={handleFocusModelsRequestHandled}
-            webUiSettings={webUiSettings}
-            onInstanceNameChange={saveWebUiInstanceName}
-            onTabIconChange={saveWebUiTabIcon}
+            webUiSettings={webUiSettingsLoaded ? webUiSettings : undefined}
+            onInstanceNameChange={value => saveWebUiBrandingField('instanceName', value, setWebUiSettings)}
+            onTabIconChange={value => saveWebUiBrandingField('tabIcon', value, setWebUiSettings)}
           />
         </Suspense>
       )
@@ -2180,8 +2216,9 @@ function App() {
 
   const mobilePaneId = focusedPaneId || paneIds[0]
   // State that places the content slots; the content hosts reposition when it changes.
-  const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe],
-    [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe])
+  const sessionPanelShown = !isMobile && sessionPanel.open && !!sessionPanelSessionId
+  const workbenchContentLayout = useMemo(() => [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width],
+    [root, isMobile, showSessionList, mobilePaneId, sidebarWidth, sidebarCollapsed, setupOobe, sessionPanelShown, sessionPanel.width])
   const communicationNames = useMemo(() => Object.fromEntries(sessions.flatMap(session => [session.id, ...(session.aliases || [])].map(id => [id, session.displayName || session.id]))),[sessions])
   const renderStableContent = () => <SessionMessageNamesContext.Provider value={communicationNames}><TaskLinkContext.Provider value={openTask}><WorkbenchContentLayer>{allTabs.map(tab => {
     const pane = findPaneContainingTab(root, tab.id)
@@ -2299,6 +2336,8 @@ function App() {
           onSelectSetup={openSetupView}
           onSelectLogs={openLogsTab}
           onSelectTasks={openTasksTab}
+          onSelectProposals={openProposalsTab}
+          openProposalCount={openProposalCount}
           codePath={codePath}
           codeNodeId={codeNodeId}
           codeOpenInNewWindow={codeOpenInNewWindow}
@@ -2347,6 +2386,8 @@ function App() {
             onSelectSetup={openSetupView}
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
+            onSelectProposals={openProposalsTab}
+            openProposalCount={openProposalCount}
             nodesMenu={nodesMenuOptions}
             onCreateAgent={handleCreateAgent}
             onCreateSession={handleCreateSession}
@@ -2368,12 +2409,14 @@ function App() {
           currentSession={currentContextSessionId}
           onSelectSession={openChatTab}
           onSelectArchitecture={openAgentsView}
-          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : focusedActiveTab?.type === 'search' ? 'search' : undefined}
+          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : currentView === 'proposals' ? 'proposals' : focusedActiveTab?.type === 'search' ? 'search' : undefined}
           onSelectSearch={() => openSearchTab()}
           onSelectSetup={openSetupView}
           onSelectLogs={openLogsTab}
           setupActive={currentView === 'setup' || currentView === 'logs'}
           onSelectTasks={openTasksTab}
+          onSelectProposals={openProposalsTab}
+          openProposalCount={openProposalCount}
           onCreateSession={handleQuickCreateSession}
           onToggleCollapsed={() => setSidebarCollapsed(false)}
           unreadSessionIds={unreadSessionIds}
@@ -2381,18 +2424,35 @@ function App() {
         />
       )}
       <div className="foxwarm-workbench-frame flex h-full min-h-0 min-w-0 flex-1 flex-col gap-1.5 overflow-hidden">
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <WorkbenchLayout
-            node={root}
-            renderPane={(paneId, collapseDirection) => renderPane(paneId, collapseDirection)}
-            onLayoutResize={updateSplitSizes}
-          />
+        <div ref={setSessionPanelRow} className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+            <WorkbenchLayout
+              node={root}
+              renderPane={(paneId, collapseDirection) => renderPane(paneId, collapseDirection)}
+              onLayoutResize={updateSplitSizes}
+            />
+          </div>
+          {sessionPanelShown && sessionPanelSessionId && (
+            <SessionPanelFrame row={sessionPanelRow} width={sessionPanel.width} onWidthChange={width => updateSessionPanel({ width })} onClose={() => updateSessionPanel({ open: false })}>
+              <SessionPanel key={sessionPanelSessionId} sessionId={sessionPanelSessionId} title={currentContextSessionRecord?.displayName || sessionPanelSessionId}
+                currentNode={currentContextSessionRecord?.currentNode} agent={currentContextSessionRecord?.agent}
+                sendKeyMode={sendKeyMode} onOpenSession={openChatTab} onOpenTask={openTask}
+                onOpenCodeFile={(_filePath, lines, target) => {
+                  const request = target && resolveToolCodeFileTarget(target.resolvedPath, target.nodeId, undefined, lines)
+                  if (!request) return
+                  openCodeFile(request, resolveSessionCodeTarget(request.nodeId, request.path.substring(0, request.path.lastIndexOf('/')) || '/'))
+                }}
+                resolveSession={id => { const session = sessions.find(entry => entry.id === id || entry.aliases?.includes(id)); return session && { id: session.id, displayName: session.displayName } }}
+                onClose={() => updateSessionPanel({ open: false })} />
+            </SessionPanelFrame>
+          )}
         </div>
         <WorkbenchStatusBar running={busyCount} sessions={sessions} nodes={nodeTargets}
           onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
           onToggleTerminal={toggleTerminalPanel} terminalVisible={statusTerminalVisible}
           currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
           currentSession={focusedActiveTab?.type === 'chat' ? currentContextSessionRecord : undefined}
+          onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}
         />
       </div>
     </div>,

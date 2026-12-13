@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Text;
+using Foxwarm.Tools;
 using Microsoft.Win32.SafeHandles;
 
 namespace Foxwarm.Terminal;
@@ -86,7 +87,7 @@ internal sealed class WindowsPseudoConsole : IDisposable
                 Attributes = attributes,
             };
             var command = new StringBuilder(
-                string.Join(" ", new[] { shell }.Concat(arguments).Select(Quote))
+                string.Join(" ", new[] { shell }.Concat(arguments).Select(ExecNative.QuoteWindowsArgument))
             );
             var variables =
                 string.Join(
@@ -134,26 +135,6 @@ internal sealed class WindowsPseudoConsole : IDisposable
             if (console != IntPtr.Zero)
                 ClosePseudoConsole(console);
         }
-    }
-
-    // Standard Windows argv quoting (not shell-language quoting).
-    internal static string Quote(string value)
-    {
-        var result = new StringBuilder("\"");
-        var slashes = 0;
-        foreach (var character in value)
-        {
-            if (character == '\\')
-            {
-                slashes++;
-                continue;
-            }
-            result.Append('\\', character == '"' ? slashes * 2 + 1 : slashes);
-            result.Append(character);
-            slashes = 0;
-        }
-        result.Append('\\', slashes * 2);
-        return result.Append('"').ToString();
     }
 
     internal long Read(byte[] buffer)

@@ -26,13 +26,8 @@ currently include:
 - Core reference docs under `references/`.
 - Helper scripts under `scripts/`.
 - Artifact templates and examples referenced by the methodology.
-- Tracked static/demo assets under `assets/`.
-- Upstream project, contribution, launch, and design/history documents retained
-  for provenance or reference.
-- The upstream license, citation, and Contributor Covenant files. The bundled
-  Contributor Covenant is explicitly marked as an upstream document and does
-  not designate a Foxwarm enforcement contact.
+- The upstream README, changelog, license, and citation.
 
-Repository metadata such as upstream `.git` internals and GitHub automation is
-not part of the bundled skill. For the canonical and complete upstream tree,
-use the upstream URL above.
+Upstream development plans, contributor and launch materials, demo assets,
+and repository automation are kept upstream. Use the pinned commit above to
+find the complete upstream tree.

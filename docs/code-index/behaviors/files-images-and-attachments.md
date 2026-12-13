@@ -23,6 +23,10 @@ The current WebUI upload cap is 1 GiB, not an assurance that every downstream de
 
 Scoped WebUI uploads bind the temporary upload to the authenticated identity and Session before ingestion and recheck access. That grants no arbitrary Main-path ingestion or runtime-Agent file permission. Administrator routes retain their existing authority. See [scoped WebUI access](../modules/webui.md#d-webui-identity-session-scope).
 
+### Audio attachments are kept and heard natively
+
+[User decision, 2026-12-12] A supported audio clip (wav, mp3, m4a, webm audio, ogg; up to 20 minutes and 37 MiB) attached in the WebUI or a channel, returned by an MCP tool or read with `read` is kept unchanged and sent as audio only to a model configured with `audioInput: true` on a Responses provider. Other models see a short note that the audio was not sent and where the file is; nothing transcribes it. A request carries at most 20 minutes of audio: older clips beyond that are marked once and the model is told to `read` the file again. Larger clips and other formats remain ordinary files. In the WebUI a clip is a compact card with its name, duration, a player and Download. Contracts: [D-audio-native-input](../threads/image-blob-lifecycle.md#d-audio-native-input), [D-audio-request-budget](../threads/image-blob-lifecycle.md#d-audio-request-budget).
+
 ## Original image, provider input, and browser preview are not the same object
 
 **Governing data constraint; directly requested.** Retain the original while allowing cheaper provider input and useful browser previews. Storage, optimization and replay designs must keep those consumers separate; a derived cache or provider transform cannot replace the retained source.

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom } from 'lucide-react'
+import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom, PanelRight } from 'lucide-react'
+import { sessionPanelShortcutLabel } from '../sessionPanel'
 import { makeApiUrl } from '../config'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
@@ -47,7 +48,7 @@ function validCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
 }
 
-export default function WorkbenchStatusBar({ running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false }: {
+export default function WorkbenchStatusBar({ running, sessions, nodes, currentSession, currentSessionId, onOpenTasks, onOpenNodes, onOpenSessions, onOpenUsage, onToggleTerminal, terminalVisible = false, onToggleSessionPanel, sessionPanelOpen = false }: {
   running: number; sessions: readonly Session[]; nodes: readonly WebUiNodeTarget[]
   currentSession?: Session; currentSessionId?: string
   onOpenTasks: () => void; onOpenNodes: () => void
@@ -56,6 +57,8 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
   /** Opens System › Usage for this period. */
   onOpenUsage?: (period: UsagePeriod) => void
   onToggleTerminal?: () => void; terminalVisible?: boolean
+  /** The Session panel toggle at the right end, mirroring the Terminal panel toggle. */
+  onToggleSessionPanel?: () => void; sessionPanelOpen?: boolean
 }) {
   const { t } = useI18n()
   const [tasks, setTasks] = useState<TaskCounts | null>(null)
@@ -195,6 +198,10 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
         {!totalUnavailable && <button {...itemProps('total-usage', t('workbench.status.totalTokens'))} title={totalUsage?.cost !== undefined ? t('workbench.status.totalTokensCost', { period: totalPeriodLabel, cost: formatUsdCost(totalUsage.cost) }) : t('workbench.status.totalTokensPeriod', { period: totalPeriodLabel })}><ChartPie aria-hidden="true" /><span data-status-usage-label>{totalPeriodLabel}</span><span>{totalUsage?.cost !== undefined ? formatUsdCostCompact(totalUsage.cost) : usageValue(totalUsage)}</span></button>}
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
+        {onToggleSessionPanel && <button type="button" className="foxwarm-status-item" data-status-session-panel aria-pressed={sessionPanelOpen}
+          title={sessionPanelOpen ? t('sessionPanel.hideShortcut', { shortcut: sessionPanelShortcutLabel() }) : t('sessionPanel.showShortcut', { shortcut: sessionPanelShortcutLabel() })}
+          aria-label={sessionPanelOpen ? t('sessionPanel.hide') : t('sessionPanel.show')} data-active={sessionPanelOpen || undefined}
+          onClick={() => { setOpen(null); onToggleSessionPanel() }}><PanelRight aria-hidden="true" /></button>}
       </div>
     </footer>
     {open && createPortal(<div ref={popupRef} role="dialog" aria-label={label} tabIndex={-1} data-workbench-status-popup className={`foxwarm-status-popup${open === 'nodes' ? ' foxwarm-status-popup-node-directory' : ''}`} style={{ left: position?.left ?? 8, bottom: position?.bottom ?? 32, visibility: position ? 'visible' : 'hidden' }}>

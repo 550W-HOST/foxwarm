@@ -41,13 +41,15 @@ internal static partial class CtlCommandText
                 continue;
             }
             // Rest text is written raw only when the parser will read it back unchanged: every
-            // positional before it given as a word, and no leading whitespace. Otherwise it is
-            // an ordinary quoted option.
+            // positional before it given as a word, no leading whitespace, and not one whole
+            // quoted string (which the parser would unquote). Otherwise it is an ordinary quoted
+            // option.
             if (
                 parameter.Rest
                 && positionalOpen
                 && RestText(value) is { Length: > 0 } text
                 && !char.IsWhiteSpace(text[0])
+                && CtlLexer.WholeQuoted(text) is null
             )
                 rest = text;
             else if (parameter.Positional && positionalOpen && Positional(value) is { } word)

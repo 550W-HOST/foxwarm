@@ -8,9 +8,14 @@ export function build(options) {
     plugins: [...(options.plugins || []), {
       name: 'standalone-editor-fallback',
       setup(builder) {
-        builder.onResolve({ filter: /yamlMonacoSupport$/ }, () => ({ path: 'editor-loader', namespace: 'fixture' }))
+        builder.onResolve({ filter: /codeEditor\/loader$/ }, () => ({ path: 'editor-loader', namespace: 'fixture' }))
         builder.onLoad({ filter: /.*/, namespace: 'fixture' }, () => ({
-          contents: 'export async function loadYamlMonacoSupport() { throw new Error("This fixture uses the plain-text editor") }',
+          contents: [
+            'const unavailable = async () => { throw new Error("This fixture uses the plain-text editor") }',
+            'export const loadCodeEditorRuntime = unavailable',
+            'export const loadYamlEditorSupport = unavailable',
+            'export function preloadYamlEditor() {}',
+          ].join("\n"),
         }))
       },
     }],

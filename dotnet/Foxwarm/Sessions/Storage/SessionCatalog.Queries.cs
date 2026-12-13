@@ -145,6 +145,40 @@ internal sealed partial class SessionCatalog
         }
     }
 
+    /// <summary>Unarchived top-level Sessions of one Agent, most recent first.</summary>
+    internal JsonObject[] AgentRoots(string agent, int limit)
+    {
+        lock (gate)
+            return Rows(
+                    $"SELECT {Columns} FROM session_catalog WHERE agent=$p0 AND parent_session_id IS NULL AND archived=0 ORDER BY recent_rank,session_id LIMIT $p1",
+                    agent,
+                    limit
+                )
+                .ToArray();
+    }
+
+    /// <summary>
+    /// The Sessions of a subtree, its root included, whose persisted projection holds open
+    /// questions or pending approvals; most recent first.
+    /// </summary>
+    internal string[] SubtreeQuestionSessions(string root, int limit)
+    {
+        lock (gate)
+        {
+            EnsureInitialized();
+            var sql =
+                DescendantCte
+                + "SELECT c.session_id FROM session_catalog c JOIN subtree s ON s.session_id=c.session_id WHERE json_extract(c.metadata_json,'$.meta.questions.open')>0 ORDER BY c.recent_rank,c.session_id LIMIT $p1";
+            using var command = Command(db!, sql, root, limit);
+            using var reader = command.ExecuteReader();
+            var result = new List<string>();
+            while (reader.Read())
+                result.Add(reader.GetString(0));
+            QueryObserved?.Invoke(sql, result.Count);
+            return result.ToArray();
+        }
+    }
+
     internal CatalogPage Page(
         string mode,
         int limit,
@@ -583,7 +617,8 @@ SELECT focus_id,session_id,depth FROM paths ORDER BY focus_id,depth DESC
 
     internal (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
         string id,
-        int limit
+        int limit,
+        int offset = 0
     )
     {
         lock (gate)
@@ -597,9 +632,9 @@ sum(CASE WHEN c.queue_length>0 THEN 1 ELSE 0 END) OVER() queuedTotal,
 sum(c.cached_tokens) OVER() cachedTokens,sum(c.input_tokens) OVER() inputTokens,sum(c.output_tokens) OVER() outputTokens,
 sum(c.cost) OVER() costTotal,count(c.cost) OVER() costCount
 FROM session_catalog c JOIN subtree s ON s.session_id=c.session_id WHERE c.session_id<>$p0)
-SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputTokens,costTotal,costCount FROM descendants ORDER BY recent_rank,session_id LIMIT $p1
+SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputTokens,costTotal,costCount FROM descendants ORDER BY recent_rank,session_id LIMIT $p1 OFFSET $p2
 """;
-            using var command = Command(db!, sql, id, limit);
+            using var command = Command(db!, sql, id, limit, offset);
             using var reader = command.ExecuteReader();
             var rows = new List<JsonObject>();
             var summary = new JsonObject
@@ -631,6 +666,12 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
                     summary["cost"] = reader.GetDouble(11);
             }
             QueryObserved?.Invoke(sql, rows.Count);
+            // The summary rides on the rows; a page past the last row reads it from the first.
+            if (rows.Count == 0 && offset > 0)
+            {
+                var first = Descendants(id, 1);
+                return (first.Summary, [], first.CostCount);
+            }
             return (summary, rows.ToArray(), costCount);
         }
     }

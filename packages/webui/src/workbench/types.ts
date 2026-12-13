@@ -20,6 +20,7 @@ export type WorkbenchTab =
     })
   | (WorkbenchTabBase & { type: 'logs' })
   | (WorkbenchTabBase & { type: 'tasks' })
+  | (WorkbenchTabBase & { type: 'proposals' })
   | (WorkbenchTabBase & { type: 'setup' })
 
 export type WorkbenchPaneNode = {

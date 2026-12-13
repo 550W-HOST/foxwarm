@@ -233,6 +233,15 @@ internal sealed partial class TextRedactor
         List<(int Start, int End, string[] Labels)> spans
     )
     {
+        for (var index = spans.Count - 1; index >= 0; index--)
+            if (spans[index].Labels.Contains(EmailLabel, StringComparer.Ordinal))
+            {
+                var (start, end) = AddressOnly(input, spans[index].Start, spans[index].End);
+                if (start < end)
+                    spans[index] = (start, end, spans[index].Labels);
+                else
+                    spans.RemoveAt(index);
+            }
         spans.RemoveAll(span =>
             options.Keeps(Utf8.GetString(input, span.Start, span.End - span.Start))
         );
@@ -270,6 +279,53 @@ internal sealed partial class TextRedactor
         }
         return found.ToArray();
     }
+
+    internal const string EmailLabel = "private_email";
+
+    // An email range covers the address only. Detectors sometimes include the enclosing angle
+    // bracket, parenthesis or quote of `Name <address>`, usually on one side only, which left
+    // the other one beside the placeholder. Ranges already persisted keep their bytes.
+    private static (int Start, int End) AddressOnly(byte[] input, int start, int end)
+    {
+        var text = Utf8.GetString(input, start, end - start);
+        var from = 0;
+        var to = text.Length;
+        while (from < to && Enclosing(text[from]))
+        {
+            // A quoted local part (`"a b"@host`) keeps its opening quote.
+            if (text[from] == '"' && text.IndexOf("\"@", from + 1, StringComparison.Ordinal) > 0)
+                break;
+            from++;
+        }
+        while (to > from && Enclosing(text[to - 1]))
+            to--;
+        return (
+            start + Utf8.GetByteCount(text.AsSpan(0, from)),
+            start + Utf8.GetByteCount(text.AsSpan(0, to))
+        );
+    }
+
+    private static bool Enclosing(char value) =>
+        char.IsWhiteSpace(value)
+        || value
+            is '<'
+                or '>'
+                or '('
+                or ')'
+                or '['
+                or ']'
+                or '{'
+                or '}'
+                or '"'
+                or '\''
+                or '\u2018'
+                or '\u2019'
+                or '\u201C'
+                or '\u201D'
+                or '\u00AB'
+                or '\u00BB'
+                or '\uFF1C'
+                or '\uFF1E';
 
     // Convert the shared guarded ranges to byte offsets before clipping detector spans.
     private IEnumerable<(int Start, int End, string[] Labels)> WithoutGuarded(

@@ -66,6 +66,38 @@ internal sealed partial class SessionManager
                 );
             switch (name)
             {
+                case "export_agent":
+                {
+                    Keys(args, ["agentName", "out", "journal", "wait"], ["agentName", "out"]);
+                    var wait = SessionWait.Number(args["wait"]) ?? 0;
+                    if (
+                        !double.IsFinite(wait)
+                        || wait < 0
+                        || wait > TimeSpan.MaxValue.TotalSeconds - 1
+                    )
+                        throw new InvalidDataException("Invalid wait in seconds.");
+                    return (
+                        await ExportAgentAsync(
+                            RequiredString(args, "agentName"),
+                            RequiredString(args, "out"),
+                            (bool?)args["journal"] ?? false,
+                            TimeSpan.FromSeconds(wait),
+                            semanticCaller.Value ?? default,
+                            source,
+                            args
+                        ),
+                        false
+                    );
+                }
+                case "unfreeze_agent":
+                {
+                    Keys(args, ["agentName"], ["agentName"]);
+                    await UnfreezeAgentAsync(
+                        RequiredString(args, "agentName"),
+                        semanticCaller.Value ?? default
+                    );
+                    return (Output("Agent unfrozen."), false);
+                }
                 case "move_session":
                     return (
                         await MoveIdentityAsync(
@@ -118,10 +150,18 @@ internal sealed partial class SessionManager
                             "rules",
                             "defaultNode",
                             "defaultCwd",
+                            "displayName",
+                            "description",
                         ],
                         ["agentName"]
                     );
                     var nameValue = RequiredString(args, "agentName");
+                    var displayName = AgentCatalog.NormalizeDisplayName(
+                        OptionalString(args, "displayName")
+                    );
+                    var description = AgentCatalog.NormalizeDescription(
+                        OptionalString(args, "description")
+                    );
                     if (args.ContainsKey("rules") && args["rules"] is not (JsonArray or JsonObject))
                         throw new InvalidDataException(
                             "rules must be an array or a { script, data? } object."
@@ -180,6 +220,14 @@ internal sealed partial class SessionManager
                             creator: source
                         );
                         mainId = selectedSource.Id;
+                        if (displayName is not null || description is not null)
+                            await agents.SetDescriptionAsync(
+                                nameValue,
+                                displayName is not null,
+                                displayName,
+                                description is not null,
+                                description
+                            );
                     }
                     else
                     {
@@ -195,7 +243,9 @@ internal sealed partial class SessionManager
                             creator: source,
                             rules: localRules,
                             defaultNode: defaultNode,
-                            defaultCwd: defaultCwd
+                            defaultCwd: defaultCwd,
+                            displayName: displayName,
+                            description: description
                         );
                         mainId = created.MainSessionId;
                     }
@@ -224,6 +274,29 @@ internal sealed partial class SessionManager
                     return (await ObserveAsync(source, name, args), false);
                 case "skill":
                     return (await SkillAsync(source, args), false);
+                case "update_agent":
+                {
+                    Keys(args, ["agentName", "displayName", "description"], ["agentName"]);
+                    var agent = RequiredString(args, "agentName");
+                    if (!args.ContainsKey("displayName") && !args.ContainsKey("description"))
+                        throw new InvalidDataException("Provide displayName or description.");
+                    await agents.SetDescriptionAsync(
+                        agent,
+                        args.ContainsKey("displayName"),
+                        OptionalString(args, "displayName"),
+                        args.ContainsKey("description"),
+                        OptionalString(args, "description")
+                    );
+                    return (
+                        new JsonObject
+                        {
+                            ["agentName"] = agent,
+                            ["displayName"] = agents.DisplayName(agent),
+                            ["description"] = agents.Description(agent),
+                        },
+                        false
+                    );
+                }
                 case "set_agent_inherit":
                 {
                     Keys(
@@ -277,7 +350,7 @@ internal sealed partial class SessionManager
                         );
                     RequireCreationParent(source.Agent, OptionalString(args, "parentSessionId"));
                     var settings = source.Entry.Snapshot().AuthorityEnvelope;
-                    var runtime = ClaudeRuntimeState.ValidateSelection(
+                    var runtime = ExternalRuntimeState.ValidateSelection(
                         args["runtime"],
                         args.ContainsKey("runtime")
                     );
@@ -285,7 +358,7 @@ internal sealed partial class SessionManager
                         settings,
                         forceModel,
                         suggestedModel,
-                        ignoreSuggested: runtime == ClaudeRuntimeState.Kind
+                        ignoreSuggested: ExternalRuntimeState.IsExternalSelection(runtime)
                     );
                     var created = await CreateNamedAsync(
                         agentName,
@@ -355,7 +428,7 @@ internal sealed partial class SessionManager
                             fork,
                             taskId,
                             initialNode,
-                            runtime: ClaudeRuntimeState.ValidateSelection(
+                            runtime: ExternalRuntimeState.ValidateSelection(
                                 args["runtime"],
                                 args.ContainsKey("runtime")
                             ),

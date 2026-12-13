@@ -28,6 +28,10 @@ on:
         description: Upload each package directly and keep build evidence separate
         type: boolean
         default: false
+      skip-macos:
+        description: Build only the Windows platform package (the release workflow's pushes to testing)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +45,7 @@ jobs:
     uses: ./.github/workflows/native-cli-platforms.yml
     with:
       standalone-artifacts: ${{ inputs.standalone-artifacts || false }}
+      skip-macos: ${{ inputs.skip-macos || false }}
 
   # The Foxwarm Node desktop apps, whose channel files the deploy job publishes with the CLI's.
   # Only this workflow's own runs build them here: the release workflow calls node-app.yml itself

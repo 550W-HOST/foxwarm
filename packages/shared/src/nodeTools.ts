@@ -12,7 +12,6 @@ import {
 import { PersistentExecManager, resolveExecTimeoutSeconds, type ExecStatus, type RunningExecEntry } from './persistentExec';
 import type { ResolvedToolPath } from './resolvedPathMetadata';
 import type { ExternalNodeOwner } from './nodeProtocol';
-import { nativeProcessOperations } from './processOperations';
 
 export interface NodeToolContext {
   signal?: AbortSignal;
@@ -133,7 +132,6 @@ function getExecManager(agentName: string): PersistentExecManager {
     getAgentDir: getNodeAgentDir,
     registryPath: path.join(execTempDir, 'running-exec.json'),
     nodeId: process.env.FOXWARM_NODE_ID || 'remote-node',
-    processOperations: nativeProcessOperations,
     completionDispatcher: async (entry: RunningExecEntry, status: ExecStatus, message: string) => {
       if (!entry.sessionId) return;
       const parsedFinishedAt = Date.parse(status.finishedAt);

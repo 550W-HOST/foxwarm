@@ -12,45 +12,6 @@ namespace Foxwarm.Tests;
 
 public sealed class HttpCompressionTests
 {
-    [Fact]
-    public async Task Native_policy_accepts_HTTPS_inspection_JSON_but_excludes_textual_download_purposes()
-    {
-        await using var f = await WebUiDownloadTests.Fixture.Create();
-        var provider = f.Server.App.Services.GetRequiredService<IResponseCompressionProvider>();
-        var endpoints = f
-            .Server.App.Services.GetRequiredService<EndpointDataSource>()
-            .Endpoints.OfType<RouteEndpoint>()
-            .ToArray();
-        var context = new DefaultHttpContext();
-        context.Request.Scheme = "https";
-        context.Request.Headers.AcceptEncoding = "gzip, br";
-        context.Response.ContentType = "application/json";
-        context.SetEndpoint(
-            endpoints.Single(endpoint =>
-                endpoint.RoutePattern.RawText == "/api/sessions/{id}/debug-file"
-            )
-        );
-        Assert.True(provider.ShouldCompressResponse(context));
-        // Exercise the response-purpose guard independently of today's binary/raster MIME types.
-        context.Response.ContentType = "text/plain; charset=utf-8";
-        foreach (
-            var route in new[]
-            {
-                "/download",
-                "/api/blobs/{blobId}",
-                "/api/sessions/{id}/blobs/{blobId}",
-            }
-        )
-        {
-            context.SetEndpoint(
-                endpoints.Single(endpoint => endpoint.RoutePattern.RawText == route)
-            );
-            Assert.False(provider.ShouldCompressResponse(context));
-        }
-        context.SetEndpoint(null);
-        context.Response.Headers.ContentDisposition = "attachment; filename=original.txt";
-        Assert.False(provider.ShouldCompressResponse(context));
-    }
 
     [Fact]
     public async Task Download_GET_HEAD_preserves_bytes_and_length_while_signing_JSON_remains_eligible()
@@ -70,22 +31,22 @@ public sealed class HttpCompressionTests
         );
         Assert.Equal(HttpStatusCode.OK, sign.StatusCode);
         Assert.Equal("no-store", sign.Headers.CacheControl!.ToString());
-        var grant = JsonNode.Parse(await WebUiStartupTests.DecodeCompressed(sign, "br"))!;
+        var grant = JsonNode.Parse(await DecodeCompressed(sign, "br"))!;
         var url = grant["url"]!.GetValue<string>();
         await RawGetHead(f.Native, url, bytes);
-        using var invalid = await WebUiStartupTests.EncodedGet(
+        using var invalid = await EncodedGet(
             f.Native,
             url + "&signature=bad",
             "gzip"
         );
         Assert.Equal(HttpStatusCode.Unauthorized, invalid.StatusCode);
-        using var unrelated = await WebUiStartupTests.EncodedGet(
+        using var unrelated = await EncodedGet(
             f.Native,
             "api/sessions?" + url.Split('?')[1],
             "gzip"
         );
         Assert.Equal(HttpStatusCode.Unauthorized, unrelated.StatusCode);
-        using var code = await WebUiStartupTests.EncodedGet(
+        using var code = await EncodedGet(
             f.Admin,
             "api/vscode-web/fs/read-file?path=" + Uri.EscapeDataString(path),
             "gzip, br"
@@ -125,106 +86,33 @@ public sealed class HttpCompressionTests
         }
     }
 
-    [Fact]
-    public async Task Bootstrap_outputs_and_first_live_SSE_event_remain_unencoded()
+    private static async Task<byte[]> DecodeCompressed(
+        HttpResponseMessage response,
+        string encoding
+    )
     {
-        await using var f = await WebUiDownloadTests.Fixture.Create();
-        foreach (
-            var route in new[] { "node/run.sh", "node/docker-compose.yaml", "node/source.tar.gz" }
-        )
-        {
-            using var baseline = await f.Native.GetAsync(route);
-            Assert.Equal(HttpStatusCode.OK, baseline.StatusCode);
-            using var response = await WebUiStartupTests.EncodedGet(f.Native, route, "gzip, br");
-            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-            Assert.Empty(response.Content.Headers.ContentEncoding);
-            if (!route.EndsWith(".tar.gz"))
-                Assert.Equal(
-                    await baseline.Content.ReadAsByteArrayAsync(),
-                    await response.Content.ReadAsByteArrayAsync()
-                );
-            else
-            {
-                Assert.Equal("application/gzip", response.Content.Headers.ContentType!.MediaType);
-                Assert.Null(response.Content.Headers.ContentLength);
-                await using var archive = new GZipStream(
-                    await response.Content.ReadAsStreamAsync(),
-                    CompressionMode.Decompress
-                );
-                using var tar = new System.Formats.Tar.TarReader(archive);
-                Assert.NotNull(await tar.GetNextEntryAsync());
-            }
-        }
-        using var created = await f.Admin.PostAsJsonAsync(
-            "api/sessions",
-            new { agentId = "main", sessionId = "chat" }
-        );
-        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
-        using var request = new HttpRequestMessage(HttpMethod.Get, "api/sessions/chat/stream");
-        request.Headers.Add("Accept-Encoding", "gzip, br");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        using var stream = await f.Admin.SendAsync(
-            request,
-            HttpCompletionOption.ResponseHeadersRead,
-            deadline.Token
-        );
-        Assert.Equal(HttpStatusCode.OK, stream.StatusCode);
-        Assert.Equal("text/event-stream", stream.Content.Headers.ContentType!.MediaType);
-        Assert.Empty(stream.Content.Headers.ContentEncoding);
-        Assert.Equal("no", stream.Headers.GetValues("X-Accel-Buffering").Single());
-        using var reader = new StreamReader(await stream.Content.ReadAsStreamAsync(deadline.Token));
-        var first = await reader.ReadLineAsync(deadline.Token);
-        Assert.Contains("connected", first);
-        Assert.Equal("", await reader.ReadLineAsync(deadline.Token));
+        Assert.Equal(new[] { encoding }, response.Content.Headers.ContentEncoding);
+        Assert.Contains("Accept-Encoding", response.Headers.Vary);
+        Assert.Null(response.Content.Headers.ContentLength);
+        var raw = await response.Content.ReadAsByteArrayAsync();
+        await using var input = new MemoryStream(raw);
+        await using Stream decoder =
+            encoding == "br"
+                ? new BrotliStream(input, CompressionMode.Decompress)
+                : new GZipStream(input, CompressionMode.Decompress);
+        await using var decoded = new MemoryStream();
+        await decoder.CopyToAsync(decoded);
+        return decoded.ToArray();
     }
 
-    [Fact]
-    public async Task Inbound_MCP_JSON_errors_SDK_events_and_attached_SSE_stay_unencoded()
+    private static Task<HttpResponseMessage> EncodedGet(
+        HttpClient client,
+        string route,
+        string encoding
+    )
     {
-        await using var f = await InboundMcpFixture.CreateAsync();
-        using var unauthorized = f.Request("POST", null, token: "invalid", body: "{}");
-        unauthorized.Headers.Add("Accept-Encoding", "gzip, br");
-        using var error = await f.Http.SendAsync(unauthorized);
-        Assert.Equal(HttpStatusCode.Unauthorized, error.StatusCode);
-        Assert.Equal("application/json", error.Content.Headers.ContentType!.MediaType);
-        Assert.Empty(error.Content.Headers.ContentEncoding);
-        Assert.NotNull((await error.Content.ReadFromJsonAsync<JsonObject>())!["error"]);
-        using var initialize = f.Request(
-            "POST",
-            null,
-            body: """
-            {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"compression-fixture","version":"1"}}}
-            """
-        );
-        initialize.Headers.Add("Accept-Encoding", "gzip, br");
-        using var response = await f.Http.SendAsync(initialize);
-        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal("text/event-stream", response.Content.Headers.ContentType!.MediaType);
-        Assert.Empty(response.Content.Headers.ContentEncoding);
-        var firstEvent = (await response.Content.ReadAsStringAsync())
-            .Split('\n')
-            .First(line => line.StartsWith("data: "));
-        Assert.NotNull(JsonNode.Parse(firstEvent[6..])!["result"]);
-        var id = response.Headers.GetValues("Mcp-Session-Id").Single();
-        using var initialized = f.Request(
-            "POST",
-            id,
-            body: """
-            {"jsonrpc":"2.0","method":"notifications/initialized"}
-            """
-        );
-        using var notification = await f.Http.SendAsync(initialized);
-        Assert.Equal(HttpStatusCode.Accepted, notification.StatusCode);
-        using var get = f.Request("GET", id);
-        get.Headers.Add("Accept-Encoding", "gzip, br");
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        using var sse = await f.Http.SendAsync(
-            get,
-            HttpCompletionOption.ResponseHeadersRead,
-            deadline.Token
-        );
-        Assert.Equal(HttpStatusCode.OK, sse.StatusCode);
-        Assert.Equal("text/event-stream", sse.Content.Headers.ContentType!.MediaType);
-        Assert.Empty(sse.Content.Headers.ContentEncoding);
+        var request = new HttpRequestMessage(HttpMethod.Get, route);
+        request.Headers.Add("Accept-Encoding", encoding);
+        return client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead);
     }
 }

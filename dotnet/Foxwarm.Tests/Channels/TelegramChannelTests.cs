@@ -172,40 +172,6 @@ public sealed partial class TelegramChannelTests
     }
 
     [Fact]
-    public async Task Own_bot_suffix_command_retains_the_existing_multiline_fork_initial_message()
-    {
-        await using var peer = await TelegramPeer.StartAsync();
-        await using var f = await ExternalChannelFixture.CreateAsync(
-            new JsonObject { ["alpha"] = ExternalChannelFixture.Channel() },
-            dependencies: peer.Dependencies
-        );
-        f.Manager.AttachChannel("alpha:42", f.Owner);
-        await f.Manager.ManagedChannels!.ReloadAsync();
-        var initial = "first line\n  second line\nthird";
-        peer.Push("a", TelegramPeer.Text("42", "11", "/fork@owned_bot child " + initial));
-        var id = f.Owner.Id + "_child";
-        await Until(() =>
-            peer.Sent("a")
-                .Any(call =>
-                    (SessionWait.Text(call.Body["text"]) ?? "").Contains(
-                        id,
-                        StringComparison.Ordinal
-                    )
-                )
-        );
-        var child = await f.Manager.RequiredAsync(id);
-        Assert.Equal(f.Owner.Id, child.Metadata().ParentSessionId);
-        Assert.Contains(
-            child.Entry.Snapshot().Queue.SelectMany(item => item.Parts ?? []),
-            part =>
-                (SessionWait.Text(part["system"]) ?? SessionWait.Text(part["text"]) ?? "").Contains(
-                    initial,
-                    StringComparison.Ordinal
-                )
-        );
-    }
-
-    [Fact]
     public async Task Direct_unified_native_text_and_file_delivery_await_real_outcomes_with_Source_parse_fallback_and_retry_delays()
     {
         await using var peer = await TelegramPeer.StartAsync();

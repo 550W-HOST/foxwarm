@@ -113,7 +113,7 @@ A terminal handoff can also end a turn, with or without a Session activity wait.
 - **Parallel exec:** all approvals of a segment are requested before any member starts.
 - **Deadlines:** foreground calls wait without a default deadline unless the rule sets `approval.timeoutSeconds`; unattended timer script slices and webhook handler runs default to one hour.
 
-The Claude Code runtime calls tools over its Foxwarm MCP server. That server entry declares a timeout of the longest approval deadline plus a margin, so the effective bound there is the rule's deadline or that server timeout, whichever is shorter. This bound is taken from Claude Code's documented MCP timeout behavior and still needs qualification with a real CLI.
+External runtimes call tools over their Foxwarm MCP server, and an approval expires before the agent's own tool-call timeout. Claude Code's timeout is set (`MCP_TOOL_TIMEOUT`) to the longest approval deadline plus a margin, so its effective bound is the rule's deadline; agy abandons a call after three minutes, so its approvals are capped below that.
 
 ## ToolScript completion is not a return-value control protocol
 
@@ -123,5 +123,4 @@ A completed program, a paused run, and a caller-Session wait have separate effec
 
 - [Turn/dispatch ordering](../threads/message-processing-pipeline.md#d-pipeline-control-commands), [local exec tools](../units/tools-local-io.md), and [shared persistent exec](../units/shared-persistent-exec.md) locate cancellation, capture, registry and completion owners. Provider uncertainty and capability behavior is owned by [executable Node providers](../units/dotnet-node-providers.md).
 - [Session wait admission](../units/session-save-lane-wait.md) and [Session manager operations](../units/session-manager-operations.md) own wait declaration, wake/barrier behavior and handoff waits. `packages/shared/src/persistentExec.test.ts` covers foreground handoff and settled receipts.
-- `packages/webui/test/mainHostHandoff.e2e.mjs`, `mainHostAgents.e2e.mjs`, and `mainHostWait.e2e.mjs` qualify original-App error-handling continuations after successful delivery or child creation with a sibling error. They retain complete ordered pairs and once-only effects, alongside all-success handoff waiting, real child reports, sidebar activity, Stop and Continue. The handoff fixture also sends the removed review fields and a config with the removed key, and checks that both are ignored.
-- [ToolScript and scheduled work](./automation-and-scheduled-work.md#change-and-test-entry-points) locates program-value, continuation, nested-wait and timer regressions. `packages/shared/src/sessionContinuation.test.ts` covers exact Continue derivation. These are regression entry points, not a new blanket test gate.
+- [ToolScript and scheduled work](./automation-and-scheduled-work.md#change-and-test-entry-points) locates program-value, continuation, nested-wait and timer regressions. These are regression entry points, not a new blanket test gate.

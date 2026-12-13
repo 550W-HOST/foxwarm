@@ -8,19 +8,23 @@ import common from './common'
 import composer from './composer'
 import contextScrollbar from './contextScrollbar'
 import editor from './editor'
+import fileViewer from './fileViewer'
 import format from './format'
 import historySearch from './historySearch'
 import language from './language'
 import nodeSetup from './nodeSetup'
 import nodes from './nodes'
+import proposals from './proposals'
 import questions from './questions'
 import runtimeStatus from './runtimeStatus'
 import sequence from './sequence'
 import sessionList from './sessionList'
 import sessionMenu from './sessionMenu'
+import sessionPanel from './sessionPanel'
 import sessionRow from './sessionRow'
 import sessionSelector from './sessionSelector'
 import sidebar from './sidebar'
+import simple from './simple'
 import status from './status'
 import system from './system'
 import systemActivity from './systemActivity'
@@ -36,7 +40,7 @@ import turnRail from './turnRail'
 import workbench from './workbench'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionRow, ...sessionSelector, ...sidebar, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
+const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

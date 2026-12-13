@@ -3,6 +3,7 @@
 Files: dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Cache.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Compact.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Cwd.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Retry.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Settings.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Selection.cs, dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Vector.cs
 
 Primary source: dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.cs
+Secondary files: `dotnet/Foxwarm/Sessions/Turns/SessionSaveLane.Node.cs`
 
 ## Purpose
 
@@ -15,7 +16,7 @@ Provides narrow save-lane operations for fields that are still part of active Se
 - `PublishCompactWakeAsync`, `RemoveCompactWakeAsync`, and `ReleaseStandaloneCompactAsync` keep ready/standalone compact markers ordered with ordinary saves.
 - `CommitCwdAsync`, `CommitRetryNoticeAsync`, and `CommitSettingsAsync` each stage a narrow authority envelope change and publish only after the store result. `SessionSaveLane` invokes the TaskService legacy-Goal migration hook for staged owner saves, including best-effort queue admission and strict identity pre-save; invalid truthy Goal values block the write, while valid migration removes the legacy field after the task transaction commits.
 
-- `CommitCwdAsync` also accepts the provider exec caller's opaque-whitespace mode and exact-owner/Node condition, checked inside the ordered lane. Native/settings cwd normalization is unchanged; [provider exec](./tools-local-io.md#provider-exec) owns that caller contract.
+- `CommitCwdAsync` and `CommitNodeAsync` share strict placement publication. An unchanged cwd skips the write. Node selection still saves even when the Node matches, because it may clear cwd. `CommitCwdAsync` also accepts the provider exec caller's opaque-whitespace mode and exact-owner/Node condition, checked inside the ordered lane. Native/settings cwd normalization is unchanged; [provider exec](./tools-local-io.md#provider-exec) owns that caller contract.
 
 - `CommitVectorIndexPositionAsync` publishes legacy index-position compatibility fields only after explicit force indexing succeeds; it uses the same ordered authority commit and does not make the derived index an authority.
 
@@ -29,4 +30,4 @@ For `compactThresholdTokens`, the settings lane accepts null to clear or a finit
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/SessionCwdCommitTests.cs`; `SessionPresentationTests.cs`; `EffectiveSelectionTests.cs`; `RetryNoticeTests.cs`; `RetryInputSafePointTests.cs`; `CompactLifecycleTests.cs`; `GoalPersistenceBoundaryTests.cs`.
+`SessionCwdCommitTests`, `SessionNodeCommitTests`, `GoalPersistenceBoundaryTests`, and `CompactManualPruningTests` exercise persistent placement, legacy Goal migration and strict compact outcomes.

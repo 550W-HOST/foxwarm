@@ -4,11 +4,15 @@ import { computeLinkBases, decodeLinkBase, resolveFileLink, type CodeLinkBase } 
 import { makeVscodeWebUrl, normalizeCodePath, type CodeFileTarget } from '../vscodeWeb'
 import type { Message } from './chatShared'
 import type { FileLinkRenderer } from './markdownRenderer'
-import { useI18n } from '../i18n/react'
 
 export type CodeLines = { startLine?: number; endLine?: number }
 export type ResolvedCodePath = { nodeId: string; resolvedPath: string }
 export type OpenCodeFileHandler = (filePath: string, lines?: CodeLines, target?: ResolvedCodePath) => void
+/** Opens the file-link menu for a Code link; `keyboard` when Enter activated it. */
+export type CodeLinkActivate = (anchor: HTMLElement, keyboard: boolean) => void
+
+/** What a Code link names: its label as written, its line range and, when known, its Node and path. */
+export type CodeLinkData = { label: string; lines?: CodeLines; target?: ResolvedCodePath }
 
 /** Shared by reply file links and expanded file-tool paths. */
 export const CODE_LINK_CLASS = 'foxwarm-code-link'
@@ -24,6 +28,15 @@ const lineData = (lines?: CodeLines): Record<string, string> => ({
   ...(lines?.endLine !== undefined ? { 'data-code-end-line': String(lines.endLine) } : {}),
 })
 
+/** The link data an anchor carries in its `data-code-*` attributes. */
+export function readCodeLink(anchor: HTMLElement): CodeLinkData | null {
+  const label = anchor.dataset.codeLabel
+  if (label === undefined) return null
+  const { codeNode: nodeId, codePath: resolvedPath } = anchor.dataset
+  const lines = readLines(anchor)
+  return { label, ...(lines ? { lines } : {}), ...(nodeId && resolvedPath ? { target: { nodeId, resolvedPath } } : {}) }
+}
+
 const readLines = (anchor: HTMLElement): CodeLines | undefined => {
   const line = (value: string | undefined) => value && Number.isSafeInteger(Number(value)) ? Number(value) : undefined
   const startLine = line(anchor.dataset.codeStartLine)
@@ -32,25 +45,25 @@ const readLines = (anchor: HTMLElement): CodeLines | undefined => {
 }
 
 /**
- * The one activation path for Code links. A plain click or tap opens Code in the app; new-tab
- * gestures on a link with an href stay native. The surrounding card never sees the click.
+ * The one activation path for Code links. A plain click, tap or Enter opens the file-link menu;
+ * new-tab gestures on a link with an href stay native (Code in a new tab). The surrounding card
+ * never sees the click.
  */
-export function activateCodeLink(event: MouseEvent | KeyboardEvent, anchor: HTMLElement, onOpen: OpenCodeFileHandler | undefined): void {
+export function activateCodeLink(event: MouseEvent | KeyboardEvent, anchor: HTMLElement, onActivate: CodeLinkActivate | undefined): void {
   event.stopPropagation()
   const mouse = 'button' in event ? event : null
   if (anchor.hasAttribute('href') && (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || (mouse && mouse.button !== 0))) return
   event.preventDefault()
-  const label = anchor.dataset.codeLabel
-  if (!onOpen || label === undefined) return
-  const { codeNode: nodeId, codePath: resolvedPath } = anchor.dataset
-  onOpen(label, readLines(anchor), nodeId && resolvedPath ? { nodeId, resolvedPath } : undefined)
+  if (!onActivate || anchor.dataset.codeLabel === undefined) return
+  // A keyboard-activated click has no pointer position (detail 0).
+  onActivate(anchor, !mouse || mouse.detail === 0)
 }
 
 /** Delegated handler for rendered Markdown: true when the click was on a Code link. */
-export function handleRenderedCodeLinkClick(event: MouseEvent<HTMLElement>, onOpen: OpenCodeFileHandler | undefined): boolean {
+export function handleRenderedCodeLinkClick(event: MouseEvent<HTMLElement>, onActivate: CodeLinkActivate | undefined): boolean {
   const anchor = (event.target as HTMLElement).closest?.(`a.${CODE_LINK_CLASS}`) as HTMLElement | null
   if (!anchor || !event.currentTarget.contains(anchor)) return false
-  activateCodeLink(event, anchor, onOpen)
+  activateCodeLink(event, anchor, onActivate)
   return true
 }
 
@@ -65,6 +78,7 @@ export function codeFileLinkRenderer(base: CodeLinkBase | undefined): FileLinkRe
         'data-code-label': href,
         'data-code-node': target.nodeId,
         'data-code-path': target.path,
+        'aria-haspopup': 'menu',
         ...lineData(target),
       },
     }
@@ -75,15 +89,14 @@ export function codeFileLinkRenderer(base: CodeLinkBase | undefined): FileLinkRe
  * A path rendered as a Code link. Without a known Node it has no href and the app's
  * handler supplies the fallback target.
  */
-export const CodeFileLink = memo(function CodeFileLink({ label, lines, target, onOpen, className = '', children }: {
+export const CodeFileLink = memo(function CodeFileLink({ label, lines, target, onActivate, className = '', children }: {
   label: string
   lines?: CodeLines
   target?: ResolvedCodePath
-  onOpen: OpenCodeFileHandler
+  onActivate: CodeLinkActivate
   className?: string
   children: ReactNode
 }) {
-  const { t } = useI18n()
   const path = target ? normalizeCodePath(target.resolvedPath) : null
   const href = target && path ? codeFileHref({ kind: 'openFile', nodeId: target.nodeId, path, ...lines }) : undefined
   return (
@@ -94,13 +107,13 @@ export const CodeFileLink = memo(function CodeFileLink({ label, lines, target, o
       rel={href ? 'noopener noreferrer' : undefined}
       role={href ? undefined : 'link'}
       tabIndex={href ? undefined : 0}
-      title={t('tools.openInCode', { label })}
+      aria-haspopup="menu"
       data-code-label={label}
       data-code-node={target?.nodeId}
       data-code-path={target?.resolvedPath}
       {...lineData(lines)}
-      onClick={(event) => activateCodeLink(event, event.currentTarget, onOpen)}
-      onKeyDown={href ? undefined : (event) => { if (event.key === 'Enter') activateCodeLink(event, event.currentTarget, onOpen) }}
+      onClick={(event) => activateCodeLink(event, event.currentTarget, onActivate)}
+      onKeyDown={href ? undefined : (event) => { if (event.key === 'Enter') activateCodeLink(event, event.currentTarget, onActivate) }}
     >
       {children}
     </a>

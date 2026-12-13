@@ -27,20 +27,7 @@ internal interface INodeAppLoginStart
     void ApplyDefault();
 }
 
-// Restart after a crash. Windows: RegisterApplicationRestart. macOS: the LaunchAgent's
-// KeepAlive already does it, so Register does nothing.
-internal interface INodeAppCrashRestart
-{
-    void Register();
-}
-
 // The channel manifest of the update check.
-internal interface INodeAppUpdateFeed
-{
-    // Null when the manifest can't be fetched or read; failures are otherwise silent.
-    Task<NodeAppRelease?> Latest(CancellationToken cancellation);
-}
-
 internal sealed record NodeAppRelease(string Version, long Build, string? File);
 
 internal sealed record NodeAppVersion(string Version, long Build)
@@ -112,18 +99,15 @@ internal static class NodeAppLinks
 // The notify-only update check: a plain GET of this app's channel manifest
 // `{protocol, version, build, commit, windows:{file, sha256, bytes}, macos:{…}}` with no
 // identifiers and the user agent `FoxwarmNode/<version> (<rid>)`.
-internal sealed class NodeAppUpdateFeed(NodeAppPlatform platform, NodeAppVersion version, HttpMessageHandler? handler = null)
-    : INodeAppUpdateFeed
+internal sealed class NodeAppUpdateFeed(NodeAppPlatform platform, NodeAppVersion version)
 {
-    private readonly HttpClient http = CreateClient(version, handler);
+    private readonly HttpClient http = CreateClient(version);
 
-    internal string Url { get; init; } = NodeAppDownloads.ManifestUrl(NodeClient.ProtocolMax);
-
-    public async Task<NodeAppRelease?> Latest(CancellationToken cancellation)
+    internal async Task<NodeAppRelease?> Latest(CancellationToken cancellation)
     {
         try
         {
-            using var response = await http.GetAsync(Url, cancellation);
+            using var response = await http.GetAsync(NodeAppDownloads.ManifestUrl(NodeClient.ProtocolMax), cancellation);
             if (!response.IsSuccessStatusCode)
                 return null;
             var text = await response.Content.ReadAsStringAsync(cancellation);
@@ -168,9 +152,9 @@ internal sealed class NodeAppUpdateFeed(NodeAppPlatform platform, NodeAppVersion
         }
     }
 
-    private static HttpClient CreateClient(NodeAppVersion version, HttpMessageHandler? handler)
+    private static HttpClient CreateClient(NodeAppVersion version)
     {
-        var client = handler is null ? new HttpClient() : new HttpClient(handler);
+        var client = new HttpClient();
         client.Timeout = TimeSpan.FromSeconds(30);
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("FoxwarmNode", version.Version));
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("(" + RuntimeInformation.RuntimeIdentifier + ")"));

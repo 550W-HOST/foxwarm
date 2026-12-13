@@ -310,7 +310,8 @@ internal sealed partial class SessionManager
         // Given path facts (explain's reuse of facts a probe already established) replace the
         // computed ones.
         paths ??=
-            resolved.Source == "builtin" && resolved.Name == "copy_between_nodes"
+            resolved is { Source: "builtin", Name: "export_agent" } ? ExportPaths(resolved.Args)
+            : resolved.Source == "builtin" && resolved.Name == "copy_between_nodes"
                 ? CopyAuthorizationPaths(owner, resolved.Args, files)
             : remote ? RemoteAuthorizationPaths(resolved)
             : resolved.Source == "builtin"
@@ -491,6 +492,8 @@ internal sealed partial class SessionManager
             return null;
         if (resolved.Name == "mcp_config")
             return mcp.SecretFacts(resolved.Args);
+        if (resolved.Name == "export_agent")
+            return ExportSecretNames(RequiredString(resolved.Args, "agentName"));
         if (resolved.Name == "add_secret")
             return AddSecretFacts(resolved.Args);
         if (resolved.Name == "ask_user")
@@ -740,6 +743,25 @@ internal sealed partial class SessionManager
 
     internal bool AgentInheritable(string agent) => agents.Inheritable(agent);
 
+    internal string? AgentDisplayName(string agent) => agents.DisplayName(agent);
+
+    internal string? AgentDescription(string agent) => agents.Description(agent);
+
+    internal Task SetAgentDescriptionAsync(
+        string agent,
+        bool setDisplayName,
+        string? displayName,
+        bool setDescription,
+        string? description
+    ) =>
+        agents.SetDescriptionAsync(
+            agent,
+            setDisplayName,
+            displayName,
+            setDescription,
+            description
+        );
+
     internal string? AgentDefaultNode(string agent) => agents.EffectiveDefaultNode(agent);
 
     internal string? AgentDefaultCwd(string agent) => agents.DefaultCwd(agent);
@@ -838,7 +860,7 @@ internal sealed partial class SessionManager
         new(
             ModelDefinitions(owner)
                 .OfType<JsonObject>()
-                .Select(definition => (JsonNode)ClaudeRuntimeToolSupport.Project(definition))
+                .Select(definition => (JsonNode)ExternalRuntimeToolSupport.Project(definition))
                 .ToArray()
         );
 

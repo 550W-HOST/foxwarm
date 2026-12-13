@@ -7,7 +7,6 @@ namespace Foxwarm.NodeApp;
 internal static unsafe partial class Native
 {
     internal const uint WM_DESTROY = 0x0002;
-    internal const uint WM_CLOSE = 0x0010;
     internal const uint WM_QUERYENDSESSION = 0x0011;
     internal const uint WM_ENDSESSION = 0x0016;
     internal const uint WM_SETTINGCHANGE = 0x001A;

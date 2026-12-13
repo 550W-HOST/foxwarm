@@ -8,11 +8,13 @@ interface CollapsedSidebarContainerProps {
   onCreateSession: () => void
   onSelectSearch: () => void
   onSelectArchitecture?: () => void
-  activeView?: 'system' | 'tasks' | 'search'
+  activeView?: 'system' | 'tasks' | 'proposals' | 'search'
   onSelectSetup: () => void
   onSelectLogs: () => void
   setupActive?: boolean
   onSelectTasks?: () => void
+  onSelectProposals?: () => void
+  openProposalCount?: number
   onToggleCollapsed: () => void
   unreadSessionIds?: ReadonlySet<string>
   nodesMenu?: NodesMenuOptions

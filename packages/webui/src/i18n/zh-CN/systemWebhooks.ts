@@ -15,6 +15,7 @@ const zh: Translation<typeof en> = {
   'systemWebhooks.outcome.queued': '排队中',
   'systemWebhooks.outcome.running': '运行中',
   'systemWebhooks.outcome.completed': '已完成',
+  'systemWebhooks.outcome.interrupted': '停机时中断',
   'systemWebhooks.outcome.paused': '已暂停',
   'systemWebhooks.outcome.failed': '失败',
   'systemWebhooks.outcome.rejected': '已拒绝',

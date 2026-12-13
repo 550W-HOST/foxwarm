@@ -31,6 +31,8 @@ if mode == "hang":
     time.sleep(20)
 if mode == "slow":
     time.sleep(0.4)
+if (root / "request-delay").exists():
+    time.sleep(float((root / "request-delay").read_text()))
 if mode == "exit":
     sys.stderr.write("private launcher diagnostic")
     sys.exit(7)
@@ -52,15 +54,19 @@ if mode == "identity":
     response["requestId"] = "different"
 
 
+# The Node's default directory: opaque unless a test names an absolute one.
+default_cwd = (root / "default-cwd").read_text() if (root / "default-cwd").exists() else "opaque://root"
+
+
 def target(path):
-    cwd = body.get("context", {}).get("cwd", "opaque://root")
+    cwd = body.get("context", {}).get("cwd", default_cwd)
     if path.startswith("opaque://"):
         return posixpath.normpath(path[len("opaque://"):])
     if len(path) > 1 and path[1] == ":":
         return "windows/" + path.replace("\\", "/").replace(":", "")
     if path.startswith("/"):
         return posixpath.normpath(path.lstrip("/"))
-    return posixpath.normpath(cwd.removeprefix("opaque://") + "/" + path)
+    return posixpath.normpath(cwd.removeprefix("opaque://").lstrip("/") + "/" + path)
 
 
 def physical(path):
@@ -90,11 +96,14 @@ try:
         if (root / "list-unavailable").exists():
             raise OSError(errno.EIO, "Directory temporarily unavailable")
         local_id = (root / "node-id").read_text() if (root / "node-id").exists() else "target"
-        nodes = [{"id": local_id, "type": "fixture", "availability": "ready", "filesystem": "read-write", "exec": True, "defaultCwd": "opaque://root"},
+        nodes = [{"id": local_id, "type": "fixture", "availability": "ready", "filesystem": "read-write", "exec": True, "defaultCwd": default_cwd},
                  {"id": "readonly", "type": "fixture", "availability": "ready", "filesystem": "read"},
                  {"id": "offline", "type": "fixture", "availability": "offline", "filesystem": "read"}]
         if (root / "exec-env").exists():
             nodes[0]["execEnv"] = True
+        if (root / "target-readonly").exists():
+            nodes[0]["filesystem"] = "read"
+            nodes[0]["exec"] = False
         if (root / "exec-stop").exists():
             nodes[0]["execStop"] = True
         if mode == "duplicate":

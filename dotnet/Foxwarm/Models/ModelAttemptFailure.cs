@@ -213,7 +213,9 @@ internal sealed record ModelRetryEvent(
     int? DelayMs = null,
     bool Final = false,
     string? Cause = null,
-    string? Explanation = null
+    string? Explanation = null,
+    // The transient identity of the backoff that follows this failure, for Retry now. Never persisted.
+    string? WaitId = null
 )
 {
     internal JsonObject ToJson()

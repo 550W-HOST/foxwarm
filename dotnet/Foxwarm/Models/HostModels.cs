@@ -25,6 +25,12 @@ internal sealed record ConcreteHostModel(
     internal string ProviderImageOutputFormat =>
         HostModels.Text(Configuration, "providerImageOutputFormat") ?? "webp";
     internal bool ImageInput => !ModelRoutingFingerprint.False(Configuration["imageInput"]);
+
+    // Unlike images, audio is opt-in: a wrong true is a hard provider rejection.
+    internal bool AudioInput =>
+        Configuration["audioInput"] is JsonValue audio
+        && audio.TryGetValue<bool>(out var accepted)
+        && accepted;
     internal IReadOnlyList<int> RetryIntervalsMs { get; init; } =
         HostModels.DefaultRetryIntervalsMs;
     internal ResponsesWsSettings WsSettings { get; init; } = ResponsesWsSettings.Default;
@@ -43,6 +49,38 @@ internal sealed partial class HostModels
     private readonly string[] displayKeys = [];
     // Keys of string-shorthand aliases. Each maps to its target leaf in `entries` but stays the
     // key that is listed, stored and reported.
+    // Setup drops these concrete-only fields when a provider is converted to a virtual route.
+    internal static readonly IEnumerable<string> VirtualProviderConcreteFields = new[]
+    {
+        "models",
+        "model",
+        "baseUrl",
+        "apiKey",
+        "requestCompression",
+        "extraFields",
+        "extraHeaders",
+        "pricing",
+        "contextLimit",
+        "maxOutput",
+        "providerImageOutputFormat",
+        "imageInput",
+        "audioInput",
+        "textRedaction",
+        "streamContentInactivityTimeoutMs",
+        "effort",
+        "historyReasoningField",
+        "asyncCompact",
+        "idleCompactMinutes",
+        "idleCompactMinContextPercent",
+        "disallowEmptyResponse",
+        "keepReasoningOnError",
+        MessageEffort.Option,
+        "messageThreads",
+        "webSearch",
+        "imageGeneration",
+        "sameProviderAs",
+    }.Concat(ResponsesWsSettings.Fields);
+
     private readonly HashSet<string> namedAliases = new(StringComparer.Ordinal);
     private readonly string defaultKey = "";
     private readonly ModelConfiguration? owner;
@@ -143,9 +181,6 @@ internal sealed partial class HostModels
             ? model.Key
             : key;
     }
-
-    internal bool IsAlias(string? key) =>
-        owner is null ? key is not null && namedAliases.Contains(key) : Capture().IsAlias(key);
 
     // Listed entries. A string alias is presented under its own key as providerType `alias`
     // with its target, and with the target's capabilities.
@@ -338,37 +373,7 @@ internal sealed partial class HostModels
         foreach (var (key, config) in virtuals)
         {
             var type = ProviderType(config);
-            foreach (
-                var forbidden in new[]
-                {
-                    "models",
-                    "model",
-                    "baseUrl",
-                    "apiKey",
-                    "requestCompression",
-                    "extraFields",
-                    "extraHeaders",
-                    "pricing",
-                    "contextLimit",
-                    "maxOutput",
-                    "providerImageOutputFormat",
-                    "imageInput",
-                    "textRedaction",
-                    "streamContentInactivityTimeoutMs",
-                    "effort",
-                    "historyReasoningField",
-                    "asyncCompact",
-                    "idleCompactMinutes",
-                    "idleCompactMinContextPercent",
-                    "disallowEmptyResponse",
-                    "keepReasoningOnError",
-                    MessageEffort.Option,
-                    "messageThreads",
-                    "webSearch",
-                    "imageGeneration",
-                    "sameProviderAs",
-                }.Concat(ResponsesWsSettings.Fields)
-            )
+            foreach (var forbidden in VirtualProviderConcreteFields)
                 if (config.ContainsKey(forbidden))
                     throw new InvalidDataException("Virtual provider forbids " + forbidden + ".");
             if (
@@ -415,6 +420,7 @@ internal sealed partial class HostModels
             );
             // Presentation only; each request still decides from its concrete target.
             resolved["imageInput"] = leaves.All(leaf => leaf.ImageInput);
+            resolved["audioInput"] = leaves.All(leaf => leaf.AudioInput);
             resolved["fingerprint"] = ModelRoutingFingerprint.Build(
                 type,
                 canonicalTargets,

@@ -86,7 +86,9 @@ try {
   }
   // Nothing private reached the provider.
   assert.ok(providerBodies.length >= 2)
-  for (const body of providerBodies) { assert.ok(!body.includes(PERSON)); assert.ok(!body.includes(EMAIL)) }
+  for (const body of providerBodies) { assert.ok(!body.includes(PERSON)); assert.ok(!body.includes(EMAIL)); assert.ok(!body.includes('__meta')) }
+  // Each reply records the effort it was produced with (the leaf default here).
+  assert.deepEqual((await replies(id)).map(message => message.__meta.effort), (await replies(id)).map(() => 'high'))
   // A detection failure: never sent, counted by kind.
   const sentBefore = providerBodies.length
   assert.equal((await fixture.api('POST', route(id) + '/message', { text: 'OVERSIZED attachment text' })).status, 202)
@@ -122,6 +124,7 @@ try {
   const details = await page.$eval('[data-conversation-usage-details]', item => item.textContent)
   assert.match(details, /Redacted4 · email 2, person 2/)
   assert.match(details, /Detection[\d.]+m?s · \d+% cached/)
+  assert.match(details, /Modelguarded\/wire \(high\)/)
   const usageBox = await (await page.$('[data-conversation-usage-details]')).boundingBox()
   if (shots) await page.screenshot({ path: join(shots, 'turn-usage-popover.png'), clip: { x: Math.max(0, usageBox.x - 520), y: Math.max(0, usageBox.y - 90), width: usageBox.width + 540, height: usageBox.height + 110 } })
   // The first turn's details differ: a turn shows only its own requests.

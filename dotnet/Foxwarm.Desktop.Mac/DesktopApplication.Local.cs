@@ -34,13 +34,16 @@ internal sealed partial class DesktopApplication
     {
         try
         {
+            var startup = MainPhaseTimeline.StartNow();
             var paths = HostPaths.ForDataRoot(data);
             localLock ??= InstallationLock.Acquire(paths.DataRoot);
+            startup.Mark("lock");
             var configuration = new ModelConfiguration(paths);
             var dist = HttpAssets.WebUiDirectory(configuration.Paths);
             if (dist is null)
                 throw new InvalidDataException("The WebUI is missing from the Foxwarm application.");
             var http = await HttpServerSettings.CaptureDesktopAsync(data);
+            startup.Mark("configuration");
             var started = await Task.Run(async () =>
             {
                 var result = await MainHost.CreateAsync(
@@ -48,7 +51,8 @@ internal sealed partial class DesktopApplication
                     configuration,
                     http,
                     dist,
-                    captureDiagnostics: true
+                    captureDiagnostics: true,
+                    startup: startup
                 );
                 try
                 {

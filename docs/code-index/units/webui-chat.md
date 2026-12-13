@@ -1,7 +1,7 @@
 # Unit: WebUI Chat
 
-Files: packages/webui/src/continuousHistory.ts, packages/webui/src/components/MessageDeliveryNote.tsx, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/sessionHeader.ts, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/debugSnapshot.e2e.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/chatHistoryLoading.e2e.mjs, packages/webui/test/sessionHeader.test.mjs, packages/webui/test/modelOptionsLoader.test.mjs, packages/webui/test/sessionHeader.e2e.mjs, packages/webui/test/chatSessionSearch.e2e.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs, packages/webui/test/chatBottomStatus.e2e.mjs
-Secondary files: packages/webui/test/workbenchPreview.e2e.mjs, packages/webui/src/components/ProcessingStatus.tsx, packages/webui/src/contextScrollbarSettings.ts, packages/webui/test/threadCardHeight.e2e.mjs
+Files: packages/webui/src/continuousHistory.ts, packages/webui/src/components/MessageDeliveryNote.tsx, packages/webui/test/continuousHistory.test.mjs, test/app-e2e/conversationHistory.e2e.mjs, packages/webui/src/components/Chat.tsx, packages/webui/src/components/useChatConversationSync.ts, packages/webui/src/components/chatSessionSearch.ts, packages/webui/src/streamingAssistantDraft.ts, packages/webui/src/components/SessionDebugModal.tsx, packages/webui/src/chatHistoryState.ts, packages/webui/src/components/ChatHeaderSubtitle.tsx, packages/webui/src/modelOptionsLoader.ts, packages/webui/test/streamingAssistantDraft.test.mjs, packages/webui/test/chatHistoryState.test.mjs, packages/webui/test/mainHostOrderedDraft.e2e.mjs, packages/webui/test/mainHostChatHeader.e2e.mjs
+Secondary files: packages/webui/src/components/ProcessingStatus.tsx, packages/webui/src/contextScrollbarSettings.ts
 
 ## Purpose
 
@@ -17,8 +17,8 @@ Queue-origin deltas update committed history and queue atomically only across co
 
 - `useChatConversationSync(sessionId, webUiIdentityMode, historyMode, initialArchiveSeq?)` returns active/continuous state, `continuousHistoryReady`, `loadArchivePage`, `sendMessage`, `sendSessionCommand`, `retryEarlierHistory` and `mergeConfirmedSettings`. Refs, dispatch and setters stay private. Settings merge only confirmed model/effort or node/cwd fields, never history/stream authority.
 - default memoized `Chat` component; WebUI identity mode retains normal history, tool cards, live stream, and sending while hiding administrator controls/model picker/debug/ASR.
-- `SessionDebugModal` owns the explicitly mounted diagnostic snapshot lifecycle, including fetch invalidation, serialization, and release on close; the shared `JsonInspectorDialog` owns editor and copy UI resources.
-- `chatHistoryState.ts`, `chatViewportState.ts`, and `sessionHeader.ts` export pure tested reconciliation, viewport, and state/format helpers; `modelOptionsLoader.ts` owns latest-consumer publication gates, the parsed-result Promise cache for the three bootstrap endpoints, and the models-only refresh signal.
+- `SessionDebugModal` owns the explicitly mounted diagnostic snapshot lifecycle, including fetch invalidation, serialization, and release on close; the [shared file viewer](./webui-file-viewer.md) owns editor and copy UI resources.
+- `chatHistoryState.ts` and `chatViewportState.ts` export pure tested reconciliation and viewport helpers; `modelOptionsLoader.ts` owns latest-consumer publication gates, the parsed-result Promise cache for the three bootstrap endpoints, and the models-only refresh signal.
 - `chatSessionSearch.ts` derives only rendered/searchable text fields from loaded committed top-level rows when the pane-local Search opens; `findSessionSearchMatches` performs literal query filtering, while `findSearchSurface`/`findRenderedMatchRange` locate mounted text without mutation; both exclude generated citation labels. System-like rows use the shared preview descriptor, so a metadata-classified LLM retry search field contains its prefix-free body rather than the display-only `⚠️ LLM Error:` marker.
 - `contextScrollbarModel.ts` exports pure committed-segment, estimate, context-usage, and row-boundary interpolation helpers used by the desktop overview and focused tests. Metadata-classified LLM retry notices use the system tone and collapsed thread-card height estimate, matching the timeline card and tool-group projection.
 
@@ -34,10 +34,11 @@ Queue-origin deltas update committed history and queue atomically only across co
 - Only [known commands](./webui-command-ingress.md) omit optimistic rows and `clientMessageId`; unknown slash text uses ordinary sending.
 - The synchronization owner’s `sendSessionCommand(command)` posts the command to the same message route without optimistic user history. Supported runtime controls also carry a bounded `controlRequestId` and consume correlated `session-control-feedback` events; HTTP acceptance alone does not establish semantic completion. The [runtime presentation contract](../threads/session-runtime-presentation.md#d-session-control-feedback) owns pending/accepted/error behavior; [.NET producer paths](../threads/dotnet-webui-boundary.md#runtime-controls-notices-and-communications) use the exact owner and existing realtime boundary.
 - `updateSessionNode(nodeId, signal)` posts to the administrator Session node endpoint and merges the confirmed `currentNode`/`cwd` fields from its canonical Session response; it does not send a chat message or start a model request. The composer owns loading/error/abort presentation, while ordinary runtime Session-state events update the same selected Node. Picker semantics are canonical in [D-composer-session-node-picker](./webui-chat-composer.md#d-composer-session-node-picker).
+- `handleRetryNow(waitId)` posts the wait's ID to `/api/sessions/{id}/retry-now` for ProcessingStatus's [Retry now](../threads/session-runtime-presentation.md#d-session-retry-now); it isn't offered without controls (WebUI identity mode, read-only).
 - `handleStop`, `handleRunQueued`, and `handleContinue` send `/stop`, `/dequeue`, and `/continue` respectively. After Stop completes, the backend converts queued message/event previews into committed history rows without running them; normal SSE/history reconciliation removes the preview and inserts the canonical rows.
 - There are no current message-index edit/delete/regenerate handlers in this component.
 - The composer's microphone ASR uses the deployment-relative `/asr/stream` endpoint. `getAsrStreamUrl()` builds `${window.location.origin}${API_BASE_PATH}/asr/stream` and switches the HTTP(S) prefix to WS(S); it does not call `makeWebSocketUrl`. The former audio-file transcription UI and its Chat-side `/asr/transcribe` caller are removed; the server endpoint remains available independently.
-- `handleCreateStreamingTranscriber` consumes the required AbortSignal supplied by ChatComposer's recording controller and pre-ready Stop/Session cleanup. Cancellation closes its owned socket without an error callback; terminal paths remove the listener and retain generation ownership. `mainHostAsr.e2e.mjs` qualifies this Composer/Chat pairing through the built App and loopback service.
+- `handleCreateStreamingTranscriber` consumes the required AbortSignal supplied by ChatComposer's recording controller and pre-ready Stop/Session cleanup. Cancellation closes its owned socket without an error callback; terminal paths remove the listener and retain generation ownership.
 - After ASR `ready`, a WebSocket close without a final or error terminates the recording through the composer error callback, preserving any partial draft text and unlocking editing. A completed final, deliberate cancel, and a preceding socket error suppress duplicate close errors. Before `ready`, an unexplained close still rejects transcriber startup.
 
 ## Synchronization functions
@@ -66,12 +67,12 @@ Queue-origin deltas update committed history and queue atomically only across co
 
 ## Other behavior
 
-- The message column retains full width by default; its optional 1100px centered reading layout is owned by [Chat preferences](./webui-settings-menu.md#behavior).
+- The message column retains full width by default; its optional 880px centered reading column is owned by [Chat preferences](./webui-settings-menu.md#behavior).
 - Responsive content follows the individual Chat root width; see [D-chat-container-layout](#d-chat-container-layout). App navigation remains viewport-owned.
 
 - Header state and cwd come from the per-session history/stream snapshot, including in Code leaf Chat.
 - The header's `Code` action delegates to the ordinary App launch callback, including the browser-local opening preference; it has no separate new-tab action. Normal desktop App owns Terminal launch in the status bar under the [Terminal panel contract](./webui-workbench.md#d-workbench-terminal-panel). Mobile retains the header Terminal callback; standalone/embedded callers keep their existing optional launch capability.
-- Subtitle `session <id> · <cwd>` shows only with a cwd; root has `data-chat-session-id`.
+- The desktop header subtitle (`ChatHeaderSubtitle`) reads `↑ <parent> · session <id> · [Node] <cwd>`; root has `data-chat-session-id`. Identity mode and mobile UI omit the subtitle. [D-chat-header-subtitle](#d-chat-header-subtitle).
 - The header menu holds browser-local, not Session-semantic, preferences and Debug info; entries are in [settings menu](./webui-settings-menu.md), placement in [D-webui-settings-placement](../modules/webui.md#d-webui-settings-placement).
 - The sticky Chat header establishes the pane-local layer above the context minimap/content layer, so its open session menu remains clickable where the menu geometrically overlaps the right-side minimap. It remains below modal/global overlay layers.
 - Debug uses the [shared JSON inspector](./webui-editor.md#d-editor-json-inspection) and [modal-owned diagnostic lifecycle](../modules/webui.md#d-webui-history-bootstrap). Chat owns only open state; SessionDebugModal owns the captured payload and pending fetch.
@@ -85,13 +86,10 @@ Queue-origin deltas update committed history and queue atomically only across co
 - `loadPageOnce` — shares a parsed-result Promise across current-context consumers.
 - `refreshModelOptions` / `MODEL_OPTIONS_CHANGED_EVENT` — clear only the models entry and signal mounted Chat consumers through a same-window event.
 - `createLatestRequestGate` / `runLatestModelOptionsRequest` — guard options, error, and loading publication against stale responses and unmount.
-- `modelOptionsLoader.test.mjs` covers concurrent load reuse, cached failures, refresh isolation, and delayed pre-refresh results.
 
 ## Dependencies
 
 ChatComposer, ChatTimeline, ProcessingStatus, chat shared types/renderers, ToolScript progress context, `API_BASE_PATH`, and [webui-realtime](./webui-realtime.md). Model-settings navigation is canonical in [D-webui-model-settings-navigation](../modules/webui.md#d-webui-model-settings-navigation).
-
-`chatContinuousHistory.e2e.mjs` covers native paging with protected 500px ranges, large folded processes, unanchored body parts, bounded windows, frame-level stability during delayed replies and per-frame send follow, also after older pages. `chatHistoryLoading.e2e.mjs` draft cases exercise Composer sends, pending/accepted/rejected POSTs, queue/history refresh, canonical user append, overlapping offset deltas, canonical handoff and request/idle boundaries. WebSocket cases cover disclosure across call commit/result pairing/regrouping, plus abort/late-response fencing on mounted Session replacement and unmount.
 
 The history fixture waits for its React renderer. Continuous cases assert no initial CTX reads with 77 roots/450 non-leaf blocks, exact branch reads on paging, pages arriving during membership resolution, deletion during paging, remount, active payload pruning, nested gaps, incomplete-prefix/membership Retry, compaction, optimistic/draft/queue handoff and live append. `test/app-e2e/conversationHistory.e2e.mjs` uses the disposable App harness and real Composer deletion/clear commands to verify immutable Archive retention, no resurrection on paging/remount/reload and new input after clear.
 
@@ -99,12 +97,22 @@ The history fixture waits for its React renderer. Continuous cases assert no ini
 
 ### D-chat-container-layout
 
-[2026-10-01] Each mounted Chat uses its own content width for narrow/wide timeline, processing, queued-preview, context minimap, header labels, and composer layout. The named `foxwarm-chat` inline-size container owns CSS queries: 640px header labels, 768px desktop timeline/minimap, 1024px header hints, and 420px child-model trigger text. A root ResizeObserver publishes only the 768px timeline and 640px model-picker layout bands, measures synchronously before the first paint, and retains the last band while hidden at zero width. The portaled model picker receives the Chat's compact band for columns and preferred size while viewport geometry still bounds its fixed placement. App/workbench navigation, input-device behavior, and page-level mobile handling remain viewport-owned. Resizing does not introduce a new draft, subscription, or scroll owner. The focused `workbenchPreview.e2e.mjs` case covers real divider movement before release, simultaneous wide/narrow panes, equal content widths across browser widths, sidebar resizing, hidden/revealed content, and embedded/popup leaf layouts.
+[2026-10-01] Each mounted Chat uses its own content width for narrow/wide timeline, processing, queued-preview, context minimap, header labels, and composer layout. The named `foxwarm-chat` inline-size container owns CSS queries: 640px header labels, 768px desktop timeline/minimap, 1024px header hints, and 420px child-model trigger text. A root ResizeObserver publishes only the 768px timeline and 640px model-picker layout bands, measures synchronously before the first paint, and retains the last band while hidden at zero width. The portaled model picker receives the Chat's compact band for columns and preferred size while viewport geometry still bounds its fixed placement. App/workbench navigation, input-device behavior, and page-level mobile handling remain viewport-owned. Resizing does not introduce a new draft, subscription, or scroll owner.
 
 ### D-chat-header-launch-actions
 
 [2026-09-30; updated 2026-10-14] Chat retains one ordinary `Code` action with the global opening preference and no separate new-tab button. Terminal placement is owned by the [desktop panel contract](./webui-workbench.md#d-workbench-terminal-panel); the normal App supplies the header Terminal callback only on mobile and when the selected Node advertises usable PTY service capability.
 
+### D-chat-header-subtitle
+
+[2026-12-12, user request] The desktop header's second line carries where the Session sits and runs, and nothing else:
+
+- **Parent link.** A child Session (`parentSessionId` in the Chat's own Session snapshot) starts the line with an up arrow and the parent's display name, or its ID when App's loaded Session rows don't name it (the focused Session's ancestor path is always loaded). Clicking it opens the parent the way the surrounding root opens Sessions: App's `openChatTab` (the Sidebar's selection path), the Code leaf Chat's `open-session` host message, or the popup's own navigation to the parent's Chat. A Chat mounted without `onOpenSession` shows the same label as text.
+- **Session ID**, then the **Node label**: a small bordered chip with the Node's display name (ID in the tooltip), from the snapshot's `currentNode` and App's Node directory, directly before the cwd so the pair reads as one location. Clicking it (or Enter / ArrowDown, which focus the first item) opens a menu with the Nodes menu's launch actions, `Open Code in <cwd>` and `New terminal in <cwd>` (`/` without a cwd), disabled with the reason when the Node lacks the service. Opening it reloads App's Node directory, as the Nodes menu does, so a Node that connected or went offline after the page loaded shows its current services; there is no per-Chat polling. Without `nodeLaunch` it is a plain label.
+- **Width.** The cwd has a zero flex basis and takes only the remaining width, so the parent name and the ID keep their full text until the cwd is gone. Then the Node chip shrinks fastest (a long Node name gives way first) and the parent and the ID ellipsize, each kept at a minimum width (the parent's arrow and a few characters).
+- **Alignment.** The parent's sans label, the monospace ID and cwd and the smaller chip text sit on one text baseline (16 px text lines in a 20 px row the chip fills); centring their boxes would leave text in different fonts, including CJK fallbacks, a pixel or two apart. Icons centre on their own item.
+
+The header reads no new request or field; mobile and identity mode keep their header. Context usage stays with the status bar and the context overview.
 
 ### D-chat-bottom-status-layout
 
@@ -113,8 +121,6 @@ All Timeline modes retain one transparent borderless runtime region with 18px ca
 Queue metadata is a separate message footer containing only `N queued` and the existing Run queued action. It follows the final visible message: right-aligned under a direct-user bubble, otherwise left-aligned. If queued previews exist, only the preview timeline gets this footer; otherwise it belongs to the committed timeline, including its streaming row. ChatTimeline derives its alignment from its final rendered group/row so hidden/grouped input does not override the visible tail. No placeholder message, extra history fetch, or DOM-position observer is needed. Queue-only metadata remains visible before preview hydration and disappears when the count reaches zero.
 
 The existing 56px minimum runtime slot, its above-status padding, Composer spacer, and status/preview-to-Composer gap remain unchanged. Queue footers participate in normal message flow and can wrap without clipping their action; they do not join the runtime controls or add a new viewport-follow rule.
-
-`chatBottomStatus.e2e.mjs` covers native leave/rejoin, stable 56px runtime/loading/idle/interrupted transitions, queue-only metadata, message-side footer alignment in every Timeline mode, preview hydration, narrow controls and real command actions.
 
 ### D-chat-queued-preview
 
@@ -132,8 +138,6 @@ Pending sends own preview rows by [client identity](../threads/streaming-pipelin
 
 Per-session versus global stream ownership is canonical in [D-webui-session-stream-ownership](../modules/webui.md#d-webui-session-stream-ownership). History/debug bootstrap ownership is canonical in [D-webui-history-bootstrap](../modules/webui.md#d-webui-history-bootstrap). Optimistic identity and stale-history reconciliation are canonical in [D-streaming-optimistic-message-identity](../threads/streaming-pipeline.md#d-streaming-optimistic-message-identity).
 
-`threadCardHeight.e2e.mjs` covers the shared disclosure branches, explicit wheel/bottom navigation, natural-measurement range preservation and unavoidable collapse clamps. Its completed-worker regression retains the initial task process, a standalone received communication, and the tool-owning process followed by a principal reply: opening the process and a visible native tool preserves the reading position during interpolation and through later content/viewport changes.
-
 Mounted-Chat timing regressions use the current process statistics, completed-request endpoints and native tool disclosures while honoring the displayed-divider waiting floor. The context-overview keyboard-focus regression waits for the opacity transition endpoint before asserting its full-opacity state.
 
 Model-picker browser checks wait for published canonical effort state; closing the popup after selection is not a response-completion signal.
@@ -144,8 +148,4 @@ Control requests and local delivery errors use the [runtime feedback/event bound
 
 The synchronization hook can initialize active metadata/messages and a separate bounded original Archive window from an explicit navigation handoff. It consumes that same bootstrap response through normal reconciliation, retains exact source authority, and performs normal bounded catch-up after subscribing. See [Session navigation](../threads/webui-session-navigation.md).
 
-`workbenchPreview.e2e.mjs` covers prepared continuous-history remount through native-wheel anchors, first host sizing and bounded catch-up, retaining preparation cursors and the later suffix.
-
 Lazy-prepend tests explicitly select Detailed/active history. The no-stable-anchor case compares actual scroll-height and scrollTop deltas at 2px tolerance, allowing App chrome to resize the viewport. The supported App sequence runs Core first.
-
-`scrollState.e2e.mjs` selects Detailed/active history and awaits native movement in the wheel direction before selecting its remount anchor, then switches away in that measurement task. A wheel-event frame can precede native capture. Return checks wait for the full-history context overview before comparing the saved anchor or bottom.

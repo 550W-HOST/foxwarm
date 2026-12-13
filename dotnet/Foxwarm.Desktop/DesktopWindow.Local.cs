@@ -37,8 +37,10 @@ internal sealed partial class DesktopWindow
     {
         try
         {
+            var startup = MainPhaseTimeline.StartNow();
             var paths = HostPaths.ForDataRoot(data);
             localLock ??= InstallationLock.Acquire(paths.DataRoot);
+            startup.Mark("lock");
             var configuration = new ModelConfiguration(paths);
             var dist = HttpAssets.WebUiDirectory(configuration.Paths);
             if (dist is null)
@@ -46,6 +48,7 @@ internal sealed partial class DesktopWindow
                     "The WebUI is missing. Extract the complete Foxwarm ZIP and try again."
                 );
             var http = await HttpServerSettings.CaptureDesktopAsync(data);
+            startup.Mark("configuration");
             var started = await Task.Run(async () =>
             {
                 var embedded = await MainHost.CreateAsync(
@@ -53,7 +56,8 @@ internal sealed partial class DesktopWindow
                     configuration,
                     http,
                     dist,
-                    captureDiagnostics: true
+                    captureDiagnostics: true,
+                    startup: startup
                 );
                 try
                 {

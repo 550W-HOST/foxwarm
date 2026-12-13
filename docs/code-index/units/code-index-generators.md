@@ -15,7 +15,7 @@ Defines governed code-index maintenance and two first-draft initialization paths
 - `TOP_DOWN_CHILD.md` — context-carrying traversal, micro-batch persistence, rolling parent docs, and `_work` checkpoints.
 - `generate_code_index.py` — Foxwarm ToolScript-compatible batch runner that stays within Monty's bundled language/module subset and delegates host file/process work through `call_tool`.
 - `generate_code_index_standalone.py` — ordinary Python runner over the production `foxwarm model` CLI.
-- `tests/test_generate_code_index.py` — path, overwrite, resume, and generation safety tests.
+- `tests/test_generate_code_index.py` — path containment and overwrite tests.
 - `docs/code-index/scripts/audit_index.py` — repository-local publication, navigation, ownership, language, and decision-duplication audit.
 
 ## Key exports
@@ -66,7 +66,7 @@ Defines governed code-index maintenance and two first-draft initialization paths
 
 ## Tests
 
-The generator tests cover absolute/parent/unscanned path rejection, malicious output names, exact grouping assignment, source filtering, empty/failed model output, cache invalidation, preserved documents, force behavior, phase preservation, atomic writes, and output symlink escapes. 
+The standalone generator tests cover rejection of model-selected paths outside the allowlist and unsafe unit names, rejection of symlink output escapes, and preservation of curated documents without explicit overwrite.
 
 ## Integration
 

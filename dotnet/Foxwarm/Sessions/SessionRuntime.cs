@@ -178,7 +178,7 @@ internal sealed class SessionRuntime(SessionManager manager)
             () =>
             {
                 if (!manager.Accepting)
-                    throw new InvalidOperationException("Host is shutting down.");
+                    throw new HostShuttingDownException();
             },
             wake,
             shape
@@ -189,8 +189,9 @@ internal sealed class SessionRuntime(SessionManager manager)
     internal Task<JsonObject?> RunWebhookScriptAsync(
         string id,
         JsonObject script,
-        string? webhookId = null
-    ) => manager.RunWebhookScriptAsync(id, script, webhookId);
+        string webhookId,
+        CancellationToken shutdown
+    ) => manager.RunWebhookScriptAsync(id, script, webhookId, shutdown);
 
     internal Task<JsonObject> ReadScriptRunAsync(
         string runId,
@@ -352,7 +353,7 @@ internal sealed partial class SessionOwner
                 node is JsonValue value && value.TryGetValue<bool>(out var flag) && flag;
             var external = envelope["externalRuntime"]?.DeepClone() as JsonObject;
             if (external is not null)
-                external["canContinue"] = ClaudeRuntimeState.CanContinue(
+                external["canContinue"] = ExternalRuntimeState.CanContinue(
                     envelope,
                     state.Queue.Any(SessionTurnRunner.Deliverable)
                 );
@@ -375,7 +376,7 @@ internal sealed partial class SessionOwner
                 && order.TryGetValue<double>(out var rawOrder)
                     ? rawOrder
                     : null,
-                ClaudeRuntimeState.IsExternal(envelope)
+                ExternalRuntimeState.IsExternal(envelope)
                     ? Text(envelope["externalRuntime"]?["model"])
                     : Text(envelope["model"]),
                 Text(envelope["effort"]),

@@ -33,4 +33,4 @@ All queue insertion uses one wait-state transition path. Compact maintenance is 
 
 ## Tests
 
-`dotnet/Foxwarm.Tests/Sessions/SessionAdmissionTests.cs`; `SendDeliveryTests*.cs`; `PersistentSessionTurnTests.cs`; `PassiveTaskInputTests.cs`; `RetryNoticeTests.cs`; `WaitLivenessTests.cs`; `LegacyWaitAuthorityTests.cs`; `dotnet/Foxwarm.Tests/Timers/MainTimerToolsTests.cs`.
+`dotnet/Foxwarm.Tests/Sessions/SessionAdmissionTests.cs`; `SendDeliveryTests*.cs`; `PersistentSessionTurnTests.cs`; `PassiveTaskInputTests.cs`; `WaitLivenessTests.cs`; `LegacyWaitAuthorityTests.cs`; `dotnet/Foxwarm.Tests/Timers/MainTimerToolsTests.cs`.
