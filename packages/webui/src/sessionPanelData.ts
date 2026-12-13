@@ -43,17 +43,25 @@ async function taskPage(sessionId: string, status: string, limit: number, offset
   return { tasks: (data.tasks || []).map(parseTask).filter((task): task is PanelTask => !!task), total: typeof data.total === 'number' ? data.total : 0 }
 }
 
-/** The first `count` Tasks of one status, newest update first, read in pages, and their total. */
+/**
+ * The first `count` Tasks of one status, newest update first, read in pages, and their total.
+ * A Task that moves between pages appears once; when the total changes during the read (a Task
+ * created, finished or reopened), the prefix is read once more so a new one isn't skipped.
+ */
 async function taskRun(sessionId: string, status: string, count: number, signal: AbortSignal) {
-  const tasks: PanelTask[] = []
-  let total = 0
-  do {
-    const page = await taskPage(sessionId, status, Math.min(TASK_PAGE, Math.max(1, count - tasks.length)), tasks.length, signal)
-    total = page.total
-    tasks.push(...page.tasks)
-    if (!page.tasks.length) break
-  } while (tasks.length < Math.min(count, total))
-  return { tasks: tasks.slice(0, count), total }
+  for (let attempt = 0; ; attempt++) {
+    const tasks = new Map<string, PanelTask>()
+    let read = 0, total = -1, changed = false
+    do {
+      const page = await taskPage(sessionId, status, Math.min(TASK_PAGE, Math.max(1, count - tasks.size)), read, signal)
+      if (total >= 0 && page.total !== total) changed = true
+      total = page.total
+      read += page.tasks.length
+      for (const task of page.tasks) if (!tasks.has(task.id)) tasks.set(task.id, task)
+      if (!page.tasks.length) break
+    } while (tasks.size < Math.min(count, total) && read < total)
+    if (!changed || attempt > 0) return { tasks: [...tasks.values()].slice(0, count), total }
+  }
 }
 
 const byUpdated = (a: PanelTask, b: PanelTask) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)
@@ -73,13 +81,16 @@ export async function fetchSessionTasks(sessionId: string, count: number, signal
 }
 
 /**
- * A Session's first `count` Tasks, read again when `count` grows, when `refreshKey` changes (the
- * panel passes a count of the Session's finished turns), when Tasks change on this page, when the
- * page becomes visible and every minute while it is. Tasks have no realtime events of their own.
+ * A Session's first `count` Tasks (starting at `initial`), read again when `refreshKey` changes
+ * (the panel passes a count of the Session's finished turns), when Tasks change on this page, when
+ * the page becomes visible and every minute while it is. Tasks have no realtime events of their
+ * own. `loadMore(step)` reads `step` more and grows `count` only when that read succeeds.
  */
-export function useSessionTasks(sessionId: string, refreshKey: unknown, count: number) {
+export function useSessionTasks(sessionId: string, refreshKey: unknown, initial: number) {
   const [state, setState] = useState<{ sessionId: string; tasks: PanelTask[]; total: number; failed: boolean } | null>(null)
+  const [count, setCount] = useState(initial)
   const [nonce, setNonce] = useState(0)
+  const [busy, setBusy] = useState(false)
   useEffect(() => {
     const bump = () => { if (!document.hidden) setNonce(value => value + 1) }
     const timer = window.setInterval(bump, TASK_POLL_MS)
@@ -87,14 +98,27 @@ export function useSessionTasks(sessionId: string, refreshKey: unknown, count: n
     document.addEventListener('visibilitychange', bump)
     return () => { window.clearInterval(timer); window.removeEventListener(TASK_COUNTS_EVENT, bump); document.removeEventListener('visibilitychange', bump) }
   }, [])
+  const countRef = useRef(count)
+  countRef.current = count
   useEffect(() => {
     const controller = new AbortController()
-    fetchSessionTasks(sessionId, count, controller.signal)
-      .then(result => { if (!controller.signal.aborted) setState({ sessionId, ...result, failed: false }) })
+    const requested = countRef.current
+    // A refresh started before "Show more" grew the count doesn't shrink the list again.
+    fetchSessionTasks(sessionId, requested, controller.signal)
+      .then(result => { if (!controller.signal.aborted && requested === countRef.current) setState({ sessionId, ...result, failed: false }) })
       .catch(() => { if (!controller.signal.aborted) setState(current => ({ sessionId, tasks: current?.sessionId === sessionId ? current.tasks : [], total: current?.sessionId === sessionId ? current.total : 0, failed: true })) })
     return () => controller.abort()
-  }, [sessionId, refreshKey, nonce, count])
-  return state?.sessionId === sessionId ? state : null
+  }, [sessionId, refreshKey, nonce])
+  const loadMore = async (step: number) => {
+    const next = countRef.current + step
+    setBusy(true)
+    try {
+      const result = await fetchSessionTasks(sessionId, next, new AbortController().signal)
+      setState({ sessionId, ...result, failed: false })
+      setCount(next)
+    } catch { /* the control stays to try again */ } finally { setBusy(false) }
+  }
+  return { state: state?.sessionId === sessionId ? state : null, busy, loadMore }
 }
 
 export interface PanelFile {

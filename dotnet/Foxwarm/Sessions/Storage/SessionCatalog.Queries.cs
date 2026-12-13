@@ -666,6 +666,12 @@ SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputToke
                     summary["cost"] = reader.GetDouble(11);
             }
             QueryObserved?.Invoke(sql, rows.Count);
+            // The summary rides on the rows; a page past the last row reads it from the first.
+            if (rows.Count == 0 && offset > 0)
+            {
+                var first = Descendants(id, 1);
+                return (first.Summary, [], first.CostCount);
+            }
             return (summary, rows.ToArray(), costCount);
         }
     }

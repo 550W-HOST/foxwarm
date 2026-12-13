@@ -102,6 +102,11 @@ public sealed class SimpleModeTests
         );
         Assert.NotEmpty(firstPage["requests"]!.AsArray());
         Assert.Empty(secondPage["requests"]!.AsArray());
+        // A page past the last descendant still reports the total.
+        var pastEnd = await manager.SubtreeViewAsync(topic.Id, 1, 5);
+        Assert.Empty(pastEnd["sessions"]!.AsArray());
+        Assert.Equal(2, pastEnd["total"]!.GetValue<long>());
+        Assert.False(pastEnd["truncated"]!.GetValue<bool>());
 
         // A subtree read from a child covers only that child's subtree.
         var below = await manager.SubtreeViewAsync(child.Id, 50);

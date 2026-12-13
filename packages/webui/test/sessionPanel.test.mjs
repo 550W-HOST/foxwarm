@@ -60,7 +60,7 @@ test('the stored preference is read defensively and the width clamped', () => {
   assert.equal(parseSessionPanelPreference('not json').open, false)
 })
 
-const { panelPath, parseSessionFiles } = await loadTypeScriptModule('../src/sessionPanelData.ts')
+const { panelPath, parseSessionFiles, fetchSessionTasks } = await loadTypeScriptModule('../src/sessionPanelData.ts')
 
 test('file paths are shown relative to the cwd only on the cwd\'s Node', () => {
   assert.deepEqual(panelPath('/work/src/a.ts', '/work/'), { folder: 'src/', name: 'a.ts' })
@@ -72,4 +72,29 @@ test('a file the index could not locate is listed but opens nothing', () => {
   const files = parseSessionFiles({ changed: { items: [{ sessionId: 's', nodeId: 'n', path: '/a.txt', edits: 1 }, { sessionId: 's', nodeId: 'n', path: 'b.txt', edits: 1, located: false }], total: 2 }, cwdNode: 'n' })
   assert.deepEqual(files.changed.items.map(file => file.located), [true, false])
   assert.equal(files.cwdNode, 'n')
+})
+
+test('Task pages list each Task once and read again when a Task arrives during the read', async () => {
+  // Open Tasks, newest first; a new one arrives after the first page has been read.
+  let open = Array.from({ length: 60 }, (_, index) => ({ id: `t${59 - index}`, title: `Task ${59 - index}`, status: 'open', updatedAt: 1000 - index }))
+  const reads = []
+  const native = globalThis.fetch
+  globalThis.fetch = async input => {
+    const url = new URL(String(input))
+    const status = url.searchParams.get('status'), limit = Number(url.searchParams.get('limit')), offset = Number(url.searchParams.get('offset') || 0)
+    if (status === 'open') reads.push(offset)
+    if (status === 'open' && offset === 50 && open.length === 60) open = [{ id: 'new', title: 'New', status: 'open', updatedAt: 2000 }, ...open]
+    const rows = status === 'open' ? open : []
+    return new Response(JSON.stringify({ tasks: rows.slice(offset, offset + limit), total: rows.length }))
+  }
+  try {
+    const result = await fetchSessionTasks('s', 70, new AbortController().signal)
+    const ids = result.tasks.map(task => task.id)
+    assert.equal(new Set(ids).size, ids.length, 'no Task twice')
+    assert.equal(ids[0], 'new')
+    assert.equal(ids.length, 61)
+    assert.equal(result.total, 61)
+    // The prefix was read once more after the total changed.
+    assert.deepEqual(reads, [0, 50, 0, 50])
+  } finally { globalThis.fetch = native }
 })

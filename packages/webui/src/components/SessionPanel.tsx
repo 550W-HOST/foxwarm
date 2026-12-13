@@ -8,15 +8,16 @@ import { QuestionDockView, type DockItem } from './QuestionCard'
 import { topicDockItems } from './SimpleTopicPanel'
 import { StateIcon, progressCardName } from './ProgressCards'
 import { useSessionSubtree } from '../useSessionSubtree'
-import { fetchTopicSubtree, loadCardMemory, storeCardMemory, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from '../simpleTopic'
+import { fetchTopicSubtree, loadCardMemory, progressState, storeCardMemory, type CardMemory, type ProgressState, type SubtreeSession, type TopicSubtree } from '../simpleTopic'
 import { resolveDetailedRowStatus } from '../sessionListFields'
-import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, clampSessionPanelWidth, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
+import { SESSION_PANEL_SHOWN, SESSION_PANEL_STEP, clampSessionPanelWidth, isActiveChild, sessionPanelChildRows, sessionPanelMode, useSessionPanelPreference, type SessionPanelSection } from '../sessionPanel'
 import { requestSessionDock } from '../sessionDockRequests'
 import { normalizeNodeId } from '../nodeTargets'
 import { listenForFocusIntoFrame } from './menuPositioning'
 import { TaskStatusBadge } from './StatusBadge'
 import { CodeFileLink, type OpenCodeFileHandler } from './CodeFileLink'
 import { useCodeLinkMenu } from './CodeLinkMenu'
+import { useLaterPages, type LaterPage } from '../sessionPanelPaging'
 import { fetchSessionFilesPage, panelPath, useSessionFiles, useSessionTasks, type PanelFile, type PanelTask, type SessionFiles } from '../sessionPanelData'
 import type { SendKeyMode } from '../chatPreferences'
 import { formatAge } from '../i18n/format'
@@ -64,9 +65,10 @@ function MoreButton({ id, all, count, indent, busy, onClick }: { id: string; all
   )
 }
 
-function TaskRows({ sessionId, state, resolveSession, onOpen, onMore }: {
+function TaskRows({ sessionId, state, busy, resolveSession, onOpen, onMore }: {
   sessionId: string
-  state: ReturnType<typeof useSessionTasks>
+  state: ReturnType<typeof useSessionTasks>['state']
+  busy: boolean
   resolveSession: (id: string) => { id: string; displayName?: string } | undefined
   onOpen: (task: PanelTask) => void
   /** Reads the next step of Tasks. */
@@ -100,7 +102,7 @@ function TaskRows({ sessionId, state, resolveSession, onOpen, onMore }: {
           </li>
         ))}
       </ul>
-      {!state.failed && state.total > state.tasks.length && <MoreButton id="tasks" all={false} count={state.total} indent={10} onClick={onMore} />}
+      {state.total > state.tasks.length && <MoreButton id="tasks" all={false} count={state.total} indent={10} busy={busy} onClick={onMore} />}
     </div>
   )
 }
@@ -118,36 +120,31 @@ function FileGroup({ id, title, icon, files, total, render, loadPage }: {
   files: PanelFile[]
   total: number
   render: (file: PanelFile) => ReactNode
-  /** The group's files after `offset`. */
-  loadPage: (offset: number) => Promise<PanelFile[]>
+  /** The group's files after `offset`, and whether the server holds more after them. */
+  loadPage: (offset: number) => Promise<LaterPage<PanelFile>>
 }) {
   const [shown, setShown] = useState(SESSION_PANEL_SHOWN)
-  const [later, setLater] = useState<PanelFile[]>([])
-  const [busy, setBusy] = useState(false)
-  // Pages read after the first one stay until the scope changes; FileRows remounts the groups then.
+  const windowKey = useMemo(() => files.map(fileKey).sort().join('\0'), [files])
+  const later = useLaterPages(windowKey, files.length, loadPage)
   const loaded = useMemo(() => {
     const seen = new Set(files.map(fileKey))
-    return [...files, ...later.filter(file => !seen.has(fileKey(file)))]
-  }, [files, later])
+    return [...files, ...later.rows.filter(file => !seen.has(fileKey(file)))]
+  }, [files, later.rows])
   if (!files.length) return null
+  const visible = Math.min(shown, loaded.length)
+  // Whether the server holds files beyond those read, from its own paging.
+  const serverMore = later.more ?? total > files.length
   const more = async () => {
-    const next = shown + SESSION_PANEL_STEP
-    if (next > loaded.length && loaded.length < total) {
-      setBusy(true)
-      try {
-        const page = await loadPage(files.length + later.length)
-        setLater(current => [...current, ...page])
-      } catch { /* the control stays to try again */ } finally { setBusy(false) }
-    }
-    setShown(next)
+    const target = visible + SESSION_PANEL_STEP
+    if (loaded.length >= target || !serverMore || await later.loadMore(rows => loaded.length + rows.length >= target)) setShown(target)
   }
   return (
     <div data-session-panel-files={id} className="pb-1">
       <div className="flex items-center gap-1.5 px-4 pb-0.5 pt-1 text-[11.5px] font-medium text-fw-text-muted">{icon}{title}<span className="text-fw-text-subtle">{total}</span></div>
-      <ul className="m-0 list-none p-0">{loaded.slice(0, shown).map(render)}</ul>
-      {total > shown && (loaded.length >= total
-        ? <MoreButton id={`files-${id}`} all count={total} indent={30} onClick={() => setShown(total)} />
-        : <MoreButton id={`files-${id}`} all={false} count={total} indent={30} busy={busy} onClick={() => { void more() }} />)}
+      <ul className="m-0 list-none p-0">{loaded.slice(0, visible).map(render)}</ul>
+      {serverMore
+        ? <MoreButton id={`files-${id}`} all={false} count={total} indent={30} busy={later.busy} onClick={() => { void more() }} />
+        : loaded.length > visible && <MoreButton id={`files-${id}`} all count={loaded.length} indent={30} onClick={() => setShown(Infinity)} />}
     </div>
   )
 }
@@ -198,13 +195,13 @@ function FileRows({ sessionId, state, node, agent, tree, nameOf, onOpenCodeFile 
   return (
     <div className="pb-1">
       {empty && muted(t('sessionPanel.noFiles'))}
-      <FileGroup key={`changed\n${tree}`} id="changed" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => page.changed.items)} title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
+      <FileGroup key={`changed\n${tree}`} id="changed" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.changed.items, more: offset + page.changed.items.length < page.changed.total }))} title={t('sessionPanel.files.changed')} icon={<FileText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.changed.items} total={files.changed.total}
         render={file => row(file, `${file.nodeId}\n${file.located ? '' : '\n'}${file.path}`, pathLabel(file.path, normalizeNodeId(file.nodeId) === normalizeNodeId(files.cwdNode)), t('sessionPanel.files.edits', { count: file.count }), file.located ? { nodeId: file.nodeId, resolvedPath: file.path } : null, otherNode(file.nodeId))} />
-      <FileGroup key={`memory\n${tree}`} id="memory" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => page.memory.items)} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
+      <FileGroup key={`memory\n${tree}`} id="memory" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.memory.items, more: offset + page.memory.items.length < page.memory.total }))} title={t('sessionPanel.files.memory')} icon={<BookText className="h-3.5 w-3.5" aria-hidden="true" />} files={files.memory.items} total={files.memory.total}
         render={file => row(file, `${file.agent}\n${file.path}`, <span className={`min-w-0 truncate text-fw-text-strong ${file.deleted ? 'line-through' : ''}`} title={file.fullPath || file.path}>{file.path}</span>,
           file.deleted ? t('sessionPanel.files.deleted') : t('sessionPanel.files.edits', { count: file.count }),
           file.fullPath && !file.deleted ? { nodeId: 'master', resolvedPath: file.fullPath } : null, file.agent && file.agent !== agent ? file.agent : null)} />
-      <FileGroup key={`sent\n${tree}`} id="sent" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => page.sent.items)} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
+      <FileGroup key={`sent\n${tree}`} id="sent" loadPage={offset => fetchSessionFilesPage(sessionId, tree, offset).then(page => ({ rows: page.sent.items, more: offset + page.sent.items.length < page.sent.total }))} title={t('sessionPanel.files.sent')} icon={<Send className="h-3.5 w-3.5" aria-hidden="true" />} files={files.sent.items} total={files.sent.total}
         render={file => row(file, file.path, <span className="min-w-0 truncate text-fw-text-strong" title={file.path}>{file.name || file.path}</span>,
           t('sessionPanel.files.sends', { count: file.count }), { nodeId: file.nodeId, resolvedPath: file.path })} />
       {!files.complete && <div className="px-4 pt-1 text-xs text-fw-text-subtle">{t('sessionPanel.files.indexing')}</div>}
@@ -267,37 +264,26 @@ function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (sessio
   }, [])
   const [allActive, setAllActive] = useState(false)
   const [finishedShown, setFinishedShown] = useState(SESSION_PANEL_SHOWN)
-  // Windows read after the first, which the subtree read keeps current.
-  const [later, setLater] = useState<{ rows: SubtreeSession[]; read: number }>({ rows: [], read: 0 })
-  const [busy, setBusy] = useState(false)
+  // Windows read after the first one, which the subtree read keeps current.
+  const windowKey = useMemo(() => subtree.sessions.map(session => session.id).sort().join('\n'), [subtree.sessions])
+  const later = useLaterPages<SubtreeSession>(windowKey, subtree.sessions.length, offset =>
+    fetchTopicSubtree(subtree.sessionId, undefined, offset).then(page => ({ rows: page.sessions, more: page.truncated })))
   const loaded = useMemo(() => {
     const seen = new Set(subtree.sessions.map(session => session.id))
     return [...subtree.sessions, ...later.rows.filter(session => !seen.has(session.id))]
   }, [subtree.sessions, later.rows])
   const { rows, active, finished } = useMemo(() => sessionPanelChildRows(subtree.sessionId, loaded, allActive ? Infinity : SESSION_PANEL_SHOWN), [subtree.sessionId, loaded, allActive])
   const rootNode = normalizeNodeId(subtree.root?.currentNode)
-  const read = subtree.sessions.length + later.read
-  const complete = read >= subtree.total
   // Every descendant is either active or finished; the active ones are recent, so in the first window.
   const finishedTotal = Math.max(finished.length, subtree.total - active)
+  const visible = Math.min(finishedShown, finished.length)
+  // Whether the server holds descendants beyond those read, from its own paging.
+  const serverMore = later.more ?? subtree.truncated
   if (!subtree.total && !subtree.sessions.length) return muted(t('sessionPanel.noChildren'))
   const more = async () => {
-    const next = finishedShown + SESSION_PANEL_STEP
-    setBusy(true)
-    try {
-      let rowsRead = later.read
-      const added: SubtreeSession[] = []
-      let have = finished.length
-      while (have < next && subtree.sessions.length + rowsRead < subtree.total) {
-        const page = await fetchTopicSubtree(subtree.sessionId, undefined, subtree.sessions.length + rowsRead)
-        if (!page.sessions.length) break
-        rowsRead += page.sessions.length
-        added.push(...page.sessions)
-        have += page.sessions.length
-      }
-      setLater(current => ({ rows: [...current.rows, ...added], read: rowsRead }))
-    } catch { /* the control stays to try again */ } finally { setBusy(false) }
-    setFinishedShown(next)
+    const target = visible + SESSION_PANEL_STEP
+    const enough = (page: SubtreeSession[]) => finished.length + page.filter(session => !isActiveChild(progressState(session))).length >= target
+    if (finished.length >= target || !serverMore || await later.loadMore(enough)) setFinishedShown(target)
   }
   return (
     <div className="pb-1">
@@ -315,12 +301,12 @@ function ChildRows({ subtree, onOpen }: { subtree: TopicSubtree; onOpen: (sessio
       )}
       {preference.showFinished && finished.length > 0 && (
         <ul data-session-panel-finished-list className="m-0 list-none p-0">
-          {finished.slice(0, finishedShown).map(card => <ChildRow key={card.session.id} {...card} depth={0} rootNode={rootNode} now={now} onOpen={onOpen} />)}
+          {finished.slice(0, visible).map(card => <ChildRow key={card.session.id} {...card} depth={0} rootNode={rootNode} now={now} onOpen={onOpen} />)}
         </ul>
       )}
-      {preference.showFinished && finishedTotal > finishedShown && (complete
-        ? <MoreButton id="children-finished" all count={finishedTotal} indent={38} onClick={() => setFinishedShown(finishedTotal)} />
-        : <MoreButton id="children-finished" all={false} count={finishedTotal} indent={38} busy={busy} onClick={() => { void more() }} />)}
+      {preference.showFinished && (serverMore
+        ? <MoreButton id="children-finished" all={false} count={finishedTotal} indent={38} busy={later.busy} onClick={() => { void more() }} />
+        : finished.length > visible && <MoreButton id="children-finished" all count={finished.length} indent={38} onClick={() => setFinishedShown(Infinity)} />)}
     </div>
   )
 }
@@ -374,8 +360,7 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, sen
     wasBusy.current = rootBusy
   }, [rootBusy])
   // Each list shows a few items until its own control reveals more; the panel remounts per Session.
-  const [tasksShown, setTasksShown] = useState(SESSION_PANEL_SHOWN)
-  const tasks = useSessionTasks(sessionId, turnsEnded, tasksShown)
+  const { state: tasks, busy: tasksBusy, loadMore: moreTasks } = useSessionTasks(sessionId, turnsEnded, SESSION_PANEL_SHOWN)
   const files = useSessionFiles(sessionId, preference.filesTree, filesChange)
   const openFile = useMemo<OpenCodeFileHandler | undefined>(() => onOpenCodeFile && ((path, lines, target) => { onOpenCodeFile(path, lines, target); afterNavigate() }), [onOpenCodeFile, afterNavigate])
 
@@ -417,7 +402,7 @@ export default function SessionPanel({ sessionId, title, currentNode, agent, sen
           {subtree ? <ChildRows subtree={subtree} onOpen={openChild} /> : muted(t('common.loading'))}
         </Section>
         <Section id="tasks" title={t('sessionPanel.tasks')} count={tasks && !tasks.failed ? tasks.total : null}>
-          <TaskRows sessionId={sessionId} state={tasks} resolveSession={resolveSession} onOpen={task => { onOpenTask(task.id); afterNavigate() }} onMore={() => setTasksShown(count => count + SESSION_PANEL_STEP)} />
+          <TaskRows sessionId={sessionId} state={tasks} busy={tasksBusy} resolveSession={resolveSession} onOpen={task => { onOpenTask(task.id); afterNavigate() }} onMore={() => { void moreTasks(SESSION_PANEL_STEP) }} />
         </Section>
         <Section id="files" title={t('sessionPanel.files')} count={fileCount(files?.files)}
           action={<label className="flex shrink-0 cursor-pointer items-center gap-1.5 text-[11.5px] text-fw-text-muted hover:text-fw-text-strong">

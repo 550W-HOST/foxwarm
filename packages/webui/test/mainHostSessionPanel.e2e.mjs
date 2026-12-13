@@ -586,14 +586,39 @@ test('the Session panel shows a few items per list and pages finished child sess
     assert.equal(await text('[data-session-panel-more="children-finished"]'), 'Show more')
     await page.click('[data-session-panel-more="children-finished"]')
     await count(FINISHED, 25)
+    // The next step needs the second window. A failed read of it changes nothing and keeps the
+    // control to try again.
+    await page.setRequestInterception(true)
+    let failed = 0
+    const failWindows = request => {
+      if (request.url().includes('/subtree?offset=')) { failed += 1; void request.abort() } else void request.continue()
+    }
+    page.on('request', failWindows)
+    await page.click('[data-session-panel-more="children-finished"]')
+    await until(async () => failed > 0 && !(await page.$('[data-session-panel-more="children-finished"][aria-busy]')), 'failed window read')
+    await count(FINISHED, 25)
+    assert.equal(await text('[data-session-panel-more="children-finished"]'), 'Show more')
+    page.off('request', failWindows)
+    await page.setRequestInterception(false)
     await page.click('[data-session-panel-more="children-finished"]')
     await count(FINISHED, 45)
+    // Both windows are read: the rest shows at once, and "Show all" keeps showing all.
+    assert.equal(await text('[data-session-panel-more="children-finished"]'), 'Show all (50)')
     await page.click('[data-session-panel-more="children-finished"]')
     await count(FINISHED, 50)
     assert.equal(await page.$('[data-session-panel-more="children-finished"]'), null)
     const names = await page.$$eval(FINISHED, rows => rows.map(row => row.querySelector('.truncate').textContent))
     assert.equal(new Set(names).size, 50)
     assert.ok(names.includes('Finished 00'), 'the oldest child, outside the first window, is reachable')
+    // A new child shifts the first window by one: the later window is read again, so the row
+    // that crossed the boundary stays listed.
+    await session('finished-new', 'Finished new', coord)
+    await page.waitForFunction(() => document.querySelector('[data-session-panel-finished]')?.textContent === 'Finished (51)', { timeout: 30_000 })
+    await count(FINISHED, 51)
+    const after = await page.$$eval(FINISHED, rows => rows.map(row => row.querySelector('.truncate').textContent))
+    assert.equal(new Set(after).size, 51)
+    assert.ok(after.includes('Finished 00') && after.includes('Finished 07') && after.includes('Finished new'), after.join(','))
+    assert.equal(await page.$('[data-session-panel-more="children-finished"]'), null)
     await shot(page, 'caps-expanded')
     await page.click('[data-session-panel-finished]')
     await page.waitForFunction(() => !document.querySelector('[data-session-panel-finished-list]'))
