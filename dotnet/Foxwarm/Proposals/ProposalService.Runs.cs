@@ -56,6 +56,11 @@ internal sealed partial class ProposalService
 
     internal bool IsRunning(string key) => running.ContainsKey(key);
 
+    // Test seams: the shared run slots and the cancellation token of an in-flight run.
+    internal SemaphoreSlim Slots => slots;
+
+    internal CancellationToken RunToken(string key) => running[key].Token;
+
     // Sessions with a running review; fact-promotion runs are keyed by Agent and left out.
     internal IReadOnlyList<string> RunningReviews() =>
         running
@@ -97,6 +102,10 @@ internal sealed partial class ProposalService
                 await slots.WaitAsync(source.Token);
                 try
                 {
+                    // SemaphoreSlim can still grant the slot to a waiter whose token was just
+                    // cancelled (a Release lands before the cancelled waiter is dequeued), so a
+                    // run cancelled while queued must not start.
+                    source.Token.ThrowIfCancellationRequested();
                     summary = await run(source.Token);
                 }
                 finally
