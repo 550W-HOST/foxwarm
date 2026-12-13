@@ -52,7 +52,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `mcp.manage` | server | — | `mcp_config`; `add_secret` `fromConfig` MCP rewrites |
 | `mcp.subscribe` | server | `action: start\|stop\|status` | `mcp_notifications` |
 | `image.generate` | model when configured (`model`) | — | `generate_image` |
-| `model.request` | model catalog key (`model`) | — | ToolScript `request_model_without_context` |
+| `model.request` | model catalog key (`model`) | — | ToolScript `request_model_without_context` and `request_model` |
 
 ## Selectors
 

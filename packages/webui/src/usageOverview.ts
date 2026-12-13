@@ -67,6 +67,7 @@ const USAGE_PURPOSE_LABELS: Readonly<Record<string, PurposeKey>> = {
   'compact-plan': 'systemUsage.purpose.compactPlan',
   btw: 'systemUsage.purpose.btw',
   'toolscript-one-shot': 'systemUsage.purpose.toolscript',
+  'toolscript-request': 'systemUsage.purpose.toolscriptRequest',
   background: 'systemUsage.purpose.background',
   'setup-test': 'systemUsage.purpose.setupTest',
   cli: 'systemUsage.purpose.cli',

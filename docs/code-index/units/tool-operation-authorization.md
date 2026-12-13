@@ -106,7 +106,7 @@ Subsumed internal work belongs to an effect's purpose and changes no further pro
 
 ### Model requests from scripts
 
-ToolScript `request_model_without_context` calls a configured model directly, not through `call_tool`. It is the operation `model.request(model)`, with the resolved catalog key including the default selection. It is gated at the host call like a nested call: own approval scope, the run's unattended deadline and wait accounting, and never covered by an outer approval. Version-1 rules match it as the invocation that runs the slice: `run_script`, `start_toolscript_run` or `continue_script` with its raw arguments, or `run_script` with a timer's stored script arguments. Policies that deny that invocation therefore keep denying model requests. A version-1 ask is answered once per slice ([decision](#d-auth-operation-script-ask-once)).
+ToolScript `request_model_without_context` and `request_model` call a configured model directly, not through `call_tool`. Each call is one request. It is the operation `model.request(model)`, with the resolved catalog key including the default selection. It is gated at the host call like a nested call: own approval scope, the run's unattended deadline and wait accounting, and never covered by an outer approval. Version-1 rules match it as the invocation that runs the slice: `run_script`, `start_toolscript_run` or `continue_script` with its raw arguments, or `run_script` with a timer's stored script arguments. Policies that deny that invocation therefore keep denying model requests. A version-1 ask is answered once per slice ([decision](#d-auth-operation-script-ask-once)).
 
 ## Evaluation
 

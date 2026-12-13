@@ -158,10 +158,26 @@ internal sealed partial class MainToolScript
                         throw new InvalidDataException(
                             "request_model_without_context model must be a string."
                         );
-                    var answer = await context.RequestModel(prompt, model, budget, run.Token);
+                    var answer = await context.RequestModel(
+                        new ToolScriptModelCall(model, prompt),
+                        budget,
+                        run.Token
+                    );
                     budget.JsonValue(answer);
                     NoteModelImages(record, answer);
                     return answer;
+                case "request_model":
+                    var call = RequestModelCall(positional, kwargs);
+                    // The host's own copy of the messages and declarations.
+                    foreach (var message in call.Conversation!.Messages)
+                        budget.JsonValue(message);
+                    budget.JsonValue(call.Conversation.Tools);
+                    AdmitRequestReferences(context.Owner, record, call.Conversation);
+                    var response = await context.RequestModel(call, budget, run.Token);
+                    budget.JsonValue(response);
+                    if (response["message"] is JsonObject produced)
+                        NoteModelImages(record, produced);
+                    return response;
                 case "session_create":
                 case "session_step":
                 case "session_recv":
@@ -173,7 +189,7 @@ internal sealed partial class MainToolScript
                     throw new InvalidDataException(
                         "Unknown ToolScript host function: "
                             + name
-                            + ". Available functions are call_tool, ctl, ask_agent and request_model_without_context."
+                            + ". Available functions are call_tool, ctl, ask_agent, request_model_without_context and request_model."
                     );
             }
         }

@@ -66,6 +66,7 @@ const zh: Translation<typeof en> = {
   'systemUsage.purpose.compactPlan': '上下文压缩',
   'systemUsage.purpose.btw': '旁支提问',
   'systemUsage.purpose.toolscript': 'ToolScript 模型调用',
+  'systemUsage.purpose.toolscriptRequest': 'ToolScript 对话请求',
   'systemUsage.purpose.background': '会话标题',
   'systemUsage.purpose.setupTest': '设置检查',
   'systemUsage.purpose.cli': '命令行',

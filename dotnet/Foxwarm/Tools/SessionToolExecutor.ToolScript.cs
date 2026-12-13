@@ -275,8 +275,9 @@ internal sealed partial class SessionToolExecutor
                     scriptScope.Value = previous;
                 }
             },
-            async (prompt, model, budget, currentToken) =>
+            async (call, budget, currentToken) =>
             {
+                var model = call.Model;
                 // An unknown model is still authorized first, under the name the script gave, so
                 // a denied slice reports its denial rather than the model error.
                 string key;
@@ -293,13 +294,21 @@ internal sealed partial class SessionToolExecutor
                 await AuthorizeModelRequestAsync(slice, sliceScope, sliceFiles, key, currentToken);
                 if (unknown is not null)
                     throw unknown;
-                return await sessions.RequestToolScriptModelAsync(
-                    hosted,
-                    prompt,
-                    key,
-                    budget,
-                    currentToken
-                );
+                return call.Conversation is { } conversation
+                    ? await sessions.RequestToolScriptConversationAsync(
+                        hosted,
+                        conversation,
+                        key,
+                        budget,
+                        currentToken
+                    )
+                    : await sessions.RequestToolScriptModelAsync(
+                        hosted,
+                        call.Prompt!,
+                        key,
+                        budget,
+                        currentToken
+                    );
             },
             async (file, budget, currentToken) =>
             {

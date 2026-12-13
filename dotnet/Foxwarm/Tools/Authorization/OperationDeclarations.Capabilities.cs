@@ -829,7 +829,7 @@ internal static partial class OperationDeclarations
         Retained(
             "model-request",
             "same",
-            "model.request of each request_model_without_context call, assessed as this invocation",
+            "model.request of each request_model_without_context and request_model call, assessed as this invocation",
             "model-request"
         );
 
