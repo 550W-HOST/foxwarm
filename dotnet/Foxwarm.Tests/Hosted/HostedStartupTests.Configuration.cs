@@ -100,6 +100,19 @@ public sealed partial class HostedStartupTests
             "Bearer",
             storage!.Credentials.Read(InstanceCredentialName.HttpToken)
         );
+        using var html = await client.GetAsync("/");
+        html.EnsureSuccessStatusCode();
+        Assert.True(html.Headers.CacheControl?.NoStore);
+        var index = await html.Content.ReadAsStringAsync();
+        Assert.Contains("data-foxwarm-startup-preload", index);
+        var entry = System.Text.RegularExpressions.Regex.Match(index, @"assets/index-[\w-]+\.js");
+        Assert.True(entry.Success);
+        foreach (var path in new[] { entry.Value, "vscode-web/extensions/foxwarm-fs/dist/chunk-R6TTN2K4.js" })
+        {
+            using var asset = await client.GetAsync(path);
+            asset.EnsureSuccessStatusCode();
+            Assert.Equal("public, max-age=31536000, immutable", asset.Headers.NonValidated["Cache-Control"].ToString());
+        }
         var status = await client.GetFromJsonAsync<JsonNode>("api/setup/status");
         Assert.True(status!["oobe"]!.GetValue<bool>());
         var saved = await client.PostAsJsonAsync("api/setup/models", new { yaml = LocalModels });

@@ -451,7 +451,9 @@ internal sealed class HttpServer
             app.MapMethods(
                 "/assets/{**path}",
                 ["GET", "HEAD"],
-                (HttpContext context) => dist.ServeAsync(context, prefix + context.Request.Path.Value!.TrimStart('/'))
+                (HttpContext context) => dist.ServeAsync(
+                    context, prefix + context.Request.Path.Value!.TrimStart('/'), immutableIfHashed: true
+                )
             ).DisableRateLimiting();
             app.Use(async (context, next) =>
             {

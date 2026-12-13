@@ -17,6 +17,7 @@
     <None Update="Mcp/Fixtures/*.mjs" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Images/Fixtures/*.heic" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Hosted/Fixtures/*.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../packages/vscode-web/foxwarm-fs/dist/extension.js" Link="packages/vscode-web/foxwarm-fs/dist/chunk-R6TTN2K4.js" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Vector/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="ToolScript/Fixtures/*.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../packages/shared/src/audio-fixtures/*.*" Exclude="../../packages/shared/src/audio-fixtures/README.md" Link="Audio/Fixtures/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
