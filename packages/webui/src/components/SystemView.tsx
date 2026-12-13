@@ -586,7 +586,7 @@ export default function SystemView({
   const agentToolbar = (
     <div className="flex items-center gap-2">
       <span className="text-xs text-fw-text-muted" data-system-summary="agents">{t('system.agents.count', { count: agentCount })}</span>
-      <AgentCreationMenu agents={agentRegistry.map(agent => ({ id: agent.id, inherit: agent.inherit || undefined }))} currentAgent={selectedRegistryAgentId || undefined} compact onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
+      <AgentCreationMenu agents={agentRegistry} currentAgent={selectedRegistryAgentId || undefined} compact onCreateAgent={createAgentFromRegistry} onCreateSession={createSessionFromRegistry} />
     </div>
   )
   const inspectSessionFromSection = (sessionId: string) => sessionMap.has(sessionId) ? showSession(sessionId) : onSelectSession(sessionId)
