@@ -59,7 +59,6 @@ import {
   InterleavedToolGroup,
   ToolCallsBlock,
   ToolGroupSummaryCard,
-  TrailingBadgeRow,
   ToolResponsesBlock,
   type OpenCodeFileHandler,
 } from './ToolTimelineItems'
@@ -334,8 +333,9 @@ const ModelUsageAnchor = memo(function ModelUsageAnchor({ usage, isMobile, callC
   attribution: UsageAttribution
   sessionId: string
 }) {
-  // A right-aligned row under the last element; the details open over the timeline.
-  return <TrailingBadgeRow><ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} /></TrailingBadgeRow>
+  // A right-aligned row under a response whose last element has no header line; the details
+  // open over the timeline.
+  return <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1"><ModelUsageBadge usage={usage} isMobile={isMobile} callCount={callCount} attribution={attribution} sessionId={sessionId} /></div>
 })
 
 /** Where a row's usage badge goes: the header line of its last thread card, or a row under it. */

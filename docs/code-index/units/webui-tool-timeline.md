@@ -11,7 +11,7 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 
 - `InterleavedToolGroup` — renders model call/response pairs selected by `timelineRows`, including pairs separated only by event rows
 - `ToolCallsBlock` — renders tool calls from a single message (no responses yet)
-- Both blocks take `trailingBadge`, the request's usage badge: it ends the last call card's header line (`ToolCallResponseItem`'s `headerEnd`, after the duration), or follows a final `ask_user` card in a `TrailingBadgeRow`.
+- Both blocks take `trailingBadge`, the request's usage badge: it ends the last call card's header line: `ToolCallResponseItem`'s `headerEnd`, after the duration, or `AskUserToolCard`'s, after the question status.
 - `ToolResponsesBlock` — renders tool responses from a single message (orphaned)
 - `ToolGroupSummaryCard` — persistent counted-tag header and Tool-style outer card for a historical tool group
 - `getToolCallSearchText` / `getToolResponseSearchText` — text projection from the corresponding expanded Tool arguments/result formatter; `getGroupedToolEntries` supplies the same call/result ownership to pane-local Search and the renderer.
@@ -29,7 +29,6 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 | `formatToolResponseText(resp)` | ~1 | Full-result text: `formatToolResponsePayload`, the text the model receives ([D-tool-result-text](./shared-node-tools.md#d-tool-result-text)), or the ToolScript execution sections |
 | `getSendFileDownload(call, resp)` | ~20 | Extracts download URL/filename for send_file tool responses |
 | `ToolDownloadButton({ url, fileName })` | ~35 | Requests an action-local signed URL before native download, with pending/error state |
-| `TrailingBadgeRow({ children })` | ~3 | Right-aligned row under a response's last element for a usage badge that has no header line to sit in |
 | `ToolGroupSummaryCard({ items, onExpand, expanded?, headerEnd?, children? })` | ~15 | Neutral Tool-style group card with a persistent counted-tag header (`exec ×4`; failures separate, most frequent first) that ends in `headerEnd` (the collapsed group's usage badge), shared header/line toggle, and nested member body when expanded |
 | `getToolDisplayLabel(call)` | ~1 | Formats a human-readable label for a tool call |
 | `getToolPairStatus(responses, imageParts)` | ~7 | Derives tone (success/error/neutral) for a call-response pair |

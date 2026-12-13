@@ -285,11 +285,6 @@ const toolHeaderToneClasses: Record<ToolThreadTone, string> = {
   error: '-ml-2 bg-fw-danger-surface/85 pl-2 pr-0 py-1 dark:bg-fw-danger-surface-strong/20',
 }
 
-/** A usage badge under a card without a header line, right-aligned. */
-export const TrailingBadgeRow = ({ children }: { children: ReactNode }) => (
-  <div data-usage-badge-anchor className="pointer-events-none mb-2 mt-1 flex justify-end pr-1">{children}</div>
-)
-
 export const ToolGroupSummaryCard = memo(function ToolGroupSummaryCard({ items, onExpand, expanded = false, headerEnd, children }: {
   items: ToolTagItem[]
   /** Ends the header line: the collapsed group's usage badge. */
@@ -1202,7 +1197,7 @@ export const getGroupedToolEntries = (msg: Message, nextMsg: Message, messageKey
 }
 
 interface ToolDisclosureProps {
-  /** The request's usage badge: it ends the last call card's header, or follows an ask_user card in a row. */
+  /** The request's usage badge: it ends the header line of the last call card, an ask_user card included. */
   trailingBadge?: ReactNode
   reasoningBadges?: readonly (readonly ReasoningBadgeInfo[] | undefined)[]
   hideCollapsedContent?: boolean
@@ -1222,7 +1217,7 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
   return (
     <div>
       {entries.map((entry, index) => entry.call && isAskUserCall(entry.call) ? (
-        <AskUserToolCard key={entry.key} call={entry.call} response={entry.responses[0]} />
+        <AskUserToolCard key={entry.key} call={entry.call} response={entry.responses[0]} headerEnd={index === entries.length - 1 ? trailingBadge : undefined} />
       ) : (
         <ToolCallResponseItem
           key={entry.key}
@@ -1243,7 +1238,6 @@ export const InterleavedToolGroup = memo(function InterleavedToolGroup({ msg, ne
           onOpenCodeFile={onOpenCodeFile}
         />
       ))}
-      {trailingBadge && entries.length > 0 && entries[entries.length - 1].call && isAskUserCall(entries[entries.length - 1].call!) && <TrailingBadgeRow>{trailingBadge}</TrailingBadgeRow>}
     </div>
   )
 })
@@ -1256,7 +1250,7 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
   return (
     <div>
       {functionCalls.map((call, callIdx) => isAskUserCall(call) ? (
-        <AskUserToolCard key={`call-${call.id || callIdx}`} call={call} />
+        <AskUserToolCard key={`call-${call.id || callIdx}`} call={call} headerEnd={callIdx === functionCalls.length - 1 ? trailingBadge : undefined} />
       ) : (
         <ToolCallResponseItem
           key={`call-${call.id || callIdx}`}
@@ -1276,7 +1270,6 @@ export const ToolCallsBlock = memo(function ToolCallsBlock({ msg, runningTool, o
           onOpenCodeFile={onOpenCodeFile}
         />
       ))}
-      {trailingBadge && isAskUserCall(functionCalls[functionCalls.length - 1]) && <TrailingBadgeRow>{trailingBadge}</TrailingBadgeRow>}
     </div>
   )
 })

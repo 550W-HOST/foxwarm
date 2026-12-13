@@ -43,6 +43,9 @@ before(async () => {
       row('model', [{ text: 'PLAIN-REPLY: the build passed and the file reads cleanly.' }], usage(82000, 400, 90)),
       row('user', [{ system: '<foxwarm-message type="inter-agent" sourceSessionId="fixture/worker">\\nSYSTEM-CARD: the worker finished its part.\\n</foxwarm-message>' }]),
       row('user', [{ text: 'Thanks.' }]),
+      // A response ending in an ask_user card: its badge ends the card's header line.
+      row('model', [{ functionCall: { id: 'call-ask', name: 'ask_user', args: { questions: [{ question: 'ASK-CARD: roll it out now?', options: [{ label: 'Yes' }, { label: 'No' }] }] } } }], usage(83000, 200, 20)),
+      row('tool', [{ functionResponse: { tool_use_id: 'call-ask', name: 'ask_user', response: { questionId: 'q-1' } } }]),
       row('model', [{ text: '[CTX-BLOCK L1 B#7 raw#1-#8] Checked the build and read the timeline file.' }], { contextBlock: { id: 7, level: 1, rawStartSeq: 1, rawEndSeq: 8 } }),
     ]
     const session = { id: 'fixture/width', busy: false, runtimeState: { state: 'idle', busy: false, queueLength: 0 }, queueLength: 0, messageCount: messages.length, historyVersion: 1 }
@@ -133,7 +136,7 @@ test('a Conversation reply fills the timeline width', async () => {
 for (const width of [1200, 800]) test(`each request badge sits on the last element of its response (Detailed, ${width}px)`, async () => {
   await mount('detailed', width)
   // One badge per usage-bearing request, each with its API duration.
-  assert.deepEqual(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => badge.querySelector('[data-usage-timing-kind="api"]')?.textContent)), ['4s', '4s', '4s'])
+  assert.deepEqual(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.map(badge => badge.querySelector('[data-usage-timing-kind="api"]')?.textContent)), ['4s', '4s', '4s', '4s'])
 
   // A call's badge ends its card's header line, after the duration, without adding height.
   for (const text of ['npm run build', 'ChatTimeline.tsx']) {
@@ -165,6 +168,13 @@ for (const width of [1200, 800]) test(`each request badge sits on the last eleme
   // The reasoning card before the call carries no badge of its own.
   assert.equal(await (await rowWith('npm run build')).$$eval('[data-usage-badge]', badges => badges.length), 1)
 
+  // An ask_user card carries its badge at the end of its header line, not in a row under it.
+  const ask = await (await rowWith('ASK-CARD')).evaluate(row => {
+    const header = row.querySelector('[data-ask-user-card] header')
+    const badge = row.querySelector('[data-usage-badge]')
+    return { inHeader: header.contains(badge), last: header.lastElementChild.contains(badge), rows: row.querySelectorAll('[data-usage-badge-anchor]').length, label: header.querySelector('span.truncate').getBoundingClientRect().right <= badge.getBoundingClientRect().left }
+  })
+  assert.deepEqual(ask, { inHeader: true, last: true, rows: 0, label: true })
   // A plain reply's badge sits in a right-aligned row under the card.
   const reply = await (await rowWith('PLAIN-REPLY')).evaluate(row => {
     const card = row.querySelector('.foxwarm-assistant-message-card') || row.querySelector('[data-search-surface="model"]')
@@ -215,8 +225,8 @@ test('Grouped puts the aggregate badge on the group header and per-row badges in
   assert.deepEqual(edge.hits, [true, true], JSON.stringify(edge))
   if (shots) await page.screenshot({ path: join(shots, 'grouped-reply-hover-1200.png') })
   await page.mouse.move(5, 5)
-  // Two requests in the group, one badge for them and one on the reply.
-  assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 2)
+  // Two requests in the group, one badge for them, one on the reply and one on the ask_user card.
+  assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 3)
   if (shots) {
     const box = await group.boundingBox()
     await page.screenshot({ path: join(shots, 'grouped-collapsed-badge.png'), clip: { x: box.x - 16, y: box.y - 8, width: box.width + 32, height: box.height + 16 } })
@@ -229,6 +239,6 @@ test('Grouped puts the aggregate badge on the group header and per-row badges in
     rows: [...card.querySelectorAll('.foxwarm-tool-header-toggle')].filter(header => header.querySelector('[data-usage-badge]')).length,
   }))
   assert.deepEqual(expanded, { header: 0, rows: 2 })
-  assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 3)
+  assert.equal(await page.$$eval('[data-chat-timeline="committed"] [data-usage-badge]', badges => badges.length), 4)
   if (shots) await page.screenshot({ path: join(shots, 'grouped-expanded-1200.png') })
 })

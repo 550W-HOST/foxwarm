@@ -214,12 +214,13 @@ try {
   const outcome = (id, status) => page.evaluate((selector, status) => {
     const element = document.querySelector(selector)
     if (element?.getAttribute('data-question-status') !== status) return null
-    const toggle = element.querySelector('button[aria-expanded]')
+    // The header's usage badge is a disclosure button too; the outcome toggle is the other one.
+    const toggle = element.querySelector('button[aria-expanded]:not([data-usage-badge])')
     if (toggle.getAttribute('aria-expanded') !== 'true') toggle.click()
     const rows = [...element.querySelectorAll('[data-question-option]')]
     return {
       rows: rows.map(row => ({ label: row.getAttribute('data-question-option'), role: row.getAttribute('role'), checked: row.getAttribute('aria-checked') === 'true', description: row.textContent.replace(row.getAttribute('data-question-option'), '').replace('Recommended', '').trim(), recommended: row.textContent.includes('Recommended'), tag: row.tagName })),
-      interactive: element.querySelectorAll('button, input, textarea, [tabindex]').length,
+      interactive: element.querySelectorAll('button:not([data-usage-badge]), input, textarea, [tabindex]').length,
       text: element.textContent,
     }
   }, outcomeCard(id), status)
@@ -232,7 +233,7 @@ try {
     assert.equal(row.role, index < 3 ? 'radio' : 'checkbox')
     assert.equal(row.tag, 'DIV', 'read-only rows')
   }
-  assert.equal(answered.interactive, 1, 'only the collapse toggle is interactive')
+  assert.equal(answered.interactive, 1, 'besides the usage badge, only the collapse toggle is interactive')
   assert(answered.text.includes('Weekly digest too'), 'the Other text')
   const skipped = await until(async () => { const value = await outcome(skippedId, 'skipped'); return value?.rows.length && value }, 'expanded skipped card')
   assert.deepEqual(skipped.rows.map(row => [row.label, row.checked]), [['North', false], ['South', false], ['West', false]])

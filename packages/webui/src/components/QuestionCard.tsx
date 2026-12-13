@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Check, ChevronDown, ChevronLeft, KeyRound, MessageCircleQuestion, ShieldAlert, X } from 'lucide-react'
 import {
   askUserArgs,
@@ -380,8 +380,11 @@ const cardClass = (tone: 'open' | 'waiting' | 'resolved') => `my-1 min-w-0 round
   tone === 'resolved' ? 'border-fw-border bg-fw-surface/60' : tone === 'waiting' ? 'border-fw-warning-border bg-fw-warning-surface/40 dark:bg-fw-warning-surface-strong/10' : 'border-fw-accent-border bg-fw-accent-surface/40 dark:bg-fw-accent-surface-strong/10'
 }`
 
-/** Timeline presentation of an `ask_user` call: an answer card while open, its outcome after. */
-export function AskUserToolCard({ call, response }: { call: FunctionCall; response?: FunctionResponse }) {
+/**
+ * Timeline presentation of an `ask_user` call: an answer card while open, its outcome after.
+ * `headerEnd` (the request's usage badge) ends the header line, after the status.
+ */
+export function AskUserToolCard({ call, response, headerEnd }: { call: FunctionCall; response?: FunctionResponse; headerEnd?: ReactNode }) {
   const { t } = useI18n()
   const questions = useSessionQuestionsContext()
   const args = askUserArgs(call)
@@ -399,6 +402,7 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
         <X size={13} aria-hidden="true" className="shrink-0" />
         <span className="shrink-0">{error ? t('questions.closeFailed') : t('questions.closed')}</span>
         {typeof args.closeNote === 'string' && args.closeNote && <span className="min-w-0 truncate">· {args.closeNote}</span>}
+        {headerEnd && <span className="ml-auto flex shrink-0 items-center">{headerEnd}</span>}
       </div>
     )
   }
@@ -416,6 +420,7 @@ export function AskUserToolCard({ call, response }: { call: FunctionCall; respon
         <span className="min-w-0 truncate">{t('questions.forYou', { count: asked.length })}</span>
         {tone === 'waiting' && <span className="ml-auto shrink-0 font-medium text-fw-warning">{t('questions.waitingForAnswer')}</span>}
         {tone === 'open' && <span className="ml-auto shrink-0">{t('questions.pending')}</span>}
+        {headerEnd && <span className={`flex shrink-0 items-center ${tone === 'resolved' ? 'ml-auto' : ''}`}>{headerEnd}</span>}
       </header>
       <QuestionContextView text={context} />
       {error ? (
