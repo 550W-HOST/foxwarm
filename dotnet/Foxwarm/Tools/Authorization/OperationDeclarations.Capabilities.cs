@@ -527,6 +527,10 @@ internal static partial class OperationDeclarations
             ]
         ),
         Simple(
+            "builtin:update_agent",
+            Op("agent.manage", "targetAgent=arg:agentName", "with.change==describe")
+        ),
+        Simple(
             "builtin:unfreeze_agent",
             Op("agent.manage", "targetAgent=arg:agentName", "with.change==unfreeze")
         ),

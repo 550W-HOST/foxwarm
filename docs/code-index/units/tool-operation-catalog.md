@@ -34,7 +34,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `agent.list` | — | — | rows filtered |
 | `agent.view` | target Agent | — | `skill` and `run_skill` (an omitted target is the caller's Agent); the inherited Agent of `create_agent` / `set_agent_inherit` |
 | `agent.create` | prospective Agent | — | `create_agent`, `move_session(createAgent)` |
-| `agent.manage` | target Agent | `change: rules\|inherit\|export\|unfreeze` | `set_agent_rules`, `set_agent_inherit`, [Agent transfer](./agent-export.md) |
+| `agent.manage` | target Agent | `change: rules\|inherit\|describe\|export\|unfreeze` | `set_agent_rules`, `set_agent_inherit`, `update_agent`, [Agent transfer](./agent-export.md) |
 | `task.create` | — | `assigned` | normalized `task` action and owner presence |
 | `task.list` | — | `scope` | normalized scope |
 | `task.read`, `task.update`, `task.complete`, `task.cancel` | Task (`task: {owned\|created}`) | — | Task authority |
@@ -113,6 +113,7 @@ Notation:
 | `list_agents` / `skill` | `agent.list` / `agent.view`; `skill` `copy`: `agent.view(skill-agent)` for the files the skill subsystem discloses | P; `skill` `copy`: S `target-write`, one `node:<node>/write` per destination file, checked as the target leg of `copy_between_nodes` before the first write ([skills](./skills.md#skill-access)) |
 | `create_agent` | `agent.create`; `[agent.view(inherit)]`; `[session.create(kind: session)]` for the main Session (its ID, Node and runtime; none for `convertSession`); existing source: `[session.view(source)]`; missing source: `[session.create(kind: source)]` in its ID's Agent; tree `[env.read]` of the source Agent's and `[env.write]` of the new Agent's memory directory for `inheritMemory`; `[session.manage(move)]` of the source (default the caller) into the new Agent for `convertSession` | P. The missing-source creation without a main Session is a known defect; its fix updates the corpus. |
 | `set_agent_rules` / `set_agent_inherit` | `agent.manage(rules)` / `agent.manage(inherit)`, `[agent.view(inherit)]` | P. Subsumed: the `refreshSnapshots` refresh of the target Agent and inheriting Agents. |
+| `update_agent` | `agent.manage(describe)` | P |
 | `node` (one branch per action) | list: `node.list` / inspect: `node.view` / select: `node.select` / create, ensure, destroy: `node.lifecycle(action)` | P; S `node:<selected>/get_default_cwd` probe for a remote Node that advertises it (optional: a denial only omits the default cwd); R the final Node identity at the lifecycle effect (create: the Provider parent; ensure: the existing or parent identity; destroy: the Node) |
 | `copy_between_nodes` | `env.read(source)`, `env.write(target)`, both tree legs | P; R the detached transfer recheck |
 | `node_create_auth_token` / `node_bootstrap_info` | `node.trust(credential)`, `env.write(master, filePath)` | P |

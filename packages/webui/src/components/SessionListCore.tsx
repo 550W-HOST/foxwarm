@@ -1,4 +1,4 @@
-import type { SessionRuntimeKind } from '../agentCreation'
+import { agentDisplayNames, type AgentSummary, type SessionRuntimeKind } from '../agentCreation'
 import { useState, useRef, useEffect, useMemo, type ReactNode } from 'react'
 import { usePrimaryPointerCoarse } from '../pointerQueries'
 import { useDndContext, useDraggable, useDroppable } from '@dnd-kit/core'
@@ -110,6 +110,8 @@ interface SessionListCoreProps {
   onOpenAgentSettings?: (agent: string) => void
   /** Starts a conversation from the empty list. */
   onStartSession?: () => void
+  /** Known Agents, for their display names in tags and group headers. */
+  agents?: readonly AgentSummary[]
   bounded: BoundedSessionListPresentationProps
 }
 
@@ -481,7 +483,9 @@ function DraggableSessionRow({
   )
 }
 
-export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onSearchMessages, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, bounded }: SessionListCoreProps) {
+export default function SessionListCore({ sessions, currentSession, onSelectSession, onKeepSession, mobileHeaderActions, toolbarActions, onSearchMessages, toolbarContainerClassName = 'p-2 pb-1', listContainerClassName = 'p-2 pt-1', dragEnabled = true, idleNotificationModes = {}, unreadSessionIds = new Set(), onToggleIdleNotificationMode, onRequestSession, onOpenAgentSettings, onStartSession, agents, bounded }: SessionListCoreProps) {
+  const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
+  const agentName = (agent: string) => agentNames.get(agent) || agent
   const { t, rich } = useI18n()
   const { active } = useDndContext()
   const [compact, toggleCompact] = useSessionListCompact()
@@ -647,7 +651,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   // stay ungrouped; the server assigns every group member, the list only places loaded rows.
   const groupView = bounded.groupView
   const grouping: SessionListGrouping = groupView && !isFiltering && !mobileList ? groupView.grouping : 'none'
-  const showAgentTags = !isFiltering && !mobileList && viewMode !== 'flat-time' && grouping !== 'agent'
+  // Rows inside an Agent group omit the tag; the Pinned and question sections above the groups keep it.
+  const showAgentTags = !isFiltering && !mobileList && viewMode !== 'flat-time'
   const groupedRoots = useMemo(
     () => grouping === 'none' || !groupView
       ? null
@@ -1207,7 +1212,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
           const collapsed = disclosure === 'collapsed' || (disclosure !== 'expanded' && members.length === 0)
           const remaining = page ? Math.max(0, Math.min(GROUP_PAGE_STEP, page.total - page.ids.length)) : 0
           const agentGroup = view.grouping === 'agent'
-          const label = group.label
+          const label = agentGroup ? agentName(group.key) : group.label
           return (
             <section key={group.key} aria-label={label} data-session-group={group.key} data-session-group-kind={view.grouping} className="mb-1">
               <SessionListSectionHeader
@@ -1216,7 +1221,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 collapsed={collapsed}
                 onToggle={() => collapsed ? view.expandGroup(group.key) : view.collapseGroup(group.key)}
                 toggleLabel={collapsed ? t('sessionList.group.expand', { label }) : t('sessionList.group.collapse', { label })}
-                title={agentGroup ? t('common.agentLabel', { agent: group.key }) : group.key === label ? t('common.nodeLabel', { node: group.key }) : t('sessionList.group.nodeWithId', { label, node: group.key })}
+                title={agentGroup ? (label === group.key ? t('common.agentLabel', { agent: group.key }) : t('common.agentNamedLabel', { name: label, agent: group.key })) : group.key === label ? t('common.nodeLabel', { node: group.key }) : t('sessionList.group.nodeWithId', { label, node: group.key })}
                 count={group.count}
                 toggleAttributes={{ 'data-session-group-toggle': group.key }}
                 labelAttributes={{ 'data-session-group-label': '' }}
@@ -1234,8 +1239,8 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   <button
                     type="button"
                     onClick={() => onRequestSession({ agent: group.key })}
-                    aria-label={t('sessionList.group.newSession', { agent: group.key })}
-                    title={t('sessionList.group.newSession', { agent: group.key })}
+                    aria-label={t('sessionList.group.newSession', { agent: label })}
+                    title={t('sessionList.group.newSession', { agent: label })}
                     data-session-group-create={group.key}
                     className="mr-1 inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-fw-text-muted opacity-0 hover:bg-fw-selected hover:text-fw-text-strong focus:opacity-100 focus:outline-none focus:ring-2 focus:ring-fw-focus-ring/40 group-hover/header:opacity-100"
                   >
@@ -1243,7 +1248,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                   </button>
                 ) : undefined}
               />
-              {!collapsed && members.map(session => renderSession(session))}
+              {!collapsed && members.map(session => renderSession(session, 0, null, false, agentGroup))}
               {!collapsed && remaining > 0 && (
                 continuationRow({ onClick: () => view.loadMoreGroup(group.key), label: t('sessionList.showMore', { count: remaining }), contentX: SESSION_ROW_PADDING_PX, owner: `group:${group.key}`, attributes: { 'data-session-group-more': group.key } })
               )}
@@ -1255,7 +1260,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     )
   }
 
-  const renderSession = (session: Session, level: number = 0, parentSession: Session | null = null, lastInBranch = false) => {
+  const renderSession = (session: Session, level: number = 0, parentSession: Session | null = null, lastInBranch = false, inAgentGroup = false) => {
     const children = childrenMap.get(session.id) || []
     const boundedChildPage = bounded.childPages.get(session.id)
     const branchLoadState = bounded.branchLoadStates.get(session.id)
@@ -1281,8 +1286,9 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     const isDirectChild = !!parentSession && resolveSessionId(session.parentSessionId) === parentSession.id
     const displayId = getSessionListDisplayId(session.id, parentSession?.id, isDirectChild)
     const title = session.displayName || displayId
-    // Top-level tree rows name their Agent, except inside an Agent group.
-    const agentTag = showAgentTags && !parentSession ? getSessionListAgentTag(session, title) : null
+    // Top-level rows and children of another Agent's Session name their Agent, except inside an Agent group.
+    const agentTagId = showAgentTags && !inAgentGroup ? getSessionListAgentTag(session, title, parentSession) : null
+    const agentTag = agentTagId ? { id: agentTagId, label: agentName(agentTagId) } : null
     const isCurrentSession = resolvedCurrentSessionId === session.id
     const rowParentSessionId = visibleParentMap.get(session.id) || null
     const targetParentWouldCreateCycle = rowParentSessionId
@@ -1395,6 +1401,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 title={title}
                 compact={compact}
                 agentTag={agentTag}
+                agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft="12px"
                 displayId={displayId}
                 detailedFields={detailedFields}
@@ -1421,6 +1428,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
                 title={title}
                 compact={compact}
                 agentTag={agentTag}
+                agentName={session.agent ? agentName(session.agent) : undefined}
                 paddingLeft={contentPaddingLeft}
                 displayId={displayId}
                 leading={compact ? (hasChildren ? disclosure : treeColumn ? <span className="session-compact-disclosure w-4 shrink-0" aria-hidden="true" /> : null) : undefined}
@@ -1452,7 +1460,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
 
         {hasChildren && isExpanded && (
           <div>
-            {children.map((child, index) => renderSession(child, level + 1, session, index === children.length - 1 && auxRows.length === 0))}
+            {children.map((child, index) => renderSession(child, level + 1, session, index === children.length - 1 && auxRows.length === 0, inAgentGroup))}
             {showBranchLoading && branchRow('loading', (
               <div
                 data-session-branch-loading={session.id}

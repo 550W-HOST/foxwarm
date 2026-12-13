@@ -132,7 +132,8 @@ send_to_session({
 /session set-parent <parent-session-id> [--session-id <child-session-id>]
 /session clear-parent [--session-id <child-session-id>]
 /agent list
-/agent create <name> [--no-create-main-session]
+/agent create <name> [--no-create-main-session] [--display-name <name>] [--description <text>]
+/agent update <agent> [--display-name <name>] [--description <text>]
 /agent inherit <agent> [parent-agent]
 /skill load <skill>
 ```

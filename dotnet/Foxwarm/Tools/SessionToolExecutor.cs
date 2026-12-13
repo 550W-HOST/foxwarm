@@ -1414,6 +1414,7 @@ internal sealed partial class SessionToolExecutor(
                 "set_agent_rules",
                 "export_agent",
                 "unfreeze_agent",
+                "update_agent",
                 "session",
                 "view_session",
                 "set_session_model",

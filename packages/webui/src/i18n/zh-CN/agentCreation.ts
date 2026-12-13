@@ -30,6 +30,11 @@ const zh: Translation<typeof en> = {
   'agentCreation.error.agentIdCharacters': '只能使用字母、数字、连字符和下划线。',
   'agentCreation.error.sessionIdSlash': '会话 ID 不能包含“/”。',
 
+  'agentCreation.settings.identity': '名称与描述',
+  'agentCreation.settings.displayName': '显示名称',
+  'agentCreation.settings.displayNamePlaceholder': '默认使用 Agent ID',
+  'agentCreation.settings.description': '描述',
+  'agentCreation.settings.descriptionPlaceholder': '这个 Agent 用来做什么',
   'agentCreation.settings.memory': '记忆继承',
   'agentCreation.settings.inherit': '继承 Agent',
   'agentCreation.settings.inheritNone': '无',

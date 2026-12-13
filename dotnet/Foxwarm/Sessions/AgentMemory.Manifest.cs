@@ -19,7 +19,9 @@ internal sealed record AgentListEntry(
     string? CreatedBy,
     int RuleCount,
     string? DefaultNode,
-    string? DefaultCwd
+    string? DefaultCwd,
+    string? DisplayName,
+    string? Description
 );
 
 internal sealed record AgentMemoryManifest(string MemoryRoot, IReadOnlyList<AgentMemoryFile> Files);
@@ -108,8 +110,12 @@ internal sealed partial class SessionManager
             var agent = new JsonObject
             {
                 ["id"] = row.Id,
-                ["sessionCount"] = row.SessionCount,
             };
+            if (row.DisplayName is not null)
+                agent["displayName"] = row.DisplayName;
+            if (row.Description is not null)
+                agent["description"] = row.Description;
+            agent["sessionCount"] = row.SessionCount;
             if (row.Inherit is not null)
                 agent["inherit"] = row.Inherit;
             if (agents.FrozenForTransfer(row.Id)) agent["frozenForTransfer"] = true;
@@ -142,7 +148,9 @@ internal sealed partial class SessionManager
                     agents.CreatedBy(name),
                     agents.ExpandedRuleCount(name),
                     agents.DefaultNode(name),
-                    agents.DefaultCwd(name)
+                    agents.DefaultCwd(name),
+                    agents.DisplayName(name),
+                    agents.Description(name)
                 );
             })
             .ToArray();
@@ -257,6 +265,8 @@ internal sealed partial class SessionManager
                 var row = new JsonObject
                 {
                     ["id"] = name,
+                    ["displayName"] = agents.DisplayName(name),
+                    ["description"] = agents.Description(name),
                     ["inherit"] = AgentInherit(name),
                     ["inheritanceChain"] = JsonData.Node(AgentChain(name)),
                     ["createdBy"] = agents.CreatedBy(name),

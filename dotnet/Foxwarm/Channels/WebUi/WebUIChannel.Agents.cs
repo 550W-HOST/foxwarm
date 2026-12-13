@@ -92,6 +92,8 @@ internal sealed partial class WebUIChannel
                                     or "rules"
                                     or "defaultNode"
                                     or "defaultCwd"
+                                    or "displayName"
+                                    or "description"
                                     or "restore"
                                 )
                         )
@@ -147,7 +149,9 @@ internal sealed partial class WebUIChannel
                         inherit: string.IsNullOrEmpty(inherit) ? null : inherit,
                         rules: body["rules"],
                         defaultNode: body["defaultNode"]?.GetValue<string>(),
-                        defaultCwd: body["defaultCwd"]?.GetValue<string>()
+                        defaultCwd: body["defaultCwd"]?.GetValue<string>(),
+                        displayName: body["displayName"]?.GetValue<string>(),
+                        description: body["description"]?.GetValue<string>()
                     );
                     if (created.MainSessionId is not null)
                         runtime.ChangePresentation(catalog =>
@@ -428,6 +432,8 @@ internal sealed partial class WebUIChannel
                                     or "defaultNode"
                                     or "defaultCwd"
                                     or "inheritable"
+                                    or "displayName"
+                                    or "description"
                                 )
                         )
                         || !new[]
@@ -437,13 +443,17 @@ internal sealed partial class WebUIChannel
                             "defaultNode",
                             "defaultCwd",
                             "inheritable",
+                            "displayName",
+                            "description",
                         }.Any(body.ContainsKey)
                     )
                         throw new InvalidDataException(
-                            "Provide inheritAgent, rules, defaultNode, defaultCwd or inheritable."
+                            "Provide inheritAgent, rules, defaultNode, defaultCwd, inheritable, displayName or description."
                         );
                     if (!sessions.Agents().Contains(agentId))
                         return Results.NotFound(new JsonObject { ["error"] = "Agent not found." });
+                    // Reject an invalid name before any other change is applied.
+                    AgentCatalog.NormalizeDisplayName(body["displayName"]?.GetValue<string>());
                     if (body.ContainsKey("rules"))
                     {
                         var replacement = body["rules"];
@@ -469,6 +479,14 @@ internal sealed partial class WebUIChannel
                                 ? inheritable
                                 : throw new InvalidDataException("inheritable must be a boolean.")
                         );
+                    if (body.ContainsKey("displayName") || body.ContainsKey("description"))
+                        await sessions.SetAgentDescriptionAsync(
+                            agentId,
+                            body.ContainsKey("displayName"),
+                            body["displayName"]?.GetValue<string>(),
+                            body.ContainsKey("description"),
+                            body["description"]?.GetValue<string>()
+                        );
                     if (body.ContainsKey("inheritAgent"))
                         await sessions.SetAgentInheritAsync(
                             agentId,
@@ -481,6 +499,8 @@ internal sealed partial class WebUIChannel
                             ["agent"] = new JsonObject
                             {
                                 ["id"] = agentId,
+                                ["displayName"] = sessions.AgentDisplayName(agentId),
+                                ["description"] = sessions.AgentDescription(agentId),
                                 ["inherit"] = sessions.AgentInherit(agentId),
                                 ["inheritanceChain"] = JsonData.WebNode(
                                     sessions.AgentChain(agentId)

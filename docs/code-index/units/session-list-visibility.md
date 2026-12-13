@@ -23,7 +23,7 @@ The model-facing `session(action:"list")`, the "Recent child sessions" of `sessi
   - `create_session` or `create_child_session` with it as `agentName`;
   - `move_session` with it as `newAgentName`;
   - `skill` list or load with it as `agentName`;
-  - `set_agent_inherit` or `set_agent_rules`.
+  - `set_agent_inherit`, `set_agent_rules` or `update_agent`.
 
   The structural limits of those actions apply: `AgentCatalog.SessionTargetAllowed`, the non-throwing form of `RequireSessionTarget`, for Session placement by delegated Agents, and `RulesTargetAllowed` (strict creator ancestors) for rule replacement. The caller's Agent is always listed. Row session counts are listed Sessions only; `inherits` and `created by` may name an Agent that is not listed.
 - **Probe semantics.** Each probe is a builtin request with target `master` and no paths or Node targets, the same facts discovery builds for builtins. It carries the caller's Agent, Session, current Node and canonical parent (`SourceParent`) and the target's `AuthorizationTarget`. The target argument and, where the tool has one, `action` are known; every other argument stays conditional. Conditional possible allows and `ask` count as possible; a conditional deny alone hides nothing. Every policy layer must leave the probe possible, and external-runtime callers drop tools the runtime can't call.

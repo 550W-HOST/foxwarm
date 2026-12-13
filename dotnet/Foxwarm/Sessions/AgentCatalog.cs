@@ -212,10 +212,14 @@ internal sealed partial class AgentCatalog
         string? preparationName = null,
         bool restoreRetained = false,
         Action<bool>? publication = null,
-        bool unlimitedChildren = false
+        bool unlimitedChildren = false,
+        string? displayName = null,
+        string? description = null
     )
     {
         ValidateName(name);
+        displayName = NormalizeDisplayName(displayName);
+        description = NormalizeDescription(description);
         if (name == "main" && (!restoreRetained || !canonicalLayout))
             throw new InvalidDataException("The main Agent already exists.");
         var directory = SourceDirectory(name);
@@ -281,6 +285,8 @@ internal sealed partial class AgentCatalog
                     || rules is not null
                     || defaultNode is not null
                     || defaultCwd is not null
+                    || displayName is not null
+                    || description is not null
                 )
                     throw new InvalidDataException(
                         "Restoration does not accept metadata overrides."
@@ -325,6 +331,10 @@ internal sealed partial class AgentCatalog
                 initialMetadata["defaultCwd"] = defaultCwd;
             if (inherit is not null)
                 initialMetadata["inherit"] = inherit;
+            if (displayName is not null)
+                initialMetadata["displayName"] = displayName;
+            if (description is not null)
+                initialMetadata["description"] = description;
             // Dot-prefixed preparation is not Agent membership. Persist authority before
             // publishing the final directory so restart cannot discover an unrestricted child.
             if (IdentityEntry(prepared) is not null)

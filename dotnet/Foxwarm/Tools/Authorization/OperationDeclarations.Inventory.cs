@@ -63,6 +63,7 @@ internal static partial class OperationDeclarations
             "builtin:set_agent_rules#primary",
             "builtin:export_agent#primary",
             "builtin:unfreeze_agent#primary",
+            "builtin:update_agent#primary",
             "builtin:session#primary",
             "builtin:set_session_model#primary",
             "builtin:set_session_child_model#primary",

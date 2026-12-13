@@ -207,6 +207,7 @@ internal sealed partial class MessageRouter
             "agent-list" => AgentListAsync(command),
             "agent-create" => AgentCreateAsync(command),
             "agent-inherit" => AgentInheritAsync(command),
+            "agent-update" => AgentUpdateAsync(command),
             "agent-delete" => AgentDeleteAsync(command),
             "skill-list" => SkillListAsync(command),
             "skill-load" => SkillLoadAsync(command),

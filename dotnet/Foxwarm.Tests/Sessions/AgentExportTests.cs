@@ -33,6 +33,82 @@ public sealed class AgentExportTests
         Assert.Equal(4, AgentCatalog.MinimumReaderVersion(catalog.InstallationPath));
     }
 
+    [Fact]
+    public async Task Display_name_and_description_round_trip_through_ctl_and_export()
+    {
+        using var temp = new TempDirectory();
+        var source = Path.Combine(temp.Path, "source");
+        var output = Path.Combine(temp.Path, "export");
+        Directory.CreateDirectory(Path.Combine(source, "state"));
+        await Models(source, new Uri("http://127.0.0.1:9/"));
+        await using (var host = await Host(source))
+        {
+            var manager = host.Sessions;
+            var admin = await manager.CreateNamedAsync("main", "operator", null, null);
+            var tools = new SessionToolExecutor(
+                new WorkspaceTools(manager.AgentDirectory("main")),
+                admin,
+                manager,
+                manager.ToolRegistry
+            );
+            tools.BeginTurn();
+            async Task<JsonNode?> Ctl(string command, JsonObject? values = null) =>
+                await tools.ExecuteAsync(
+                    new JsonObject
+                    {
+                        ["name"] = "ctl",
+                        ["args"] = new JsonObject
+                        {
+                            ["command"] = command,
+                            ["values"] = values ?? new JsonObject(),
+                        },
+                    },
+                    default
+                );
+
+            var created = await Ctl(
+                "agent create writer --display-name @name --description @description --no-create-main-session",
+                new() { ["name"] = " Writer ", ["description"] = "Drafts posts.\nKeeps notes." }
+            );
+            Assert.Null(created.FailureMessage());
+            Assert.Equal("Writer", manager.AgentDisplayName("writer"));
+            Assert.Equal("Drafts posts.\nKeeps notes.", manager.AgentDescription("writer"));
+
+            var updated = await Ctl(
+                "agent update writer --display-name @name",
+                new() { ["name"] = "Blog writer" }
+            );
+            Assert.Null(updated.FailureMessage());
+            Assert.Equal("Blog writer", manager.AgentDisplayName("writer"));
+            Assert.Equal("Drafts posts.\nKeeps notes.", manager.AgentDescription("writer"));
+
+            var rejected = await Ctl(
+                "agent update writer --display-name @name",
+                new() { ["name"] = "Two\nlines" }
+            );
+            Assert.NotNull(rejected.FailureMessage());
+            Assert.Equal("Blog writer", manager.AgentDisplayName("writer"));
+
+            var list = manager.ListAgents(admin);
+            var row = list["agents"]!.AsArray().Single(item => (string?)item!["id"] == "writer")!;
+            Assert.Equal("Blog writer", (string?)row["displayName"]);
+            Assert.Equal("Drafts posts.\nKeeps notes.", (string?)row["description"]);
+            var main = list["agents"]!.AsArray().Single(item => (string?)item!["id"] == "main")!;
+            Assert.False(main.AsObject().ContainsKey("displayName"));
+
+            await manager.SetAgentDescriptionAsync("main", true, "Home", false, null);
+            var cleared = await Ctl("agent update main --display-name @empty", new() { ["empty"] = "" });
+            Assert.Null(cleared.FailureMessage());
+            Assert.Null(manager.AgentDisplayName("main"));
+
+            await manager.ExportAgentAsync("writer", output, false, TimeSpan.Zero, default);
+        }
+        await Models(output, new Uri("http://127.0.0.1:9/"));
+        await using var target = await Host(output);
+        Assert.Equal("Blog writer", target.Sessions.AgentDisplayName("writer"));
+        Assert.Equal("Drafts posts.\nKeeps notes.", target.Sessions.AgentDescription("writer"));
+    }
+
     private static async Task<MainHost> Host(string root)
     {
         var configuration = new ModelConfiguration(

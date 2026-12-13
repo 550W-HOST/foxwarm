@@ -37,7 +37,8 @@ Foxwarm 当前把 **agent** 与 **session** 明确分开：
 /node reject <pending-id>
 /node bootstrap-info
 /agent list
-/agent create <name> [--no-create-main-session]
+/agent create <name> [--no-create-main-session] [--display-name <name>] [--description <text>]
+/agent update <agent> [--display-name <name>] [--description <text>]
 /agent delete <name> [--confirm]
 /agent inherit <agent> [parent-agent]
 /skill list

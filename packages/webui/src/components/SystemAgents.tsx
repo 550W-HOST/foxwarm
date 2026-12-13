@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { Bot, ChevronRight, ExternalLink, Lock, Plus, Save, Trash2 } from 'lucide-react'
 import AgentSettingsFields, { EMPTY_AGENT_SETTINGS, agentSettingsChanges, agentSettingsDirty, agentSettingsDraft, type AgentSettingsDraft } from './AgentSettingsFields'
-import type { AgentSettingsChanges } from '../agentCreation'
+import { agentDisplayName, type AgentSettingsChanges } from '../agentCreation'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
 import { API_BASE_PATH } from '../config'
@@ -18,6 +18,8 @@ import { SessionStateText, sessionShortName } from './SystemSessions'
 export type AgentRegistryEntry = {
   frozenForTransfer?: boolean
   id: string
+  displayName?: string | null
+  description?: string | null
   inherit: string | null
   inheritanceChain: string[]
   /** The Agent that created this one, or null for a top-level Agent. */
@@ -106,14 +108,14 @@ function AgentList({ agents, selectedId, onSelect, onCreateSession }: { agents: 
               {depth ? <span className="h-3 w-2.5 shrink-0 self-start border-b border-l border-fw-border-strong" aria-hidden /> : null}
               <span className={`h-2 w-2 shrink-0 rounded-full ${active ? 'bg-fw-accent' : 'bg-fw-border-strong'}`} aria-hidden />
               <div className="min-w-0 flex-1">
-                <div className="flex min-w-0 items-center gap-1.5"><span className="truncate text-[13px] font-semibold text-fw-text-strong">{agent.id}</span><AgentRulesPill agent={agent} /></div>
+                <div className="flex min-w-0 items-center gap-1.5"><span data-agent-name className="truncate text-[13px] font-semibold text-fw-text-strong" title={agent.description ? `${agent.id}\n${agent.description}` : agent.id}>{agentDisplayName(agent.id, agent)}</span><AgentRulesPill agent={agent} /></div>
                 <div className="mt-0.5 truncate text-[11px] text-fw-text-muted">{[agent.frozenForTransfer ? t('systemAgents.row.frozenForTransfer') : '', agent.inherit ? t('systemAgents.row.memoryFrom', { agent: agent.inherit }) : t('systemAgents.row.ownMemory'), agent.defaultNode ? t('systemAgents.row.startsOn', { node: agent.defaultNode }) : ''].filter(Boolean).join(' · ')}</div>
               </div>
               <div className="shrink-0 text-right text-[11px] tabular-nums text-fw-text-muted">
                 {active ? <div className="font-medium text-fw-accent">{t('systemAgents.row.active', { count: active })}</div> : <div>{t('systemAgents.row.sessions', { count: agent.sessionCount })}</div>}
                 <div>{agent.lastActivity ? formatRelativeTime(agent.lastActivity) : '—'}</div>
               </div>
-              {onCreateSession ? <button type="button" aria-label={t('systemAgents.newSessionFor', { agent: agent.id })} title={t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><Plus className="h-3.5 w-3.5" /></button> : null}
+              {onCreateSession ? <button type="button" aria-label={t('systemAgents.newSessionFor', { agent: agentDisplayName(agent.id, agent) })} title={t('systemAgents.newSession')} onClick={event => { event.stopPropagation(); onCreateSession(agent.id) }} className="rounded-md p-1 text-fw-text-muted opacity-0 hover:bg-fw-surface hover:text-fw-text focus:opacity-100 group-hover:opacity-100"><Plus className="h-3.5 w-3.5" /></button> : null}
             </div>
           </li>
         )
@@ -183,7 +185,7 @@ function AgentSettingsPanel({ agent, agents, nodes, installDefaultNode, onSave, 
   const [error, setError] = useState('')
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [confirm, setConfirm] = useState('')
-  useEffect(() => { setDraft(agentSettingsDraft(agent)); setError(''); setDeleteOpen(false); setConfirm('') }, [agent.id, agent.inherit, agent.defaultNode, agent.defaultCwd])
+  useEffect(() => { setDraft(agentSettingsDraft(agent)); setError(''); setDeleteOpen(false); setConfirm('') }, [agent.id, agent.displayName, agent.description, agent.inherit, agent.defaultNode, agent.defaultCwd])
   const dirty = agentSettingsDirty(draft, agent)
   const run = async (action: () => Promise<void>) => { setSaving(true); setError(''); try { await action() } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) } finally { setSaving(false) } }
   return (
@@ -250,7 +252,11 @@ function AgentInspector({ agent, props }: { agent: AgentRegistryEntry; props: Sy
       <header className="border-b border-fw-border-muted px-4 pt-4">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="truncate text-base font-semibold text-fw-text-strong">{agent.id}</h2>
+            <h2 className="flex min-w-0 items-baseline gap-2 text-base font-semibold text-fw-text-strong">
+              <span className="truncate" data-agent-inspector-name>{agentDisplayName(agent.id, agent)}</span>
+              {agent.displayName ? <span className="shrink-0 font-mono text-xs font-normal text-fw-text-muted" data-agent-inspector-id>{agent.id}</span> : null}
+            </h2>
+            {agent.description ? <p data-agent-inspector-description className="mt-1 whitespace-pre-line text-xs leading-5 text-fw-text">{agent.description}</p> : null}
             <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-fw-text-muted">
               <span>{agent.inherit ? rich('systemAgents.inspector.memoryFrom', { agent: <span className="text-fw-text-strong">{agent.inherit}</span> }) : t('systemAgents.inspector.ownMemory')}</span>
               {agent.createdBy ? <span>{rich('systemAgents.inspector.createdBy', { agent: <span className="text-fw-text-strong">{agent.createdBy}</span> })}</span> : null}
