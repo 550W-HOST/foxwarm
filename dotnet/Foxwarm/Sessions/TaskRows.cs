@@ -85,7 +85,7 @@ internal interface ITaskRows
     /// Matching Tasks with id, title, status, parentTaskId, createdByKind, createdBySessionId,
     /// ownerSessionId and updatedAt, most recently updated first, then by ID.
     /// </summary>
-    List<JsonObject> List(TaskListFilter filter, int limit);
+    List<JsonObject> List(TaskListFilter filter, int limit, int offset = 0);
     int Count(TaskListFilter filter);
 
     /// <summary>Child Tasks with id, title, status and ownerSessionId, by creation time and ID.</summary>

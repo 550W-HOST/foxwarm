@@ -190,12 +190,13 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
             return Query($"SELECT id,title,createdByKind,createdBySessionId FROM tasks WHERE {Where(filter)} ORDER BY createdAt,id", null, null, filter);
         }
 
-        public List<JsonObject> List(TaskListFilter filter, int limit) =>
+        public List<JsonObject> List(TaskListFilter filter, int limit, int offset = 0) =>
             Query(
-                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {Where(filter)} ORDER BY updatedAt DESC,id LIMIT $limit",
+                $"SELECT id,title,status,parentTaskId,createdByKind,createdBySessionId,ownerSessionId,updatedAt FROM tasks WHERE {Where(filter)} ORDER BY updatedAt DESC,id LIMIT $limit OFFSET $offset",
                 limit,
                 null,
-                filter
+                filter,
+                offset
             );
 
         public int Count(TaskListFilter filter) =>
@@ -240,7 +241,8 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
             string sql,
             int? limit,
             string? id,
-            TaskListFilter? filter = null
+            TaskListFilter? filter = null,
+            int? offset = null
         )
         {
             using var cmd = db.CreateCommand();
@@ -248,6 +250,8 @@ internal sealed class SqliteTaskRowStore(string root) : ITaskRowStore
             Bind(cmd, id, filter);
             if (limit is not null)
                 Add(cmd, "$limit", limit.Value);
+            if (offset is not null)
+                Add(cmd, "$offset", offset.Value);
             using var r = cmd.ExecuteReader();
             var result = new List<JsonObject>();
             while (r.Read())

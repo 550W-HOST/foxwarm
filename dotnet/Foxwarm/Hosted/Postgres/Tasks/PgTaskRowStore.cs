@@ -149,14 +149,14 @@ internal sealed class PgTaskRowStore(TenantDb database) : ITaskRowStore
             """
         );
 
-        public List<JsonObject> List(TaskListFilter filter, int limit) => Query(
+        public List<JsonObject> List(TaskListFilter filter, int limit, int offset = 0) => Query(
             """
             SELECT id, title, status, "parentTaskId", "createdByKind", "createdBySessionId", "ownerSessionId", "updatedAt"
             FROM tasks
             """
                 + " " + ListPredicate + " "
-                + """ORDER BY "updatedAt" DESC NULLS LAST, id ASC NULLS FIRST LIMIT $4""",
-            filter.Status, filter.ScopeIds?.ToArray(), filter.OwnedOnly, limit
+                + """ORDER BY "updatedAt" DESC NULLS LAST, id ASC NULLS FIRST LIMIT $4 OFFSET $5""",
+            filter.Status, filter.ScopeIds?.ToArray(), filter.OwnedOnly, limit, offset
         );
 
         public int Count(TaskListFilter filter) =>

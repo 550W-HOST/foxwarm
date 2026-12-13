@@ -86,7 +86,8 @@ internal interface ISessionCatalogStore : IDisposable
     Task<bool> SetLastReplyExcerptIfNullAsync(string id, string excerpt);
     (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
         string id,
-        int limit
+        int limit,
+        int offset = 0
     );
     HashSet<string> FilterDescendants(string id, string[] candidates);
     Dictionary<string, int> BusyDescendants(string[] roots, string[] busy);

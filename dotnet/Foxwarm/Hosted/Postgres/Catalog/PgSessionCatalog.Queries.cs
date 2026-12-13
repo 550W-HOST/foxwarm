@@ -544,7 +544,8 @@ internal sealed partial class PgSessionCatalog
 
     public (JsonObject Summary, JsonObject[] Rows, long CostCount) Descendants(
         string id,
-        int limit
+        int limit,
+        int offset = 0
     )
     {
         var summary = new JsonObject
@@ -566,25 +567,32 @@ internal sealed partial class PgSessionCatalog
                 (sum(c.cached_tokens) OVER())::bigint cachedTokens,(sum(c.input_tokens) OVER())::bigint inputTokens,(sum(c.output_tokens) OVER())::bigint outputTokens,
                 sum(c.cost) OVER() costTotal,count(c.cost) OVER() costCount
                 FROM session_catalog c JOIN subtree s ON s.session_id=c.session_id WHERE c.session_id<>$1)
-                SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputTokens,costTotal,costCount FROM descendants ORDER BY recent_rank,session_id LIMIT $2
+                SELECT {Columns},total,busyTotal,queuedTotal,cachedTokens,inputTokens,outputTokens,costTotal,costCount FROM descendants ORDER BY recent_rank,session_id LIMIT $2 OFFSET $3
                 """;
         var keys = summary.Select(pair => pair.Key).ToArray();
         using (ReadGate())
             return Read(tx =>
             {
-                using var command = Command(tx, sql, id, (long)limit);
-                using var reader = command.ExecuteReader();
                 var rows = new List<JsonObject>();
                 long costCount = 0;
-                while (reader.Read())
+                void ReadPage(int take, int skip, bool summaryOnly = false)
                 {
-                    rows.Add(ReadRow(reader));
+                    using var command = Command(tx, sql, id, (long)take, (long)skip);
+                    using var reader = command.ExecuteReader();
+                    if (!reader.Read())
+                        return;
                     for (var index = 0; index < keys.Length; index++)
                         summary[keys[index]] = reader.GetInt64(index + 5);
                     costCount = reader.GetInt64(12);
                     if (costCount > 0)
                         summary["cost"] = reader.GetDouble(11);
+                    if (!summaryOnly)
+                        do { rows.Add(ReadRow(reader)); } while (reader.Read());
                 }
+                ReadPage(limit, offset);
+                // The aggregate travels on every result row, even for a one-row lookup.
+                if (rows.Count == 0 && offset > 0)
+                    ReadPage(1, 0, summaryOnly: true);
                 return (summary, rows.ToArray(), costCount);
             });
     }

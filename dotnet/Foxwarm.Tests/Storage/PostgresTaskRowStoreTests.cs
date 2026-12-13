@@ -211,6 +211,7 @@ public sealed class PostgresTaskRowStoreTests
             new[]
             {
                 new JsonArray(rows.List(new TaskListFilter(null, null, false), 10).ToArray()).ToJsonString(),
+                new JsonArray(rows.List(new TaskListFilter("active", null, false), 1, 1).ToArray()).ToJsonString(),
                 new JsonArray(rows.ActiveTasks().ToArray()).ToJsonString(),
                 new JsonArray(rows.Children("parent", 10).ToArray()).ToJsonString(),
                 new JsonArray(rows.LatestNotes("parent", 10).ToArray()).ToJsonString(),

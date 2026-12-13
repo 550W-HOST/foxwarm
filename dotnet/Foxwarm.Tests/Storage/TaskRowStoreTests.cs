@@ -299,10 +299,11 @@ public sealed class TaskRowStoreTests
                 .Select(row => (JsonObject)row.DeepClone())
                 .ToList();
 
-        public List<JsonObject> List(TaskListFilter filter, int limit) =>
+        public List<JsonObject> List(TaskListFilter filter, int limit, int offset = 0) =>
             Matching(filter)
                 .OrderByDescending(row => row["updatedAt"]!.GetValue<long>())
                 .ThenBy(row => Text(row, "id"), StringComparer.Ordinal)
+                .Skip(offset)
                 .Take(limit)
                 .Select(row =>
                     Project(

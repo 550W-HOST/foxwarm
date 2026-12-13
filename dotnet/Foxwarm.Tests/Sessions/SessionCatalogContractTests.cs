@@ -387,6 +387,11 @@ public abstract class SessionCatalogContractTests(ITestOutputHelper output)
         Assert.Equal(4, descendants.Summary["total"]!.GetValue<long>());
         Assert.Equal(3, descendants.CostCount);
         Assert.Equal(["unknown", "other"], Ids(descendants.Rows));
+        Assert.Equal(["other"], Ids(catalog.Descendants("root", 1, 1).Rows));
+        var pastEnd = catalog.Descendants("root", 1, 4);
+        Assert.Empty(pastEnd.Rows);
+        Assert.True(JsonNode.DeepEquals(descendants.Summary, pastEnd.Summary));
+        Assert.Equal(descendants.CostCount, pastEnd.CostCount);
         catalog.RemoveForDeletion("priced");
         Assert.Equal(.25, SessionCatalog.Number(catalog.Summary()["cost"]));
         catalog.RemoveForDeletion("other");

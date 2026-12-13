@@ -22,6 +22,8 @@ Files: `dotnet/Foxwarm/Hosted/Postgres/Catalog/PgSessionCatalog.cs`, `dotnet/Fox
 - **Keys PostgreSQL can't hold.** Text can't contain NUL. A lookup key containing one names no row, which is what SQLite answers for it.
 - **Migration.** Migration from earlier catalog layouts and TypeScript evidence stays file-only. `Exists` is always true, and `OpenIdentityRecovery` has nothing to open.
 
+`Descendants` pages by recent rank and Session ID. Window aggregates cover the whole subtree before offset and limit. An offset beyond the end still returns that summary by reading the first row in the same transaction.
+
 ### D-hosted-catalog-revision
 
 **Approved plan (2026-11-26, catalog row).** `Revision` is a per-tenant counter, `catalog_revision`, raised in every catalog write transaction. It rises exactly when the file catalog raises its revision: always for authority publication, rename, identity rewrite, deletion and seeding, only on a real change for presentation mutations and `RenameIfUnnamed`. The value reported is this store instance's identity plus the counter, so a cursor issued by an earlier process never applies. A lost `COMMIT` is resolved by checking the counter for the written value. `Changed` stays in-process, because the tenant has a single owner.
