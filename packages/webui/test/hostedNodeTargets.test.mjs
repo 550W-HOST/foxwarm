@@ -30,6 +30,18 @@ test('launchers start from the Session Node, then master, then the first Node of
   assert.equal(defaultNodeTarget(nodes, null, 'vscode-pty'), 'sandbox/svc')
 })
 
+test('without master and without a Node that can host a terminal there is no default, never master', async () => {
+  const { nodeMayOffer } = await loadTypeScriptModule('../src/nodeTargets.ts')
+  const node = (id, services, online = true) => ({ id, type: 'fixture', displayName: id, online, availability: online ? 'ready' : 'offline', services })
+  assert.equal(defaultNodeTarget([], null, 'vscode-pty'), null)
+  assert.equal(defaultNodeTarget([node('fs/only', { 'vscode-fs': 1 })], null, 'vscode-pty'), null)
+  // An offline Node is still the default: its own offline status explains why it can't open yet.
+  assert.equal(defaultNodeTarget([node('fs/only', { 'vscode-fs': 1 }), node('sandbox/down', {}, false)], null, 'vscode-pty'), 'sandbox/down')
+  assert.equal(nodeMayOffer(node('sandbox/down', {}, false), 'vscode-pty'), true)
+  assert.equal(nodeMayOffer(node('fs/only', { 'vscode-fs': 1 }), 'vscode-pty'), false)
+  assert.equal(nodeMayOffer({ id: 'x', displayName: 'x', online: false, services: {}, pending: true }, 'vscode-pty'), false)
+})
+
 test('Code roots without master folders mark a runtime whose Code serves only Nodes', async () => {
   const { codeRootsHaveMaster } = await loadTypeScriptModule('../src/vscodeWeb.ts')
   assert.equal(codeRootsHaveMaster({ version: 1, roots: {}, configFiles: null }), false)

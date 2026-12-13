@@ -149,11 +149,22 @@ export function formatNodeTargetLabel(node: WebUiNodeTarget, service: NodeTarget
   return t('workbench.nodeTarget.online', { name })
 }
 /**
- * The Node a launcher starts from: the Session's Node, else master where the runtime lists it,
- * else the first Node offering the service (a runtime without master has no default).
+ * Whether a listed Node offers the service now or once it is back: an online Node that offers it,
+ * or a Node that is offline or needs an update, whose own status explains why it can't yet.
  */
-export function defaultNodeTarget(nodes: readonly WebUiNodeTarget[], currentNode: string | null | undefined, service: NodeTargetService): string {
+export function nodeMayOffer(node: WebUiNodeTarget, service: NodeTargetService): boolean {
+  if (node.pending || node.unavailable) return false
+  if (!node.online || node.protocolStatus === 'upgrade-required') return true
+  return Number(node.services[service] || 0) >= 1
+}
+
+/**
+ * The Node a launcher starts from: the Session's Node, else master where the runtime lists it,
+ * else the first Node offering the service, else the first that may offer it once it is back.
+ * Null when no listed Node can: a runtime without master has no default.
+ */
+export function defaultNodeTarget(nodes: readonly WebUiNodeTarget[], currentNode: string | null | undefined, service: NodeTargetService): string | null {
   if (currentNode) return currentNode
   if (nodes.some(node => node.id === 'master')) return 'master'
-  return nodes.find(node => getNodeTargetAvailability(node, service).available)?.id ?? 'master'
+  return (nodes.find(node => getNodeTargetAvailability(node, service).available) ?? nodes.find(node => nodeMayOffer(node, service)))?.id ?? null
 }

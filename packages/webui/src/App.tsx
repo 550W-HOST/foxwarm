@@ -36,7 +36,7 @@ import { createWorkbenchId, findPaneBelow, findPaneContainingTab, findPaneNode, 
 import { AGENT_FILES_WORKSPACE, codeWorkspaceKey, type CodeFolderTarget } from '../../shared/src/codeFileTarget'
 import { codeTitle, codeRootsHaveMaster, makeVscodeWebUrl, normalizeCodePath, readCodeOpenInNewWindowPreference, readCodeWorkspaceNodePreference, readCodeWorkspacePathPreference, resolveSessionCodeTarget, resolveToolCodeFileTarget, codeTabId, writeCodeOpenInNewWindowPreference, writeCodeWorkspaceNodePreference, writeCodeWorkspacePathPreference, type CodeCommitTarget, type CodeFileRequest, type CodeOpenRequest } from './vscodeWeb'
 import { buildAgentCreationBody, buildSessionCreationBody, type AgentSettingsChanges, type AgentSummary, type SessionRuntimeSelection } from './agentCreation'
-import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
+import { defaultNodeTarget, getNodeTargetAvailability, missingNodeTarget, nodeMayOffer, normalizeNodeId, parseWebUiNodeTargets, type WebUiNodeTarget } from './nodeTargets'
 import { findTerminalForTarget, normalizeTerminalTarget } from './terminalTarget'
 import type { TerminalListOptions } from './components/TerminalList'
 import type { NodesMenuOptions } from './components/NodesMenu'
@@ -540,6 +540,12 @@ function App() {
     : (nodeOnlyTargets.find(node => getNodeTargetAvailability(node, 'vscode-fs').available) ?? nodeOnlyTargets[0])?.id ?? codeNodeId
   // The first directory load has completed or failed: until then a Node missing from it is loading, not unavailable.
   const [nodeTargetsLoaded, setNodeTargetsLoaded] = useState(false)
+  // A launch without a chosen Node starts on the Session's Node, else on master once the runtime
+  // is known to offer it; a runtime without master has no default.
+  const sessionTargetNode = (currentNode?: string | null): string | null => currentNode || (codeMasterState === true ? 'master' : null)
+  // Without master a terminal needs a Node; when none listed can host one, terminal entries say how to get one.
+  const noTerminalNode = codeMasterState === false && nodeTargetsLoaded && !nodeTargetsError
+    && !nodeTargets.some(node => nodeMayOffer(node, 'vscode-pty'))
 
 
   const tabsById = useWorkbenchStore((state) => state.tabsById)
@@ -581,6 +587,8 @@ function App() {
   const focusedActiveTab = focusedActiveTabId ? (tabsById[focusedActiveTabId] || null) : null
   for (const tab of allTabs) {
     if (tab.type !== 'vscode') continue
+    // A restored master tab starts only once master is known to be offered; otherwise it is closed.
+    if (tab.nodeId === 'master' && codeMasterState !== true) continue
     let frame = codeFrames.get(codeWorkspaceKey(tab))
     if (!frame) {
       frame = createCodeFrame(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, tab, { embedded: true }).toString())
@@ -874,10 +882,11 @@ function App() {
     return undefined
   }, [])
 
-  // A Code tab for master can only have been restored from an earlier layout.
+  // A Code or terminal tab for master can only have been restored from an earlier layout. Terminal
+  // tabs of older layouts may name no Node, which meant master.
   useEffect(() => {
     if (codeMaster) return
-    const tab = allTabs.find(item => item.type === 'vscode' && item.nodeId === 'master')
+    const tab = allTabs.find(item => item.type === 'vscode' ? item.nodeId === 'master' : item.type === 'terminal' && normalizeNodeId(item.nodeId) === 'master')
     if (tab) void closeWorkbenchTab(tab.id)
   }, [codeMaster, allTabs])
 
@@ -1078,6 +1087,7 @@ function App() {
   }
 
   const openCodeFile = (request: CodeFileRequest, workspaceTarget: CodeFolderTarget) => {
+    if (!codeMaster && request.nodeId === 'master') return
     const cwd = codeWorkspaceKey(workspaceTarget) === codeWorkspaceKey(request) ? workspaceTarget.path : undefined
     const target: CodeFolderTarget = { ...request, path: cwd && (request.path === cwd || request.path.startsWith(cwd.replace(/\/$/, '') + '/')) ? cwd : request.path.slice(0, request.path.lastIndexOf('/')) || '/' }
     const openFile = { ...request, cwd }
@@ -1092,6 +1102,7 @@ function App() {
   }
 
   const openCodeCommit = async (target: CodeCommitTarget): Promise<void> => {
+    if (!codeMaster && target.nodeId === 'master') throw new Error(t('chat.codeLaunch.chooseNode'))
     if (codeOpenInNewWindow) {
       // With noopener, window.open returns null even when the window opens.
       const opened = window.open(makeVscodeWebUrl(API_BASE_PATH, window.location.origin, target, { openCommit: target }).toString(), '_blank')
@@ -1296,7 +1307,10 @@ function App() {
       return
     }
 
+    // A runtime without master never starts a terminal there, named or defaulted.
+    if (!options?.nodeId && codeMasterState !== true) return
     const target = normalizeTerminalTarget({ nodeId: options?.nodeId, cwd: options?.path })
+    if (!codeMaster && target.nodeId === 'master') return
     const nodeId = target.nodeId
     const path = target.cwd
 
@@ -1351,6 +1365,7 @@ function App() {
     onNodesChanged: fetchNodeTargets,
     onOpenAllNodes: () => openNodesTab(),
     active: focusedActiveTab?.type === 'vscode' || focusedActiveTab?.type === 'terminal',
+    noTerminalNode,
   }
 
   const closeTerminalTabsFor = (terminalId: string) => {
@@ -1360,13 +1375,19 @@ function App() {
     })
   }
 
-  const statusTerminalTarget = normalizeTerminalTarget(focusedActiveTab?.type === 'terminal'
-    ? focusedActiveTab
-    : focusedActiveTab?.type === 'vscode'
-      ? { nodeId: focusedActiveTab.nodeId, cwd: focusedActiveTab.path }
-      : { nodeId: currentContextSessionRecord?.currentNode ?? undefined, cwd: currentContextSessionRecord?.cwd || '/' })
+  // The panel's terminal follows the focused terminal or Code tab, else the Session; without a
+  // Session Node or master it uses the first Node that can host one, and there may be none.
+  const statusTerminalNode = focusedActiveTab?.type === 'terminal' || focusedActiveTab?.type === 'vscode'
+    ? focusedActiveTab.nodeId
+    : sessionTargetNode(currentContextSessionRecord?.currentNode) ?? defaultNodeTarget(nodeTargets, null, 'vscode-pty')
+  const statusTerminalTarget = statusTerminalNode || focusedActiveTab?.type === 'terminal'
+    ? normalizeTerminalTarget(focusedActiveTab?.type === 'terminal'
+      ? focusedActiveTab
+      : { nodeId: statusTerminalNode ?? undefined, cwd: focusedActiveTab?.type === 'vscode' ? focusedActiveTab.path : currentContextSessionRecord?.cwd || '/' })
+    : null
   const statusTerminalBelow = focusedPaneId ? findPaneBelow(root, focusedPaneId) : null
   const statusTerminalTab = focusedActiveTab?.type === 'terminal' ? focusedActiveTab
+    : !statusTerminalTarget ? null
     : (statusTerminalBelow ? getTerminalTabInPane(statusTerminalBelow.id, { nodeId: statusTerminalTarget.nodeId, path: statusTerminalTarget.cwd }) : null)
       || findTerminalForTarget(allTabs.filter((tab): tab is Extract<WorkbenchTab, { type: 'terminal' }> => tab.type === 'terminal'), statusTerminalTarget)
   const statusTerminalPane = statusTerminalTab ? findPaneContainingTab(root, statusTerminalTab.id) : null
@@ -1395,6 +1416,7 @@ function App() {
       }
       return
     }
+    if (!statusTerminalTarget) return
     // The panel shows a detached terminal of the same target again before starting another.
     const detached = activeTerminals?.find((terminal) => (
       !allTabs.some((tab) => tab.type === 'terminal' && tab.terminalId === terminal.id)
@@ -1467,7 +1489,7 @@ function App() {
       const popupTarget: FoxwarmPopupTarget = targetTab.type === 'chat'
         ? { kind: 'chat', sessionId: targetTab.sessionId, title: targetTab.title }
         : targetTab.type === 'terminal'
-          ? { kind: 'terminal', terminalId: targetTab.terminalId!, title: targetTab.title }
+          ? { kind: 'terminal', terminalId: targetTab.terminalId!, ...(targetTab.nodeId ? { nodeId: targetTab.nodeId } : {}), title: targetTab.title }
           : targetTab.type === 'tasks'
             ? { kind: 'tasks' }
           : targetTab.type === 'proposals'
@@ -1583,9 +1605,9 @@ function App() {
           ...current,
           createMode: undefined,
           terminalId: terminal.id,
-          nodeId: terminal.nodeId || 'master',
+          nodeId: terminal.nodeId || current.nodeId,
           cwd: terminal.cwd,
-          title: formatTerminalTabTitle(terminal.cwd, terminal.nodeId || 'master'),
+          title: formatTerminalTabTitle(terminal.cwd, terminal.nodeId || current.nodeId),
         }
       : current)
     navigateToTab(draftTabId)
@@ -1820,7 +1842,7 @@ function App() {
           sessionDisplayName={sessionRecord?.displayName}
           onBack={onBack}
           onNewSession={async () => { try { await handleCreateSession(sessionRecord?.agent || 'main') } catch (error) { window.alert(`Failed to create session: ${error instanceof Error ? error.message : String(error)}`) } }}
-          onOpenTerminal={isMobile && nodeTargets.some(node => node.id === (sessionRecord?.currentNode || 'master') && getNodeTargetAvailability(node, 'vscode-pty').available) ? () => openTerminalTab({ nodeId: sessionRecord?.currentNode || 'master', path: sessionRecord?.cwd || '/', sourcePaneId }) : undefined}
+          onOpenTerminal={isMobile && nodeTargets.some(node => node.id === sessionTargetNode(sessionRecord?.currentNode) && getNodeTargetAvailability(node, 'vscode-pty').available) ? () => openTerminalTab({ nodeId: sessionTargetNode(sessionRecord?.currentNode) ?? undefined, path: sessionRecord?.cwd || '/', sourcePaneId }) : undefined}
           onOpenCode={codeMaster || sessionRecord?.currentNode && sessionRecord.currentNode !== 'master' ? () => openCode(resolveSessionCodeTarget(sessionRecord?.currentNode, sessionRecord?.cwd)) : undefined}
           onOpenCodeFile={(filePath, lines, target) => {
             const request = target
@@ -1936,6 +1958,9 @@ function App() {
     if (tab.type === 'vscode') {
       return <VscodeWebFrameHost frame={codeFrames.get(codeWorkspaceKey(tab))!} nodeId={tab.nodeId} title={codeTitle(tab)} />
     }
+
+    // A restored tab for master connects only once master is known to be offered; otherwise it is closed.
+    if (normalizeNodeId(tab.nodeId) === 'master' && codeMasterState !== true) return <LazyViewFallback label="Loading terminal…" />
 
     return (
       <Suspense fallback={<LazyViewFallback label="Loading terminal…" />}>
@@ -2385,8 +2410,12 @@ function App() {
           onCodeNodeChange={updateCodeNodeId}
           onCodePathChange={updateCodePath}
           onCodeOpenInNewWindowChange={updateCodeOpenInNewWindow}
-          onCreateTerminalTab={(options) => openTerminalTab({ nodeId: options?.nodeId || defaultNodeTarget(nodeTargets, currentContextSessionRecord?.currentNode, 'vscode-pty'), path: options?.path || currentContextSessionRecord?.cwd || '/' })}
+          onCreateTerminalTab={(options) => {
+            const nodeId = options?.nodeId || defaultNodeTarget(nodeTargets, sessionTargetNode(currentContextSessionRecord?.currentNode), 'vscode-pty')
+            if (nodeId) openTerminalTab({ nodeId, path: options?.path || currentContextSessionRecord?.cwd || '/' })
+          }}
           terminalList={terminalListOptions}
+          noTerminalNode={noTerminalNode}
           onCreateAgent={handleCreateAgent}
           onCreateSession={handleCreateSession}
           idleNotificationModes={idleNotificationModes}
@@ -2492,6 +2521,7 @@ function App() {
         <WorkbenchStatusBar running={busyCount} sessions={sessions} nodes={nodeTargets}
           onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
           onToggleTerminal={toggleTerminalPanel} terminalVisible={statusTerminalVisible}
+          terminalNotice={!statusTerminalTab && !statusTerminalTarget && noTerminalNode ? t('workbench.terminal.noNode') : undefined}
           currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
           currentSession={focusedActiveTab?.type === 'chat' ? currentContextSessionRecord : undefined}
           onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}

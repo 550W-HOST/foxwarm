@@ -46,6 +46,7 @@ export default {
   'workbench.status.showTerminal': 'Show the terminal panel below the tabs',
   'workbench.status.toggleTerminal': 'Toggle terminal panel',
   'workbench.status.terminalPanel': 'Terminal panel',
+  'workbench.terminal.noNode': 'No Node can open a terminal yet. Ask the agent to create a sandbox, or connect a computer in Nodes.',
   'workbench.status.runningTitle': 'Running sessions: {count}',
   'workbench.status.running': 'Running',
   'workbench.status.waitingTitle': 'Waiting in loaded sessions: {count}',

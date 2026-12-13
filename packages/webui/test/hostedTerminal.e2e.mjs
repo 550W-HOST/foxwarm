@@ -1,0 +1,184 @@
+// A hosted tenant's original App without master: with no Node, terminal entries say how to get
+// one, and a terminal tab for master kept from an earlier layout closes without reconnecting.
+// Once a sandbox-like Provider Node is granted, the same entry opens a terminal there. No request
+// of the whole run targets master.
+// Needs the hosted fixtures (FOXWARM_TEST_PG_PREFIX, FOXWARM_TEST_VERSITYGW), a Debug build of
+// Main with the current WebUI, and Chromium. FOXWARM_E2E_SCREENSHOT_DIR keeps the screenshots.
+import testEnvironment from '../../../scripts/test/test-process-env.cjs'
+testEnvironment.initializeTestEnvironment()
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { join, resolve } from 'node:path'
+import puppeteer from 'puppeteer-core'
+import { processEnvironment } from '../../../deploy/hosted/drills/env-process.mjs'
+import { until } from './mainHostFixture.mjs'
+import { waitForWebUiReady } from './webuiReadiness.mjs'
+import { catalog } from './i18nCatalog.mjs'
+
+const repo = resolve(new URL('../../..', import.meta.url).pathname)
+const build = join(repo, 'dotnet/Foxwarm/bin/Debug/net10.0')
+const missing = !process.env.FOXWARM_TEST_PG_PREFIX || !process.env.FOXWARM_TEST_VERSITYGW ? 'Needs FOXWARM_TEST_PG_PREFIX and FOXWARM_TEST_VERSITYGW.' : false
+// CI sets FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED where the fixtures are provisioned: missing ones fail there.
+if (missing && process.env.FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED) throw new Error(missing)
+const shots = process.env.FOXWARM_E2E_SCREENSHOT_DIR
+const workbench = { en: await catalog('workbench'), 'zh-CN': await catalog('workbench', 'zh-CN') }
+const sidebar = { en: await catalog('sidebar'), 'zh-CN': await catalog('sidebar', 'zh-CN') }
+const node = 'sandbox/svc'
+const WORKBENCH_STATE = 'foxwarm_workbench_state_v4'
+
+/** Whether a browser request names master as a terminal or Code target, by name or by default. */
+function targetsMaster(request, oldTerminalId) {
+  const url = new URL(request.url())
+  if (url.searchParams.get('nodeId') === 'master') return true
+  if (url.pathname.endsWith('/api/terminals') && request.method() === 'POST') {
+    const body = JSON.parse(request.postData() || '{}')
+    return !body.nodeId || body.nodeId === 'master'
+  }
+  return url.pathname.endsWith('/api/terminals/' + encodeURIComponent(oldTerminalId))
+}
+
+test('hosted terminal entries without a Node, then with a sandbox Node, never target master', { skip: missing, timeout: 300_000 }, async () => {
+  const root = await mkdtemp(join(process.env.TMPDIR || '/tmp', 'fw-hosted-terminal-'))
+  await mkdir(join(root, 'provider'), { recursive: true })
+  const provider = {
+    type: 'executable', command: 'python3', tenancy: 'per-tenant', timeoutSeconds: 10,
+    args: [join(repo, 'dotnet/Foxwarm.Tests/Tools/Fixtures/node-provider-services.py'), join(root, 'provider'), 'per-tenant'],
+  }
+  const env = await processEnvironment({ binary: join(build, 'Foxwarm'), deploymentExtra: 'nodeProviders:\n  sandbox: ' + JSON.stringify(provider) })
+  let browser
+  try {
+    await env.setup()
+    // A freshly approved tenant: the deployment has a sandbox Provider, but the tenant has no grant yet.
+    await env.sql(`WITH t AS (INSERT INTO tenants(name,limits) VALUES ('${env.tenant}', '{"requestBurst":60}') RETURNING tenant_id)
+      INSERT INTO tenant_leases(tenant_id) SELECT tenant_id FROM t;
+      INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'127.0.0.1','primary' FROM tenants WHERE name='${env.tenant}';
+      INSERT INTO tenant_hostnames(tenant_id,hostname,kind) SELECT tenant_id,'127.0.0.11','custom' FROM tenants WHERE name='${env.tenant}'`)
+    await env.start('r1')
+    const origin = env.replicaUrl('r1')
+    await until(async () => (await fetch(origin + '/api/sessions').catch(() => null))?.status === 401, 'the tenant activates', 60_000)
+    const token = (await env.token()).stdout.trim()
+    const api = async (method, path, body) => {
+      const response = await fetch(origin + path, { method, headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+      return { status: response.status, body: await response.json().catch(() => ({})) }
+    }
+    assert.deepEqual((await api('GET', '/api/nodes')).body.nodes, [])
+    const models = JSON.stringify({ default: 'mock/wire', providers: { mock: { providerType: 'openai-responses', apiKey: 'synthetic', baseUrl: env.modelBaseUrl, models: ['wire'] } } }, null, 2) + '\n'
+    assert.equal((await api('POST', '/api/setup/models', { yaml: models })).status, 200)
+
+    browser = await puppeteer.launch({ executablePath: process.env.FOXWARM_E2E_CHROMIUM || process.env.FOXWARM_CHROMIUM || '/usr/bin/chromium', headless: true, args: ['--no-sandbox', '--disable-dev-shm-usage'], userDataDir: join(root, 'browser') })
+    const page = await browser.newPage(); await page.setViewport({ width: 1280, height: 800 })
+    const errors = []; page.on('pageerror', error => errors.push(error.message))
+    const oldTerminalId = 'old-master-terminal'
+    const masterRequests = []
+    page.on('request', request => { if (targetsMaster(request, oldTerminalId)) masterRequests.push(request.method() + ' ' + request.url()) })
+    const shot = async (name, clip) => {
+      if (shots) await page.screenshot({ path: join(shots, name), captureBeyondViewport: false, ...(clip ? { clip } : {}) })
+    }
+
+    await page.goto(origin, { waitUntil: 'networkidle0' })
+    await page.waitForSelector('input[type="password"]'); await page.type('input[type="password"]', token); await page.click('button[type="submit"]')
+    await waitForWebUiReady(page)
+    await page.waitForSelector('[data-mode-choice]')
+    await page.click('[data-mode-option="full"]')
+    await page.click('[data-mode-choice-continue]')
+    await page.waitForSelector('[data-mode-choice]', { hidden: true })
+
+    // The reported state: terminal tabs for master kept from an earlier layout, one still creating
+    // its terminal and one attached to a master terminal by ID, from a layout that named no Node.
+    await page.evaluate((key, terminalId) => {
+      const tabsById = {
+        'terminal-draft:old': { id: 'terminal-draft:old', type: 'terminal', nodeId: 'master', cwd: '/', createMode: 'new', title: '/' },
+        ['terminal:' + terminalId]: { id: 'terminal:' + terminalId, type: 'terminal', terminalId, cwd: '/', title: '/' },
+      }
+      const root = { id: 'pane-old', kind: 'pane', tabIds: Object.keys(tabsById), activeTabId: 'terminal-draft:old', collapsed: false }
+      localStorage.setItem(key, JSON.stringify({ state: { version: 4, tabsById, root, focusedPaneId: root.id, recentPaneIds: [root.id] }, version: 1 }))
+    }, WORKBENCH_STATE, oldTerminalId)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+    await page.waitForFunction(() => !document.querySelector('[data-tab-id^="terminal"]'))
+    await until(async () => page.evaluate(key => !Object.keys(JSON.parse(localStorage.getItem(key) || '{}').state?.tabsById || {}).some(id => id.startsWith('terminal')), WORKBENCH_STATE), 'the master terminal tabs closed', 10_000)
+
+    // The status bar's terminal panel entry explains how to get a Node instead of opening master.
+    const statusTerminal = '[data-workbench-status-bar] [data-status-terminal-panel]'
+    const showNotice = async () => {
+      await page.click(statusTerminal)
+      await page.waitForSelector('[data-workbench-status-popup] [data-status-terminal-no-node]')
+    }
+    await showNotice()
+    assert.equal(await page.$eval('[data-status-terminal-no-node]', el => el.textContent), workbench.en.text('workbench.terminal.noNode'))
+    assert.equal(await page.$('[data-tab-id^="terminal"]'), null)
+    const popupClip = async () => {
+      const box = await page.$eval('[data-workbench-status-popup]', el => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } })
+      const bar = await page.$eval('[data-workbench-status-bar]', el => el.getBoundingClientRect().bottom)
+      return { x: 0, y: Math.max(0, box.y - 16), width: Math.min(1280, box.x + box.width + 120), height: bar - Math.max(0, box.y - 16) + 4 }
+    }
+    await shot('hosted-terminal-no-node-status-en.png', await popupClip())
+    await page.keyboard.press('Escape')
+
+    // The Nodes menu lists no Node and says the same.
+    await page.click('[data-sidebar-nav="nodes"]')
+    await page.waitForSelector('[data-nodes-popover] [data-terminal-no-node]')
+    assert.equal(await page.$('[data-nodes-row]'), null)
+    await shot('hosted-terminal-no-node-nodes-en.png')
+    await page.keyboard.press('Escape')
+
+    // The same in Chinese.
+    await page.evaluate(() => localStorage.setItem('foxwarm_locale_v1', 'zh-CN'))
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+    await showNotice()
+    assert.equal(await page.$eval('[data-status-terminal-no-node]', el => el.textContent), workbench['zh-CN'].text('workbench.terminal.noNode'))
+    await shot('hosted-terminal-no-node-status-zh-CN.png', await popupClip())
+    await page.keyboard.press('Escape')
+    await page.click('[data-sidebar-nav="nodes"]')
+    await page.waitForSelector('[data-nodes-popover] [data-terminal-no-node]')
+    await shot('hosted-terminal-no-node-nodes-zh-CN.png')
+    await page.keyboard.press('Escape')
+
+    // The phone layout's Terminal tool shows it in place of the new-terminal form.
+    await page.setViewport({ width: 390, height: 844, isMobile: true, hasTouch: true })
+    for (const locale of ['zh-CN', 'en']) {
+      await page.evaluate(locale => localStorage.setItem('foxwarm_locale_v1', locale), locale)
+      // Without a route the phone layout opens on its home page with the Session list.
+      await page.goto(origin + '/', { waitUntil: 'networkidle0' })
+      await waitForWebUiReady(page)
+      const tools = `button[aria-label="${sidebar[locale].text('sidebar.mobile.tools')}"]`
+      await page.waitForSelector(tools, { visible: true })
+      await page.click(tools)
+      await page.waitForSelector('[data-workspace-tool="terminal"]')
+      await page.$eval('[data-workspace-tool="terminal"]', el => (el.closest('[role="menuitem"], button') || el).click())
+      await page.waitForSelector('dialog [data-terminal-no-node]')
+      assert.equal(await page.$eval('dialog [data-terminal-no-node]', el => el.textContent), workbench[locale].text('workbench.terminal.noNode'))
+      assert.equal(await page.$('dialog [data-workbench-node-select], dialog select, dialog input'), null)
+      await shot(`hosted-terminal-no-node-mobile-${locale}.png`)
+      await page.keyboard.press('Escape')
+    }
+    await page.setViewport({ width: 1280, height: 800 })
+
+    // The operator grants the sandbox Provider: its Nodes appear and the same entry opens a terminal on one.
+    await env.sql(`INSERT INTO provider_grants(tenant_id,provider_id) SELECT tenant_id,'sandbox' FROM tenants WHERE name='${env.tenant}';
+      UPDATE tenants SET settings_revision=settings_revision+1 WHERE name='${env.tenant}';
+      SELECT pg_notify('foxwarm_tenants','')`)
+    await until(async () => (await api('GET', '/api/nodes')).body.nodes?.some(item => item.id === node && item.services?.['vscode-pty']), 'the sandbox Node with a terminal service', 60_000)
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+    await page.waitForSelector(statusTerminal + ':not([aria-haspopup])')
+    await page.click(statusTerminal)
+    const terminal = await until(async () => (await api('GET', '/api/terminals')).body.terminals?.find(item => item.nodeId === node), 'a terminal on the sandbox Node', 30_000)
+    await page.waitForFunction(id => document.querySelector('[data-terminal-header]')?.innerText.includes('node ' + id), {}, node)
+    assert.equal(await page.$('[data-status-terminal-no-node]'), null)
+    await page.click('[data-sidebar-nav="nodes"]')
+    await page.waitForSelector(`[data-nodes-row="${node}"]`)
+    assert.equal(await page.$('[data-nodes-popover] [data-terminal-no-node]'), null)
+    await page.keyboard.press('Escape')
+    assert.equal((await api('DELETE', '/api/terminals/' + encodeURIComponent(terminal.id))).status, 200)
+
+    assert.deepEqual(masterRequests, [])
+    assert.deepEqual(errors, [])
+  } finally {
+    await browser?.close().catch(() => {})
+    await env.teardown({ keep: !!process.env.FOXWARM_KEEP_HOSTED_TERMINAL })
+    if (!process.env.FOXWARM_KEEP_HOSTED_TERMINAL) await rm(root, { recursive: true, force: true })
+  }
+})

@@ -120,6 +120,8 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
   const [creationRequest, setCreationRequest] = useState<SessionCreationRequest | null>(null)
   const dragAccessibility = useDragAccessibility()
   const currentRecord = sessions.find(item => item.id === currentSession || item.aliases?.includes(currentSession))
+  // The Session's Node, else master only where the directory lists it.
+  const terminalNodeId = currentRecord?.currentNode || (nodeTargets.some(node => node.id === 'master') ? 'master' : null)
   const agentsActive = activeTarget?.kind === 'agents'
   return (
     <DndContext accessibility={dragAccessibility}>
@@ -167,9 +169,9 @@ export function EmbeddedSidebarApp({ target }: { target: Extract<FoxwarmEmbedded
             </button>
             <AgentCreationMenu agents={agents} currentAgent={currentRecord?.agent} compact onCreateAgent={createAgent} onCreateSession={createSession} creationRequest={creationRequest} onCreationRequestHandled={() => setCreationRequest(null)} />
           </div>
-          {nodeTargets.some(node => node.id === (currentRecord?.currentNode || 'master') && getNodeTargetAvailability(node, 'vscode-pty').available) && <div className="mt-2">
+          {nodeTargets.some(node => node.id === terminalNodeId && getNodeTargetAvailability(node, 'vscode-pty').available) && <div className="mt-2">
             <CreateTabButton
-              defaultNodeId={currentRecord?.currentNode || 'master'}
+              defaultNodeId={terminalNodeId}
               defaultPath={currentRecord?.cwd || '/'}
               onCreate={() => postFoxwarmEmbedHostMessage(target.nonce, { type: 'open-terminal' })}
             />

@@ -46,6 +46,8 @@ interface SessionListProps {
   onCodeOpenInNewWindowChange: (enabled: boolean) => void
   onCreateTerminalTab: (options?: { nodeId?: string; path?: string }) => void
   terminalList?: TerminalListOptions
+  /** No listed Node can host a terminal and the runtime offers no master. */
+  noTerminalNode?: boolean
   onCreateAgent: (agentId: string, settings: AgentSettingsChanges) => Promise<void>
   onCreateSession: (agentId: string, sessionId?: string, runtime?: SessionRuntimeSelection, parentSessionId?: string) => Promise<void>
   idleNotificationModes: Record<string, SessionIdleNotificationMode>
@@ -79,6 +81,7 @@ export default function SessionList({
   onCodeOpenInNewWindowChange,
   onCreateTerminalTab,
   terminalList,
+  noTerminalNode = false,
   onCreateAgent,
   onCreateSession,
   idleNotificationModes,
@@ -180,7 +183,7 @@ export default function SessionList({
             nodeTargets={nodeTargets} nodeTargetsError={nodeTargetsError} openInNewWindow={codeOpenInNewWindow}
             onOpen={(node, path) => {setUtility(null); onOpenCode(node, path)}} onNodeChange={onCodeNodeChange} onPathChange={onCodePathChange}
             onOpenInNewWindowChange={onCodeOpenInNewWindowChange} />
-            : <CreateTabButton inlineOptions onCancel={() => setUtility(null)} defaultNodeId={defaultNodeId} defaultPath={defaultPath}
+            : <CreateTabButton inlineOptions onCancel={() => setUtility(null)} defaultNodeId={defaultNodeId} defaultPath={defaultPath} noTerminalNode={noTerminalNode}
               onCreate={options => {setUtility(null); onCreateTerminalTab(options)}} nodeTargets={nodeTargets} nodeTargetsError={nodeTargetsError} onRefreshNodeTargets={onRefreshNodeTargets}
               terminalList={terminalList && { ...terminalList, onOpen: terminal => {setUtility(null); terminalList.onOpen(terminal)} }} />}
         </dialog>, document.body)}

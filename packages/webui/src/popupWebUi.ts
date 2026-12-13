@@ -2,7 +2,7 @@ export const FOXWARM_POPUP_VERSION = 1
 
 export type FoxwarmPopupTarget =
   | { kind: 'chat'; sessionId: string; title?: string }
-  | { kind: 'terminal'; terminalId: string; title?: string }
+  | { kind: 'terminal'; terminalId: string; nodeId?: string; title?: string }
   | { kind: 'agents' }
   | { kind: 'search' }
   | { kind: 'logs' }
@@ -38,7 +38,8 @@ export function parseFoxwarmPopupTarget(search: string): FoxwarmPopupTarget | nu
   }
   if (kind === 'terminal') {
     const terminalId = normalizeBoundedText(params.get('terminalId'), 512)
-    return terminalId ? { kind: 'terminal', terminalId, ...(title ? { title } : {}) } : null
+    const nodeId = normalizeBoundedText(params.get('nodeId'), 256)
+    return terminalId ? { kind: 'terminal', terminalId, ...(nodeId ? { nodeId } : {}), ...(title ? { title } : {}) } : null
   }
   return null
 }
@@ -50,7 +51,10 @@ export function makeFoxwarmPopupUrl(currentUrl: string | URL, target: FoxwarmPop
   url.searchParams.set('foxwarmPopup', target.kind)
   url.searchParams.set('foxwarmPopupVersion', String(FOXWARM_POPUP_VERSION))
   if (target.kind === 'chat') url.searchParams.set('sessionId', target.sessionId)
-  if (target.kind === 'terminal') url.searchParams.set('terminalId', target.terminalId)
+  if (target.kind === 'terminal') {
+    url.searchParams.set('terminalId', target.terminalId)
+    if (target.nodeId) url.searchParams.set('nodeId', target.nodeId)
+  }
   if ('title' in target && target.title) url.searchParams.set('title', target.title)
   return url
 }

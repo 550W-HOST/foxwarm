@@ -446,6 +446,8 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
   }
 
   const canKill = !!terminalInfo && status !== 'closed'
+  // A new terminal starts where this one ran; a view that never learned its Node offers none.
+  const canStartNew = !!terminalInfo || !!initialNodeId
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-fw-canvas">
@@ -494,7 +496,7 @@ export default function TerminalView({ initialCwd, initialNodeId, initialTermina
                   </button>
                 </span>
               )}
-              {status === 'closed' && (
+              {status === 'closed' && canStartNew && (
                 <button
                   type="button"
                   onClick={startNewTerminal}

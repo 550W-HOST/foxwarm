@@ -13,7 +13,8 @@ type NodeTargetSelectProps = {
 
 export default function NodeTargetSelect({ value, nodes, requiredService, onChange, disabled = false }: NodeTargetSelectProps) {
   const { t } = useI18n()
-  const options = value === 'master' && !nodes.some(node => node.id === 'master') ? nodes : preserveSelectedNodeTarget(nodes, value)
+  // No selection, or master where the runtime doesn't list it, adds no row of its own.
+  const options = !value || (value === 'master' && !nodes.some(node => node.id === 'master')) ? nodes : preserveSelectedNodeTarget(nodes, value)
   return (
     <Select
       aria-label={t('chat.codeLaunch.node')}

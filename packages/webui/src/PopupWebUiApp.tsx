@@ -96,7 +96,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
       />
     )
   } else if (target.kind === 'terminal') {
-    content = <TerminalView initialTerminalId={target.terminalId} />
+    content = <TerminalView initialTerminalId={target.terminalId} initialNodeId={target.nodeId} />
   } else if (target.kind === 'nodes') {
     content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section="nodes" onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'tasks') {

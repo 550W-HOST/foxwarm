@@ -604,6 +604,16 @@ jobs:
           FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
           FOXWARM_HOSTED_ACCOUNTS_E2E_REQUIRED: '1'
         run: node --test packages/webui/test/hostedAccounts.e2e.mjs
+      - name: Run hosted terminal browser fixture
+        if: ${{ matrix.shard == 1 }}
+        timeout-minutes: 10
+        env:
+          FOXWARM_E2E_CHROMIUM: ${{ steps.browser.outputs.path }}
+          FOXWARM_TEST_ARTIFACT_DIR: ${{ runner.temp }}/foxwarm-test-artifacts
+          FOXWARM_TEST_PG_PREFIX: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_PG_PREFIX }}
+          FOXWARM_TEST_VERSITYGW: ${{ steps.hosted-fixtures.outputs.FOXWARM_TEST_VERSITYGW }}
+          FOXWARM_HOSTED_TERMINAL_E2E_REQUIRED: '1'
+        run: node --test packages/webui/test/hostedTerminal.e2e.mjs
       - name: Upload failure diagnostics
         if: ${{ failure() || cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
