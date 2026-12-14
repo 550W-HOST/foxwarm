@@ -182,7 +182,10 @@ internal sealed class SessionChatService(
                         effort,
                         selectedRawModel is not null && !captured.Catalog.Contains(selectedRawModel)
                             ? selectedRawModel
-                            : null
+                            : null,
+                        hosted.Entry.WithState(state =>
+                            SessionWait.Text(state.AuthorityEnvelope["cwd"]) ?? ""
+                        )
                     );
                     var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
                         current,

@@ -117,6 +117,7 @@ public sealed partial class SessionSaveLane
             meta.Remove("llmFailed");
             // A new external context starts from its own currentNode tag, like a new Session.
             meta.Remove("lastRuntimeNode");
+            meta.Remove("lastRuntimeCwd");
             var staged = snapshot with
             {
                 History = SessionHistory.Empty,
@@ -151,6 +152,7 @@ public sealed partial class SessionSaveLane
                 state.Meta.Remove("runQueuedAfterStop");
                 state.Meta.Remove("llmFailed");
                 state.Meta.Remove("lastRuntimeNode");
+                state.Meta.Remove("lastRuntimeCwd");
             }
             try
             {

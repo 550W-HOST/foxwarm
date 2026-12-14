@@ -90,16 +90,8 @@ internal sealed partial class SessionManager
         {
             ToolRegistry.Keys(args, ["action", "nodeId"]);
             var id = RequiredNodeArgument(args, "nodeId", 193).Trim();
-            var selected = await SelectNodeAsync(owner, id, token);
-            // An external runtime's agent reads this result, so the Node it selected is the one
-            // it knows; only a later change made elsewhere needs a notice.
-            if (
-                owner.Entry.WithState(state =>
-                    ExternalRuntimeState.IsExternal(state.AuthorityEnvelope)
-                )
-            )
-                await owner.Entry.SaveLane.AdoptRuntimeNodeAsync(id, announce: false);
-            return selected;
+            // The model reads this result, so the Node it selected needs no notice.
+            return await SelectNodeAsync(owner, id, token, own: true);
         }
         if (action is not ("create" or "ensure" or "inspect" or "destroy"))
             throw new InvalidDataException(

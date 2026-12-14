@@ -84,15 +84,20 @@ public sealed partial class SessionSaveLane
     }
 
     /// <summary>
-    /// Adopts the Node of an external runtime run at its input boundary, the counterpart of
-    /// <see cref="AdoptEffectiveSelectionAsync"/>: a change since the previous run appends one
-    /// notice row, which the run then submits with its input. The first run sets the baseline.
-    /// Without <paramref name="announce"/> only the baseline moves: the agent already knows the
-    /// Node, because its own tool call selected it.
+    /// Adopts the placement (Node and cwd, "" for the Node's default) of an external runtime run
+    /// at its input boundary, the counterpart of <see cref="AdoptEffectiveSelectionAsync"/>: a
+    /// change since the previous run appends one notice row, which the run then submits with its
+    /// input. The first run sets the baseline; changes made by the Session's own tool calls move
+    /// it silently (<see cref="FollowOwnPlacement"/>).
     /// </summary>
-    internal async Task<bool> AdoptRuntimeNodeAsync(string node, bool announce = true)
+    internal async Task<bool> AdoptRuntimePlacementAsync(string node, string cwd)
     {
-        if (entry.WithState(state => SessionWait.Text(state.Meta["lastRuntimeNode"]) == node))
+        if (
+            entry.WithState(state =>
+                SessionWait.Text(state.Meta["lastRuntimeNode"]) == node
+                && SessionWait.Text(state.Meta["lastRuntimeCwd"]) == cwd
+            )
+        )
             return false;
         var appended = false;
         IReadOnlyList<JsonObject> rows = [];
@@ -101,12 +106,12 @@ public sealed partial class SessionSaveLane
             await CommitCanonicalAppendWithResultAsync(
                     state =>
                     {
-                        var notice = announce
-                            ? EffectiveRequestSelection.NodeNotice(
-                                SessionWait.Text(state.Meta["lastRuntimeNode"]),
-                                node
-                            )
-                            : null;
+                        var notice = EffectiveRequestSelection.PlacementNotice(
+                            SessionWait.Text(state.Meta["lastRuntimeNode"]),
+                            node,
+                            SessionWait.Text(state.Meta["lastRuntimeCwd"]),
+                            cwd
+                        );
                         appended = notice is not null;
                         var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
                             state,
@@ -118,6 +123,7 @@ public sealed partial class SessionSaveLane
                         );
                         var meta = (JsonObject)operation.StagedSnapshot.Meta.DeepClone();
                         meta["lastRuntimeNode"] = node;
+                        meta["lastRuntimeCwd"] = cwd;
                         var publish = operation.Publish;
                         rows = operation.AppendedMessages;
                         return operation with
@@ -127,6 +133,7 @@ public sealed partial class SessionSaveLane
                             {
                                 publish(live);
                                 live.Meta["lastRuntimeNode"] = node;
+                                live.Meta["lastRuntimeCwd"] = cwd;
                             },
                         };
                     },
@@ -143,5 +150,26 @@ public sealed partial class SessionSaveLane
         entry.InvokeHistoryAppended(rows);
         entry.InvokeCommitted(entry.Snapshot());
         return appended;
+    }
+
+    /// <summary>
+    /// Moves existing adoption baselines to the placement in <paramref name="envelope"/>, for a
+    /// change the Session's own tool call made: the model reads it in that tool's result, so only
+    /// a later change made elsewhere needs a notice. A missing baseline stays missing.
+    /// </summary>
+    internal static void FollowOwnPlacement(JsonObject meta, JsonObject envelope)
+    {
+        var node = SessionManager.ResolveExecutionNode(envelope);
+        var cwd = SessionWait.Text(envelope["cwd"]) ?? "";
+        if (meta["lastEffectiveRequest"] is JsonObject selection)
+        {
+            selection["nodeId"] = node;
+            selection["cwd"] = cwd;
+        }
+        if (meta["lastRuntimeNode"] is not null)
+        {
+            meta["lastRuntimeNode"] = node;
+            meta["lastRuntimeCwd"] = cwd;
+        }
     }
 }

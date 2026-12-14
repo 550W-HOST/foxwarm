@@ -3,11 +3,14 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
+// Cwd is the Session's working directory, "" for the Node's default; null in a baseline written
+// before cwd was tracked, which adopts the current cwd without a notice.
 internal sealed record EffectiveRequestSelection(
     string ModelId,
     string NodeId,
     string Effort,
-    string? MissingModelKey = null
+    string? MissingModelKey = null,
+    string? Cwd = null
 )
 {
     internal static EffectiveRequestSelection? Read(JsonNode? value)
@@ -26,7 +29,13 @@ internal sealed record EffectiveRequestSelection(
                 && SessionWait.Text(obj["missingModelKey"]) is null
         )
             return null;
-        return new(model, node, effort, SessionWait.Text(obj["missingModelKey"]));
+        return new(
+            model,
+            node,
+            effort,
+            SessionWait.Text(obj["missingModelKey"]),
+            SessionWait.Text(obj["cwd"])
+        );
     }
 
     internal JsonObject ToJson()
@@ -39,6 +48,8 @@ internal sealed record EffectiveRequestSelection(
         };
         if (MissingModelKey is not null)
             value["missingModelKey"] = MissingModelKey;
+        if (Cwd is not null)
+            value["cwd"] = Cwd;
         return value;
     }
 
@@ -46,10 +57,11 @@ internal sealed record EffectiveRequestSelection(
     {
         var modelChanged = previous is not null && previous.ModelId != ModelId;
         var nodeChanged = previous is not null && previous.NodeId != NodeId;
+        var cwdChanged = CwdChanged(previous?.Cwd, Cwd);
         var missingChanged =
             !string.IsNullOrEmpty(MissingModelKey)
             && (modelChanged || previous?.MissingModelKey != MissingModelKey);
-        if (!modelChanged && !nodeChanged && !missingChanged)
+        if (!modelChanged && !nodeChanged && !cwdChanged && !missingChanged)
             return null;
         var attrs = new Dictionary<string, string>
         {
@@ -73,6 +85,11 @@ internal sealed record EffectiveRequestSelection(
             attrs["oldNode"] = previous!.NodeId;
             attrs["newNode"] = NodeId;
         }
+        if (cwdChanged)
+        {
+            attrs["oldCwd"] = previous!.Cwd!;
+            attrs["newCwd"] = Cwd!;
+        }
         if (missingChanged)
         {
             attrs["requestedModel"] = MissingModelKey!;
@@ -81,20 +98,38 @@ internal sealed record EffectiveRequestSelection(
         return NoticeRow(attrs);
     }
 
-    // An external runtime chooses its own model, so its adopted selection is the Node alone.
-    internal static JsonObject? NodeNotice(string? previous, string current)
+    private static bool CwdChanged(string? previous, string? current) =>
+        previous is not null && current is not null && previous != current;
+
+    // An external runtime chooses its own model, so its adopted selection is its placement alone.
+    // An unknown previous value (null) is adopted without a notice.
+    internal static JsonObject? PlacementNotice(
+        string? previousNode,
+        string node,
+        string? previousCwd,
+        string cwd
+    )
     {
-        if (previous is null || previous == current)
+        var nodeChanged = previousNode is not null && previousNode != node;
+        var cwdChanged = CwdChanged(previousCwd, cwd);
+        if (!nodeChanged && !cwdChanged)
             return null;
-        return NoticeRow(
-            new Dictionary<string, string>
-            {
-                ["kind"] = "session-settings-changed",
-                ["reason"] = "effective-selection",
-                ["oldNode"] = previous,
-                ["newNode"] = current,
-            }
-        );
+        var attrs = new Dictionary<string, string>
+        {
+            ["kind"] = "session-settings-changed",
+            ["reason"] = "effective-selection",
+        };
+        if (nodeChanged)
+        {
+            attrs["oldNode"] = previousNode!;
+            attrs["newNode"] = node;
+        }
+        if (cwdChanged)
+        {
+            attrs["oldCwd"] = previousCwd!;
+            attrs["newCwd"] = cwd;
+        }
+        return NoticeRow(attrs);
     }
 
     private static JsonObject NoticeRow(Dictionary<string, string> attrs)

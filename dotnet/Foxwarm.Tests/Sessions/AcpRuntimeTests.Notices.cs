@@ -116,12 +116,67 @@ public sealed partial class AcpRuntimeTests
     }
 
     [Fact]
+    public async Task An_outside_cwd_change_is_announced_and_the_agents_own_is_not()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync();
+        var outside = Path.Combine(f.Main.Manager.AgentDirectory("main"), "outside");
+        var own = Path.Combine(f.Main.Manager.AgentDirectory("main"), "own");
+        Directory.CreateDirectory(outside);
+        Directory.CreateDirectory(own);
+        await PromptTextsAsync(f, "first input");
+
+        // A cwd set in the WebUI is announced with the next input.
+        await f.Owner.UpdateCwdAsync(outside);
+        var second = await PromptTextsAsync(f, "second input");
+        Assert.Single(second, text => text.Contains("session-settings-changed"));
+        Assert.Contains(
+            second,
+            text => text.Contains($"oldCwd=\"\" newCwd=\"{outside}\"", StringComparison.Ordinal)
+        );
+
+        // The agent's own exec cwd reaches it in the tool result only.
+        await f.RunAsync(
+            "change directory",
+            async peer =>
+            {
+                var (_, mcp) = await peer.OpenAsync();
+                var prompt = await peer.NextAsync("session/prompt");
+                var result = await InboundMcpFixture.CallAsync(
+                    mcp,
+                    "exec",
+                    new JsonObject
+                    {
+                        ["command"] = "true",
+                        ["cwd"] = own,
+                        ["summary"] = "Change directory",
+                    }
+                );
+                Assert.Contains("SESSION CWD CHANGED", result.ToJsonString());
+                await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
+            }
+        );
+        Assert.Equal(own, SessionWait.Text(f.Owner.Entry.Snapshot().AuthorityEnvelope["cwd"]));
+        Assert.DoesNotContain(
+            await PromptTextsAsync(f, "next input"),
+            text => text.Contains("session-settings-changed")
+        );
+
+        // A Node switch that also clears the cwd gives one row with both changes.
+        await f.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
+        var switched = await PromptTextsAsync(f, "after the switch");
+        var notice = Assert.Single(switched, text => text.Contains("session-settings-changed"));
+        Assert.True(NodeNotice(notice, "master", "other-node"), notice);
+        Assert.Contains($"oldCwd=\"{own}\" newCwd=\"\"", notice);
+    }
+
+    [Fact]
     public async Task A_new_context_after_Clear_starts_without_a_Node_notice()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();
         await PromptTextsAsync(f, "first input");
         Assert.True((await f.Main.Manager.ClearAsync(f.Owner)).Cleared);
         Assert.Null(f.Owner.Entry.Snapshot().Meta["lastRuntimeNode"]);
+        Assert.Null(f.Owner.Entry.Snapshot().Meta["lastRuntimeCwd"]);
         await f.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
         var fresh = await PromptTextsAsync(f, "after Clear");
         Assert.DoesNotContain(fresh, text => text.Contains("session-settings-changed"));

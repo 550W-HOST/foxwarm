@@ -121,11 +121,12 @@ internal abstract class ExternalSessionDriver(
             ValidateResume();
         Checkpoint["cwd"] = Cwd;
         PrepareCheckpoint();
-        // A Node change made outside the agent's own tool calls reaches it as it reaches a native
-        // Session's model: one persisted notice, submitted with the next input.
+        // A Node or cwd change made outside the agent's own tool calls reaches it as it reaches a
+        // native Session's model: one persisted notice, submitted with the next input.
         if (
-            await owner.Entry.SaveLane.AdoptRuntimeNodeAsync(
-                SessionManager.ResolveExecutionNode(Snapshot.AuthorityEnvelope)
+            await owner.Entry.SaveLane.AdoptRuntimePlacementAsync(
+                SessionManager.ResolveExecutionNode(Snapshot.AuthorityEnvelope),
+                SessionWait.Text(Snapshot.AuthorityEnvelope["cwd"]) ?? ""
             )
         )
             Snapshot = owner.Entry.Snapshot();

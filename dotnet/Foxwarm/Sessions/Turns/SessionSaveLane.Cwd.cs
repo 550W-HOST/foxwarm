@@ -4,10 +4,12 @@ namespace Foxwarm.Sessions;
 
 public sealed partial class SessionSaveLane
 {
+    // `own` marks a change made by the Session's own tool call; see FollowOwnPlacement.
     internal Task<(bool Changed, string? Previous, string? Current)> CommitCwdAsync(
         string? value,
         bool preserveWhitespace = false,
-        Func<bool>? condition = null
+        Func<bool>? condition = null,
+        bool own = false
     )
     {
         var normalized =
@@ -19,7 +21,8 @@ public sealed partial class SessionSaveLane
             normalized.Length == 0 ? null : normalized,
             clearCwd: false,
             skipUnchanged: true,
-            condition
+            condition,
+            own
         );
     }
 
@@ -28,7 +31,8 @@ public sealed partial class SessionSaveLane
         string? next,
         bool clearCwd,
         bool skipUnchanged,
-        Func<bool>? condition = null
+        Func<bool>? condition = null,
+        bool own = false
     )
     {
         void Apply(JsonObject envelope)
@@ -60,14 +64,25 @@ public sealed partial class SessionSaveLane
                     next
                 );
                 Apply(envelope);
-                return snapshot with { AuthorityEnvelope = envelope };
+                var meta = snapshot.Meta;
+                if (own)
+                {
+                    meta = (JsonObject)meta.DeepClone();
+                    FollowOwnPlacement(meta, envelope);
+                }
+                return snapshot with { AuthorityEnvelope = envelope, Meta = meta };
             });
             if (skipUnchanged && !result.Changed)
                 return;
             operation = await PrepareGoalOnlyAsync(operation).ConfigureAwait(false);
             void Publish()
             {
-                entry.WithState(state => Apply(state.AuthorityEnvelope));
+                entry.WithState(state =>
+                {
+                    Apply(state.AuthorityEnvelope);
+                    if (own)
+                        FollowOwnPlacement(state.Meta, state.AuthorityEnvelope);
+                });
                 PublishGoalOnly(operation);
                 entry.InvokeCommitted(entry.Snapshot());
             }

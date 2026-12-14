@@ -1167,7 +1167,7 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         var change = providerNode is null
-            ? await hosted.UpdateCwdAsync(cwd)
+            ? await hosted.UpdateCwdAsync(cwd, own: true)
             : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd);
         if (change["changed"]?.GetValue<bool>() != true)
             return response;

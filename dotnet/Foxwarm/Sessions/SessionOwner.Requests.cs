@@ -54,10 +54,11 @@ internal sealed partial class SessionOwner
     internal async Task<JsonObject> UpdateCwdAsync(
         string? value,
         bool preserveWhitespace = false,
-        Func<bool>? condition = null
+        Func<bool>? condition = null,
+        bool own = false
     )
     {
-        var change = await Entry.SaveLane.CommitCwdAsync(value, preserveWhitespace, condition);
+        var change = await Entry.SaveLane.CommitCwdAsync(value, preserveWhitespace, condition, own);
         return new JsonObject
         {
             ["success"] = true,
