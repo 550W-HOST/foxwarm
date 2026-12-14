@@ -209,6 +209,7 @@ internal sealed partial class ModelConfiguration
                 var type =
                     HostModels.Text(provider, "providerType")
                     ?? HostModels.Text(provider, "provider")
+                    ?? KnownModels.Default.FindService(HostModels.Text(provider, "service"))?.ProviderType
                     ?? "openai-completions";
                 var family =
                     type == "anthropic" ? "anthropic"

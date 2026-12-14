@@ -250,6 +250,31 @@ internal sealed partial class ModelConfiguration
         return next;
     }
 
+    /// <summary>
+    /// Validates and resolves an unsaved models YAML draft without mutating active state,
+    /// returning effective values, field provenance, built-in matches, suggestions and warnings.
+    /// </summary>
+    internal JsonObject PreviewEffective(string raw)
+    {
+        var rawRoot = ConfigurationYaml.Parse(raw, "models config");
+        HostModels catalog;
+        lock (gate)
+        {
+            var savedLocked = resolvedWhileLocked;
+            try
+            {
+                var (resolvedRoot, resolvedApp, missing) = ResolveModelSecrets(rawRoot);
+                catalog = HostModels.Parse(resolvedRoot, resolvedApp);
+                catalog.MissingSecrets = missing;
+            }
+            finally
+            {
+                resolvedWhileLocked = savedLocked;
+            }
+        }
+        return ModelEffectivePreview.Build(rawRoot, catalog);
+    }
+
     private static object? JsonNodeToObject(JsonNode? node)
     {
         if (node is null)
@@ -369,9 +394,13 @@ internal sealed partial class ModelConfiguration
                         ["providerType"] = "alias",
                         ["targets"] = new JsonArray(SessionWait.Text(value)?.Trim()),
                     };
+                var declaredService = KnownModels.Default.FindService(
+                    HostModels.Text(config, "service")
+                );
                 var type =
                     HostModels.Text(config, "providerType")
                     ?? HostModels.Text(config, "provider")
+                    ?? declaredService?.ProviderType
                     ?? "openai-completions";
                 // Entries without connection settings of their own.
                 var virtualModel = type is "session-hash" or "failover" or "alias";
@@ -392,7 +421,9 @@ internal sealed partial class ModelConfiguration
                         ["id"] = key,
                         ["providerType"] = type,
                         ["isVirtual"] = virtualModel,
-                        ["baseUrl"] = config["baseUrl"]?.DeepClone() ?? JsonValue.Create(""),
+                        ["baseUrl"] =
+                            config["baseUrl"]?.DeepClone()
+                            ?? JsonValue.Create(declaredService?.BaseUrl ?? ""),
                         ["apiKey"] = secret,
                         ["models"] = string.Join(
                             "\n",

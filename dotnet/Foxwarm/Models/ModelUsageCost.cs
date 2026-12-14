@@ -3,6 +3,11 @@ using Foxwarm.Sessions;
 
 namespace Foxwarm.Models;
 
+internal sealed record ListPricesOptions(bool Enabled = true, double Scale = 1.0, bool LongContext = true)
+{
+    internal static ListPricesOptions Default { get; } = new();
+}
+
 /// <summary>USD estimates from the captured concrete model and normalized, nonoverlapping tokens.</summary>
 internal static class ModelUsageCost
 {
@@ -17,9 +22,97 @@ internal static class ModelUsageCost
                 throw new InvalidDataException(
                     "pricing." + key + " must be a finite nonnegative number."
                 );
-        if (prices.Any(pair => pair.Key is not ("cached" or "input" or "output")))
-            throw new InvalidDataException("pricing only accepts cached, input and output.");
+        if (prices.ContainsKey("longContext"))
+        {
+            if (prices["longContext"] is not JsonObject longContext)
+                throw new InvalidDataException(
+                    "pricing.longContext must be an above/cached/input/output object."
+                );
+            var above = Nonnegative(longContext["above"]);
+            if (above is null || above <= 0 || Math.Floor(above.Value) != above.Value)
+                throw new InvalidDataException(
+                    "pricing.longContext.above must be a positive integer."
+                );
+            foreach (var key in new[] { "cached", "input", "output" })
+                if (Nonnegative(longContext[key]) is null)
+                    throw new InvalidDataException(
+                        "pricing.longContext." + key + " must be a finite nonnegative number."
+                    );
+            if (
+                longContext.Any(pair =>
+                    pair.Key is not ("above" or "cached" or "input" or "output")
+                )
+            )
+                throw new InvalidDataException(
+                    "pricing.longContext only accepts above, cached, input and output."
+                );
+        }
+        if (
+            prices.Any(pair => pair.Key is not ("cached" or "input" or "output" or "longContext"))
+        )
+            throw new InvalidDataException(
+                "pricing only accepts cached, input, output and longContext."
+            );
         return (JsonObject)prices.DeepClone();
+    }
+
+    internal static ListPricesOptions ValidateListPrices(JsonNode? node)
+    {
+        if (node is JsonValue scalar && scalar.TryGetValue<bool>(out var enabled))
+            return new ListPricesOptions(Enabled: enabled);
+        if (node is not JsonObject obj)
+            throw new InvalidDataException(
+                "listPrices must be a boolean or an object with scale/longContext."
+            );
+        var scale = 1.0;
+        var longContext = true;
+        foreach (var (key, value) in obj)
+        {
+            if (key == "scale")
+            {
+                scale =
+                    Nonnegative(value)
+                    ?? throw new InvalidDataException(
+                        "listPrices.scale must be a finite nonnegative number."
+                    );
+            }
+            else if (key == "longContext")
+            {
+                if (value is not JsonValue flag || !flag.TryGetValue<bool>(out longContext))
+                    throw new InvalidDataException("listPrices.longContext must be boolean.");
+            }
+            else
+            {
+                throw new InvalidDataException("listPrices only accepts scale and longContext.");
+            }
+        }
+        return new ListPricesOptions(Enabled: true, Scale: scale, LongContext: longContext);
+    }
+
+    internal static JsonObject? ApplyListPrices(
+        JsonObject? builtinPricing,
+        ListPricesOptions options
+    )
+    {
+        if (builtinPricing is null || !options.Enabled)
+            return null;
+        var result = (JsonObject)builtinPricing.DeepClone();
+        if (!options.LongContext)
+            result.Remove("longContext");
+        if (options.Scale != 1.0)
+        {
+            ScaleRates(result, options.Scale);
+            if (result["longContext"] is JsonObject longContext)
+                ScaleRates(longContext, options.Scale);
+        }
+        return result;
+    }
+
+    private static void ScaleRates(JsonObject rates, double scale)
+    {
+        foreach (var key in new[] { "cached", "input", "output" })
+            if (SessionWait.Number(rates[key]) is double amount)
+                rates[key] = Math.Round(amount * scale, 12);
     }
 
     // imageGeneration.pricing: text input, reference-image input and output rates of the image
@@ -103,20 +196,25 @@ internal static class ModelUsageCost
         usage.Remove("cost");
         if (model.Configuration["pricing"] is not JsonObject prices)
             return usage;
-        var cost = 0d;
-        foreach (
-            var (tokens, rate) in new[]
-            {
-                ("cachedTokens", "cached"),
-                ("inputTokens", "input"),
-                ("outputTokens", "output"),
-            }
+        if (
+            Nonnegative(usage["cachedTokens"]) is not double cachedTokens
+            || Nonnegative(usage["inputTokens"]) is not double inputTokens
+            || Nonnegative(usage["outputTokens"]) is not double outputTokens
         )
-        {
-            if (Nonnegative(usage[tokens]) is not double count)
-                return usage;
-            cost += count / 1_000_000 * SessionWait.Number(prices[rate])!.Value;
-        }
+            return usage;
+        var rates = prices;
+        if (
+            prices["longContext"] is JsonObject longContext
+            && SessionWait.Number(longContext["above"]) is double above
+            && cachedTokens + inputTokens > above
+        )
+            rates = longContext;
+        var cost =
+            (
+                cachedTokens * SessionWait.Number(rates["cached"])!.Value
+                + inputTokens * SessionWait.Number(rates["input"])!.Value
+                + outputTokens * SessionWait.Number(rates["output"])!.Value
+            ) / 1_000_000;
         if (double.IsFinite(cost))
             usage["cost"] = cost;
         return usage;
