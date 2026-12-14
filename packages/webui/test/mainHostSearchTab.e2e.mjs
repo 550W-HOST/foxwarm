@@ -279,7 +279,18 @@ test('the mobile Search page searches like the Search tab, from its tab and the 
     assert.ok(await page.$('#mobile-panel-search [data-search-row="search-messages"]'))
     await delay(page, {})
 
-    // A reference entered at once opens when its check finishes.
+    // A reference entered at once opens when its check finishes, unless the page was left.
+    await delay(page, { '/api/history/window': 900 })
+    await page.$eval('#mobile-panel-search [data-history-query-input]', input => input.select())
+    await page.keyboard.type(`${long} msg#120`)
+    await page.keyboard.press('Enter')
+    await page.tap('#mobile-tab-sessions')
+    await page.waitForFunction(() => document.querySelector('#mobile-panel-search')?.style.display !== 'flex')
+    await new Promise(done => setTimeout(done, 2000))
+    assert.equal(await page.$('[data-mobile-chat-ui]'), null)
+    await delay(page, {})
+    await page.tap('#mobile-tab-search')
+    await page.waitForFunction(() => document.querySelector('#mobile-panel-search')?.style.display === 'flex')
     await page.$eval('#mobile-panel-search [data-history-query-input]', input => input.select())
     await page.keyboard.type(`${long} msg#200`)
     await page.keyboard.press('Enter')

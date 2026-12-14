@@ -84,6 +84,36 @@ public sealed class VectorStorageTests
     }
 
     [Fact]
+    public async Task A_scope_of_thousands_of_Sessions_reaches_LanceDB_intact()
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        const string id = "main/target";
+        f.Append(id, 1, "violet scoped context");
+        await using var service = new VectorService(f.Data, f.Configuration());
+        await service.StartAsync();
+        await service.WaitForStartupAsync();
+        var others = Enumerable
+            .Range(1, 3000)
+            .Select(index => $"main/unrelated-session-{index:D5}")
+            .ToArray();
+        // The query parameters (here about 100 KB of JSON) cross to native code as a C string.
+        // Each length shifts where the bytes end, so some searches end the JSON exactly at the
+        // end of its array: without a terminator, native code reads on into whatever follows.
+        for (var extra = 0; extra < 32; extra++)
+        {
+            var result = await service.SearchAsync(
+                "violet",
+                5,
+                new(SessionIds: [.. others, "main/" + new string('x', extra + 1), id])
+            );
+            Assert.Equal(
+                [id],
+                result.Hits.Select(hit => hit["session_id"]!.GetValue<string>()).Distinct()
+            );
+        }
+    }
+
+    [Fact]
     public async Task Worker_exit_rejects_pending_call_and_replacement_waits_for_confirmed_exit_without_local_fallback()
     {
         await using var f = await VectorFixture.CreateAsync();

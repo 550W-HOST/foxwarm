@@ -256,15 +256,15 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   }
 
   // A reference submitted on the mobile page before its check finished opens once it has,
-  // unless the text changed meanwhile.
+  // unless the text changed or the page was left meanwhile.
   const pendingOpen = useRef<string | null>(null)
   useEffect(() => {
     if (pendingOpen.current === null) return
-    if (pendingOpen.current !== trimmed) { pendingOpen.current = null; return }
+    if (pendingOpen.current !== trimmed || !visible) { pendingOpen.current = null; return }
     if (!reference || reference.status === 'checking') return
     pendingOpen.current = null
     if (reference.status === 'found') openTarget(reference.target)
-  }, [reference, trimmed])
+  }, [reference, trimmed, visible])
 
   // A reference's title names its Session: by name once known, until then by ID.
   const titleFor = (value: string, target: SearchReference | null, session: string, name?: string) =>
