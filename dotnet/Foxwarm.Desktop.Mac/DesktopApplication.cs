@@ -47,6 +47,11 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
         );
         var menu = new NSMenu();
         menu.AddItem(new NSMenuItem { Submenu = appMenu });
+        // No key equivalent: the focused page sees key equivalents before the menu does, and Code
+        // uses Command-N, Option-Command-N, Shift-Command-N and Option-Shift-Command-N.
+        var file = new NSMenu("File");
+        file.AddItem(new NSMenuItem("New Window", (_, _) => NewWindow()));
+        menu.AddItem(new NSMenuItem("File") { Submenu = file });
         var edit = new NSMenu("Edit");
         edit.AddItem(new NSMenuItem("Undo", new ObjCRuntime.Selector("undo:"), "z"));
         edit.AddItem(new NSMenuItem("Cut", new ObjCRuntime.Selector("cut:"), "x"));
@@ -144,6 +149,18 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
         SaveWindows();
     }
 
+    /// <summary>
+    /// File › New Window: a new window on the instance of the window the Instances menu acts on,
+    /// cascaded from it.
+    /// </summary>
+    private void NewWindow()
+    {
+        if (main is null)
+            return;
+        var from = MenuTarget;
+        OpenWindow(from.Instance, from);
+    }
+
     internal void WindowClosed(DesktopWindow window)
     {
         windows.Remove(window);
@@ -157,8 +174,9 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
     internal void WindowActivated(DesktopWindow window) => lastActive = window;
 
     /// <summary>
-    /// The window the menu bar's Instances menu switches: the instance window that was key last
-    /// while it is still visible, otherwise the main window.
+    /// The window the menu bar acts on (the Instances menu switches it, New Window opens its
+    /// instance): the instance window that was key last while it is still visible, otherwise the
+    /// main window.
     /// </summary>
     private DesktopWindow MenuTarget =>
         lastActive is { IsClosed: false } window && window.Window.IsVisible ? window : main!;

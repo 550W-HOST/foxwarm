@@ -6,10 +6,11 @@ using WebKit;
 namespace Foxwarm.Desktop;
 
 // The native instance menu of a window: the local instance (with its stop button), the remote
-// instances (each with a remove button) and adding a remote by URL. A window's brand row pops it
-// up for that window; the Instances menu in the menu bar shows the same items for the instance
-// window that was active last. With Option held, each instance row becomes its alternate, which
-// opens the instance in a new window; Option- or Command-click does that too.
+// instances (each with a remove button) and adding a remote by URL. Every instance row has an
+// Open in New Window button. A window's brand row pops the menu up for that window; the
+// Instances menu in the menu bar shows the same items for the instance window that was active
+// last. With Option held, each instance row becomes its alternate, which opens the instance in a
+// new window; Option- or Command-click does that too.
 internal sealed partial class DesktopApplication
 {
     private static NSAppearance Appearance(DesktopWindow target) =>
@@ -24,11 +25,15 @@ internal sealed partial class DesktopApplication
             menu.AddItem(new NSMenuItem("Local") { Enabled = false });
             return;
         }
+        // The stop and remove buttons get their own column when any row has one, so that the Open
+        // in New Window buttons line up.
+        var trailingColumn = LocalRunning || instances.Remotes.Any(remote => !Shows(remote));
         menu.AddItem(Row(
             "Local",
             target.Instance is null,
             "desktopcomputer",
             LocalRunning ? ("stop.circle", "Stop Local Instance", () => _ = StopLocalAsync(target)) : null,
+            trailingColumn,
             () => _ = target.SwitchAsync(null),
             () => OpenWindow(null, target)
         ));
@@ -40,6 +45,7 @@ internal sealed partial class DesktopApplication
                 "globe",
                 // A remote that a window shows stays until no window shows it.
                 Shows(remote) ? null : ("xmark.circle", "Remove", () => RemoveRemote(remote)),
+                trailingColumn,
                 () => _ = target.SwitchAsync(remote),
                 () => OpenWindow(remote, target)
             ));
@@ -53,6 +59,7 @@ internal sealed partial class DesktopApplication
         bool selected,
         string symbol,
         (string Symbol, string Tip, Action Action)? trailing,
+        bool trailingColumn,
         Action activate,
         Action openNew
     )
@@ -68,7 +75,7 @@ internal sealed partial class DesktopApplication
                     activate();
             }
         );
-        item.View = new InstanceMenuRow(item, title, selected, symbol, trailing, activate, openNew);
+        item.View = new InstanceMenuRow(item, title, selected, symbol, trailing, trailingColumn, activate, openNew);
         return item;
     }
 
@@ -176,25 +183,31 @@ internal sealed partial class DesktopApplication
 
 /// <summary>
 /// A menu row drawn like a standard item (a check for the current instance, an icon and the
-/// title) with an optional trailing icon button, which standard menu items can't have. While
-/// Option is held it shows its alternate, which opens the instance in a new window; custom
-/// views don't take part in the menu's own alternate items.
+/// title) with trailing icon buttons, which standard menu items can't have: Open in New Window,
+/// then stop or remove. While Option is held it shows its alternate, which opens the instance in
+/// a new window; custom views don't take part in the menu's own alternate items.
 /// </summary>
 internal sealed class InstanceMenuRow : NSView
 {
-    private const double Width = 280;
+    private const double MinWidth = 280;
+    private const double MaxWidth = 420;
     private const double Height = 24;
+    // The width of each trailing button's column.
+    private const double Slot = 28;
+    private const string NewWindowSymbol = "macwindow.badge.plus";
+    private const string NewWindowTip = "Open in New Window";
     private readonly NSTextField label;
     private readonly NSImageView check;
     private readonly NSImageView icon;
-    private readonly NSButton? button;
+    private readonly List<NSButton> buttons = [];
+    // The space the trailing buttons take after the label.
+    private readonly double end;
     private readonly string title;
     private readonly bool selected;
     private readonly NSImage image;
     private readonly NSImage newWindowImage;
     private readonly Action activate;
     private readonly Action openNew;
-    private readonly Action? trailingAction;
     // The item that hosts this view; NSView.enclosingMenuItem isn't bound.
     private readonly WeakReference<NSMenuItem> item;
     // Modifier keys don't reach a menu's custom views, so the row reads them while it is shown.
@@ -207,10 +220,11 @@ internal sealed class InstanceMenuRow : NSView
         bool selected,
         string symbol,
         (string Symbol, string Tip, Action Action)? trailing,
+        bool trailingColumn,
         Action activate,
         Action openNew
     )
-        : base(new CGRect(0, 0, Width, Height))
+        : base(new CGRect(0, 0, MinWidth, Height))
     {
         this.title = title;
         this.selected = selected;
@@ -222,28 +236,25 @@ internal sealed class InstanceMenuRow : NSView
         check.Frame = new CGRect(12, 4, 14, 16);
         check.Hidden = !selected;
         image = NSImage.GetSystemSymbol(symbol, null)!;
-        newWindowImage = NSImage.GetSystemSymbol("macwindow.badge.plus", null) ?? image;
+        newWindowImage = NSImage.GetSystemSymbol(NewWindowSymbol, null) ?? image;
         icon = NSImageView.FromImage(image);
         icon.Frame = new CGRect(30, 3, 18, 18);
         label = NSTextField.CreateLabel(title);
         label.Font = NSFont.MenuFontOfSize(0)!;
         label.LineBreakMode = NSLineBreakMode.TruncatingMiddle;
-        label.Frame = new CGRect(54, 3, Width - 54 - (trailing is null ? 12 : 40), 18);
+        // Wide enough for the title, within limits; the menu widens every row to its widest one.
+        var columns = trailing is not null || trailingColumn ? 2 : 1;
+        end = 8 + columns * Slot;
+        var width = Math.Clamp(Math.Ceiling(54 + label.FittingSize.Width + 4 + end), MinWidth, MaxWidth);
+        SetFrameSize(new CGSize(width, Height));
+        label.Frame = new CGRect(54, 3, width - 54 - 4 - end, 18);
         label.AutoresizingMask = NSViewResizingMask.WidthSizable;
         AddSubview(check);
         AddSubview(icon);
         AddSubview(label);
+        AddButton(NewWindowSymbol, NewWindowTip, openNew, width - 36 - (columns - 1) * Slot);
         if (trailing is { } action)
-        {
-            trailingAction = action.Action;
-            button = NSButton.CreateButton(NSImage.GetSystemSymbol(action.Symbol, action.Tip)!, Trailing);
-            button.Bordered = false;
-            button.ToolTip = action.Tip;
-            ((NSView)button).AccessibilityLabel = action.Tip;
-            button.Frame = new CGRect(Width - 36, 1, 26, 22);
-            button.AutoresizingMask = NSViewResizingMask.MinXMargin;
-            AddSubview(button);
-        }
+            AddButton(action.Symbol, action.Tip, action.Action, width - 36);
         AccessibilityElement = true;
         AccessibilityRole = NSAccessibilityRoles.MenuItemRole!;
         ShowAlternate(false);
@@ -252,6 +263,18 @@ internal sealed class InstanceMenuRow : NSView
     /// <summary>Whether a click or Return with these modifiers opens the instance in a new window.</summary>
     internal static bool OpensNew(NSEventModifierMask flags) =>
         (flags & (NSEventModifierMask.AlternateKeyMask | NSEventModifierMask.CommandKeyMask)) != 0;
+
+    private void AddButton(string symbol, string tip, Action action, double x)
+    {
+        var button = NSButton.CreateButton(NSImage.GetSystemSymbol(symbol, tip)!, () => Run(action));
+        button.Bordered = false;
+        button.ToolTip = tip;
+        ((NSView)button).AccessibilityLabel = tip;
+        button.Frame = new CGRect(x, 1, 26, 22);
+        button.AutoresizingMask = NSViewResizingMask.MinXMargin;
+        AddSubview(button);
+        buttons.Add(button);
+    }
 
     private NSMenuItem? Item => item.TryGetTarget(out var target) ? target : null;
 
@@ -281,8 +304,10 @@ internal sealed class InstanceMenuRow : NSView
         label.StringValue = value ? "Open “" + title + "” in New Window" : title;
         icon.Image = value ? newWindowImage : image;
         check.Hidden = value || !selected;
-        if (button is not null)
+        foreach (var button in buttons)
             button.Hidden = value;
+        // The alternate's longer title takes the buttons' place.
+        label.Frame = new CGRect(54, 3, Bounds.Width - 54 - (value ? 12 : 4 + end), 18);
         AccessibilityLabel = value ? label.StringValue : selected ? title + ", current" : title;
         NeedsDisplay = true;
     }
@@ -300,18 +325,12 @@ internal sealed class InstanceMenuRow : NSView
             label.TextColor = color;
         check.ContentTintColor = color;
         icon.ContentTintColor = highlighted ? color : NSColor.SecondaryLabel;
-        if (button is not null)
+        foreach (var button in buttons)
             button.ContentTintColor = highlighted ? color : NSColor.SecondaryLabel;
         base.DrawRect(dirtyRect);
     }
 
     public override void MouseUp(NSEvent theEvent) => Run(OpensNew(theEvent.ModifierFlags) ? openNew : activate);
-
-    private void Trailing()
-    {
-        if (trailingAction is not null)
-            Run(trailingAction);
-    }
 
     // Closes the menu first; the action runs once its tracking loop has ended.
     private void Run(Action action)
