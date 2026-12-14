@@ -57,4 +57,5 @@ export default {
   'globalSearch.simple.inTopic': 'in {topic}',
   'globalSearch.simple.noTopics': 'No matching topics',
   'globalSearch.simple.emptyHint': 'Type to find a topic or search your conversations.',
+  'globalSearch.simple.messageGone': 'That message is no longer in the conversation.',
 } as const

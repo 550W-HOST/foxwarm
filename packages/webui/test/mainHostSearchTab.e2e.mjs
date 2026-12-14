@@ -9,7 +9,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHostFixture } from './mainHostFixture.mjs'
-import { INPUT, chatOpen, closed, openPalette, revealed, seedSessions, shot as capture, standIn, typeQuery, zhDark } from './globalSearchHelpers.mjs'
+import { INPUT, chatOpen, closed, delay, openPalette, revealed, seedSessions, shot as capture, standIn, typeQuery, zhDark } from './globalSearchHelpers.mjs'
 
 const shots = process.env.GLOBAL_SEARCH_SCREENSHOT_DIR
 const shot = (page, name) => capture(page, shots, name)
@@ -113,6 +113,8 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await (await searchBox(page)).press('Enter')
     await inView(page, '[data-history-result]')
     assert.match(await viewText(page), /BLOCK-SUMMARY/)
+    // The tab names the reference and its Session, as the Go to row does.
+    await page.waitForFunction(() => document.querySelector('.foxwarm-workbench-tab[data-tab-active]')?.textContent.replace(/\u200e/g, '') === 'B#1 · Long conversation')
     await shot(page, 'search-tab-block-light-en')
     await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-open-at-message]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
     await revealed(page, long, 'ORIGINAL-120:')
@@ -151,6 +153,39 @@ test('the Search tab: live Sessions, scope chips, Open at message, B# and Task r
     await page.evaluate(() => { location.hash = '#tab/history%3Atab_legacy' })
     await page.waitForFunction(() => [...document.querySelectorAll('[data-history-search-view]')].some(view => view.checkVisibility({ visibilityProperty: true }) && view.dataset.historyTabId === 'history:tab_legacy'))
     assert.match(await viewText(page), /Search/)
+    // Its Agent choice, made before any search, doesn't narrow a search handed over to it.
+    await page.evaluate(view => [...document.querySelectorAll(`${view} [data-search-scope="agent"]`)].find(button => button.checkVisibility({ visibilityProperty: true })).click(), VIEW)
+    await page.waitForSelector('[role="menuitemradio"]')
+    await page.evaluate(() => [...document.querySelectorAll('[role="menuitemradio"]')].find(item => /main/i.test(item.textContent)).click())
+    await page.waitForSelector('[data-search-scope="agent"][data-scope-value="main"]')
+    await openPalette(page)
+    await typeQuery(page, 'invoice')
+    await page.waitForSelector('[data-global-search-row="session"]')
+    await page.keyboard.down('Alt'); await page.keyboard.press('Enter'); await page.keyboard.up('Alt')
+    await closed(page)
+    await page.waitForFunction(() => window.__historySearches.at(-1)?.includes('query=invoice'))
+    assert.doesNotMatch(await page.evaluate(() => window.__historySearches.at(-1)), /agentName/)
+    assert.equal(await page.$eval('.foxwarm-workbench-tab[data-tab-active]', tab => tab.dataset.tabId), 'history:tab_legacy')
+
+    // A popped-out Search window can't open Sessions at a message or Tasks: no Go to rows, and
+    // a reference opens in its results. Its Agent scope lists the Agents.
+    const popup = await page.browser().newPage()
+    await popup.setViewport({ width: 1100, height: 800 })
+    await popup.goto(`${fixture.origin}/?foxwarmPopup=search&foxwarmPopupVersion=1`, { waitUntil: 'networkidle0' })
+    await popup.waitForSelector('[data-history-query-input]')
+    await popup.click('[data-search-scope="agent"]')
+    await popup.waitForFunction(() => [...document.querySelectorAll('[role="menuitemradio"]')].some(item => /main/i.test(item.textContent)))
+    await popup.keyboard.press('Escape')
+    await popup.click('[data-history-query-input]')
+    await popup.keyboard.type(`sessionId=${long} msg#40`)
+    await popup.keyboard.press('Enter')
+    await popup.waitForFunction(() => document.querySelector('[data-history-result]')?.textContent.includes('ORIGINAL-040:'), { timeout: 15_000 })
+    assert.equal(await popup.$('[data-search-row="reference"]'), null)
+    await popup.click('[data-history-query-input]', { clickCount: 3 })
+    await popup.keyboard.type(taskId)
+    await new Promise(done => setTimeout(done, 500))
+    assert.equal(await popup.$('[data-search-section="goto"]'), null)
+    await popup.close()
 
     // Chinese, dark.
     await zhDark(page)
@@ -227,6 +262,30 @@ test('the mobile Search page searches like the Search tab, from its tab and the 
     await page.waitForFunction(() => document.querySelector('#mobile-panel-search')?.style.display === 'flex' && document.querySelector('#mobile-panel-search')?.checkVisibility({ visibilityProperty: true }))
     assert.equal(await page.$eval('#mobile-panel-search [data-history-query-input]', input => input.value), 'invoice')
     assert.equal((await page.$$('#mobile-panel-search [data-search-row="message"]')).length, 2)
+    // With the box cleared, the Session just opened leads the recent list.
+    await page.tap('#mobile-panel-search button[aria-label="Clear search"]')
+    await page.waitForSelector(`#mobile-panel-search [data-search-section="recent"] [data-search-row="session"][data-session-id="${long}"]`)
+
+    // Editing drops the hits and stops their search: a late answer doesn't bring them back.
+    await delay(page, { '/api/history/search': 900 })
+    await page.focus('#mobile-panel-search [data-history-query-input]')
+    await page.keyboard.type('invoice')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('#mobile-panel-search [role="status"]')
+    await page.keyboard.type('x')
+    await page.keyboard.press('Backspace')
+    await new Promise(done => setTimeout(done, 1200))
+    assert.equal(await page.$('#mobile-panel-search [data-search-row="message"]'), null)
+    assert.ok(await page.$('#mobile-panel-search [data-search-row="search-messages"]'))
+    await delay(page, {})
+
+    // A reference entered at once opens when its check finishes.
+    await page.$eval('#mobile-panel-search [data-history-query-input]', input => input.select())
+    await page.keyboard.type(`${long} msg#200`)
+    await page.keyboard.press('Enter')
+    await page.waitForSelector('[data-mobile-chat-ui]')
+    await revealed(page, long, 'ORIGINAL-200:')
+    await page.evaluate(() => { location.hash = '' })
 
     // Chinese, dark.
     await zhDark(page)
@@ -265,12 +324,14 @@ test('Simple mode finds topics by name and searches the conversations of every t
     page.on('pageerror', error => errors.push(error.message))
     await page.setViewport({ width: 1440, height: 900 })
     await page.waitForSelector('[data-simple-app] [data-simple-search]')
-    await page.evaluate((long, fork) => {
+    await page.evaluate((long, fork, fix) => {
       window.__historyResults = [
         { key: 'topic-hit', sessionId: long, topicId: long, topicName: 'Long conversation', kind: 'messages', anchorSeq: 200, anchorTime: Date.now() - 3_600_000, displayName: 'Long conversation', agent: 'main', snippet: { text: 'Two invoices need changes before you send them.', speaker: 'assistant' } },
         { key: 'work-hit', sessionId: fork, topicId: long, topicName: 'Long conversation', kind: 'messages', anchorSeq: 10, anchorTime: Date.now() - 7_200_000, displayName: 'Draft the invoice note', agent: 'main', snippet: { text: 'keep the invoice note short.', speaker: 'user' } },
+        // A message the topic's conversation no longer holds.
+        { key: 'gone-hit', sessionId: fix, topicId: fix, topicName: 'Fix failing invoice tests', kind: 'messages', anchorSeq: 50, anchorTime: Date.now() - 86_400_000, displayName: 'Fix failing invoice tests', agent: 'main', snippet: { text: 'The invoice test fixture was cleared.', speaker: 'assistant' } },
       ]
-    }, long, fork)
+    }, long, fork, fix)
 
     // The header button opens the topic search: no IDs, Agents or references.
     await page.click('[data-simple-search]')
@@ -317,6 +378,19 @@ test('Simple mode finds topics by name and searches the conversations of every t
     await closed(page)
     await revealed(page, long, 'ORIGINAL-200:')
     assert.equal(await page.$('[data-child-view-close]'), null)
+    // A hit the conversation no longer holds opens its topic with a notice.
+    await openPalette(page)
+    await page.keyboard.type('invoice')
+    await page.keyboard.press('Enter')
+    await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${fix}"]`)
+    await page.click(`[data-global-search-row="message"][data-session-id="${fix}"]`)
+    await closed(page)
+    await page.waitForFunction(title => document.querySelector('[data-simple-topic-title]')?.textContent === title, {}, 'Fix failing invoice tests')
+    await page.waitForSelector('[data-simple-message-gone]', { timeout: 20_000 })
+    assert.match(await page.$eval('[data-simple-message-gone]', notice => notice.textContent), /no longer in the conversation/)
+    // The conversation stays at its latest messages.
+    await page.waitForFunction(() => !document.querySelector('[data-simple-app] [data-chat-scroll-button="bottom"]'), { timeout: 5000 })
+    await shot(page, 'simple-mode-message-gone-light-en')
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()

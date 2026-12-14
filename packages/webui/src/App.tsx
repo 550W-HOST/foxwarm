@@ -904,7 +904,7 @@ function App() {
         return
       }
       if (tab.type !== 'search') return
-      const nextTitle = tab.searchSubmittedQuery?.trim() || 'Search'
+      const nextTitle = tab.searchTitle?.trim() || tab.searchSubmittedQuery?.trim() || 'Search'
       if (tab.title !== nextTitle) {
         updateTab(tab.id, (current) => current.type === 'search' ? { ...current, title: nextTitle } : current)
       }
@@ -1234,7 +1234,8 @@ function App() {
       tab.type === 'search' && !tab.searchStarted && !(tab.searchQuery || '').trim()
     ))
     const base = blank || makeSearchTab()
-    const tab = query?.trim() ? { ...base, searchQuery: query.trim(), searchSessionId: options?.sessionId || '' } : base
+    // The handed-over search sets the whole scope: a reused tab's Agent choice doesn't narrow it.
+    const tab = query?.trim() ? { ...base, searchQuery: query.trim(), searchAgentName: '', searchSessionId: options?.sessionId || '' } : base
     upsertTab(tab, { activate: true })
     navigateToTab(tab.id)
     if (options?.submit && query?.trim()) setHistorySubmit(current => ({ tabId: tab.id, nonce: (current?.nonce || 0) + 1 }))
@@ -1913,7 +1914,11 @@ function App() {
         ...current,
         searchStarted: true,
         searchSubmittedQuery: draft.query,
-        title: draft.query.trim() || 'Search',
+      } : current)}
+      onTitleChange={(title) => updateTab(tab.id, current => current.type === 'search' ? {
+        ...current,
+        searchTitle: title,
+        title: title || 'Search',
       } : current)}
     />
 

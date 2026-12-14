@@ -342,8 +342,8 @@ export function sanitizeTabsById(tabsById: Record<string, WorkbenchTab>, root: W
       return [[tabId, { ...sanitizedTab, title: `Code · ${sanitizedTab.nodeId}` } as WorkbenchTab]]
     }
     if (sanitizedTab.type === 'search') {
-      const query = typeof sanitizedTab.searchSubmittedQuery === 'string' ? sanitizedTab.searchSubmittedQuery.trim() : ''
-      return [[tabId, { ...sanitizedTab, title: query || 'Search' } as WorkbenchTab]]
+      const title = [sanitizedTab.searchTitle, sanitizedTab.searchSubmittedQuery].map(value => typeof value === 'string' ? value.trim() : '').find(Boolean)
+      return [[tabId, { ...sanitizedTab, title: title || 'Search' } as WorkbenchTab]]
     }
     return [[tabId, sanitizedTab as WorkbenchTab]]
   }))

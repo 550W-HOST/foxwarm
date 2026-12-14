@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore 
 import Chat from './components/Chat'
 import TerminalView from './components/TerminalView'
 import SearchView from './components/SearchView'
+import type { AgentSummary } from './agentCreation'
 import { API_BASE_PATH } from './config'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { readEmbeddedSessionLink } from './embeddedWebUi'
@@ -27,6 +28,16 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   useTheme()
   const preferences = useChatPreferences()
   const [settings, setSettings] = useState<WebUiBranding>({ instanceName: '', tabIcon: '' })
+  // The Search view's Agent scope lists the Agents.
+  const [agents, setAgents] = useState<AgentSummary[]>([])
+  useEffect(() => {
+    if (target.kind !== 'search') return
+    const controller = new AbortController()
+    void fetch(`${API_BASE_PATH}/agents`, { signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (Array.isArray(data?.agents)) setAgents(data.agents) }, () => {})
+    return () => controller.abort()
+  }, [target.kind])
 
   const navigate = useCallback((next: FoxwarmPopupTarget) => {
     window.location.assign(makeFoxwarmPopupUrl(window.location.href, next).toString())
@@ -120,7 +131,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   } else if (target.kind === 'logs') {
     content = <Suspense fallback={<PopupLeafFallback label="Logs" />}><LogsView /></Suspense>
   } else if (target.kind === 'search') {
-    content = <SearchView isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} />
+    content = <SearchView isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} agents={agents} />
   } else if (target.kind === 'agents') {
     content = (
       <Suspense fallback={<PopupLeafFallback label="System" />}>

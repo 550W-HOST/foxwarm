@@ -17,6 +17,8 @@ export type WorkbenchTab =
       searchSessionId?: string
       searchStarted?: boolean
       searchSubmittedQuery?: string
+      /** The submitted search as its title: the query, or a reference with its Session's name. */
+      searchTitle?: string
     })
   | (WorkbenchTabBase & { type: 'logs' })
   | (WorkbenchTabBase & { type: 'tasks' })

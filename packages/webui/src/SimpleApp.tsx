@@ -130,6 +130,14 @@ export default function SimpleApp() {
   // Search (D-webui-global-search): topics by name and the conversations of every topic,
   // from the header button or Ctrl/Cmd+K; Esc returns focus where it was.
   const [searchOpen, setSearchOpen] = useState(false)
+  // A hit whose message the conversation no longer holds (cleared history): its topic opens
+  // with a short notice that goes by itself.
+  const [messageGone, setMessageGone] = useState(0)
+  useEffect(() => {
+    if (!messageGone) return
+    const timer = window.setTimeout(() => setMessageGone(0), 6000)
+    return () => window.clearTimeout(timer)
+  }, [messageGone])
   const searchReturnFocusRef = useRef<HTMLElement | null>(null)
   const openSearch = useCallback(() => {
     const focused = document.activeElement
@@ -155,11 +163,12 @@ export default function SimpleApp() {
   // scrolls to the message once its history is ready.
   const openHit = useCallback((hit: MessageHit) => {
     closeSearch(false)
+    setMessageGone(0)
     const topic = hit.topicId || hit.sessionId
     if (topic !== topicId) { openTopic(topic); setTopicName(hit.topicName || null) }
     if (hit.sessionId === topic) setOpenChild(null)
     else setOpenChild({ id: hit.sessionId, displayName: hit.displayName ?? null })
-    if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq)
+    if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq, () => setMessageGone(Date.now()))
   }, [closeSearch, openTopic, topicId])
 
   const aboveInput = useMemo(() => (
@@ -197,6 +206,13 @@ export default function SimpleApp() {
         <ChildConversationPanel sessionId={child.id} name={progressCardName(child, t('simple.background.untitled'))} stateLabel={t(STATE_KEYS[progressState(child)])}
           isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} />
       )}
+      {!!messageGone && <div role="status" data-simple-message-gone
+        className="fixed left-1/2 top-14 z-[60] flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-2 rounded-full border border-fw-border bg-fw-surface py-1.5 pl-4 pr-1.5 text-sm text-fw-text shadow-lg">
+        <span className="min-w-0">{t('globalSearch.simple.messageGone')}</span>
+        <button type="button" onClick={() => setMessageGone(0)} aria-label={t('common.close')} className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-fw-text-muted hover:bg-fw-hover">
+          <X className="h-4 w-4" aria-hidden="true" />
+        </button>
+      </div>}
       {searchOpen && <GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)}
         onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setOpenChild(null) }}
         onOpenHit={openHit} />}

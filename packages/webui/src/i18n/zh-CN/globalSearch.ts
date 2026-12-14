@@ -58,6 +58,7 @@ const zh: Translation<typeof en> = {
   'globalSearch.simple.inTopic': '位于 {topic}',
   'globalSearch.simple.noTopics': '没有匹配的话题',
   'globalSearch.simple.emptyHint': '输入名称查找话题，或搜索对话内容。',
+  'globalSearch.simple.messageGone': '这条消息已不在对话中。',
 }
 
 export default zh

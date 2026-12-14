@@ -37,7 +37,7 @@ A presentation mode for non-technical users: one conversation, with longer work 
 
 **Notifications.** Idle and question notifications follow the topic only, with the existing browser-local modes.
 
-**Search** ([D-webui-global-search](./webui-global-search.md#d-webui-global-search), 2026-12-14 user decision). A search button in the header, and Ctrl/Cmd+K, open global search's `simple` palette: topics by name and the conversations of every topic, background work included, without IDs or references. A hit in background work names its topic (`in <topic>`) and opens the topic with that work's read-only view, scrolled to the message. The palette's contract is in the [global search unit](./webui-global-search.md).
+**Search** ([D-webui-global-search](./webui-global-search.md#d-webui-global-search), 2026-12-14 user decision). A search button in the header, and Ctrl/Cmd+K, open global search's `simple` palette: topics by name and the conversations of every topic, background work included, without IDs or references. A hit in background work names its topic (`in <topic>`) and opens the topic with that work's read-only view, scrolled to the message. A message the conversation no longer holds opens the topic with a short notice. The palette's contract is in the [global search unit](./webui-global-search.md).
 
 ## Function Index
 

@@ -19,7 +19,7 @@ import { t } from '../i18n'
 import { useI18n } from '../i18n/react'
 import {
   formatReference, parseSearchReference, readRecentSearches, readSessionsById, recordRecentSearch, searchMessages,
-  useRecentSessions, useReferenceCheck, useSessionSearch, type MessageHit, type ReferenceState, type ReferenceTarget,
+  useRecentSessions, useReferenceCheck, useSessionSearch, type MessageHit, type ReferenceState, type ReferenceTarget, type SearchReference,
 } from '../globalSearch'
 
 const SESSION_PAGE = 8
@@ -68,7 +68,7 @@ function Section({ id, label, aside, children }: { id: string; label: string; as
  * runs the message search. The tab shows full result cards with Open at message and scope chips
  * for an Agent or one Session; the mobile page shows compact hits and the recent lists.
  */
-export default function SearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, agents, onBack, onOpenSession, onOpenMessage, onOpenTask, initialDraft, onDraftChange, onSearchStarted, submitNonce, header }: {
+export default function SearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, agents, onBack, onOpenSession, onOpenMessage, onOpenTask, initialDraft, onDraftChange, onSearchStarted, onTitleChange, submitNonce, header }: {
   visible?: boolean
   mobileHome?: boolean
   tabId?: string
@@ -85,6 +85,8 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   initialDraft?: SearchDraft
   onDraftChange?: (draft: SearchDraft) => void
   onSearchStarted?: (draft: SearchDraft) => void
+  /** The submitted search as a title: the query, or a reference with its Session's name. */
+  onTitleChange?: (title: string) => void
   /** Each new value submits `initialDraft` (a search handed over by global search). */
   submitNonce?: number
   header?: WorkbenchTabHeaderValue | null
@@ -113,14 +115,20 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const generation = useRef(0)
   const requests = useRef(new Set<AbortController>())
   const trimmed = query.trim()
-  const parsed = useMemo(() => parseSearchReference(trimmed), [trimmed])
+  // Without a way to open Tasks (a popped-out view), a Task ID is ordinary text.
+  const asReference = (text: string) => {
+    const parsed = parseSearchReference(text)
+    return parsed?.kind === 'task' && !onOpenTask ? null : parsed
+  }
+  const parsed = useMemo(() => asReference(trimmed), [trimmed, !onOpenTask])
   const reference = useReferenceCheck(parsed, sessionId || null)
   const [more, setMore] = useState({ query: '', limit: SESSION_PAGE })
   const sessionLimit = more.query === trimmed ? more.limit : SESSION_PAGE
   // Sessions as you type, within the Agent scope; not for a reference or within one Session.
   const sessionsShown = !parsed && !sessionId
   const sessions = useSessionSearch(sessionsShown ? trimmed : '', sessionLimit, SESSION_PAGE, agentName ? { agent: agentName } : {})
-  const recent = useRecentSessions(undefined, RECENT_SHOWN, mobileHome)
+  // Read again each time the page shows: Sessions opened meanwhile come first.
+  const recent = useRecentSessions(undefined, RECENT_SHOWN, mobileHome && visible)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
 
   useEffect(() => {
@@ -192,8 +200,8 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const edit = (value: string) => {
     setQuery(value)
     draft({ query: value })
-    // Mobile hits answer the text they were searched for.
-    if (mobileHome && compact.status !== 'idle') setCompact({ status: 'idle' })
+    // Mobile hits answer the text they were searched for: editing drops them and stops their search.
+    if (mobileHome && (compact.status !== 'idle' || loading)) invalidate()
   }
   const chooseAgent = (agent: string) => {
     setAgentName(agent)
@@ -213,23 +221,25 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
   const onSessionChosen = useCallback((id: string | null) => chooseSessionRef.current(id), [])
 
   // Catalog names and Agents for the result headers; a Session that is gone keeps its ID.
-  const loadResultSessions = async (items: SearchResult[], turn: number) => {
+  const loadResultSessions = async (items: SearchResult[], turn: number): Promise<Map<string, SearchResultSession>> => {
+    const all = new Map<string, SearchResultSession>()
     const ids = [...new Set(items.map(item => item.sessionId))]
-    if (!ids.length) return
+    if (!ids.length) return all
     const controller = new AbortController()
     requests.current.add(controller)
     try {
       for (const batch of chunkBoundedIds(ids, 100)) {
-        if (controller.signal.aborted || turn !== generation.current) return
+        if (controller.signal.aborted || turn !== generation.current) return all
         try {
           const found = await readSessionsById(batch, controller.signal)
-          if (controller.signal.aborted || turn !== generation.current) return
+          if (controller.signal.aborted || turn !== generation.current) return all
           const known = new Map<string, SearchResultSession>()
           batch.forEach((id, index) => {
             const session = found[index]
             if (session) known.set(id, { sessionId: session.id, displayName: session.displayName?.trim() || undefined, agent: session.agent || 'main' })
           })
           setResultSessions(previous => new Map([...previous, ...known]))
+          known.forEach((value, key) => all.set(key, value))
         } catch {
           // Optional list metadata must never hide or block the archived messages.
         }
@@ -237,12 +247,28 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     } finally {
       requests.current.delete(controller)
     }
+    return all
   }
 
   const openTarget = (target: ReferenceTarget) => {
     if (target.kind === 'task') onOpenTask?.(target.task.id)
     else onOpenMessage?.(target.session.id, target.seq, target.kind === 'block' ? target.reference : undefined)
   }
+
+  // A reference submitted on the mobile page before its check finished opens once it has,
+  // unless the text changed meanwhile.
+  const pendingOpen = useRef<string | null>(null)
+  useEffect(() => {
+    if (pendingOpen.current === null) return
+    if (pendingOpen.current !== trimmed) { pendingOpen.current = null; return }
+    if (!reference || reference.status === 'checking') return
+    pendingOpen.current = null
+    if (reference.status === 'found') openTarget(reference.target)
+  }, [reference, trimmed])
+
+  // A reference's title names its Session: by name once known, until then by ID.
+  const titleFor = (value: string, target: SearchReference | null, session: string, name?: string) =>
+    target && target.kind !== 'task' ? `${formatReference(target)} · ${name || session}` : value
 
   const submittedNonce = useRef<number | undefined>(undefined)
   useEffect(() => {
@@ -256,11 +282,19 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
 
   const run = async (submittedDraft: SearchDraft) => {
     const value = submittedDraft.query.trim()
-    const target = parseSearchReference(value)
+    const target = asReference(value)
     // A Task opens its details; a reference on the mobile page opens once it resolved.
     if (target?.kind === 'task') { if (reference?.status === 'found' && reference.target.kind === 'task') openTarget(reference.target); else onOpenTask?.(target.taskId); return }
-    if (target && mobileHome) { if (reference?.status === 'found') openTarget(reference.target); return }
+    if (target && mobileHome) {
+      if (reference?.status === 'found') openTarget(reference.target)
+      else if (!reference || reference.status === 'checking') pendingOpen.current = value
+      return
+    }
     onSearchStarted?.(submittedDraft)
+    const titleSession = target?.sessionId || submittedDraft.sessionId.trim()
+    const knownName = reference?.status === 'found' && reference.target.kind !== 'task' && reference.target.session.id === titleSession
+      ? sessionName(reference.target.session) : undefined
+    onTitleChange?.(titleFor(value, target, titleSession, knownName))
     invalidate()
     const turn = generation.current
     const controller = new AbortController()
@@ -307,7 +341,10 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
           blockId: target.kind === 'block' ? target.block : undefined }]
       } else next = payload.results || []
       setResults(next)
-      void loadResultSessions(next, turn)
+      void loadResultSessions(next, turn).then(names => {
+        const name = target && names.get(selectedSession)?.displayName
+        if (name && turn === generation.current) onTitleChange?.(titleFor(value, target, selectedSession, name))
+      })
       setSearched(true)
     } catch (cause) {
       if (controller.signal.aborted || turn !== generation.current) return
@@ -388,6 +425,8 @@ export default function SearchView({ visible = true, mobileHome = false, tabId, 
     if (!parsed || !state) return null
     if (state.status === 'found') {
       const { target } = state
+      // Nothing to open with here (a popped-out view): Enter shows the reference below.
+      if (target.kind === 'task' ? !onOpenTask : !onOpenMessage) return null
       return <Section id="goto" label={t('globalSearch.group.goTo')}>
         <button type="button" data-search-row="reference" data-session-id={target.kind === 'task' ? undefined : target.session.id} onClick={() => openTarget(target)} className={rowClass}>
           {target.kind === 'task' ? <ClipboardList className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" /> : <CornerDownRight className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />}
