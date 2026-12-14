@@ -12,7 +12,7 @@ Agent routes delegate catalog/AgentMemory/SessionManager Agent operations. Trust
 
 `GET /api/setup/status` includes `capabilities.claudeCode: {available, reason}` and `capabilities.acpRuntimes: [{name, label, available, reason}]` for the shared New Session selector. This is a local launcher check from active startup configuration, not account or model health; the [Claude runtime unit](./session-claude-runtime.md#launcher-availability) owns its prerequisite, creation and retry semantics.
 
-The same status response includes `capabilities.historySearch: {available, reason, state}` using the active Vector service's enabled/ready state, without probing its embedding endpoint. `state` is `off` (not enabled), `ready`, `starting` (initializing: an exact-Session search still answers through the bounded Archive fallback) or `unavailable` (stopped or restarting). The [History viewer](./webui-history-search.md) uses `available` for an input-area hint while exact Archive message references retain their independent path; [global search](./webui-global-search.md#behavior) uses `state` to offer its message actions.
+The same status response includes `capabilities.historySearch: {available, reason, state}` using the active Vector service's enabled/ready state, without probing its embedding endpoint. `state` is `off` (not enabled), `ready`, `starting` (initializing: an exact-Session search still answers through the bounded Archive fallback) or `unavailable` (stopped or restarting). The [Search view](./webui-search-view.md) uses `available` for an input-area hint while exact Archive message references retain their independent path; [global search](./webui-global-search.md#behavior) uses `state` to offer its message actions.
 
 ## Contract and side effects
 

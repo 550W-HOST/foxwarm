@@ -3,41 +3,56 @@
 // references are parsed in the browser. Recent Sessions and recent message searches are
 // browser-local. A request to open a Session at a message reaches its Chat through
 // `requestMessageReveal`, also when the Chat mounts after the request.
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { API_BASE_PATH } from './config'
 import type { Session } from './components/SessionListCore'
 
-/** A message reference typed or pasted into the search box. */
-export interface MessageReference {
-  /** The Session part, or null for the current Session. */
-  sessionId: string | null
-  start: number
-  end: number | null
-}
+/**
+ * An exact reference typed or pasted into the search box: a message or message range, a
+ * CTX-BLOCK, or a Task. A message or block reference's `sessionId` is null for the current
+ * Session.
+ */
+export type SearchReference =
+  | { kind: 'message'; sessionId: string | null; start: number; end: number | null }
+  | { kind: 'block'; sessionId: string | null; block: number }
+  | { kind: 'task'; taskId: string }
 
 const RANGE = /^msg#([1-9]\d{0,15})(?:-([1-9]\d{0,15}))?$/i
+const BLOCK = /^B#([1-9]\d{0,15})$/i
+const TASK = /^task_[0-9a-f]{12}$/i
 const COPIED_SESSION = /^sessionId=/i
 
 /**
- * `msg#N` or `msg#N-M`, alone (the current Session) or after a Session ID: `<id> msg#N` and the
- * form a message's Copy reference produces, `sessionId=<id> msg#N`.
+ * `msg#N`, `msg#N-M` or `B#N`, alone (the current Session) or after a Session ID: `<id> msg#N`
+ * and the form a message's Copy reference produces, `sessionId=<id> msg#N`. A Task ID
+ * (`task_` and 12 hex digits) alone.
  */
-export function parseMessageReference(input: string): MessageReference | null {
+export function parseSearchReference(input: string): SearchReference | null {
   const parts = input.trim().split(/\s+/)
   if (parts.length > 2 || !parts[0]) return null
-  const match = RANGE.exec(parts[parts.length - 1])
+  const last = parts[parts.length - 1]
+  if (parts.length === 1 && TASK.test(last)) return { kind: 'task', taskId: last.toLowerCase() }
+  const sessionId = parts.length === 1 ? null : parts[0].replace(COPIED_SESSION, '')
+  if (sessionId !== null && (!sessionId || sessionId.includes('='))) return null
+  const block = BLOCK.exec(last)
+  if (block) {
+    const id = Number(block[1])
+    return Number.isSafeInteger(id) ? { kind: 'block', sessionId, block: id } : null
+  }
+  const match = RANGE.exec(last)
   if (!match) return null
   const start = Number(match[1])
   const end = match[2] ? Number(match[2]) : null
   if (!Number.isSafeInteger(start) || end !== null && (!Number.isSafeInteger(end) || end < start)) return null
-  if (parts.length === 1) return { sessionId: null, start, end }
-  const sessionId = parts[0].replace(COPIED_SESSION, '')
-  if (!sessionId || sessionId.includes('=')) return null
-  return { sessionId, start, end: end === start ? null : end }
+  return { kind: 'message', sessionId, start, end: end === start ? null : end }
 }
 
-export const formatReferenceRange = (reference: Pick<MessageReference, 'start' | 'end'>) =>
-  reference.end === null ? String(reference.start) : `${reference.start}-${reference.end}`
+/** The reference itself, without its Session: `msg#14`, `msg#14-18`, `B#3` or the Task ID. */
+export function formatReference(reference: SearchReference): string {
+  if (reference.kind === 'task') return reference.taskId
+  if (reference.kind === 'block') return `B#${reference.block}`
+  return `msg#${reference.end === null ? reference.start : `${reference.start}-${reference.end}`}`
+}
 
 /** The text split into runs, marking each occurrence of a query term (case-insensitive). */
 export function markTerms(text: string, query: string): Array<{ text: string; mark: boolean }> {
@@ -134,6 +149,15 @@ export interface MessageHit {
   agent?: string | null
   archived?: boolean
   sourceRange?: { startSeq: number; endSeq: number }
+  /** Simple mode (`scope=topics`): the topic the hit belongs to. */
+  topicId?: string
+  topicName?: string | null
+}
+
+/** Narrows a search: one Agent's Sessions, or Simple mode's topics and their background work. */
+export interface SearchScope {
+  agent?: string
+  topics?: boolean
 }
 
 export type MessageSearchState = 'ready' | 'starting' | 'unavailable' | 'off' | 'unknown'
@@ -148,8 +172,10 @@ async function readJson<T>(path: string, signal: AbortSignal, init?: RequestInit
   return payload as T
 }
 
-export async function searchSessions(query: string, limit: number, offset: number, signal: AbortSignal): Promise<SessionSearchPage> {
+export async function searchSessions(query: string, limit: number, offset: number, signal: AbortSignal, scope: SearchScope = {}): Promise<SessionSearchPage> {
   const params = new URLSearchParams({ q: query, limit: String(limit), offset: String(offset) })
+  if (scope.agent) params.set('agent', scope.agent)
+  if (scope.topics) params.set('scope', 'topics')
   const payload = await readJson<Partial<SessionSearchPage>>(`/session-list/search?${params}`, signal)
   return {
     sessions: payload.sessions || [],
@@ -160,9 +186,11 @@ export async function searchSessions(query: string, limit: number, offset: numbe
   }
 }
 
-export async function searchMessages(query: string, options: { sessionId?: string; limit: number }, signal: AbortSignal): Promise<MessageHit[]> {
+export async function searchMessages(query: string, options: { sessionId?: string; limit: number } & SearchScope, signal: AbortSignal): Promise<MessageHit[]> {
   const params = new URLSearchParams({ query, limit: String(options.limit), view: 'compact' })
   if (options.sessionId) params.set('sessionId', options.sessionId)
+  else if (options.topics) params.set('scope', 'topics')
+  else if (options.agent) params.set('agentName', options.agent)
   const payload = await readJson<{ results?: MessageHit[] }>(`/history/search?${params}`, signal)
   return payload.results || []
 }
@@ -177,16 +205,138 @@ export async function readSessionsById(ids: readonly string[], signal: AbortSign
   return ids.map(id => byId.get(id) ?? null)
 }
 
-/** Whether an exact message exists, through the bounded window route. */
-export async function messageExists(sessionId: string, reference: Pick<MessageReference, 'start' | 'end'>, signal: AbortSignal): Promise<boolean> {
-  const params = new URLSearchParams({ sessionId, target: `msg#${formatReferenceRange(reference)}` })
+export interface TaskSummary { id: string; title: string; status: string }
+
+/** What a reference points at, once checked. */
+export type ReferenceTarget =
+  | { kind: 'message' | 'block'; session: Session; seq: number; reference: string }
+  | { kind: 'task'; task: TaskSummary }
+
+export type ReferenceCheck =
+  | { status: 'found'; target: ReferenceTarget }
+  | { status: 'missing' | 'no-session' | 'needs-session' }
+
+/**
+ * Resolves a reference: a message or block reference's Session by ID or alias (`fallbackSessionId`
+ * for a bare one) and the message or block through the bounded window route, or a Task by ID.
+ * A block opens at its first original message.
+ */
+export async function checkReference(reference: SearchReference, fallbackSessionId: string | null | undefined, signal: AbortSignal): Promise<ReferenceCheck> {
   try {
-    const payload = await readJson<{ messages?: unknown[] }>(`/history/window?${params}`, signal)
-    return !!payload.messages?.length
+    if (reference.kind === 'task') {
+      const payload = await readJson<{ task?: Partial<TaskSummary> }>(`/tasks/${encodeURIComponent(reference.taskId)}`, signal)
+      const task = payload.task
+      return task?.id ? { status: 'found', target: { kind: 'task', task: { id: task.id, title: task.title || task.id, status: task.status || '' } } } : { status: 'missing' }
+    }
+    const sessionId = reference.sessionId ?? fallbackSessionId
+    if (!sessionId) return { status: 'needs-session' }
+    const [session] = await readSessionsById([sessionId], signal)
+    if (!session) return { status: 'no-session' }
+    const params = new URLSearchParams({ sessionId: session.id, target: formatReference(reference) })
+    const payload = await readJson<{ messages?: unknown[]; block?: { rawStartSeq?: number } }>(`/history/window?${params}`, signal)
+    const seq = reference.kind === 'block' ? payload.block?.rawStartSeq : reference.start
+    return payload.messages?.length && seq ? { status: 'found', target: { kind: reference.kind, session, seq, reference: formatReference(reference) } } : { status: 'missing' }
   } catch (error) {
     if (signal.aborted) throw error
-    return false
+    return { status: 'missing' }
   }
+}
+
+// --- Shared search state (the palette, the Search tab and the mobile Search page) --------------
+
+export const SEARCH_DEBOUNCE_MS = 120
+
+export interface SessionsState {
+  page: SessionSearchPage | null
+  error: string
+  /** The rows answer the current text and scope. */
+  current: boolean
+  /** The rows shown were read with this limit; a larger requested limit is still loading. */
+  limit: number
+}
+
+/**
+ * Ranked Sessions for `query` (trimmed), read as one page of `limit` rows from the top: a larger
+ * limit reads again and replaces the rows, so pages never mix rankings or queries. Typing is
+ * debounced and the latest request wins; a larger limit than `firstPage` reads at once. A failed
+ * read keeps the rows already shown for the same text.
+ */
+export function useSessionSearch(query: string, limit: number, firstPage: number, scope: SearchScope = {}): SessionsState {
+  const key = `${scope.agent || ''}\n${scope.topics ? 'topics' : ''}\n${query}`
+  const [state, setState] = useState<{ key: string; limit: number; page: SessionSearchPage | null; error: string }>({ key: '', limit: 0, page: null, error: '' })
+  useEffect(() => {
+    if (!query) { setState({ key: '', limit: 0, page: null, error: '' }); return }
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void searchSessions(query, limit, 0, controller.signal, scope).then(
+        page => { if (!controller.signal.aborted) setState({ key, limit, page, error: '' }) },
+        cause => {
+          if (!controller.signal.aborted) setState(current => ({ key, limit, page: current.key === key ? current.page : null, error: cause instanceof Error ? cause.message : String(cause) }))
+        },
+      )
+    }, limit > firstPage ? 0 : SEARCH_DEBOUNCE_MS)
+    return () => { window.clearTimeout(timer); controller.abort() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, limit, firstPage])
+  const current = !!query && state.key === key
+  return { page: current ? state.page : null, error: current ? state.error : '', current, limit: current ? state.limit : 0 }
+}
+
+/**
+ * Recent Sessions for an empty box: browser-local IDs resolved by ID, one row per canonical
+ * Session, without `currentId`; IDs that no longer exist are forgotten.
+ */
+export function useRecentSessions(currentId: string | undefined, shown: number, enabled = true): { status: 'loading' | 'ready'; sessions: Session[] } {
+  const [recent, setRecent] = useState<{ status: 'loading' | 'ready'; sessions: Session[] }>({ status: enabled ? 'loading' : 'ready', sessions: [] })
+  useEffect(() => {
+    if (!enabled) return
+    const ids = readRecentSessions().filter(id => id !== currentId).slice(0, shown + 3)
+    if (!ids.length) { setRecent({ status: 'ready', sessions: [] }); return }
+    setRecent(current => ({ ...current, status: 'loading' }))
+    const controller = new AbortController()
+    void readSessionsById(ids, controller.signal).then(found => {
+      forgetRecentSessions(ids.filter((_, index) => !found[index]))
+      const seen = new Set<string>()
+      const sessions = found.filter((session): session is Session => {
+        if (!session || session.id === currentId || seen.has(session.id)) return false
+        seen.add(session.id)
+        return true
+      })
+      setRecent({ status: 'ready', sessions: sessions.slice(0, shown) })
+    }, () => { if (!controller.signal.aborted) setRecent({ status: 'ready', sessions: [] }) })
+    return () => controller.abort()
+  }, [currentId, enabled, shown])
+  return recent
+}
+
+export type ReferenceState = { status: 'checking' } | ReferenceCheck
+
+/**
+ * The check of a parsed reference, after the same short delay as Session search; `checking`
+ * until the answer for this reference (and fallback Session) arrives. Null without a reference.
+ */
+export function useReferenceCheck(reference: SearchReference | null, fallbackSessionId: string | null | undefined): ReferenceState | null {
+  const key = reference
+    ? `${reference.kind === 'task' ? '' : reference.sessionId ?? `\n${fallbackSessionId || ''}`} ${formatReference(reference)}`
+    : ''
+  const [state, setState] = useState<{ key: string; check: ReferenceState }>({ key: '', check: { status: 'checking' } })
+  const referenceRef = useRef(reference)
+  referenceRef.current = reference
+  useEffect(() => {
+    const target = referenceRef.current
+    if (!target) return
+    const controller = new AbortController()
+    const timer = window.setTimeout(() => {
+      void checkReference(target, fallbackSessionId, controller.signal).then(
+        check => { if (!controller.signal.aborted) setState({ key, check }) },
+        () => { if (!controller.signal.aborted) setState({ key, check: { status: 'missing' } }) },
+      )
+    }, SEARCH_DEBOUNCE_MS)
+    return () => { window.clearTimeout(timer); controller.abort() }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  if (!reference) return null
+  return state.key === key ? state.check : { status: 'checking' }
 }
 
 export async function readMessageSearchState(signal: AbortSignal): Promise<MessageSearchState> {

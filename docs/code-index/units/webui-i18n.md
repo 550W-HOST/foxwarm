@@ -63,7 +63,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `systemActivity` | System › Activity: periods, kinds, outcomes, sources, initiators, approval and rule labels, scope chips, rows and details |
 | `tasks` | Tasks list, Board, filters, details, comments, owner changes, the New task dialog, and the Task status labels (`taskStatusLabel`) also shown by the status bar's task preview |
 | `globalSearch` | [Global search](./webui-global-search.md): the sidebar search field, the rail tooltip, the palette's groups, rows, states and key hints |
-| `historySearch` | Search: form, availability hints, result range rows, errors |
+| `historySearch` | Search tab and mobile Search page: box, scope chips, result cards, availability hints, range rows, errors |
 | `chat` | The Chat frame: header, connection and history notices, find in chat, Code launch, usage totals, the sent version and debug dialogs |
 | `timeline` | Timeline cards: messages and their actions, time separators, activity and usage badges, reasoning, system events, context blocks and compaction, commit markers, model threads, Session messages and Task cards, web search, files, images, pasted text, special blocks |
 | `tools` | Tool cards, exec and file links, diffs and tool results |

@@ -1,4 +1,5 @@
-// Global search: the sidebar search field, the rail entry and the quick search palette.
+// Global search: the sidebar search field, the rail entry, the quick search palette (also in
+// Simple mode) and the shared parts of the Search tab and the mobile Search page.
 export default {
   'globalSearch.field': 'Search',
   'globalSearch.fieldTitle': 'Search ({shortcut})',
@@ -10,6 +11,8 @@ export default {
   'globalSearch.group.recentSearches': 'Recent searches',
   'globalSearch.group.sessions': 'Sessions',
   'globalSearch.group.messages': 'Messages',
+  'globalSearch.group.topics': 'Topics',
+  'globalSearch.group.conversations': 'Conversations',
   'globalSearch.matchCount': { one: '{count} match', other: '{count} matches' },
 
   'globalSearch.noSessions': 'No matching sessions',
@@ -32,9 +35,12 @@ export default {
   'globalSearch.you': 'You: {text}',
   'globalSearch.unavailableHit': 'The original messages are unavailable.',
 
-  'globalSearch.reference': 'msg#{range} in {session}',
-  'globalSearch.referenceChecking': 'Looking for msg#{range}…',
+  'globalSearch.reference': '{reference} in {session}',
+  'globalSearch.referenceChecking': 'Looking for {reference}…',
   'globalSearch.referenceMissing': 'No message at that reference.',
+  'globalSearch.referenceMissingBlock': 'No CTX-BLOCK at that reference.',
+  'globalSearch.referenceMissingTask': 'No task with that ID.',
+  'globalSearch.task': 'Task',
   'globalSearch.referenceNoSession': 'No session {session}.',
   'globalSearch.referenceNeedsSession': 'Open a session first, or paste the reference with its session, such as {example}.',
 
@@ -45,4 +51,10 @@ export default {
   'globalSearch.footer.goToMessage': 'Go to message',
   'globalSearch.footer.searchMessages': 'Search messages',
   'globalSearch.footer.close': 'Close',
+
+  'globalSearch.simple.placeholder': 'Search topics and conversations',
+  'globalSearch.simple.searchConversations': 'Search conversations for “{query}”',
+  'globalSearch.simple.inTopic': 'in {topic}',
+  'globalSearch.simple.noTopics': 'No matching topics',
+  'globalSearch.simple.emptyHint': 'Type to find a topic or search your conversations.',
 } as const

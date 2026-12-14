@@ -12,6 +12,8 @@ const zh: Translation<typeof en> = {
   'globalSearch.group.recentSearches': '最近搜索',
   'globalSearch.group.sessions': '会话',
   'globalSearch.group.messages': '消息',
+  'globalSearch.group.topics': '话题',
+  'globalSearch.group.conversations': '对话',
   'globalSearch.matchCount': '{count} 个匹配',
 
   'globalSearch.noSessions': '没有匹配的会话',
@@ -34,9 +36,12 @@ const zh: Translation<typeof en> = {
   'globalSearch.you': '你：{text}',
   'globalSearch.unavailableHit': '原始消息不可用。',
 
-  'globalSearch.reference': '{session} 中的 msg#{range}',
-  'globalSearch.referenceChecking': '正在查找 msg#{range}…',
+  'globalSearch.reference': '{session} 中的 {reference}',
+  'globalSearch.referenceChecking': '正在查找 {reference}…',
   'globalSearch.referenceMissing': '该引用处没有消息。',
+  'globalSearch.referenceMissingBlock': '该引用处没有 CTX-BLOCK。',
+  'globalSearch.referenceMissingTask': '没有该 ID 的任务。',
+  'globalSearch.task': '任务',
   'globalSearch.referenceNoSession': '没有会话 {session}。',
   'globalSearch.referenceNeedsSession': '请先打开一个会话，或粘贴带会话的引用，例如 {example}。',
 
@@ -47,6 +52,12 @@ const zh: Translation<typeof en> = {
   'globalSearch.footer.goToMessage': '跳到消息',
   'globalSearch.footer.searchMessages': '搜索消息',
   'globalSearch.footer.close': '关闭',
+
+  'globalSearch.simple.placeholder': '搜索话题和对话',
+  'globalSearch.simple.searchConversations': '在对话中搜索“{query}”',
+  'globalSearch.simple.inTopic': '位于 {topic}',
+  'globalSearch.simple.noTopics': '没有匹配的话题',
+  'globalSearch.simple.emptyHint': '输入名称查找话题，或搜索对话内容。',
 }
 
 export default zh

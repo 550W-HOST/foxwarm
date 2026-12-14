@@ -11,7 +11,7 @@ import { Plus } from 'lucide-react'
 import Chat from './components/Chat'
 import SessionList from './components/SessionList'
 import Sidebar from './components/Sidebar'
-import HistorySearchView from './components/HistorySearchView'
+import SearchView from './components/SearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
 import { readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
@@ -79,6 +79,8 @@ const TAB_HASH_PREFIX = 'tab/'
 const AGENTS_TAB_ID = 'system:agents'
 const SETUP_TAB_ID = 'system:setup'
 const SEARCH_TAB_ID = 'system:search'
+// Search tabs: `search:` IDs; `history:` IDs and `system:search` (earlier History tabs) still open.
+const SEARCH_TAB_PREFIX = 'search:'
 const HISTORY_TAB_PREFIX = 'history:'
 const LOGS_TAB_ID = 'system:logs'
 const TASKS_TAB_ID = 'system:tasks'
@@ -470,16 +472,16 @@ function makeSetupTab(): WorkbenchTab {
   }
 }
 
-function makeHistoryTab(): Extract<WorkbenchTab, { type: 'search' }> {
+function makeSearchTab(): Extract<WorkbenchTab, { type: 'search' }> {
   return {
-    id: `${HISTORY_TAB_PREFIX}${createWorkbenchId('tab')}`,
+    id: `${SEARCH_TAB_PREFIX}${createWorkbenchId('tab')}`,
     type: 'search',
-    title: 'History',
+    title: 'Search',
   }
 }
 
 function isRestorableRouteTabId(tabId: string): boolean {
-  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID || tabId === PROPOSALS_TAB_ID
+  return tabId.startsWith('chat:') || tabId === AGENTS_TAB_ID || tabId === SETUP_TAB_ID || tabId === SEARCH_TAB_ID || tabId.startsWith(SEARCH_TAB_PREFIX) || tabId.startsWith(HISTORY_TAB_PREFIX) || tabId === LOGS_TAB_ID || tabId === TASKS_TAB_ID || tabId === PROPOSALS_TAB_ID
 }
 
 function App() {
@@ -902,7 +904,7 @@ function App() {
         return
       }
       if (tab.type !== 'search') return
-      const nextTitle = tab.searchSubmittedQuery?.trim() || 'History'
+      const nextTitle = tab.searchSubmittedQuery?.trim() || 'Search'
       if (tab.title !== nextTitle) {
         updateTab(tab.id, (current) => current.type === 'search' ? { ...current, title: nextTitle } : current)
       }
@@ -1224,23 +1226,24 @@ function App() {
     navigateToTab(LOGS_TAB_ID)
   }
 
-  // Reuses a blank History tab. Global search hands over a query to submit, optionally scoped to
+  // Reuses a blank Search tab. Global search hands over a query to submit, optionally scoped to
   // one Session; the tab's view runs it once (historySubmit).
   const [historySubmit, setHistorySubmit] = useState<{ tabId: string; nonce: number } | null>(null)
   const openSearchTab = (query?: string, options?: { submit?: boolean; sessionId?: string }) => {
     const blank = allTabs.find((tab): tab is Extract<WorkbenchTab, { type: 'search' }> => (
       tab.type === 'search' && !tab.searchStarted && !(tab.searchQuery || '').trim()
     ))
-    const base = blank || makeHistoryTab()
+    const base = blank || makeSearchTab()
     const tab = query?.trim() ? { ...base, searchQuery: query.trim(), searchSessionId: options?.sessionId || '' } : base
     upsertTab(tab, { activate: true })
     navigateToTab(tab.id)
     if (options?.submit && query?.trim()) setHistorySubmit(current => ({ tabId: tab.id, nonce: (current?.nonce || 0) + 1 }))
   }
   // Opens a Session at a message. Where its timeline can't show it, or the Session is gone (a
-  // deleted fork's Archive stays readable), the History tab shows the reference.
-  const openSessionAtMessage = (sessionId: string, seq: number) => {
-    const inHistory = () => openSearchTab(`sessionId=${sessionId} msg#${seq}`, { submit: true })
+  // deleted fork's Archive stays readable), the Search tab shows the reference: `reference`
+  // when given (a CTX-BLOCK's `B#N`), else the message.
+  const openSessionAtMessage = (sessionId: string, seq: number, reference?: string) => {
+    const inHistory = () => openSearchTab(`sessionId=${sessionId} ${reference || `msg#${seq}`}`, { submit: true })
     const open = (id: string) => {
       requestMessageReveal(id, seq, inHistory)
       void openChatTab(id)
@@ -1795,8 +1798,8 @@ function App() {
       return
     }
 
-    if (route.tabId === SEARCH_TAB_ID || route.tabId.startsWith(HISTORY_TAB_PREFIX)) {
-      upsertTab(route.tabId === SEARCH_TAB_ID ? { id: SEARCH_TAB_ID, type: 'search', title: 'History' } : { id: route.tabId, type: 'search', title: 'History' }, { activate: true })
+    if (route.tabId === SEARCH_TAB_ID || route.tabId.startsWith(SEARCH_TAB_PREFIX) || route.tabId.startsWith(HISTORY_TAB_PREFIX)) {
+      upsertTab({ id: route.tabId, type: 'search', title: 'Search' }, { activate: true })
       return
     }
 
@@ -1897,10 +1900,10 @@ function App() {
 
     if (tab.type === 'logs') return <Suspense fallback={<LazyViewFallback label="Loading logs…" />}><LogsView onBack={onBack} /></Suspense>
 
-    if (tab.type === 'search') return <HistorySearchView
+    if (tab.type === 'search') return <SearchView
       visible={visible} mobileHome={tab.id.startsWith('mobile:')} tabId={tab.id} isMobile={isMobile} timelineView={timelineView}
       showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
-      knownSessions={sidebarSessions.map(session => session.id)} onBack={onBack} onOpenSession={openChatTab}
+      agents={agents} onBack={onBack} onOpenSession={openChatTab} onOpenMessage={openSessionAtMessage} onOpenTask={openTask}
       initialDraft={{ query: tab.searchQuery || '', agentName: tab.searchAgentName || '', sessionId: tab.searchSessionId || '' }}
       submitNonce={historySubmit?.tabId === tab.id ? historySubmit.nonce : undefined}
       onDraftChange={(draft) => updateTab(tab.id, current => current.type === 'search' ? {
@@ -1910,7 +1913,7 @@ function App() {
         ...current,
         searchStarted: true,
         searchSubmittedQuery: draft.query,
-        title: draft.query.trim() || 'History',
+        title: draft.query.trim() || 'Search',
       } : current)}
     />
 
@@ -2523,7 +2526,8 @@ function App() {
         agents={agents}
         onClose={() => closeGlobalSearch(true)}
         onOpenSession={id => { closeGlobalSearch(false); void openChatTab(id) }}
-        onOpenMessage={(id, seq) => { closeGlobalSearch(false); openSessionAtMessage(id, seq) }}
+        onOpenMessage={(id, seq, reference) => { closeGlobalSearch(false); openSessionAtMessage(id, seq, reference) }}
+        onOpenTask={id => { closeGlobalSearch(false); openTask(id) }}
         onOpenSearchTab={(query, sessionId) => { closeGlobalSearch(false); openSearchTab(query, { submit: true, sessionId }) }}
       />}
     </div>,

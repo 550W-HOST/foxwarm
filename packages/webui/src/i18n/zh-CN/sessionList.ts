@@ -4,7 +4,6 @@ import type { Translation } from '../types'
 const zh: Translation<typeof en> = {
   'sessionList.mobileTitle': '会话',
   'sessionList.search': '搜索会话',
-  'sessionList.filter': '筛选会话',
   'sessionList.clearSearch': '清除会话搜索',
   'sessionList.clearSearchTitle': '清除搜索',
   'sessionList.empty': '还没有会话。',

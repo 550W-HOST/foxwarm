@@ -505,9 +505,7 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
   const primaryPointerCoarse = usePrimaryPointerCoarse()
   const [expandedSessions, setExpandedSessions] = useState<Set<string>>(new Set())
   const [filterText, setFilterText] = useState('')
-  const [mobileSearchOpen, setMobileSearchOpen] = useState(false)
   const [mobileViewAnchor, setMobileViewAnchor] = useState<HTMLElement | null>(null)
-  const mobileSearchRef = useRef<HTMLInputElement>(null)
   const mobileViewRef = useRef<HTMLButtonElement>(null)
 
   const [viewPreference, setViewPreference] = useState(() => {
@@ -1652,12 +1650,11 @@ export default function SessionListCore({ sessions, currentSession, onSelectSess
     <>
       <div className={`relative flex h-full min-h-0 flex-col ${customMobileHeader ? 'mobile-page-root' : ''}`} data-session-list-density={compact ? 'normal' : 'detailed'} data-session-list-mode={viewMode} data-session-list-mobile={mobileList || undefined}>
         {customMobileHeader ? <MobilePageHeader title={t('sessionList.mobileTitle')} actions={<>
-          <button type="button" aria-label={t('sessionList.search')} data-filtered={!!filterText || undefined} aria-expanded={mobileSearchOpen} onClick={() => { setMobileSearchOpen(value => !value); requestAnimationFrame(() => mobileSearchRef.current?.focus({preventScroll:true})) }} className="mobile-header-circle"><Search size={20} /></button>
+          {/* The Search page is the search: the list itself doesn't filter on mobile. */}
+          {onOpenSearch && <button type="button" aria-label={t('globalSearch.field')} data-mobile-open-search onClick={() => onOpenSearch()} className="mobile-header-circle"><Search size={20} /></button>}
           <button ref={mobileViewRef} type="button" aria-label={t('sessionList.display.label')} aria-haspopup="menu" aria-expanded={!!mobileViewAnchor} onClick={() => setMobileViewAnchor(mobileViewRef.current)} className="mobile-header-circle"><SlidersHorizontal size={20} /></button>
           {mobileHeaderActions}
-        </>}>
-          {mobileSearchOpen && <div className="relative"><input ref={mobileSearchRef} type="search" aria-label={t('sessionList.filter')} placeholder={t('sessionList.search')} value={filterText} onChange={event => setFilterText(event.target.value)} onKeyDown={event => {if(event.key === 'Escape') {setMobileSearchOpen(false); setFilterText('')}}} className="mobile-header-search w-full pr-10" />{filterText && <button type="button" aria-label={t('sessionList.clearSearch')} onClick={() => setFilterText('')} className="absolute right-0 top-0 inline-flex h-11 w-11 items-center justify-center"><X size={16} /></button>}</div>}
-        </MobilePageHeader> : (
+        </>} /> : (
         <div data-session-list-toolbar className={`shrink-0 bg-fw-surface/95 dark:bg-fw-surface/95 ${toolbarContainerClassName}`}>
           <div className="flex items-center gap-1.5">
             {onOpenSearch ? (

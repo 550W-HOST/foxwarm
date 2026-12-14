@@ -128,7 +128,7 @@ export default function SessionList({
       <div className="relative min-h-0 flex-1">
         <SessionListCore sessions={sessions} agents={agents} currentSession={currentSession} onSelectSession={onSelectSession} onKeepSession={onKeepSession}
           idleNotificationModes={idleNotificationModes} unreadSessionIds={unreadSessionIds} onToggleIdleNotificationMode={onToggleIdleNotificationMode}
-          bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest}
+          bounded={bounded} dragEnabled={false} onRequestSession={setCreationRequest} onOpenSearch={() => selectTab('search')}
           onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }} mobileHeaderActions={(
         <button ref={moreRef} type="button" aria-label={t('sidebar.mobile.tools')} aria-haspopup="menu" aria-expanded={!!moreAnchor}
           onClick={() => setMoreAnchor(moreRef.current)}

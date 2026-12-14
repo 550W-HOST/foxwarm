@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import Chat from './components/Chat'
 import TerminalView from './components/TerminalView'
-import HistorySearchView from './components/HistorySearchView'
+import SearchView from './components/SearchView'
 import { API_BASE_PATH } from './config'
 import { normalizeWebUiBranding, saveWebUiBrandingField, type WebUiBranding } from './webUiBranding'
 import { readEmbeddedSessionLink } from './embeddedWebUi'
@@ -33,7 +33,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   }, [])
 
   const framed = useSyncExternalStore(subscribeWindowFrame, windowFrameActive, () => false)
-  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' || target.kind === 'overview' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
+  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' || target.kind === 'overview' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'Search' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
 
   useEffect(() => {
     document.title = `${title} · Foxwarm`
@@ -120,7 +120,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   } else if (target.kind === 'logs') {
     content = <Suspense fallback={<PopupLeafFallback label="Logs" />}><LogsView /></Suspense>
   } else if (target.kind === 'search') {
-    content = <HistorySearchView isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} />
+    content = <SearchView isMobile={window.innerWidth < 768} timelineView={preferences.timelineView} showUsageBadge={preferences.showUsageBadge} showUserMessageMetadata={preferences.showUserMessageMetadata} />
   } else if (target.kind === 'agents') {
     content = (
       <Suspense fallback={<PopupLeafFallback label="System" />}>

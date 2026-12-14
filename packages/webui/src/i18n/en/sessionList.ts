@@ -3,7 +3,6 @@
 export default {
   'sessionList.mobileTitle': 'Sessions',
   'sessionList.search': 'Search sessions',
-  'sessionList.filter': 'Filter sessions',
   'sessionList.clearSearch': 'Clear session search',
   'sessionList.clearSearchTitle': 'Clear search',
   'sessionList.empty': 'No sessions yet.',

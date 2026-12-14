@@ -37,13 +37,15 @@ A presentation mode for non-technical users: one conversation, with longer work 
 
 **Notifications.** Idle and question notifications follow the topic only, with the existing browser-local modes.
 
+**Search** ([D-webui-global-search](./webui-global-search.md#d-webui-global-search), 2026-12-14 user decision). A search button in the header, and Ctrl/Cmd+K, open global search's `simple` palette: topics by name and the conversations of every topic, background work included, without IDs or references. A hit in background work names its topic (`in <topic>`) and opens the topic with that work's read-only view, scrolled to the message. The palette's contract is in the [global search unit](./webui-global-search.md).
+
 ## Function Index
 
 | Symbol | File | Role |
 | --- | --- | --- |
 | `WebUiModeRoot` | WebUiModeRoot.tsx | Standalone administrator root: `App` in full mode or while first-run Setup is pending, `SimpleApp` in simple mode, `ModeChoiceScreen` over either while the choice is pending |
 | `useWebUiMode` / `loadWebUiMode` / `reloadWebUiMode` / `saveWebUiMode` / `parseWebUiModeSettings` | webUiMode.ts | Page-wide mode state read from `/api/webui/settings`; `switchable` only on the standalone root |
-| `SimpleApp` | SimpleApp.tsx | Header (title, New topic, menu), the topic's Chat (`surface="simple"`), progress cards and dock above its input, the read-only child panel, Models settings overlay |
+| `SimpleApp` | SimpleApp.tsx | Header (title, search, New topic, menu), the topic's Chat (`surface="simple"`), progress cards and dock above its input, the read-only child panel, the search palette, Models settings overlay |
 | `progressState` / `orderProgressCards` / `fetchTopicSubtree` / `fetchTopics` / `createTopic` / `chooseTopic` | simpleTopic.ts | Card states and order, subtree and topic reads, topic creation and choice |
 | `useSessionSubtree` | useSessionSubtree.ts | Reads the subtree on list-stream notices for the Session and its descendants, coalesced, with a visible-page poll as backstop; shared with the [Session panel](./webui-session-panel.md) |
 | `partitionProgressCards` / `loadCardMemory` / `storeCardMemory` | simpleTopic.ts | Strip versus collapsed finished cards, and the browser-local memory behind it |
@@ -64,4 +66,4 @@ A presentation mode for non-technical users: one conversation, with longer work 
 
 ## Tests
 
-`simpleMode.test.mjs` (card states and order, finished-card partition, plain approval summaries, parsing, topic choice, mode parsing); `SimpleModeTests` (subtree contents, Task lookup, settings and first-run record, the deferred welcome with and without a models save, routes, unknown modes); `RequestPrefixTests.Simple_mode_*` (section only for the default Agent's top-level Sessions, prefix stable across ordinary turns, no change until the one rebuild); `mainHostSimpleMode.e2e.mjs` (first-run choice creating the welcome topic, a pending choice without a models save, both switches, new and earlier topics, cards through running, waiting, done, failed and stopped, finished cards collapsing after opening and after a user message, read-only views, the plain approval with its details, child question and approval answered from the dock).
+`simpleMode.test.mjs` (card states and order, finished-card partition, plain approval summaries, parsing, topic choice, mode parsing); `SimpleModeTests` (subtree contents, Task lookup, settings and first-run record, the deferred welcome with and without a models save, routes, unknown modes); `RequestPrefixTests.Simple_mode_*` (section only for the default Agent's top-level Sessions, prefix stable across ordinary turns, no change until the one rebuild); `mainHostSimpleMode.e2e.mjs` (first-run choice creating the welcome topic, a pending choice without a models save, both switches, new and earlier topics, cards through running, waiting, done, failed and stopped, finished cards collapsing after opening and after a user message, read-only views, the plain approval with its details, child question and approval answered from the dock); `mainHostSearchTab.e2e.mjs` (search: topics by name only, conversation hits with their topic, a hit in background work opening its view at the message, a topic hit and a topic row).

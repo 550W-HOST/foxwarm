@@ -79,7 +79,7 @@ Owns the browser application and WebUI-facing server surface: workbench/session 
 ## Canonical threads
 
 - [Global search](../units/webui-global-search.md) — one box for Sessions, message references and on-request message search: the desktop palette, ranked Session search and the compact, cancellable History search; decision [D-webui-global-search](../units/webui-global-search.md#d-webui-global-search).
-- [Global history search viewer](../units/webui-history-search.md) — read-only Search workbench tab, exact message references, and independent result timelines; retrieval contract is [D-context-history-search-viewer](../threads/archive-and-recall.md#d-context-history-search-viewer).
+- [Search tab and mobile Search page](../units/webui-search-view.md) — global search's full view: live Sessions, scope chips, exact `msg#`/`B#`/Task references, and independent result timelines with Open at message; retrieval contract is [D-context-history-search-viewer](../threads/archive-and-recall.md#d-context-history-search-viewer).
 
 - [streaming pipeline](../threads/streaming-pipeline.md)
 - [context compaction and recall](../threads/context-compaction-and-recall.md)

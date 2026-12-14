@@ -1,5 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
-import { SquarePen, X } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Search, SquarePen, X } from 'lucide-react'
+import GlobalSearchPalette from './components/GlobalSearchPalette'
+import { requestMessageReveal, type MessageHit } from './globalSearch'
+import { modalUiActive, shortcutPlatform, workbenchShortcut, workbenchShortcutLabel } from './workbenchShortcuts'
 import Chat from './components/Chat'
 import SimpleMenu from './components/SimpleMenu'
 import SimpleTopicPanel from './components/SimpleTopicPanel'
@@ -124,6 +127,41 @@ export default function SimpleApp() {
 
   const setupRequest = useMemo(() => ({ tab: 'models' as const, nonce: setupNonce }), [setupNonce])
 
+  // Search (D-webui-global-search): topics by name and the conversations of every topic,
+  // from the header button or Ctrl/Cmd+K; Esc returns focus where it was.
+  const [searchOpen, setSearchOpen] = useState(false)
+  const searchReturnFocusRef = useRef<HTMLElement | null>(null)
+  const openSearch = useCallback(() => {
+    const focused = document.activeElement
+    searchReturnFocusRef.current = focused instanceof HTMLElement && focused !== document.body ? focused : null
+    setSearchOpen(true)
+  }, [])
+  const closeSearch = useCallback((restoreFocus: boolean) => {
+    setSearchOpen(false)
+    const target = searchReturnFocusRef.current
+    searchReturnFocusRef.current = null
+    if (restoreFocus && target?.isConnected) target.focus({ preventScroll: true })
+  }, [])
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (workbenchShortcut(event, shortcutPlatform()) !== 'open-search' || modalUiActive()) return
+      event.preventDefault()
+      if (!event.repeat) openSearch()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [openSearch])
+  // A hit opens its topic; one in background work also opens that work's view. Either Chat
+  // scrolls to the message once its history is ready.
+  const openHit = useCallback((hit: MessageHit) => {
+    closeSearch(false)
+    const topic = hit.topicId || hit.sessionId
+    if (topic !== topicId) { openTopic(topic); setTopicName(hit.topicName || null) }
+    if (hit.sessionId === topic) setOpenChild(null)
+    else setOpenChild({ id: hit.sessionId, displayName: hit.displayName ?? null })
+    if (hit.anchorSeq) requestMessageReveal(hit.sessionId, hit.anchorSeq)
+  }, [closeSearch, openTopic, topicId])
+
   const aboveInput = useMemo(() => (
     <SimpleTopicPanel subtree={subtree} onChanged={reload} onOpenChild={openCard} openChildId={child?.id ?? null} cardMemory={cardMemory} isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} />
   ), [subtree, reload, openCard, child?.id, cardMemory, isMobile, preferences.sendKeyMode])
@@ -133,6 +171,10 @@ export default function SimpleApp() {
       <header data-simple-header data-frame-row="inline" data-frame-drag className="flex shrink-0 items-center gap-2 border-b border-fw-border px-3 py-2">
         <FoxwarmMark className="h-6 w-6 shrink-0" />
         <h1 data-simple-topic-title className="min-w-0 flex-1 truncate text-[15px] font-semibold text-fw-text-strong" title={title}>{title}</h1>
+        <button type="button" data-simple-search onClick={openSearch} aria-label={t('globalSearch.field')} title={t('globalSearch.fieldTitle', { shortcut: workbenchShortcutLabel('open-search') })}
+          className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-fw-text-strong hover:bg-fw-hover">
+          <Search className="h-4 w-4" aria-hidden="true" />
+        </button>
         <button type="button" data-simple-new-topic disabled={creating} onClick={() => void newTopic()} aria-label={t('simple.header.newTopic')} title={t('simple.header.newTopic')}
           className={`inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-full text-sm text-fw-text-strong hover:bg-fw-hover disabled:opacity-50 ${isMobile ? 'w-9' : 'border border-fw-border px-3'}`}>
           <SquarePen className="h-4 w-4" aria-hidden="true" />
@@ -155,6 +197,9 @@ export default function SimpleApp() {
         <ChildConversationPanel sessionId={child.id} name={progressCardName(child, t('simple.background.untitled'))} stateLabel={t(STATE_KEYS[progressState(child)])}
           isMobile={isMobile} sendKeyMode={preferences.sendKeyMode} onClose={closeChild} />
       )}
+      {searchOpen && <GlobalSearchPalette variant="simple" onClose={() => closeSearch(true)}
+        onOpenSession={id => { closeSearch(false); if (id !== topicId) { openTopic(id); setTopicName(null) } else setOpenChild(null) }}
+        onOpenHit={openHit} />}
       {setupNonce > 0 && (
         <div data-simple-setup className="fixed inset-0 z-50 flex flex-col bg-fw-canvas">
           <div className="flex shrink-0 justify-end border-b border-fw-border px-3 py-2" data-frame-row="inline" data-frame-drag>

@@ -343,7 +343,7 @@ export function sanitizeTabsById(tabsById: Record<string, WorkbenchTab>, root: W
     }
     if (sanitizedTab.type === 'search') {
       const query = typeof sanitizedTab.searchSubmittedQuery === 'string' ? sanitizedTab.searchSubmittedQuery.trim() : ''
-      return [[tabId, { ...sanitizedTab, title: query || 'History' } as WorkbenchTab]]
+      return [[tabId, { ...sanitizedTab, title: query || 'Search' } as WorkbenchTab]]
     }
     return [[tabId, sanitizedTab as WorkbenchTab]]
   }))

@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch } from 'lucide-react'
+import { ClipboardList, CornerDownRight, History, Layers, LoaderCircle, MessageSquareText, Search, TextSearch } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import { agentDisplayNames, type AgentSummary } from '../agentCreation'
 import { isSessionRuntimeActive } from '../sessionRuntimeState'
+import { taskStatusLabel } from './StatusBadge'
 import { formatRelativeTime } from '../i18n/format'
 import { useI18n } from '../i18n/react'
 import { shortcutPlatform, workbenchShortcut } from '../workbenchShortcuts'
 import {
-  forgetRecentSessions, formatReferenceRange, markTerms, messageExists, parseMessageReference, readMessageSearchState,
-  readRecentSearches, readRecentSessions, readSessionsById, recordRecentSearch, searchMessages, searchSessions,
-  type MessageHit, type MessageSearchState, type SessionSearchPage,
+  formatReference, markTerms, parseSearchReference, readMessageSearchState,
+  readRecentSearches, recordRecentSearch, searchMessages, useRecentSessions, useReferenceCheck, useSessionSearch,
+  type MessageHit, type MessageSearchState, type ReferenceTarget,
 } from '../globalSearch'
 
 const SESSION_PAGE = 6
@@ -19,32 +20,38 @@ const SESSION_MORE = 20
 const SESSION_LIMIT_MAX = 100
 const MESSAGE_LIMIT = 6
 const RECENT_SHOWN = 5
-const DEBOUNCE_MS = 120
 const REFERENCE_EXAMPLE = 'sessionId=main/fix-ci msg#14'
 
 export interface GlobalSearchPaletteProps {
+  /**
+   * `simple` is Simple mode's presentation: topics (the default Agent's top-level Sessions) by
+   * name and conversations (message hits in topics and their background work), without IDs,
+   * Agents, references or recents.
+   */
+  variant?: 'workbench' | 'simple'
   /** Text typed into the sidebar field before the palette opened. */
   initialQuery?: string
-  /** The focused Chat's Session: the default for a bare `msg#` reference and the scoped search. */
+  /** The focused Chat's Session: the default for a bare `msg#` or `B#` reference and the scoped search. */
   currentSession?: { id: string; name?: string } | null
   agents?: readonly AgentSummary[]
   onClose: () => void
+  /** A Session row, or a topic in Simple mode. */
   onOpenSession: (sessionId: string) => void
-  onOpenMessage: (sessionId: string, seq: number) => void
+  /** A message hit or reference (not in Simple mode); `reference` (such as `B#3`) is what the Search tab shows if the timeline can't. */
+  onOpenMessage?: (sessionId: string, seq: number, reference?: string) => void
+  /** Simple mode's message hits, with their topic. */
+  onOpenHit?: (hit: MessageHit) => void
+  onOpenTask?: (taskId: string) => void
   /** The Search tab with this query submitted, scoped to one Session when given. */
-  onOpenSearchTab: (query: string, sessionId?: string) => void
+  onOpenSearchTab?: (query: string, sessionId?: string) => void
 }
 
-// The Sessions for `query`, read as one ranked page of `limit` rows from the top: Show more reads
-// again with a larger limit and replaces the list, so pages never mix rankings or queries.
-type SessionsState = { query: string; limit: number; page: SessionSearchPage | null; error: string }
 type MessagesState =
   | { status: 'idle' }
   | { status: 'loading' | 'done' | 'error'; query: string; sessionId?: string; hits: MessageHit[]; error: string }
-type ReferenceState = { key: string; status: 'checking' | 'found' | 'missing' | 'no-session' | 'needs-session'; session: Session | null }
 
 type Row =
-  | { kind: 'reference'; key: string; sessionId: string; seq: number }
+  | { kind: 'reference'; key: string; target: ReferenceTarget }
   | { kind: 'session'; key: string; session: Session; recent: boolean }
   | { kind: 'more-sessions'; key: string }
   | { kind: 'recent-search'; key: string; query: string }
@@ -57,7 +64,7 @@ const isMod = (event: KeyboardEvent, apple: boolean) => apple ? event.metaKey &&
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
 const sessionName = (session: Session) => session.displayName?.trim() || session.id
 
-function Marked({ text, query }: { text: string; query: string }) {
+export function Marked({ text, query }: { text: string; query: string }) {
   return <>{markTerms(text, query).map((run, index) => run.mark
     ? <mark key={index} className="rounded-sm bg-fw-warning/30 px-px text-inherit">{run.text}</mark>
     : <span key={index}>{run.text}</span>)}</>
@@ -71,7 +78,8 @@ function Kbd({ children }: { children: ReactNode }) {
  * The quick search palette (D-webui-global-search): Sessions match as you type, message search
  * runs on request, and an exact message reference resolves to a Go to row. Mounted while open.
  */
-export default function GlobalSearchPalette({ initialQuery = '', currentSession, agents, onClose, onOpenSession, onOpenMessage, onOpenSearchTab }: GlobalSearchPaletteProps) {
+export default function GlobalSearchPalette({ variant = 'workbench', initialQuery = '', currentSession, agents, onClose, onOpenSession, onOpenMessage, onOpenHit, onOpenTask, onOpenSearchTab }: GlobalSearchPaletteProps) {
+  const simple = variant === 'simple'
   const { t, rich } = useI18n()
   const apple = shortcutPlatform().apple
   const modKey = apple ? '⌘' : 'Ctrl'
@@ -81,14 +89,14 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
   const listRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState(initialQuery)
   const trimmed = query.trim()
-  const [sessions, setSessions] = useState<SessionsState>({ query: '', limit: 0, page: null, error: '' })
   const [more, setMore] = useState({ query: '', limit: SESSION_PAGE })
   const sessionLimit = more.query === trimmed ? more.limit : SESSION_PAGE
+  // Sessions as you type, or Simple mode's topics by name.
+  const sessions = useSessionSearch(trimmed, sessionLimit, SESSION_PAGE, simple ? { topics: true } : {})
   const [messages, setMessages] = useState<MessagesState>({ status: 'idle' })
   const [searchState, setSearchState] = useState<MessageSearchState>('unknown')
-  const [recent, setRecent] = useState<{ status: 'loading' | 'ready'; sessions: Session[] }>({ status: 'loading', sessions: [] })
-  const [recentSearches] = useState(() => readRecentSearches())
-  const [reference, setReference] = useState<ReferenceState | null>(null)
+  const recent = useRecentSessions(currentSession?.id, RECENT_SHOWN, !simple)
+  const [recentSearches] = useState(() => simple ? [] : readRecentSearches())
   // The highlighted row by identity, so rows arriving above it don't move it; null is the first row.
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const messageRequest = useRef<AbortController | null>(null)
@@ -97,7 +105,10 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
   // A recent search to run once the box shows it.
   const pendingSearch = useRef<string | null>(null)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
-  const parsed = useMemo(() => parseMessageReference(trimmed), [trimmed])
+  const parsed = useMemo(() => simple ? null : parseSearchReference(trimmed), [simple, trimmed])
+  // A reference resolves its Session (the current one for a bare `msg#` or `B#`) and checks the
+  // message or block, or reads the Task.
+  const referenceCurrent = useReferenceCheck(parsed, currentSession?.id)
   const onCloseRef = useRef(onClose)
   onCloseRef.current = onClose
 
@@ -128,26 +139,6 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
-  // Recent Sessions for the empty box: browser-local IDs, resolved by ID (one row per canonical
-  // Session, gone ones dropped).
-  useEffect(() => {
-    const ids = readRecentSessions().filter(id => id !== currentSession?.id).slice(0, RECENT_SHOWN + 3)
-    if (!ids.length) { setRecent({ status: 'ready', sessions: [] }); return }
-    setRecent(current => ({ ...current, status: 'loading' }))
-    const controller = new AbortController()
-    void readSessionsById(ids, controller.signal).then(found => {
-      forgetRecentSessions(ids.filter((_, index) => !found[index]))
-      const seen = new Set<string>()
-      const shown = found.filter((session): session is Session => {
-        if (!session || session.id === currentSession?.id || seen.has(session.id)) return false
-        seen.add(session.id)
-        return true
-      })
-      setRecent({ status: 'ready', sessions: shown.slice(0, RECENT_SHOWN) })
-    }, () => { if (!controller.signal.aborted) setRecent({ status: 'ready', sessions: [] }) })
-    return () => controller.abort()
-  }, [currentSession?.id])
-
   // An edit drops message results; a recent search chosen from the list runs for its text.
   useEffect(() => {
     messageRequest.current?.abort()
@@ -156,43 +147,6 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     pendingSearch.current = null
   }, [trimmed])
 
-  // Sessions as you type (debounced, latest wins); Show more reads again at once with a larger
-  // limit. A failed Show more keeps the rows already shown.
-  useEffect(() => {
-    if (!trimmed) { setSessions({ query: '', limit: 0, page: null, error: '' }); return }
-    const controller = new AbortController()
-    const limit = sessionLimit
-    const timer = window.setTimeout(() => {
-      void searchSessions(trimmed, limit, 0, controller.signal).then(
-        page => { if (!controller.signal.aborted) setSessions({ query: trimmed, limit, page, error: '' }) },
-        cause => {
-          if (!controller.signal.aborted) setSessions(current => ({ query: trimmed, limit, page: current.query === trimmed ? current.page : null, error: errorText(cause) }))
-        },
-      )
-    }, limit > SESSION_PAGE ? 0 : DEBOUNCE_MS)
-    return () => { window.clearTimeout(timer); controller.abort() }
-  }, [trimmed, sessionLimit])
-
-  // A reference resolves its Session (the current one for a bare `msg#`) and checks the message.
-  const referenceKey = parsed ? `${parsed.sessionId ?? ''} ${formatReferenceRange(parsed)}` : ''
-  useEffect(() => {
-    if (!parsed) { setReference(null); return }
-    const key = referenceKey
-    const sessionId = parsed.sessionId ?? currentSession?.id
-    if (!sessionId) { setReference({ key, status: 'needs-session', session: null }); return }
-    setReference({ key, status: 'checking', session: null })
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      void (async () => {
-        const [session] = await readSessionsById([sessionId], controller.signal)
-        if (!session) { setReference({ key, status: 'no-session', session: null }); return }
-        const exists = await messageExists(session.id, parsed, controller.signal)
-        setReference({ key, status: exists ? 'found' : 'missing', session })
-      })().catch(() => { if (!controller.signal.aborted) setReference({ key, status: 'missing', session: null }) })
-    }, DEBOUNCE_MS)
-    return () => { window.clearTimeout(timer); controller.abort() }
-  }, [referenceKey, currentSession?.id])
-
   const runMessageSearch = useCallback((sessionId?: string, value = trimmed) => {
     if (!value) return
     const ready = searchState === 'ready' || searchState === 'unknown' || searchState === 'starting' && !!sessionId
@@ -200,33 +154,31 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     messageRequest.current?.abort()
     const controller = new AbortController()
     messageRequest.current = controller
-    recordRecentSearch(value)
+    if (!simple) recordRecentSearch(value)
     setMessages({ status: 'loading', query: value, sessionId, hits: [], error: '' })
-    void searchMessages(value, { sessionId, limit: MESSAGE_LIMIT }, controller.signal).then(
+    void searchMessages(value, { sessionId, limit: MESSAGE_LIMIT, topics: simple }, controller.signal).then(
       hits => { if (!controller.signal.aborted) setMessages({ status: 'done', query: value, sessionId, hits, error: '' }) },
       cause => { if (!controller.signal.aborted) setMessages({ status: 'error', query: value, sessionId, hits: [], error: errorText(cause) }) },
     )
-  }, [searchState, trimmed])
+  }, [searchState, simple, trimmed])
 
-  const sessionsCurrent = !!trimmed && sessions.query === trimmed
-  const page = sessionsCurrent ? sessions.page : null
+  const sessionsCurrent = sessions.current
+  const page = sessions.page
   const loadingMore = sessionsCurrent && sessions.limit < sessionLimit
-  const canShowMore = !!page?.hasMore && sessionLimit < SESSION_LIMIT_MAX
+  const canShowMore = !simple && !!page?.hasMore && sessionLimit < SESSION_LIMIT_MAX
   const loadMoreSessions = () => {
     if (!page || loadingMore || !canShowMore) return
     setMore({ query: trimmed, limit: Math.min(SESSION_LIMIT_MAX, sessionLimit + SESSION_MORE) })
   }
   const messagesCurrent = messages.status !== 'idle' && messages.query === trimmed
   const messageScopeAllowed = (sessionId?: string) => searchState === 'ready' || searchState === 'unknown' || searchState === 'starting' && !!sessionId
-  const referenceCurrent = reference && reference.key === referenceKey ? reference : null
   const messageScope = messages.status === 'idle' ? undefined : messages.sessionId
 
   // Selectable rows in display order, grouped below.
   const groups = useMemo(() => {
     const result: Array<{ id: string; label: string; aside?: string; rows: Row[]; notice?: ReactNode }> = []
     if (parsed) {
-      const sessionId = referenceCurrent?.session?.id || parsed.sessionId || currentSession?.id || ''
-      result.push({ id: 'goto', label: t('globalSearch.group.goTo'), rows: referenceCurrent?.status === 'found' ? [{ kind: 'reference', key: 'reference', sessionId, seq: parsed.start }] : [] })
+      result.push({ id: 'goto', label: t('globalSearch.group.goTo'), rows: referenceCurrent?.status === 'found' ? [{ kind: 'reference', key: 'reference', target: referenceCurrent.target }] : [] })
     }
     if (!trimmed) {
       if (recent.sessions.length) result.push({ id: 'recent', label: t('globalSearch.group.recent'), rows: recent.sessions.map(session => ({ kind: 'session', key: `recent:${session.id}`, session, recent: true })) })
@@ -235,19 +187,24 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     }
     const sessionRows: Row[] = (page?.sessions || []).map(session => ({ kind: 'session', key: `session:${session.id}`, session, recent: false }))
     if (canShowMore) sessionRows.push({ kind: 'more-sessions', key: 'more-sessions' })
-    result.push({ id: 'sessions', label: t('globalSearch.group.sessions'), aside: page?.total ? t('globalSearch.matchCount', { count: page.total }) : undefined, rows: sessionRows })
+    const sessionGroup = simple
+      ? { id: 'sessions', label: t('globalSearch.group.topics'), rows: sessionRows }
+      : { id: 'sessions', label: t('globalSearch.group.sessions'), aside: page?.total ? t('globalSearch.matchCount', { count: page.total }) : undefined, rows: sessionRows }
     const messageRows: Row[] = []
     if (messagesCurrent && messages.status === 'done') {
       messageRows.push(...messages.hits.map(hit => ({ kind: 'message' as const, key: `hit:${hit.key}`, hit })))
-      if (messages.hits.length) messageRows.push({ kind: 'search-tab', key: 'search-tab' })
+      if (messages.hits.length && onOpenSearchTab && !simple) messageRows.push({ kind: 'search-tab', key: 'search-tab' })
     } else if (messagesCurrent && messages.status === 'error') messageRows.push({ kind: 'retry', key: 'retry' })
     else if (!messagesCurrent || messages.status !== 'loading') {
       if (messageScopeAllowed()) messageRows.push({ kind: 'search-messages', key: 'search-messages' })
-      if (currentSession && messageScopeAllowed(currentSession.id)) messageRows.push({ kind: 'search-messages', key: 'search-in-session', sessionId: currentSession.id })
+      if (!simple && currentSession && messageScopeAllowed(currentSession.id)) messageRows.push({ kind: 'search-messages', key: 'search-in-session', sessionId: currentSession.id })
     }
-    result.push({ id: 'messages', label: t('globalSearch.group.messages'), rows: messageRows })
+    const messageGroup = { id: 'messages', label: simple ? t('globalSearch.group.conversations') : t('globalSearch.group.messages'), rows: messageRows }
+    // Simple mode searches conversations on Enter: that action comes first, topics below it.
+    if (simple) result.push(messageGroup, sessionGroup)
+    else result.push(sessionGroup, messageGroup)
     return result
-  }, [canShowMore, currentSession, messages, messagesCurrent, page, parsed, recent, recentSearches, referenceCurrent, searchState, t, trimmed])
+  }, [canShowMore, currentSession, messages, messagesCurrent, onOpenSearchTab, page, parsed, recent, recentSearches, referenceCurrent, searchState, simple, t, trimmed])
 
   const rows = useMemo(() => groups.flatMap(group => group.rows), [groups])
   const rowsKey = rows.map(row => row.key).join('\n')
@@ -270,16 +227,22 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
   const activate = (row: Row | undefined) => {
     if (!row) return
     switch (row.kind) {
-      case 'reference': onOpenMessage(row.sessionId, row.seq); return
+      case 'reference': {
+        const { target } = row
+        if (target.kind === 'task') onOpenTask?.(target.task.id)
+        else onOpenMessage?.(target.session.id, target.seq, target.kind === 'block' ? target.reference : undefined)
+        return
+      }
       case 'session': onOpenSession(row.session.id); return
       case 'more-sessions': loadMoreSessions(); return
       case 'recent-search': edit(row.query); pendingSearch.current = row.query.trim(); return
       case 'search-messages': runMessageSearch(row.sessionId); return
       case 'retry': runMessageSearch(messageScope); return
-      case 'search-tab': onOpenSearchTab(trimmed, messageScope); return
+      case 'search-tab': onOpenSearchTab?.(trimmed, messageScope); return
       case 'message':
-        if (row.hit.anchorSeq) onOpenMessage(row.hit.sessionId, row.hit.anchorSeq)
-        else onOpenSearchTab(trimmed, messageScope)
+        if (simple) onOpenHit?.(row.hit)
+        else if (row.hit.anchorSeq) onOpenMessage?.(row.hit.sessionId, row.hit.anchorSeq, row.hit.kind === 'block' && row.hit.blockId ? `B#${row.hit.blockId}` : undefined)
+        else onOpenSearchTab?.(trimmed, messageScope)
     }
   }
 
@@ -287,6 +250,8 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
   // for an empty box, a reference's check, otherwise the Sessions.
   const firstGroupSettled = () => {
     if (!trimmed) return recent.status === 'ready'
+    // Simple mode's first row is the conversation search, there at once.
+    if (simple && messageScopeAllowed()) return true
     if (parsed) {
       if (!referenceCurrent || referenceCurrent.status === 'checking') return false
       if (referenceCurrent.status === 'found') return true
@@ -324,7 +289,7 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     if (event.key !== 'Enter') return
     event.preventDefault()
     if (event.repeat) return
-    if (event.altKey) { pendingEnter.current = null; if (trimmed) onOpenSearchTab(trimmed, messagesCurrent ? messageScope : undefined); return }
+    if (event.altKey) { pendingEnter.current = null; if (trimmed && onOpenSearchTab && !simple) onOpenSearchTab(trimmed, messagesCurrent ? messageScope : undefined); return }
     if (isMod(event, apple)) { pendingEnter.current = null; runMessageSearch(); return }
     if (!firstGroupSettled()) { pendingEnter.current = trimmed; return }
     activate(rows[active])
@@ -343,10 +308,9 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
 
   const referenceNotice = (): ReactNode => {
     if (!parsed || !referenceCurrent || referenceCurrent.status === 'found') return null
-    const range = formatReferenceRange(parsed)
-    const text = referenceCurrent.status === 'checking' ? t('globalSearch.referenceChecking', { range })
-      : referenceCurrent.status === 'missing' ? t('globalSearch.referenceMissing')
-      : referenceCurrent.status === 'no-session' ? t('globalSearch.referenceNoSession', { session: parsed.sessionId || '' })
+    const text = referenceCurrent.status === 'checking' ? t('globalSearch.referenceChecking', { reference: formatReference(parsed) })
+      : referenceCurrent.status === 'missing' ? t(parsed.kind === 'task' ? 'globalSearch.referenceMissingTask' : parsed.kind === 'block' ? 'globalSearch.referenceMissingBlock' : 'globalSearch.referenceMissing')
+      : referenceCurrent.status === 'no-session' ? t('globalSearch.referenceNoSession', { session: parsed.kind === 'task' ? '' : parsed.sessionId || '' })
       : t('globalSearch.referenceNeedsSession', { example: REFERENCE_EXAMPLE })
     return <div className="px-3 py-2 text-sm text-fw-text-muted" data-global-search-reference-state={referenceCurrent.status}>{text}</div>
   }
@@ -361,15 +325,31 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     } as const
     switch (row.kind) {
       case 'reference': {
-        const session = referenceCurrent?.session
-        return <div key={row.key} {...common} data-session-id={row.sessionId}>
+        const { target } = row
+        if (target.kind === 'task') return <div key={row.key} {...common} data-task-id={target.task.id}>
+          <ClipboardList className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+          <span className="flex min-w-0 flex-1 items-center gap-2">
+            <span className="min-w-0 truncate font-medium">{target.task.title}</span>
+            <span className="shrink-0 rounded bg-fw-surface-sunken px-1.5 text-xs text-fw-text-muted">{t('globalSearch.task')}</span>
+            {target.task.status && <span className="shrink-0 text-xs text-fw-text-muted">{taskStatusLabel(target.task.status)}</span>}
+          </span>
+          <span className="shrink-0 font-mono text-xs text-fw-text-muted">{target.task.id}</span>
+        </div>
+        const { session } = target
+        return <div key={row.key} {...common} data-session-id={session.id} data-anchor-seq={target.seq}>
           <CornerDownRight className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
-          <span className="min-w-0 flex-1 truncate">{t('globalSearch.reference', { range: parsed ? formatReferenceRange(parsed) : '', session: session ? sessionName(session) : row.sessionId })}</span>
-          {session && session.displayName && <span className="shrink-0 font-mono text-xs text-fw-text-muted">{session.id}</span>}
+          <span className="min-w-0 flex-1 truncate">{t('globalSearch.reference', { reference: target.reference, session: sessionName(session) })}</span>
+          {session.displayName && <span className="shrink-0 font-mono text-xs text-fw-text-muted">{session.id}</span>}
         </div>
       }
       case 'session': {
         const { session } = row
+        // A topic: its name and last activity, nothing else.
+        if (simple) return <div key={row.key} {...common} data-session-id={session.id}>
+          <MessageSquareText className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+          <span className="min-w-0 flex-1 truncate"><Marked text={sessionName(session)} query={trimmed} /></span>
+          <span className="shrink-0 text-xs text-fw-text-muted">{formatRelativeTime(session.lastMessageTime)}</span>
+        </div>
         const match = page?.matches[session.id]
         const parentName = session.parentSessionId ? page?.parentNames[session.parentSessionId] : null
         const agent = session.agent || 'main'
@@ -411,8 +391,9 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
           <TextSearch className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
           <span className="min-w-0 flex-1 truncate">{scoped
             ? t('globalSearch.searchInSession', { query: trimmed, session: currentSession?.name?.trim() || currentSession?.id || '' })
+            : simple ? t('globalSearch.simple.searchConversations', { query: trimmed })
             : t('globalSearch.searchMessages', { query: trimmed })}</span>
-          {!scoped && <span className="flex shrink-0 gap-1"><Kbd>{modKey}</Kbd><Kbd>↵</Kbd></span>}
+          {!scoped && !simple && <span className="flex shrink-0 gap-1"><Kbd>{modKey}</Kbd><Kbd>↵</Kbd></span>}
         </div>
       }
       case 'retry':
@@ -428,6 +409,27 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
         </div>
       case 'message': {
         const { hit } = row
+        if (simple) return <div key={row.key} {...common} data-session-id={hit.sessionId} data-anchor-seq={hit.anchorSeq}>
+          {hit.sessionId === hit.topicId
+            ? <MessageSquareText className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />
+            : <Layers className="mt-0.5 h-4 w-4 shrink-0 text-fw-text-muted" aria-hidden="true" />}
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span className="min-w-0 truncate font-medium">{hit.sessionId === hit.topicId
+                ? hit.topicName?.trim() || t('simple.header.untitled')
+                : hit.displayName?.trim() || t('simple.background.untitled')}</span>
+              <span className="shrink-0 text-xs text-fw-text-muted">
+                {hit.sessionId !== hit.topicId && `· ${t('globalSearch.simple.inTopic', { topic: hit.topicName?.trim() || t('simple.header.untitled') })} `}
+                {hit.anchorTime ? `· ${formatRelativeTime(hit.anchorTime)}` : ''}
+              </span>
+            </span>
+            {hit.snippet?.text && <span className="mt-0.5 line-clamp-2 break-words text-[13px] text-fw-text">
+              {hit.snippet.speaker === 'user'
+                ? rich('globalSearch.you', { text: <Marked text={hit.snippet.text} query={messages.status === 'idle' ? '' : messages.query} /> })
+                : <Marked text={hit.snippet.text} query={messages.status === 'idle' ? '' : messages.query} />}
+            </span>}
+          </span>
+        </div>
         const block = hit.kind === 'block'
         const agent = hit.agent || hit.sessionId.split('/')[0]
         const time = hit.anchorTime ? formatRelativeTime(hit.anchorTime) : ''
@@ -457,7 +459,8 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
   let index = 0
   const emptyBox = !trimmed && !groups.some(group => group.rows.length)
   const activeRow = rows[active]
-  const enterLabel = activeRow?.kind === 'message' || activeRow?.kind === 'reference' ? t('globalSearch.footer.goToMessage') : t('globalSearch.footer.open')
+  const enterLabel = !simple && (activeRow?.kind === 'message' || activeRow?.kind === 'reference' && activeRow.target.kind !== 'task') ? t('globalSearch.footer.goToMessage') : t('globalSearch.footer.open')
+  const placeholder = simple ? t('globalSearch.simple.placeholder') : t('globalSearch.placeholder')
 
   return createPortal(
     <div data-global-search-overlay className="fixed inset-0 z-50 bg-fw-overlay/30" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
@@ -469,12 +472,12 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
           <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />
           <input ref={inputRef} value={query} onChange={event => edit(event.target.value)} onKeyDown={onKeyDown}
             role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={active >= 0 ? `${listId}-row-${active}` : undefined}
-            aria-label={t('globalSearch.placeholder')} placeholder={t('globalSearch.placeholder')} spellCheck={false} autoComplete="off" data-global-search-input
+            aria-label={placeholder} placeholder={placeholder} spellCheck={false} autoComplete="off" data-global-search-input data-global-search-variant={variant}
             className="min-w-0 flex-1 bg-transparent text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted" />
           <button type="button" onClick={onClose} aria-label={t('globalSearch.close')} title={t('globalSearch.close')} className="shrink-0 rounded"><Kbd>Esc</Kbd></button>
         </div>
         <div ref={listRef} id={listId} role="listbox" aria-label={t('globalSearch.field')} className="min-h-0 flex-1 overflow-y-auto p-1.5" data-global-search-list>
-          {emptyBox && <p className="px-3 py-3 text-sm text-fw-text-muted" data-global-search-empty-hint>{t('globalSearch.emptyHint', { keys: `${modKey} ↵`, example: REFERENCE_EXAMPLE })}</p>}
+          {emptyBox && <p className="px-3 py-3 text-sm text-fw-text-muted" data-global-search-empty-hint>{simple ? t('globalSearch.simple.emptyHint') : t('globalSearch.emptyHint', { keys: `${modKey} ↵`, example: REFERENCE_EXAMPLE })}</p>}
           {groups.map(group => {
             const notice = group.id === 'messages' ? messageNotice() : group.id === 'goto' ? referenceNotice() : null
             // A reference typed into the box isn't looking for a Session: no "No matching sessions" then.
@@ -482,7 +485,7 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
             const sessionsNotice = noSessions && sessions.error
               ? <div role="alert" className="px-3 py-2 text-sm text-fw-danger">{t('globalSearch.sessionsFailed', { error: sessions.error })}</div>
               : null
-            const aside = noSessions && !sessions.error ? <span data-global-search-no-sessions>{t('globalSearch.noSessions')}</span> : group.aside
+            const aside = noSessions && !sessions.error ? <span data-global-search-no-sessions>{simple ? t('globalSearch.simple.noTopics') : t('globalSearch.noSessions')}</span> : group.aside
             if (!group.rows.length && !notice && !sessionsNotice && !noSessions) return null
             const headingId = `${listId}-${group.id}`
             return <div key={group.id} role="group" aria-labelledby={headingId} className="py-1" data-global-search-group={group.id}>
@@ -499,7 +502,7 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
         <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-fw-border px-4 py-2 text-xs text-fw-text-muted" aria-hidden="true">
           <span className="flex items-center gap-1"><Kbd>↑</Kbd><Kbd>↓</Kbd>{t('globalSearch.footer.move')}</span>
           <span className="flex items-center gap-1"><Kbd>↵</Kbd>{enterLabel}</span>
-          <span className="flex items-center gap-1"><Kbd>{modKey}</Kbd><Kbd>↵</Kbd>{t('globalSearch.footer.searchMessages')}</span>
+          {!simple && <span className="flex items-center gap-1"><Kbd>{modKey}</Kbd><Kbd>↵</Kbd>{t('globalSearch.footer.searchMessages')}</span>}
           <span className="ml-auto flex items-center gap-1"><Kbd>Esc</Kbd>{t('globalSearch.footer.close')}</span>
         </div>
       </div>

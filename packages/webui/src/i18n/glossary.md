@@ -27,6 +27,9 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Search | 搜索 | Website |
 | Go to (a search result group) / Recent / Match (count) | 转到 / 最近 / 匹配 | Accepted, 2026-12-15 (global search) |
 | Message reference (`msg#N`) | 引用 | Accepted, 2026-12-15 (global search; as in `historySearch`) |
+| Open at message | 在消息处打开 | Proposed (Search tab) |
+| Topic / Conversation (Simple mode search) | 话题 / 对话 | Proposed (global search; 话题 as in `simple`) |
+| Scope chip value All | 全部 | Proposed (Search tab) |
 | Logs | 日志 | Website |
 | Approve (a Node) | 批准 | Website ("批准它") |
 | Approval (of a tool call) | 审批 | Website ("审批规则", "审批卡片") |

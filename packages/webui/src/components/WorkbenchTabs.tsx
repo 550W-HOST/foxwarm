@@ -2,7 +2,7 @@ import { forwardRef, useEffect, useRef, useState, type CSSProperties, type HTMLA
 import { useDroppable } from '@dnd-kit/core'
 import { CSS } from '@dnd-kit/utilities'
 import { SortableContext, horizontalListSortingStrategy, useSortable } from '@dnd-kit/sortable'
-import { ClipboardList, Code2, FileText, MessageSquareText, History, Lightbulb, Network, Settings, SquareTerminal, X } from 'lucide-react'
+import { ClipboardList, Code2, FileText, MessageSquareText, Lightbulb, Network, Search, Settings, SquareTerminal, X } from 'lucide-react'
 import { useWorkbenchTabMenu, type WorkbenchTabMenuOptions } from './useWorkbenchTabMenu'
 import type { WorkbenchTab } from '../workbench/types'
 import WorkbenchPaneDragArea from './WorkbenchPaneDragArea'
@@ -30,7 +30,7 @@ function TabIcon({ type }: { type: WorkbenchTab['type'] }) {
   if (type === 'tasks') return <ClipboardList className="h-4 w-4 shrink-0" />
   if (type === 'proposals') return <Lightbulb className="h-4 w-4 shrink-0" />
   if (type === 'logs') return <FileText className="h-4 w-4 shrink-0" />
-  if (type === 'search') return <History className="h-4 w-4 shrink-0" />
+  if (type === 'search') return <Search className="h-4 w-4 shrink-0" />
   if (type === 'setup') return <Settings className="h-4 w-4 shrink-0" />
   return <SquareTerminal className="h-4 w-4 shrink-0" />
 }

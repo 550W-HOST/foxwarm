@@ -2,125 +2,25 @@
 // palette, Ctrl+K toggles it, recent Sessions fill the empty box, ranked Sessions match as you
 // type, an Enter typed before they arrive opens the top match, message references resolve to a
 // Go to row, and message hits open their Session at the message in Conversation and Detailed
-// views, with the History tab as the Detailed view's fallback. Message search results come from a
+// views, with the Search tab as the Detailed view's fallback. Message search results come from a
 // page-level stand-in for /api/history/search (the route itself has backend tests); everything
 // else is the real server. Screenshots go to GLOBAL_SEARCH_SCREENSHOT_DIR when it is set.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
-import { restoreStateSnapshot, stateSnapshot } from './stateSeeds.mjs'
+import {
+  INPUT, chatOpen, chord, closed, ctrlK, delay, highlighted, historySearchCount, openPalette, revealed, route, rowIds,
+  searchShows, seedSessions, shot as capture, standIn, typeQuery,
+} from './globalSearchHelpers.mjs'
 
 const shots = process.env.GLOBAL_SEARCH_SCREENSHOT_DIR
-const PALETTE = '[data-global-search]'
-const INPUT = '[data-global-search-input]'
-const route = id => '/api/sessions/' + encodeURIComponent(id)
-
-// Before the app loads: message search readiness and results are scripted per test step, and
-// `__delays` holds back responses whose URL contains a key, to press keys before they arrive.
-function standIn() {
-  const original = window.fetch.bind(window)
-  window.__searchState = 'ready'
-  window.__historyResults = []
-  window.__historySearches = []
-  window.__historyWindows = []
-  window.__delays = {}
-  const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
-  window.fetch = async (input, init) => {
-    const url = String(input instanceof Request ? input.url : input)
-    for (const [part, ms] of Object.entries(window.__delays)) if (url.includes(part)) await new Promise(done => setTimeout(done, ms))
-    if (url.includes('/api/history/window')) window.__historyWindows.push(url)
-    if (url.includes('/api/setup/status')) {
-      const body = await (await original(input, init)).json()
-      body.capabilities = { ...body.capabilities, historySearch: { available: window.__searchState === 'ready', state: window.__searchState } }
-      return json(body)
-    }
-    if (url.includes('/api/history/search')) {
-      window.__historySearches.push(url)
-      if (!url.includes('view=compact')) return original(input, init)
-      return json({ results: window.__historyResults, searchKind: 'semantic search' })
-    }
-    return original(input, init)
-  }
-}
-
-async function shot(page, name) {
-  if (!shots) return
-  await mkdir(shots, { recursive: true })
-  const cdp = await page.createCDPSession()
-  const { data } = await cdp.send('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 1440, height: 900, scale: 2 } })
-  await writeFile(join(shots, name + '.png'), Buffer.from(data, 'base64'))
-  await cdp.detach()
-}
-
-const rowIds = page => page.$$eval('[data-global-search-row="session"]', rows => rows.map(row => row.dataset.sessionId))
-const highlighted = page => page.$eval('[data-global-search-row][aria-selected="true"]', row => ({ kind: row.dataset.globalSearchRow, sessionId: row.dataset.sessionId || null, text: row.textContent }))
-const chatOpen = (page, id) => page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${id}"]`, { visible: true })
-const closed = page => page.waitForFunction(selector => !document.querySelector(selector), {}, PALETTE)
-async function ctrlK(page) { await page.keyboard.down('Control'); await page.keyboard.press('KeyK'); await page.keyboard.up('Control') }
-async function chord(page, modifier, key) { await page.keyboard.down(modifier); await page.keyboard.press(key); await page.keyboard.up(modifier) }
-async function openPalette(page) { await ctrlK(page); await page.waitForSelector(INPUT); await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, INPUT) }
-async function typeQuery(page, text) { await page.$eval(INPUT, input => { input.select() }); await page.keyboard.type(text) }
-const delay = (page, delays) => page.evaluate(delays => { window.__delays = delays }, delays)
-const historySearchCount = page => page.evaluate(() => window.__historySearches.length)
-
-// The History tab opened at a reference, showing the message's text.
-async function historyShows(page, reference, marker) {
-  await page.waitForFunction((reference, marker) => [...document.querySelectorAll('[data-history-search-view]')].some(view => view.getClientRects().length > 0
-    && view.querySelector('[data-history-query-input]')?.value === reference
-    && [...view.querySelectorAll('[data-history-result]')].some(result => result.textContent.includes(marker))), { timeout: 20_000 }, reference, marker).catch(async error => {
-    const views = await page.$$eval('[data-history-search-view]', views => views.map(view => ({
-      visible: view.getClientRects().length > 0, query: view.querySelector('[data-history-query-input]')?.value, text: view.textContent.slice(0, 300),
-    })))
-    const chats = await page.$$eval('.foxwarm-chat-root', roots => roots.map(root => root.dataset.chatSessionId))
-    const state = await page.evaluate(() => ({ hash: location.hash, windows: window.__historyWindows.slice(-4), workbench: JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4') || 'null') }))
-    throw new Error(`${reference} not shown in History: ${JSON.stringify({ views, chats, ...state })}`, { cause: error })
-  })
-}
-
-// The message reached by a jump: mounted inside the timeline's viewport, its row highlighted.
-async function revealed(page, sessionId, marker) {
-  await page.waitForFunction((sessionId, marker) => {
-    const root = document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(sessionId)}"]`)
-    const scroller = root?.querySelector('.foxwarm-chat-messages')
-    const target = [...(root?.querySelectorAll('[data-chat-message-anchor-key]') || [])].find(element => element.textContent.includes(marker))
-    if (!scroller || !target || !root.querySelector('.fw-exec-link-flash')) return false
-    const view = scroller.getBoundingClientRect(), rect = target.getBoundingClientRect()
-    return rect.bottom > view.top && rect.top < view.bottom
-  }, { timeout: 20_000 }, sessionId, marker).catch(async error => {
-    const state = await page.evaluate((sessionId, marker) => {
-      const root = document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(sessionId)}"]`)
-      const scroller = root?.querySelector('.foxwarm-chat-messages')
-      const anchors = [...(root?.querySelectorAll('[data-chat-message-anchor-key]') || [])]
-      const target = anchors.find(element => element.textContent.includes(marker))
-      return { roots: [...document.querySelectorAll('.foxwarm-chat-root')].map(element => element.dataset.chatSessionId), history: [...document.querySelectorAll('[data-history-query-input]')].map(input => input.value), root: !!root, anchors: anchors.length, first: anchors[0]?.getAttribute('data-chat-message-anchor-key'), last: anchors.at(-1)?.getAttribute('data-chat-message-anchor-key'),
-        target: target && { key: target.getAttribute('data-chat-message-anchor-key'), top: target.getBoundingClientRect().top }, view: scroller && { top: scroller.getBoundingClientRect().top, bottom: scroller.getBoundingClientRect().bottom, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight } }
-    }, sessionId, marker)
-    throw new Error(`${marker} not revealed: ${JSON.stringify(state)}`, { cause: error })
-  })
-}
+const shot = (page, name) => capture(page, shots, name)
 
 test('global search opens Sessions, references and message hits from one box', async () => {
   const fixture = await createHostFixture('global-search', { onPage: page => page.evaluateOnNewDocument(standIn) })
   const errors = []
   try {
-    const seed = await restoreStateSnapshot(stateSnapshot('continuous-history-unreferenced'), fixture.data)
-    await writeFile(fixture.modelPath, 'default: local/wire\nproviders:\n  local:\n    providerType: openai-responses\n    baseUrl: http://127.0.0.1:1\n    apiKey: synthetic-global-search\n    models: [wire]\n')
-    await fixture.start()
-    async function session(id, name, parentSessionId) {
-      const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId: id, ...(parentSessionId ? { parentSessionId } : {}) })
-      assert.equal(created.status, 200, JSON.stringify(created.body))
-      assert.equal((await fixture.api('POST', route(created.body.sessionId) + '/name', { name })).status, 200)
-      return created.body.sessionId
-    }
-    const long = seed.parent, fork = seed.child
-    assert.equal((await fixture.api('POST', route(long) + '/name', { name: 'Long conversation' })).status, 200)
-    const release = await session('release', 'Prepare v0.5.0')
-    const pdf = await session('invoice-pdf', 'Invoice PDF export', release)
-    const fix = await session('fix-ci', 'Fix failing invoice tests')
-    const digest = await session('digest', 'Weekly invoice digest')
-    assert.equal((await fixture.api('POST', route(digest) + '/archive', { archived: true, includeDescendants: false })).status, 200)
+    const { long, fork, pdf, fix, digest } = await seedSessions(fixture)
 
     const page = await fixture.openApp()
     page.on('pageerror', error => errors.push(error.message))
@@ -333,7 +233,7 @@ test('global search opens Sessions, references and message hits from one box', a
     await delay(page, {})
 
     // Detailed view shows a message of the loaded active history; one it doesn't hold opens the
-    // History tab at the reference.
+    // Search tab at the reference.
     await page.evaluate(() => { localStorage.setItem('foxwarm_timeline_view_v1', 'detailed') })
     await page.reload({ waitUntil: 'networkidle0' })
     await page.waitForSelector('[data-global-search-field]')
@@ -347,11 +247,13 @@ test('global search opens Sessions, references and message hits from one box', a
     await revealed(page, long, 'ORIGINAL-200:')
     await openPalette(page)
     await typeQuery(page, 'persisted conversation')
+    // The Sessions group settles first, so rows don't move under the click.
+    await page.waitForSelector('[data-global-search-no-sessions]')
     await chord(page, 'Control', 'Enter')
     await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await page.click(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await closed(page)
-    await historyShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
+    await searchShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
 
     // The collapsed rail's Search button opens the palette too.
     await page.click('[data-sidebar-toggle]')
@@ -396,7 +298,7 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.keyboard.press('Enter')
     await revealed(page, long, 'ORIGINAL-040:')
 
-    // A message Conversation can't show any more opens the History tab at it: cleared history,
+    // A message Conversation can't show any more opens the Search tab at it: cleared history,
     // which only the Archive keeps, and a deleted fork.
     assert.equal((await fixture.api('POST', route(long) + '/message', { text: '/session clear' })).status, 200)
     await until(async () => !JSON.stringify((await fixture.api('GET', route(long) + '/history')).body.messages || []).includes('ORIGINAL-'), 'history cleared')
@@ -404,19 +306,21 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.waitForFunction(id => !document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(id)}"]`)?.textContent.includes('ORIGINAL-'), { timeout: 20_000 }, long)
     await openPalette(page)
     await typeQuery(page, 'persisted conversation')
+    await page.waitForSelector('[data-global-search-no-sessions]')
     await chord(page, 'Control', 'Enter')
     await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${long}"][data-anchor-seq="30"]`)
     await page.click(`[data-global-search-row="message"][data-session-id="${long}"][data-anchor-seq="30"]`)
     await closed(page)
-    await historyShows(page, `sessionId=${long} msg#30`, 'ORIGINAL-030:')
+    await searchShows(page, `sessionId=${long} msg#30`, 'ORIGINAL-030:')
     assert.equal((await fixture.api('DELETE', route(fork))).status < 300, true)
     await openPalette(page)
     await typeQuery(page, 'persisted conversation')
+    await page.waitForSelector('[data-global-search-no-sessions]')
     await chord(page, 'Control', 'Enter')
     await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await page.click(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await closed(page)
-    await historyShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
+    await searchShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()

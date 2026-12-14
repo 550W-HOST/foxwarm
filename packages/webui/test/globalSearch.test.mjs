@@ -10,30 +10,43 @@ async function loadTypeScriptModule(relativePath) {
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
 const {
-  parseMessageReference, formatReferenceRange, markTerms,
+  parseSearchReference, formatReference, markTerms,
   readRecentSessions, recordRecentSession, forgetRecentSessions, readRecentSearches, recordRecentSearch,
 } = await loadTypeScriptModule('../src/globalSearch.ts')
 
-test('a bare message reference names the current Session', () => {
-  assert.deepEqual(parseMessageReference('msg#14'), { sessionId: null, start: 14, end: null })
-  assert.deepEqual(parseMessageReference('  MSG#14-18 '), { sessionId: null, start: 14, end: 18 })
+const message = (sessionId, start, end = null) => ({ kind: 'message', sessionId, start, end })
+
+test('a bare message or block reference names the current Session', () => {
+  assert.deepEqual(parseSearchReference('msg#14'), message(null, 14))
+  assert.deepEqual(parseSearchReference('  MSG#14-18 '), message(null, 14, 18))
+  assert.deepEqual(parseSearchReference('B#3'), { kind: 'block', sessionId: null, block: 3 })
+  assert.deepEqual(parseSearchReference('b#12'), { kind: 'block', sessionId: null, block: 12 })
 })
 
 test('a reference after a Session ID, or copied from a message, names that Session', () => {
-  assert.deepEqual(parseMessageReference('tidepool/fix-ci msg#14-18'), { sessionId: 'tidepool/fix-ci', start: 14, end: 18 })
-  assert.deepEqual(parseMessageReference('sessionId=tidepool/fix-ci msg#9'), { sessionId: 'tidepool/fix-ci', start: 9, end: null })
-  assert.deepEqual(parseMessageReference('sessionid=main/a\tmsg#3-3'), { sessionId: 'main/a', start: 3, end: null })
+  assert.deepEqual(parseSearchReference('tidepool/fix-ci msg#14-18'), message('tidepool/fix-ci', 14, 18))
+  assert.deepEqual(parseSearchReference('sessionId=tidepool/fix-ci msg#9'), message('tidepool/fix-ci', 9))
+  assert.deepEqual(parseSearchReference('sessionid=main/a\tmsg#3-3'), message('main/a', 3))
+  assert.deepEqual(parseSearchReference('sessionId=tidepool/fix-ci B#7'), { kind: 'block', sessionId: 'tidepool/fix-ci', block: 7 })
+})
+
+test('a Task ID alone is a Task reference', () => {
+  assert.deepEqual(parseSearchReference('task_0a1b2c3d4e5f'), { kind: 'task', taskId: 'task_0a1b2c3d4e5f' })
+  assert.deepEqual(parseSearchReference(' TASK_0A1B2C3D4E5F '), { kind: 'task', taskId: 'task_0a1b2c3d4e5f' })
 })
 
 test('anything else is not a reference', () => {
-  for (const value of ['', 'msg#', 'msg#0', 'msg#014', 'msg#5-3', 'msg#1-', 'B#14', 'fix invoice', 'a b msg#1', 'sessionId= msg#1', 'sessionId=a=b msg#1', 'msg#1 tidepool/fix-ci', 'msg#99999999999999999']) {
-    assert.equal(parseMessageReference(value), null, value)
+  for (const value of ['', 'msg#', 'msg#0', 'msg#014', 'msg#5-3', 'msg#1-', 'B#0', 'B#1-3', 'fix invoice', 'a b msg#1', 'sessionId= msg#1', 'sessionId=a=b msg#1', 'msg#1 tidepool/fix-ci', 'msg#99999999999999999',
+    'task_0a1b2c3d4e5', 'task_0a1b2c3d4e5fa', 'task_0a1b2c3d4e5g', 'main/a task_0a1b2c3d4e5f']) {
+    assert.equal(parseSearchReference(value), null, value)
   }
 })
 
-test('ranges format as the reference wrote them', () => {
-  assert.equal(formatReferenceRange({ start: 14, end: null }), '14')
-  assert.equal(formatReferenceRange({ start: 14, end: 18 }), '14-18')
+test('references format as written, without their Session', () => {
+  assert.equal(formatReference(message('a', 14)), 'msg#14')
+  assert.equal(formatReference(message(null, 14, 18)), 'msg#14-18')
+  assert.equal(formatReference({ kind: 'block', sessionId: 'a', block: 3 }), 'B#3')
+  assert.equal(formatReference({ kind: 'task', taskId: 'task_0a1b2c3d4e5f' }), 'task_0a1b2c3d4e5f')
 })
 
 test('query terms are marked case-insensitively, overlapping runs merged', () => {
