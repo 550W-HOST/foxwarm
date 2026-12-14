@@ -103,8 +103,11 @@ internal static class SetupProviderRequests
         Foxwarm.Secrets.InstanceSecrets? secrets = null
     )
     {
+        // Transient Setup probes (/list, /test) must only use credentials and endpoints explicitly
+        // given for this connection, never inheriting app-level llm.*ApiKey or llm.*BaseUrl.
+        var isolatedApp = StripAppLlmConnectionDefaults(app);
         if (secrets is not null)
-            (provider, app) = ResolveTransientSecrets(provider, app, secrets);
+            provider = ResolveTransientSecrets(provider, secrets);
         var providerType = HostModels.Text(provider, "providerType") ?? "openai-completions";
         if (!IsSupportedProviderType(providerType))
             throw new SetupProviderRequestException(
@@ -117,7 +120,7 @@ internal static class SetupProviderRequests
             ["default"] = providerKey.Length == 0 ? "setup" : providerKey,
             ["providers"] = new JsonObject { [providerKey] = provider },
         };
-        var catalog = HostModels.Parse(root, app);
+        var catalog = HostModels.Parse(root, isolatedApp);
         var key =
             provider["models"] is JsonArray models && models.Count > 1
                 ? providerKey + "/" + modelId
@@ -125,10 +128,24 @@ internal static class SetupProviderRequests
         return catalog.Resolve(key);
     }
 
+    private static JsonObject StripAppLlmConnectionDefaults(JsonObject app)
+    {
+        if (app["llm"] is not JsonObject llm)
+            return app;
+        var clone = (JsonObject)app.DeepClone();
+        if (clone["llm"] is JsonObject clonedLlm)
+        {
+            clonedLlm.Remove("openaiApiKey");
+            clonedLlm.Remove("anthropicApiKey");
+            clonedLlm.Remove("openaiBaseUrl");
+            clonedLlm.Remove("anthropicBaseUrl");
+        }
+        return clone;
+    }
+
     // Setup drafts may use ${secret:NAME} in the same fields as the saved configuration.
-    private static (JsonObject Provider, JsonObject App) ResolveTransientSecrets(
+    private static JsonObject ResolveTransientSecrets(
         JsonObject provider,
-        JsonObject app,
         Foxwarm.Secrets.InstanceSecrets secrets
     )
     {
@@ -144,19 +161,8 @@ internal static class SetupProviderRequests
                 "Model settings",
                 missing
             );
-            var resolvedApp = app;
-            if (HostModels.Text(provider, "apiKey") is null && app["llm"] is JsonObject llm)
-            {
-                resolvedApp = (JsonObject)app.DeepClone();
-                resolvedApp["llm"] = secrets.Resolve(
-                    new JsonObject { ["llm"] = llm.DeepClone() },
-                    Foxwarm.Secrets.SecretSinks.App,
-                    "App configuration",
-                    missing
-                )["llm"]!.DeepClone();
-            }
             if (missing.Count == 0)
-                return ((JsonObject)wrapped["providers"]!["setup"]!.DeepClone(), resolvedApp);
+                return (JsonObject)wrapped["providers"]!["setup"]!.DeepClone();
         }
         catch (Foxwarm.Secrets.SecretStoreLockedException)
         {

@@ -1,12 +1,26 @@
-import { isMap, isPair, isScalar, isSeq, parseDocument, Scalar, YAMLMap, YAMLSeq } from 'yaml'
+import {
+  Alias,
+  Document,
+  isAlias,
+  isMap,
+  isPair,
+  isScalar,
+  isSeq,
+  parseDocument,
+  Scalar,
+  visit,
+  YAMLMap,
+  YAMLSeq,
+} from 'yaml'
 
 /**
- * Surgical YAML editing, service-catalog types, smart paste detection and formatting helpers
- * for the Setup › Models overview, model sheet, add-provider flow and first-run flow.
+ * Surgical YAML editing, service-catalog types, smart paste detection, YAML anchor/alias
+ * awareness, secret-creation helper and formatting utilities for Setup › Models.
  *
  * All built-in service and model data comes at runtime from `GET /api/setup/models/services`
- * and `POST /api/setup/models/effective`. Existing YAML files are edited through `yaml`'s
- * document tree so comments, ordering, quoting and unknown fields stay intact.
+ * and `POST /api/setup/models/effective`. Existing YAML files are edited via source-range
+ * splicing whenever possible so one-field edits produce minimal diffs and keep comments,
+ * quoting, anchors, aliases, ordering and flow collections untouched.
  */
 
 export type ModelProviderType =
@@ -14,17 +28,15 @@ export type ModelProviderType =
   | 'openai-responses'
   | 'openai-ws'
   | 'anthropic'
-  | 'google-genai'
 
 export const MODEL_PROVIDER_TYPES: ReadonlyArray<{ value: ModelProviderType; label: string }> = [
   { value: 'openai-completions', label: 'OpenAI-compatible (Chat Completions)' },
   { value: 'openai-responses', label: 'OpenAI Responses' },
   { value: 'openai-ws', label: 'OpenAI Responses (WebSocket)' },
   { value: 'anthropic', label: 'Anthropic Messages' },
-  { value: 'google-genai', label: 'Google Gemini' },
 ]
 
-export const EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
+export const EFFORT_LEVELS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = (typeof EFFORT_LEVELS)[number]
 
 /** Standard fallback limits matching HostModels defaults when no built-in or user value is set. */
@@ -39,7 +51,7 @@ export type KnownServiceRow = {
   group: KnownServiceGroup | string
   providerType: string
   baseUrl: string
-  alternateProtocols?: string[]
+  protocols?: string[]
   protocolBaseUrls?: Record<string, string>
   requiresKey: boolean
   keyPrefix: string[]
@@ -177,10 +189,9 @@ export type RedundantSetting = {
   providerKey: string
   modelId?: string
   field: string
-  currentValue: unknown
-  builtinValue?: unknown
-  builtinSource?: string
-  reason: string
+  value: unknown
+  fallback?: unknown
+  fallbackSource: FieldSource | string
 }
 
 export type PricingNote = {
@@ -188,6 +199,9 @@ export type PricingNote = {
   providerKey: string
   modelId?: string
   field: string
+  value?: unknown
+  fallback?: unknown
+  fallbackSource?: FieldSource | string
   note: string
 }
 
@@ -227,12 +241,20 @@ export type YamlOtherEntry = {
 
 export type RawListPrices = boolean | { scale?: number; longContext?: boolean }
 
+export type ModelsFormKind = 'seq' | 'alias' | 'scalar' | 'compat-model' | 'missing'
+
+export type EditabilityInfo = {
+  editable: boolean
+  reason?: 'alias' | 'shared-anchor' | 'merge-key' | 'non-seq'
+}
+
 export type RawProviderInfo = {
   key: string
   service?: string
   providerType?: string
   baseUrl?: string
   apiKey?: string
+  extraHeaders?: Record<string, string>
   listPrices?: RawListPrices
   contextLimit?: number
   maxOutput?: number
@@ -245,6 +267,9 @@ export type RawProviderInfo = {
   idleCompactMinContextPercent?: number
   extraFields: string[]
   modelIds: string[]
+  modelsForm: ModelsFormKind
+  providerEditability: EditabilityInfo
+  declaredFields: string[]
 }
 
 export type ModelsYamlOutline =
@@ -253,9 +278,15 @@ export type ModelsYamlOutline =
       rootKey: 'providers' | 'models'
       defaultModel: string
       advisorTarget: string
+      /** True when `advisor` exists as a non-string provider or virtual route (must not be overwritten). */
+      advisorConflict: boolean
       aliases: Array<{ key: string; target: string }>
       providers: Record<string, RawProviderInfo>
       providerOrder: string[]
+      /** Every top-level key under `providers`/`models` (concrete, alias, virtual, or unknown). */
+      allEntryKeys: string[]
+      /** Per concrete leaf (`provider/model`) editability considering YAML anchors, aliases and merges. */
+      modelEditability: Record<string, EditabilityInfo>
       otherEntries: YamlOtherEntry[]
     }
   | {
@@ -275,6 +306,7 @@ const KNOWN_PROVIDER_FIELDS = new Set([
   'baseUrl',
   'apiKey',
   'models',
+  'model',
   'contextLimit',
   'maxOutput',
   'imageInput',
@@ -319,6 +351,59 @@ export function secretNameForProvider(providerKey: string): string {
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
   return `${cleaned || 'provider'}-key`
+}
+
+export type CreateSecretResult =
+  | { ok: true; name: string; reference: string }
+  | { ok: false; locked: boolean; error: string }
+
+/**
+ * Stores a new secret without overwriting any existing secret. Uses `createOnly: true` on
+ * `PUT /api/setup/secrets/{name}` and steps through `<base>-2`, `<base>-3`, ... on 409 `secret_exists`.
+ * Only an explicit 409 `secret_store_locked` sets `locked: true`.
+ */
+export async function createUniqueSecret(
+  apiBasePath: string,
+  baseName: string,
+  value: string
+): Promise<CreateSecretResult> {
+  const safeBase = baseName.replace(/[^a-z0-9._-]+/gi, '-').toLowerCase().replace(/^[^a-z0-9]+/, '') || 'provider-key'
+  for (let suffix = 1; suffix <= 50; suffix++) {
+    const candidate = (suffix === 1 ? safeBase : `${safeBase}-${suffix}`).slice(0, 64)
+    try {
+      const res = await fetch(`${apiBasePath}/setup/secrets/${encodeURIComponent(candidate)}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ value, createOnly: true }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (res.ok) {
+        return { ok: true, name: candidate, reference: secretReference(candidate) }
+      }
+      if (res.status === 409 && data?.code === 'secret_exists') {
+        continue
+      }
+      if (res.status === 409 && data?.code === 'secret_store_locked') {
+        return {
+          ok: false,
+          locked: true,
+          error: typeof data?.error === 'string' ? data.error : 'The secret store is locked.',
+        }
+      }
+      return {
+        ok: false,
+        locked: false,
+        error: typeof data?.error === 'string' ? data.error : `Failed to save secret (${res.status}).`,
+      }
+    } catch (err) {
+      return {
+        ok: false,
+        locked: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  }
+  return { ok: false, locked: false, error: 'Could not find a free secret name.' }
 }
 
 export function maskApiKey(value: string | undefined | null): { kind: 'secret' | 'key' | 'placeholder' | 'none'; text: string } {
@@ -399,7 +484,7 @@ export function serviceBaseUrlForProtocol(service: KnownServiceRow, protocol?: s
 }
 
 export function serviceAllProtocols(service: KnownServiceRow): string[] {
-  const list = [service.providerType, ...(service.alternateProtocols ?? [])]
+  const list = [service.providerType, ...(service.protocols ?? [])]
   return [...new Set(list.filter(Boolean))]
 }
 
@@ -417,23 +502,6 @@ export function extractHostDisplay(url: string | null | undefined): string {
     return `${parsed.host}${path}`
   } catch {
     return url
-  }
-}
-
-export function protocolShortLabel(providerType: string): string {
-  switch (providerType) {
-    case 'openai-responses':
-      return 'Responses'
-    case 'openai-ws':
-      return 'Responses (WebSocket)'
-    case 'openai-completions':
-      return 'Chat Completions'
-    case 'anthropic':
-      return 'Anthropic Messages'
-    case 'google-genai':
-      return 'Google Gemini'
-    default:
-      return providerType
   }
 }
 
@@ -479,7 +547,7 @@ export type PastedDetection =
   | null
 
 function stripEndpointSuffix(rawUrl: string): { baseUrl: string; inferredProtocol?: string } {
-  let url = rawUrl.trim().replace(/\/+$/, '')
+  const url = rawUrl.trim().replace(/\/+$/, '')
   if (/\/chat\/completions$/i.test(url)) {
     return { baseUrl: url.replace(/\/chat\/completions$/i, ''), inferredProtocol: 'openai-completions' }
   }
@@ -498,72 +566,162 @@ function stripEndpointSuffix(rawUrl: string): { baseUrl: string; inferredProtoco
   return { baseUrl: url }
 }
 
-function matchServiceByUrl(url: string, services: readonly KnownServiceRow[]): KnownServiceRow | null {
-  let parsed: URL
+function normalizedUrlParts(raw: string): { scheme: string; host: string; port: string; path: string } | null {
   try {
-    parsed = new URL(url)
+    const parsed = new URL(raw.trim())
+    const scheme = parsed.protocol.toLowerCase()
+    const host = parsed.hostname.replace(/\.$/, '').toLowerCase()
+    const port = parsed.port || (scheme === 'https:' ? '443' : scheme === 'http:' ? '80' : '')
+    const path = parsed.pathname.replace(/\/+$/, '') || ''
+    return { scheme, host, port, path }
   } catch {
     return null
   }
-  const host = parsed.hostname.replace(/\.$/, '').toLowerCase()
-  const port = parsed.port || (parsed.protocol === 'https:' ? '443' : '80')
-  let fallback: KnownServiceRow | null = null
+}
+
+/**
+ * Matches a pasted URL to a built-in service ONLY when scheme, host, port and path agree
+ * with the service's `baseUrl` or one of its `protocolBaseUrls`. Any difference (for example
+ * `api.moonshot.cn` vs `api.moonshot.ai`, or `localhost:8080` vs Ollama `:11434`) stays as
+ * Other service with the exact URL the user pasted.
+ */
+export function matchServiceExactByUrl(
+  url: string,
+  services: readonly KnownServiceRow[]
+): { service: KnownServiceRow; matchedProtocol?: string } | null {
+  const candidate = normalizedUrlParts(url)
+  if (!candidate) return null
   for (const service of services) {
-    try {
-      const sUrl = new URL(service.baseUrl)
-      const sHost = sUrl.hostname.replace(/\.$/, '').toLowerCase()
-      const sPort = sUrl.port || (sUrl.protocol === 'https:' ? '443' : '80')
-      if (host === sHost) {
-        if (port === sPort) return service
-        fallback ??= service
-      }
-    } catch {
-      // ignore
+    const base = normalizedUrlParts(service.baseUrl)
+    if (
+      base &&
+      base.scheme === candidate.scheme &&
+      base.host === candidate.host &&
+      base.port === candidate.port &&
+      base.path === candidate.path
+    ) {
+      return { service }
     }
-    for (const extra of service.extraHosts ?? []) {
-      const eHost = extra.trim().replace(/\.$/, '').toLowerCase()
-      if (eHost && (host === eHost || host.endsWith(`.${eHost}`))) {
-        fallback ??= service
+    if (service.protocolBaseUrls) {
+      for (const [proto, protoUrl] of Object.entries(service.protocolBaseUrls)) {
+        const pParts = normalizedUrlParts(protoUrl)
+        if (
+          pParts &&
+          pParts.scheme === candidate.scheme &&
+          pParts.host === candidate.host &&
+          pParts.port === candidate.port &&
+          pParts.path === candidate.path
+        ) {
+          return { service, matchedProtocol: proto }
+        }
       }
     }
   }
-  return fallback
+  return null
+}
+
+function unquoteEnvValue(raw: string): string {
+  const trimmed = raw.trim().replace(/;$/, '').trim()
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"') && trimmed.length >= 2) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2)
+  ) {
+    return trimmed.slice(1, -1)
+  }
+  return trimmed.split(/\s+#/)[0].trim()
+}
+
+function parseEnvLines(text: string): { apiKey?: string; baseUrl?: string; serviceHint?: string } | null {
+  const lines = text.split(/\r?\n/)
+  let foundAny = false
+  let apiKey: string | undefined
+  let baseUrl: string | undefined
+  let serviceHint: string | undefined
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (!line || line.startsWith('#')) continue
+    const match = /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)$/.exec(line)
+    if (!match) continue
+    foundAny = true
+    const name = match[1].toUpperCase()
+    const val = unquoteEnvValue(match[2])
+    if (!val) continue
+    if (/(?:^|_)(?:BASE_URL|API_BASE|API_URL|ENDPOINT)$/.test(name) && /^https?:\/\//i.test(val)) {
+      baseUrl = val
+    } else if (/(?:^|_)(?:API_KEY|TOKEN|KEY)$/.test(name)) {
+      apiKey = val
+      if (name.startsWith('OPENAI_')) serviceHint ??= 'openai'
+      else if (name.startsWith('ANTHROPIC_')) serviceHint ??= 'anthropic'
+      else if (name.startsWith('DEEPSEEK_')) serviceHint ??= 'deepseek'
+      else if (name.startsWith('OPENROUTER_')) serviceHint ??= 'openrouter'
+      else if (name.startsWith('XAI_')) serviceHint ??= 'xai'
+      else if (name.startsWith('MOONSHOT_')) serviceHint ??= 'moonshot'
+      else if (name.startsWith('ZHIPU_') || name.startsWith('GLM_')) serviceHint ??= 'zhipu'
+      else if (name.startsWith('DASHSCOPE_') || name.startsWith('QWEN_')) serviceHint ??= 'qwen'
+      else if (name.startsWith('MINIMAX_')) serviceHint ??= 'minimax'
+      else if (name.startsWith('MISTRAL_')) serviceHint ??= 'mistral'
+      else if (name.startsWith('GROQ_')) serviceHint ??= 'groq'
+    }
+  }
+  return foundAny ? { apiKey, baseUrl, serviceHint } : null
 }
 
 /**
  * Inspects free-form user input in the Add Provider search/paste field:
+ * - multi-line `.env` / `export VAR=...` snippets
  * - curl commands (URL, Bearer / x-api-key header, JSON model hint)
- * - environment variable snippets (OPENAI_API_KEY=..., BASE_URL=...)
- * - pasted URLs
+ * - pasted URLs (exact scheme+host+port+path matching against known services)
  * - pasted API keys matching known service prefixes
  */
 export function parsePastedInput(rawInput: string, services: readonly KnownServiceRow[]): PastedDetection {
   const text = rawInput.trim()
   if (!text) return null
 
-  // 1. curl command or multiline snippet containing a URL
-  const urlMatch = text.match(/https?:\/\/[^\s'"`\\]+/i)
   const isCurl = /\bcurl\b/i.test(text)
-  const hasEnvAssign = /^[A-Z0-9_]+\s*=/m.test(text)
 
-  if (isCurl || hasEnvAssign || (urlMatch && urlMatch[0].length >= 10)) {
-    let apiKey: string | undefined
+  // 1. Env lines (`export OPENAI_API_KEY=...`, multi-line `.env`)
+  if (!isCurl) {
+    const env = parseEnvLines(text)
+    if (env && (env.baseUrl || env.apiKey)) {
+      if (env.baseUrl) {
+        const { baseUrl, inferredProtocol } = stripEndpointSuffix(env.baseUrl)
+        const exact = matchServiceExactByUrl(baseUrl, services)
+        return {
+          kind: 'url',
+          service: exact?.service ?? null,
+          baseUrl,
+          providerType: inferredProtocol || exact?.matchedProtocol || exact?.service?.providerType,
+          apiKey: env.apiKey,
+        }
+      }
+      if (env.apiKey) {
+        const byPrefix = detectApiKeyPrefix(env.apiKey, services)
+        if (byPrefix) return byPrefix
+        if (env.serviceHint) {
+          const hinted = services.find((s) => s.id === env.serviceHint)
+          if (hinted) return { kind: 'service-key', service: hinted, apiKey: env.apiKey }
+        }
+      }
+    }
+  }
+
+  // 2. curl command or snippet containing a URL
+  const urlMatch = text.match(/https?:\/\/[^\s'"`\\]+/i)
+  if (isCurl || (urlMatch && urlMatch[0].length >= 10)) {
     const bearerMatch = text.match(/Authorization:\s*Bearer\s+([^\s'"`\\]+)/i)
     const xApiKeyMatch = text.match(/(?:x-api-key|api-key):\s*([^\s'"`\\]+)/i)
-    const envKeyMatch = text.match(/(?:API_KEY|TOKEN)\s*=\s*['"]?([^\s'"`]+)['"]?/i)
-    apiKey = bearerMatch?.[1] || xApiKeyMatch?.[1] || envKeyMatch?.[1]
-
+    const apiKey = bearerMatch?.[1] || xApiKeyMatch?.[1]
     const modelMatch = text.match(/"model"\s*:\s*"([^"]+)"/)
     const modelHint = modelMatch?.[1]
 
     if (urlMatch) {
       const { baseUrl, inferredProtocol } = stripEndpointSuffix(urlMatch[0])
-      const matched = matchServiceByUrl(baseUrl, services)
+      const exact = matchServiceExactByUrl(baseUrl, services)
       return {
         kind: 'url',
-        service: matched,
+        service: exact?.service ?? null,
         baseUrl,
-        providerType: inferredProtocol || matched?.providerType,
+        providerType: inferredProtocol || exact?.matchedProtocol || exact?.service?.providerType,
         apiKey,
         modelHint,
       }
@@ -573,7 +731,7 @@ export function parsePastedInput(rawInput: string, services: readonly KnownServi
     }
   }
 
-  // 2. Single-token pasted API key (no spaces)
+  // 3. Single-token pasted API key (no whitespace)
   if (!/\s/.test(text) && text.length >= 12) {
     const keyMatch = detectApiKeyPrefix(text, services)
     if (keyMatch) return keyMatch
@@ -597,7 +755,6 @@ function detectApiKeyPrefix(token: string, services: readonly KnownServiceRow[])
   candidates.sort((a, b) => b.prefixLength - a.prefixLength)
   const topLen = candidates[0].prefixLength
   const tied = candidates.filter((c) => c.prefixLength === topLen).map((c) => c.service)
-  // Prefer OpenAI first if generic `sk-` ties across several OpenAI-compatible services
   const preferred = tied.find((s) => s.id === 'openai') ?? tied[0]
   return {
     kind: 'service-key',
@@ -608,11 +765,11 @@ function detectApiKeyPrefix(token: string, services: readonly KnownServiceRow[])
 }
 
 // ---------------------------------------------------------------------------
-// Surgical YAML Document API
+// YAML Reference Graph & Minimal-Diff Surgical Editing
 // ---------------------------------------------------------------------------
 
 function parseYamlDoc(raw: string) {
-  const doc = parseDocument(raw || '')
+  const doc = parseDocument(raw || '', { keepSourceTokens: true })
   if (doc.errors.length > 0) {
     return { ok: false as const, error: doc.errors[0].message }
   }
@@ -664,6 +821,64 @@ function scalarBool(node: unknown): boolean | undefined {
   return undefined
 }
 
+function collectAliasCounts(doc: ReturnType<typeof parseDocument>): Map<string, number> {
+  const counts = new Map<string, number>()
+  visit(doc, {
+    Alias(_key, node) {
+      counts.set(node.source, (counts.get(node.source) ?? 0) + 1)
+    },
+  })
+  return counts
+}
+
+function mapHasMergeKey(map: YAMLMap): boolean {
+  return map.items.some((item) => isPair(item) && scalarString(item.key) === '<<')
+}
+
+function nodeAnchorName(node: unknown): string | undefined {
+  if (isScalar(node) || isMap(node) || isSeq(node)) {
+    return typeof node.anchor === 'string' && node.anchor ? node.anchor : undefined
+  }
+  return undefined
+}
+
+function nodeOrDescendantHasReferencedAnchor(node: unknown, aliasCounts: Map<string, number>): boolean {
+  const anchor = nodeAnchorName(node)
+  if (anchor && (aliasCounts.get(anchor) ?? 0) > 0) return true
+  if (isMap(node)) {
+    return node.items.some((pair) => isPair(pair) && nodeOrDescendantHasReferencedAnchor(pair.value, aliasCounts))
+  }
+  if (isSeq(node)) {
+    return node.items.some((item) => nodeOrDescendantHasReferencedAnchor(item, aliasCounts))
+  }
+  return false
+}
+
+function resolveYamlAlias(doc: ReturnType<typeof parseDocument>, node: unknown): unknown {
+  let current = node
+  const seen = new Set<string>()
+  while (isAlias(current)) {
+    const name = (current as Alias).source
+    if (seen.has(name)) return null
+    seen.add(name)
+    current = (current as Alias).resolve(doc)
+  }
+  return current
+}
+
+function readExtraHeaders(map: YAMLMap): Record<string, string> | undefined {
+  const node = map.get('extraHeaders', true)
+  if (!isMap(node)) return undefined
+  const out: Record<string, string> = {}
+  for (const pair of node.items) {
+    if (!isPair(pair)) continue
+    const k = scalarString(pair.key)
+    const v = scalarString(pair.value)
+    if (k && v !== undefined) out[k] = v
+  }
+  return Object.keys(out).length > 0 ? out : undefined
+}
+
 export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return parsed
@@ -671,13 +886,17 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   if (doc.contents !== null && !isMap(doc.contents)) {
     return { ok: false, error: 'Root document must be a YAML mapping.' }
   }
+  const aliasCounts = collectAliasCounts(doc)
   const root = isMap(doc.contents) ? doc.contents : new YAMLMap()
   const key = rootSectionKey(root)
   const defaultModel = scalarString(root.get('default', true))?.trim() ?? ''
   const aliases: Array<{ key: string; target: string }> = []
   let advisorTarget = ''
+  let advisorConflict = false
   const providers: Record<string, RawProviderInfo> = {}
   const providerOrder: string[] = []
+  const allEntryKeys: string[] = []
+  const modelEditability: Record<string, EditabilityInfo> = {}
   const otherEntries: YamlOtherEntry[] = []
 
   // Top-level keys outside default / providers / models
@@ -708,9 +927,13 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
       if (!isPair(pair)) continue
       const pKey = scalarString(pair.key)
       if (!pKey) continue
-      const val = pair.value
-      if (isScalar(val) && typeof val.value === 'string') {
-        const target = val.value.trim()
+      allEntryKeys.push(pKey)
+      const rawVal = pair.value
+      const viaProviderAlias = isAlias(rawVal)
+      const resolvedVal = viaProviderAlias ? resolveYamlAlias(doc, rawVal) : rawVal
+
+      if (isScalar(resolvedVal) && typeof resolvedVal.value === 'string') {
+        const target = resolvedVal.value.trim()
         if (pKey === 'advisor') {
           advisorTarget = target
         } else {
@@ -718,10 +941,14 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
         }
         continue
       }
-      if (!isMap(val)) continue
-      const pType = scalarString(val.get('providerType', true)) ?? scalarString(val.get('provider', true))
+      if (pKey === 'advisor') {
+        advisorConflict = true
+      }
+      if (!isMap(resolvedVal)) continue
+
+      const pType = scalarString(resolvedVal.get('providerType', true)) ?? scalarString(resolvedVal.get('provider', true))
       if (pType === 'failover' || pType === 'session-hash') {
-        const targetsNode = val.get('targets', true)
+        const targetsNode = resolvedVal.get('targets', true)
         const targets = isSeq(targetsNode)
           ? targetsNode.items.map((t) => scalarString(t)).filter((v): v is string => !!v)
           : []
@@ -734,11 +961,24 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
         })
         continue
       }
+
+      const pAnchor = nodeAnchorName(rawVal)
+      const providerEditability: EditabilityInfo = viaProviderAlias
+        ? { editable: false, reason: 'alias' }
+        : pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0
+          ? { editable: false, reason: 'shared-anchor' }
+          : mapHasMergeKey(resolvedVal)
+            ? { editable: false, reason: 'merge-key' }
+            : { editable: true }
+
       const extraFields: string[] = []
-      for (const pPair of val.items) {
+      const declaredFields: string[] = []
+      for (const pPair of resolvedVal.items) {
         if (!isPair(pPair)) continue
         const fName = scalarString(pPair.key)
-        if (fName && !KNOWN_PROVIDER_FIELDS.has(fName)) {
+        if (!fName) continue
+        declaredFields.push(fName)
+        if (fName !== '<<' && !KNOWN_PROVIDER_FIELDS.has(fName)) {
           extraFields.push(fName)
         }
       }
@@ -749,19 +989,79 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
           detail: extraFields.join(', '),
         })
       }
-      const modelsSeq = val.get('models', true)
+
+      const rawModelsNode: unknown = resolvedVal.get('models', true)
+      const rawSingleModelNode: unknown = resolvedVal.get('model', true)
+      let modelsForm: ModelsFormKind = 'missing'
       const modelIds: string[] = []
-      if (isSeq(modelsSeq)) {
-        for (const mNode of modelsSeq.items) {
-          if (isScalar(mNode) && typeof mNode.value === 'string') {
-            modelIds.push(mNode.value.trim())
-          } else if (isMap(mNode)) {
-            const id = scalarString(mNode.get('id', true))?.trim()
-            if (id) modelIds.push(id)
+
+      if (rawModelsNode !== undefined && rawModelsNode !== null) {
+        if (isAlias(rawModelsNode)) {
+          modelsForm = 'alias'
+          const resolvedSeq = resolveYamlAlias(doc, rawModelsNode)
+          if (isSeq(resolvedSeq)) {
+            for (const mNode of resolvedSeq.items) {
+              const target = resolveYamlAlias(doc, mNode)
+              const id = isScalar(target)
+                ? scalarString(target)?.trim()
+                : isMap(target)
+                  ? scalarString(target.get('id', true))?.trim()
+                  : undefined
+              if (id) {
+                modelIds.push(id)
+                modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'alias' }
+              }
+            }
+          }
+        } else if (isScalar(rawModelsNode)) {
+          modelsForm = 'scalar'
+          const id = scalarString(rawModelsNode)?.trim()
+          if (id) {
+            modelIds.push(id)
+            modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'non-seq' }
+          }
+        } else if (isSeq(rawModelsNode)) {
+          modelsForm = 'seq'
+          const seqAnchor = nodeAnchorName(rawModelsNode)
+          const seqIsShared = Boolean(seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0)
+          for (const mNode of rawModelsNode.items) {
+            const mViaAlias = isAlias(mNode)
+            const mResolved = mViaAlias ? resolveYamlAlias(doc, mNode) : mNode
+            const id = isScalar(mResolved)
+              ? scalarString(mResolved)?.trim()
+              : isMap(mResolved)
+                ? scalarString(mResolved.get('id', true))?.trim()
+                : undefined
+            if (!id) continue
+            modelIds.push(id)
+            const mAnchor = nodeAnchorName(mNode)
+            const mShared = Boolean(mAnchor && (aliasCounts.get(mAnchor) ?? 0) > 0)
+            const mMerge = isMap(mResolved) && mapHasMergeKey(mResolved)
+            if (!providerEditability.editable) {
+              modelEditability[`${pKey}/${id}`] = providerEditability
+            } else if (seqIsShared) {
+              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'shared-anchor' }
+            } else if (mViaAlias) {
+              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'alias' }
+            } else if (mShared) {
+              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'shared-anchor' }
+            } else if (mMerge) {
+              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'merge-key' }
+            } else {
+              modelEditability[`${pKey}/${id}`] = { editable: true }
+            }
           }
         }
+      } else if (rawSingleModelNode !== undefined && rawSingleModelNode !== null) {
+        modelsForm = 'compat-model'
+        const id = scalarString(resolveYamlAlias(doc, rawSingleModelNode))?.trim()
+        if (id) {
+          modelIds.push(id)
+          modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'non-seq' }
+        }
       }
-      const rawListPricesNode = val.get('listPrices', true)
+
+      const rawListPricesNode = resolvedVal.get('listPrices', true)
       let rawListPrices: RawListPrices | undefined
       if (isScalar(rawListPricesNode) && typeof rawListPricesNode.value === 'boolean') {
         rawListPrices = rawListPricesNode.value
@@ -773,25 +1073,30 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
           ...(longContext !== undefined ? { longContext } : {}),
         }
       }
+
       providerOrder.push(pKey)
       providers[pKey] = {
         key: pKey,
-        service: scalarString(val.get('service', true))?.trim(),
+        service: scalarString(resolvedVal.get('service', true))?.trim(),
         providerType: pType?.trim(),
-        baseUrl: scalarString(val.get('baseUrl', true))?.trim(),
-        apiKey: scalarString(val.get('apiKey', true)),
+        baseUrl: scalarString(resolvedVal.get('baseUrl', true))?.trim(),
+        apiKey: scalarString(resolvedVal.get('apiKey', true)),
+        extraHeaders: readExtraHeaders(resolvedVal),
         listPrices: rawListPrices,
-        contextLimit: scalarNumber(val.get('contextLimit', true)),
-        maxOutput: scalarNumber(val.get('maxOutput', true)),
-        perMessageEffort: scalarBool(val.get('perMessageEffort', true)),
-        disallowEmptyResponse: scalarBool(val.get('disallowEmptyResponse', true)),
-        historyReasoningField: scalarString(val.get('historyReasoningField', true)),
-        providerImageOutputFormat: scalarString(val.get('providerImageOutputFormat', true)),
-        asyncCompact: scalarBool(val.get('asyncCompact', true)),
-        idleCompactMinutes: scalarNumber(val.get('idleCompactMinutes', true)),
-        idleCompactMinContextPercent: scalarNumber(val.get('idleCompactMinContextPercent', true)),
+        contextLimit: scalarNumber(resolvedVal.get('contextLimit', true)),
+        maxOutput: scalarNumber(resolvedVal.get('maxOutput', true)),
+        perMessageEffort: scalarBool(resolvedVal.get('perMessageEffort', true)),
+        disallowEmptyResponse: scalarBool(resolvedVal.get('disallowEmptyResponse', true)),
+        historyReasoningField: scalarString(resolvedVal.get('historyReasoningField', true)),
+        providerImageOutputFormat: scalarString(resolvedVal.get('providerImageOutputFormat', true)),
+        asyncCompact: scalarBool(resolvedVal.get('asyncCompact', true)),
+        idleCompactMinutes: scalarNumber(resolvedVal.get('idleCompactMinutes', true)),
+        idleCompactMinContextPercent: scalarNumber(resolvedVal.get('idleCompactMinContextPercent', true)),
         extraFields,
         modelIds,
+        modelsForm,
+        providerEditability,
+        declaredFields,
       }
     }
   }
@@ -801,20 +1106,219 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
     rootKey: key,
     defaultModel,
     advisorTarget,
+    advisorConflict,
     aliases,
     providers,
     providerOrder,
+    allEntryKeys,
+    modelEditability,
     otherEntries,
   }
+}
+
+// ---------------------------------------------------------------------------
+// Minimal-diff source-range splicing helpers
+// ---------------------------------------------------------------------------
+
+function lineStartOf(text: string, offset: number): number {
+  const idx = text.lastIndexOf('\n', Math.max(0, offset - 1))
+  return idx < 0 ? 0 : idx + 1
+}
+
+function lineEndOf(text: string, offset: number): number {
+  const idx = text.indexOf('\n', offset)
+  return idx < 0 ? text.length : idx + 1
+}
+
+function indentOfLine(text: string, lineStart: number): string {
+  let i = lineStart
+  while (i < text.length && text[i] === ' ') i++
+  return text.slice(lineStart, i)
+}
+
+function formatYamlScalar(value: unknown, existingScalar?: Scalar): string {
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value)
+  if (value === null || value === undefined) return 'null'
+  const str = String(value)
+  const existingType = existingScalar?.type
+  const needsQuotes =
+    str.length === 0 ||
+    /^\s|\s$/.test(str) ||
+    /[:#[\]{},&*?|>!%@`'"\\]/.test(str) ||
+    /^(?:true|false|null|yes|no|on|off|~|[-+]?\d+(?:\.\d+)?)$/i.test(str) ||
+    str.includes('\n')
+  if (existingType === Scalar.QUOTE_DOUBLE) return JSON.stringify(str)
+  if (existingType === Scalar.QUOTE_SINGLE && !str.includes('\n')) {
+    return `'${str.replace(/'/g, "''")}'`
+  }
+  return needsQuotes ? JSON.stringify(str) : str
+}
+
+function formatYamlKey(key: string): string {
+  return /^[A-Za-z0-9._-]+$/.test(key) ? key : JSON.stringify(key)
+}
+
+function formatYamlBlockEntry(key: string, value: unknown, indent: string): string {
+  const keyStr = formatYamlKey(key)
+  if (value === null || typeof value !== 'object') {
+    return `${indent}${keyStr}: ${formatYamlScalar(value)}`
+  }
+  const dumped = new Document(value).toString({ lineWidth: 0 }).trimEnd()
+  const lines = dumped.split('\n').map((line) => `${indent}  ${line}`)
+  return `${indent}${keyStr}:\n${lines.join('\n')}`
+}
+
+/**
+ * Splices an existing block-map key's scalar value in-place, preserving the original
+ * quote style, trailing `# comment`, and every other byte of the YAML file.
+ */
+function trySpliceUpdateMapField(raw: string, map: YAMLMap, field: string, value: unknown): string | null {
+  if (map.flow) return null
+  const pair = map.items.find((item) => isPair(item) && scalarString(item.key) === field)
+  if (!pair || !isPair(pair)) return null
+
+  // Replacing scalar with scalar: splice ONLY the value range [start, valueEnd]
+  if (isScalar(pair.value) && (typeof value !== 'object' || value === null) && pair.value.range) {
+    const [start, valueEnd] = pair.value.range
+    if (start >= 0 && valueEnd >= start && valueEnd <= raw.length) {
+      const replacement = formatYamlScalar(value, pair.value)
+      return raw.slice(0, start) + replacement + raw.slice(valueEnd)
+    }
+  }
+
+  // Replacing existing block key (object or scalar) with object value: replace the pair's lines
+  if (isScalar(pair.key) && pair.key.range && pair.value && typeof pair.value === 'object' && 'range' in pair.value) {
+    const valRange = (pair.value as { range?: [number, number, number] }).range
+    if (!valRange) return null
+    const kStart = pair.key.range[0]
+    const kLineStart = lineStartOf(raw, kStart)
+    // Don't splice if this pair starts on a `- key:` sequence bullet line
+    const prefix = raw.slice(kLineStart, kStart)
+    if (prefix.includes('-')) return null
+    const indent = indentOfLine(raw, kLineStart)
+    const endOffset = lineEndOf(raw, Math.max(valRange[1] - 1, kStart))
+    const hadNewline = endOffset <= raw.length && raw[endOffset - 1] === '\n'
+    const formatted = formatYamlBlockEntry(field, value, indent) + (hadNewline ? '\n' : '')
+    return raw.slice(0, kLineStart) + formatted + raw.slice(endOffset)
+  }
+
+  return null
+}
+
+/**
+ * Inserts a new key into an existing non-empty block map without re-serializing the file.
+ */
+function trySpliceInsertMapField(raw: string, map: YAMLMap, field: string, value: unknown): string | null {
+  if (map.flow || map.items.length === 0) return null
+  // Find indentation from an existing pair (prefer a non-bullet line; else derive from bullet line)
+  let indent: string | null = null
+  let lastEnd = -1
+  for (const item of map.items) {
+    if (!isPair(item) || !isScalar(item.key) || !item.key.range) return null
+    const kStart = item.key.range[0]
+    const kLineStart = lineStartOf(raw, kStart)
+    const beforeKey = raw.slice(kLineStart, kStart)
+    if (!beforeKey.includes('-')) {
+      indent = beforeKey
+    } else if (indent === null) {
+      // Bullet line like `      - id: foo` -> key starts at column `kStart - kLineStart`
+      indent = ' '.repeat(kStart - kLineStart)
+    }
+    const valNode = item.value as { range?: [number, number, number] } | null
+    const itemEnd = valNode?.range ? valNode.range[1] : item.key.range[1]
+    if (itemEnd > lastEnd) lastEnd = itemEnd
+  }
+  if (indent === null || lastEnd < 0) return null
+  const insertAt = lineEndOf(raw, Math.max(0, lastEnd - 1))
+  const needsLeadingNewline = insertAt === raw.length && raw.length > 0 && !raw.endsWith('\n')
+  const entry = formatYamlBlockEntry(field, value, indent)
+  return (
+    raw.slice(0, insertAt) +
+    (needsLeadingNewline ? '\n' : '') +
+    entry +
+    '\n' +
+    raw.slice(insertAt)
+  )
+}
+
+/**
+ * Deletes a key from an existing block map by removing only its line(s) from `raw`.
+ */
+function trySpliceDeleteMapField(raw: string, map: YAMLMap, field: string): string | null {
+  if (map.flow) return null
+  const pairIndex = map.items.findIndex((item) => isPair(item) && scalarString(item.key) === field)
+  if (pairIndex < 0) return null
+  const pair = map.items[pairIndex]
+  if (!isPair(pair) || !isScalar(pair.key) || !pair.key.range) return null
+  const kStart = pair.key.range[0]
+  const kLineStart = lineStartOf(raw, kStart)
+  const beforeKey = raw.slice(kLineStart, kStart)
+  // If key is on a `- field:` line, let fallback or collapse handle it safely.
+  if (beforeKey.includes('-')) return null
+  const valNode = pair.value as { range?: [number, number, number] } | null
+  const endPos = valNode?.range ? valNode.range[1] : pair.key.range[1]
+  const deleteEnd = lineEndOf(raw, Math.max(kStart, endPos - 1))
+  return raw.slice(0, kLineStart) + raw.slice(deleteEnd)
+}
+
+/**
+ * Promotes a scalar model sequence item `- "gpt-6" # comment` to a block mapping
+ * `- id: "gpt-6" # comment\n  field: value` using range splicing so the rest of the file
+ * stays byte-identical and the original quotes and inline comment on the ID are preserved.
+ */
+function trySplicePromoteScalarModel(
+  raw: string,
+  scalar: Scalar,
+  field: string,
+  value: unknown
+): string | null {
+  if (!scalar.range) return null
+  const [start, valueEnd] = scalar.range
+  const lineStart = lineStartOf(raw, start)
+  const lineEnd = lineEndOf(raw, start)
+  const prefix = raw.slice(lineStart, start)
+  const dashIdx = prefix.indexOf('-')
+  if (dashIdx < 0) return null
+  // Reject flow sequences like `[a, b]`
+  if (prefix.includes('[')) return null
+  const idSlice = raw.slice(start, valueEnd)
+  const restOfLine = raw.slice(valueEnd, lineEnd)
+  const hasNewline = restOfLine.endsWith('\n')
+  const trailing = hasNewline ? restOfLine.slice(0, -1) : restOfLine
+  const fieldIndent = ' '.repeat(start - lineStart)
+  const fieldBlock = formatYamlBlockEntry(field, value, fieldIndent)
+  const replacement = `${prefix}id: ${idSlice}${trailing}\n${fieldBlock}${hasNewline ? '\n' : ''}`
+  return raw.slice(0, lineStart) + replacement + raw.slice(lineEnd)
+}
+
+/**
+ * Collapses a block model map whose ONLY remaining key is `id` back to `- <original id slice>`,
+ * keeping quotes and inline comment, only when the map has no anchor.
+ */
+function trySpliceCollapseModelMap(raw: string, map: YAMLMap): string | null {
+  if (map.flow || nodeAnchorName(map) || map.items.length !== 1) return null
+  const only = map.items[0]
+  if (!isPair(only) || scalarString(only.key) !== 'id' || !isScalar(only.key) || !only.key.range) return null
+  if (!isScalar(only.value) || !only.value.range) return null
+  const kStart = only.key.range[0]
+  const lineStart = lineStartOf(raw, kStart)
+  const lineEnd = lineEndOf(raw, kStart)
+  const prefix = raw.slice(lineStart, kStart)
+  if (!prefix.includes('-')) return null
+  const [vStart, vEnd] = only.value.range
+  const idSlice = raw.slice(vStart, vEnd)
+  const restOfLine = raw.slice(vEnd, lineEnd)
+  return raw.slice(0, lineStart) + `${prefix}${idSlice}${restOfLine}` + raw.slice(lineEnd)
 }
 
 function finalizeDoc(doc: ReturnType<typeof parseDocument>): string {
   return doc.toString({ lineWidth: 0 })
 }
 
-function findModelItemIndex(modelsSeq: YAMLSeq, modelId: string): number {
+function findDirectModelItemIndex(modelsSeq: YAMLSeq, modelId: string): number {
   for (let i = 0; i < modelsSeq.items.length; i++) {
     const item = modelsSeq.items[i]
+    if (isAlias(item)) continue
     if (isScalar(item) && typeof item.value === 'string' && item.value.trim() === modelId) return i
     if (isMap(item) && scalarString(item.get('id', true))?.trim() === modelId) return i
   }
@@ -822,12 +1326,22 @@ function findModelItemIndex(modelsSeq: YAMLSeq, modelId: string): number {
 }
 
 function canCollapseModelMap(map: YAMLMap): string | null {
+  if (nodeAnchorName(map)) return null
   if (map.items.length !== 1) return null
   const only = map.items[0]
   if (!isPair(only) || scalarString(only.key) !== 'id') return null
   const id = scalarString(only.value)
   if (!id) return null
   return id
+}
+
+function setScalarOrNodeInMap(doc: ReturnType<typeof parseDocument>, map: YAMLMap, field: string, value: unknown): void {
+  const existingPair = map.items.find((item) => isPair(item) && scalarString(item.key) === field)
+  if (existingPair && isPair(existingPair) && isScalar(existingPair.value) && (typeof value !== 'object' || value === null)) {
+    existingPair.value.value = value
+    return
+  }
+  map.set(field, doc.createNode(value))
 }
 
 export type AddProviderInput = {
@@ -905,11 +1419,33 @@ export function addProviderToYaml(raw: string, input: AddProviderInput): string 
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
-  const { root, providers } = ensureProvidersMap(doc)
+  const root = isMap(doc.contents) ? doc.contents : null
+  const key = root ? rootSectionKey(root) : 'providers'
+  const providersNode = root?.get(key, true)
+
+  // Refuse to overwrite an existing provider, alias or virtual route.
+  if (isMap(providersNode) && providersNode.has(input.providerKey)) {
+    return raw
+  }
+
+  // Minimal-diff splice when inserting into an existing non-empty providers block map.
+  if (root && isMap(providersNode) && !providersNode.flow && providersNode.items.length > 0) {
+    const providerObj = buildProviderYamlMap(input).toJSON()
+    let next = trySpliceInsertMapField(raw, providersNode, input.providerKey, providerObj)
+    if (next !== null) {
+      const currentDefault = scalarString(root.get('default', true))?.trim() ?? ''
+      if (input.defaultModelId && (input.setAsDefault || !currentDefault)) {
+        next = setDefaultModelInYaml(next, `${input.providerKey}/${input.defaultModelId}`)
+      }
+      return next
+    }
+  }
+
+  const { root: ensuredRoot, providers } = ensureProvidersMap(doc)
   providers.set(input.providerKey, buildProviderYamlMap(input))
-  const currentDefault = scalarString(root.get('default', true))?.trim() ?? ''
+  const currentDefault = scalarString(ensuredRoot.get('default', true))?.trim() ?? ''
   if (input.defaultModelId && (input.setAsDefault || !currentDefault)) {
-    root.set('default', `${input.providerKey}/${input.defaultModelId}`)
+    ensuredRoot.set('default', `${input.providerKey}/${input.defaultModelId}`)
   }
   return finalizeDoc(doc)
 }
@@ -919,11 +1455,29 @@ export function removeProviderFromYaml(raw: string, providerKey: string): string
   if (!parsed.ok) return raw
   const { doc } = parsed
   if (!isMap(doc.contents)) return raw
+  const aliasCounts = collectAliasCounts(doc)
   const { root, providers } = ensureProvidersMap(doc)
-  providers.delete(providerKey)
+  const target = providers.get(providerKey, true)
+  if (!target || nodeOrDescendantHasReferencedAnchor(target, aliasCounts)) {
+    return raw
+  }
+
   const currentDefault = scalarString(root.get('default', true))?.trim() ?? ''
+  const spliced = trySpliceDeleteMapField(raw, providers, providerKey)
+  if (spliced !== null) {
+    if (currentDefault === providerKey || currentDefault.startsWith(`${providerKey}/`)) {
+      const nextOutline = inspectModelsYaml(spliced)
+      if (nextOutline.ok) {
+        const firstProvider = nextOutline.providerOrder.find((k) => nextOutline.providers[k]?.modelIds.length > 0)
+        const replacement = firstProvider ? `${firstProvider}/${nextOutline.providers[firstProvider].modelIds[0]}` : ''
+        return setDefaultModelInYaml(spliced, replacement)
+      }
+    }
+    return spliced
+  }
+
+  providers.delete(providerKey)
   if (currentDefault === providerKey || currentDefault.startsWith(`${providerKey}/`)) {
-    // Pick the first remaining concrete provider/model if available
     let replacement = ''
     for (const pair of providers.items) {
       if (!isPair(pair)) continue
@@ -968,39 +1522,40 @@ export type ProviderSettingsPatch = {
   idleCompactMinContextPercent?: number | null
 }
 
+/**
+ * Applies ONLY the keys present in `patch` to the provider mapping, using minimal-diff
+ * range splicing per field so untouched fields (including undeclared `providerType`,
+ * comments and flow collections elsewhere) stay completely intact.
+ */
 export function updateProviderSettingsInYaml(raw: string, providerKey: string, patch: ProviderSettingsPatch): string {
-  const parsed = parseYamlDoc(raw)
-  if (!parsed.ok) return raw
-  const { doc } = parsed
-  const { providers } = ensureProvidersMap(doc)
-  const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode)) return raw
+  const ops: Array<{ field: string; value: unknown | undefined }> = []
 
   if (patch.service !== undefined) {
     if (patch.service) {
-      pNode.set('service', patch.service)
-      pNode.delete('baseUrl')
-      if (patch.providerType && patch.serviceDefaultProtocol && patch.providerType !== patch.serviceDefaultProtocol) {
-        pNode.set('providerType', patch.providerType)
-      } else if (patch.providerType === null || (patch.providerType && patch.providerType === patch.serviceDefaultProtocol)) {
-        pNode.delete('providerType')
+      ops.push({ field: 'service', value: patch.service })
+      ops.push({ field: 'baseUrl', value: undefined })
+      if (patch.providerType !== undefined) {
+        if (patch.providerType && patch.serviceDefaultProtocol && patch.providerType !== patch.serviceDefaultProtocol) {
+          ops.push({ field: 'providerType', value: patch.providerType })
+        } else {
+          ops.push({ field: 'providerType', value: undefined })
+        }
       }
     } else {
-      pNode.delete('service')
-      if (patch.providerType) pNode.set('providerType', patch.providerType)
+      ops.push({ field: 'service', value: undefined })
+      if (patch.providerType !== undefined) {
+        ops.push({ field: 'providerType', value: patch.providerType || undefined })
+      }
       if (patch.baseUrl !== undefined) {
-        if (patch.baseUrl) pNode.set('baseUrl', patch.baseUrl.trim())
-        else pNode.delete('baseUrl')
+        ops.push({ field: 'baseUrl', value: patch.baseUrl?.trim() || undefined })
       }
     }
   } else {
     if (patch.providerType !== undefined) {
-      if (patch.providerType) pNode.set('providerType', patch.providerType)
-      else pNode.delete('providerType')
+      ops.push({ field: 'providerType', value: patch.providerType || undefined })
     }
     if (patch.baseUrl !== undefined) {
-      if (patch.baseUrl) pNode.set('baseUrl', patch.baseUrl.trim())
-      else pNode.delete('baseUrl')
+      ops.push({ field: 'baseUrl', value: patch.baseUrl?.trim() || undefined })
     }
   }
 
@@ -1019,15 +1574,51 @@ export function updateProviderSettingsInYaml(raw: string, providerKey: string, p
   for (const key of optionalKeys) {
     if (!(key in patch)) continue
     const val = patch[key]
-    if (val === null || val === undefined || val === '') {
-      pNode.delete(key)
-    } else if (typeof val === 'object') {
-      pNode.set(key, doc.createNode(val))
+    ops.push({ field: key, value: val === null || val === undefined || val === '' ? undefined : val })
+  }
+
+  if (ops.length === 0) return raw
+
+  let current = raw
+  for (const op of ops) {
+    const parsed = parseYamlDoc(current)
+    if (!parsed.ok) return raw
+    const { doc } = parsed
+    const aliasCounts = collectAliasCounts(doc)
+    const { providers } = ensureProvidersMap(doc)
+    const pNode = providers.get(providerKey, true)
+    if (!isMap(pNode) || isAlias(pNode)) return raw
+    const pAnchor = nodeAnchorName(pNode)
+    if ((pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0) || mapHasMergeKey(pNode)) return raw
+
+    if (op.value === undefined) {
+      if (!pNode.has(op.field)) continue
+      const spliced = trySpliceDeleteMapField(current, pNode, op.field)
+      if (spliced !== null) {
+        current = spliced
+      } else {
+        pNode.delete(op.field)
+        current = finalizeDoc(doc)
+      }
+    } else if (pNode.has(op.field)) {
+      const spliced = trySpliceUpdateMapField(current, pNode, op.field, op.value)
+      if (spliced !== null) {
+        current = spliced
+      } else {
+        setScalarOrNodeInMap(doc, pNode, op.field, op.value)
+        current = finalizeDoc(doc)
+      }
     } else {
-      pNode.set(key, val)
+      const spliced = trySpliceInsertMapField(current, pNode, op.field, op.value)
+      if (spliced !== null) {
+        current = spliced
+      } else {
+        pNode.set(op.field, doc.createNode(op.value))
+        current = finalizeDoc(doc)
+      }
     }
   }
-  return finalizeDoc(doc)
+  return current
 }
 
 export function addModelsToProviderInYaml(
@@ -1038,10 +1629,21 @@ export function addModelsToProviderInYaml(
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
+  const aliasCounts = collectAliasCounts(doc)
   const { providers } = ensureProvidersMap(doc)
   const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode)) return raw
+  if (!isMap(pNode) || isAlias(pNode)) return raw
+
   const rawSeq = pNode.get('models', true)
+  // Never rebuild `models: *rows`, scalar `models: legacy`, `model: foo`, or shared anchored sequences.
+  if (rawSeq !== undefined && rawSeq !== null) {
+    if (isAlias(rawSeq) || !isSeq(rawSeq)) return raw
+    const seqAnchor = nodeAnchorName(rawSeq)
+    if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+  } else if (pNode.has('model')) {
+    return raw
+  }
+
   let seq: YAMLSeq
   if (isSeq(rawSeq)) {
     seq = rawSeq
@@ -1049,10 +1651,52 @@ export function addModelsToProviderInYaml(
     seq = new YAMLSeq()
     pNode.set('models', seq)
   }
+
+  const toAppend: Array<string | { id: string; contextLimit?: number; maxOutput?: number; imageInput?: boolean }> = []
   for (const item of models) {
     const id = typeof item === 'string' ? item.trim() : item.id.trim()
     if (!id) continue
-    if (findModelItemIndex(seq, id) >= 0) continue
+    if (findDirectModelItemIndex(seq, id) >= 0) continue
+    toAppend.push(item)
+  }
+  if (toAppend.length === 0) return raw
+
+  // Minimal-diff splice when appending to an existing non-empty block sequence
+  if (isSeq(rawSeq) && !rawSeq.flow && rawSeq.items.length > 0) {
+    const lastItem = rawSeq.items[rawSeq.items.length - 1] as { range?: [number, number, number] } | null
+    const firstItem = rawSeq.items[0] as { range?: [number, number, number] } | null
+    if (lastItem?.range && firstItem?.range) {
+      const firstLineStart = lineStartOf(raw, firstItem.range[0])
+      const firstPrefix = raw.slice(firstLineStart, firstItem.range[0])
+      const dashIdx = firstPrefix.indexOf('-')
+      if (dashIdx >= 0 && !firstPrefix.includes('[')) {
+        const bulletIndent = firstPrefix.slice(0, dashIdx)
+        const fieldIndent = `${bulletIndent}  `
+        const blocks: string[] = []
+        for (const item of toAppend) {
+          if (
+            typeof item === 'string' ||
+            (item.contextLimit === undefined && item.maxOutput === undefined && item.imageInput === undefined)
+          ) {
+            const id = typeof item === 'string' ? item.trim() : item.id.trim()
+            blocks.push(`${bulletIndent}- ${formatYamlScalar(id)}`)
+          } else {
+            const lines = [`${bulletIndent}- id: ${formatYamlScalar(item.id.trim())}`]
+            if (item.contextLimit !== undefined) lines.push(`${fieldIndent}contextLimit: ${item.contextLimit}`)
+            if (item.maxOutput !== undefined) lines.push(`${fieldIndent}maxOutput: ${item.maxOutput}`)
+            if (item.imageInput !== undefined) lines.push(`${fieldIndent}imageInput: ${item.imageInput}`)
+            blocks.push(lines.join('\n'))
+          }
+        }
+        const insertAt = lineEndOf(raw, Math.max(0, lastItem.range[1] - 1))
+        const needsNewline = insertAt === raw.length && raw.length > 0 && !raw.endsWith('\n')
+        return raw.slice(0, insertAt) + (needsNewline ? '\n' : '') + blocks.join('\n') + '\n' + raw.slice(insertAt)
+      }
+    }
+  }
+
+  for (const item of toAppend) {
+    const id = typeof item === 'string' ? item.trim() : item.id.trim()
     if (
       typeof item === 'string' ||
       (item.contextLimit === undefined && item.maxOutput === undefined && item.imageInput === undefined)
@@ -1074,13 +1718,30 @@ export function removeModelFromProviderInYaml(raw: string, providerKey: string, 
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
+  const aliasCounts = collectAliasCounts(doc)
   const { providers } = ensureProvidersMap(doc)
   const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode)) return raw
+  if (!isMap(pNode) || isAlias(pNode)) return raw
   const seq = pNode.get('models', true)
-  if (!isSeq(seq)) return raw
-  const idx = findModelItemIndex(seq, modelId)
-  if (idx >= 0) seq.items.splice(idx, 1)
+  if (!isSeq(seq) || isAlias(seq)) return raw
+  const seqAnchor = nodeAnchorName(seq)
+  if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+
+  const idx = findDirectModelItemIndex(seq, modelId)
+  if (idx < 0) return raw
+  const existing = seq.items[idx]
+  if (nodeOrDescendantHasReferencedAnchor(existing, aliasCounts)) return raw
+
+  if (!seq.flow && existing && typeof existing === 'object' && 'range' in existing) {
+    const range = (existing as { range?: [number, number, number] }).range
+    if (range) {
+      const delStart = lineStartOf(raw, range[0])
+      const delEnd = lineEndOf(raw, Math.max(range[0], range[1] - 1))
+      return raw.slice(0, delStart) + raw.slice(delEnd)
+    }
+  }
+
+  seq.items.splice(idx, 1)
   return finalizeDoc(doc)
 }
 
@@ -1094,31 +1755,55 @@ export function setModelFieldInYaml(
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
+  const aliasCounts = collectAliasCounts(doc)
   const { providers } = ensureProvidersMap(doc)
   const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode)) return raw
-  const seq = pNode.get('models', true)
-  if (!isSeq(seq)) return raw
-  const idx = findModelItemIndex(seq, modelId)
-  if (idx < 0) return raw
+  if (!isMap(pNode) || isAlias(pNode)) return raw
+  const pAnchor = nodeAnchorName(pNode)
+  if (pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0) return raw
 
+  const seq = pNode.get('models', true)
+  if (!isSeq(seq) || isAlias(seq)) return raw
+  const seqAnchor = nodeAnchorName(seq)
+  if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+
+  const idx = findDirectModelItemIndex(seq, modelId)
+  if (idx < 0) return raw
   const existing = seq.items[idx]
-  let targetMap: YAMLMap
+  if (isAlias(existing)) return raw
+  const existingAnchor = nodeAnchorName(existing)
+  if (existingAnchor && (aliasCounts.get(existingAnchor) ?? 0) > 0) return raw
+
   if (isScalar(existing)) {
-    targetMap = new YAMLMap()
+    const spliced = trySplicePromoteScalarModel(raw, existing, field, value)
+    if (spliced !== null) return spliced
+    const targetMap = new YAMLMap()
     const idNode = new Scalar(modelId)
+    idNode.type = existing.type
     if (existing.comment) idNode.comment = existing.comment
     targetMap.set('id', idNode)
     if (existing.commentBefore) targetMap.commentBefore = existing.commentBefore
+    if (existing.anchor) targetMap.anchor = existing.anchor
+    targetMap.set(field, doc.createNode(value))
     seq.items[idx] = targetMap
-  } else if (isMap(existing)) {
-    targetMap = existing
-  } else {
-    return raw
+    return finalizeDoc(doc)
   }
 
-  targetMap.set(field, doc.createNode(value))
-  return finalizeDoc(doc)
+  if (isMap(existing)) {
+    if (mapHasMergeKey(existing)) return raw
+    if (existing.has(field)) {
+      const spliced = trySpliceUpdateMapField(raw, existing, field, value)
+      if (spliced !== null) return spliced
+      setScalarOrNodeInMap(doc, existing, field, value)
+      return finalizeDoc(doc)
+    }
+    const spliced = trySpliceInsertMapField(raw, existing, field, value)
+    if (spliced !== null) return spliced
+    existing.set(field, doc.createNode(value))
+    return finalizeDoc(doc)
+  }
+
+  return raw
 }
 
 export function removeModelFieldInYaml(
@@ -1130,26 +1815,75 @@ export function removeModelFieldInYaml(
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
+  const aliasCounts = collectAliasCounts(doc)
   const { providers } = ensureProvidersMap(doc)
   const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode)) return raw
+  if (!isMap(pNode) || isAlias(pNode)) return raw
   const seq = pNode.get('models', true)
-  if (!isSeq(seq)) return raw
-  const idx = findModelItemIndex(seq, modelId)
+  if (!isSeq(seq) || isAlias(seq)) return raw
+  const seqAnchor = nodeAnchorName(seq)
+  if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+
+  const idx = findDirectModelItemIndex(seq, modelId)
   if (idx < 0) return raw
   const existing = seq.items[idx]
-  if (!isMap(existing)) return raw
+  if (!isMap(existing) || isAlias(existing)) return raw
+  const existingAnchor = nodeAnchorName(existing)
+  if (existingAnchor && (aliasCounts.get(existingAnchor) ?? 0) > 0) return raw
+  if (mapHasMergeKey(existing)) return raw
+
+  const dot = field.indexOf('.')
+  if (dot > 0) {
+    const parentKey = field.slice(0, dot)
+    const childKey = field.slice(dot + 1)
+    const parent = existing.get(parentKey, true)
+    if (!isMap(parent) || isAlias(parent) || nodeOrDescendantHasReferencedAnchor(parent, aliasCounts)) return raw
+    if (parent.items.length === 1 && parent.has(childKey)) {
+      return removeModelFieldInYaml(raw, providerKey, modelId, parentKey)
+    }
+    const spliced = trySpliceDeleteMapField(raw, parent, childKey)
+    if (spliced !== null) return spliced
+    parent.delete(childKey)
+    return finalizeDoc(doc)
+  }
+
+  if (!existing.has(field)) return raw
+  const fieldPair = existing.items.find((item) => isPair(item) && scalarString(item.key) === field)
+  if (fieldPair && isPair(fieldPair) && nodeOrDescendantHasReferencedAnchor(fieldPair.value, aliasCounts)) {
+    return raw
+  }
+
+  const splicedDelete = trySpliceDeleteMapField(raw, existing, field)
+  if (splicedDelete !== null) {
+    // Re-parse to see if only `id` remains and can be collapsed safely without dropping any anchor.
+    const after = parseYamlDoc(splicedDelete)
+    if (after.ok) {
+      const { providers: afterProviders } = ensureProvidersMap(after.doc)
+      const afterP = afterProviders.get(providerKey, true)
+      const afterSeq = isMap(afterP) ? afterP.get('models', true) : null
+      if (isSeq(afterSeq)) {
+        const afterIdx = findDirectModelItemIndex(afterSeq, modelId)
+        const afterItem = afterIdx >= 0 ? afterSeq.items[afterIdx] : null
+        if (isMap(afterItem)) {
+          const collapsed = trySpliceCollapseModelMap(splicedDelete, afterItem)
+          if (collapsed !== null) return collapsed
+        }
+      }
+    }
+    return splicedDelete
+  }
+
   existing.delete(field)
   const collapsedId = canCollapseModelMap(existing)
   if (collapsedId !== null) {
     const scalar = new Scalar(collapsedId)
-    if (existing.commentBefore) scalar.commentBefore = existing.commentBefore
     const idPair = existing.items[0]
-    if (isPair(idPair) && isScalar(idPair.value) && idPair.value.comment) {
-      scalar.comment = idPair.value.comment
-    } else if (existing.comment) {
-      scalar.comment = existing.comment
+    if (isPair(idPair) && isScalar(idPair.value)) {
+      scalar.type = idPair.value.type
+      if (idPair.value.comment) scalar.comment = idPair.value.comment
     }
+    if (existing.commentBefore) scalar.commentBefore = existing.commentBefore
+    if (!scalar.comment && existing.comment) scalar.comment = existing.comment
     seq.items[idx] = scalar
   }
   return finalizeDoc(doc)
@@ -1159,71 +1893,94 @@ export function removeProviderFieldInYaml(raw: string, providerKey: string, fiel
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
+  const aliasCounts = collectAliasCounts(doc)
   const { providers } = ensureProvidersMap(doc)
   const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode)) return raw
+  if (!isMap(pNode) || isAlias(pNode)) return raw
+  const pAnchor = nodeAnchorName(pNode)
+  if ((pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0) || mapHasMergeKey(pNode)) return raw
+
+  const dot = field.indexOf('.')
+  if (dot > 0) {
+    const parentKey = field.slice(0, dot)
+    const childKey = field.slice(dot + 1)
+    const parent = pNode.get(parentKey, true)
+    if (!isMap(parent) || isAlias(parent) || nodeOrDescendantHasReferencedAnchor(parent, aliasCounts)) return raw
+    if (parent.items.length === 1 && parent.has(childKey)) {
+      return removeProviderFieldInYaml(raw, providerKey, parentKey)
+    }
+    const spliced = trySpliceDeleteMapField(raw, parent, childKey)
+    if (spliced !== null) return spliced
+    parent.delete(childKey)
+    return finalizeDoc(doc)
+  }
+
+  if (!pNode.has(field)) return raw
+  const fieldPair = pNode.items.find((item) => isPair(item) && scalarString(item.key) === field)
+  if (fieldPair && isPair(fieldPair) && nodeOrDescendantHasReferencedAnchor(fieldPair.value, aliasCounts)) {
+    return raw
+  }
+  const spliced = trySpliceDeleteMapField(raw, pNode, field)
+  if (spliced !== null) return spliced
   pNode.delete(field)
   return finalizeDoc(doc)
 }
 
 export function applyRedundantCleanupInYaml(raw: string, items: readonly RedundantSetting[]): string {
-  const parsed = parseYamlDoc(raw)
-  if (!parsed.ok) return raw
-  const { doc } = parsed
-  const { providers } = ensureProvidersMap(doc)
-
-  const deleteField = (target: YAMLMap, fieldPath: string) => {
-    const dot = fieldPath.indexOf('.')
-    if (dot < 0) {
-      target.delete(fieldPath)
-      return
-    }
-    const parentKey = fieldPath.slice(0, dot)
-    const childKey = fieldPath.slice(dot + 1)
-    const parent = target.get(parentKey, true)
-    if (isMap(parent)) {
-      parent.delete(childKey)
-      if (parent.items.length === 0) target.delete(parentKey)
-    }
-  }
-
+  let current = raw
   for (const item of items) {
-    const pNode = providers.get(item.providerKey, true)
-    if (!isMap(pNode)) continue
     if (item.scope === 'provider') {
-      deleteField(pNode, item.field)
-      continue
-    }
-    if (!item.modelId) continue
-    const seq = pNode.get('models', true)
-    if (!isSeq(seq)) continue
-    const idx = findModelItemIndex(seq, item.modelId)
-    if (idx < 0) continue
-    const existing = seq.items[idx]
-    if (!isMap(existing)) continue
-    deleteField(existing, item.field)
-    const collapsedId = canCollapseModelMap(existing)
-    if (collapsedId !== null) {
-      const scalar = new Scalar(collapsedId)
-      if (existing.commentBefore) scalar.commentBefore = existing.commentBefore
-      const idPair = existing.items[0]
-      if (isPair(idPair) && isScalar(idPair.value) && idPair.value.comment) {
-        scalar.comment = idPair.value.comment
-      } else if (existing.comment) {
-        scalar.comment = existing.comment
-      }
-      seq.items[idx] = scalar
+      current = removeProviderFieldInYaml(current, item.providerKey, item.field)
+    } else if (item.modelId) {
+      current = removeModelFieldInYaml(current, item.providerKey, item.modelId, item.field)
     }
   }
-  return finalizeDoc(doc)
+  return current
+}
+
+/**
+ * Verifies that every concrete leaf in `before` still exists in `after` with identical effective
+ * values for every field. Used before applying redundant cleanup to guard against YAML anchors
+ * or indirect dependencies causing an unintended change on another model.
+ */
+export function effectiveValuesIdentical(before: EffectivePreview, after: EffectivePreview): boolean {
+  if (before.defaultKey !== after.defaultKey) return false
+  if (before.models.length !== after.models.length) return false
+  const afterByKey = new Map(after.models.map((m) => [m.key, m]))
+  for (const bLeaf of before.models) {
+    const aLeaf = afterByKey.get(bLeaf.key)
+    if (!aLeaf) return false
+    if (bLeaf.upstreamModelId !== aLeaf.upstreamModelId) return false
+    const fieldKeys = new Set([...Object.keys(bLeaf.fields), ...Object.keys(aLeaf.fields)])
+    for (const fKey of fieldKeys) {
+      if (JSON.stringify(bLeaf.fields[fKey]?.value ?? null) !== JSON.stringify(aLeaf.fields[fKey]?.value ?? null)) {
+        return false
+      }
+    }
+  }
+  return true
 }
 
 export function setDefaultModelInYaml(raw: string, modelKey: string): string {
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
+  const trimmed = modelKey.trim()
+  if (isMap(doc.contents)) {
+    if (!trimmed) {
+      if (!doc.contents.has('default')) return raw
+      const spliced = trySpliceDeleteMapField(raw, doc.contents, 'default')
+      if (spliced !== null) return spliced
+    } else if (doc.contents.has('default')) {
+      const spliced = trySpliceUpdateMapField(raw, doc.contents, 'default', trimmed)
+      if (spliced !== null) return spliced
+    } else {
+      const line = `default: ${formatYamlScalar(trimmed)}\n`
+      return line + raw
+    }
+  }
   const root = ensureRootMap(doc)
-  if (modelKey.trim()) root.set('default', modelKey.trim())
+  if (trimmed) setScalarOrNodeInMap(doc, root, 'default', trimmed)
   else root.delete('default')
   return finalizeDoc(doc)
 }
@@ -1235,11 +1992,31 @@ export function setAliasInYaml(raw: string, aliasKey: string, targetKey: string 
   if (!parsed.ok) return raw
   const { doc } = parsed
   const { providers } = ensureProvidersMap(doc)
-  if (!targetKey || !targetKey.trim()) {
-    providers.delete(key)
-  } else {
-    providers.set(key, targetKey.trim())
+  const existing = providers.get(key, true)
+  // Never overwrite a non-string provider or virtual route with an alias (including `advisor`).
+  if (existing !== undefined && existing !== null && !isScalar(existing)) {
+    return raw
   }
+
+  const trimmedTarget = targetKey?.trim() ?? ''
+  if (!trimmedTarget) {
+    if (existing === undefined) return raw
+    const spliced = trySpliceDeleteMapField(raw, providers, key)
+    if (spliced !== null) return spliced
+    providers.delete(key)
+    return finalizeDoc(doc)
+  }
+
+  if (existing !== undefined) {
+    const spliced = trySpliceUpdateMapField(raw, providers, key, trimmedTarget)
+    if (spliced !== null) return spliced
+    setScalarOrNodeInMap(doc, providers, key, trimmedTarget)
+    return finalizeDoc(doc)
+  }
+
+  const spliced = trySpliceInsertMapField(raw, providers, key, trimmedTarget)
+  if (spliced !== null) return spliced
+  providers.set(key, trimmedTarget)
   return finalizeDoc(doc)
 }
 

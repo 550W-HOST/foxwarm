@@ -766,7 +766,11 @@ function App() {
   // A first-run save receipt names the welcome Session; it opens once status confirms that setup is done.
   const firstRunReceiptRef = useRef<{ sessionId: string | null; deferred: boolean } | null>(null)
   const [welcomeSessionId, setWelcomeSessionId] = useState<string | null>(null)
-  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown; modeChoicePending?: unknown }) => {
+  const [firstRunSecretNotice, setFirstRunSecretNotice] = useState<string | null>(null)
+  const handleModelsSaved = useCallback((receipt: { firstSessionId?: unknown; modeChoicePending?: unknown; secretFallbackNotice?: string }) => {
+    if (typeof receipt.secretFallbackNotice === 'string' && receipt.secretFallbackNotice) {
+      setFirstRunSecretNotice(receipt.secretFallbackNotice)
+    }
     if (!setupOobeRef.current || !('firstSessionId' in receipt)) return
     firstRunReceiptRef.current = {
       sessionId: typeof receipt.firstSessionId === 'string' && receipt.firstSessionId ? receipt.firstSessionId : null,
@@ -2344,6 +2348,23 @@ function App() {
       <WorkbenchContentProvider layout={workbenchContentLayout}>
         {content}
         {renderStableContent()}
+        {firstRunSecretNotice && (
+          <div
+            role="status"
+            data-first-run-secret-notice
+            className="fixed left-1/2 top-4 z-[70] flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-xl border border-fw-warning-border bg-fw-warning-surface px-4 py-2.5 text-xs text-fw-warning shadow-lg"
+          >
+            <span className="min-w-0 flex-1">{firstRunSecretNotice}</span>
+            <button
+              type="button"
+              onClick={() => setFirstRunSecretNotice(null)}
+              aria-label="Dismiss"
+              className="rounded px-1.5 py-0.5 font-medium hover:bg-fw-hover"
+            >
+              ×
+            </button>
+          </div>
+        )}
         <DragOverlay
           style={draggingItem?.type === 'session' ? undefined : { width: 'max-content', height: 'auto' }}
           modifiers={draggingItem?.type === 'pane' ? [snapCenterToPointer] : undefined}

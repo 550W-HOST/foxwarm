@@ -40,8 +40,11 @@ type ConnectionState =
 interface ModelsOverviewProps {
   outline: ModelsYamlOutline
   effective: EffectivePreview | null
+  effectiveCurrent: boolean
   effectiveLoading: boolean
   effectiveError: string | null
+  cleanupBusy?: boolean
+  cleanupError?: string | null
   services: readonly KnownServiceRow[]
   onOpenYaml: () => void
   onOpenAddProvider: () => void
@@ -53,7 +56,7 @@ interface ModelsOverviewProps {
   onChangeAdvisorModel: (modelKey: string | null) => void
   onSetAlias: (aliasKey: string, targetKey: string) => void
   onRemoveAlias: (aliasKey: string) => void
-  onApplyCleanup: (items: readonly RedundantSetting[]) => void
+  onApplyCleanup: (items: readonly RedundantSetting[]) => Promise<boolean>
   onRemovePricingNote: (note: PricingNote) => void
 }
 
@@ -62,8 +65,11 @@ const VALID_ALIAS_NAME = /^[A-Za-z0-9._-]+$/
 export default function ModelsOverview({
   outline,
   effective,
+  effectiveCurrent,
   effectiveLoading,
   effectiveError,
+  cleanupBusy = false,
+  cleanupError = null,
   services,
   onOpenYaml,
   onOpenAddProvider,
@@ -102,8 +108,8 @@ export default function ModelsOverview({
     return map
   }, [effective])
 
-  // Build grouped model picker options (concrete models grouped by provider + virtual routes)
-  const pickerGroups = useMemo(() => {
+  // Concrete model groups (allowed as targets for aliases, advisor and default).
+  const concretePickerGroups = useMemo(() => {
     const groups: Array<{ label: string; options: Array<{ value: string; label: string }> }> = []
     if (!outline.ok) return groups
 
@@ -129,6 +135,24 @@ export default function ModelsOverview({
         }
       }
     }
+    return groups
+  }, [leavesByProvider, outline])
+
+  // Default model picker includes concrete models, existing aliases and virtual routes.
+  const defaultPickerGroups = useMemo(() => {
+    const groups = [...concretePickerGroups]
+    if (!outline.ok) return groups
+
+    const aliasOptions: Array<{ value: string; label: string }> = []
+    if (outline.advisorTarget) {
+      aliasOptions.push({ value: 'advisor', label: `advisor → ${outline.advisorTarget}` })
+    }
+    for (const alias of outline.aliases) {
+      aliasOptions.push({ value: alias.key, label: `${alias.key} → ${alias.target}` })
+    }
+    if (aliasOptions.length > 0) {
+      groups.push({ label: t('setup.models.aliases'), options: aliasOptions })
+    }
 
     const virtualRoutes = outline.otherEntries.filter((e) => e.kind === 'virtual')
     if (virtualRoutes.length > 0) {
@@ -141,9 +165,9 @@ export default function ModelsOverview({
       })
     }
     return groups
-  }, [leavesByProvider, outline, t])
+  }, [concretePickerGroups, outline, t])
 
-  const firstOptionValue = pickerGroups[0]?.options[0]?.value ?? ''
+  const firstOptionValue = concretePickerGroups[0]?.options[0]?.value ?? ''
 
   if (!outline.ok) {
     return (
@@ -183,16 +207,27 @@ export default function ModelsOverview({
     if (!raw) return
     setConnStatus((prev) => ({ ...prev, [pKey]: { kind: 'checking' } }))
     try {
+      // Preserve raw `service:` even if the services catalog failed to load so we never
+      // misroute credentials to a fallback default endpoint.
       const svcId = raw.service || (eff?.kind === 'concrete' ? eff.serviceDeclared : null)
       const svc = svcId ? servicesById.get(svcId) : null
-      const pType = raw.providerType || (eff?.kind === 'concrete' ? eff.providerType : 'openai-completions')
-      const canList = svc ? svc.listModels : pType !== 'google-genai'
+      const declaredType = raw.providerType
+      const effectiveType = declaredType || (eff?.kind === 'concrete' ? eff.providerType : undefined)
+      const canList = svc ? svc.listModels : true
 
       if (canList) {
-        const body: Record<string, string> = { providerType: pType }
-        if (svc) body.service = svc.id
-        else if (raw.baseUrl) body.baseUrl = raw.baseUrl
+        const body: Record<string, unknown> = {}
+        if (svcId) {
+          body.service = svcId
+          if (declaredType) body.providerType = declaredType
+        } else {
+          body.providerType = effectiveType || 'openai-responses'
+          if (raw.baseUrl) body.baseUrl = raw.baseUrl
+        }
         if (raw.apiKey) body.apiKey = raw.apiKey
+        if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
+          body.extraHeaders = raw.extraHeaders
+        }
         const res = await fetch(`${API_BASE_PATH}/setup/models/list`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -208,14 +243,21 @@ export default function ModelsOverview({
       } else {
         const firstModel = raw.modelIds[0]
         if (!firstModel) throw new Error(t('setup.models.noModelsInProvider'))
-        const body: Record<string, string> = {
+        const body: Record<string, unknown> = {
           providerKey: pKey,
-          providerType: pType,
           model: firstModel,
         }
-        if (svc) body.service = svc.id
-        else if (raw.baseUrl) body.baseUrl = raw.baseUrl
+        if (svcId) {
+          body.service = svcId
+          if (declaredType) body.providerType = declaredType
+        } else {
+          body.providerType = effectiveType || 'openai-responses'
+          if (raw.baseUrl) body.baseUrl = raw.baseUrl
+        }
         if (raw.apiKey) body.apiKey = raw.apiKey
+        if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
+          body.extraHeaders = raw.extraHeaders
+        }
         const res = await fetch(`${API_BASE_PATH}/setup/models/test`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -241,17 +283,26 @@ export default function ModelsOverview({
   const redundantId = (item: RedundantSetting) =>
     `${item.scope}:${item.providerKey}:${item.modelId ?? ''}:${item.field}`
 
+  const isRedundantEditable = (item: RedundantSetting): boolean => {
+    if (item.scope === 'provider') {
+      return outline.providers[item.providerKey]?.providerEditability.editable !== false
+    }
+    if (!item.modelId) return false
+    return outline.modelEditability[`${item.providerKey}/${item.modelId}`]?.editable !== false
+  }
+
   const openCleanupDialog = () => {
+    if (!effectiveCurrent) return
     const initial: Record<string, boolean> = {}
     for (const item of effective?.redundant ?? []) {
-      initial[redundantId(item)] = true
+      initial[redundantId(item)] = isRedundantEditable(item)
     }
     setSelectedRedundant(initial)
     setCleanupOpen(true)
   }
 
   const selectedCleanupItems = (effective?.redundant ?? []).filter(
-    (item) => selectedRedundant[redundantId(item)] !== false
+    (item) => isRedundantEditable(item) && selectedRedundant[redundantId(item)] !== false
   )
 
   const handleAddAliasSubmit = () => {
@@ -260,12 +311,7 @@ export default function ModelsOverview({
       setAliasError(t('setup.models.aliasInvalid'))
       return
     }
-    const usedNames = new Set([
-      ...providerKeys,
-      ...outline.aliases.map((a) => a.key),
-      'advisor',
-      ...outline.otherEntries.filter((e) => e.kind === 'virtual').map((e) => e.key),
-    ])
+    const usedNames = new Set([...outline.allEntryKeys, 'advisor'])
     if (usedNames.has(name)) {
       setAliasError(t('setup.models.aliasDuplicate'))
       return
@@ -302,6 +348,7 @@ export default function ModelsOverview({
   const redundantCount = effective?.redundant.length ?? 0
   const pricingNotesCount = effective?.pricingNotes?.length ?? 0
   const defaultsShadowingCount = effective?.defaultsShadowing.length ?? 0
+  const showReviewBanner = effectiveCurrent && (redundantCount > 0 || pricingNotesCount > 0 || defaultsShadowingCount > 0)
 
   return (
     <div data-models-overview className="mt-4 space-y-4">
@@ -324,19 +371,24 @@ export default function ModelsOverview({
         </div>
       )}
 
-      {/* Cleanup banner */}
-      {redundantCount > 0 && (
+      {/* Cleanup / built-in notes banner (shown only when preview matches current YAML) */}
+      {showReviewBanner && (
         <div
           data-cleanup-banner
           className="flex flex-wrap items-center gap-3 rounded-xl border border-fw-accent-border bg-fw-accent-surface/60 px-4 py-3 text-sm text-fw-text-strong"
         >
           <Wand2 className="h-4 w-4 shrink-0 text-fw-accent" />
-          <span className="min-w-0 flex-1">{t('setup.models.cleanupBanner', { count: redundantCount })}</span>
+          <span className="min-w-0 flex-1">
+            {redundantCount > 0
+              ? t('setup.models.cleanupBanner', { count: redundantCount })
+              : t('setup.models.cleanupNotesBanner')}
+          </span>
           <button
             type="button"
             data-cleanup-review
+            disabled={!effectiveCurrent}
             onClick={openCleanupDialog}
-            className="rounded-lg border border-fw-border bg-fw-surface px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
+            className="rounded-lg border border-fw-border bg-fw-surface px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover disabled:opacity-50"
           >
             {t('setup.models.cleanupReview')}
           </button>
@@ -603,7 +655,7 @@ export default function ModelsOverview({
                                       {renderCellValue(formatPricingCompact(priceVal), price?.source)}
                                     </td>
                                     <td className="px-2 py-2.5 text-right">
-                                      {leaves.length > 1 && (
+                                      {leaves.length > 1 && outline.modelEditability[leaf.key]?.editable !== false && (
                                         <button
                                           type="button"
                                           aria-label={t('setup.models.removeModel')}
@@ -637,15 +689,19 @@ export default function ModelsOverview({
 
                       {/* Provider action bar */}
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          data-provider-add-models={pKey}
-                          onClick={() => onOpenAddModels(pKey)}
-                          className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                          {t('setup.models.addModels')}
-                        </button>
+                        {raw.providerEditability.editable && (raw.modelsForm === 'seq' || raw.modelsForm === 'missing') ? (
+                          <button
+                            type="button"
+                            data-provider-add-models={pKey}
+                            onClick={() => onOpenAddModels(pKey)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
+                          >
+                            <Plus className="h-3.5 w-3.5" />
+                            {t('setup.models.addModels')}
+                          </button>
+                        ) : (
+                          <span className="text-xs text-fw-text-muted">{t('setup.models.modelsNonSeqHint')}</span>
+                        )}
                         <button
                           type="button"
                           data-provider-test={pKey}
@@ -702,10 +758,10 @@ export default function ModelsOverview({
                   className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
                 >
                   {outline.defaultModel &&
-                    !pickerGroups.some((g) => g.options.some((o) => o.value === outline.defaultModel)) && (
+                    !defaultPickerGroups.some((g) => g.options.some((o) => o.value === outline.defaultModel)) && (
                       <option value={outline.defaultModel}>{outline.defaultModel}</option>
                     )}
-                  {pickerGroups.map((group) => (
+                  {defaultPickerGroups.map((group) => (
                     <optgroup key={group.label} label={group.label}>
                       {group.options.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -722,16 +778,17 @@ export default function ModelsOverview({
                 <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.advisor')}</span>
                 <select
                   data-overview-advisor-model
+                  disabled={outline.advisorConflict}
                   value={outline.advisorTarget}
                   onChange={(e) => onChangeAdvisorModel(e.target.value || null)}
-                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
+                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border disabled:opacity-60"
                 >
                   <option value="">{t('setup.models.advisorUnset')}</option>
                   {outline.advisorTarget &&
-                    !pickerGroups.some((g) => g.options.some((o) => o.value === outline.advisorTarget)) && (
+                    !concretePickerGroups.some((g) => g.options.some((o) => o.value === outline.advisorTarget)) && (
                       <option value={outline.advisorTarget}>{outline.advisorTarget}</option>
                     )}
-                  {pickerGroups.map((group) => (
+                  {concretePickerGroups.map((group) => (
                     <optgroup key={group.label} label={group.label}>
                       {group.options.map((opt) => (
                         <option key={opt.value} value={opt.value}>
@@ -741,7 +798,9 @@ export default function ModelsOverview({
                     </optgroup>
                   ))}
                 </select>
-                <span className="mt-1 block text-xs text-fw-text-muted">{t('setup.models.advisorHint')}</span>
+                <span className={`mt-1 block text-xs ${outline.advisorConflict ? 'text-fw-warning' : 'text-fw-text-muted'}`}>
+                  {outline.advisorConflict ? t('setup.models.advisorConflict') : t('setup.models.advisorHint')}
+                </span>
               </label>
             </div>
 
@@ -786,10 +845,10 @@ export default function ModelsOverview({
                         onChange={(e) => onSetAlias(alias.key, e.target.value)}
                         className="min-w-44 flex-1 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1 text-xs text-fw-text-strong"
                       >
-                        {!pickerGroups.some((g) => g.options.some((o) => o.value === alias.target)) && (
+                        {!concretePickerGroups.some((g) => g.options.some((o) => o.value === alias.target)) && (
                           <option value={alias.target}>{alias.target}</option>
                         )}
-                        {pickerGroups.map((group) => (
+                        {concretePickerGroups.map((group) => (
                           <optgroup key={group.label} label={group.label}>
                             {group.options.map((opt) => (
                               <option key={opt.value} value={opt.value}>
@@ -833,7 +892,7 @@ export default function ModelsOverview({
                       onChange={(e) => setNewAliasTarget(e.target.value)}
                       className="min-w-44 flex-1 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1.5 text-xs text-fw-text-strong"
                     >
-                      {pickerGroups.map((group) => (
+                      {concretePickerGroups.map((group) => (
                         <optgroup key={group.label} label={group.label}>
                           {group.options.map((opt) => (
                             <option key={opt.value} value={opt.value}>
@@ -908,7 +967,7 @@ export default function ModelsOverview({
       )}
 
       {/* Cleanup Review modal */}
-      {cleanupOpen && effective && (
+      {cleanupOpen && effective && effectiveCurrent && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
           role="dialog"
@@ -935,66 +994,86 @@ export default function ModelsOverview({
             </div>
 
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4 text-sm">
-              <p className="text-xs text-fw-text-muted">{t('setup.models.cleanupDescription')}</p>
+              {effective.redundant.length > 0 && (
+                <>
+                  <p className="text-xs text-fw-text-muted">{t('setup.models.cleanupDescription')}</p>
 
-              <div className="divide-y divide-fw-border rounded-lg border border-fw-border">
-                {effective.redundant.map((item) => {
-                  const id = redundantId(item)
-                  const checked = selectedRedundant[id] !== false
-                  const scopeText =
-                    item.scope === 'provider'
-                      ? t('setup.models.cleanupScopeProvider', { provider: item.providerKey })
-                      : t('setup.models.cleanupScopeModel', {
-                          provider: item.providerKey,
-                          model: item.modelId || '',
-                        })
-                  return (
-                    <label key={id} className="flex cursor-pointer items-start gap-3 px-3.5 py-2.5 text-xs hover:bg-fw-hover/50">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={(e) =>
-                          setSelectedRedundant((prev) => ({ ...prev, [id]: e.target.checked }))
-                        }
-                        className="mt-0.5"
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono font-medium text-fw-text-strong">{scopeText}</span>
-                          <span className="rounded bg-fw-surface-sunken px-1.5 py-0.5 font-mono text-[11px] text-fw-accent">
-                            {item.field}
-                          </span>
-                        </div>
-                        <div className="mt-0.5 text-fw-text-muted">
-                          {t('setup.models.cleanupRemovesTo', {
-                            source: sourceLabel(item.builtinSource || 'builtin', item.field),
-                          })}
-                        </div>
-                      </div>
-                    </label>
-                  )
-                })}
-              </div>
+                  <div className="divide-y divide-fw-border rounded-lg border border-fw-border">
+                    {effective.redundant.map((item) => {
+                      const id = redundantId(item)
+                      const editable = isRedundantEditable(item)
+                      const checked = editable && selectedRedundant[id] !== false
+                      const scopeText =
+                        item.scope === 'provider'
+                          ? t('setup.models.cleanupScopeProvider', { provider: item.providerKey })
+                          : t('setup.models.cleanupScopeModel', {
+                              provider: item.providerKey,
+                              model: item.modelId || '',
+                            })
+                      return (
+                        <label
+                          key={id}
+                          className={`flex items-start gap-3 px-3.5 py-2.5 text-xs ${editable ? 'cursor-pointer hover:bg-fw-hover/50' : 'opacity-60'}`}
+                        >
+                          <input
+                            type="checkbox"
+                            disabled={!editable}
+                            checked={checked}
+                            onChange={(e) =>
+                              setSelectedRedundant((prev) => ({ ...prev, [id]: e.target.checked }))
+                            }
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-mono font-medium text-fw-text-strong">{scopeText}</span>
+                              <span className="rounded bg-fw-surface-sunken px-1.5 py-0.5 font-mono text-[11px] text-fw-accent">
+                                {item.field}
+                              </span>
+                            </div>
+                            <div className="mt-0.5 text-fw-text-muted">
+                              {editable
+                                ? t('setup.models.cleanupRemovesTo', {
+                                    source: sourceLabel(item.fallbackSource || 'builtin', item.field),
+                                  })
+                                : t('setup.models.sheet.sharedReadonly')}
+                            </div>
+                          </div>
+                        </label>
+                      )
+                    })}
+                  </div>
+                </>
+              )}
 
               {pricingNotesCount > 0 && (
                 <div className="rounded-lg border border-fw-border bg-fw-surface-sunken/50 p-3 text-xs">
                   <div className="font-medium text-fw-text-strong">{t('setup.models.cleanupPricingNoteHeading')}</div>
                   <p className="mt-1 text-fw-text-muted">{t('setup.models.cleanupPricingNoteHint')}</p>
                   <div className="mt-2 space-y-1.5">
-                    {(effective.pricingNotes ?? []).map((note, idx) => (
-                      <div key={idx} className="flex items-center justify-between gap-2 rounded border border-fw-border bg-fw-surface px-2.5 py-1.5">
-                        <span className="font-mono text-fw-text-strong">
-                          {note.scope === 'provider' ? note.providerKey : `${note.providerKey}/${note.modelId}`} · {note.field}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => onRemovePricingNote(note)}
-                          className="rounded border border-fw-border px-2 py-0.5 text-[11px] font-medium text-fw-text hover:bg-fw-hover"
-                        >
-                          {t('setup.models.sheet.reset')}
-                        </button>
-                      </div>
-                    ))}
+                    {(effective.pricingNotes ?? []).map((note, idx) => {
+                      const noteEditable =
+                        note.scope === 'provider'
+                          ? outline.providers[note.providerKey]?.providerEditability.editable !== false
+                          : note.modelId
+                            ? outline.modelEditability[`${note.providerKey}/${note.modelId}`]?.editable !== false
+                            : false
+                      return (
+                        <div key={idx} className="flex items-center justify-between gap-2 rounded border border-fw-border bg-fw-surface px-2.5 py-1.5">
+                          <span className="font-mono text-fw-text-strong">
+                            {note.scope === 'provider' ? note.providerKey : `${note.providerKey}/${note.modelId}`} · {note.field}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!noteEditable || !effectiveCurrent}
+                            onClick={() => onRemovePricingNote(note)}
+                            className="rounded border border-fw-border px-2 py-0.5 text-[11px] font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
+                          >
+                            {t('setup.models.sheet.reset')}
+                          </button>
+                        </div>
+                      )
+                    })}
                   </div>
                 </div>
               )}
@@ -1009,6 +1088,12 @@ export default function ModelsOverview({
                   </p>
                 </div>
               )}
+
+              {cleanupError && (
+                <div role="alert" data-cleanup-error className="rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
+                  {cleanupError}
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3">
@@ -1019,18 +1104,22 @@ export default function ModelsOverview({
               >
                 {t('setup.models.sheet.cancel')}
               </button>
-              <button
-                type="button"
-                data-cleanup-apply
-                disabled={selectedCleanupItems.length === 0}
-                onClick={() => {
-                  onApplyCleanup(selectedCleanupItems)
-                  setCleanupOpen(false)
-                }}
-                className="rounded-lg bg-fw-accent px-4 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-50"
-              >
-                {t('setup.models.cleanupApply', { count: selectedCleanupItems.length })}
-              </button>
+              {effective.redundant.length > 0 && (
+                <button
+                  type="button"
+                  data-cleanup-apply
+                  disabled={cleanupBusy || !effectiveCurrent || selectedCleanupItems.length === 0}
+                  onClick={async () => {
+                    const applied = await onApplyCleanup(selectedCleanupItems)
+                    if (applied) setCleanupOpen(false)
+                  }}
+                  className="rounded-lg bg-fw-accent px-4 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-50"
+                >
+                  {cleanupBusy
+                    ? t('setup.models.cleanupVerifying')
+                    : t('setup.models.cleanupApply', { count: selectedCleanupItems.length })}
+                </button>
+              )}
             </div>
           </div>
         </div>

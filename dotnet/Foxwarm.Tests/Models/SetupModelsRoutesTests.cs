@@ -271,4 +271,47 @@ public sealed class SetupModelsRoutesTests
         Assert.Equal(sampleService.Id, savedDoc["providers"]!["main"]!["service"]!.GetValue<string>());
         Assert.Null(savedDoc["providers"]!["main"]!["baseUrl"]);
     }
+
+    [Fact]
+    public async Task Setup_list_does_not_leak_app_level_llm_api_key_when_request_omits_apiKey()
+    {
+        var globalKey = "sk-app-global-do-not-leak-12345";
+        string? observedAuth = null;
+        await using var listPeer = new ScriptedResponsesSequenceServer(
+            1,
+            (_, stream, request) =>
+            {
+                request.Headers.TryGetValue("authorization", out observedAuth);
+                var body = new JsonObject
+                {
+                    ["data"] = new JsonArray(new JsonObject { ["id"] = "local-model" }),
+                };
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "application/json",
+                    Encoding.UTF8.GetBytes(body.ToJsonString())
+                );
+            }
+        );
+
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(
+            temp,
+            configYaml: $"vector: false\nllm:\n  openaiApiKey: {globalKey}\n"
+        );
+        await using var _host = host;
+        using var _client = client;
+
+        var response = await client.PostAsJsonAsync(
+            "/api/setup/models/list",
+            new
+            {
+                providerType = "openai-completions",
+                baseUrl = listPeer.BaseUri.ToString(),
+            }
+        );
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.DoesNotContain(globalKey, observedAuth ?? "", StringComparison.Ordinal);
+    }
 }

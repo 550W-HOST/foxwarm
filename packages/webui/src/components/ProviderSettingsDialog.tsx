@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { Eye, EyeOff, KeyRound, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Code2, Eye, EyeOff, KeyRound, Trash2, X } from 'lucide-react'
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
+  createUniqueSecret,
   isSecretReference,
   MODEL_PROVIDER_TYPES,
   secretNameForProvider,
-  secretReference,
   serviceAllProtocols,
   type KnownServiceRow,
   type ProviderSettingsPatch,
@@ -17,50 +17,81 @@ import { ServiceAvatar, useModelFormatters } from './modelUiHelpers'
 interface ProviderSettingsDialogProps {
   providerKey: string
   rawProvider: RawProviderInfo
+  effectiveProviderType?: string
   services: readonly KnownServiceRow[]
+  catalogLoaded: boolean
   onApply: (patch: ProviderSettingsPatch, secretFallbackNotice?: string) => void
   onRemove: () => void
+  onOpenYaml: () => void
   onClose: () => void
 }
 
 export default function ProviderSettingsDialog({
   providerKey,
   rawProvider,
+  effectiveProviderType,
   services,
+  catalogLoaded,
   onApply,
   onRemove,
+  onOpenYaml,
   onClose,
 }: ProviderSettingsDialogProps) {
   const { t } = useI18n()
   const { protocolLabel } = useModelFormatters()
-  const [serviceId, setServiceId] = useState(rawProvider.service ?? '')
-  const selectedService = services.find((s) => s.id === serviceId) ?? null
-  const [providerType, setProviderType] = useState(
-    rawProvider.providerType || selectedService?.providerType || 'openai-completions'
-  )
-  const [baseUrl, setBaseUrl] = useState(rawProvider.baseUrl ?? '')
-  const [apiKey, setApiKey] = useState(rawProvider.apiKey ?? '')
-  const [showKey, setShowKey] = useState(false)
-  const [saveAsSecret, setSaveAsSecret] = useState(false)
-  const [contextLimit, setContextLimit] = useState(rawProvider.contextLimit ? String(rawProvider.contextLimit) : '')
-  const [maxOutput, setMaxOutput] = useState(rawProvider.maxOutput ? String(rawProvider.maxOutput) : '')
-  const [perMessageEffort, setPerMessageEffort] = useState<'unset' | 'on' | 'off'>(
+
+  const isEditable = rawProvider.providerEditability.editable
+  const initialServiceId = rawProvider.service ?? ''
+  const initialSelectedService = services.find((s) => s.id === initialServiceId) ?? null
+  // Keep undeclared providerType distinct from an explicit one so untouched Apply writes nothing.
+  const initialDeclaredProtocol = rawProvider.providerType ?? ''
+  const initialDisplayProtocol =
+    initialDeclaredProtocol ||
+    initialSelectedService?.providerType ||
+    effectiveProviderType ||
+    'openai-responses'
+  const initialBaseUrl = rawProvider.baseUrl ?? ''
+  const initialApiKey = rawProvider.apiKey ?? ''
+  const initialContextLimit = rawProvider.contextLimit ? String(rawProvider.contextLimit) : ''
+  const initialMaxOutput = rawProvider.maxOutput ? String(rawProvider.maxOutput) : ''
+  const initialPerMessageEffort: 'unset' | 'on' | 'off' =
     rawProvider.perMessageEffort === true ? 'on' : rawProvider.perMessageEffort === false ? 'off' : 'unset'
-  )
-  const [listPrices, setListPrices] = useState<'default' | 'noLong' | 'off'>(() => {
-    if (rawProvider.listPrices === false) return 'off'
-    if (typeof rawProvider.listPrices === 'object' && rawProvider.listPrices?.longContext === false) return 'noLong'
-    return 'default'
-  })
-  const [listPricesScale, setListPricesScale] = useState(() =>
+  const initialListPrices: 'default' | 'noLong' | 'off' =
+    rawProvider.listPrices === false
+      ? 'off'
+      : typeof rawProvider.listPrices === 'object' && rawProvider.listPrices?.longContext === false
+        ? 'noLong'
+        : 'default'
+  const initialListPricesScale =
     typeof rawProvider.listPrices === 'object' && typeof rawProvider.listPrices?.scale === 'number'
       ? String(rawProvider.listPrices.scale)
       : ''
-  )
-  const [disallowEmptyResponse, setDisallowEmptyResponse] = useState<'unset' | 'retry' | 'accept'>(
-    rawProvider.disallowEmptyResponse === true ? 'retry' : rawProvider.disallowEmptyResponse === false ? 'accept' : 'unset'
-  )
+  const initialDisallowEmpty: 'unset' | 'retry' | 'accept' =
+    rawProvider.disallowEmptyResponse === true
+      ? 'retry'
+      : rawProvider.disallowEmptyResponse === false
+        ? 'accept'
+        : 'unset'
+
+  const [serviceId, setServiceId] = useState(initialServiceId)
+  const [serviceTouched, setServiceTouched] = useState(false)
+  const selectedService = services.find((s) => s.id === serviceId) ?? null
+  const [providerType, setProviderType] = useState(initialDisplayProtocol)
+  const [protocolTouched, setProtocolTouched] = useState(false)
+  const [baseUrl, setBaseUrl] = useState(initialBaseUrl)
+  const [baseUrlTouched, setBaseUrlTouched] = useState(false)
+  const [apiKey, setApiKey] = useState(initialApiKey)
+  const [apiKeyTouched, setApiKeyTouched] = useState(false)
+  const [showKey, setShowKey] = useState(false)
+  const [saveAsSecret, setSaveAsSecret] = useState(false)
+  const [contextLimit, setContextLimit] = useState(initialContextLimit)
+  const [maxOutput, setMaxOutput] = useState(initialMaxOutput)
+  const [perMessageEffort, setPerMessageEffort] = useState<'unset' | 'on' | 'off'>(initialPerMessageEffort)
+  const [listPrices, setListPrices] = useState<'default' | 'noLong' | 'off'>(initialListPrices)
+  const [listPricesScale, setListPricesScale] = useState(initialListPricesScale)
+  const [disallowEmptyResponse, setDisallowEmptyResponse] = useState<'unset' | 'retry' | 'accept'>(initialDisallowEmpty)
   const [busy, setBusy] = useState(false)
+  const [submitError, setSubmitError] = useState<string | null>(null)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -73,73 +104,120 @@ export default function ProviderSettingsDialog({
   const protocolOptions = selectedService
     ? serviceAllProtocols(selectedService)
     : MODEL_PROVIDER_TYPES.map((p) => p.value)
+  const effectiveProtocol = providerType || initialDisplayProtocol
+  const perMessageUnsupported = effectiveProtocol === 'openai-completions'
 
   const handleServiceChange = (nextServiceId: string) => {
     setServiceId(nextServiceId)
+    setServiceTouched(true)
+    // Switching endpoint clears an old plaintext key unless the user re-enters one.
+    if (nextServiceId !== initialServiceId && apiKey.trim() && !isSecretReference(apiKey)) {
+      setApiKey('')
+      setApiKeyTouched(true)
+    }
     const nextSvc = services.find((s) => s.id === nextServiceId)
     if (nextSvc) {
       setProviderType(nextSvc.providerType)
+      setProtocolTouched(true)
       setBaseUrl('')
+      setBaseUrlTouched(false)
     } else if (!baseUrl && selectedService) {
       setBaseUrl(selectedService.baseUrl)
+      setBaseUrlTouched(true)
     }
   }
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
+    if (!isEditable) return
+    setSubmitError(null)
     setBusy(true)
+
     let finalApiKey = apiKey.trim()
     let secretFallback: string | undefined
-    if (saveAsSecret && finalApiKey && !isSecretReference(finalApiKey)) {
-      const secretName = secretNameForProvider(providerKey)
-      try {
-        const res = await fetch(`${API_BASE_PATH}/setup/secrets/${encodeURIComponent(secretName)}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ value: finalApiKey }),
-        })
-        if (res.ok) {
-          finalApiKey = secretReference(secretName)
-        } else {
-          secretFallback = t('setup.models.add.secretFallbackNotice')
-        }
-      } catch {
+    if (apiKeyTouched && saveAsSecret && finalApiKey && !isSecretReference(finalApiKey)) {
+      const secretRes = await createUniqueSecret(
+        API_BASE_PATH,
+        secretNameForProvider(providerKey),
+        finalApiKey
+      )
+      if (secretRes.ok) {
+        finalApiKey = secretRes.reference
+      } else if (secretRes.locked) {
         secretFallback = t('setup.models.add.secretFallbackNotice')
+      } else {
+        setBusy(false)
+        setSubmitError(secretRes.error)
+        return
       }
     }
 
-    const ctxNum = contextLimit.trim() ? Number(contextLimit.trim()) : null
-    const outNum = maxOutput.trim() ? Number(maxOutput.trim()) : null
-    const scaleNum = listPricesScale.trim() ? Number(listPricesScale.trim()) : null
-    const validScale = scaleNum !== null && Number.isFinite(scaleNum) && scaleNum >= 0 ? scaleNum : null
-    let nextListPrices: ProviderSettingsPatch['listPrices'] = null
-    if (listPrices === 'off') {
-      nextListPrices = false
-    } else if (listPrices === 'noLong' || validScale !== null) {
-      nextListPrices = {
-        ...(listPrices === 'noLong' ? { longContext: false } : {}),
-        ...(validScale !== null ? { scale: validScale } : {}),
+    // Build a minimal delta-only patch so untouched fields (including undeclared providerType
+    // and endpoints when the service catalog is unavailable) are never rewritten.
+    const patch: ProviderSettingsPatch = {}
+
+    if (serviceTouched && catalogLoaded && serviceId !== initialServiceId) {
+      patch.service = selectedService ? selectedService.id : null
+      patch.serviceDefaultProtocol = selectedService?.providerType ?? null
+      if (selectedService) {
+        patch.providerType =
+          providerType && providerType !== selectedService.providerType ? providerType : null
+      } else {
+        patch.providerType = providerType || null
+        patch.baseUrl = baseUrl.trim() || null
+      }
+    } else {
+      if (protocolTouched && providerType !== initialDisplayProtocol) {
+        if (selectedService && providerType === selectedService.providerType) {
+          patch.providerType = null
+        } else {
+          patch.providerType = providerType || null
+        }
+      }
+      if (baseUrlTouched && !serviceId && baseUrl.trim() !== initialBaseUrl) {
+        patch.baseUrl = baseUrl.trim() || null
       }
     }
-    const patch: ProviderSettingsPatch = {
-      service: selectedService ? selectedService.id : null,
-      serviceDefaultProtocol: selectedService?.providerType ?? null,
-      providerType: providerType || null,
-      baseUrl: selectedService ? null : baseUrl.trim() || null,
-      apiKey: finalApiKey || null,
-      contextLimit: ctxNum && Number.isSafeInteger(ctxNum) && ctxNum > 0 ? ctxNum : null,
-      maxOutput: outNum && Number.isSafeInteger(outNum) && outNum > 0 ? outNum : null,
-      perMessageEffort: perMessageEffort === 'on' ? true : perMessageEffort === 'off' ? false : null,
-      listPrices: nextListPrices,
-      disallowEmptyResponse:
-        disallowEmptyResponse === 'retry' ? true : disallowEmptyResponse === 'accept' ? false : null,
+
+    if (apiKeyTouched && finalApiKey !== initialApiKey.trim()) {
+      patch.apiKey = finalApiKey || null
     }
+    if (contextLimit.trim() !== initialContextLimit) {
+      const ctxNum = contextLimit.trim() ? Number(contextLimit.trim()) : null
+      patch.contextLimit = ctxNum && Number.isSafeInteger(ctxNum) && ctxNum > 0 ? ctxNum : null
+    }
+    if (maxOutput.trim() !== initialMaxOutput) {
+      const outNum = maxOutput.trim() ? Number(maxOutput.trim()) : null
+      patch.maxOutput = outNum && Number.isSafeInteger(outNum) && outNum > 0 ? outNum : null
+    }
+    if (!perMessageUnsupported && perMessageEffort !== initialPerMessageEffort) {
+      patch.perMessageEffort = perMessageEffort === 'on' ? true : perMessageEffort === 'off' ? false : null
+    }
+    if (listPrices !== initialListPrices || listPricesScale.trim() !== initialListPricesScale) {
+      const scaleNum = listPricesScale.trim() ? Number(listPricesScale.trim()) : null
+      const validScale = scaleNum !== null && Number.isFinite(scaleNum) && scaleNum >= 0 ? scaleNum : null
+      if (listPrices === 'off') {
+        patch.listPrices = false
+      } else if (listPrices === 'noLong' || validScale !== null) {
+        patch.listPrices = {
+          ...(listPrices === 'noLong' ? { longContext: false } : {}),
+          ...(validScale !== null ? { scale: validScale } : {}),
+        }
+      } else {
+        patch.listPrices = null
+      }
+    }
+    if (disallowEmptyResponse !== initialDisallowEmpty) {
+      patch.disallowEmptyResponse =
+        disallowEmptyResponse === 'retry' ? true : disallowEmptyResponse === 'accept' ? false : null
+    }
+
     setBusy(false)
     onApply(patch, secretFallback)
   }
 
   const inputClass =
-    'mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20'
+    'mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20 disabled:opacity-60'
 
   return (
     <div
@@ -172,11 +250,43 @@ export default function ProviderSettingsDialog({
         </div>
 
         <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          {!isEditable && (
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">{t('setup.models.providerDialog.sharedReadonly')}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  onOpenYaml()
+                }}
+                className="inline-flex items-center gap-1 rounded border border-fw-warning-border bg-fw-surface px-2 py-0.5 text-xs font-medium text-fw-text-strong"
+              >
+                <Code2 className="h-3 w-3" />
+                {t('setup.models.openYaml')}
+              </button>
+            </div>
+          )}
+
+          {!catalogLoaded && (
+            <div className="rounded-lg border border-fw-border bg-fw-surface-sunken px-3 py-2 text-xs text-fw-text-muted">
+              {t('setup.models.providerDialog.catalogUnavailable')}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.service')}</span>
-              <select value={serviceId} onChange={(e) => handleServiceChange(e.target.value)} className={inputClass}>
+              <select
+                value={serviceId}
+                disabled={!isEditable || !catalogLoaded}
+                onChange={(e) => handleServiceChange(e.target.value)}
+                className={inputClass}
+              >
                 <option value="">{t('setup.models.otherService')}</option>
+                {serviceId && !services.some((s) => s.id === serviceId) && (
+                  <option value={serviceId}>{serviceId}</option>
+                )}
                 {services.map((svc) => (
                   <option key={svc.id} value={svc.id}>
                     {svc.name}
@@ -187,7 +297,18 @@ export default function ProviderSettingsDialog({
 
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.protocol')}</span>
-              <select value={providerType} onChange={(e) => setProviderType(e.target.value)} className={inputClass}>
+              <select
+                value={providerType}
+                disabled={!isEditable || (!catalogLoaded && Boolean(serviceId))}
+                onChange={(e) => {
+                  setProviderType(e.target.value)
+                  setProtocolTouched(true)
+                }}
+                className={inputClass}
+              >
+                {providerType && !protocolOptions.includes(providerType) && (
+                  <option value={providerType}>{protocolLabel(providerType)}</option>
+                )}
                 {protocolOptions.map((proto) => (
                   <option key={proto} value={proto}>
                     {protocolLabel(proto)}
@@ -197,13 +318,22 @@ export default function ProviderSettingsDialog({
             </label>
           </div>
 
-          {!selectedService && (
+          {!serviceId && (
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.baseUrl')}</span>
               <input
                 type="url"
+                disabled={!isEditable}
                 value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
+                onChange={(e) => {
+                  const nextUrl = e.target.value
+                  setBaseUrl(nextUrl)
+                  setBaseUrlTouched(true)
+                  if (nextUrl.trim() !== initialBaseUrl && apiKey.trim() && !isSecretReference(apiKey)) {
+                    setApiKey('')
+                    setApiKeyTouched(true)
+                  }
+                }}
                 placeholder="https://api.example.com/v1"
                 className={inputClass}
               />
@@ -217,16 +347,18 @@ export default function ProviderSettingsDialog({
             <div className="mt-1 flex gap-2">
               <input
                 id="provider-dialog-apikey"
+                disabled={!isEditable}
                 type={showKey || isSecretReference(apiKey) ? 'text' : 'password'}
                 value={apiKey}
                 onChange={(e) => {
                   setApiKey(e.target.value)
+                  setApiKeyTouched(true)
                   if (e.target.value.trim() && !isSecretReference(e.target.value)) {
                     setSaveAsSecret(true)
                   }
                 }}
                 placeholder={t('setup.models.add.apiKeyPlaceholder')}
-                className="min-w-0 flex-1 rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 font-mono text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
+                className="min-w-0 flex-1 rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 font-mono text-sm text-fw-text-strong outline-none focus:border-fw-accent-border disabled:opacity-60"
               />
               <button
                 type="button"
@@ -237,7 +369,7 @@ export default function ProviderSettingsDialog({
                 {showKey ? t('setup.models.add.hide') : t('setup.models.add.show')}
               </button>
             </div>
-            {apiKey.trim() && !isSecretReference(apiKey) && (
+            {apiKeyTouched && apiKey.trim() && !isSecretReference(apiKey) && (
               <label className="mt-2 inline-flex items-center gap-2 text-xs text-fw-text">
                 <input
                   type="checkbox"
@@ -256,7 +388,8 @@ export default function ProviderSettingsDialog({
               <input
                 type="number"
                 min={1}
-                step={1000}
+                step={1}
+                disabled={!isEditable}
                 value={contextLimit}
                 onChange={(e) => setContextLimit(e.target.value)}
                 placeholder={t('setup.models.sheet.src.builtin')}
@@ -268,7 +401,8 @@ export default function ProviderSettingsDialog({
               <input
                 type="number"
                 min={1}
-                step={1000}
+                step={1}
+                disabled={!isEditable}
                 value={maxOutput}
                 onChange={(e) => setMaxOutput(e.target.value)}
                 placeholder={t('setup.models.sheet.src.builtin')}
@@ -277,23 +411,27 @@ export default function ProviderSettingsDialog({
             </label>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <label className="block text-sm font-medium text-fw-text-strong">
-              <span>{t('setup.models.providerDialog.perMessageEffort')}</span>
-              <select
-                value={perMessageEffort}
-                onChange={(e) => setPerMessageEffort(e.target.value as 'unset' | 'on' | 'off')}
-                className={inputClass}
-              >
-                <option value="unset">{t('setup.models.sheet.src.builtin')}</option>
-                <option value="on">{t('setup.models.sheet.on')}</option>
-                <option value="off">{t('setup.models.sheet.off')}</option>
-              </select>
-            </label>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {!perMessageUnsupported && (
+              <label className="block text-sm font-medium text-fw-text-strong">
+                <span>{t('setup.models.providerDialog.perMessageEffort')}</span>
+                <select
+                  disabled={!isEditable}
+                  value={perMessageEffort}
+                  onChange={(e) => setPerMessageEffort(e.target.value as 'unset' | 'on' | 'off')}
+                  className={inputClass}
+                >
+                  <option value="unset">{t('setup.models.sheet.src.builtin')}</option>
+                  <option value="on">{t('setup.models.sheet.on')}</option>
+                  <option value="off">{t('setup.models.sheet.off')}</option>
+                </select>
+              </label>
+            )}
 
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.listPrices')}</span>
               <select
+                disabled={!isEditable}
                 value={listPrices}
                 onChange={(e) => setListPrices(e.target.value as 'default' | 'noLong' | 'off')}
                 className={inputClass}
@@ -311,6 +449,7 @@ export default function ProviderSettingsDialog({
                   type="number"
                   min={0}
                   step="0.1"
+                  disabled={!isEditable}
                   value={listPricesScale}
                   onChange={(e) => setListPricesScale(e.target.value)}
                   placeholder="1.0"
@@ -322,6 +461,7 @@ export default function ProviderSettingsDialog({
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.sheet.emptyResponse')}</span>
               <select
+                disabled={!isEditable}
                 value={disallowEmptyResponse}
                 onChange={(e) => setDisallowEmptyResponse(e.target.value as 'unset' | 'retry' | 'accept')}
                 className={inputClass}
@@ -332,13 +472,20 @@ export default function ProviderSettingsDialog({
               </select>
             </label>
           </div>
+
+          {submitError && (
+            <div role="alert" className="rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
+              {submitError}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-fw-border bg-fw-surface-sunken/50 px-5 py-3">
           <button
             type="button"
+            disabled={!isEditable}
             onClick={onRemove}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-3 py-1.5 text-xs font-medium text-fw-danger hover:border-fw-danger-border hover:bg-fw-danger-surface"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-3 py-1.5 text-xs font-medium text-fw-danger hover:border-fw-danger-border hover:bg-fw-danger-surface disabled:opacity-50"
           >
             <Trash2 className="h-3.5 w-3.5" />
             {t('setup.models.providerDialog.removeProvider')}
@@ -353,7 +500,7 @@ export default function ProviderSettingsDialog({
           </button>
           <button
             type="submit"
-            disabled={busy}
+            disabled={busy || !isEditable}
             className="rounded-lg bg-fw-accent px-4 py-1.5 text-xs font-medium text-fw-accent-text disabled:opacity-60"
           >
             {t('setup.models.providerDialog.saveChanges')}

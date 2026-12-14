@@ -22,7 +22,10 @@ const setup: Translation<typeof en> = {
 
   // Cleanup banner & review dialog
   'setup.models.cleanupBanner': '有 {count} 项设置与内置值相同。',
+  'setup.models.cleanupNotesBanner': '此文件有与内置值相关的提示。',
   'setup.models.cleanupReview': '查看',
+  'setup.models.cleanupVerifying': '正在校验…',
+  'setup.models.cleanupUnsafeRefused': '无法安全清理：移除这些设置会改变生效值，请在 YAML 中编辑。',
   'setup.models.cleanupTitle': '清理与内置值相同的设置',
   'setup.models.cleanupDescription': '这些设置和内置值或通用默认值一致。移除后配置更简短，实际效果不变。',
   'setup.models.cleanupApply': '移除所选的 {count} 项',
@@ -54,7 +57,6 @@ const setup: Translation<typeof en> = {
   'setup.models.protocol.openai-ws': 'Responses（WebSocket）',
   'setup.models.protocol.openai-completions': 'Chat Completions',
   'setup.models.protocol.anthropic': 'Anthropic Messages',
-  'setup.models.protocol.google-genai': 'Google Gemini',
   'setup.models.col.model': '模型',
   'setup.models.col.context': '上下文',
   'setup.models.col.output': '输出',
@@ -77,10 +79,10 @@ const setup: Translation<typeof en> = {
   'setup.models.providerSettings': 'Provider 设置',
   'setup.models.removeModel': '移除模型',
   'setup.models.noModelsInProvider': '此 Provider 中没有模型。',
+  'setup.models.modelsNonSeqHint': '此 Provider 的模型列表格式请在 YAML 中编辑。',
 
   // Effort & input labels
   'setup.models.effort.none': '无',
-  'setup.models.effort.minimal': '极低',
   'setup.models.effort.low': '低',
   'setup.models.effort.medium': '中',
   'setup.models.effort.high': '高',
@@ -98,6 +100,7 @@ const setup: Translation<typeof en> = {
   'setup.models.advisor': '顾问',
   'setup.models.advisorHint': 'advisor 技能使用这个模型。',
   'setup.models.advisorUnset': '未设置',
+  'setup.models.advisorConflict': '名称 advisor 已被某个 Provider 或路由占用，请在 YAML 中编辑。',
   'setup.models.aliases': '别名',
   'setup.models.aliasesHint': '模型的简短名称。把别名指向其他模型后，使用它的会话会随之切换。',
   'setup.models.addAlias': '添加别名',
@@ -174,6 +177,7 @@ const setup: Translation<typeof en> = {
   'setup.models.sheet.audioSuggestion': '这个模型支持音频。如果 {provider} 支持传递音频，可以开启。',
   'setup.models.sheet.perMessageSuggestion': '这个模型支持按消息设置推理强度。如果 {provider} 支持，可以开启。',
   'setup.models.sheet.asOf': '内置模型信息更新于 {date}',
+  'setup.models.sheet.sharedReadonly': '这个模型使用了共享的 YAML 锚点或引用，请在 YAML 中编辑，以免影响其他模型。',
   'setup.models.sheet.done': '完成',
   'setup.models.sheet.apply': '确定',
   'setup.models.sheet.cancel': '取消',
@@ -198,6 +202,8 @@ const setup: Translation<typeof en> = {
   'setup.models.providerDialog.listPricesScale': '价格倍率（可选）',
   'setup.models.providerDialog.removeProvider': '移除 Provider',
   'setup.models.providerDialog.saveChanges': '应用更改',
+  'setup.models.providerDialog.sharedReadonly': '此 Provider 使用了 YAML 锚点或合并键，请在 YAML 中编辑。',
+  'setup.models.providerDialog.catalogUnavailable': '内置服务列表暂不可用，服务端点设置将按原样保留。',
 
   // Add provider dialog & First run
   'setup.models.add.title': '添加 Provider',
@@ -240,6 +246,7 @@ const setup: Translation<typeof en> = {
   'setup.models.add.orChoose': '或选择服务',
   'setup.models.add.secretFallbackNotice': '密钥库当前不可用，已改为将密钥写入配置文件。',
   'setup.models.add.needProviderId': 'Provider 名称只能包含字母、数字、点、短横线或下划线。',
+  'setup.models.add.providerDuplicate': '这个名称已被其他 Provider、别名或路由占用。',
   'setup.models.add.needBaseUrl': '请输入 API 地址，例如 https://api.openai.com/v1。',
   'setup.models.add.needApiKey': '请输入 API 密钥。',
   'setup.models.add.needModel': '请至少选择一个模型。',

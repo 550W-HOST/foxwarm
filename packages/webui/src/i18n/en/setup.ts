@@ -22,7 +22,10 @@ export default {
     one: '{count} setting is the same as the built-in value.',
     other: '{count} settings are the same as the built-in values.',
   },
+  'setup.models.cleanupNotesBanner': 'Notes about built-in values in this file.',
   'setup.models.cleanupReview': 'Review',
+  'setup.models.cleanupVerifying': 'Checking…',
+  'setup.models.cleanupUnsafeRefused': 'Could not apply cleanup safely because removing those settings would change effective values. Edit in YAML instead.',
   'setup.models.cleanupTitle': 'Remove redundant settings',
   'setup.models.cleanupDescription': 'These settings match the built-in or standard values. Removing them shortens the file and changes nothing.',
   'setup.models.cleanupApply': {
@@ -60,7 +63,6 @@ export default {
   'setup.models.protocol.openai-ws': 'Responses over WebSocket',
   'setup.models.protocol.openai-completions': 'Chat Completions',
   'setup.models.protocol.anthropic': 'Anthropic Messages',
-  'setup.models.protocol.google-genai': 'Google Gemini',
   'setup.models.col.model': 'Model',
   'setup.models.col.context': 'Context',
   'setup.models.col.output': 'Output',
@@ -83,10 +85,10 @@ export default {
   'setup.models.providerSettings': 'Provider settings',
   'setup.models.removeModel': 'Remove model',
   'setup.models.noModelsInProvider': 'No models in this provider.',
+  'setup.models.modelsNonSeqHint': 'Edit this provider’s models list in YAML.',
 
   // Effort & input labels
   'setup.models.effort.none': 'None',
-  'setup.models.effort.minimal': 'Minimal',
   'setup.models.effort.low': 'Low',
   'setup.models.effort.medium': 'Medium',
   'setup.models.effort.high': 'High',
@@ -104,6 +106,7 @@ export default {
   'setup.models.advisor': 'Advisor',
   'setup.models.advisorHint': 'The advisor skill uses this model.',
   'setup.models.advisorUnset': 'Not set',
+  'setup.models.advisorConflict': 'The name advisor is already used by a provider or route. Edit it in YAML.',
   'setup.models.aliases': 'Aliases',
   'setup.models.aliasesHint': 'Short names for models. Sessions that use an alias follow it when you point it at another model.',
   'setup.models.addAlias': 'Add alias',
@@ -180,6 +183,7 @@ export default {
   'setup.models.sheet.audioSuggestion': 'This model accepts audio. Turn on if {provider} passes audio through.',
   'setup.models.sheet.perMessageSuggestion': 'This model supports per-message effort. Turn on if {provider} supports it.',
   'setup.models.sheet.asOf': 'Built-in model info from {date}',
+  'setup.models.sheet.sharedReadonly': 'This model uses shared YAML anchors or references. Edit it in YAML so other models are not changed unexpectedly.',
   'setup.models.sheet.done': 'Done',
   'setup.models.sheet.apply': 'Apply',
   'setup.models.sheet.cancel': 'Cancel',
@@ -204,6 +208,8 @@ export default {
   'setup.models.providerDialog.listPricesScale': 'Price multiplier (optional)',
   'setup.models.providerDialog.removeProvider': 'Remove provider',
   'setup.models.providerDialog.saveChanges': 'Apply changes',
+  'setup.models.providerDialog.sharedReadonly': 'This provider uses YAML anchors or merge keys. Edit it in YAML.',
+  'setup.models.providerDialog.catalogUnavailable': 'Built-in service list is unavailable; endpoint settings are kept as written.',
 
   // Add provider dialog & First run
   'setup.models.add.title': 'Add provider',
@@ -252,6 +258,7 @@ export default {
   'setup.models.add.orChoose': 'Or choose a service',
   'setup.models.add.secretFallbackNotice': 'The secret store could not store this key, so it was written into the configuration file instead.',
   'setup.models.add.needProviderId': 'Enter a provider name using letters, numbers, dots, dashes or underscores.',
+  'setup.models.add.providerDuplicate': 'That name is already used by another provider, alias or route.',
   'setup.models.add.needBaseUrl': 'Enter the API base URL, for example https://api.openai.com/v1.',
   'setup.models.add.needApiKey': 'Enter your API key.',
   'setup.models.add.needModel': 'Select at least one model.',

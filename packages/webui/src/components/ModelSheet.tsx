@@ -19,6 +19,8 @@ interface ModelSheetProps {
   provider: Extract<EffectiveProvider, { kind: 'concrete' }> | null
   asOf: string
   knownModels: readonly KnownModelRow[]
+  editable?: boolean
+  effectiveCurrent?: boolean
   onSetField: (field: string, value: unknown) => void
   onRemoveField: (field: string) => void
   onOpenYaml: () => void
@@ -44,6 +46,8 @@ export default function ModelSheet({
   provider,
   asOf,
   knownModels,
+  editable = true,
+  effectiveCurrent = true,
   onSetField,
   onRemoveField,
   onOpenYaml,
@@ -51,6 +55,7 @@ export default function ModelSheet({
 }: ModelSheetProps) {
   const { t } = useI18n()
   const { effortLabel, formatList } = useModelFormatters()
+  const canMutate = editable && effectiveCurrent
   const [editing, setEditing] = useState<EditableField | null>(null)
   const [numberDraft, setNumberDraft] = useState('')
   const [textDraft, setTextDraft] = useState('')
@@ -210,11 +215,27 @@ export default function ModelSheet({
       ) {
         return
       }
-      commitField('pricing', {
+      const existingPrice = field('pricing')?.value as EffectivePricing | null | undefined
+      const sameBase =
+        existingPrice != null &&
+        existingPrice.input === inputNum &&
+        existingPrice.cached === cachedNum &&
+        existingPrice.output === outputNum
+      if (sameBase) {
+        // Applying unchanged base rates (including on built-in or model pricing with longContext) is a no-op.
+        setEditing(null)
+        return
+      }
+      const nextPricing: EffectivePricing = {
         input: inputNum,
         cached: cachedNum,
         output: outputNum,
-      })
+        ...(existingPrice?.longContext && field('pricing')?.source === 'model'
+          ? { longContext: existingPrice.longContext }
+          : {}),
+      }
+      onSetField('pricing', nextPricing)
+      setEditing(null)
     }
   }
 
@@ -258,9 +279,9 @@ export default function ModelSheet({
               </select>
               <button
                 type="button"
-                disabled={!knownAsDraft}
+                disabled={!knownAsDraft || !canMutate}
                 onClick={() => {
-                  if (!knownAsDraft) return
+                  if (!knownAsDraft || !canMutate) return
                   onSetField('knownAs', knownAsDraft)
                   setKnownAsDraft('')
                 }}
@@ -292,7 +313,7 @@ export default function ModelSheet({
           {m.step === 'family' ? t('setup.models.sheet.src.family') : t('setup.models.sheet.src.builtin')}
         </span>
         <span className="text-fw-text-muted">{matchText}</span>
-        {m.step === 'knownAs' && (
+        {m.step === 'knownAs' && canMutate && (
           <button
             type="button"
             onClick={() => onRemoveField('knownAs')}
@@ -311,14 +332,16 @@ export default function ModelSheet({
     const isModelOverride = src === 'model' || (name === 'upstreamModelId' && leaf.upstreamModelId !== leaf.modelId)
     const isInheritedFromFile = src === 'provider' || src === 'defaults' || src === 'app'
     const suggestion = suggestionFor(name)
+    const unsupportedOnProtocol = name === 'perMessageEffort' && provider?.providerType === 'openai-completions'
 
     if (editing === name) {
       return (
         <div className="flex items-center justify-end gap-1.5">
           <button
             type="button"
+            disabled={!canMutate}
             onClick={applyEdit}
-            className="rounded-md bg-fw-accent px-2.5 py-1 text-xs font-medium text-fw-accent-text"
+            className="rounded-md bg-fw-accent px-2.5 py-1 text-xs font-medium text-fw-accent-text disabled:opacity-50"
           >
             {t('setup.models.sheet.apply')}
           </button>
@@ -333,13 +356,28 @@ export default function ModelSheet({
       )
     }
 
+    if (unsupportedOnProtocol) {
+      return isModelOverride ? (
+        <button
+          type="button"
+          data-sheet-reset={name}
+          disabled={!canMutate}
+          onClick={() => onRemoveField(name)}
+          className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-50"
+        >
+          {t('setup.models.sheet.reset')}
+        </button>
+      ) : null
+    }
+
     if (suggestion && !isModelOverride) {
       return (
         <button
           type="button"
           data-sheet-turn-on={name}
+          disabled={!canMutate}
           onClick={() => onSetField(name, suggestion.value)}
-          className="inline-flex items-center gap-1 rounded-md border border-fw-special-border bg-fw-special-surface px-2.5 py-1 text-xs font-medium text-fw-special hover:opacity-90"
+          className="inline-flex items-center gap-1 rounded-md border border-fw-special-border bg-fw-special-surface px-2.5 py-1 text-xs font-medium text-fw-special hover:opacity-90 disabled:opacity-50"
         >
           <Sparkles className="h-3 w-3" />
           {t('setup.models.sheet.turnOn')}
@@ -352,8 +390,9 @@ export default function ModelSheet({
         <button
           type="button"
           data-sheet-edit={name}
+          disabled={!canMutate}
           onClick={() => startEdit(name)}
-          className="rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
+          className="rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
         >
           {customActionLabel ?? (isInheritedFromFile ? t('setup.models.sheet.setForModel') : t('setup.models.sheet.change'))}
         </button>
@@ -361,8 +400,9 @@ export default function ModelSheet({
           <button
             type="button"
             data-sheet-reset={name}
+            disabled={!canMutate}
             onClick={() => onRemoveField(name)}
-            className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
+            className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-50"
           >
             {t('setup.models.sheet.reset')}
           </button>
@@ -436,6 +476,22 @@ export default function ModelSheet({
 
         {/* Scrollable body */}
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {!editable && (
+            <div data-sheet-shared-readonly className="flex flex-wrap items-center gap-2 border-b border-fw-warning-border bg-fw-warning-surface/60 px-5 py-2.5 text-xs text-fw-warning">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">{t('setup.models.sheet.sharedReadonly')}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  onOpenYaml()
+                }}
+                className="rounded-md border border-fw-warning-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
+              >
+                {t('setup.models.openYaml')}
+              </button>
+            </div>
+          )}
           {matchBanner()}
 
           {leaf.warnings.length > 0 && (
@@ -465,7 +521,7 @@ export default function ModelSheet({
                 <input
                   type="number"
                   min={1}
-                  step={1000}
+                  step={1}
                   value={numberDraft}
                   onChange={(e) => setNumberDraft(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && applyEdit()}
@@ -491,7 +547,7 @@ export default function ModelSheet({
                 <input
                   type="number"
                   min={1}
-                  step={1000}
+                  step={1}
                   value={numberDraft}
                   onChange={(e) => setNumberDraft(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && applyEdit()}

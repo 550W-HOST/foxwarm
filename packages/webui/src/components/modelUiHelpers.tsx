@@ -82,8 +82,6 @@ export function useModelFormatters() {
         return t('setup.models.protocol.openai-completions')
       case 'anthropic':
         return t('setup.models.protocol.anthropic')
-      case 'google-genai':
-        return t('setup.models.protocol.google-genai')
       default:
         return protocol || ''
     }
@@ -93,8 +91,6 @@ export function useModelFormatters() {
     switch (level) {
       case 'none':
         return t('setup.models.effort.none')
-      case 'minimal':
-        return t('setup.models.effort.minimal')
       case 'low':
         return t('setup.models.effort.low')
       case 'medium':

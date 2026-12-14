@@ -18,6 +18,7 @@ import {
 import { API_BASE_PATH } from '../config'
 import { useI18n } from '../i18n/react'
 import {
+  createUniqueSecret,
   extractHostDisplay,
   formatTokenCount,
   isSecretReference,
@@ -48,6 +49,12 @@ type CandidateModel = {
   contextLimit?: number
   maxOutput?: number
   imageInput?: boolean
+  declaredContextLimit?: number
+  declaredMaxOutput?: number
+  declaredImageInput?: boolean
+  knownContextLimit?: number
+  knownMaxOutput?: number
+  knownImageInput?: boolean
   recommended: boolean
   deprecated: boolean
   isKnown: boolean
@@ -58,7 +65,8 @@ interface AddProviderDialogProps {
   mode: 'modal' | 'inline'
   services: readonly KnownServiceRow[]
   knownModels: readonly KnownModelRow[]
-  existingProviderKeys: readonly string[]
+  /** Every existing top-level key under providers/models (concrete, alias, virtual). */
+  allEntryKeys: readonly string[]
   existingServiceIds: readonly string[]
   /** When set, skips service picking and only adds models to this existing provider. */
   existingProvider?: {
@@ -82,7 +90,7 @@ export default function AddProviderDialog({
   mode,
   services,
   knownModels,
-  existingProviderKeys,
+  allEntryKeys,
   existingServiceIds,
   existingProvider = null,
   busy = false,
@@ -111,6 +119,7 @@ export default function AddProviderDialog({
   )
   const [apiKey, setApiKey] = useState(existingProvider?.raw.apiKey ?? '')
   const [showKey, setShowKey] = useState(false)
+  // Default on whenever a key is entered, including for local services (Q7).
   const [saveAsSecret, setSaveAsSecret] = useState(true)
   const [showAdvanced, setShowAdvanced] = useState(false)
 
@@ -125,11 +134,28 @@ export default function AddProviderDialog({
   const [validationError, setValidationError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const autoListRef = useRef<string>('')
+  const listAbortRef = useRef<AbortController | null>(null)
+  const listGenRef = useRef(0)
 
   const selectedService = useMemo(
     () => (selectedServiceId ? services.find((s) => s.id === selectedServiceId) ?? null : null),
     [selectedServiceId, services]
   )
+
+  const invalidateListing = () => {
+    listGenRef.current += 1
+    listAbortRef.current?.abort()
+    listAbortRef.current = null
+    setListing(false)
+    setListError(null)
+    setListedModels(null)
+  }
+
+  useEffect(() => {
+    return () => {
+      listAbortRef.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     if (mode !== 'modal' || !onClose) return
@@ -141,24 +167,36 @@ export default function AddProviderDialog({
   }, [mode, onClose])
 
   const detected = useMemo(() => parsePastedInput(searchOrPaste, services), [searchOrPaste, services])
-  const maskedSearchDisplay =
-    detected?.kind === 'service-key' ? maskApiKey(detected.apiKey).text : searchOrPaste
+  const maskedSearchDisplay = useMemo(() => {
+    if (detected?.kind === 'service-key') return maskApiKey(detected.apiKey).text
+    if (detected?.kind === 'url' && detected.apiKey) {
+      return searchOrPaste.replace(detected.apiKey, maskApiKey(detected.apiKey).text).replace(/\r?\n/g, ' ')
+    }
+    return searchOrPaste.replace(/\r?\n/g, ' ')
+  }, [detected, searchOrPaste])
 
   const handleSearchOrPasteChange = (nextValue: string) => {
     if (detected?.kind === 'service-key') {
       const currentMask = maskApiKey(detected.apiKey).text
       if (nextValue.startsWith(currentMask) && nextValue.length > currentMask.length) {
-        // Appending characters while masked (for example typing past the detection prefix).
         setSearchOrPaste(detected.apiKey + nextValue.slice(currentMask.length))
         return
       }
       if (nextValue.length < currentMask.length) {
-        // Backspace/delete on a masked key clears the key cleanly instead of exposing fragments.
         setSearchOrPaste('')
         return
       }
     }
     setSearchOrPaste(nextValue)
+  }
+
+  const handleSearchPaste = (event: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = event.clipboardData?.getData('text')
+    if (pasted && /\r?\n/.test(pasted)) {
+      // Preserve multi-line `.env` / `export` / `curl` pastes before single-line input strips newlines.
+      event.preventDefault()
+      setSearchOrPaste(pasted)
+    }
   }
 
   const filteredServices = useMemo(() => {
@@ -198,13 +236,22 @@ export default function AddProviderDialog({
       for (const item of listedModels) {
         const knownRow = knownById.get(item.id.toLowerCase())
         const k = item.known
+        const knownCtx = k?.settings?.contextLimit ?? knownRow?.settings?.contextLimit
+        const knownOut = k?.settings?.maxOutput ?? knownRow?.settings?.maxOutput
+        const knownImg = k?.settings?.imageInput ?? knownRow?.settings?.imageInput
         const isRec = Boolean(k?.recommended || knownRow?.recommended || recSet.has(item.id.toLowerCase()))
         map.set(item.id, {
           id: item.id,
           name: k?.name || knownRow?.name || item.id,
-          contextLimit: k?.settings?.contextLimit ?? knownRow?.settings?.contextLimit ?? item.contextLimit,
-          maxOutput: k?.settings?.maxOutput ?? knownRow?.settings?.maxOutput ?? item.maxOutput,
-          imageInput: k?.settings?.imageInput ?? knownRow?.settings?.imageInput ?? item.imageInput,
+          contextLimit: item.contextLimit ?? knownCtx,
+          maxOutput: item.maxOutput ?? knownOut,
+          imageInput: item.imageInput ?? knownImg,
+          declaredContextLimit: item.contextLimit,
+          declaredMaxOutput: item.maxOutput,
+          declaredImageInput: item.imageInput,
+          knownContextLimit: knownCtx,
+          knownMaxOutput: knownOut,
+          knownImageInput: knownImg,
           recommended: isRec,
           deprecated: Boolean(k?.deprecated || knownRow?.deprecated),
           isKnown: Boolean(k || knownRow),
@@ -219,6 +266,9 @@ export default function AddProviderDialog({
           contextLimit: item.settings.contextLimit,
           maxOutput: item.settings.maxOutput,
           imageInput: item.settings.imageInput,
+          knownContextLimit: item.settings.contextLimit,
+          knownMaxOutput: item.settings.maxOutput,
+          knownImageInput: item.settings.imageInput,
           recommended: item.recommended || recSet.has(item.id.toLowerCase()),
           deprecated: item.deprecated,
           isKnown: true,
@@ -236,6 +286,9 @@ export default function AddProviderDialog({
         contextLimit: knownRow?.settings?.contextLimit,
         maxOutput: knownRow?.settings?.maxOutput,
         imageInput: knownRow?.settings?.imageInput,
+        knownContextLimit: knownRow?.settings?.contextLimit,
+        knownMaxOutput: knownRow?.settings?.maxOutput,
+        knownImageInput: knownRow?.settings?.imageInput,
         recommended: true,
         deprecated: Boolean(knownRow?.deprecated),
         isKnown: Boolean(knownRow),
@@ -262,7 +315,7 @@ export default function AddProviderDialog({
     return base.filter((c) => c.id.toLowerCase().includes(q) || c.name.toLowerCase().includes(q))
   }, [candidates, modelFilter, modelTab, recommendedCount, selectedModelIds])
 
-  const canListModels = selectedService ? selectedService.listModels : providerType !== 'google-genai'
+  const canListModels = selectedService ? selectedService.listModels : true
   const effectiveBaseUrl = selectedService
     ? serviceBaseUrlForProtocol(selectedService, providerType)
     : baseUrl.trim()
@@ -275,56 +328,74 @@ export default function AddProviderDialog({
     providerType?: string
     baseUrl?: string
     apiKey?: string
+    extraHeaders?: Record<string, string>
   }) => {
     const svcId = opts?.serviceId !== undefined ? opts.serviceId : selectedServiceId
     const pType = opts?.providerType ?? providerType
     const url = opts?.baseUrl ?? baseUrl
-    const key = opts?.apiKey ?? apiKey
+    const key = opts?.apiKey !== undefined ? opts.apiKey : apiKey
+    const extraHeaders = opts?.extraHeaders ?? existingProvider?.raw.extraHeaders
     const svc = svcId ? services.find((s) => s.id === svcId) ?? null : null
     if (svc && !svc.listModels) return
     if (!svc && !url.trim()) return
 
+    // Abort any previous in-flight /list request and clear stale list state.
+    listGenRef.current += 1
+    const gen = listGenRef.current
+    listAbortRef.current?.abort()
+    const controller = new AbortController()
+    listAbortRef.current = controller
+
     setListing(true)
     setListError(null)
+    setListedModels(null)
     try {
-      const payload: Record<string, string> = { providerType: pType }
-      if (svc) payload.service = svc.id
-      else payload.baseUrl = url.trim()
+      const payload: Record<string, unknown> = {}
+      if (svc) {
+        payload.service = svc.id
+        if (pType) payload.providerType = pType
+      } else {
+        payload.providerType = pType
+        payload.baseUrl = url.trim()
+      }
       if (key.trim()) payload.apiKey = key.trim()
+      if (extraHeaders && Object.keys(extraHeaders).length > 0) {
+        payload.extraHeaders = extraHeaders
+      }
       const res = await fetch(`${API_BASE_PATH}/setup/models/list`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: controller.signal,
       })
       const data = await res.json().catch(() => ({}))
+      if (gen !== listGenRef.current || controller.signal.aborted) return
       if (!res.ok) throw new Error(data.error || `Failed to list models (${res.status})`)
       const models: ListedProviderModel[] = Array.isArray(data.models) ? data.models : []
       setListedModels(models)
-      // Pre-tick recommended models returned by the endpoint
+      // Pre-tick ONLY recommended models returned by the endpoint; when none are recommended,
+      // leave selection and default empty until the user chooses.
       const recSet = new Set((svc?.recommendedModels ?? []).map((id) => id.toLowerCase()))
       const knownById = new Map(knownModels.map((m) => [m.id.toLowerCase(), m]))
       const recIds = models
         .filter((m) => {
           if (existingModelSet.has(m.id)) return false
-          return Boolean(m.known?.recommended || knownById.get(m.id.toLowerCase())?.recommended || recSet.has(m.id.toLowerCase()))
+          return Boolean(
+            m.known?.recommended ||
+              knownById.get(m.id.toLowerCase())?.recommended ||
+              recSet.has(m.id.toLowerCase())
+          )
         })
         .map((m) => m.id)
-      const picked =
-        recIds.length > 0
-          ? recIds
-          : models
-              .filter((m) => !existingModelSet.has(m.id))
-              .slice(0, 3)
-              .map((m) => m.id)
-      if (picked.length > 0) {
-        setSelectedModelIds(picked)
-        setDefaultModelId(picked[0])
-      }
-      if (recIds.length === 0) setModelTab('all')
+      setSelectedModelIds(recIds)
+      setDefaultModelId(recIds[0] || '')
+      setModelTab(recIds.length > 0 ? 'recommended' : 'all')
     } catch (err) {
+      if (gen !== listGenRef.current || controller.signal.aborted) return
+      setListedModels(null)
       setListError(err instanceof Error ? err.message : String(err))
     } finally {
-      setListing(false)
+      if (gen === listGenRef.current) setListing(false)
     }
   }
 
@@ -340,6 +411,7 @@ export default function AddProviderDialog({
         providerType: existingProvider.resolvedProviderType || existingProvider.raw.providerType || 'openai-completions',
         baseUrl: existingProvider.raw.baseUrl || existingProvider.resolvedBaseUrl || '',
         apiKey: existingProvider.raw.apiKey ?? '',
+        extraHeaders: existingProvider.raw.extraHeaders,
       })
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -349,15 +421,16 @@ export default function AddProviderDialog({
     service: KnownServiceRow | null,
     opts?: { apiKey?: string; baseUrl?: string; providerType?: string; modelHint?: string }
   ) => {
+    invalidateListing()
     setValidationError(null)
-    setListError(null)
-    setListedModels(null)
     setModelFilter('')
     setCustomAddedModels(opts?.modelHint ? [opts.modelHint] : [])
+    // Always default saveAsSecret on when a key is entered (Q7), including local services.
+    setSaveAsSecret(true)
     if (service) {
       setSelectedServiceId(service.id)
       setIsCustomService(false)
-      setProviderKey(uniqueProviderKey(service.id, existingProviderKeys))
+      setProviderKey(uniqueProviderKey(service.id, allEntryKeys))
       const pType =
         opts?.providerType && serviceAllProtocols(service).includes(opts.providerType)
           ? opts.providerType
@@ -366,10 +439,11 @@ export default function AddProviderDialog({
       setBaseUrl('')
       const nextKey = opts?.apiKey ?? ''
       setApiKey(nextKey)
-      setSaveAsSecret(service.requiresKey)
       setShowAdvanced(false)
       const serviceKnown = knownModels.filter((m) => m.service === service.id)
-      const recIds = serviceKnown.filter((m) => m.recommended || service.recommendedModels.includes(m.id)).map((m) => m.id)
+      const recIds = serviceKnown
+        .filter((m) => m.recommended || service.recommendedModels.includes(m.id))
+        .map((m) => m.id)
       const initial = opts?.modelHint
         ? [...new Set([opts.modelHint, ...recIds])]
         : recIds.length > 0
@@ -386,20 +460,21 @@ export default function AddProviderDialog({
       const nextUrl = opts?.baseUrl ?? ''
       setSelectedServiceId(null)
       setIsCustomService(true)
-      setProviderKey(uniqueProviderKey(suggestProviderKeyFromUrl(nextUrl), existingProviderKeys))
+      setProviderKey(uniqueProviderKey(suggestProviderKeyFromUrl(nextUrl), allEntryKeys))
       const pType = opts?.providerType || 'openai-completions'
       setProviderType(pType)
       setBaseUrl(nextUrl)
       const nextKey = opts?.apiKey ?? ''
       setApiKey(nextKey)
-      setSaveAsSecret(true)
-      setShowAdvanced(true)
+      setShowAdvanced(false)
       const initial = opts?.modelHint ? [opts.modelHint] : []
       setSelectedModelIds(initial)
       setDefaultModelId(initial[0] || '')
       setModelTab('all')
       setStep('connect')
-      if (nextUrl.trim() && pType !== 'google-genai') {
+      // Only auto-list a pasted custom URL with credentials explicitly given for it (or empty
+      // key on a non-hosted endpoint; backend never inherits app-level llm.*ApiKey).
+      if (nextUrl.trim() && (nextKey.trim() || !requiresApiKey(nextUrl, services))) {
         void runListModels({ serviceId: null, providerType: pType, baseUrl: nextUrl, apiKey: nextKey })
       }
     }
@@ -425,19 +500,30 @@ export default function AddProviderDialog({
     setModelFilter('')
   }
 
+  // D-setup-models-declared-limits: preserve provider-declared limits/imageInput whenever
+  // they differ from the matched known row (including family-only or unknown models).
   const buildSelectedEntries = () =>
     selectedModelIds.map((id) => {
       const cand = candidates.find((c) => c.id === id)
-      if (!cand || cand.isKnown) return id
-      // For unknown models returned by /list, keep declared limits/imageInput if provided.
-      if (cand.contextLimit === undefined && cand.maxOutput === undefined && cand.imageInput !== false) {
+      if (!cand) return id
+      const writeContext =
+        cand.declaredContextLimit !== undefined && cand.declaredContextLimit !== cand.knownContextLimit
+          ? cand.declaredContextLimit
+          : undefined
+      const writeOutput =
+        cand.declaredMaxOutput !== undefined && cand.declaredMaxOutput !== cand.knownMaxOutput
+          ? cand.declaredMaxOutput
+          : undefined
+      const writeImage =
+        cand.declaredImageInput === false && cand.knownImageInput !== false ? false : undefined
+      if (writeContext === undefined && writeOutput === undefined && writeImage === undefined) {
         return id
       }
       return {
         id,
-        ...(cand.contextLimit !== undefined ? { contextLimit: cand.contextLimit } : {}),
-        ...(cand.maxOutput !== undefined ? { maxOutput: cand.maxOutput } : {}),
-        ...(cand.imageInput === false ? { imageInput: false } : {}),
+        ...(writeContext !== undefined ? { contextLimit: writeContext } : {}),
+        ...(writeOutput !== undefined ? { maxOutput: writeOutput } : {}),
+        ...(writeImage !== undefined ? { imageInput: writeImage } : {}),
       }
     })
 
@@ -457,15 +543,15 @@ export default function AddProviderDialog({
       requiresKey: keyRequired,
       models: buildSelectedEntries(),
       defaultModelId: defaultModelId || selectedModelIds[0] || null,
-      setAsDefault: mode === 'inline' || existingProviderKeys.length === 0,
+      setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    allEntryKeys.length,
     apiKey,
     baseUrl,
     candidates,
     defaultModelId,
-    existingProviderKeys.length,
     isAddModelsMode,
     keyRequired,
     mode,
@@ -498,6 +584,10 @@ export default function AddProviderDialog({
       setValidationError(t('setup.models.add.needProviderId'))
       return
     }
+    if (allEntryKeys.includes(pKey)) {
+      setValidationError(t('setup.models.add.providerDuplicate'))
+      return
+    }
     if (!selectedService && !baseUrl.trim()) {
       setValidationError(t('setup.models.add.needBaseUrl'))
       return
@@ -515,20 +605,20 @@ export default function AddProviderDialog({
     let finalApiKey = apiKey.trim()
     let secretFallback: string | undefined
     if (saveAsSecret && finalApiKey && !isSecretReference(finalApiKey)) {
-      const secretName = secretNameForProvider(pKey)
-      try {
-        const res = await fetch(`${API_BASE_PATH}/setup/secrets/${encodeURIComponent(secretName)}`, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ value: finalApiKey }),
-        })
-        if (res.ok) {
-          finalApiKey = secretReference(secretName)
-        } else {
-          secretFallback = t('setup.models.add.secretFallbackNotice')
-        }
-      } catch {
+      const secretRes = await createUniqueSecret(
+        API_BASE_PATH,
+        secretNameForProvider(pKey),
+        finalApiKey
+      )
+      if (secretRes.ok) {
+        finalApiKey = secretRes.reference
+      } else if (secretRes.locked) {
         secretFallback = t('setup.models.add.secretFallbackNotice')
+      } else {
+        // Non-lock error (500, network, 400): keep input and let the user retry.
+        setSubmitting(false)
+        setValidationError(secretRes.error)
+        return
       }
     }
 
@@ -542,7 +632,7 @@ export default function AddProviderDialog({
       requiresKey: keyRequired,
       models: buildSelectedEntries(),
       defaultModelId: defaultModelId || selectedModelIds[0] || null,
-      setAsDefault: mode === 'inline' || existingProviderKeys.length === 0,
+      setAsDefault: mode === 'inline' || allEntryKeys.length === 0,
     }
     try {
       await onAddProvider?.(finalInput, secretFallback)
@@ -585,6 +675,9 @@ export default function AddProviderDialog({
     )
   }
 
+  const hasDetectedKeyInSearch =
+    detected?.kind === 'service-key' || (detected?.kind === 'url' && Boolean(detected.apiKey))
+
   const body = (
     <div className={mode === 'modal' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'space-y-4'}>
       {step === 'pick' ? (
@@ -599,6 +692,7 @@ export default function AddProviderDialog({
               data-add-provider-search
               spellCheck={false}
               value={maskedSearchDisplay}
+              onPaste={handleSearchPaste}
               onChange={(e) => handleSearchOrPasteChange(e.target.value)}
               placeholder={
                 mode === 'inline'
@@ -606,9 +700,9 @@ export default function AddProviderDialog({
                   : t('setup.models.add.searchPlaceholder')
               }
               autoFocus
-              className={`w-full rounded-lg border border-fw-border-strong bg-fw-input py-2.5 pl-9 ${detected?.kind === 'service-key' ? 'pr-9 font-mono' : 'pr-3'} text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20`}
+              className={`w-full rounded-lg border border-fw-border-strong bg-fw-input py-2.5 pl-9 ${hasDetectedKeyInSearch ? 'pr-9 font-mono' : 'pr-3'} text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20`}
             />
-            {detected?.kind === 'service-key' && (
+            {hasDetectedKeyInSearch && (
               <button
                 type="button"
                 aria-label={t('setup.models.sheet.clearKnownAs')}
@@ -759,7 +853,12 @@ export default function AddProviderDialog({
             <div className="flex flex-wrap items-center gap-3 rounded-lg border border-fw-border bg-fw-surface-sunken/50 px-3.5 py-2.5">
               <button
                 type="button"
+                data-add-back
                 onClick={() => {
+                  invalidateListing()
+                  setApiKey('')
+                  setSelectedModelIds([])
+                  setDefaultModelId('')
                   setStep('pick')
                   setValidationError(null)
                 }}
@@ -793,7 +892,14 @@ export default function AddProviderDialog({
                   type="url"
                   data-add-base-url
                   value={baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
+                  onChange={(e) => {
+                    invalidateListing()
+                    setSelectedModelIds([])
+                    setDefaultModelId('')
+                    // Changing endpoint URL clears any previously entered key so it cannot be sent elsewhere.
+                    if (apiKey.trim()) setApiKey('')
+                    setBaseUrl(e.target.value)
+                  }}
                   placeholder="https://api.example.com/v1"
                   className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
                 />
@@ -803,7 +909,10 @@ export default function AddProviderDialog({
                 <select
                   data-add-protocol
                   value={providerType}
-                  onChange={(e) => setProviderType(e.target.value)}
+                  onChange={(e) => {
+                    invalidateListing()
+                    setProviderType(e.target.value)
+                  }}
                   className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
                 >
                   {MODEL_PROVIDER_TYPES.map((p) => (
@@ -846,7 +955,10 @@ export default function AddProviderDialog({
                   data-add-api-key
                   type={showKey ? 'text' : 'password'}
                   value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
+                  onChange={(e) => {
+                    invalidateListing()
+                    setApiKey(e.target.value)
+                  }}
                   placeholder={t('setup.models.add.apiKeyPlaceholder')}
                   className="min-w-48 flex-1 rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 font-mono text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
                 />
@@ -1094,8 +1206,12 @@ export default function AddProviderDialog({
                       <label className="block text-xs font-medium text-fw-text-strong">
                         <span>{t('setup.models.providerDialog.protocol')}</span>
                         <select
+                          data-add-service-protocol
                           value={providerType}
-                          onChange={(e) => setProviderType(e.target.value)}
+                          onChange={(e) => {
+                            invalidateListing()
+                            setProviderType(e.target.value)
+                          }}
                           className="mt-1 w-full rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1.5 text-xs text-fw-text-strong"
                         >
                           {serviceAllProtocols(selectedService).map((proto) => (
@@ -1125,7 +1241,7 @@ export default function AddProviderDialog({
           )}
 
           {validationError && (
-            <div role="alert" className="rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
+            <div role="alert" data-add-validation-error className="rounded-lg border border-fw-danger-border bg-fw-danger-surface px-3 py-2 text-xs text-fw-danger">
               {validationError}
             </div>
           )}

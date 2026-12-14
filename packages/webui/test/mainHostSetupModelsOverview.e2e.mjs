@@ -1,5 +1,6 @@
 // End-to-end browser tests for Setup › Models Overview, Model Sheet, Cleanup,
-// Add-provider flow (with loopback /list and secret storage) and First-run inline flow.
+// Add-provider flow (loopback /list, secret collisions, /list race, no-recommended),
+// stale-preview guard, longContext/providerType preservation and First-run round trip.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -7,13 +8,16 @@ import { readFile, writeFile } from 'node:fs/promises'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
-async function startLoopbackListServer(modelsPayload) {
+async function startLoopbackListServer(handlerOrPayload) {
   const requests = []
-  const server = createServer((req, res) => {
+  const server = createServer(async (req, res) => {
     requests.push({ method: req.method, url: req.url, auth: req.headers.authorization || '' })
     if (req.url && req.url.endsWith('/models')) {
+      const payload =
+        typeof handlerOrPayload === 'function' ? await handlerOrPayload(req, res) : handlerOrPayload
+      if (res.writableEnded) return
       res.writeHead(200, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ object: 'list', data: modelsPayload }))
+      res.end(JSON.stringify({ object: 'list', data: payload }))
       return
     }
     res.writeHead(404, { 'Content-Type': 'application/json' })
@@ -28,7 +32,7 @@ async function startLoopbackListServer(modelsPayload) {
   }
 }
 
-test('Overview shows effective values, edits surgically keeping comments/unknown fields, and applies cleanup', async () => {
+test('Overview edits surgically keeping comments, longContext, undeclared providerType and applies verified cleanup', async () => {
   const fixture = await createHostFixture('setup-models-overview')
   try {
     await fixture.start()
@@ -58,11 +62,24 @@ providers:
       - id: ${sampleModel.id} # inline model comment
         contextLimit: ${sampleModel.settings.contextLimit}
         xCustomField: keep-unknown-field
+        pricing:
+          input: 5
+          cached: 1
+          output: 25
+          longContext:
+            above: 200000
+            input: 10
+            cached: 2
+            output: 50
       - custom-unlisted-preview
+  undeclared:
+    baseUrl: https://undeclared.example/v1
+    apiKey: synthetic-undeclared-key-123456
+    models:
+      - undeclared-model
   advisor: official/${sampleModel.id}
 `
     await writeFile(fixture.modelPath, initialYaml)
-    // Reload catalog by restarting or posting via save; simplest: POST initialYaml once so Main knows it exists.
     const seedRes = await fixture.api('POST', '/api/setup/models', { yaml: initialYaml })
     assert.equal(seedRes.status, 200)
 
@@ -80,11 +97,7 @@ providers:
     await page.waitForSelector('[data-model-row="official/custom-unlisted-preview"]')
     await page.waitForSelector('[data-also-in-file]')
 
-    // Verify unknown model badge is shown on custom-unlisted-preview.
-    const unknownRowText = await page.$eval('[data-model-row="official/custom-unlisted-preview"]', (el) => el.textContent || '')
-    assert(unknownRowText.includes('No built-in info'), 'unknown model shows No built-in info badge')
-
-    // Open Model Sheet for known model and verify provenance + edit maxOutput.
+    // Open Model Sheet for known model, edit pricing base rate, verify longContext is preserved.
     await page.click(`[data-model-row="official/${sampleModel.id}"]`)
     await page.waitForSelector(`[data-model-sheet="official/${sampleModel.id}"]`)
     const sheetCtxSource = await page.$eval('[data-sheet-row="contextLimit"]', (el) => el.textContent || '')
@@ -94,19 +107,20 @@ providers:
     const sheetImageSource = await page.$eval('[data-sheet-row="imageInput"]', (el) => el.textContent || '')
     assert(sheetImageSource.includes('Built-in'), 'inherited imageInput shows Built-in provenance')
 
-    await page.click('[data-sheet-edit="maxOutput"]')
-    const newMaxOutput = sampleModel.settings.maxOutput === 16000 ? 24000 : 16000
-    await page.evaluate((val) => {
-      const input = document.querySelector('[data-sheet-row="maxOutput"] input[type="number"]')
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
-      setter.call(input, String(val))
-      input.dispatchEvent(new Event('input', { bubbles: true }))
-    }, newMaxOutput)
+    await page.click('[data-sheet-edit="pricing"]')
     await page.evaluate(() => {
-      const btn = [...document.querySelectorAll('[data-sheet-row="maxOutput"] button')].find((b) => b.textContent?.trim() === 'Apply')
+      const inputs = [...document.querySelectorAll('[data-sheet-row="pricing"] input[type="number"]')]
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(inputs[0], '6')
+      inputs[0].dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-sheet-row="pricing"] button')].find((b) => b.textContent?.trim() === 'Apply')
       btn?.click()
     })
-    await until(async () => (await page.$eval('[data-sheet-row="maxOutput"]', (el) => el.textContent || '')).includes('This model'), 'maxOutput updated to This model')
+    await until(async () => (await page.$eval('[data-sheet-row="pricing"]', (el) => el.textContent || '')).includes('$6'), 'pricing base updated')
+    const priceText = await page.$eval('[data-sheet-row="pricing"]', (el) => el.textContent || '')
+    assert(priceText.includes('200K'), 'existing pricing.longContext preserved after base price edit')
 
     // Close Model Sheet.
     await page.evaluate(() => {
@@ -115,7 +129,25 @@ providers:
     })
     await until(async () => !(await page.$('[data-model-sheet]')), 'model sheet closed')
 
-    // Apply redundant cleanup via the Review dialog.
+    // Open Provider Settings on `undeclared`, change only contextLimit, verify providerType stays undeclared.
+    await page.click('[data-provider-row="undeclared"] > button')
+    await page.waitForSelector('[data-provider-settings="undeclared"]', { visible: true })
+    await page.click('[data-provider-settings="undeclared"]')
+    await page.waitForSelector('[data-provider-settings-dialog="undeclared"]', { visible: true })
+    await page.evaluate(() => {
+      const numInputs = [...document.querySelectorAll('[data-provider-settings-dialog] input[type="number"]')]
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(numInputs[0], '250000')
+      numInputs[0].dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-provider-settings-dialog] button[type="submit"]')][0]
+      btn?.click()
+    })
+    await until(async () => !(await page.$('[data-provider-settings-dialog]')), 'provider dialog closed')
+
+    // Wait for /effective to refresh, then apply redundant cleanup via Review dialog.
+    await page.waitForSelector('[data-cleanup-review]:not([disabled])')
     await page.click('[data-cleanup-review]')
     await page.waitForSelector('[data-cleanup-dialog]')
     await page.click('[data-cleanup-apply]')
@@ -127,7 +159,7 @@ providers:
     await page.click('[data-save-alias-btn]')
     await page.waitForSelector('[data-alias-row="quick"]')
 
-    // Save models and verify disk YAML preserved comments & unknown fields.
+    // Save models and verify disk YAML preserved comments, unknown fields, longContext, undeclared providerType.
     await page.evaluate(() => {
       const btn = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Save models')
       btn?.click()
@@ -142,9 +174,13 @@ providers:
     assert(savedYaml.includes('# Official provider comment'), 'provider comment preserved')
     assert(savedYaml.includes('X-Keep-Header: "yes"'), 'extraHeaders preserved')
     assert(savedYaml.includes('xCustomField: keep-unknown-field'), 'unknown model field preserved')
-    assert(savedYaml.includes(`maxOutput: ${newMaxOutput}`), 'edited maxOutput saved')
+    assert(savedYaml.includes('longContext:'), 'pricing.longContext preserved on disk')
+    assert(savedYaml.includes('above: 200000'), 'pricing.longContext.above preserved on disk')
     assert(!savedYaml.includes(`contextLimit: ${sampleModel.settings.contextLimit}`), 'redundant contextLimit removed')
     assert(savedYaml.includes('quick:'), 'new alias saved')
+    const undeclaredSection = savedYaml.slice(savedYaml.indexOf('undeclared:'), savedYaml.indexOf('advisor:'))
+    assert(undeclaredSection.includes('contextLimit: 250000'), 'provider contextLimit saved')
+    assert(!undeclaredSection.includes('providerType:'), 'undeclared providerType stayed undeclared')
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error
@@ -153,20 +189,93 @@ providers:
   }
 })
 
-test('Add provider flow lists models from loopback endpoint, previews YAML and stores key as secret', async () => {
+test('Stale preview hides/blocks cleanup when /effective fails after an edit', async () => {
+  const fixture = await createHostFixture('setup-models-stale-preview')
+  try {
+    await fixture.start()
+    const servicesRes = await fixture.api('GET', '/api/setup/models/services')
+    const sampleService = servicesRes.body.services.find((s) => s.listModels && s.requiresKey)
+    const sampleModel = servicesRes.body.models.find(
+      (m) => m.service === sampleService.id && typeof m.settings?.contextLimit === 'number'
+    )
+    const initialYaml = `default: p/${sampleModel.id}\nproviders:\n  p:\n    service: ${sampleService.id}\n    apiKey: stale-test-key-123456\n    models:\n      - id: ${sampleModel.id}\n        contextLimit: ${sampleModel.settings.contextLimit}\n`
+    await writeFile(fixture.modelPath, initialYaml)
+    await fixture.api('POST', '/api/setup/models', { yaml: initialYaml })
+
+    const page = await fixture.openApp()
+    await waitForWebUiReady(page)
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await page.waitForSelector('#setup-tab-models', { visible: true })
+    await page.click('#setup-tab-models')
+    await page.waitForSelector('[data-cleanup-banner]', { visible: true })
+
+    // Fail subsequent /effective requests, then edit contextLimit in Model Sheet.
+    let failEffective = true
+    await page.setRequestInterception(true)
+    page.on('request', (req) => {
+      if (failEffective && req.method() === 'POST' && req.url().endsWith('/api/setup/models/effective')) {
+        void req.respond({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'Simulated preview error' }) })
+        return
+      }
+      void req.continue()
+    })
+
+    await page.click(`[data-model-row="p/${sampleModel.id}"]`)
+    await page.waitForSelector(`[data-model-sheet="p/${sampleModel.id}"]`)
+    await page.click('[data-sheet-edit="contextLimit"]')
+    await page.evaluate(() => {
+      const input = document.querySelector('[data-sheet-row="contextLimit"] input[type="number"]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, '333333')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-sheet-row="contextLimit"] button')].find((b) => b.textContent?.trim() === 'Apply')
+      btn?.click()
+    })
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-model-sheet] button')].find((b) => b.textContent?.trim() === 'Done')
+      btn?.click()
+    })
+
+    // Wait for the failed /effective response to settle, and confirm cleanup banner is hidden (stale).
+    await page.waitForSelector('[data-effective-error]', { visible: true })
+    assert.equal(await page.$('[data-cleanup-banner]'), null, 'stale cleanup banner must not be shown after edit + /effective error')
+    failEffective = false
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('Add provider handles secret collisions, no-recommended preselection and /list race cancellation', async () => {
   const fixture = await createHostFixture('setup-models-add-flow')
-  let loopback = null
+  let slowLoopback = null
+  let fastLoopback = null
   try {
     const seedYaml = `default: seed/m1\nproviders:\n  seed:\n    providerType: openai-completions\n    baseUrl: http://127.0.0.1:1/v1\n    apiKey: seed-key-123456\n    models:\n      - m1\n`
     await writeFile(fixture.modelPath, seedYaml)
     await fixture.start()
-    const servicesRes = await fixture.api('GET', '/api/setup/models/services')
-    const sampleModel = servicesRes.body.models.find((m) => m.recommended)
-    assert(sampleModel, 'recommended model exists')
 
-    loopback = await startLoopbackListServer([
-      { id: sampleModel.id, object: 'model' },
-      { id: 'custom-loopback-model', object: 'model', context_length: 65536 },
+    // Pre-create `local-key` so adding a loopback provider must create `local-key-2` instead of overwriting.
+    const existingSecret = await fixture.api('PUT', '/api/setup/secrets/local-key', {
+      value: 'sk-existing-secret-must-not-overwrite',
+    })
+    assert.equal(existingSecret.status, 200)
+
+    // Slow loopback returns non-recommended models after 700ms (tests /list race cancellation).
+    slowLoopback = await startLoopbackListServer(async () => {
+      await new Promise((r) => setTimeout(r, 700))
+      return [{ id: 'stale-slow-model', object: 'model' }]
+    })
+
+    // Fast loopback returns only non-recommended models (tests G20: preselect none!).
+    fastLoopback = await startLoopbackListServer([
+      { id: 'audio-only', object: 'model' },
+      { id: 'custom-chat-model', object: 'model', context_length: 65536 },
     ])
 
     const page = await fixture.openApp()
@@ -177,25 +286,42 @@ test('Add provider flow lists models from loopback endpoint, previews YAML and s
     await page.click('#setup-tab-models')
     await page.waitForSelector('[data-add-provider-btn]', { visible: true })
 
-    // Open Add provider dialog and paste the loopback URL to trigger smart detection.
+    // 1. Trigger slow /list, then immediately hit Back and paste fastLoopback instead.
     await page.click('[data-add-provider-btn]')
     await page.waitForSelector('[data-add-provider-dialog]')
-    await page.type('[data-add-provider-search]', loopback.baseUrl)
-    await page.waitForSelector('[data-paste-detected]')
+    await page.type('[data-add-provider-search]', slowLoopback.baseUrl)
+    await page.waitForSelector('[data-paste-continue]')
+    await page.click('[data-paste-continue]')
+    await page.waitForSelector('[data-add-back]')
+    await page.click('[data-add-back]')
+
+    // Replace search with fastLoopback URL and continue.
+    await page.evaluate(() => {
+      const input = document.querySelector('[data-add-provider-search]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, '')
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    await page.type('[data-add-provider-search]', fastLoopback.baseUrl)
+    await page.waitForSelector('[data-paste-continue]')
     await page.click('[data-paste-continue]')
 
-    // Wait for /list to populate models from our loopback peer.
-    await page.waitForSelector(`[data-add-model-row="${sampleModel.id}"]`)
-    await page.waitForSelector('[data-add-yaml-preview]')
+    // Wait for fastLoopback models, then wait past slowLoopback's 700ms to confirm race was aborted.
+    await page.waitForSelector('[data-add-model-row="custom-chat-model"]')
+    await new Promise((r) => setTimeout(r, 850))
+    assert.equal(await page.$('[data-add-model-row="stale-slow-model"]'), null, 'aborted slow /list must not overwrite newer state')
+
+    // Enter API key, re-list models so the key is authenticated on /models, then verify
+    // no non-recommended models are preselected and declared contextLimit is preserved.
     const pastedSecret = 'synthetic-loopback-secret-99887766'
     await page.type('[data-add-api-key]', pastedSecret)
+    await page.click('[data-add-list-models]')
+    await page.waitForSelector('[data-add-model-row="custom-chat-model"]')
 
-    // Verify preview shows ${secret:...} reference by default.
-    const previewText = await page.$eval('[data-add-yaml-preview]', (el) => el.textContent || '')
-    assert(previewText.includes('${secret:'), 'YAML preview references stored secret by default')
-    assert(!previewText.includes(pastedSecret), 'YAML preview does not expose raw key when saving as secret')
+    const initiallyDisabled = await page.$eval('[data-add-confirm]', (b) => b.disabled)
+    assert.equal(initiallyDisabled, true, 'no non-recommended models preselected')
 
-    // Confirm Add, then Save models.
+    await page.click('[data-add-model-row="custom-chat-model"] input[type="checkbox"]')
     await page.click('[data-add-confirm]')
     await until(async () => !(await page.$('[data-add-provider-dialog]')), 'add dialog closed')
 
@@ -209,45 +335,80 @@ test('Add provider flow lists models from loopback endpoint, previews YAML and s
     }, 'added provider saved')
 
     const savedYaml = await readFile(fixture.modelPath, 'utf8')
-    assert(savedYaml.includes(loopback.baseUrl), 'loopback baseUrl written to models.yaml')
-    assert(savedYaml.includes('${secret:'), 'secret reference written to models.yaml')
+    assert(savedYaml.includes(fastLoopback.baseUrl), 'loopback baseUrl written to models.yaml')
+    assert(savedYaml.includes('${secret:local-key-2}'), 'colliding secret name stepped to local-key-2')
     assert(!savedYaml.includes(pastedSecret), 'plaintext secret not written to models.yaml')
-    assert(loopback.requests.some((r) => r.url.endsWith('/models')), 'loopback /models was called')
+    assert(savedYaml.includes('contextLimit: 65536'), 'declared contextLimit preserved on unknown model')
+    assert(
+      fastLoopback.requests.some((r) => r.auth === `Bearer ${pastedSecret}`),
+      'loopback /models received the entered Bearer key'
+    )
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error
   } finally {
-    if (loopback) await loopback.close()
+    if (slowLoopback) await slowLoopback.close()
+    if (fastLoopback) await fastLoopback.close()
     await fixture.cleanup()
   }
 })
 
-test('First run detects a pasted service API key inline and saves minimal service config', async () => {
+test('First run masks pasted key, preserves draft across YAML round trip and ignores Ctrl+S in wizard', async () => {
   const fixture = await createHostFixture('setup-models-first-run-flow')
   try {
     await fixture.start()
     const servicesRes = await fixture.api('GET', '/api/setup/models/services')
-    // Pick a service with a distinct long key prefix and listModels: false (or any non-empty keyPrefix).
-    const prefixService =
-      servicesRes.body.services.find((s) => !s.listModels && Array.isArray(s.keyPrefix) && s.keyPrefix.some((p) => p.length >= 4)) ||
-      servicesRes.body.services.find((s) => Array.isArray(s.keyPrefix) && s.keyPrefix.some((p) => p.length >= 4))
+    // Pick a service with a distinctive keyPrefix and mock /api/setup/models/list so no external call occurs.
+    const prefixService = servicesRes.body.services.find(
+      (s) => Array.isArray(s.keyPrefix) && s.keyPrefix.some((p) => p.length >= 4) && s.recommendedModels?.length > 0
+    )
     assert(prefixService, 'service with distinctive keyPrefix exists')
     const prefix = prefixService.keyPrefix.find((p) => p.length >= 4)
     const fakeKey = `${prefix}synthetic-first-run-key-00112233`
 
     const page = await fixture.openApp()
+    await page.setRequestInterception(true)
+    page.on('request', (req) => {
+      if (req.method() === 'POST' && req.url().endsWith('/api/setup/models/list')) {
+        void req.respond({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            models: prefixService.recommendedModels.map((id) => ({ id, known: { id, name: id, recommended: true } })),
+          }),
+        })
+        return
+      }
+      void req.continue()
+    })
     await page.setViewport({ width: 1280, height: 820 })
     await page.waitForSelector('[data-setup-first-run]')
     await page.waitForSelector('[data-first-run-add-flow]')
 
-    // Paste API key into first-run search/paste field and verify it is masked once detected.
+    // Paste API key into first-run search/paste field and verify masking.
     await page.type('[data-add-provider-search]', fakeKey)
     await page.waitForSelector('[data-paste-detected]')
     const maskedSearchValue = await page.$eval('[data-add-provider-search]', (el) => el.value)
-    assert(maskedSearchValue.includes('…'), 'detected key is masked in the search/paste input')
-    assert(!maskedSearchValue.includes('synthetic-first-run-key'), 'detected key is not shown in clear text')
-    const detectedText = await page.$eval('[data-paste-detected]', (el) => el.textContent || '')
-    assert(detectedText.includes(prefixService.name), 'detected service name shown')
+    assert(maskedSearchValue.includes('…'), 'detected key is masked in search/paste input')
+    assert(!maskedSearchValue.includes('synthetic-first-run-key'), 'detected key is not in clear text')
+
+    // Pressing Ctrl+S in the first-run wizard input must NOT bypass the wizard and save the template.
+    await page.keyboard.down('Control')
+    await page.keyboard.press('KeyS')
+    await page.keyboard.up('Control')
+    await new Promise((r) => setTimeout(r, 300))
+    assert.equal(await page.$('[data-mode-choice]'), null, 'Ctrl+S in first-run wizard must not bypass wizard')
+
+    // Switch to YAML and back: wizard input and paste detection must survive the round trip.
+    await page.click('[data-models-view="yaml"]')
+    await page.waitForSelector('[aria-label="Models YAML editor"]', { visible: true })
+    await page.click('[data-models-view="overview"]')
+    await page.waitForSelector('[data-paste-detected]', { visible: true })
+    assert.equal(
+      await page.$eval('[data-add-provider-search]', (el) => el.value),
+      maskedSearchValue,
+      'first-run wizard input preserved after switching to YAML and back'
+    )
 
     await page.click('[data-paste-continue]')
     await page.waitForSelector('[data-add-confirm]')

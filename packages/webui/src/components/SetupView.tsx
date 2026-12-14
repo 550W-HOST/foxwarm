@@ -9,6 +9,7 @@ import {
   addProviderToYaml,
   applyRedundantCleanupInYaml,
   defaultModelsYaml,
+  effectiveValuesIdentical,
   inspectModelsYaml,
   removeModelFieldInYaml,
   removeModelFromProviderInYaml,
@@ -90,7 +91,7 @@ interface SetupViewProps {
    * Receives each successful Models save receipt; a first-run save carries `firstSessionId`, and
    * `modeChoicePending` when the mode choice will create the first topic instead.
    */
-  onModelsSaved?: (receipt: { firstSessionId?: unknown; modeChoicePending?: unknown }) => void
+  onModelsSaved?: (receipt: { firstSessionId?: unknown; modeChoicePending?: unknown; secretFallbackNotice?: string }) => void
   /** First run only: show the Foxwarm mark above the title (a window frame's title row shows it instead). */
   showBrand?: boolean
   focusModelsRequest?: number
@@ -193,9 +194,12 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const modelsViewRef = useRef<ModelsView>('overview')
   modelsViewRef.current = modelsView
   const [servicesCatalog, setServicesCatalog] = useState<ServicesCatalog | null>(null)
-  const [effectivePreview, setEffectivePreview] = useState<EffectivePreview | null>(null)
+  const [servicesCatalogLoaded, setServicesCatalogLoaded] = useState(false)
+  const [effectiveState, setEffectiveState] = useState<{ yaml: string; data: EffectivePreview } | null>(null)
   const [effectiveLoading, setEffectiveLoading] = useState(false)
   const [effectiveError, setEffectiveError] = useState<string | null>(null)
+  const [cleanupBusy, setCleanupBusy] = useState(false)
+  const [cleanupError, setCleanupError] = useState<string | null>(null)
   const [savedModelsYaml, setSavedModelsYaml] = useState<string | null>(null)
   const [selectedModelKey, setSelectedModelKey] = useState<string | null>(null)
   const [addProviderOpen, setAddProviderOpen] = useState(false)
@@ -203,6 +207,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const [providerSettingsKey, setProviderSettingsKey] = useState<string | null>(null)
   const [secretNotice, setSecretNotice] = useState<string | null>(null)
   const effectiveGenerationRef = useRef(0)
+  const firstRunYamlEditedRef = useRef(false)
   const [status, setStatus] = useState<SetupStatus | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -306,7 +311,12 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       if (loadGeneration !== loadGenerationRef.current) return
       if (servicesRes && servicesRes.ok) {
         const svcData = await servicesRes.json().catch(() => null)
-        if (svcData && Array.isArray(svcData.services)) setServicesCatalog(svcData as ServicesCatalog)
+        if (svcData && Array.isArray(svcData.services)) {
+          setServicesCatalog(svcData as ServicesCatalog)
+          setServicesCatalogLoaded(true)
+        }
+      } else {
+        setServicesCatalogLoaded(false)
       }
       setStatus(data)
       if (hydrateModels && modelsRevisionRef.current === expectedModelsRevision && typeof data?.models?.rawYaml === 'string' && data.models.rawYaml.trim()) {
@@ -359,14 +369,21 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     requestAnimationFrame(() => modelsSectionRef.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
   }, [activeTab, focusModelsRequest, onFocusModelsRequestHandled, status])
 
-  // Debounced effective-value preview for Overview.
+  // Debounced effective-value preview for Overview, bound to the exact YAML text it was computed from.
   useEffect(() => {
-    if (!status || activeTab !== 'models' || forced || modelsView !== 'overview') return
+    if (!status || activeTab !== 'models' || forced || modelsView !== 'overview') {
+      effectiveGenerationRef.current += 1
+      setEffectiveLoading(false)
+      return
+    }
+    setCleanupError(null)
     if (!modelsOutline.ok) {
+      effectiveGenerationRef.current += 1
       setEffectiveLoading(false)
       setEffectiveError(null)
       return
     }
+    const submittedYaml = rawModelsYaml
     const gen = ++effectiveGenerationRef.current
     const controller = new AbortController()
     const timer = window.setTimeout(async () => {
@@ -375,7 +392,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         const res = await fetch(`${API_BASE_PATH}/setup/models/effective`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ yaml: rawModelsYaml }),
+          body: JSON.stringify({ yaml: submittedYaml }),
           signal: controller.signal,
         })
         const data = await res.json().catch(() => ({}))
@@ -383,7 +400,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         if (!res.ok) {
           setEffectiveError(typeof data.error === 'string' ? data.error : `Preview failed (${res.status})`)
         } else {
-          setEffectivePreview(data as EffectivePreview)
+          setEffectiveState({ yaml: submittedYaml, data: data as EffectivePreview })
           setEffectiveError(null)
         }
       } catch (err) {
@@ -416,7 +433,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     activateTab(nextTab, true)
   }
 
-  const saveModels = async (overrideYaml?: string) => {
+  const saveModels = async (overrideYaml?: string, extraReceipt?: { secretFallbackNotice?: string }) => {
     if (savingModelsRef.current) return
     savingModelsRef.current = true
     const saveGeneration = ++modelsSaveGenerationRef.current
@@ -438,7 +455,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       const data = await res.json().catch(() => ({}))
       if (!res.ok) throw new Error(data.error || `Failed to save models (${res.status})`)
       refreshModelOptions()
-      onModelsSaved?.(data)
+      onModelsSaved?.(extraReceipt?.secretFallbackNotice ? { ...data, secretFallbackNotice: extraReceipt.secretFallbackNotice } : data)
       if (saveGeneration !== modelsSaveGenerationRef.current) return
       const submissionIsCurrent = modelsRevisionRef.current === submittedRevision && rawModelsYamlRef.current === submittedYaml
       if (submissionIsCurrent) {
@@ -580,9 +597,16 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     }
   }
 
+  const effectivePreview = effectiveState?.data ?? null
+  const isEffectiveCurrent =
+    effectiveState !== null &&
+    effectiveState.yaml === rawModelsYaml &&
+    !effectiveLoading &&
+    !effectiveError
+
   const catalogServices = servicesCatalog?.services ?? []
   const catalogKnownModels = servicesCatalog?.models ?? []
-  const existingProviderKeys = modelsOutline.ok ? modelsOutline.providerOrder : []
+  const allEntryKeys = modelsOutline.ok ? modelsOutline.allEntryKeys : []
   const existingServiceIds = useMemo(() => {
     if (!modelsOutline.ok) return []
     const ids = new Set<string>()
@@ -600,11 +624,47 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
     [effectivePreview, selectedModelKey]
   )
 
-  const handleApplyCleanup = (items: readonly RedundantSetting[]) => {
-    updateModelsYaml(applyRedundantCleanupInYaml(rawModelsYamlRef.current, items))
+  const handleApplyCleanup = async (items: readonly RedundantSetting[]): Promise<boolean> => {
+    if (!isEffectiveCurrent || !effectiveState || rawModelsYamlRef.current !== effectiveState.yaml) {
+      return false
+    }
+    const baselineYaml = effectiveState.yaml
+    const baselinePreview = effectiveState.data
+    const candidateYaml = applyRedundantCleanupInYaml(baselineYaml, items)
+    if (candidateYaml === baselineYaml) {
+      setCleanupError(t('setup.models.cleanupUnsafeRefused'))
+      return false
+    }
+    setCleanupBusy(true)
+    setCleanupError(null)
+    try {
+      const res = await fetch(`${API_BASE_PATH}/setup/models/effective`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ yaml: candidateYaml, includeRedundant: false }),
+      })
+      const verified = (await res.json().catch(() => null)) as EffectivePreview | null
+      if (
+        !res.ok ||
+        !verified ||
+        rawModelsYamlRef.current !== baselineYaml ||
+        !effectiveValuesIdentical(baselinePreview, verified)
+      ) {
+        setCleanupError(t('setup.models.cleanupUnsafeRefused'))
+        return false
+      }
+      updateModelsYaml(candidateYaml)
+      return true
+    } catch {
+      setCleanupError(t('setup.models.cleanupUnsafeRefused'))
+      return false
+    } finally {
+      setCleanupBusy(false)
+    }
   }
 
   const handleRemovePricingNote = (note: PricingNote) => {
+    if (!isEffectiveCurrent) return
     if (note.scope === 'provider') {
       updateModelsYaml(removeProviderFieldInYaml(rawModelsYamlRef.current, note.providerKey, note.field))
     } else if (note.modelId) {
@@ -615,8 +675,9 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
   const handleAddProviderComplete = async (input: AddProviderInput, fallbackNotice?: string) => {
     setSecretNotice(fallbackNotice ?? null)
     if (forced) {
-      const nextYaml = addProviderToYaml('', input)
-      await saveModels(nextYaml)
+      const baseYaml = firstRunYamlEditedRef.current ? rawModelsYamlRef.current : ''
+      const nextYaml = addProviderToYaml(baseYaml, input)
+      await saveModels(nextYaml, fallbackNotice ? { secretFallbackNotice: fallbackNotice } : undefined)
       return
     }
     updateModelsYaml(addProviderToYaml(rawModelsYamlRef.current, input))
@@ -673,31 +734,36 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         </div>
       )}
 
-      {modelsView === 'overview' && (
-        forced ? (
-          <div className="mt-5" onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
-            <AddProviderDialog
-              mode="inline"
-              services={catalogServices}
-              knownModels={catalogKnownModels}
-              existingProviderKeys={[]}
-              existingServiceIds={[]}
-              busy={savingModels}
-              onAddProvider={handleAddProviderComplete}
-            />
-            {modelsSaveResult && (
-              <div className="mt-3">
-                <SaveFeedback section="models" result={modelsSaveResult} />
-              </div>
-            )}
-          </div>
-        ) : (
+      {/* First run keeps AddProviderDialog mounted across YAML switches so draft input is preserved;
+          no Ctrl+S shortcut here so typing never bypasses the wizard. */}
+      {forced ? (
+        <div className={modelsView === 'overview' ? 'mt-5' : 'hidden'}>
+          <AddProviderDialog
+            mode="inline"
+            services={catalogServices}
+            knownModels={catalogKnownModels}
+            allEntryKeys={firstRunYamlEditedRef.current ? allEntryKeys : []}
+            existingServiceIds={firstRunYamlEditedRef.current ? existingServiceIds : []}
+            busy={savingModels}
+            onAddProvider={handleAddProviderComplete}
+          />
+          {modelsSaveResult && (
+            <div className="mt-3">
+              <SaveFeedback section="models" result={modelsSaveResult} />
+            </div>
+          )}
+        </div>
+      ) : (
+        modelsView === 'overview' && (
           <div onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
             <ModelsOverview
               outline={modelsOutline}
               effective={effectivePreview}
+              effectiveCurrent={isEffectiveCurrent}
               effectiveLoading={effectiveLoading}
               effectiveError={effectiveError}
+              cleanupBusy={cleanupBusy}
+              cleanupError={cleanupError}
               services={catalogServices}
               onOpenYaml={() => setModelsView('yaml')}
               onOpenAddProvider={() => setAddProviderOpen(true)}
@@ -729,7 +795,10 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
       <div className={`${modelsView === 'yaml' ? '' : 'hidden'} mt-4 min-h-72 ${forced ? 'h-[60vh]' : 'flex-1'}`} onKeyDownCapture={(event) => handleEditorSaveShortcut(event, 'models')}>
         <SimpleCodeEditor
           value={rawModelsYaml}
-          onChange={updateModelsYaml}
+          onChange={(next) => {
+            if (forced) firstRunYamlEditedRef.current = true
+            updateModelsYaml(next)
+          }}
           language="yaml"
           height="100%"
           modelUri={MODELS_YAML_MODEL_URI}
@@ -770,6 +839,8 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           }
           asOf={effectivePreview?.asOf || servicesCatalog?.asOf || ''}
           knownModels={catalogKnownModels}
+          editable={modelsOutline.ok ? modelsOutline.modelEditability[selectedLeaf.key]?.editable !== false : true}
+          effectiveCurrent={isEffectiveCurrent}
           onSetField={(field, value) =>
             updateModelsYaml(setModelFieldInYaml(rawModelsYamlRef.current, selectedLeaf.providerKey, selectedLeaf.modelId, field, value))
           }
@@ -786,7 +857,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           mode="modal"
           services={catalogServices}
           knownModels={catalogKnownModels}
-          existingProviderKeys={existingProviderKeys}
+          allEntryKeys={allEntryKeys}
           existingServiceIds={existingServiceIds}
           onAddProvider={handleAddProviderComplete}
           onClose={() => setAddProviderOpen(false)}
@@ -798,7 +869,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           mode="modal"
           services={catalogServices}
           knownModels={catalogKnownModels}
-          existingProviderKeys={existingProviderKeys}
+          allEntryKeys={allEntryKeys}
           existingServiceIds={existingServiceIds}
           existingProvider={{
             key: addModelsProviderKey,
@@ -824,7 +895,13 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         <ProviderSettingsDialog
           providerKey={providerSettingsKey}
           rawProvider={modelsOutline.providers[providerSettingsKey]}
+          effectiveProviderType={
+            effectivePreview?.providers[providerSettingsKey]?.kind === 'concrete'
+              ? effectivePreview.providers[providerSettingsKey].providerType
+              : undefined
+          }
           services={catalogServices}
+          catalogLoaded={servicesCatalogLoaded}
           onApply={(patch: ProviderSettingsPatch, fallbackNotice?: string) => {
             if (fallbackNotice) setSecretNotice(fallbackNotice)
             updateModelsYaml(updateProviderSettingsInYaml(rawModelsYamlRef.current, providerSettingsKey, patch))
@@ -833,6 +910,10 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           onRemove={() => {
             updateModelsYaml(removeProviderFromYaml(rawModelsYamlRef.current, providerSettingsKey))
             setProviderSettingsKey(null)
+          }}
+          onOpenYaml={() => {
+            setProviderSettingsKey(null)
+            setModelsView('yaml')
           }}
           onClose={() => setProviderSettingsKey(null)}
         />
