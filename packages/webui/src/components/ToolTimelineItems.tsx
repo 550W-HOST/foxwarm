@@ -58,6 +58,7 @@ import { SentVersionButton, sentVersionTargets } from './SentVersionDialog'
 import { ctlAsUnified, ctlCommandText, ctlConcrete, ctlSummary } from '../ctlCall'
 import { useI18n } from '../i18n/react'
 import { t } from '../i18n/core'
+import { useToolCardTitleMode } from '../toolCardTitles'
 
 // The same text the model receives for this result (see the shared formatter).
 const formatToolResponseText = (resp: FunctionResponse): string => resp.__meta?.toolScriptSubCalls !== undefined
@@ -410,6 +411,31 @@ const mcpToolArgs = (call: FunctionCall): Record<string, unknown> | undefined =>
   if (!(toolId ? toolId.startsWith('mcp:') : call.args.source === 'mcp')) return undefined
   const target = toolActivityTarget(call)
   return target === call ? undefined : target.args ?? {}
+}
+
+/**
+ * The summary a call states for itself: ctl's own caption, a `summary` argument of the tool it
+ * runs, or a wait reason. Detailed and Grouped headers show it in place of the command.
+ */
+const toolCallStatedSummary = (stored: FunctionCall): string | undefined => {
+  const caption = ctlSummary(stored)
+  if (caption !== undefined) return caption
+  const target = toolActivityTarget(ctlAsUnified(stored))
+  const value = target.name === 'wait' ? target.args?.reason : target.args?.summary
+  return typeof value === 'string' && value.trim() ? value : undefined
+}
+
+/** What a summary header stands in for, kept as its tooltip: the command, script or arguments. */
+const toolCallTitleSource = (stored: FunctionCall): string => {
+  const target = toolActivityTarget(ctlAsUnified(stored))
+  const args = target.args ?? {}
+  if (target.name === 'exec' || target.name === 'run_script') {
+    const source = target.name === 'exec' ? args.command
+      : typeof args.code === 'string' && args.code.trim() ? args.code : args.filePath ?? args.code
+    if (typeof source === 'string') return source
+  }
+  const command = ctlCommandText(stored)
+  return command ? `ctl ${command}` : formatToolArguments(args)
 }
 
 const renderToolCallPreview = (original: FunctionCall, options: { partial?: boolean; purposeOnly?: boolean; onOpenCodeFile?: OpenCodeFileHandler; resolvedPaths?: DisplayResolvedPaths } = {}): ReactNode => {
@@ -894,6 +920,9 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
   // Its own summary, unless the tool it runs states one; shown like an exec purpose.
   const ctlPurpose = ctlSummary(storedCall)
   const call = useMemo(() => storedCall && ctlConcrete(storedCall), [storedCall])
+  // Detailed and Grouped headers show the summary a call states, unless the reader chose commands.
+  const toolCardTitles = useToolCardTitleMode()
+  const statedSummary = useMemo(() => storedCall && !hideCollapsedContent ? toolCallStatedSummary(storedCall) : undefined, [hideCollapsedContent, storedCall])
   const responses = useMemo(
     () => call && ctlCommand ? storedResponses.map(resp => resp.name === 'ctl' ? { ...resp, name: call.name } : resp) : storedResponses,
     [call, ctlCommand, storedResponses],
@@ -941,6 +970,11 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
     imagePartCount: mediaParts.length,
   })
   const primaryResponse = responses[0]
+  // A purpose in place of the command: Conversation shows a ctl caption (its exec and script purposes
+  // come from renderToolCallPreview), Detailed and Grouped any stated summary, the command as tooltip.
+  const purposeTitle = hideCollapsedContent ? ctlPurpose
+    : toolCardTitles === 'summary' && !partialToolCall
+      && !(typeof storedCall?.argsParseError === 'string' && typeof storedCall.rawArgsText === 'string') ? statedSummary : undefined
   const invocationDurationMs = getToolInvocationDuration(primaryResponse?.executionTiming)
   const primaryName = call?.name || primaryResponse?.name || (imageParts.length > 0 ? 'image' : 'tool')
   // A ctl command is tagged with its command path; the icon stays the tool it runs.
@@ -1023,8 +1057,8 @@ const ToolCallResponseItem = memo(function ToolCallResponseItem({
       >
         <ToolTag toolCall={!!call || !!primaryResponse} name={primaryName} label={primaryLabel} tone={tagTone} className="foxwarm-tool-tag" />
         <div className="foxwarm-tool-call-header relative flex min-w-0 flex-1 items-center self-stretch">
-          {includeCallPreview && call && <div ref={headerFade.ref} {...headerFade.overflowFadeProps} title={ctlCommand && call.name !== 'ctl' ? `ctl ${ctlCommand}` : undefined} className={`foxwarm-tool-call-summary min-w-0 max-w-full ${call.name === 'read' ? 'flex text-[13px] leading-[18px]' : THREAD_CARD_HEADER_PREVIEW_CLASS}`}>{hideCollapsedContent && ctlPurpose !== undefined
-            ? <span className="truncate">{ctlPurpose.replace(/\s+/g, ' ').trim()}</span>
+          {includeCallPreview && call && <div ref={headerFade.ref} {...headerFade.overflowFadeProps} title={ctlCommand && call.name !== 'ctl' ? `ctl ${ctlCommand}` : undefined} className={`foxwarm-tool-call-summary min-w-0 max-w-full ${call.name === 'read' ? 'flex text-[13px] leading-[18px]' : THREAD_CARD_HEADER_PREVIEW_CLASS}`}>{purposeTitle !== undefined
+            ? <span data-tool-summary-title={hideCollapsedContent ? undefined : ''} className="truncate" title={hideCollapsedContent ? undefined : toolCallTitleSource(storedCall!)}>{purposeTitle.replace(/\s+/g, ' ').trim()}</span>
             : renderToolCallPreview(call, { partial: partialToolCall, purposeOnly: hideCollapsedContent, onOpenCodeFile, resolvedPaths: primaryResponse?.__meta?.resolvedPaths })}</div>}
           {viewButtons}
         </div>

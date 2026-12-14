@@ -6,6 +6,7 @@ import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusInto
 import { modifierKeyLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
 import { workbenchShortcutLabel } from '../workbenchShortcuts'
+import { useToolCardTitleMode, writeToolCardTitleMode } from '../toolCardTitles'
 
 type SendKeyMode = 'modEnter' | 'enter'
 
@@ -65,6 +66,7 @@ export default function SessionUiSettingsMenu({
   const [contextScrollbarSettings, setContextScrollbarSettings] = useState(readContextScrollbarSettings)
   const [showTurnRail, setShowTurnRail] = useState(readShowTurnRail)
   const [turnRailRange, setTurnRailRange] = useState(readTurnRailRange)
+  const toolCardTitles = useToolCardTitleMode()
   const [menuOffset, setMenuOffset] = useState(0)
   const [menuPositioned, setMenuPositioned] = useState(false)
   const rootRef = useRef<HTMLDivElement | null>(null)
@@ -202,6 +204,19 @@ export default function SessionUiSettingsMenu({
                   ))}
                 </div>
               </fieldset>
+              {/* Detailed and Grouped only: Conversation headers keep their own purpose line. */}
+              {timelineView !== 'conversation' && <fieldset data-session-ui-tool-titles className="pb-2">
+                <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.toolTitles')}</legend>
+                <div className="flex gap-1" role="radiogroup" aria-label={t('sessionMenu.toolTitles')}>
+                  {(['summary', 'command'] as const).map(mode => (
+                    <button key={mode} type="button" role="radio" aria-checked={toolCardTitles === mode} data-tool-titles={mode}
+                      onClick={() => writeToolCardTitleMode(mode)}
+                      className={`flex-1 rounded px-2 py-1 text-xs ${toolCardTitles === mode ? 'bg-fw-accent text-fw-accent-text' : 'bg-fw-neutral-surface text-fw-text hover:bg-fw-hover dark:bg-fw-surface-raised dark:text-fw-text dark:hover:bg-fw-hover'}`}>
+                      {t(mode === 'summary' ? 'sessionMenu.toolTitles.summary' : 'sessionMenu.toolTitles.command')}
+                    </button>
+                  ))}
+                </div>
+              </fieldset>}
               {timelineView === 'conversation' && <>
                 <button type="button" role="switch" aria-checked={showInterAgentMessages} onClick={() => onShowInterAgentMessagesChange(!showInterAgentMessages)} className={toggleRowClass}>
                   <span>{t('sessionMenu.showInterAgent')}</span>{toggle(showInterAgentMessages)}
