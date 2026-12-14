@@ -1,0 +1,214 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json.Nodes;
+using Foxwarm.Models;
+
+namespace Foxwarm.Tests;
+
+public sealed class SetupModelsRoutesTests
+{
+    private static async Task<(MainHost Host, HttpClient Client, string AdminToken)> StartHostAsync(
+        TempDirectory temp,
+        string? configYaml = null,
+        string? modelsYaml = null
+    )
+    {
+        Directory.CreateDirectory(Path.Combine(temp.Path, "state"));
+        if (configYaml is not null)
+            await File.WriteAllTextAsync(Path.Combine(temp.Path, "state", "config.yaml"), configYaml);
+        if (modelsYaml is not null)
+            await File.WriteAllTextAsync(Path.Combine(temp.Path, "state", "models.yaml"), modelsYaml);
+        var configuration = new ModelConfiguration(
+            HostPaths.ForDataRoot(temp.Path, environment: _ => null)
+        );
+        var settings = (await HttpServerSettings.CaptureAsync(configuration, temp.Path)) with
+        {
+            Port = 0,
+            BindAddress = "127.0.0.1",
+            Address = new("http://127.0.0.1", "", "/", false),
+        };
+        var host = await MainHost.CreateAsync([], configuration, settings);
+        await host.StartAsync();
+        var token = (await File.ReadAllTextAsync(Path.Combine(temp.Path, "state", "token"))).Trim();
+        var client = new HttpClient
+        {
+            BaseAddress = new Uri(host.App.Urls.Single()),
+            Timeout = TimeSpan.FromSeconds(20),
+        };
+        client.DefaultRequestHeaders.Authorization = new("Bearer", token);
+        return (host, client, token);
+    }
+
+    [Fact]
+    public async Task Services_effective_list_and_models_routes_expose_builtin_knowledge_and_redact_secrets()
+    {
+        var sampleRow = KnownModels.Default.Models.First(row =>
+            KnownModels.Default.FindService(row.Service)?.Supports.Length > 0
+        );
+        var sampleService = KnownModels.Default.FindService(sampleRow.Service)!;
+        var secretValue = "sk-super-secret-do-not-echo-9999";
+
+        await using var listPeer = new ScriptedResponsesSequenceServer(
+            1,
+            (_, stream, _) =>
+            {
+                var body = new JsonObject
+                {
+                    ["data"] = new JsonArray(
+                        new JsonObject { ["id"] = sampleRow.Id },
+                        new JsonObject
+                        {
+                            ["id"] = "unlisted-custom-model",
+                            ["context_length"] = 65536,
+                        }
+                    ),
+                };
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "application/json",
+                    Encoding.UTF8.GetBytes(body.ToJsonString())
+                );
+            }
+        );
+
+        using var temp = new TempDirectory();
+        var initialYaml = $$"""
+            default: main/{{sampleRow.Id}}
+            providers:
+              main:
+                service: {{sampleService.Id}}
+                apiKey: {{secretValue}}
+                models:
+                  - {{sampleRow.Id}}
+                  - unlisted-custom-model
+            """;
+        var (host, client, _) = await StartHostAsync(
+            temp,
+            configYaml: """
+                access:
+                  identities:
+                    guest:
+                      token: synthetic-scoped-token
+                      surfaces: { webui: { sessions: [main] } }
+                """,
+            modelsYaml: initialYaml
+        );
+        await using var _ = host;
+        using var __ = client;
+
+        // 1. GET /api/setup/models/services
+        var servicesResponse = await client.GetAsync("/api/setup/models/services");
+        Assert.Equal(HttpStatusCode.OK, servicesResponse.StatusCode);
+        var servicesBody = JsonNode.Parse(await servicesResponse.Content.ReadAsStringAsync())!.AsObject();
+        Assert.True(servicesBody["services"]!.AsArray().Count >= KnownModels.Default.Services.Count);
+        Assert.Equal(KnownModels.Default.Models.Count, servicesBody["models"]!.AsArray().Count);
+        Assert.False(string.IsNullOrWhiteSpace(servicesBody["asOf"]!.GetValue<string>()));
+
+        // 2. POST /api/setup/models/effective (valid draft with redundant setting + relay suggestion)
+        var draftYaml = $$"""
+            default: official/{{sampleRow.Id}}
+            providers:
+              official:
+                service: {{sampleService.Id}}
+                apiKey: {{secretValue}}
+                models:
+                  - id: {{sampleRow.Id}}
+                    contextLimit: {{sampleRow.Settings.ContextLimit}}
+              relay:
+                providerType: {{sampleService.ProviderType}}
+                baseUrl: https://relay.example/v1
+                apiKey: {{secretValue}}
+                models:
+                  - {{sampleRow.Id}}
+            """;
+        var effectiveResponse = await client.PostAsJsonAsync(
+            "/api/setup/models/effective",
+            new { yaml = draftYaml }
+        );
+        Assert.Equal(HttpStatusCode.OK, effectiveResponse.StatusCode);
+        var effectiveRaw = await effectiveResponse.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretValue, effectiveRaw, StringComparison.Ordinal);
+        var effective = JsonNode.Parse(effectiveRaw)!.AsObject();
+        Assert.Equal($"official/{sampleRow.Id}", effective["defaultKey"]!.GetValue<string>());
+        Assert.Equal(sampleService.Id, effective["providers"]!["official"]!["service"]!.GetValue<string>());
+        Assert.True(effective["providers"]!["official"]!["hasKey"]!.GetValue<bool>());
+
+        var officialLeaf = effective["models"]!
+            .AsArray()
+            .Select(n => n!.AsObject())
+            .Single(m => m["key"]!.GetValue<string>() == $"official/{sampleRow.Id}");
+        Assert.Equal(sampleRow.Name, officialLeaf["displayName"]!.GetValue<string>());
+        Assert.Equal("exact", officialLeaf["match"]!["step"]!.GetValue<string>());
+        Assert.Equal("model", officialLeaf["fields"]!["contextLimit"]!["source"]!.GetValue<string>());
+        Assert.Contains(
+            effective["redundant"]!.AsArray().Select(n => n!.AsObject()),
+            r =>
+                r["providerKey"]!.GetValue<string>() == "official"
+                && r["field"]!.GetValue<string>() == "contextLimit"
+        );
+
+        var relayLeaf = effective["models"]!
+            .AsArray()
+            .Select(n => n!.AsObject())
+            .Single(m => m["key"]!.GetValue<string>() == $"relay/{sampleRow.Id}");
+        Assert.NotEmpty(relayLeaf["suggestions"]!.AsArray());
+
+        // Active saved file was NOT mutated by effective preview.
+        Assert.Equal(initialYaml, await File.ReadAllTextAsync(Path.Combine(temp.Path, "state", "models.yaml")));
+
+        // 3. POST /api/setup/models/effective with invalid YAML returns 400 and never leaks key.
+        var badYaml = $"providers:\n  bad:\n    service: unknown-svc\n    apiKey: {secretValue}\n    models: [m]\n";
+        var badResponse = await client.PostAsJsonAsync("/api/setup/models/effective", new { yaml = badYaml });
+        Assert.Equal(HttpStatusCode.BadRequest, badResponse.StatusCode);
+        var badText = await badResponse.Content.ReadAsStringAsync();
+        Assert.DoesNotContain(secretValue, badText, StringComparison.Ordinal);
+
+        // 4. POST /api/setup/models/list attaches matched known row facts while preserving declared limits.
+        var listResponse = await client.PostAsJsonAsync(
+            "/api/setup/models/list",
+            new
+            {
+                providerType = "openai-completions",
+                baseUrl = listPeer.BaseUri.ToString(),
+                apiKey = "list-key",
+            }
+        );
+        Assert.Equal(HttpStatusCode.OK, listResponse.StatusCode);
+        var listed = JsonNode.Parse(await listResponse.Content.ReadAsStringAsync())!["models"]!.AsArray();
+        var knownListed = listed.Select(n => n!.AsObject()).Single(m => m["id"]!.GetValue<string>() == sampleRow.Id);
+        Assert.Equal(sampleRow.Name, knownListed["known"]!["name"]!.GetValue<string>());
+        Assert.Equal("exact", knownListed["known"]!["step"]!.GetValue<string>());
+        var unknownListed = listed
+            .Select(n => n!.AsObject())
+            .Single(m => m["id"]!.GetValue<string>() == "unlisted-custom-model");
+        Assert.Equal(65536, unknownListed["contextLimit"]!.GetValue<long>());
+        Assert.Null(unknownListed["known"]);
+
+        // 5. GET /api/models includes displayName for known models and null for unknown models.
+        var modelsResponse = await client.GetAsync("/api/models");
+        Assert.Equal(HttpStatusCode.OK, modelsResponse.StatusCode);
+        var catalogModels = JsonNode.Parse(await modelsResponse.Content.ReadAsStringAsync())!["models"]!.AsArray();
+        var knownApiModel = catalogModels
+            .Select(n => n!.AsObject())
+            .Single(m => m["key"]!.GetValue<string>() == $"main/{sampleRow.Id}");
+        Assert.Equal(sampleRow.Name, knownApiModel["displayName"]!.GetValue<string>());
+        var unknownApiModel = catalogModels
+            .Select(n => n!.AsObject())
+            .Single(m => m["key"]!.GetValue<string>() == "main/unlisted-custom-model");
+        Assert.Null(unknownApiModel["displayName"]);
+
+        // 6. Scoped identity cannot reach Setup routes.
+        using var scopedClient = new HttpClient { BaseAddress = client.BaseAddress };
+        scopedClient.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-scoped-token");
+        Assert.Equal(
+            HttpStatusCode.Forbidden,
+            (await scopedClient.GetAsync("/api/setup/models/services")).StatusCode
+        );
+        Assert.Equal(
+            HttpStatusCode.Forbidden,
+            (await scopedClient.PostAsJsonAsync("/api/setup/models/effective", new { yaml = draftYaml })).StatusCode
+        );
+    }
+}
