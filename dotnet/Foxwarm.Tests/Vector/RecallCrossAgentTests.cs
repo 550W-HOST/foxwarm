@@ -177,9 +177,143 @@ public sealed class RecallCrossAgentTests
         );
         var structured = await Structured(w, Search("beta"));
         Assert.Empty(structured["items"]!.AsArray());
-        // Every Agent admits any source that still resolves canonically.
+        // Every Agent admits any source that still resolves canonically, and names it by its
+        // current canonical Session ID rather than the one its dense rows stored.
         var every = await Structured(w, Search("*"));
         Assert.Contains("violet beta marker", every.ToJsonString());
+        var moved = Assert.Single(
+            every["items"]!.AsArray(),
+            item => item!.ToJsonString().Contains("violet beta marker")
+        )!;
+        Assert.Equal("gamma/moved", moved["sessionId"]!.GetValue<string>());
+        Assert.Equal("gamma/moved", moved["locator"]!["sessionId"]!.GetValue<string>());
+        var text = (await Recall(w, Search("*"))).ToJsonString();
+        Assert.Contains("gamma/moved", text);
+        Assert.DoesNotContain("beta/source", text);
+    }
+
+    [Fact]
+    public async Task An_agentName_is_used_as_written()
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        var w = await SeedAsync(f);
+        await using var manager = w.Manager;
+        // Policy compares the raw argument; a padded name must not reach the Agent it names.
+        await manager.SetAgentRulesAsync(
+            "alpha",
+            JsonNode
+                .Parse(
+                    """
+                    [
+                      {"id": "no-beta", "action": "deny", "tool": {"source": "builtin", "name": "recall"}, "args": {"agentName": "beta"}},
+                      {"id": "no-every", "action": "deny", "tool": {"source": "builtin", "name": "recall"}, "args": {"agentName": "*"}}
+                    ]
+                    """
+                )!
+                .AsArray()
+        );
+        Assert.Contains("no-beta", Error(await Recall(w, Search("beta"))));
+        Assert.Contains("no-every", Error(await Recall(w, Search("*"))));
+        foreach (var padded in new[] { " beta", "beta ", "beta\n", " *", "* " })
+        {
+            var result = await Recall(w, Search(padded));
+            Assert.Contains("agentName must be an Agent name", Error(result));
+            Assert.DoesNotContain("violet beta marker", result.ToJsonString());
+        }
+    }
+
+    private static async Task<bool> PermitsArchive(
+        SessionManager manager,
+        SessionOwner caller,
+        string sessionId
+    )
+    {
+        try
+        {
+            await manager.AuthorizeToolAsync(
+                caller,
+                new ResolvedTool(
+                    "get_archived_messages",
+                    "builtin",
+                    "get_archived_messages",
+                    new JsonObject { ["sessionId"] = sessionId }
+                ),
+                null,
+                CancellationToken.None
+            );
+            return true;
+        }
+        catch (ToolAuthorizationDeniedException)
+        {
+            return false;
+        }
+    }
+
+    [Fact]
+    public async Task A_moved_then_deleted_Archive_belongs_to_the_Agent_it_was_moved_to()
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        var w = await SeedAsync(f);
+        await using var manager = w.Manager;
+        var kept = await manager.CreateNamedAsync("alpha", "kept", null, null);
+        var leaving = await manager.CreateNamedAsync("alpha", "leaving", null, null);
+        await ForkClearLifecycleTests.AppendAsync(kept, VectorFixture.Message("kept history"));
+        await ForkClearLifecycleTests.AppendAsync(
+            leaving,
+            VectorFixture.Message("leaving history")
+        );
+        var keptId = kept.Id;
+        var oldId = leaving.Id;
+        await manager.MoveIdentityAsync(
+            w.Caller,
+            new JsonObject
+            {
+                ["sessionId"] = leaving.Id,
+                ["newAgentName"] = "beta",
+                ["newSessionId"] = "arrived",
+            }
+        );
+        await manager.DeleteAsync(keptId);
+        await manager.DeleteAsync(leaving.Id);
+        Assert.Null(manager.Catalog.Get("beta/arrived"));
+        Assert.Equal("beta/arrived", manager.ArchiveReader(oldId).CanonicalSessionId);
+
+        await manager.SetAgentRulesAsync(
+            "alpha",
+            JsonNode
+                .Parse(
+                    """
+                    [
+                      {"id": "own-archives", "action": "allow", "tool": {"source": "builtin", "name": "get_archived_messages"},
+                       "args": {"sessionId": {"session": {"sameAgent": true}}}},
+                      {"id": "no-archives", "action": "deny", "tool": {"source": "builtin", "name": "get_archived_messages"}}
+                    ]
+                    """
+                )!
+                .AsArray()
+        );
+        // Never-moved deleted history stays with its own Agent; the moved Archive does not.
+        Assert.True(await PermitsArchive(manager, w.Caller, keptId));
+        Assert.False(await PermitsArchive(manager, w.Caller, oldId));
+        Assert.False(await PermitsArchive(manager, w.Caller, "beta/arrived"));
+
+        await manager.SetAgentRulesAsync(
+            "alpha",
+            JsonNode
+                .Parse(
+                    """
+                    [
+                      {"id": "beta-archives", "action": "allow", "tool": {"source": "builtin", "name": "get_archived_messages"},
+                       "args": {"sessionId": {"session": {"agent": "beta"}}}},
+                      {"id": "no-archives", "action": "deny", "tool": {"source": "builtin", "name": "get_archived_messages"}}
+                    ]
+                    """
+                )!
+                .AsArray()
+        );
+        Assert.True(await PermitsArchive(manager, w.Caller, oldId));
+        Assert.True(await PermitsArchive(manager, w.Caller, "beta/arrived"));
+        Assert.False(await PermitsArchive(manager, w.Caller, keptId));
     }
 
     [Fact]

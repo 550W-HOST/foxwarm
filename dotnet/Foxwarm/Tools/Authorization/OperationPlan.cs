@@ -498,12 +498,12 @@ internal sealed partial record OperationPlan(
                 case "channel":
                     return Foxwarm.Channels.ChannelRegistry.FileDeliveryTarget(args).Length > 0;
                 case "agent-scope":
-                    return Text("sessionId") is null
-                        && Text("vector_query") is not null
-                        && (
-                            SessionWait.Text(args["scope"]) != "current-session"
-                            || args.ContainsKey("agentName")
-                        );
+                    // Like the recall Session-target resolver: naming an Agent is always a search
+                    // of that Agent (the handler refuses it with anything narrower).
+                    return args.ContainsKey("agentName")
+                        || Text("sessionId") is null
+                            && Text("vector_query") is not null
+                            && SessionWait.Text(args["scope"]) != "current-session";
                 case "default-cwd-probe":
                     if (Action != "select")
                         return false;

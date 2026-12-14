@@ -61,7 +61,7 @@ An operation rule may use these selectors:
 - the caller selectors `agent`, `session` and `externalId`, on the global policy only, as today;
 - `node`: the existing Node selector;
 - `path`: `within` or `notWithin`, over the op's single path;
-- `targetSession` and `parent`: `{session: {self|sameAgent|relation}}` or `{id: [...]}`;
+- `targetSession` and `parent`: `{session: {self|sameAgent|agent|relation}}` or `{id: [...]}`;
 - `targetAgent`: `{self}`, `{descendant}` or `{id: [...]}`;
 - `task`: `{owned}` or `{created}`;
 - `channel`, `secret` (`anyOf`, `owned`), `mcp` (`server`, `tool`), `nodeTool`, `model`;

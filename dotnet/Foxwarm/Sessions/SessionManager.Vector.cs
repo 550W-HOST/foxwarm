@@ -111,13 +111,17 @@ internal sealed partial class SessionManager
     // The every-Agent value of recall's agentName.
     internal const string AllAgents = "*";
 
-    // Argument combinations of semantic recall, checked before authorization so a refused shape
-    // never reaches policy. Whether a named Agent exists is checked after authorization.
+    // Argument combinations of semantic recall, checked by the handler before it searches.
+    // Policy compares the raw agentName, so it is used exactly as written: surrounding
+    // whitespace is refused rather than trimmed into a different Agent.
     internal static void ValidateVectorScopeArguments(JsonObject args)
     {
         if (!args.ContainsKey("agentName"))
             return;
-        if (SessionWait.Text(args["agentName"]) is not string agent || agent.Trim().Length == 0)
+        if (
+            SessionWait.Text(args["agentName"]) is not string agent
+            || agent != AllAgents && !SessionIdentity.IsValidAgent(agent)
+        )
             throw new InvalidDataException(
                 "agentName must be an Agent name, or * for every Agent."
             );
@@ -144,7 +148,7 @@ internal sealed partial class SessionManager
         var scope = SessionWait.Text(args["scope"]) ?? "current-agent";
         if (scope is not ("current-session" or "current-agent"))
             throw new InvalidDataException("scope must be current-session or current-agent.");
-        if (SessionWait.Text(args["agentName"])?.Trim() is { } agent && agent != source.Agent)
+        if (SessionWait.Text(args["agentName"]) is { } agent && agent != source.Agent)
         {
             if (agent == AllAgents)
                 return (new(), "all-agents", null);

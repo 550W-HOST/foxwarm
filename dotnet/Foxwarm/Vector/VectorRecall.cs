@@ -216,7 +216,12 @@ internal static class VectorRecall
                     );
                 continue;
             }
-            var readId = bounded && resolvedSessionId is not null ? resolvedSessionId : sourceId;
+            // Reloaded, shown and named under the source's current canonical identity, not the
+            // ID its dense row stored before a rename or move, so drill-down hints open it.
+            var readId =
+                bounded && resolvedSessionId is not null
+                    ? resolvedSessionId
+                    : archiveReader(sourceId).CanonicalSessionId;
             if (strict && hit["compatibility"] is JsonObject compatibility)
             {
                 // This source was already unavailable when the filtered window was made.
@@ -285,7 +290,7 @@ internal static class VectorRecall
                     );
                     item = own with
                     {
-                        Heading = $"[vector source session:{sourceId}] " + own.Heading,
+                        Heading = $"[vector source session:{readId}] " + own.Heading,
                         Navigation = placement is null ? null : "[" + placement.Full + "]",
                         CompactNavigation = placement is null
                             ? null
@@ -430,7 +435,7 @@ internal static class VectorRecall
                     if (key.Length == 0)
                         key = $"vector:raw:{sourceId}:{rawRange.First}-{rawRange.Last}";
                     item = new(
-                        $"[vector source session:{sourceId}; full hit msg#{rawRange.First}-{rawRange.Last}; selected msg#{window.FirstSeq}-{window.LastSeq}; omitted {window.OmittedCount} message(s)]",
+                        $"[vector source session:{readId}; full hit msg#{rawRange.First}-{rawRange.Last}; selected msg#{window.FirstSeq}-{window.LastSeq}; omitted {window.OmittedCount} message(s)]",
                         string.Join(
                             "\n\n",
                             renderer
@@ -526,7 +531,7 @@ internal static class VectorRecall
                 var label = range is { } fallbackRange
                     ? $"msg#{fallbackRange.First}-{fallbackRange.Last}"
                     : "seq:" + Text(hit["seq"]);
-                item = new($"[vector source session:{sourceId} {label}]", text, text, null);
+                item = new($"[vector source session:{readId} {label}]", text, text, null);
                 source = new()
                 {
                     ["key"] = key,
