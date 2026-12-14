@@ -502,6 +502,7 @@ internal sealed partial class SessionManager
         lock (presentationGate)
             if (localVisible.Remove(id))
                 volatileSequence++;
+        Overview.SessionChanged(id);
         owner.NotifyDeleted();
         Changed?.Invoke(new(id, SessionEventKind.Deleted, null));
         waitLiveness.Transition(id);

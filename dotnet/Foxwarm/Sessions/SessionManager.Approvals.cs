@@ -208,17 +208,7 @@ internal sealed partial class SessionManager
             owner,
             new("approval", id, ChannelApprovalText(required, record), ApprovalChoices)
         );
-        var asking = rules.OfType<JsonObject>().FirstOrDefault();
-        Overview.ApprovalRequested(
-            owner.Id,
-            id,
-            resolved.Source,
-            resolved.Name,
-            resolved.Server,
-            resolved.ExecutionNode,
-            SessionWait.Text(asking?["layer"]),
-            SessionWait.Text(asking?["id"])
-        );
+        Overview.ApprovalRequested(owner.Id, id, resolved, rules);
         return new(
             id,
             required.Checks.Select(check => check.Fingerprint).ToHashSet(StringComparer.Ordinal),

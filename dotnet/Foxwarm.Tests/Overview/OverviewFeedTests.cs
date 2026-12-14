@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 using Foxwarm.Overview;
+using Foxwarm.Tools;
 
 namespace Foxwarm.Tests;
 
@@ -309,8 +310,13 @@ public sealed class OverviewFeedTests
     [Fact]
     public async Task Unwatched_hooks_only_count_without_allocating()
     {
-        await using var feed = new OverviewFeed(Sources());
+        // One minute throughout: the first count of a new minute allocates its bucket.
+        await using var feed = new OverviewFeed(Sources(), monotonicClock: () => 0);
         Assert.False(feed.Active);
+        // What the tool-path call sites pass: references they already hold.
+        var resolved = new ResolvedTool("write", "node", "write", new JsonObject(), null, "master");
+        var rules = new JsonArray(new JsonObject { ["layer"] = "global", ["id"] = "ask" });
+        JsonNode result = new JsonObject { ["ok"] = true };
         void Round()
         {
             var model = feed.ModelAttemptStarted(
@@ -342,6 +348,9 @@ public sealed class OverviewFeedTests
             feed.MessageDelivered("main/b", "main/a", null, null);
             feed.SessionChanged("main/a");
             feed.TopologyChanged();
+            feed.ToolDenied("main/a", resolved, null);
+            feed.ApprovalRequested("main/a", "ap-2", resolved, rules);
+            feed.ToolEnded(0, result);
         }
         for (var index = 0; index < 1000; index++)
             Round();
@@ -355,13 +364,14 @@ public sealed class OverviewFeedTests
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
         Assert.Equal(0, allocated);
         Assert.Equal(0, feed.QueuedSignals);
-        // Twelve hooks per round; a generous bound for a loaded test machine.
-        var perHook = clock.Elapsed.TotalNanoseconds / (rounds * 12.0);
+        // Fifteen hooks per round; a generous bound for a loaded test machine.
+        var perHook = clock.Elapsed.TotalNanoseconds / (rounds * 15.0);
         Assert.True(perHook < 1000, $"An unwatched hook took {perHook:F1} ns on average.");
         var counts = feed.Counters.Snapshot();
         Assert.Equal(rounds + 1000, counts["modelRequests"]!.GetValue<long>());
         Assert.Equal(rounds + 1000, counts["providerErrors"]!.GetValue<long>());
-        Assert.Equal(rounds + 1000, counts["denied"]!.GetValue<long>());
+        Assert.Equal(2 * (rounds + 1000), counts["denied"]!.GetValue<long>());
+        Assert.Equal(2 * (rounds + 1000), counts["asked"]!.GetValue<long>());
         Assert.Equal(rounds + 1000, counts["messages"]!.GetValue<long>());
     }
 
@@ -384,6 +394,65 @@ public sealed class OverviewFeedTests
         var snapshot = await next.TypeAsync("overview-snapshot");
         Assert.Empty(snapshot["inFlight"]!["tools"]!.AsArray());
         Assert.Equal(2, snapshot["counters"]!["toolCalls"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task A_new_subscriber_keeps_its_records_across_the_previous_reset()
+    {
+        await using var feed = new OverviewFeed(Sources(), TimeSpan.FromMilliseconds(5));
+        for (var round = 0; round < 200; round++)
+        {
+            var first = new OverviewSink();
+            var subscription = first.Subscribe(feed, "first-" + round);
+            await first.TypeAsync("overview-snapshot");
+            subscription.Dispose();
+            // The pump may run the reset before or after these records are queued.
+            var next = new OverviewSink();
+            using var again = next.Subscribe(feed, "next-" + round);
+            var tool = feed.ToolStarted("main/a", "node", "exec", null, "master", false, false);
+            feed.ToolEnded(tool, ok: true);
+            bool Named(JsonNode? value) => value?["id"]?.GetValue<long>() == tool;
+            // The call reaches the subscriber either finished in its snapshot's recent flows or
+            // as events: never as an end alone.
+            var settled = await next.WaitAsync(frame =>
+                (frame["recent"] as JsonArray ?? []).Any(Named)
+                || (frame["events"] as JsonArray ?? []).Any(value =>
+                    Named(value) && value!["phase"]?.GetValue<string>() == "end"
+                )
+            );
+            if (settled["type"]!.GetValue<string>() == "overview-delta")
+                Assert.True(
+                    next.Of("overview-snapshot")
+                        .Any(frame => frame["inFlight"]!["tools"]!.AsArray().Any(Named))
+                        || next.Events()
+                            .Any(value =>
+                                Named(value) && value["phase"]?.GetValue<string>() == "start"
+                            ),
+                    $"Round {round}: the end arrived without its start."
+                );
+        }
+    }
+
+    [Fact]
+    public async Task Ends_and_first_outputs_without_a_known_start_are_dropped()
+    {
+        await using var feed = new OverviewFeed(Sources(), TimeSpan.FromMilliseconds(20));
+        // Started before anyone watched: unwatched starts have no feed ID, so their ends name
+        // IDs this view never saw.
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(feed);
+        await sink.TypeAsync("overview-snapshot");
+        feed.ModelFirstToken(4242);
+        feed.ModelAttemptEnded(4242, "ok");
+        feed.ToolEnded(4243, ok: true);
+        feed.ApprovalSettled("main/a", "never-asked", "approved");
+        var marker = feed.ToolStarted("main/a", "node", "exec", null, "master", false, false);
+        var events = await sink.EventsAsync(events => events.Length > 0);
+        Assert.Equal(["tool/start"], events.Select(value => $"{value["kind"]}/{value["phase"]}"));
+        Assert.Equal(marker, events[0]["id"]!.GetValue<long>());
+        var late = new OverviewSink();
+        using (late.Subscribe(feed, "late"))
+            Assert.Empty((await late.TypeAsync("overview-snapshot"))["recent"]!.AsArray());
     }
 
     [Fact]

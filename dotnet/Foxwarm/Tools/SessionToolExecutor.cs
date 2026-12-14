@@ -39,41 +39,8 @@ internal sealed partial class SessionToolExecutor(
         JsonObject? target = null
     )
     {
-        AuthorizationAssessment? denied = null;
-        try
-        {
-            await AuthorizeGateAsync(resolved, token, target, assessment => denied = assessment);
-        }
-        // Approvals reach Overview when they are requested and settled; every other refusal here
-        // is a denial, named by its rule when the call's own check denied.
-        catch (ToolAuthorizationDeniedException error)
-            when (error is not (ToolApprovalOutcomeException or ToolApprovalRequiredException))
-        {
-            var layer = denied?.Layers.FirstOrDefault(layer =>
-                layer.Decision.Effect == ToolAuthorizationEffect.Deny
-            );
-            sessions.Overview.ToolDenied(
-                hosted.Id,
-                resolved.Source,
-                resolved.Name,
-                resolved.Server,
-                resolved.ExecutionNode,
-                layer is null ? null
-                : layer.Layer is null ? "global"
-                : "agent:" + layer.Layer,
-                layer is null ? null : SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction"
-            );
-            throw;
-        }
-    }
-
-    private async Task AuthorizeGateAsync(
-        ResolvedTool resolved,
-        CancellationToken token,
-        JsonObject? target,
-        Action<AuthorizationAssessment> denied
-    )
-    {
+        // The call's last assessment, for the Overview denial's rule.
+        AuthorizationAssessment? observed = null;
         void RequireRuntime()
         {
             if (
@@ -121,17 +88,19 @@ internal sealed partial class SessionToolExecutor(
                     token,
                     observe: assessment =>
                     {
-                        if (
-                            assessment.Layers.Any(layer =>
-                                layer.Decision.Effect == ToolAuthorizationEffect.Deny
-                            )
-                        )
-                            denied(assessment);
+                        observed = assessment;
                         if (target is not null)
                             target["rules"] = RuleRecord(assessment);
                     }
                 );
                 break;
+            }
+            // Approvals reach Overview when they are requested and settled.
+            catch (ToolAuthorizationDeniedException error)
+                when (error is not (ToolApprovalOutcomeException or ToolApprovalRequiredException))
+            {
+                sessions.Overview.ToolDenied(hosted.Id, resolved, observed);
+                throw;
             }
             // Each stage is requested once, inputs before the call. An ask the re-check after an
             // approval finds in that stage or an earlier one is a changed request, which fails
@@ -963,22 +932,12 @@ internal sealed partial class SessionToolExecutor(
                 approvalScope.Dispatched = true;
             var runtimeLease =
                 Programmatic || unattended ? null : hosted.BeginTool(ToolRuntime(resolved));
-            var overviewTool = sessions.Overview.ToolStarted(
-                hosted.Id,
-                resolved.Source,
-                resolved.Name,
-                resolved.Server,
-                resolved.ExecutionNode,
-                ToolApprovalScope.Current is { } approved
-                    && ReferenceEquals(approved.Owner, hosted)
-                    && approved.Grants.Count > 0,
-                Programmatic
-            );
-            var overviewOk = false;
+            var overviewTool = sessions.Overview.ToolStarted(hosted, resolved, Programmatic);
+            JsonNode? overviewResult = null;
             try
             {
                 var result = await registry.ExecuteAsync(resolved, this, cancellationToken);
-                overviewOk = ToolFailure.Message(result) is null;
+                overviewResult = result;
                 // The approver's note reaches the model beside the result; native ToolScript
                 // values are never altered.
                 if (
@@ -999,7 +958,7 @@ internal sealed partial class SessionToolExecutor(
                     current.Timing = current.RecordTiming();
                 if (runtimeLease is not null)
                     hosted.EndTool(runtimeLease);
-                sessions.Overview.ToolEnded(overviewTool, overviewOk);
+                sessions.Overview.ToolEnded(overviewTool, overviewResult);
             }
         }
         catch (TaskError error)

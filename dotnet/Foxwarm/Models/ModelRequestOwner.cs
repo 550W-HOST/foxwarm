@@ -214,8 +214,24 @@ internal sealed class ModelRequestOwner(
         Task manifestCompletion = Task.CompletedTask;
         var interaction = diagnostics?.Begin(journalIteration);
         bool? redactionRequired = null;
-        // The Overview flight of the attempt in progress; 0 when none or unwatched.
+        // The attempt in progress was reported to Overview (counted, and a flight when watched);
+        // its end is reported once. Attempts that never reached the prepared stage aren't.
+        var overviewOpen = false;
         long overviewFlight = 0;
+        void OverviewEnded(
+            string outcome,
+            string? status = null,
+            string? errorKind = null,
+            bool retry = false,
+            bool cooldown = false
+        )
+        {
+            if (!overviewOpen)
+                return;
+            overviewOpen = false;
+            Overview!.ModelAttemptEnded(overviewFlight, outcome, status, errorKind, retry, cooldown);
+            overviewFlight = 0;
+        }
         try
         {
             for (var attempt = 1; attempt <= maxAttempts; attempt++)
@@ -500,7 +516,9 @@ internal sealed class ModelRequestOwner(
                         // A cancelled plan still records its durable start/abort, without a new notice.
                         if (!cancellationToken.IsCancellationRequested)
                             beginAttempt?.Invoke();
-                        if (overviewFlight == 0 && Overview is { } overview)
+                        if (!overviewOpen && Overview is { } overview)
+                        {
+                            overviewOpen = true;
                             overviewFlight = overview.ModelAttemptStarted(
                                 sessionId,
                                 journalPurpose,
@@ -510,6 +528,7 @@ internal sealed class ModelRequestOwner(
                                 leaf.ProviderKey,
                                 attempt
                             );
+                        }
                         if (journal is not null && currentJournalRequestId is not null)
                             await JournalAttemptStartAsync(
                                     journal,
@@ -741,19 +760,29 @@ internal sealed class ModelRequestOwner(
                         throw new ModelPreparationException(error.Message, error);
                     }
                 }
-                var firstToken = false;
+                var firstOutput = false;
                 var service = ConfiguredModelRequests.CreatePreparedService(
                     http,
                     leaf,
                     options,
                     providerCache,
-                    progress is null || Overview is not { } feed
+                    // Only a watched attempt reports its first output: the first text, reasoning
+                    // or tool call, not an empty output item.
+                    progress is null || Overview is not { Active: true } feed
                         ? progress
                         : (id, value) =>
                         {
-                            if (!firstToken && overviewFlight != 0)
+                            if (
+                                !firstOutput
+                                && overviewFlight != 0
+                                && (
+                                    value.Text.Length > 0
+                                    || value.Reasoning.Length > 0
+                                    || value.ToolCalls.Count > 0
+                                )
+                            )
                             {
-                                firstToken = true;
+                                firstOutput = true;
                                 feed.ModelFirstToken(overviewFlight);
                             }
                             progress(id, value);
@@ -775,8 +804,7 @@ internal sealed class ModelRequestOwner(
                     result = await SettleAsync(result);
                     if (request is not null)
                         routing.Success(request, leaf.Key);
-                    Overview?.ModelAttemptEnded(overviewFlight, "ok");
-                    overviewFlight = 0;
+                    OverviewEnded("ok");
                     succeeded = true;
                     return result;
                 }
@@ -881,14 +909,7 @@ internal sealed class ModelRequestOwner(
                     journalAttempt = 0;
                     if (attempt == maxAttempts)
                         maxAttempts++;
-                    Overview?.ModelAttemptEnded(
-                        overviewFlight,
-                        "error",
-                        failure.Status,
-                        failure.Kind,
-                        retry: true
-                    );
-                    overviewFlight = 0;
+                    OverviewEnded("error", failure.Status, failure.Kind, retry: true);
                     continue;
                 }
                 // Key, access and model-ID rejections do not improve by repeating the same
@@ -917,15 +938,13 @@ internal sealed class ModelRequestOwner(
                     || terminalTarget
                     || attempt == maxAttempts
                     || cause is not null && !failsOver;
-                Overview?.ModelAttemptEnded(
-                    overviewFlight,
+                OverviewEnded(
                     "error",
                     failure.Status,
                     failure.Kind,
                     retry: !final,
                     cooldown: routed?.EnteredCooldown == true
                 );
-                overviewFlight = 0;
                 var reason =
                     ModelAttemptFailure.Summary(
                         ConfiguredModelRequests.SafeReason(failure.Message, leaf)
@@ -1015,11 +1034,9 @@ internal sealed class ModelRequestOwner(
         }
         catch (Exception preparationOrRequestError)
         {
-            if (overviewFlight != 0)
-                Overview?.ModelAttemptEnded(
-                    overviewFlight,
-                    preparationOrRequestError is OperationCanceledException ? "abort" : "error"
-                );
+            OverviewEnded(
+                preparationOrRequestError is OperationCanceledException ? "abort" : "error"
+            );
             if (interaction is not null)
                 await interaction.MoveToErrorAsync().ConfigureAwait(false);
             // Local preparation can fail before the accepted manifest settles. Resolve it before returning.

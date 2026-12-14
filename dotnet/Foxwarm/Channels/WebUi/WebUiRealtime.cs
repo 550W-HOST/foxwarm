@@ -271,6 +271,10 @@ internal sealed class WebUiRealtime(SessionRuntime runtime, WebUiLogFile? logs =
                     {
                         lock (gate)
                         {
+                            // Cleanup cancels the lifetime before it takes the gate to stop the
+                            // topics, so a send that completes after it must not start one.
+                            if (lifetime.IsCancellationRequested)
+                                continue;
                             if (
                                 item.Revision == revision
                                 && requestedLogs is { } request

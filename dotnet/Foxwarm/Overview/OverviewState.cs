@@ -111,9 +111,12 @@ internal sealed class OverviewState
                 Touch(value.SessionId);
                 return;
             }
+            // A first output or end whose start this view never saw (it started before anyone
+            // watched, or before a reset) is dropped: clients only see flights they can draw.
             case OverviewFeed.FirstToken value:
-                if (attempts.TryGetValue(value.Id, out var streaming))
-                    streaming["firstAt"] = value.At;
+                if (!attempts.TryGetValue(value.Id, out var streaming))
+                    return;
+                streaming["firstAt"] = value.At;
                 events.Add(
                     new JsonObject
                     {
@@ -145,8 +148,9 @@ internal sealed class OverviewState
                     end["cooldown"] = true;
                     CooldownsDirty = true;
                 }
-                if (attempts.Remove(value.Id, out var started))
-                    Remember(Finished(started, end));
+                if (!attempts.Remove(value.Id, out var started))
+                    return;
+                Remember(Finished(started, end));
                 events.Add(end);
                 return;
             }
@@ -178,8 +182,9 @@ internal sealed class OverviewState
                     ["ok"] = value.Ok,
                     ["at"] = value.At,
                 };
-                if (tools.Remove(value.Id, out var started))
-                    Remember(Finished(started, end));
+                if (!tools.Remove(value.Id, out var started))
+                    return;
+                Remember(Finished(started, end));
                 events.Add(end);
                 return;
             }
@@ -228,10 +233,11 @@ internal sealed class OverviewState
                     ["status"] = value.Status,
                     ["at"] = value.At,
                 };
-                if (asks.Remove(value.ApprovalId, out var started))
-                    Remember(Finished(started, end));
-                events.Add(end);
                 Touch(value.SessionId);
+                if (!asks.Remove(value.ApprovalId, out var started))
+                    return;
+                Remember(Finished(started, end));
+                events.Add(end);
                 return;
             }
             case OverviewFeed.Input value:

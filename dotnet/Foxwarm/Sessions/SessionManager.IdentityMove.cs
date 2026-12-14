@@ -144,6 +144,8 @@ internal sealed partial class SessionManager
             if (localVisible.Remove(previous))
                 volatileSequence++;
         }
+        // The old ID's Overview row leaves; the new one is marked by the owner's next change.
+        Overview.SessionChanged(previous);
     }
 
     internal Task<JsonObject> MoveIdentityAsync(

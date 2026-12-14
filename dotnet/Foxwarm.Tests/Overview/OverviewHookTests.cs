@@ -130,6 +130,85 @@ public sealed class OverviewHookTests
     }
 
     [Fact]
+    public async Task Unwatched_call_sites_count_without_recording_or_allocating()
+    {
+        await using var f = await ScriptFixture.Create();
+        await f.Manager.Authorization.InstallAsync(
+            Encoding.UTF8.GetBytes(
+                """
+                version: 1
+                rules:
+                  - id: no-edit
+                    action: deny
+                    tool: {source: node, name: edit}
+                """
+            ),
+            CancellationToken.None
+        );
+        var feed = f.Manager.Overview;
+        Assert.False(feed.Active);
+        var read = await Call(f, "call-read", "read", new JsonObject { ["filePath"] = "x.txt" });
+        var edit = await Call(
+            f,
+            "call-edit",
+            "edit",
+            new JsonObject
+            {
+                ["filePath"] = "x.txt",
+                ["oldText"] = "a",
+                ["newText"] = "b",
+            }
+        );
+        Assert.NotNull(edit.Response!["error"]);
+        Assert.Equal(0, feed.QueuedSignals);
+        var counters = feed.Counters.Snapshot();
+        Assert.Equal(1, counters["toolCalls"]!.GetValue<long>());
+        Assert.Equal(1, counters["denied"]!.GetValue<long>());
+        // The dispatch call sites are these calls, with the references they already hold.
+        var resolved = new ResolvedTool("read", "node", "read", new JsonObject());
+        JsonNode result = read.Response!;
+        for (var index = 0; index < 1000; index++)
+            feed.ToolEnded(feed.ToolStarted(f.Owner, resolved, false), result);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        for (var index = 0; index < 10_000; index++)
+        {
+            feed.ToolEnded(feed.ToolStarted(f.Owner, resolved, false), result);
+            feed.ToolDenied(f.Owner.Id, resolved, null);
+        }
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        // A minute boundary during the loop allocates one counter bucket.
+        Assert.True(allocated < 256, $"Unwatched call sites allocated {allocated} bytes.");
+        Assert.Equal(0, feed.QueuedSignals);
+    }
+
+    [Fact]
+    public async Task Moved_and_deleted_Sessions_leave_the_active_rows()
+    {
+        await using var f = await ScriptFixture.Create();
+        var peer = await f.Manager.CreateNamedAsync("main", "peer", null, null);
+        var sink = new OverviewSink();
+        using var subscription = sink.Subscribe(f.Manager.Overview);
+        await sink.TypeAsync("overview-snapshot");
+        bool Row(JsonObject frame, string id, bool active) =>
+            (frame["sessions"] as JsonArray ?? [])
+                .OfType<JsonObject>()
+                .Any(row =>
+                    row["id"]!.GetValue<string>() == id && row["active"]!.GetValue<bool>() == active
+                );
+        // Queued input keeps the Session active without running a turn.
+        await f.Manager.SendAsync(f.Owner, peer.Id, "queued", trigger: false);
+        var original = peer.Id;
+        await sink.WaitAsync(frame => Row(frame, original, true));
+        await f.Manager.MoveIdentityAsync(peer, new JsonObject { ["newSessionId"] = "moved" });
+        Assert.NotEqual(original, peer.Id);
+        await sink.WaitAsync(frame => Row(frame, original, false));
+        var moved = peer.Id;
+        await sink.WaitAsync(frame => Row(frame, moved, true));
+        await f.Manager.DeleteAsync(moved);
+        await sink.WaitAsync(frame => Row(frame, moved, false));
+    }
+
+    [Fact]
     public async Task Session_messages_and_task_notices_report_both_ends()
     {
         await using var f = await ScriptFixture.Create();

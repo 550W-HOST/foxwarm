@@ -331,6 +331,9 @@ internal sealed partial class SessionManager
             if (!IsCurrentOwner(owner))
                 throw new InvalidOperationException(unavailable);
         }
+        // A webhook handler counted as input when its delivery lane queued it.
+        if (origin == "timer")
+            Overview.InputAdmitted(owner.Id, "timer", originId);
         // Admission fences the exact owner, not the script's nested mutations. The caller
         // drains the accepted slice; retaining this lease would block surviving-child deletion.
         // A separate dispatcher has no foreground batch, wait control or abort slot.

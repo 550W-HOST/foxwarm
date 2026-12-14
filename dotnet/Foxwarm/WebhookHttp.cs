@@ -426,6 +426,7 @@ internal sealed class WebhookHttp
         )
         {
             case WebhookHandlerAdmission.Queued:
+                runtime.Manager.Overview.InputAdmitted(target, "webhook", id);
                 await Reply(context, 202, new JsonObject { ["accepted"] = true });
                 return;
             case WebhookHandlerAdmission.Duplicate:

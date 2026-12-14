@@ -54,8 +54,12 @@ internal sealed class OverviewFeed : IAsyncDisposable
     private int overflowed;
     private int topologyDirty;
 
-    // Set when the last subscriber leaves: what the pump holds was recorded for them.
-    private int resetPending;
+    // Each watching period, from a first subscriber to the last one leaving, is a generation.
+    // Records carry theirs. Hooks stop recording between periods, so the pump's view of an
+    // earlier period is stale: it starts again from the overlay for each new one and drops
+    // records of earlier periods.
+    private long watchGeneration;
+    private long stateGeneration;
     private Task? pump;
 
     internal OverviewFeed(
@@ -145,7 +149,27 @@ internal sealed class OverviewFeed : IAsyncDisposable
         Write(new AttemptEnd(id, outcome, status, errorKind, retry, cooldown, now()));
     }
 
+    // The tool-path hooks below take what their call sites already hold and derive the rest
+    // only while someone watches.
+
     /// <summary>A tool call passed authorization and is dispatched. Returns its feed ID.</summary>
+    internal long ToolStarted(Sessions.SessionOwner owner, Tools.ResolvedTool resolved, bool script)
+    {
+        Counters.Add(OverviewMetric.ToolCalls);
+        if (!Active)
+            return 0;
+        var approved =
+            Tools.ToolApprovalScope.Current is { } scope
+            && ReferenceEquals(scope.Owner, owner)
+            && scope.Grants.Count > 0;
+        return RecordToolStart(
+            owner.Id,
+            new(resolved.Source, resolved.Name, resolved.Server, resolved.ExecutionNode),
+            approved,
+            script
+        );
+    }
+
     internal long ToolStarted(
         string sessionId,
         string source,
@@ -157,13 +181,30 @@ internal sealed class OverviewFeed : IAsyncDisposable
     )
     {
         Counters.Add(OverviewMetric.ToolCalls);
-        if (!Active)
-            return 0;
+        return Active
+            ? RecordToolStart(sessionId, new(source, name, server, node), approved, script)
+            : 0;
+    }
+
+    private long RecordToolStart(string sessionId, ToolRef tool, bool approved, bool script)
+    {
         var id = Interlocked.Increment(ref nextId);
-        Write(
-            new ToolStart(id, sessionId, new(source, name, server, node), approved, script, now())
-        );
+        Write(new ToolStart(id, sessionId, tool, approved, script, now()));
         return id;
+    }
+
+    /// <summary>A dispatched call returned <paramref name="result"/>, or threw (null).</summary>
+    internal void ToolEnded(long id, JsonNode? result)
+    {
+        if (id == 0 || !Active)
+            return;
+        Write(
+            new ToolEnd(
+                id,
+                result is not null && Sessions.ToolFailure.Message(result) is null,
+                now()
+            )
+        );
     }
 
     internal void ToolEnded(long id, bool ok)
@@ -171,6 +212,35 @@ internal sealed class OverviewFeed : IAsyncDisposable
         if (id == 0 || !Active)
             return;
         Write(new ToolEnd(id, ok, now()));
+    }
+
+    /// <summary>
+    /// A rule denied a call at its dispatch gate; <paramref name="assessment"/> is the call's
+    /// last assessment, which names the denying rule when the call's own check denied.
+    /// </summary>
+    internal void ToolDenied(
+        string sessionId,
+        Tools.ResolvedTool resolved,
+        Tools.AuthorizationAssessment? assessment
+    )
+    {
+        Counters.Add(OverviewMetric.Denied);
+        if (!Active)
+            return;
+        var layer = assessment?.Denied;
+        Write(
+            new Denied(
+                sessionId,
+                new(resolved.Source, resolved.Name, resolved.Server, resolved.ExecutionNode),
+                layer is null
+                    ? null
+                    : new(
+                        layer.Layer is null ? "global" : "agent:" + layer.Layer,
+                        Sessions.SessionWait.Text(layer.Decision.Rule?["id"]) ?? "defaultAction"
+                    ),
+                now()
+            )
+        );
     }
 
     /// <summary>A rule denied a call at its dispatch gate.</summary>
@@ -188,6 +258,32 @@ internal sealed class OverviewFeed : IAsyncDisposable
         if (!Active)
             return;
         Write(new Denied(sessionId, new(source, name, server, node), Rule(layer, rule), now()));
+    }
+
+    /// <summary>A call waits for approval; the first of <paramref name="rules"/> asked.</summary>
+    internal void ApprovalRequested(
+        string sessionId,
+        string approvalId,
+        Tools.ResolvedTool resolved,
+        JsonArray rules
+    )
+    {
+        Counters.Add(OverviewMetric.Asked);
+        if (!Active)
+            return;
+        var asking = rules.OfType<JsonObject>().FirstOrDefault();
+        Write(
+            new Asked(
+                sessionId,
+                approvalId,
+                new(resolved.Source, resolved.Name, resolved.Server, resolved.ExecutionNode),
+                Rule(
+                    Sessions.SessionWait.Text(asking?["layer"]),
+                    Sessions.SessionWait.Text(asking?["id"])
+                ),
+                now()
+            )
+        );
     }
 
     /// <summary>A call waits for approval.</summary>
@@ -272,6 +368,7 @@ internal sealed class OverviewFeed : IAsyncDisposable
 
     private void Write(Signal signal)
     {
+        signal.Generation = Volatile.Read(ref watchGeneration);
         if (signals.Writer.TryWrite(signal))
             return;
         Interlocked.Increment(ref dropped);
@@ -292,6 +389,8 @@ internal sealed class OverviewFeed : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(stopping.IsCancellationRequested, this);
             subscribers.Add(subscriber);
+            if (subscribers.Count == 1)
+                Interlocked.Increment(ref watchGeneration);
             Interlocked.Increment(ref subscriberCount);
             pump ??= Task.Run(PumpAsync);
         }
@@ -305,8 +404,7 @@ internal sealed class OverviewFeed : IAsyncDisposable
         {
             if (!subscribers.Remove(subscriber))
                 return;
-            if (Interlocked.Decrement(ref subscriberCount) == 0)
-                Volatile.Write(ref resetPending, 1);
+            Interlocked.Decrement(ref subscriberCount);
         }
         Wake();
     }
@@ -387,25 +485,26 @@ internal sealed class OverviewFeed : IAsyncDisposable
                 signal = wake;
             }
             Subscriber[] current;
+            long generation;
             lock (subscriberGate)
-                current = subscribers.ToArray();
-            // Unwatched for a moment: hooks stopped recording, so in-flight state would go stale.
-            if (Interlocked.Exchange(ref resetPending, 0) == 1)
             {
-                while (signals.Reader.TryRead(out _)) { }
-                Volatile.Write(ref overflowed, 0);
-                state.Reset();
-                lastTopology = never;
+                current = subscribers.ToArray();
+                generation = watchGeneration;
             }
             if (current.Length == 0)
             {
+                // Nobody watches: what the view holds goes stale. The next period starts over.
+                if (state.Initialized)
+                    state.Reset();
                 await Task.WhenAny(signal.Task, Task.Delay(Timeout.Infinite, token))
                     .ConfigureAwait(false);
                 continue;
             }
             try
             {
-                if (!state.Initialized)
+                if (generation != stateGeneration)
+                    StartGeneration(generation);
+                else if (!state.Initialized)
                 {
                     state.Initialize(sources.ActiveRows());
                     Volatile.Write(ref topologyDirty, 1);
@@ -475,10 +574,31 @@ internal sealed class OverviewFeed : IAsyncDisposable
         }
     }
 
+    // A new watching period: start from the overlay. Every subscriber present joined in this
+    // period (or a later one) and is owed a snapshot.
+    private void StartGeneration(long generation)
+    {
+        stateGeneration = generation;
+        Volatile.Write(ref overflowed, 0);
+        state.Reset();
+        state.Initialize(sources.ActiveRows());
+        Volatile.Write(ref topologyDirty, 1);
+        lock (subscriberGate)
+            foreach (var subscriber in subscribers)
+                subscriber.NeedsSnapshot = true;
+    }
+
     private void Drain()
     {
         while (signals.Reader.TryRead(out var signal))
+        {
+            // Recorded for an earlier period, or for one that began while this pass ran.
+            if (signal.Generation < stateGeneration)
+                continue;
+            if (signal.Generation > stateGeneration)
+                StartGeneration(signal.Generation);
             state.Apply(signal);
+        }
         if (Interlocked.Exchange(ref overflowed, 0) == 1)
         {
             // Records were dropped: in-flight state can't be trusted. Everyone starts again.
@@ -613,7 +733,11 @@ internal sealed class OverviewFeed : IAsyncDisposable
 
     // ---------------------------------------------------------------- records
 
-    internal abstract record Signal(long At);
+    internal abstract record Signal(long At)
+    {
+        // Set once by Write, before the record is queued.
+        internal long Generation;
+    }
 
     internal sealed record ToolRef(string Source, string Name, string? Server, string Node)
     {

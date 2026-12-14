@@ -17,7 +17,7 @@ internal enum OverviewMetric
 /// Rolling 15-minute activity counts for System › Overview, in Main memory only: they start at
 /// zero with each Main process. Counting runs whether or not anyone watches, so a newly opened
 /// Overview shows the last 15 minutes; one count is an index computation and an interlocked
-/// increment, without allocation or a shared lock.
+/// increment, without a lock. The first count in a new minute allocates that minute's bucket.
 /// </summary>
 internal sealed class OverviewCounters(Func<long>? clock = null)
 {
@@ -35,50 +35,42 @@ internal sealed class OverviewCounters(Func<long>? clock = null)
         "messages",
     ];
 
-    private sealed class Bucket
+    private sealed class Bucket(long minute)
     {
-        internal long Minute = -1;
+        internal readonly long Minute = minute;
         internal readonly long[] Values = new long[Names.Length];
     }
 
     private readonly Bucket[] buckets = Enumerable
         .Range(0, Slots)
-        .Select(_ => new Bucket())
+        .Select(_ => new Bucket(-1))
         .ToArray();
-    private readonly object rollGate = new();
 
     private long Minute => (clock?.Invoke() ?? Environment.TickCount64) / 60_000;
 
     internal void Add(OverviewMetric metric)
     {
         var minute = Minute;
-        var bucket = buckets[minute % Slots];
-        if (Volatile.Read(ref bucket.Minute) != minute)
-            Roll(bucket, minute);
-        Interlocked.Increment(ref bucket.Values[(int)metric]);
-    }
-
-    // A count racing a roll at a minute boundary can land in the old or the new minute; these
-    // are presentation counts.
-    private void Roll(Bucket bucket, long minute)
-    {
-        lock (rollGate)
+        ref var slot = ref buckets[minute % Slots];
+        var bucket = Volatile.Read(ref slot);
+        // A new minute replaces the slot's bucket; whoever loses the exchange counts in the
+        // winner's. A count delayed past a later replacement lands in the later minute.
+        while (bucket.Minute < minute)
         {
-            if (bucket.Minute == minute)
-                return;
-            for (var index = 0; index < bucket.Values.Length; index++)
-                Interlocked.Exchange(ref bucket.Values[index], 0);
-            Volatile.Write(ref bucket.Minute, minute);
+            var prior = Interlocked.CompareExchange(ref slot, new Bucket(minute), bucket);
+            bucket = ReferenceEquals(prior, bucket) ? Volatile.Read(ref slot) : prior;
         }
+        Interlocked.Increment(ref bucket.Values[(int)metric]);
     }
 
     internal JsonObject Snapshot()
     {
         var minute = Minute;
         var totals = new long[Names.Length];
-        foreach (var bucket in buckets)
+        for (var slot = 0; slot < Slots; slot++)
         {
-            var at = Volatile.Read(ref bucket.Minute);
+            var bucket = Volatile.Read(ref buckets[slot]);
+            var at = bucket.Minute;
             if (at < 0 || minute - at >= WindowMinutes || at > minute)
                 continue;
             for (var index = 0; index < totals.Length; index++)
