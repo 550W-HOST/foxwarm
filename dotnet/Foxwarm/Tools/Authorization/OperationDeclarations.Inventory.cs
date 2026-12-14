@@ -354,6 +354,7 @@ internal static partial class OperationDeclarations
             "AssessChecksAsync",
             "the gate's assessment of each planned check, as its owner will check it"
         ),
+        ("Proposals/ProposalTools.cs", "Decider", "forwards the decision check to the inventoried AuthorizeAsync"),
         (Executor, "ExecuteCoreAsync", "dispatch of the invocation's own call"),
         (
             Executor,
