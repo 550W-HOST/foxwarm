@@ -154,21 +154,25 @@ public sealed partial class SessionSaveLane
 
     /// <summary>
     /// Moves existing adoption baselines to the placement in <paramref name="envelope"/>, for a
-    /// change the Session's own tool call made: the model reads it in that tool's result, so only
-    /// a later change made elsewhere needs a notice. A missing baseline stays missing.
+    /// change the Session's own tool call made in a turn: the model reads it in that tool's
+    /// result, so only a later change made elsewhere needs a notice. A cwd-only change moves only
+    /// the cwd baseline, so an outside Node change still pending is announced; a Node selection
+    /// moves both, since it also sets the cwd. A missing baseline stays missing.
     /// </summary>
-    internal static void FollowOwnPlacement(JsonObject meta, JsonObject envelope)
+    internal static void FollowOwnPlacement(JsonObject meta, JsonObject envelope, bool node)
     {
-        var node = SessionManager.ResolveExecutionNode(envelope);
+        var current = SessionManager.ResolveExecutionNode(envelope);
         var cwd = SessionWait.Text(envelope["cwd"]) ?? "";
         if (meta["lastEffectiveRequest"] is JsonObject selection)
         {
-            selection["nodeId"] = node;
+            if (node)
+                selection["nodeId"] = current;
             selection["cwd"] = cwd;
         }
         if (meta["lastRuntimeNode"] is not null)
         {
-            meta["lastRuntimeNode"] = node;
+            if (node)
+                meta["lastRuntimeNode"] = current;
             meta["lastRuntimeCwd"] = cwd;
         }
     }

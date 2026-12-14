@@ -132,6 +132,9 @@ internal sealed record EffectiveRequestSelection(
         return NoticeRow(attrs);
     }
 
+    // Node IDs and paths keep their exact value, as in the session tag.
+    private static readonly HashSet<string> Locators = ["oldNode", "newNode", "oldCwd", "newCwd"];
+
     private static JsonObject NoticeRow(Dictionary<string, string> attrs)
     {
         attrs["time"] = ArchiveBlockRecord.LocalTimestamp(
@@ -150,7 +153,11 @@ internal sealed record EffectiveRequestSelection(
                             attrs.Select(pair =>
                                 pair.Key
                                 + "=\""
-                                + LocalSessionTurnHost.EscapeFoxwarmAttribute(pair.Value)
+                                + (
+                                    Locators.Contains(pair.Key)
+                                        ? SessionBoundary.PlacementValue(pair.Value)
+                                        : LocalSessionTurnHost.EscapeFoxwarmAttribute(pair.Value)
+                                )
                                 + "\""
                             )
                         )

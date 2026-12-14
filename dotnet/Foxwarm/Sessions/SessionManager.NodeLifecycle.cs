@@ -10,7 +10,9 @@ internal sealed partial class SessionManager
     internal async Task<JsonObject> ExecuteNodeToolAsync(
         SessionOwner owner,
         JsonObject args,
-        CancellationToken token
+        CancellationToken token,
+        // The call's result reaches the model in a turn; see SessionToolExecutor.Attended.
+        bool attended = false
     )
     {
         owner.Entry.RequireIdentityAuthority();
@@ -90,8 +92,8 @@ internal sealed partial class SessionManager
         {
             ToolRegistry.Keys(args, ["action", "nodeId"]);
             var id = RequiredNodeArgument(args, "nodeId", 193).Trim();
-            // The model reads this result, so the Node it selected needs no notice.
-            return await SelectNodeAsync(owner, id, token, own: true);
+            // A model that reads this result needs no notice of the Node it selected.
+            return await SelectNodeAsync(owner, id, token, own: attended);
         }
         if (action is not ("create" or "ensure" or "inspect" or "destroy"))
             throw new InvalidDataException(

@@ -357,6 +357,10 @@ internal sealed partial class SessionToolExecutor(
     private readonly List<string> explicitWaitIds = [];
     private readonly List<string> handoffTargets = [];
     internal SessionOwner Hosted => hosted;
+
+    // A call whose result the model reads in a turn: not a timer or webhook run, and not a
+    // ToolScript run that detached from its turn.
+    internal bool Attended => !unattended && !ScriptDetached;
     internal MainBrowserTools Browser => sessions.Browser;
     private SessionManager Manager => sessions;
     private readonly AsyncLocal<TurnToolInvocation?> invocation = new();
@@ -1167,8 +1171,8 @@ internal sealed partial class SessionToolExecutor(
     )
     {
         var change = providerNode is null
-            ? await hosted.UpdateCwdAsync(cwd, own: true)
-            : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd);
+            ? await hosted.UpdateCwdAsync(cwd, own: Attended)
+            : await sessions.UpdateProviderExecCwdAsync(hosted, providerNode, cwd, Attended);
         if (change["changed"]?.GetValue<bool>() != true)
             return response;
         var copy = (JsonObject)response.DeepClone();
@@ -1541,7 +1545,7 @@ internal sealed partial class SessionToolExecutor(
                 token
             );
         handlers["node"] = (owner, args, token) =>
-            owner.Manager.ExecuteNodeToolAsync(owner.Hosted, args, token);
+            owner.Manager.ExecuteNodeToolAsync(owner.Hosted, args, token, owner.Attended);
         handlers["node_create_auth_token"] = (owner, args, token) =>
             owner.Manager.CreateNodeAuthTokenAsync(owner.Hosted, args, token);
         handlers["node_remove"] = (owner, args, token) =>

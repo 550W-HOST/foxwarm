@@ -174,18 +174,20 @@ internal sealed class SessionChatService(
                     token.ThrowIfCancellationRequested();
                     // Dispatch tools against the same concrete leaf used for this attempt's declarations.
                     hosted.ToolModel = new(captured.Catalog, leaf, selectedRawModel);
+                    var (node, cwd) = hosted.Entry.WithState(state =>
+                        (
+                            hosted.ExecutionNode(state.AuthorityEnvelope),
+                            SessionWait.Text(state.AuthorityEnvelope["cwd"]) ?? ""
+                        )
+                    );
                     var current = new EffectiveRequestSelection(
                         leaf.Key,
-                        hosted.Entry.WithState(state =>
-                            hosted.ExecutionNode(state.AuthorityEnvelope)
-                        ),
+                        node,
                         effort,
                         selectedRawModel is not null && !captured.Catalog.Contains(selectedRawModel)
                             ? selectedRawModel
                             : null,
-                        hosted.Entry.WithState(state =>
-                            SessionWait.Text(state.AuthorityEnvelope["cwd"]) ?? ""
-                        )
+                        cwd
                     );
                     var changed = await hosted.Entry.SaveLane.AdoptEffectiveSelectionAsync(
                         current,

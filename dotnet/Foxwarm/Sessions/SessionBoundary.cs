@@ -375,7 +375,7 @@ internal static class SessionBoundary
 
     // Node IDs and paths are locators: escape without normalizing whitespace so the
     // decoded attribute equals the stored value. Control characters use references.
-    private static string PlacementValue(string value)
+    internal static string PlacementValue(string value)
     {
         var escaped = new StringBuilder(value.Length);
         foreach (var character in value)

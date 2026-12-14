@@ -139,6 +139,62 @@ public sealed partial class AcpRuntimeTests
     }
 
     [Fact]
+    public async Task Guard_hook_decides_large_inputs_in_time_and_requires_single_fields()
+    {
+        using var temp = new TempDirectory();
+        var home = MediaHome(temp.Path);
+        var allowed = home + "/agy/brain/c/.system_generated/steps/2/media_0.png";
+        async Task<string> Timed(string input)
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var decision = await GuardAsync(home, input);
+            // agy allows a call whose hook outlasts its 10-second timeout.
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), clock.Elapsed.ToString());
+            return decision;
+        }
+        // A padded path that would normalize to another file is refused, not timed out.
+        Assert.Equal(
+            "deny",
+            await Timed(ReadFileHook("/etc" + new string('/', 1 << 20) + "/passwd"))
+        );
+        // Large context elsewhere in the input still lets the scanner identify the call.
+        var large = ReadFileHook(allowed)
+            .Replace(
+                "{\"conversationId\"",
+                "{\"lastUserInput\":\"" + new string('x', 8 << 20) + "\",\"conversationId\""
+            );
+        Assert.Equal("allow", await Timed(large));
+        var oversized = ReadFileHook(allowed)
+            .Replace(
+                "{\"conversationId\"",
+                "{\"lastUserInput\":\"" + new string('x', 17 << 20) + "\",\"conversationId\""
+            );
+        Assert.Equal("deny", await Timed(oversized));
+        Assert.Equal(
+            "deny",
+            await GuardAsync(
+                home,
+                ReadFileHook(allowed)
+                    .Replace(
+                        "\"name\":\"read_file\"",
+                        "\"name\":\"read_file\",\"name\":\"read_file\""
+                    )
+            )
+        );
+        Assert.Equal(
+            "deny",
+            await GuardAsync(
+                home,
+                ReadFileHook(allowed)
+                    .Replace(
+                        "\"name\":\"read_file\"",
+                        "\"name\":\"mcp_foxwarm_read\",\"name\":\"read_file\""
+                    )
+            )
+        );
+    }
+
+    [Fact]
     public async Task An_admitted_read_file_of_offloaded_media_completes_the_turn()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();

@@ -170,6 +170,42 @@ public sealed partial class AcpRuntimeTests
     }
 
     [Fact]
+    public async Task The_agents_own_cwd_change_keeps_an_outside_Node_change_pending()
+    {
+        await using var f = await AcpRuntimeFixture.CreateAsync();
+        var own = Path.Combine(f.Main.Manager.AgentDirectory("main"), "own");
+        Directory.CreateDirectory(own);
+        await f.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
+        await PromptTextsAsync(f, "first input");
+        await f.RunAsync(
+            "change directory",
+            async peer =>
+            {
+                var (_, mcp) = await peer.OpenAsync();
+                var prompt = await peer.NextAsync("session/prompt");
+                // The user switches Node during the run; the agent then sets a cwd itself.
+                await f.Owner.Entry.SaveLane.CommitNodeAsync("master", clearCwd: false);
+                var result = await InboundMcpFixture.CallAsync(
+                    mcp,
+                    "exec",
+                    new JsonObject
+                    {
+                        ["command"] = "true",
+                        ["cwd"] = own,
+                        ["summary"] = "Change directory",
+                    }
+                );
+                Assert.Contains("SESSION CWD CHANGED", result.ToJsonString());
+                await peer.RespondAsync(prompt, AcpPeerConnection.EndTurn());
+            }
+        );
+        var next = await PromptTextsAsync(f, "next input");
+        var notice = Assert.Single(next, text => text.Contains("session-settings-changed"));
+        Assert.True(NodeNotice(notice, "other-node", "master"), notice);
+        Assert.DoesNotContain("newCwd", notice);
+    }
+
+    [Fact]
     public async Task A_new_context_after_Clear_starts_without_a_Node_notice()
     {
         await using var f = await AcpRuntimeFixture.CreateAsync();

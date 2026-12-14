@@ -35,11 +35,14 @@ internal sealed class AntigravityProfile : AcpProfile
 
         """;
 
-    // Hook output is parsed strictly and a failing user hook fails open, so this always prints a
-    // decision and denies anything it cannot positively identify. It reads the tool name from the
-    // top-level `toolCall` object, `read_file`'s `Path` from its `args` and the top-level
-    // `conversationId` with a small JSON scanner, so names inside arguments don't count. A value
-    // with an escape, or a key that occurs twice, is not identified.
+    // Hook output is parsed strictly and a failing or timed-out user hook fails open, so this
+    // always prints a decision, in linear time, and denies anything it cannot positively
+    // identify. A small JSON scanner reads the tool name from the top-level `toolCall` object,
+    // `read_file`'s `Path` from its `args` and the top-level `conversationId`, each required
+    // exactly once, so names inside arguments don't count. Values are cut by index, never built
+    // up character by character; an input over 16 MiB (agy sends at most the 8 MiB MCP body
+    // limit plus context) or a `Path` over 4096 bytes is not identified, and an escape in the path
+    // or the context is refused.
     internal static string GuardScript(string home) =>
         "#!/bin/sh\n"
         + "# Foxwarm guard: allow only Foxwarm MCP tools, and read_file on this context's\n"
@@ -50,28 +53,39 @@ internal sealed class AntigravityProfile : AcpProfile
         + GuardBody;
 
     private const string GuardBody = """
-        fields=$(awk '
+        fields=$(LC_ALL=C awk '
         BEGIN { RS = "\001" }
         {
-          s = $0; n = length(s); depth = 0; key = ""; inTool = 0; inArgs = 0
-          name = ""; conv = ""; path = ""; nc = 0; np = 0
+          s = $0; n = length(s)
+          # Larger than any input agy sends for a Foxwarm call: identify nothing.
+          if (n > 16777216) { print ""; print ""; print ""; exit }
+          depth = 0; key = ""; inTool = 0; inArgs = 0
+          name = ""; conv = ""; path = ""; nn = 0; nc = 0; np = 0
           i = 1
           while (i <= n) {
             c = substr(s, i, 1)
             if (c == "\"") {
-              j = i + 1; v = ""
+              # Find the closing quote by index; values are cut once, never built up.
+              j = i + 1
               while (j <= n) {
                 d = substr(s, j, 1)
-                if (d == "\\") { v = v d substr(s, j + 1, 1); j += 2; continue }
+                if (d == "\\") { j += 2; continue }
                 if (d == "\"") break
-                v = v d; j++
+                j++
               }
               k = j + 1
               while (k <= n && substr(s, k, 1) ~ /[ \t\r\n]/) k++
-              if (substr(s, k, 1) == ":") { key = v; i = k + 1; continue }
-              if (inTool && depth == 2 && key == "name") name = v
-              if (depth == 1 && key == "conversationId") { conv = v; nc++ }
-              if (inArgs && depth == 3 && key == "Path") { path = v; np++ }
+              if (substr(s, k, 1) == ":") {
+                key = j - i - 1 <= 32 ? substr(s, i + 1, j - i - 1) : ""
+                i = k + 1
+                continue
+              }
+              if (inTool && depth == 2 && key == "name") { name = substr(s, i + 1, j - i - 1); nn++ }
+              if (depth == 1 && key == "conversationId") { conv = substr(s, i + 1, j - i - 1); nc++ }
+              if (inArgs && depth == 3 && key == "Path") {
+                np++
+                path = j - i - 1 <= 4096 ? substr(s, i + 1, j - i - 1) : ""
+              }
               key = ""; i = j + 1; continue
             }
             if (c == "{" || c == "[") {
@@ -86,6 +100,7 @@ internal sealed class AntigravityProfile : AcpProfile
             }
             i++
           }
+          if (nn != 1) name = ""
           if (nc != 1) conv = ""
           if (np != 1) path = ""
           print name; print conv; print path

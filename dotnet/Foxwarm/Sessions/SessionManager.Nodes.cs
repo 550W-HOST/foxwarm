@@ -22,13 +22,14 @@ internal sealed partial class SessionManager
     internal Task<JsonObject> UpdateProviderExecCwdAsync(
         SessionOwner owner,
         string node,
-        string cwd
+        string cwd,
+        bool own
     ) =>
         owner.UpdateCwdAsync(
             cwd,
             preserveWhitespace: true,
             condition: () => IsCurrentOwner(owner) && CurrentNode(owner) == node,
-            own: true
+            own: own
         );
 
     internal string CurrentNode(SessionOwner owner) => ExecutionPlacement(owner).Node;

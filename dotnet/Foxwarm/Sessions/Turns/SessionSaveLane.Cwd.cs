@@ -68,7 +68,7 @@ public sealed partial class SessionSaveLane
                 if (own)
                 {
                     meta = (JsonObject)meta.DeepClone();
-                    FollowOwnPlacement(meta, envelope);
+                    FollowOwnPlacement(meta, envelope, key == "currentNode");
                 }
                 return snapshot with { AuthorityEnvelope = envelope, Meta = meta };
             });
@@ -81,7 +81,11 @@ public sealed partial class SessionSaveLane
                 {
                     Apply(state.AuthorityEnvelope);
                     if (own)
-                        FollowOwnPlacement(state.Meta, state.AuthorityEnvelope);
+                        FollowOwnPlacement(
+                            state.Meta,
+                            state.AuthorityEnvelope,
+                            key == "currentNode"
+                        );
                 });
                 PublishGoalOnly(operation);
                 entry.InvokeCommitted(entry.Snapshot());

@@ -173,4 +173,147 @@ public sealed class PlacementNoticeTests
         Assert.NotNull(current.Notice(legacy with { Cwd = "" }, false));
         Assert.Equal("/x", EffectiveRequestSelection.Read(current.ToJson())!.Cwd);
     }
+
+    // One Session against a scripted Responses server; `Reply` answers each request by index.
+    private sealed class Harness : IAsyncDisposable
+    {
+        internal readonly List<string> Inputs = [];
+        internal Func<int, Task<JsonObject>> Reply = _ => Task.FromResult(Text("done"));
+        internal ScriptedResponsesSequenceServer Peer = null!;
+        internal ScriptFixture F = null!;
+
+        internal static async Task<Harness> Create(int requests)
+        {
+            var h = new Harness();
+            h.Peer = new ScriptedResponsesSequenceServer(
+                requests,
+                async (index, stream, request) =>
+                {
+                    h.Inputs.Add(Strings(JsonNode.Parse(request.Body)!["input"]));
+                    await Respond(stream, await h.Reply(index));
+                }
+            );
+            h.F = await ScriptFixture.Create(
+                suppliedOptions: new ResponsesClientOptions(
+                    h.Peer.BaseUri,
+                    "wire",
+                    "a",
+                    "",
+                    "",
+                    713
+                )
+            );
+            return h;
+        }
+
+        internal SessionOwner Owner => F.Owner;
+
+        internal string Directory(string name)
+        {
+            var path = Path.Combine(F.Work, name);
+            System.IO.Directory.CreateDirectory(path);
+            return path;
+        }
+
+        internal async Task Turn(string text)
+        {
+            await Owner.Entry.SaveLane.AdmitAsync(
+                new QueueItem(
+                    QueueItemType.User,
+                    SessionBoundary.ChannelInput([new JsonObject { ["text"] = text }], "webui"),
+                    OpenFields: new JsonObject { ["userInput"] = true }
+                ),
+                SaveKind.BestEffort
+            );
+            await Owner
+                .Registry.Runner.ProcessQueueAsync(Owner.Id)
+                .WaitAsync(TimeSpan.FromSeconds(20));
+            Assert.Null(Owner.Entry.LastBackgroundProcessorFailure);
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await F.DisposeAsync();
+            await Peer.DisposeAsync();
+        }
+    }
+
+    private static JsonObject Exec(string id, string cwd) =>
+        Call(
+            id,
+            "exec",
+            new JsonObject
+            {
+                ["command"] = "true",
+                ["cwd"] = cwd,
+                ["summary"] = "Change directory",
+            }
+        );
+
+    [Fact]
+    public async Task An_own_cwd_change_does_not_swallow_an_outside_Node_change()
+    {
+        await using var h = await Harness.Create(4);
+        await h.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
+        await h.Turn("first");
+        var own = h.Directory("own");
+        // The user switches Node while the model's request is out; the model then sets a cwd.
+        h.Reply = async index =>
+        {
+            if (index != 1)
+                return Text("done");
+            await h.Owner.Entry.SaveLane.CommitNodeAsync("master", clearCwd: false);
+            return Exec("c1", own);
+        };
+        await h.Turn("second");
+        Assert.Contains("SESSION CWD CHANGED", h.Inputs[2]);
+        var notice = h.Inputs[2][h.Inputs[2].LastIndexOf(Notice)..];
+        Assert.Contains("oldNode=\"other-node\" newNode=\"master\"", notice);
+        Assert.DoesNotContain("newCwd", notice);
+    }
+
+    [Fact]
+    public async Task Unattended_changes_are_announced_with_the_exact_cwd()
+    {
+        await using var h = await Harness.Create(2);
+        await h.Owner.Entry.SaveLane.CommitNodeAsync("other-node");
+        await h.Turn("first");
+        // A webhook handler selects a Node; no model reads its tool result.
+        var outcome = await h.F.Manager.RunWebhookScriptAsync(
+            h.Owner.Id,
+            new JsonObject
+            {
+                ["code"] =
+                    "return call_tool('ctl', {'command': 'node select master', 'summary': 'Select'})",
+            },
+            "hook",
+            CancellationToken.None
+        );
+        Assert.True(h.F.Manager.CurrentNode(h.Owner) == "master", outcome?.ToJsonString());
+        // A cwd whose name has two spaces keeps them in the notice.
+        var spaced = h.Directory("two  spaces");
+        await h.Owner.UpdateCwdAsync(spaced);
+        await h.Turn("second");
+        Assert.Equal(1, Count(h.Inputs[1], Notice));
+        Assert.Contains("oldNode=\"other-node\" newNode=\"master\"", h.Inputs[1]);
+        Assert.Contains($"oldCwd=\"\" newCwd=\"{spaced}\"", h.Inputs[1]);
+    }
+
+    [Fact]
+    public async Task Clear_drops_the_native_cwd_baseline()
+    {
+        await using var h = await Harness.Create(2);
+        await h.Turn("first");
+        Assert.True((await h.F.Manager.ClearAsync(h.Owner)).Cleared);
+        var cwd = h.Directory("after-clear");
+        await h.Owner.UpdateCwdAsync(cwd);
+        await h.Turn("second");
+        // The new context learns the cwd from its opening tag only.
+        Assert.Equal(0, Count(h.Inputs[1], Notice));
+        Assert.Contains($"cwd=\"{cwd}\"", h.Inputs[1]);
+        Assert.Equal(
+            cwd,
+            h.Owner.Entry.Snapshot().Meta["lastEffectiveRequest"]!["cwd"]!.GetValue<string>()
+        );
+    }
 }
