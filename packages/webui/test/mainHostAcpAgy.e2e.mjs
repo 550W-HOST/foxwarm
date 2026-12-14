@@ -80,6 +80,8 @@ const gateway = createServer(async (request, response) => {
       })
       const responses = contents.slice(start + 1).flatMap(content => (content.parts || []).filter(item => item.functionResponse))
       const step = steps.get(key)?.[responses.length] ?? { text: 'AGY-UNSCRIPTED' }
+      // Runs once, before the model's answer: for example input sent while the turn runs.
+      if (step.before && !step.started) { step.started = true; await step.before() }
       if (step.status) {
         response.writeHead(step.status, { 'content-type': 'application/json' })
         response.end(JSON.stringify({ error: { code: step.status, message: 'qualification failure ' + step.status, status: 'INVALID_ARGUMENT' } }))
@@ -182,6 +184,28 @@ try {
   const inline = viewed?.parts?.find(item => item.inlineData)?.inlineData
   assert(inline && Buffer.from(inline.data, 'base64').length > 10240, 'read_file attached the image: ' + JSON.stringify(viewed).slice(0, 400))
   assert.equal(image.state.session.externalRuntime?.status, 'complete', JSON.stringify(image.state.session))
+
+  // Input sent while a turn runs reaches the model in the next Foxwarm tool result and opens no
+  // further turn. agy writes a result whose text exceeds 10,240 bytes to a file and shows the model
+  // only a preview, so input waits for a call whose result stays below that.
+  const small = join(fixture.work, 'agy-small.txt'), large = join(fixture.work, 'agy-large.txt')
+  await writeFile(small, 'AGY-SMALL-RESULT\n')
+  await writeFile(large, Array.from({ length: 300 }, (_, line) => 'AGY-LARGE-' + String(line).padStart(4, '0') + ' ' + 'x'.repeat(84)).join('\n'))
+  const send = text => async () => assert.equal((await fixture.api('POST', route + '/message', { text })).status, 202)
+  const steered = await turn('steer', [
+    { before: send('AGY-STEER-ONE'), call: { name: 'mcp_foxwarm_read', args: { filePath: small } } },
+    { before: send('AGY-STEER-TWO'), call: { name: 'mcp_foxwarm_read', args: { filePath: large } } },
+    { call: { name: 'mcp_foxwarm_read', args: { filePath: small } } },
+    { text: 'AGY-DONE-steer' },
+  ])
+  const reads = responsesOf(steered.requests.slice(-1)).filter(item => item.name === 'mcp_foxwarm_read').slice(-3).map(item => JSON.stringify(item))
+  assert(reads[0].includes('AGY-SMALL-RESULT') && reads[0].includes('AGY-STEER-ONE'), 'input after a small result: ' + reads[0].slice(0, 800))
+  assert(/truncated due to being too long/.test(reads[1]) && !reads[1].includes('AGY-STEER-TWO'), 'input kept out of an offloaded result: ' + reads[1].slice(-800))
+  assert(reads[2].includes('AGY-SMALL-RESULT') && reads[2].includes('AGY-STEER-TWO'), 'input after the offloaded result: ' + reads[2].slice(0, 800))
+  const steeredText = JSON.stringify(steered.state.messages)
+  for (const marker of ['AGY-STEER-ONE', 'AGY-STEER-TWO']) assert.equal(steeredText.split(marker).length, 2, marker + ' recorded once')
+  assert(steeredText.indexOf('AGY-STEER-TWO') < steeredText.indexOf('AGY-DONE-steer') && !steeredText.includes('AGY-UNSCRIPTED'), 'no further turn')
+  assert.equal(steered.state.session.externalRuntime?.status, 'complete')
 
   // A leading slash reaches the model as text instead of expanding an agy command.
   const slash = await turn('three', [{ text: 'AGY-DONE-three' }], '/learn AGY-QUALIFY:three')

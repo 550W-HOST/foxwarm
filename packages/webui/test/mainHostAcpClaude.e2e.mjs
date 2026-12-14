@@ -59,6 +59,8 @@ const gateway = createServer(async (request, response) => {
       })
       const results = messages.slice(start + 1).flatMap(message => Array.isArray(message.content) ? message.content.filter(block => block.type === 'tool_result') : [])
       step = steps.get(key)?.[results.length] ?? { text: 'CLAUDE-UNSCRIPTED' }
+      // Runs once, before the model's answer: for example input sent while the turn runs.
+      if (step.before && !step.started) { step.started = true; await step.before() }
     }
     if (step.status) {
       response.writeHead(step.status, { 'content-type': 'application/json', 'retry-after': '0' })
@@ -165,6 +167,25 @@ try {
   assert(second.requests[0].messages.some(message => JSON.stringify(message.content).includes('CLAUDE-QUALIFY:one')), 'resumed history')
   assert(JSON.stringify(second.requests[0].system).includes('CLAUDE-APPEND-MARKER'), 'instructions on resume')
   assert.equal(second.state.session.externalRuntime?.status, 'complete')
+
+  // Input sent while a turn runs reaches the model in the next Foxwarm tool result, also after a
+  // large text result, and opens no further turn.
+  const small = join(fixture.work, 'claude-small.txt'), large = join(fixture.work, 'claude-large.txt')
+  await writeFile(small, 'CLAUDE-SMALL-RESULT\n')
+  await writeFile(large, Array.from({ length: 300 }, (_, line) => 'CLAUDE-LARGE-' + String(line).padStart(4, '0') + ' ' + '狐'.repeat(100)).join('\n'))
+  const send = text => async () => assert.equal((await fixture.api('POST', route + '/message', { text })).status, 202)
+  const steered = await turn('steer', [
+    { before: send('CLAUDE-STEER-ONE'), tool: 'mcp__foxwarm__read', input: { filePath: small } },
+    { before: send('CLAUDE-STEER-TWO'), tool: 'mcp__foxwarm__read', input: { filePath: large } },
+    { text: 'CLAUDE-DONE-steer' },
+  ])
+  const reads = resultsOf(steered.requests.slice(-1)).slice(-2).map(block => JSON.stringify(block.content))
+  assert(reads[0].includes('CLAUDE-SMALL-RESULT') && reads[0].includes('CLAUDE-STEER-ONE'), 'input after a small result: ' + reads[0].slice(0, 800))
+  assert(reads[1].includes('CLAUDE-LARGE-0299') && reads[1].includes('CLAUDE-STEER-TWO'), 'input after a large result: ' + reads[1].slice(0, 400) + ' … ' + reads[1].slice(-800))
+  const steeredText = JSON.stringify(steered.state.messages)
+  for (const marker of ['CLAUDE-STEER-ONE', 'CLAUDE-STEER-TWO']) assert.equal(steeredText.split(marker).length, 2, marker + ' recorded once')
+  assert(steeredText.indexOf('CLAUDE-STEER-TWO') < steeredText.indexOf('CLAUDE-DONE-steer') && !steeredText.includes('CLAUDE-UNSCRIPTED'), 'no further turn')
+  assert.equal(steered.state.session.externalRuntime?.status, 'complete')
 
   // A leading slash reaches the model as text instead of running a command.
   const slash = await turn('three', [{ text: 'CLAUDE-DONE-three' }], '/security-review CLAUDE-QUALIFY:three')
