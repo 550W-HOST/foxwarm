@@ -1,5 +1,5 @@
 import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
-import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
+import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
 import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
@@ -49,7 +49,7 @@ import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
-import { shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
+import { focusInModalUi, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
@@ -632,23 +632,23 @@ function App() {
   const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
   // Set after closeWorkbenchTab: closes the focused pane's active tab through the ordinary path.
   const closeActiveTabRef = useRef<() => void>(() => {})
-  // Workbench shortcuts (D-webui-workbench-shortcuts). Focused content that takes the key, such as
-  // xterm sending a control key to the shell, has handled it already; the Code workbench is its
-  // own document. The macOS app's File › Close Tab sends foxwarm-close-tab.
+  // Workbench layout shortcuts (D-webui-workbench-shortcuts), only with the desktop layout, whose
+  // tabs are visible. Focused content that takes the key, such as xterm sending a control key to
+  // the shell, has handled it already; the Code workbench is its own document. In a dialog or a
+  // popover form they do nothing, also for the macOS app's File › Close Tab (foxwarm-close-tab).
+  // The window command is installed for every root (installWindowShortcuts).
   useEffect(() => {
     if (isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
       const shortcut = workbenchShortcut(event, shortcutPlatform())
-      if (!shortcut) return
+      if (!shortcut || focusInModalUi()) return
       event.preventDefault()
       if (event.repeat) return
       if (shortcut === 'toggle-session-panel') toggleSessionPanel()
       else if (shortcut === 'toggle-sidebar') setSidebarCollapsed(collapsed => !collapsed)
-      else if (shortcut === 'close-tab') closeActiveTabRef.current()
-      // The Windows host closes the window as its close button does (the main window hides).
-      else requestCloseWindow()
+      else closeActiveTabRef.current()
     }
-    const onCloseTab = () => closeActiveTabRef.current()
+    const onCloseTab = () => { if (!focusInModalUi()) closeActiveTabRef.current() }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('foxwarm-close-tab', onCloseTab)
     return () => {

@@ -67,9 +67,8 @@ internal sealed partial class DesktopApplication
         menu.AddItem(new NSMenuItem { Submenu = app });
 
         var file = new NSMenu("File");
-        // No key equivalent: Code uses Command-N, Option-Command-N, Shift-Command-N and
-        // Option-Shift-Command-N, and a page that doesn't take Command-N would get a new window.
-        file.AddItem(new NSMenuItem("New Window", (_, _) => NewWindow()));
+        // Code keeps Command-N for a new text file: the menu bar gets only keys the page leaves alone.
+        file.AddItem(new NSMenuItem("New Window", "n", (_, _) => NewWindow()));
         file.AddItem(NSMenuItem.SeparatorItem);
         file.AddItem(new NSMenuItem("Close Tab", "w", (_, _) => CloseTab()));
         file.AddItem(Item("Close Window", "performClose:", "w", Command | NSEventModifierMask.ShiftKeyMask));

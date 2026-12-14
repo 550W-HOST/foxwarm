@@ -11,7 +11,7 @@ import { useTheme } from './theme/useTheme'
 import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
 import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { FoxwarmMark } from './components/FoxwarmMark'
-import { shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
+import { focusInModalUi, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
@@ -39,13 +39,12 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     document.title = `${title} · Foxwarm`
   }, [title])
 
-  // An app window has no tabs: in the Windows app Ctrl+W closes it, as Ctrl+Shift+W does. The
-  // macOS app's File menu closes it for Cmd+W and Shift+Cmd+W.
+  // An app window has no tabs: in the Windows app Ctrl+W closes it, as Ctrl+Shift+W does for every
+  // root (installWindowShortcuts). The macOS app's File menu closes it for Cmd+W and Shift+Cmd+W.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const platform = shortcutPlatform()
-      const shortcut = workbenchShortcut(event, platform)
-      if ((shortcut !== 'close-tab' && shortcut !== 'close-window') || platform.apple) return
+      if (platform.apple || workbenchShortcut(event, platform) !== 'close-tab' || focusInModalUi()) return
       event.preventDefault()
       if (!event.repeat) requestCloseWindow()
     }

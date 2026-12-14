@@ -8,6 +8,7 @@ import { useWorkbenchTabMenu } from './useWorkbenchTabMenu'
 import { ContentBeforeResizeContext, type ContentResizeOwner } from '../contentResize'
 import type { WorkbenchTab } from '../workbench/types'
 import { isWorkbenchPaneDragBlankTarget } from './WorkbenchPaneDragArea'
+import { isHistoryButton } from '../workbenchShortcuts'
 
 type PositionedHost = { element: HTMLElement; paneId: string; visible: boolean; onFocus: () => void; beforeResize: () => void }
 
@@ -230,8 +231,17 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
     })
   })
   useLayoutEffect(() => () => positions.registerHost(tab.id, null), [positions, tab.id])
+  // A press with the mouse's back or forward button, and the focus it moves, doesn't activate the
+  // pane: that would add the pane's route before the history step and drop the forward entries.
+  const historyPress = useRef(false)
+  const notePress = (event: { button: number }) => {
+    if (!isHistoryButton(event.button)) return
+    historyPress.current = true
+    setTimeout(() => { historyPress.current = false })
+  }
   // The layer is outside the pane DOM; focus and pointer activation are explicit.
   const activate = (event: SyntheticEvent) => {
+    if (historyPress.current) return
     const target = event.target as HTMLElement
     // Pane/Close/menu controls own their navigation and must not queue an
     // activation that can reopen a pane immediately after collapsing it.
@@ -242,7 +252,7 @@ export default function WorkbenchContentHost(props: ContentHostProps) {
     style={{ visibility: 'hidden', pointerEvents: 'none' }}
     data-workbench-content-tab={tab.id} data-workbench-content-pane={paneId}
     data-history-search-portal={tab.type === 'search' ? tab.id : undefined}
-    onPointerDownCapture={activate} onFocusCapture={activate}>
+    onPointerDownCapture={event => { notePress(event); activate(event) }} onMouseDownCapture={notePress} onFocusCapture={activate}>
     <div ref={bodyRef} className="h-full min-h-0 overflow-hidden transition-opacity duration-150 motion-reduce:transition-none" style={{ opacity: props.navigationPending?.showLoader ? 0.65 : 1, borderRadius: 'inherit' }}>
       <ContentBeforeResizeContext.Provider value={contentResize}>
         <WorkbenchTabHeaderProvider value={header}>

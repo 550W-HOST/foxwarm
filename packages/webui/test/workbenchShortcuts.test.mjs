@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { workbenchShortcut, workbenchShortcutLabel } = await loadTypeScriptModule('../src/workbenchShortcuts.ts')
+const { workbenchShortcut, workbenchShortcutLabel, isCloseWindowShortcut, focusInModalUi, isHistoryButton } = await loadTypeScriptModule('../src/workbenchShortcuts.ts')
 
 const windows = { apple: false, desktopHost: true }
 const mac = { apple: true, desktopHost: true }
@@ -44,16 +44,48 @@ test('a handled key, IME composition and AltGraph are left alone; repeats still 
   assert.equal(workbenchShortcut({ ...key('KeyB', ctrlB), type: 'keyup' }, windows), null)
 })
 
-test('W closes the tab, and Shift+W the window on Windows, only under a Desktop host', () => {
+test('W closes the tab only under a Desktop host', () => {
   assert.equal(workbenchShortcut(key('KeyW', { ctrlKey: true }), windows), 'close-tab')
   assert.equal(workbenchShortcut(key('KeyW', { metaKey: true }), mac), 'close-tab')
-  assert.equal(workbenchShortcut(key('KeyW', { ctrlKey: true, shiftKey: true }), windows), 'close-window')
-  // macOS: the Close Window menu item gets Shift+Cmd+W, which the page leaves alone.
-  assert.equal(workbenchShortcut(key('KeyW', { metaKey: true, shiftKey: true }), mac), null)
   assert.equal(workbenchShortcut(key('KeyW', { ctrlKey: true }), browser), null)
   assert.equal(workbenchShortcut(key('KeyW', { metaKey: true }), macBrowser), null)
   assert.equal(workbenchShortcut(key('KeyW', { ctrlKey: true }), mac), null)
   assert.equal(workbenchShortcut(key('KeyW', { ctrlKey: true, altKey: true }), windows), null)
+  // Shift+W is the window command, not a layout shortcut.
+  assert.equal(workbenchShortcut(key('KeyW', { ctrlKey: true, shiftKey: true }), windows), null)
+  assert.equal(workbenchShortcut(key('KeyW', { metaKey: true, shiftKey: true }), mac), null)
+})
+
+test('Ctrl+Shift+W is the window command in the Windows app only, even when already handled', () => {
+  const ctrlShiftW = key('KeyW', { ctrlKey: true, shiftKey: true })
+  assert.equal(isCloseWindowShortcut(ctrlShiftW, windows), true)
+  // A dialog that cancels every key doesn't block it.
+  assert.equal(isCloseWindowShortcut({ ...ctrlShiftW, defaultPrevented: true }, windows), true)
+  // macOS: the Close Window menu item gets Shift+Cmd+W. A browser keeps the key.
+  assert.equal(isCloseWindowShortcut(key('KeyW', { metaKey: true, shiftKey: true }), mac), false)
+  assert.equal(isCloseWindowShortcut(ctrlShiftW, browser), false)
+  assert.equal(isCloseWindowShortcut(key('KeyW', { ctrlKey: true }), windows), false)
+  assert.equal(isCloseWindowShortcut(key('KeyW', { ctrlKey: true, shiftKey: true, altKey: true }), windows), false)
+  assert.equal(isCloseWindowShortcut({ ...ctrlShiftW, isComposing: true }, windows), false)
+  assert.equal(isCloseWindowShortcut({ ...ctrlShiftW, keyCode: 229 }, windows), false)
+  assert.equal(isCloseWindowShortcut({ ...ctrlShiftW, getModifierState: name => name === 'AltGraph' }, windows), false)
+})
+
+test('focus in a dialog, modal or popover form turns the layout shortcuts off', () => {
+  const doc = selector => {
+    const body = { closest: () => null }
+    return { body, activeElement: selector === 'body' ? body : { closest: query => selector && query.split(', ').includes(selector) ? {} : null } }
+  }
+  assert.equal(focusInModalUi(doc('[role="dialog"]')), true)
+  assert.equal(focusInModalUi(doc('[aria-modal="true"]')), true)
+  assert.equal(focusInModalUi(doc('[role="menu"]')), true)
+  // An ordinary input or the composer.
+  assert.equal(focusInModalUi(doc(null)), false)
+  assert.equal(focusInModalUi(doc('body')), false)
+})
+
+test('the back and forward mouse buttons are buttons 3 and 4', () => {
+  assert.deepEqual([0, 1, 2, 3, 4].map(isHistoryButton), [false, false, false, true, true])
 })
 
 test('labels name the platform keys', () => {

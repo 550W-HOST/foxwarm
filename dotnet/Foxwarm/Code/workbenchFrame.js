@@ -52,14 +52,17 @@
     const channel = window.chrome?.webview ?? window.webkit?.messageHandlers?.foxwarmFrame;
     let scheduled = false, last;
 
-    // Ctrl+Shift+W that Code leaves alone closes a Windows app window as its close button does,
-    // as in the WebUI; window.close() would let Code ask to leave the page. The macOS app's Close
-    // Window menu item gets the keys the page doesn't take.
+    // Ctrl+Shift+W closes a Windows app window as its close button does, as in the WebUI, when Code
+    // leaves it alone; window.close() would let Code ask to leave the page. Code's own keydown
+    // listeners come later, for a binding or a pending chord, so decide after the dispatch. The
+    // macOS app's Close Window menu item gets the keys the page doesn't take.
     if (state.platform === 'windows' && channel) {
       window.addEventListener('keydown', event => {
-        if (event.defaultPrevented || event.code !== 'KeyW' || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return;
-        event.preventDefault();
-        if (!event.repeat) channel.postMessage({ type: 'close-window' });
+        if (event.code !== 'KeyW' || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey) return;
+        if (event.repeat || event.isComposing || event.keyCode === 229 || event.getModifierState('AltGraph')) return;
+        setTimeout(() => {
+          if (!event.defaultPrevented) channel.postMessage({ type: 'close-window' });
+        });
       });
     }
 
