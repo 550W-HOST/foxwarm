@@ -6,22 +6,36 @@ using Foxwarm.Vector;
 namespace Foxwarm.Sessions;
 
 /// <summary>
-/// A short plain-text excerpt of a History search hit's anchor message, for result lists that
-/// don't render the message (global search). It shows the message's own words around the first
-/// query token it contains, and who wrote it: a person, the assistant or another source.
+/// A short plain-text excerpt of a History search hit, for result lists that don't render the
+/// message (global search), and who wrote it: a person, the assistant or another source. One
+/// rule for every hit: the words people and the assistant wrote (no reasoning, tool calls or
+/// tool output, no framing tags), whitespace collapsed, starting a little before the first
+/// query token, at most <see cref="Length"/> text elements including ellipses. A message with
+/// no such words has an empty snippet.
 /// </summary>
 internal static class HistorySearchSnippet
 {
     internal const int Length = 220;
     private const int Lead = 60;
 
-    internal static JsonObject For(JsonObject message, string query)
+    internal static JsonObject For(JsonObject message, string query) =>
+        new() { ["text"] = Around(Words(message), query), ["speaker"] = Speaker(message) };
+
+    /// <summary>
+    /// The snippet of a source whose messages can't be read any more, from the search text its
+    /// index kept: the same rule, without the lines that text gives tool calls and results.
+    /// </summary>
+    internal static JsonObject ForIndexedText(string text, string query)
     {
-        var text = Words(message);
-        return new JsonObject
+        var words = text.Split('\n')
+            .Where(line =>
+                !line.StartsWith("[call:", StringComparison.Ordinal)
+                && !line.StartsWith("[tool:", StringComparison.Ordinal)
+            );
+        return new()
         {
-            ["text"] = Around(text.Length > 0 ? text : Fallback(message), query),
-            ["speaker"] = Speaker(message),
+            ["text"] = Around(Collapse(string.Join(' ', words)), query),
+            ["speaker"] = "other",
         };
     }
 
@@ -65,16 +79,15 @@ internal static class HistorySearchSnippet
         return Collapse(text.ToString());
     }
 
-    private static string Fallback(JsonObject message) =>
-        Collapse(VectorText.Message(message, rolePrefix: false, toolLimit: Length * 2));
-
     private static string Collapse(string text) =>
         string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     // Starts a little before the earliest query token the text contains, at a word boundary
-    // when one is near, and keeps at most Length text elements.
+    // when one is near, and keeps at most Length text elements, ellipses included.
     private static string Around(string text, string query)
     {
+        if (text.Length == 0)
+            return "";
         var at = -1;
         foreach (var token in VectorRawWindow.QueryTokens(query))
         {
@@ -93,9 +106,10 @@ internal static class HistorySearchSnippet
                 start--;
         }
         var excerpt = text[start..];
+        var room = start > 0 ? Length - 1 : Length;
         var info = new StringInfo(excerpt);
-        if (info.LengthInTextElements > Length)
-            excerpt = info.SubstringByTextElements(0, Length).TrimEnd() + "…";
+        if (info.LengthInTextElements > room)
+            excerpt = info.SubstringByTextElements(0, room - 1).TrimEnd() + "…";
         return start > 0 ? "…" + excerpt : excerpt;
     }
 }

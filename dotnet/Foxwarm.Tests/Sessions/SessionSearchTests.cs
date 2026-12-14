@@ -119,6 +119,18 @@ public sealed class SessionSearchTests
         );
         Assert.Equal(["tidepool/fix-ci"], Ids(local));
         Assert.Equal("id", local[0].Field);
+        // An alias is a former ID: its local part is a prefix too (500), above a substring
+        // of another ID (400).
+        var alias = SessionSearch.Rank(
+            [
+                Row("ops/prefix-fix-c", "Other", activity: 100),
+                Row("tidepool/renamed", "Renamed", aliases: ["tidepool/fix-ci"]),
+            ],
+            "fix-c"
+        );
+        Assert.Equal(["tidepool/renamed", "ops/prefix-fix-c"], Ids(alias));
+        Assert.Equal(("alias", 500), (alias[0].Field, alias[0].Score));
+        Assert.Equal(400, alias[1].Score);
     }
 
     [Fact]

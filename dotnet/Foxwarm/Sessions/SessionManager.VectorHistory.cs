@@ -55,12 +55,8 @@ internal sealed partial class SessionManager
                 source["snippet"] = HistorySearchSnippet.For(anchorMessage, query);
                 source["anchorTime"] = anchorMessage["__meta"]?["timestamp"]?.DeepClone();
             }
-            else if (source["fallbackExcerpt"] is JsonNode excerpt)
-                source["snippet"] = new JsonObject
-                {
-                    ["text"] = excerpt.DeepClone(),
-                    ["speaker"] = "other",
-                };
+            else if (VectorText.Text(source["fallbackExcerpt"]) is { Length: > 0 } excerpt)
+                source["snippet"] = HistorySearchSnippet.ForIndexedText(excerpt, query);
             if (compact)
             {
                 source.Remove("messages");

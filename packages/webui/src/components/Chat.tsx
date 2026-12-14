@@ -383,7 +383,9 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   // A turn-scrollbar jump waiting for its turn to load or mount; `windowed` records that
   // its window was already requested and `loading` that Archive pages around it are loading.
   // `flash` marks a global search jump, which highlights the message it reaches.
-  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean; flash?: boolean } | null>(null)
+  // `exact` (a global search jump) needs the sequence itself among the loaded rows, and `settle`
+  // reports whether its row was shown.
+  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean; flash?: boolean; exact?: boolean; settle?: (shown: boolean) => void } | null>(null)
   const pendingScrollToTrueTopRef = useRef(false)
   // A question card to place once the turn navigation toward its message has mounted it.
   const pendingQuestionRevealRef = useRef<string | null>(null)
@@ -1656,12 +1658,17 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useLayoutEffect(() => {
     const pending = pendingTurnNavigationRef.current
     if (!pending || historyMode !== 'continuous') return
-    if (scrollToTurn(pending.seq, pending.flash)) { pendingTurnNavigationRef.current = null; return }
+    // Continuous history keeps every loaded row, including ones the view folds or filters,
+    // so a loaded turn is found by its exact seq. An exact jump doesn't settle for the rows
+    // around a gap: its seq must be loaded, or it isn't in this projection.
+    const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
+    if ((!pending.exact || index >= 0) && scrollToTurn(pending.seq, pending.flash)) {
+      pendingTurnNavigationRef.current = null
+      pending.settle?.(true)
+      return
+    }
     // A loaded turn mounts with the rows around it; an unloaded one loads Archive pages
     // around its seq first. Scrubbing through unloaded history loads only where it stops.
-    // Continuous history keeps every loaded row, including ones the view folds or filters,
-    // so a loaded turn is found by its exact seq.
-    const index = messages.findIndex(message => message.__meta?.seq === pending.seq)
     if (index >= 0) {
       if (pending.windowed) return
       pending.windowed = true
@@ -1671,20 +1678,22 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
       return
     }
     if (pending.loading) return
-    // One load around the turn; a seq it does not contain is not a displayable row.
-    if (pending.loaded) { pendingTurnNavigationRef.current = null; return }
+    // One load around the turn; a seq it does not contain is not a displayable row (cleared
+    // or deleted history, which only the History view still reads).
+    if (pending.loaded) { pendingTurnNavigationRef.current = null; pending.settle?.(false); return }
     pending.loading = true
     if (turnLoadTimerRef.current !== null) window.clearTimeout(turnLoadTimerRef.current)
     turnLoadTimerRef.current = window.setTimeout(() => {
       turnLoadTimerRef.current = null
       if (pendingTurnNavigationRef.current !== pending) return
-      void loadArchivePage('around', undefined, pending.seq).then(() => {
+      const loaded = () => {
         if (pendingTurnNavigationRef.current !== pending) return
         pending.loading = false
         pending.loaded = true
         pending.windowed = false
         setTurnNavigationRevision(revision => revision + 1)
-      })
+      }
+      void loadArchivePage('around', undefined, pending.seq).then(loaded, loaded)
     }, 120)
   }, [historyMode, loadArchivePage, messages, scrollToTurn, showTimelineAround, timelineMessages, timelineWindow, turnNavigationRevision])
 
@@ -1776,29 +1785,30 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }), [historyMode, questionMessageIndex, revealQuestionCard])
 
   // Global search opens a Session at a message (D-webui-global-search). Continuous history
-  // reaches any Archive sequence like the turn scrollbar; active history shows only a loaded
-  // message and otherwise reports it unavailable. The row reached is highlighted briefly.
-  const [messageReveal, setMessageReveal] = useState<{ seq: number; nonce: number } | null>(null)
+  // reaches an Archive sequence its projection holds, like the turn scrollbar; active history
+  // shows only a loaded message. Either way the jump settles once: shown (the row reached is
+  // highlighted briefly) or not, which sends the caller to the History view.
+  const [messageReveal, setMessageReveal] = useState<{ seq: number; nonce: number; settle: (shown: boolean) => void } | null>(null)
   const messageRevealAppliedRef = useRef(0)
-  const revealMessage = useCallback((seq: number): boolean => {
+  const revealMessage = useCallback((seq: number, settle: (shown: boolean) => void) => {
     if (historyMode === 'continuous') {
       leaveBottomFollow()
-      pendingTurnNavigationRef.current = { seq, windowed: false, loading: false, flash: true }
-      if (scrollToTurn(seq, true)) pendingTurnNavigationRef.current = null
-      else setTurnNavigationRevision(revision => revision + 1)
-      return true
+      pendingTurnNavigationRef.current = { seq, windowed: false, loading: false, flash: true, exact: true, settle }
+      setTurnNavigationRevision(revision => revision + 1)
+      return
     }
     const index = messages.findIndex(message => message.__meta?.seq === seq)
-    if (index < 0) return false
+    if (index < 0) { settle(false); return }
     leaveBottomFollow()
     showTimelineAround(messages[index])
     if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
-    setMessageReveal(current => ({ seq, nonce: (current?.nonce ?? 0) + 1 }))
-    return true
-  }, [historyMode, leaveBottomFollow, messages, scrollToTurn, showFullTimeline, showTimelineAround])
+    setMessageReveal(current => ({ seq, nonce: (current?.nonce ?? 0) + 1, settle }))
+  }, [historyMode, leaveBottomFollow, messages, showFullTimeline, showTimelineAround])
   useLayoutEffect(() => {
     if (!messageReveal || messageReveal.nonce === messageRevealAppliedRef.current) return
-    if (scrollToTurn(messageReveal.seq, true)) messageRevealAppliedRef.current = messageReveal.nonce
+    if (!scrollToTurn(messageReveal.seq, true)) return
+    messageRevealAppliedRef.current = messageReveal.nonce
+    messageReveal.settle(true)
   }, [messageReveal, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
   useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
 

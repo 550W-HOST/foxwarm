@@ -9,7 +9,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHostFixture } from './mainHostFixture.mjs'
+import { createHostFixture, until } from './mainHostFixture.mjs'
 import { restoreStateSnapshot, stateSnapshot } from './stateSeeds.mjs'
 
 const shots = process.env.GLOBAL_SEARCH_SCREENSHOT_DIR
@@ -17,15 +17,20 @@ const PALETTE = '[data-global-search]'
 const INPUT = '[data-global-search-input]'
 const route = id => '/api/sessions/' + encodeURIComponent(id)
 
-// Before the app loads: message search readiness and results are scripted per test step.
+// Before the app loads: message search readiness and results are scripted per test step, and
+// `__delays` holds back responses whose URL contains a key, to press keys before they arrive.
 function standIn() {
   const original = window.fetch.bind(window)
   window.__searchState = 'ready'
   window.__historyResults = []
   window.__historySearches = []
+  window.__historyWindows = []
+  window.__delays = {}
   const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
   window.fetch = async (input, init) => {
     const url = String(input instanceof Request ? input.url : input)
+    for (const [part, ms] of Object.entries(window.__delays)) if (url.includes(part)) await new Promise(done => setTimeout(done, ms))
+    if (url.includes('/api/history/window')) window.__historyWindows.push(url)
     if (url.includes('/api/setup/status')) {
       const body = await (await original(input, init)).json()
       body.capabilities = { ...body.capabilities, historySearch: { available: window.__searchState === 'ready', state: window.__searchState } }
@@ -57,6 +62,22 @@ async function ctrlK(page) { await page.keyboard.down('Control'); await page.key
 async function chord(page, modifier, key) { await page.keyboard.down(modifier); await page.keyboard.press(key); await page.keyboard.up(modifier) }
 async function openPalette(page) { await ctrlK(page); await page.waitForSelector(INPUT); await page.waitForFunction(selector => document.activeElement === document.querySelector(selector), {}, INPUT) }
 async function typeQuery(page, text) { await page.$eval(INPUT, input => { input.select() }); await page.keyboard.type(text) }
+const delay = (page, delays) => page.evaluate(delays => { window.__delays = delays }, delays)
+const historySearchCount = page => page.evaluate(() => window.__historySearches.length)
+
+// The History tab opened at a reference, showing the message's text.
+async function historyShows(page, reference, marker) {
+  await page.waitForFunction((reference, marker) => [...document.querySelectorAll('[data-history-search-view]')].some(view => view.getClientRects().length > 0
+    && view.querySelector('[data-history-query-input]')?.value === reference
+    && [...view.querySelectorAll('[data-history-result]')].some(result => result.textContent.includes(marker))), { timeout: 20_000 }, reference, marker).catch(async error => {
+    const views = await page.$$eval('[data-history-search-view]', views => views.map(view => ({
+      visible: view.getClientRects().length > 0, query: view.querySelector('[data-history-query-input]')?.value, text: view.textContent.slice(0, 300),
+    })))
+    const chats = await page.$$eval('.foxwarm-chat-root', roots => roots.map(root => root.dataset.chatSessionId))
+    const state = await page.evaluate(() => ({ hash: location.hash, windows: window.__historyWindows.slice(-4), workbench: JSON.parse(localStorage.getItem('foxwarm_workbench_state_v4') || 'null') }))
+    throw new Error(`${reference} not shown in History: ${JSON.stringify({ views, chats, ...state })}`, { cause: error })
+  })
+}
 
 // The message reached by a jump: mounted inside the timeline's viewport, its row highlighted.
 async function revealed(page, sessionId, marker) {
@@ -155,6 +176,19 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.keyboard.press('Enter')
     await closed(page)
     await chatOpen(page, pdf)
+    // Typing on after Enter drops it: nothing runs for the longer text.
+    await delay(page, { '/api/session-list/search': 400 })
+    await openPalette(page)
+    await page.keyboard.type('zzzz')
+    await page.keyboard.press('Enter')
+    await page.keyboard.type('newquery')
+    await page.waitForSelector('[data-global-search-no-sessions]')
+    await new Promise(done => setTimeout(done, 300))
+    assert.equal(await page.$eval(INPUT, input => input.value), 'zzzznewquery')
+    assert.equal(await historySearchCount(page), 0)
+    await delay(page, {})
+    await page.keyboard.press('Escape')
+    await closed(page)
 
     // Esc closes and returns focus; Ctrl+K inside the palette closes it too.
     await page.click('[data-global-search-field]')
@@ -163,6 +197,23 @@ test('global search opens Sessions, references and message hits from one box', a
     await closed(page)
     assert.equal(await page.evaluate(() => document.activeElement?.hasAttribute('data-global-search-field')), true)
     await openPalette(page)
+    await ctrlK(page)
+    await closed(page)
+    // A press on a group heading leaves focus in the box, so Esc still closes it.
+    await openPalette(page)
+    await typeQuery(page, 'invoice')
+    await page.waitForSelector('[data-global-search-group="sessions"] [data-global-search-row="session"]')
+    await page.click('[data-global-search-group="sessions"] > div:first-child')
+    assert.equal(await page.evaluate(selector => document.activeElement === document.querySelector(selector), INPUT), true)
+    await page.keyboard.press('Escape')
+    await closed(page)
+    // With focus elsewhere all the same, Esc and Ctrl+K still close it.
+    await openPalette(page)
+    await page.evaluate(() => document.activeElement.blur())
+    await page.keyboard.press('Escape')
+    await closed(page)
+    await openPalette(page)
+    await page.evaluate(() => document.activeElement.blur())
     await ctrlK(page)
     await closed(page)
 
@@ -188,6 +239,14 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.waitForSelector('[data-global-search-row="reference"]')
     await page.keyboard.press('Enter')
     await revealed(page, long, 'ORIGINAL-012:')
+    // Enter right after pasting a reference waits for its check, then goes to the message.
+    await delay(page, { '/api/history/window': 500 })
+    await openPalette(page)
+    await page.keyboard.sendCharacter(`${long} msg#50`)
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await revealed(page, long, 'ORIGINAL-050:')
+    await delay(page, {})
 
     // Message search runs on request only, and not while the server has it off.
     await page.evaluate(() => { window.__searchState = 'off' })
@@ -213,14 +272,29 @@ test('global search opens Sessions, references and message hits from one box', a
       window.__historyResults = [
         { key: 'hit-30', sessionId: long, kind: 'messages', anchorSeq: 30, anchorTime: Date.now() - 3_600_000, displayName: 'Long conversation', agent: 'main', archived: false,
           snippet: { text: 'ORIGINAL-030: Original persisted conversation. Original persisted conversation.', speaker: 'user' } },
-        // A message the fork's active history doesn't hold.
-        { key: 'hit-fork', sessionId: fork, kind: 'messages', anchorSeq: 900, anchorTime: Date.now() - 7_200_000, displayName: null, agent: 'main', archived: false,
+        // An early message, which Detailed view hasn't loaded.
+        { key: 'hit-fork', sessionId: fork, kind: 'messages', anchorSeq: 10, anchorTime: Date.now() - 7_200_000, displayName: null, agent: 'main', archived: false,
           snippet: { text: 'Original persisted conversation, before the fork.', speaker: 'assistant' } },
         { key: 'block-3', sessionId: long, kind: 'block', blockId: 3, anchorSeq: 61, anchorTime: Date.now() - 86_400_000, displayName: 'Long conversation', agent: 'main', archived: false,
           snippet: { text: 'Summary of the persisted conversation so far.', speaker: 'other' } },
       ]
     }, long, fork)
     await scriptHits()
+    // Message hits that arrive before the Sessions keep the highlight when Sessions land above.
+    await delay(page, { '/api/session-list/search': 800 })
+    await openPalette(page)
+    await typeQuery(page, 'invoice')
+    await chord(page, 'Control', 'Enter')
+    await page.waitForSelector('[data-global-search-row="message"]')
+    assert.equal(await page.$('[data-global-search-row="session"]'), null)
+    assert.equal((await highlighted(page)).kind, 'message')
+    await page.waitForSelector('[data-global-search-row="session"]')
+    const kept = await highlighted(page)
+    assert.deepEqual([kept.kind, kept.sessionId], ['message', long])
+    await delay(page, {})
+    await page.keyboard.press('Escape')
+    await closed(page)
+
     await openPalette(page)
     await typeQuery(page, 'persisted conversation')
     await page.waitForSelector('[data-global-search-row="search-messages"]')
@@ -246,6 +320,17 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.keyboard.press('Enter')
     await closed(page)
     await revealed(page, long, 'ORIGINAL-030:')
+    // With recent searches listed, Enter on the empty box before the recent Sessions arrive
+    // still returns to the previous Session rather than searching again.
+    const searches = await historySearchCount(page)
+    await delay(page, { '/api/session-list/by-id': 600 })
+    await ctrlK(page)
+    await page.waitForSelector(INPUT)
+    await page.keyboard.press('Enter')
+    await closed(page)
+    await chatOpen(page, pdf)
+    assert.equal(await historySearchCount(page), searches)
+    await delay(page, {})
 
     // Detailed view shows a message of the loaded active history; one it doesn't hold opens the
     // History tab at the reference.
@@ -266,7 +351,7 @@ test('global search opens Sessions, references and message hits from one box', a
     await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await page.click(`[data-global-search-row="message"][data-session-id="${fork}"]`)
     await closed(page)
-    await page.waitForFunction(fork => [...document.querySelectorAll('[data-history-query-input]')].some(input => input.value === `sessionId=${fork} msg#900` && input.getClientRects().length > 0), { timeout: 20_000 }, fork)
+    await historyShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
 
     // The collapsed rail's Search button opens the palette too.
     await page.click('[data-sidebar-toggle]')
@@ -310,6 +395,28 @@ test('global search opens Sessions, references and message hits from one box', a
     await shot(page, 'palette-reference-dark-zh')
     await page.keyboard.press('Enter')
     await revealed(page, long, 'ORIGINAL-040:')
+
+    // A message Conversation can't show any more opens the History tab at it: cleared history,
+    // which only the Archive keeps, and a deleted fork.
+    assert.equal((await fixture.api('POST', route(long) + '/message', { text: '/session clear' })).status, 200)
+    await until(async () => !JSON.stringify((await fixture.api('GET', route(long) + '/history')).body.messages || []).includes('ORIGINAL-'), 'history cleared')
+    // The open Chat has dropped the cleared rows too.
+    await page.waitForFunction(id => !document.querySelector(`.foxwarm-chat-root[data-chat-session-id="${CSS.escape(id)}"]`)?.textContent.includes('ORIGINAL-'), { timeout: 20_000 }, long)
+    await openPalette(page)
+    await typeQuery(page, 'persisted conversation')
+    await chord(page, 'Control', 'Enter')
+    await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${long}"][data-anchor-seq="30"]`)
+    await page.click(`[data-global-search-row="message"][data-session-id="${long}"][data-anchor-seq="30"]`)
+    await closed(page)
+    await historyShows(page, `sessionId=${long} msg#30`, 'ORIGINAL-030:')
+    assert.equal((await fixture.api('DELETE', route(fork))).status < 300, true)
+    await openPalette(page)
+    await typeQuery(page, 'persisted conversation')
+    await chord(page, 'Control', 'Enter')
+    await page.waitForSelector(`[data-global-search-row="message"][data-session-id="${fork}"]`)
+    await page.click(`[data-global-search-row="message"][data-session-id="${fork}"]`)
+    await closed(page)
+    await historyShows(page, `sessionId=${fork} msg#10`, 'ORIGINAL-010:')
     assert.deepEqual(errors, [])
   } catch (error) {
     await fixture.retainDiagnostics()

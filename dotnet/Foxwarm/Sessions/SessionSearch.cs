@@ -121,14 +121,14 @@ internal static class SessionSearch
         if (best.Score >= 600)
             return best;
         // The part after the Agent prefix is what people type: `fix-ci` for `tidepool/fix-ci`.
-        var local = id.AsSpan(id.IndexOf('/') + 1);
-        if (local.StartsWith(term, Ignore) || id.StartsWith(term, Ignore))
+        // Aliases are former IDs, so they get the same rule.
+        if (IdPrefix(id, term))
             Consider(500, "id", row.Id);
         else if (id.Contains(term, Ignore))
             Consider(400, "id", row.Id);
         foreach (var alias in row.Aliases)
         {
-            if (alias.StartsWith(term, Ignore))
+            if (IdPrefix(alias, term))
                 Consider(500, "alias", alias);
             else if (alias.Contains(term, Ignore))
                 Consider(400, "alias", alias);
@@ -153,6 +153,10 @@ internal static class SessionSearch
                 Consider(contains, field, value);
         }
     }
+
+    // A prefix of the whole ID or of the part after its Agent prefix.
+    private static bool IdPrefix(string id, string term) =>
+        id.StartsWith(term, Ignore) || id.AsSpan(id.IndexOf('/') + 1).StartsWith(term, Ignore);
 
     // A term at the start of a word: the text's start, or after a character that is neither a
     // letter nor a digit (`invoice` in `fix-invoice-tests` or `Fix failing invoice tests`).

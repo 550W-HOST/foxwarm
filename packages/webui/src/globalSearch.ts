@@ -207,7 +207,11 @@ export async function readMessageSearchState(signal: AbortSignal): Promise<Messa
 export interface MessageRevealRequest {
   sessionId: string
   seq: number
-  /** Called when the Session's timeline can't show the message (it isn't in the loaded history of an active-context view). */
+  /**
+   * Called when the Session's timeline can't show the message: Conversation found no row for it
+   * after loading the Archive around it (cleared or deleted history), or an active-context view
+   * hasn't loaded it.
+   */
   onUnavailable?: () => void
   at: number
 }
@@ -225,9 +229,9 @@ export function requestMessageReveal(sessionId: string, seq: number, onUnavailab
 
 /**
  * Takes reveal requests for a Chat once its history is ready, including one made before it
- * mounted. `reveal` returns false when the message can't be shown.
+ * mounted. `reveal` calls `settle` once: true when the row is shown, false when it can't be.
  */
-export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, reveal: (seq: number) => boolean) {
+export function useMessageRevealRequests(sessionIds: readonly (string | undefined)[], ready: boolean, reveal: (seq: number, settle: (shown: boolean) => void) => void) {
   const callback = useRef(reveal)
   callback.current = reveal
   const key = sessionIds.filter(Boolean).join('\n')
@@ -238,7 +242,12 @@ export function useMessageRevealRequests(sessionIds: readonly (string | undefine
       if (!ids.includes(request.sessionId) || pendingReveals.get(request.sessionId) !== request) return
       pendingReveals.delete(request.sessionId)
       if (Date.now() - request.at > REVEAL_TTL_MS) return
-      if (!callback.current(request.seq)) request.onUnavailable?.()
+      let settled = false
+      callback.current(request.seq, shown => {
+        if (settled) return
+        settled = true
+        if (!shown) request.onUnavailable?.()
+      })
     }
     for (const id of ids) {
       const waiting = pendingReveals.get(id)

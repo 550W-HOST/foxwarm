@@ -15,6 +15,8 @@ import {
 
 const SESSION_PAGE = 6
 const SESSION_MORE = 20
+// The route's largest page; Show more stops there.
+const SESSION_LIMIT_MAX = 100
 const MESSAGE_LIMIT = 6
 const RECENT_SHOWN = 5
 const DEBOUNCE_MS = 120
@@ -33,7 +35,9 @@ export interface GlobalSearchPaletteProps {
   onOpenSearchTab: (query: string, sessionId?: string) => void
 }
 
-type SessionsState = { query: string; page: SessionSearchPage | null; error: string; loadingMore: boolean }
+// The Sessions for `query`, read as one ranked page of `limit` rows from the top: Show more reads
+// again with a larger limit and replaces the list, so pages never mix rankings or queries.
+type SessionsState = { query: string; limit: number; page: SessionSearchPage | null; error: string }
 type MessagesState =
   | { status: 'idle' }
   | { status: 'loading' | 'done' | 'error'; query: string; sessionId?: string; hits: MessageHit[]; error: string }
@@ -77,17 +81,25 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
   const listRef = useRef<HTMLDivElement>(null)
   const [query, setQuery] = useState(initialQuery)
   const trimmed = query.trim()
-  const [sessions, setSessions] = useState<SessionsState>({ query: '', page: null, error: '', loadingMore: false })
+  const [sessions, setSessions] = useState<SessionsState>({ query: '', limit: 0, page: null, error: '' })
+  const [more, setMore] = useState({ query: '', limit: SESSION_PAGE })
+  const sessionLimit = more.query === trimmed ? more.limit : SESSION_PAGE
   const [messages, setMessages] = useState<MessagesState>({ status: 'idle' })
   const [searchState, setSearchState] = useState<MessageSearchState>('unknown')
-  const [recent, setRecent] = useState<Session[]>([])
+  const [recent, setRecent] = useState<{ status: 'loading' | 'ready'; sessions: Session[] }>({ status: 'loading', sessions: [] })
   const [recentSearches] = useState(() => readRecentSearches())
   const [reference, setReference] = useState<ReferenceState | null>(null)
-  const [highlight, setHighlight] = useState(0)
+  // The highlighted row by identity, so rows arriving above it don't move it; null is the first row.
+  const [selectedKey, setSelectedKey] = useState<string | null>(null)
   const messageRequest = useRef<AbortController | null>(null)
-  const pendingEnter = useRef(false)
+  // The text an Enter was pressed for while its first group was still loading; any edit drops it.
+  const pendingEnter = useRef<string | null>(null)
+  // A recent search to run once the box shows it.
+  const pendingSearch = useRef<string | null>(null)
   const agentNames = useMemo(() => agentDisplayNames(agents), [agents])
   const parsed = useMemo(() => parseMessageReference(trimmed), [trimmed])
+  const onCloseRef = useRef(onClose)
+  onCloseRef.current = onClose
 
   useEffect(() => {
     inputRef.current?.focus({ preventScroll: true })
@@ -98,32 +110,68 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     return () => { controller.abort(); messageRequest.current?.abort() }
   }, [])
 
-  // Recent Sessions for the empty box: browser-local IDs, resolved by ID; gone ones are dropped.
+  // The input handles its own keys. Should focus end up elsewhere (a press the dialog didn't
+  // stop), Esc and Ctrl/Cmd+K still close the palette and Tab returns to the input: App's
+  // shortcuts stay off under a modal dialog.
+  useEffect(() => {
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.target === inputRef.current || event.defaultPrevented || event.isComposing) return
+      if (event.key === 'Escape' || workbenchShortcut(event, shortcutPlatform()) === 'open-search') {
+        event.preventDefault()
+        if (!event.repeat) onCloseRef.current()
+      } else if (event.key === 'Tab') {
+        event.preventDefault()
+        inputRef.current?.focus({ preventScroll: true })
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  // Recent Sessions for the empty box: browser-local IDs, resolved by ID (one row per canonical
+  // Session, gone ones dropped).
   useEffect(() => {
     const ids = readRecentSessions().filter(id => id !== currentSession?.id).slice(0, RECENT_SHOWN + 3)
-    if (!ids.length) return
+    if (!ids.length) { setRecent({ status: 'ready', sessions: [] }); return }
+    setRecent(current => ({ ...current, status: 'loading' }))
     const controller = new AbortController()
     void readSessionsById(ids, controller.signal).then(found => {
       forgetRecentSessions(ids.filter((_, index) => !found[index]))
-      setRecent(found.filter((session): session is Session => !!session && session.id !== currentSession?.id).slice(0, RECENT_SHOWN))
-    }, () => {})
+      const seen = new Set<string>()
+      const shown = found.filter((session): session is Session => {
+        if (!session || session.id === currentSession?.id || seen.has(session.id)) return false
+        seen.add(session.id)
+        return true
+      })
+      setRecent({ status: 'ready', sessions: shown.slice(0, RECENT_SHOWN) })
+    }, () => { if (!controller.signal.aborted) setRecent({ status: 'ready', sessions: [] }) })
     return () => controller.abort()
   }, [currentSession?.id])
 
-  // Sessions as you type; the latest query wins and an edit drops message results.
+  // An edit drops message results; a recent search chosen from the list runs for its text.
   useEffect(() => {
     messageRequest.current?.abort()
     setMessages({ status: 'idle' })
-    if (!trimmed) { setSessions({ query: '', page: null, error: '', loadingMore: false }); return }
-    const controller = new AbortController()
-    const timer = window.setTimeout(() => {
-      void searchSessions(trimmed, SESSION_PAGE, 0, controller.signal).then(
-        page => setSessions({ query: trimmed, page, error: '', loadingMore: false }),
-        cause => { if (!controller.signal.aborted) setSessions({ query: trimmed, page: null, error: errorText(cause), loadingMore: false }) },
-      )
-    }, DEBOUNCE_MS)
-    return () => { window.clearTimeout(timer); controller.abort() }
+    if (pendingSearch.current !== null && pendingSearch.current === trimmed) runMessageSearch(undefined, trimmed)
+    pendingSearch.current = null
   }, [trimmed])
+
+  // Sessions as you type (debounced, latest wins); Show more reads again at once with a larger
+  // limit. A failed Show more keeps the rows already shown.
+  useEffect(() => {
+    if (!trimmed) { setSessions({ query: '', limit: 0, page: null, error: '' }); return }
+    const controller = new AbortController()
+    const limit = sessionLimit
+    const timer = window.setTimeout(() => {
+      void searchSessions(trimmed, limit, 0, controller.signal).then(
+        page => { if (!controller.signal.aborted) setSessions({ query: trimmed, limit, page, error: '' }) },
+        cause => {
+          if (!controller.signal.aborted) setSessions(current => ({ query: trimmed, limit, page: current.query === trimmed ? current.page : null, error: errorText(cause) }))
+        },
+      )
+    }, limit > SESSION_PAGE ? 0 : DEBOUNCE_MS)
+    return () => { window.clearTimeout(timer); controller.abort() }
+  }, [trimmed, sessionLimit])
 
   // A reference resolves its Session (the current one for a bare `msg#`) and checks the message.
   const referenceKey = parsed ? `${parsed.sessionId ?? ''} ${formatReferenceRange(parsed)}` : ''
@@ -160,19 +208,14 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     )
   }, [searchState, trimmed])
 
-  const loadMoreSessions = useCallback(() => {
-    const page = sessions.page
-    if (!page || sessions.loadingMore || sessions.query !== trimmed) return
-    setSessions(current => ({ ...current, loadingMore: true }))
-    const controller = new AbortController()
-    void searchSessions(trimmed, SESSION_MORE, page.sessions.length, controller.signal).then(next => setSessions(current => current.query !== trimmed || !current.page ? current : {
-      ...current, loadingMore: false,
-      page: { ...next, sessions: [...current.page.sessions, ...next.sessions], matches: { ...current.page.matches, ...next.matches }, parentNames: { ...current.page.parentNames, ...next.parentNames } },
-    }), () => setSessions(current => ({ ...current, loadingMore: false })))
-  }, [sessions, trimmed])
-
   const sessionsCurrent = !!trimmed && sessions.query === trimmed
   const page = sessionsCurrent ? sessions.page : null
+  const loadingMore = sessionsCurrent && sessions.limit < sessionLimit
+  const canShowMore = !!page?.hasMore && sessionLimit < SESSION_LIMIT_MAX
+  const loadMoreSessions = () => {
+    if (!page || loadingMore || !canShowMore) return
+    setMore({ query: trimmed, limit: Math.min(SESSION_LIMIT_MAX, sessionLimit + SESSION_MORE) })
+  }
   const messagesCurrent = messages.status !== 'idle' && messages.query === trimmed
   const messageScopeAllowed = (sessionId?: string) => searchState === 'ready' || searchState === 'unknown' || searchState === 'starting' && !!sessionId
   const referenceCurrent = reference && reference.key === referenceKey ? reference : null
@@ -186,12 +229,12 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
       result.push({ id: 'goto', label: t('globalSearch.group.goTo'), rows: referenceCurrent?.status === 'found' ? [{ kind: 'reference', key: 'reference', sessionId, seq: parsed.start }] : [] })
     }
     if (!trimmed) {
-      if (recent.length) result.push({ id: 'recent', label: t('globalSearch.group.recent'), rows: recent.map(session => ({ kind: 'session', key: `recent:${session.id}`, session, recent: true })) })
+      if (recent.sessions.length) result.push({ id: 'recent', label: t('globalSearch.group.recent'), rows: recent.sessions.map(session => ({ kind: 'session', key: `recent:${session.id}`, session, recent: true })) })
       if (recentSearches.length) result.push({ id: 'recent-searches', label: t('globalSearch.group.recentSearches'), rows: recentSearches.map(value => ({ kind: 'recent-search', key: `search:${value}`, query: value })) })
       return result
     }
     const sessionRows: Row[] = (page?.sessions || []).map(session => ({ kind: 'session', key: `session:${session.id}`, session, recent: false }))
-    if (page?.hasMore) sessionRows.push({ kind: 'more-sessions', key: 'more-sessions' })
+    if (canShowMore) sessionRows.push({ kind: 'more-sessions', key: 'more-sessions' })
     result.push({ id: 'sessions', label: t('globalSearch.group.sessions'), aside: page?.total ? t('globalSearch.matchCount', { count: page.total }) : undefined, rows: sessionRows })
     const messageRows: Row[] = []
     if (messagesCurrent && messages.status === 'done') {
@@ -204,19 +247,21 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     }
     result.push({ id: 'messages', label: t('globalSearch.group.messages'), rows: messageRows })
     return result
-  }, [currentSession, messages, messagesCurrent, page, parsed, recent, recentSearches, referenceCurrent, searchState, t, trimmed])
+  }, [canShowMore, currentSession, messages, messagesCurrent, page, parsed, recent, recentSearches, referenceCurrent, searchState, t, trimmed])
 
   const rows = useMemo(() => groups.flatMap(group => group.rows), [groups])
   const rowsKey = rows.map(row => row.key).join('\n')
   const hitsKey = messagesCurrent && messages.status === 'done' ? messages.hits.map(hit => hit.key).join('\n') : ''
-  // A new list highlights its first row; arriving message results highlight the first hit.
-  useLayoutEffect(() => { setHighlight(0) }, [trimmed, page])
+  // New text highlights the first row; arriving message results highlight their first hit,
+  // which Sessions arriving later above them don't take away.
+  useLayoutEffect(() => { setSelectedKey(null) }, [trimmed])
   useLayoutEffect(() => {
-    if (!hitsKey) return
-    const index = rows.findIndex(row => row.kind === 'message')
-    if (index >= 0) setHighlight(index)
+    const first = rows.find(row => row.kind === 'message')
+    if (hitsKey && first) setSelectedKey(first.key)
   }, [hitsKey])
-  const active = rows.length ? Math.min(highlight, rows.length - 1) : -1
+  const selectedIndex = selectedKey === null ? -1 : rows.findIndex(row => row.key === selectedKey)
+  const active = rows.length ? Math.max(0, selectedIndex) : -1
+  const select = (index: number) => setSelectedKey(rows[index]?.key ?? null)
   useLayoutEffect(() => {
     if (active < 0) return
     listRef.current?.querySelector(`[data-row-index="${active}"]`)?.scrollIntoView({ block: 'nearest' })
@@ -228,7 +273,7 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
       case 'reference': onOpenMessage(row.sessionId, row.seq); return
       case 'session': onOpenSession(row.session.id); return
       case 'more-sessions': loadMoreSessions(); return
-      case 'recent-search': setQuery(row.query); window.setTimeout(() => runMessageSearch(undefined, row.query), 0); return
+      case 'recent-search': edit(row.query); pendingSearch.current = row.query.trim(); return
       case 'search-messages': runMessageSearch(row.sessionId); return
       case 'retry': runMessageSearch(messageScope); return
       case 'search-tab': onOpenSearchTab(trimmed, messageScope); return
@@ -238,12 +283,29 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     }
   }
 
-  // Enter before the Sessions for the typed text arrive waits for them, so it opens the top match.
+  // Whether the group Enter acts on first has settled for the current text: the recent Sessions
+  // for an empty box, a reference's check, otherwise the Sessions.
+  const firstGroupSettled = () => {
+    if (!trimmed) return recent.status === 'ready'
+    if (parsed) {
+      if (!referenceCurrent || referenceCurrent.status === 'checking') return false
+      if (referenceCurrent.status === 'found') return true
+    }
+    return sessionsCurrent
+  }
+  // An Enter pressed before then acts on the first row once it has, unless the text changed.
   useEffect(() => {
-    if (!pendingEnter.current || !trimmed || sessions.query !== trimmed) return
-    pendingEnter.current = false
+    if (pendingEnter.current === null) return
+    if (pendingEnter.current !== trimmed) { pendingEnter.current = null; return }
+    if (!firstGroupSettled()) return
+    pendingEnter.current = null
     activate(rows[0])
   })
+
+  const edit = (value: string) => {
+    pendingEnter.current = null
+    setQuery(value)
+  }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.nativeEvent.isComposing || event.keyCode === 229) return
@@ -252,17 +314,19 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); onClose(); return }
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault()
+      pendingEnter.current = null
       if (!rows.length) return
       const step = event.key === 'ArrowDown' ? 1 : -1
-      setHighlight((active + step + rows.length) % rows.length)
+      select((active + step + rows.length) % rows.length)
       return
     }
     if (event.key === 'Tab') { event.preventDefault(); return }
     if (event.key !== 'Enter') return
     event.preventDefault()
-    if (event.altKey) { if (trimmed) onOpenSearchTab(trimmed, messagesCurrent ? messageScope : undefined); return }
-    if (isMod(event, apple)) { runMessageSearch(); return }
-    if (trimmed && sessions.query !== trimmed && !parsed) { pendingEnter.current = true; return }
+    if (event.repeat) return
+    if (event.altKey) { pendingEnter.current = null; if (trimmed) onOpenSearchTab(trimmed, messagesCurrent ? messageScope : undefined); return }
+    if (isMod(event, apple)) { pendingEnter.current = null; runMessageSearch(); return }
+    if (!firstGroupSettled()) { pendingEnter.current = trimmed; return }
     activate(rows[active])
   }
 
@@ -292,7 +356,7 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
     const base = `flex w-full min-w-0 cursor-pointer items-start gap-2.5 rounded-lg px-3 py-2 text-left text-sm ${selected ? 'bg-fw-accent-surface text-fw-text-strong' : 'text-fw-text hover:bg-fw-hover'}`
     const common = {
       id: `${listId}-row-${index}`, role: 'option', 'aria-selected': selected, 'data-row-index': index, 'data-global-search-row': row.kind,
-      className: base, onMouseMove: () => { if (!selected) setHighlight(index) },
+      className: base, onMouseMove: () => { if (!selected) select(index) },
       onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault(), onClick: () => activate(row),
     } as const
     switch (row.kind) {
@@ -333,7 +397,7 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
         const remaining = Math.max(0, (page?.total || 0) - (page?.sessions.length || 0))
         return <div key={row.key} {...common}>
           <span className="h-4 w-4 shrink-0" aria-hidden="true" />
-          <span className="text-fw-accent">{sessions.loadingMore ? t('common.loading') : t('globalSearch.showMoreSessions', { count: Math.min(SESSION_MORE, remaining) })}</span>
+          <span className="text-fw-accent">{loadingMore ? t('common.loading') : t('globalSearch.showMoreSessions', { count: Math.min(SESSION_MORE, SESSION_LIMIT_MAX - sessionLimit, remaining) })}</span>
         </div>
       }
       case 'recent-search':
@@ -397,11 +461,13 @@ export default function GlobalSearchPalette({ initialQuery = '', currentSession,
 
   return createPortal(
     <div data-global-search-overlay className="fixed inset-0 z-50 bg-fw-overlay/30" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+      {/* A press anywhere but the input leaves focus in it, so its keys keep working. */}
       <div role="dialog" aria-modal="true" aria-label={t('globalSearch.field')} data-global-search
+        onMouseDown={event => { if (event.target !== inputRef.current) event.preventDefault() }}
         className="mx-auto mt-16 flex max-h-[calc(100vh-8rem)] w-[min(640px,calc(100vw-32px))] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface text-fw-text shadow-2xl dark:bg-fw-canvas">
         <div className="flex shrink-0 items-center gap-2.5 border-b border-fw-border px-4 py-3">
           <Search className="h-5 w-5 shrink-0 text-fw-text-muted" aria-hidden="true" />
-          <input ref={inputRef} value={query} onChange={event => setQuery(event.target.value)} onKeyDown={onKeyDown}
+          <input ref={inputRef} value={query} onChange={event => edit(event.target.value)} onKeyDown={onKeyDown}
             role="combobox" aria-expanded="true" aria-controls={listId} aria-autocomplete="list" aria-activedescendant={active >= 0 ? `${listId}-row-${active}` : undefined}
             aria-label={t('globalSearch.placeholder')} placeholder={t('globalSearch.placeholder')} spellCheck={false} autoComplete="off" data-global-search-input
             className="min-w-0 flex-1 bg-transparent text-base text-fw-text-strong outline-none placeholder:text-fw-text-muted" />

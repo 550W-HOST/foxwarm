@@ -13,7 +13,7 @@ import SessionList from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import HistorySearchView from './components/HistorySearchView'
 import GlobalSearchPalette from './components/GlobalSearchPalette'
-import { recordRecentSession, requestMessageReveal } from './globalSearch'
+import { readSessionsById, recordRecentSession, requestMessageReveal } from './globalSearch'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -1237,10 +1237,18 @@ function App() {
     navigateToTab(tab.id)
     if (options?.submit && query?.trim()) setHistorySubmit(current => ({ tabId: tab.id, nonce: (current?.nonce || 0) + 1 }))
   }
-  // Opens a Session at a message; where its timeline can't show it, the History tab shows the reference.
+  // Opens a Session at a message. Where its timeline can't show it, or the Session is gone (a
+  // deleted fork's Archive stays readable), the History tab shows the reference.
   const openSessionAtMessage = (sessionId: string, seq: number) => {
-    requestMessageReveal(sessionId, seq, () => openSearchTab(`sessionId=${sessionId} msg#${seq}`, { submit: true }))
-    void openChatTab(sessionId)
+    const inHistory = () => openSearchTab(`sessionId=${sessionId} msg#${seq}`, { submit: true })
+    const open = (id: string) => {
+      requestMessageReveal(id, seq, inHistory)
+      void openChatTab(id)
+    }
+    void readSessionsById([sessionId], new AbortController().signal).then(
+      ([session]) => { if (session) open(session.id); else inHistory() },
+      () => open(sessionId),
+    )
   }
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId, 'notification')
 

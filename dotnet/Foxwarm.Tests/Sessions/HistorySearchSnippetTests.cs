@@ -1,0 +1,115 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Foxwarm.Sessions;
+
+namespace Foxwarm.Tests;
+
+public sealed class HistorySearchSnippetTests
+{
+    private static int Elements(string text) => new StringInfo(text).LengthInTextElements;
+
+    [Fact]
+    public void Tool_calls_reasoning_and_tool_output_never_reach_a_snippet()
+    {
+        var call = new JsonObject
+        {
+            ["role"] = "model",
+            ["parts"] = new JsonArray(
+                new JsonObject { ["text"] = "planning the echo", ["thought"] = true },
+                new JsonObject
+                {
+                    ["functionCall"] = new JsonObject
+                    {
+                        ["name"] = "echo",
+                        ["args"] = new JsonObject { ["a"] = "ok" },
+                        ["rawArgsText"] = "{\"a\":\"ok\"}",
+                    },
+                }
+            ),
+        };
+        Assert.Equal("", HistorySearchSnippet.For(call, "echo")["text"]!.GetValue<string>());
+        var response = new JsonObject
+        {
+            ["role"] = "user",
+            ["parts"] = new JsonArray(
+                new JsonObject
+                {
+                    ["functionResponse"] = new JsonObject
+                    {
+                        ["name"] = "echo",
+                        ["response"] = new JsonObject { ["output"] = "ok" },
+                    },
+                }
+            ),
+        };
+        Assert.Equal("", HistorySearchSnippet.For(response, "ok")["text"]!.GetValue<string>());
+        var mixed = new JsonObject
+        {
+            ["role"] = "model",
+            ["parts"] = new JsonArray(
+                new JsonObject { ["text"] = "Running echo now." },
+                new JsonObject
+                {
+                    ["functionCall"] = new JsonObject
+                    {
+                        ["name"] = "echo",
+                        ["args"] = new JsonObject(),
+                    },
+                }
+            ),
+        };
+        Assert.Equal(
+            "Running echo now.",
+            HistorySearchSnippet.For(mixed, "echo")["text"]!.GetValue<string>()
+        );
+    }
+
+    [Fact]
+    public void Every_snippet_keeps_at_most_the_length_ellipses_included()
+    {
+        var words = string.Join(' ', Enumerable.Range(0, 200).Select(index => $"word{index}"));
+        var middle = HistorySearchSnippet.For(VectorFixture.Message(words), "word100")[
+            "text"
+        ]!.GetValue<string>();
+        Assert.StartsWith("…", middle);
+        Assert.EndsWith("…", middle);
+        Assert.Contains("word100", middle);
+        Assert.True(Elements(middle) <= HistorySearchSnippet.Length, Elements(middle).ToString());
+        var start = HistorySearchSnippet.For(VectorFixture.Message(words), "word1")[
+            "text"
+        ]!.GetValue<string>();
+        Assert.StartsWith("word0", start);
+        Assert.EndsWith("…", start);
+        // A cut before a space drops the space.
+        Assert.InRange(
+            Elements(start),
+            HistorySearchSnippet.Length - 1,
+            HistorySearchSnippet.Length
+        );
+        // Emoji count as one text element each.
+        var emoji = string.Concat(Enumerable.Repeat("🦊", 400));
+        var foxes = HistorySearchSnippet.For(VectorFixture.Message(emoji), "")[
+            "text"
+        ]!.GetValue<string>();
+        Assert.Equal(HistorySearchSnippet.Length, Elements(foxes));
+    }
+
+    [Fact]
+    public void An_unavailable_source_gets_the_same_rule_from_its_indexed_text()
+    {
+        var indexed =
+            "Rounding rule for invoice lines\n[call:echo] {\"a\":\"ok\"}\n[tool:echo] ok\n"
+            + string.Join(' ', Enumerable.Repeat("more words", 200));
+        var snippet = HistorySearchSnippet.ForIndexedText(indexed, "rounding");
+        var text = snippet["text"]!.GetValue<string>();
+        Assert.StartsWith("Rounding rule for invoice lines more words", text);
+        Assert.DoesNotContain("[call:", text);
+        Assert.DoesNotContain("[tool:", text);
+        Assert.InRange(
+            Elements(text),
+            HistorySearchSnippet.Length - 1,
+            HistorySearchSnippet.Length
+        );
+        Assert.Equal("other", snippet["speaker"]!.GetValue<string>());
+    }
+}
