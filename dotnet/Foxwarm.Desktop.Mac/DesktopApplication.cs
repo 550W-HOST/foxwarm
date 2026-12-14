@@ -37,34 +37,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
 
     public override void DidFinishLaunching(NSNotification notification)
     {
-        var appMenu = new NSMenu();
-        appMenu.AddItem(new NSMenuItem("Open Foxwarm", (_, _) => main?.Show()));
-        appMenu.AddItem(NSMenuItem.SeparatorItem);
-        appMenu.AddItem(
-            new NSMenuItem(
-                "Quit Foxwarm",
-                "q",
-                (_, _) => NSApplication.SharedApplication.Terminate(null)
-            )
-        );
-        var menu = new NSMenu();
-        menu.AddItem(new NSMenuItem { Submenu = appMenu });
-        // No key equivalent: the focused page sees key equivalents before the menu does, and Code
-        // uses Command-N, Option-Command-N, Shift-Command-N and Option-Shift-Command-N.
-        var file = new NSMenu("File");
-        file.AddItem(new NSMenuItem("New Window", (_, _) => NewWindow()));
-        menu.AddItem(new NSMenuItem("File") { Submenu = file });
-        var edit = new NSMenu("Edit");
-        edit.AddItem(new NSMenuItem("Undo", new ObjCRuntime.Selector("undo:"), "z"));
-        edit.AddItem(new NSMenuItem("Cut", new ObjCRuntime.Selector("cut:"), "x"));
-        edit.AddItem(new NSMenuItem("Copy", new ObjCRuntime.Selector("copy:"), "c"));
-        edit.AddItem(new NSMenuItem("Paste", new ObjCRuntime.Selector("paste:"), "v"));
-        edit.AddItem(new NSMenuItem("Select All", new ObjCRuntime.Selector("selectAll:"), "a"));
-        menu.AddItem(new NSMenuItem("Edit") { Submenu = edit });
-        // The fallback entry, also for a page without the brand row (an older WebUI, an error page).
-        var instancesMenu = new NSMenu("Instances") { Delegate = new InstancesMenuUpdater(this) };
-        menu.AddItem(new NSMenuItem("Instances") { Submenu = instancesMenu });
-        NSApplication.SharedApplication.MainMenu = menu;
+        BuildMenuBar();
+        WatchSideButtons();
         // A second start shows the main window, like Open Foxwarm.
         NSDistributedNotificationCenter.DefaultCenter.AddObserver(
             new NSString(Program.OpenMainNotification),
@@ -265,6 +239,8 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
             // Before any window closes, so that every open window reopens at the next launch.
             SaveWindows();
             Exiting = true;
+            if (sideButtons is not null)
+                NSEvent.RemoveMonitor(sideButtons);
             downloads?.Close();
             foreach (var window in windows.ToArray())
                 window.BeginExit();

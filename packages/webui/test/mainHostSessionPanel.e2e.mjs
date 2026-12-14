@@ -206,6 +206,14 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.click(statusButton)
     await page.waitForSelector(PANEL)
 
+    // Ctrl+B collapses and expands the sidebar, also from the composer.
+    const sidebarShortcut = async () => { await page.keyboard.down('Control'); await page.keyboard.press('KeyB'); await page.keyboard.up('Control') }
+    await page.focus(`.foxwarm-chat-root[data-chat-session-id="${coord}"] textarea`)
+    await sidebarShortcut()
+    await page.waitForSelector('.foxwarm-sidebar-rail')
+    await sidebarShortcut()
+    await page.waitForSelector('[data-sidebar-brand]')
+
     // The separator resizes it from the keyboard; width and open state survive a reload.
     const width = () => page.$eval('[data-session-panel-frame]', element => Math.round(element.getBoundingClientRect().width))
     assert.equal(await width(), 340)

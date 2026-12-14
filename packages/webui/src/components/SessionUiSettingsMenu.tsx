@@ -5,7 +5,7 @@ import { CONTEXT_SCROLLBAR_SETTINGS_EVENT, TURN_RAIL_SETTINGS_EVENT, readContext
 import { MENU_VIEWPORT_GUTTER, clampAnchoredMenuHorizontally, listenForFocusIntoFrame, readHorizontalViewportBounds } from './menuPositioning'
 import { modifierKeyLabel } from '../sendKey'
 import { useI18n } from '../i18n/react'
-import { sessionPanelShortcutLabel } from '../sessionPanel'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 
 type SendKeyMode = 'modEnter' | 'enter'
 
@@ -188,7 +188,7 @@ export default function SessionUiSettingsMenu({
             <div className="mb-2 text-xs font-medium text-fw-text-muted">{t('sessionMenu.chat')}</div>
             <div className="space-y-1">
               {onToggleSessionPanel && <button type="button" role="switch" aria-checked={sessionPanelOpen} data-session-menu-panel onClick={() => { setOpen(false); onToggleSessionPanel() }} className={toggleRowClass}>
-                <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{sessionPanelShortcutLabel()}</span></span>{toggle(sessionPanelOpen)}
+                <span>{t('sessionPanel.menuItem')} <span className="text-fw-text-subtle">{workbenchShortcutLabel('toggle-session-panel')}</span></span>{toggle(sessionPanelOpen)}
               </button>}
               <fieldset className="pb-2">
                 <legend className="px-2 py-1.5 text-xs text-fw-text">{t('sessionMenu.timelineView')}</legend>

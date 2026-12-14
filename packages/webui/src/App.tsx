@@ -1,5 +1,5 @@
 import { prepareChatHistory, discardPreparedChatHistory } from './preparedChatHistory'
-import { subscribeWindowFrame, windowFrameActive } from './windowFrame'
+import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { SessionMessageNamesContext, TaskLinkContext } from './components/SessionMessageCard'
 import type { TaskFocusRequest } from './components/TasksView'
 import type { ProposalFocusRequest } from './components/ProposalsView'
@@ -48,7 +48,8 @@ import { FoxPaneLoader } from './components/FoxLoaders'
 import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
-import { isSessionPanelShortcut, toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
+import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
+import { shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
@@ -629,15 +630,31 @@ function App() {
   // State, not a ref: the panel measures the row after it attaches, which follows the panel's own effects.
   const [sessionPanelRow, setSessionPanelRow] = useState<HTMLDivElement | null>(null)
   const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
+  // Set after closeWorkbenchTab: closes the focused pane's active tab through the ordinary path.
+  const closeActiveTabRef = useRef<() => void>(() => {})
+  // Workbench shortcuts (D-webui-workbench-shortcuts). Focused content that takes the key, such as
+  // xterm sending a control key to the shell, has handled it already; the Code workbench is its
+  // own document. The macOS app's File › Close Tab sends foxwarm-close-tab.
   useEffect(() => {
     if (isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!isSessionPanelShortcut(event)) return
+      const shortcut = workbenchShortcut(event, shortcutPlatform())
+      if (!shortcut) return
       event.preventDefault()
-      toggleSessionPanel()
+      if (event.repeat) return
+      if (shortcut === 'toggle-session-panel') toggleSessionPanel()
+      else if (shortcut === 'toggle-sidebar') setSidebarCollapsed(collapsed => !collapsed)
+      else if (shortcut === 'close-tab') closeActiveTabRef.current()
+      // The Windows host closes the window as its close button does (the main window hides).
+      else requestCloseWindow()
     }
+    const onCloseTab = () => closeActiveTabRef.current()
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('foxwarm-close-tab', onCloseTab)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('foxwarm-close-tab', onCloseTab)
+    }
   }, [isMobile])
   const currentView: AppView = focusedActiveTab?.type === 'agents'
     ? 'agents'
@@ -1414,6 +1431,10 @@ function App() {
         setTabHash(null)
       }
     }
+  }
+
+  closeActiveTabRef.current = () => {
+    if (focusedActiveTabId) void closeWorkbenchTab(focusedActiveTabId)
   }
 
   const moveWorkbenchTabToNewWindow = (tabId: string) => {

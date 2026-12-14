@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { CirclePlay, ClipboardList, Clock3, Server, ChartPie, PanelBottom, PanelRight } from 'lucide-react'
-import { sessionPanelShortcutLabel } from '../sessionPanel'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 import { makeApiUrl } from '../config'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import type { Session } from './SessionListCore'
@@ -201,7 +201,7 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
         {currentSessionId && <button {...itemProps('session-usage', t('workbench.status.sessionTokens'))}><ChartPie aria-hidden="true" /><span>{t('workbench.status.session')}</span><span>{usageValue(currentSession?.tokenUsage)}</span></button>}
         <button {...itemProps('nodes', t('workbench.status.nodesTitle', { online: onlineNodes, total: nodes.length }))}><Server aria-hidden="true" /><span>{t('workbench.status.nodes')}</span><span>{onlineNodes}/{nodes.length}</span></button>
         {onToggleSessionPanel && <button type="button" className="foxwarm-status-item" data-status-session-panel aria-pressed={sessionPanelOpen}
-          title={sessionPanelOpen ? t('sessionPanel.hideShortcut', { shortcut: sessionPanelShortcutLabel() }) : t('sessionPanel.showShortcut', { shortcut: sessionPanelShortcutLabel() })}
+          title={t(sessionPanelOpen ? 'sessionPanel.hideShortcut' : 'sessionPanel.showShortcut', { shortcut: workbenchShortcutLabel('toggle-session-panel') })}
           aria-label={sessionPanelOpen ? t('sessionPanel.hide') : t('sessionPanel.show')} data-active={sessionPanelOpen || undefined}
           onClick={() => { setOpen(null); onToggleSessionPanel() }}><PanelRight aria-hidden="true" /></button>}
       </div>

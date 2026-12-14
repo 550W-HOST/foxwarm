@@ -5,6 +5,7 @@ import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './Node
 import type { Session } from './SessionListCore'
 import { getSessionRuntimeStateName, isSessionRuntimeActive, getSessionRuntimeSummary } from '../sessionRuntimeState'
 import { useI18n } from '../i18n/react'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 
 interface CollapsedSidebarProps {
   sessions: Session[]
@@ -67,7 +68,8 @@ export default function CollapsedSidebar({
           onClick={onToggleCollapsed}
           data-frame-no-drag
           className="foxwarm-sidebar-rail-toggle flex h-8 w-8 items-center justify-center rounded-lg text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong dark:text-fw-text-muted dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse transition"
-          title={t('sidebar.expand')}
+          title={t('sidebar.expandShortcut', { shortcut: workbenchShortcutLabel('toggle-sidebar') })}
+          aria-label={t('sidebar.expand')}
         >
           <PanelLeftOpen className="h-4 w-4" />
         </button>

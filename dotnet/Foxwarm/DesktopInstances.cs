@@ -329,3 +329,31 @@ internal readonly record struct DesktopInstanceMenuRequest(FrameRect Anchor)
         }
     }
 }
+
+/// <summary>
+/// The page's request to close its window as the title bar's close button does:
+/// <c>{ "type": "close-window" }</c>, with no other members. The WebUI sends it on Windows for
+/// Ctrl+Shift+W, a key the host never sees itself; the page learns nothing back.
+/// </summary>
+internal static class DesktopCloseWindowRequest
+{
+    internal static bool Matches(string? json)
+    {
+        if (string.IsNullOrEmpty(json) || json.Length > 256)
+            return false;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+            return root.ValueKind == JsonValueKind.Object
+                && root.EnumerateObject().Count() == 1
+                && root.TryGetProperty("type", out var type)
+                && type.ValueKind == JsonValueKind.String
+                && type.GetString() == "close-window";
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+}

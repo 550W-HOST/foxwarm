@@ -12,6 +12,7 @@ import { useState } from 'react'
 import AgentCreationMenu, { type SessionCreationRequest } from './AgentCreationMenu'
 import type { AgentSettingsChanges, AgentSummary, SessionRuntimeSelection } from '../agentCreation'
 import { useI18n } from '../i18n/react'
+import { workbenchShortcutLabel } from '../workbenchShortcuts'
 
 interface SidebarProps {
   sessions: Session[]
@@ -112,7 +113,8 @@ export default function Sidebar({
               onClick={onToggleCollapsed}
               data-sidebar-toggle
               className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-fw-border bg-fw-surface-sunken text-fw-text hover:bg-fw-hover hover:text-fw-text-strong dark:border-fw-border dark:bg-fw-surface dark:text-fw-text dark:hover:bg-fw-hover dark:hover:text-fw-text-inverse"
-              title={isPeek ? t('sidebar.pinOpen') : t('sidebar.collapse')}
+              title={isPeek ? t('sidebar.pinOpen') : t('sidebar.collapseShortcut', { shortcut: workbenchShortcutLabel('toggle-sidebar') })}
+              aria-label={isPeek ? t('sidebar.pinOpen') : t('sidebar.collapse')}
             >
               {isPeek ? <PanelLeftOpen className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
             </button>

@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { sessionPanelChildRows, sessionPanelMode, isSessionPanelShortcut, parseSessionPanelPreference, sessionPanelShortcutLabel } = await loadTypeScriptModule('../src/sessionPanel.ts')
+const { sessionPanelChildRows, sessionPanelMode, parseSessionPanelPreference } = await loadTypeScriptModule('../src/sessionPanel.ts')
 
 const idle = { runtimeState: { state: 'idle' } }
 const running = { runtimeState: { state: 'requesting-model' } }
@@ -36,22 +36,6 @@ test('child rows list a few active children as a tree and the finished ones flat
 test('the panel floats once the panes would keep less than 640 px', () => {
   assert.equal(sessionPanelMode(1000, 340), 'docked')
   assert.equal(sessionPanelMode(980, 340), 'overlay')
-})
-
-test('Ctrl+Alt+B toggles, except with AltGraph, other modifiers or repeats', () => {
-  const key = extra => ({ type: 'keydown', code: 'KeyB', ctrlKey: true, altKey: true, metaKey: false, shiftKey: false, repeat: false, getModifierState: () => false, ...extra })
-  assert.equal(isSessionPanelShortcut(key()), true)
-  assert.equal(isSessionPanelShortcut(key({ getModifierState: name => name === 'AltGraph' })), false)
-  assert.equal(isSessionPanelShortcut(key({ metaKey: true })), false)
-  assert.equal(isSessionPanelShortcut(key({ shiftKey: true })), false)
-  assert.equal(isSessionPanelShortcut(key({ repeat: true })), false)
-  assert.equal(isSessionPanelShortcut(key({ code: 'KeyN' })), false)
-  // Something already handled it, or it is part of IME composition.
-  assert.equal(isSessionPanelShortcut(key({ defaultPrevented: true })), false)
-  assert.equal(isSessionPanelShortcut(key({ isComposing: true })), false)
-  assert.equal(isSessionPanelShortcut(key({ keyCode: 229 })), false)
-  assert.equal(sessionPanelShortcutLabel('MacIntel'), 'Ctrl+Option+B')
-  assert.equal(sessionPanelShortcutLabel('Win32'), 'Ctrl+Alt+B')
 })
 
 test('the stored preference is read defensively and the width clamped', () => {

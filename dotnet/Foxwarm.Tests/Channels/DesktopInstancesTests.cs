@@ -117,4 +117,19 @@ public sealed class DesktopInstancesTests
         bool here,
         string expected
     ) => Assert.Equal(expected, DesktopInstances.StopLocalText(running, others, here));
+
+    [Theory]
+    [InlineData("{\"type\":\"close-window\"}", true)]
+    [InlineData("{ \"type\": \"close-window\" }", true)]
+    [InlineData("{\"type\":\"close-window\",\"force\":true}", false)]
+    [InlineData("{\"type\":\"instance-menu\",\"anchor\":[0,0,1,1]}", false)]
+    [InlineData("{\"type\":\"close\"}", false)]
+    [InlineData("{\"type\":1}", false)]
+    [InlineData("[\"close-window\"]", false)]
+    [InlineData("\"close-window\"", false)]
+    [InlineData("{", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Only_the_exact_close_window_message_matches(string? json, bool expected) =>
+        Assert.Equal(expected, DesktopCloseWindowRequest.Matches(json));
 }
