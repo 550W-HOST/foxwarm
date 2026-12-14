@@ -19,7 +19,7 @@ import { SessionFilterBar, SessionInspector, SystemSessionsList } from './System
 import { renderMetaBadge } from './SystemShared'
 import { buildAgentCreationBody, type AgentSettingsChanges, type SessionRuntimeSelection } from '../agentCreation'
 import { useNodeDirectory } from '../useNodeDirectory'
-import { missingNodeTarget, type NodeStartUse } from '../nodeTargets'
+import { missingNodeTarget, type NodeStartUse, type WebUiNodeTarget } from '../nodeTargets'
 import { getSessionRuntimeStateName, isSessionRuntimeActive } from '../sessionRuntimeState'
 import { API_BASE_PATH } from '../config'
 import { createSessionListRefreshScheduler, requestSessionListStreamOpenResync } from '../sessionListRefresh'
@@ -89,6 +89,14 @@ interface SystemViewProps {
 const agentSelectionMemory: { agent: string | null; tab: AgentTab; request: number } = { agent: null, tab: 'overview', request: 0 }
 // The last Sessions filter request applied; like an Agent request, a remount doesn't replay it.
 let appliedSessionsRequest = 0
+
+/** Node order in System: master, then online Nodes, then by name. */
+function compareDisplayNodes(left: WebUiNodeTarget, right: WebUiNodeTarget) {
+  if (left.id === 'master') return -1
+  if (right.id === 'master') return 1
+  if (left.online !== right.online) return left.online ? -1 : 1
+  return left.displayName.localeCompare(right.displayName)
+}
 
 export default function SystemView({
   currentSession,
@@ -384,13 +392,14 @@ export default function SystemView({
     for (const nodeId of nodeSessionCounts.keys()) {
       if (!byId.has(nodeId)) byId.set(nodeId, missingNodeTarget(nodeId, !nodeTargetsSettled))
     }
-    return [...byId.values()].sort((left, right) => {
-      if (left.id === 'master') return -1
-      if (right.id === 'master') return 1
-      if (left.online !== right.online) return left.online ? -1 : 1
-      return left.displayName.localeCompare(right.displayName)
-    })
+    return [...byId.values()].sort(compareDisplayNodes)
   }, [nodeTargets, nodeSessionCounts, nodeTargetsSettled])
+  // Loaded Sessions per effective Node, counted once per Session list change.
+  const loadedNodeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const session of sessions) { const nodeId = getArchitectureSessionNodeId(session); counts.set(nodeId, (counts.get(nodeId) || 0) + 1) }
+    return counts
+  }, [sessions])
 
   const nodeMap = useMemo(() => new Map(displayNodes.map(node => [node.id, node])), [displayNodes])
   // Where Agents start: the installation default and each Agent's own start Node.
@@ -484,9 +493,15 @@ export default function SystemView({
     { id: 'queued' as const, label: 'system.sessions.summary.queued' as const, value: summary.queuedSessions },
   ]
   const nodeLabels = useMemo(() => new Map(displayNodes.map(node => [node.id, node.displayName || node.id])), [displayNodes])
-  // Node IDs the directory no longer lists are offered only while a loaded Session is on one, or it is the filter.
-  const nodeOptions = displayNodes.map(node => ({ id: node.id, label: node.displayName || node.id, count: sessions.filter(session => getArchitectureSessionNodeId(session) === node.id).length }))
-    .filter(option => !nodeMap.get(option.id)?.unavailable || option.count > 0 || option.id === nodeFilter)
+  // The node filter is local over loaded rows: it offers the directory, the Nodes loaded Sessions are on and
+  // the current filter, so the selected ID stays visible even after it leaves the other two.
+  const nodeOptions = useMemo(() => {
+    const byId = new Map(nodeTargets.map(node => [node.id, node]))
+    for (const nodeId of [...loadedNodeCounts.keys(), ...(nodeFilter ? [nodeFilter] : [])]) {
+      if (!byId.has(nodeId)) byId.set(nodeId, nodeMap.get(nodeId) ?? missingNodeTarget(nodeId, !nodeTargetsSettled))
+    }
+    return [...byId.values()].sort(compareDisplayNodes).map(node => ({ id: node.id, label: node.displayName || node.id, count: loadedNodeCounts.get(node.id) || 0 }))
+  }, [nodeTargets, loadedNodeCounts, nodeFilter, nodeMap, nodeTargetsSettled])
   /** Shows a Session in the Sessions list with its details. */
   const showSession = (sessionId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setNodeFilter(null); setModelFilter(null)
