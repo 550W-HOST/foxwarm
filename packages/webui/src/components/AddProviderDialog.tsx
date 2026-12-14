@@ -72,6 +72,7 @@ interface AddProviderDialogProps {
   existingProvider?: {
     key: string
     raw: RawProviderInfo
+    resolvedServiceDeclared?: string | null
     resolvedBaseUrl?: string | null
     resolvedProviderType?: string
   } | null
@@ -105,17 +106,17 @@ export default function AddProviderDialog({
   const [step, setStep] = useState<'pick' | 'connect'>(isAddModelsMode ? 'connect' : 'pick')
   const [searchOrPaste, setSearchOrPaste] = useState('')
   const [selectedServiceId, setSelectedServiceId] = useState<string | null>(
-    existingProvider?.raw.service ?? null
+    existingProvider?.resolvedServiceDeclared ?? existingProvider?.raw.service ?? null
   )
   const [isCustomService, setIsCustomService] = useState(
-    Boolean(existingProvider && !existingProvider.raw.service)
+    Boolean(existingProvider && !(existingProvider.resolvedServiceDeclared ?? existingProvider.raw.service))
   )
   const [providerKey, setProviderKey] = useState(existingProvider?.key ?? '')
   const [providerType, setProviderType] = useState(
     existingProvider?.resolvedProviderType || existingProvider?.raw.providerType || 'openai-completions'
   )
   const [baseUrl, setBaseUrl] = useState(
-    existingProvider?.raw.baseUrl || existingProvider?.resolvedBaseUrl || ''
+    existingProvider?.resolvedBaseUrl || existingProvider?.raw.baseUrl || ''
   )
   const [apiKey, setApiKey] = useState(existingProvider?.raw.apiKey ?? '')
   const [showKey, setShowKey] = useState(false)
@@ -171,6 +172,15 @@ export default function AddProviderDialog({
     if (detected?.kind === 'service-key') return maskApiKey(detected.apiKey).text
     if (detected?.kind === 'url' && detected.apiKey) {
       return searchOrPaste.replace(detected.apiKey, maskApiKey(detected.apiKey).text).replace(/\r?\n/g, ' ')
+    }
+    if (detected?.kind === 'env-ambiguous') {
+      let masked = searchOrPaste
+      for (const choice of detected.choices) {
+        if (choice.apiKey) {
+          masked = masked.replace(choice.apiKey, maskApiKey(choice.apiKey).text)
+        }
+      }
+      return masked.replace(/\r?\n/g, ' ')
     }
     return searchOrPaste.replace(/\r?\n/g, ' ')
   }, [detected, searchOrPaste])
@@ -324,12 +334,14 @@ export default function AddProviderDialog({
     : requiresApiKey(effectiveBaseUrl, services)
 
   const runListModels = async (opts?: {
+    providerKey?: string
     serviceId?: string | null
     providerType?: string
     baseUrl?: string
     apiKey?: string
-    extraHeaders?: Record<string, string>
+    extraHeaders?: Record<string, string | number | boolean>
   }) => {
+    const pKey = opts?.providerKey ?? existingProvider?.key
     const svcId = opts?.serviceId !== undefined ? opts.serviceId : selectedServiceId
     const pType = opts?.providerType ?? providerType
     const url = opts?.baseUrl ?? baseUrl
@@ -337,7 +349,7 @@ export default function AddProviderDialog({
     const extraHeaders = opts?.extraHeaders ?? existingProvider?.raw.extraHeaders
     const svc = svcId ? services.find((s) => s.id === svcId) ?? null : null
     if (svc && !svc.listModels) return
-    if (!svc && !url.trim()) return
+    if (!svcId && !url.trim()) return
 
     // Abort any previous in-flight /list request and clear stale list state.
     listGenRef.current += 1
@@ -351,8 +363,9 @@ export default function AddProviderDialog({
     setListedModels(null)
     try {
       const payload: Record<string, unknown> = {}
-      if (svc) {
-        payload.service = svc.id
+      if (pKey) payload.providerKey = pKey
+      if (svcId) {
+        payload.service = svcId
         if (pType) payload.providerType = pType
       } else {
         payload.providerType = pType
@@ -406,10 +419,12 @@ export default function AddProviderDialog({
     if (autoListRef.current === key) return
     autoListRef.current = key
     if (canListModels) {
+      const svcDeclared = existingProvider.resolvedServiceDeclared ?? existingProvider.raw.service ?? null
       void runListModels({
-        serviceId: existingProvider.raw.service ?? null,
+        providerKey: existingProvider.key,
+        serviceId: svcDeclared,
         providerType: existingProvider.resolvedProviderType || existingProvider.raw.providerType || 'openai-completions',
-        baseUrl: existingProvider.raw.baseUrl || existingProvider.resolvedBaseUrl || '',
+        baseUrl: svcDeclared ? '' : (existingProvider.resolvedBaseUrl || existingProvider.raw.baseUrl || ''),
         apiKey: existingProvider.raw.apiKey ?? '',
         extraHeaders: existingProvider.raw.extraHeaders,
       })
@@ -514,8 +529,11 @@ export default function AddProviderDialog({
         cand.declaredMaxOutput !== undefined && cand.declaredMaxOutput !== cand.knownMaxOutput
           ? cand.declaredMaxOutput
           : undefined
+      const baselineImageInput = cand.knownImageInput ?? true
       const writeImage =
-        cand.declaredImageInput === false && cand.knownImageInput !== false ? false : undefined
+        cand.declaredImageInput !== undefined && cand.declaredImageInput !== baselineImageInput
+          ? cand.declaredImageInput
+          : undefined
       if (writeContext === undefined && writeOutput === undefined && writeImage === undefined) {
         return id
       }
@@ -676,7 +694,9 @@ export default function AddProviderDialog({
   }
 
   const hasDetectedKeyInSearch =
-    detected?.kind === 'service-key' || (detected?.kind === 'url' && Boolean(detected.apiKey))
+    detected?.kind === 'service-key' ||
+    (detected?.kind === 'url' && Boolean(detected.apiKey)) ||
+    (detected?.kind === 'env-ambiguous' && detected.choices.some((c) => Boolean(c.apiKey)))
 
   const body = (
     <div className={mode === 'modal' ? 'min-h-0 flex-1 overflow-y-auto px-5 py-4' : 'space-y-4'}>
@@ -720,7 +740,46 @@ export default function AddProviderDialog({
               data-paste-detected
               className="rounded-xl border border-fw-accent-border bg-fw-surface p-3.5 shadow-sm"
             >
-              {detected.kind === 'service-key' ? (
+              {detected.kind === 'env-ambiguous' ? (
+                <div className="space-y-2">
+                  <div className="text-sm font-semibold text-fw-text-strong">
+                    {t('setup.models.add.detectedMultipleEnv')}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {detected.choices.map((choice, idx) => (
+                      <button
+                        key={idx}
+                        type="button"
+                        data-paste-env-choice={idx}
+                        onClick={() =>
+                          choice.kind === 'service-key'
+                            ? enterService(choice.service, { apiKey: choice.apiKey })
+                            : enterService(choice.service, {
+                                apiKey: choice.apiKey,
+                                baseUrl: choice.baseUrl,
+                                providerType: choice.providerType,
+                                modelHint: choice.modelHint,
+                              })
+                        }
+                        className="inline-flex items-center gap-2 rounded-lg border border-fw-border bg-fw-surface-sunken px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:border-fw-accent-border hover:bg-fw-hover"
+                      >
+                        <ServiceAvatar
+                          serviceId={choice.service?.id}
+                          label={choice.service?.name || (choice.kind === 'url' ? suggestProviderKeyFromUrl(choice.baseUrl) : 'service')}
+                          size="sm"
+                        />
+                        <span>
+                          {choice.kind === 'service-key'
+                            ? `${choice.service.name} (${maskApiKey(choice.apiKey).text})`
+                            : choice.service
+                              ? `${choice.service.name} · ${extractHostDisplay(choice.baseUrl)}`
+                              : extractHostDisplay(choice.baseUrl)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : detected.kind === 'service-key' ? (
                 <div className="flex flex-wrap items-center gap-3">
                   <ServiceAvatar serviceId={detected.service.id} label={detected.service.name} size="md" />
                   <div className="min-w-0 flex-1">
@@ -911,6 +970,8 @@ export default function AddProviderDialog({
                   value={providerType}
                   onChange={(e) => {
                     invalidateListing()
+                    setSelectedModelIds([])
+                    setDefaultModelId('')
                     setProviderType(e.target.value)
                   }}
                   className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
@@ -957,6 +1018,8 @@ export default function AddProviderDialog({
                   value={apiKey}
                   onChange={(e) => {
                     invalidateListing()
+                    setSelectedModelIds([])
+                    setDefaultModelId('')
                     setApiKey(e.target.value)
                   }}
                   placeholder={t('setup.models.add.apiKeyPlaceholder')}
@@ -1210,6 +1273,8 @@ export default function AddProviderDialog({
                           value={providerType}
                           onChange={(e) => {
                             invalidateListing()
+                            setSelectedModelIds([])
+                            setDefaultModelId('')
                             setProviderType(e.target.value)
                           }}
                           className="mt-1 w-full rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1.5 text-xs text-fw-text-strong"

@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import { readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 import { waitForWebUiReady } from './webuiReadiness.mjs'
 
@@ -239,9 +240,14 @@ test('Stale preview hides/blocks cleanup when /effective fails after an edit', a
       btn?.click()
     })
 
-    // Wait for the failed /effective response to settle, and confirm cleanup banner is hidden (stale).
+    // Wait for the failed /effective response to settle, and confirm cleanup banner is hidden
+    // AND Test connection / Add models are disabled while preview is stale/failed.
     await page.waitForSelector('[data-effective-error]', { visible: true })
     assert.equal(await page.$('[data-cleanup-banner]'), null, 'stale cleanup banner must not be shown after edit + /effective error')
+    const testDisabled = await page.$eval('[data-provider-test="p"]', (b) => b.disabled)
+    const addModelsDisabled = await page.$eval('[data-provider-add-models="p"]', (b) => b.disabled)
+    assert.equal(testDisabled, true, 'Test connection must be disabled while preview is stale/failed')
+    assert.equal(addModelsDisabled, true, 'Add models must be disabled while preview is stale/failed')
     failEffective = false
   } catch (error) {
     await fixture.retainDiagnostics()
@@ -272,10 +278,22 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
       return [{ id: 'stale-slow-model', object: 'model' }]
     })
 
-    // Fast loopback returns only non-recommended models (tests G20: preselect none!).
+    // Pick a built-in text-only model (imageInput: false) so we can verify declared imageInput: true
+    // over built-in false is preserved in models.yaml (D-setup-models-declared-limits).
+    const servicesRes = await fixture.api('GET', '/api/setup/models/services')
+    const textOnlyKnown = servicesRes.body.models.find((m) => m.settings?.imageInput === false && !m.recommended)
+      ?? servicesRes.body.models.find((m) => m.settings?.imageInput === false)
+    assert(textOnlyKnown, 'built-in text-only model exists in catalog')
+
+    // Fast loopback returns non-recommended models + a text-only built-in model declared with image support.
     fastLoopback = await startLoopbackListServer([
       { id: 'audio-only', object: 'model' },
       { id: 'custom-chat-model', object: 'model', context_length: 65536 },
+      {
+        id: textOnlyKnown.id,
+        object: 'model',
+        architecture: { input_modalities: ['text', 'image'] },
+      },
     ])
 
     const page = await fixture.openApp()
@@ -321,7 +339,27 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
     const initiallyDisabled = await page.$eval('[data-add-confirm]', (b) => b.disabled)
     assert.equal(initiallyDisabled, true, 'no non-recommended models preselected')
 
+    // Tick a model, then change API key: selection and default must be cleared immediately.
     await page.click('[data-add-model-row="custom-chat-model"] input[type="checkbox"]')
+    assert.equal(await page.$eval('[data-add-confirm]', (b) => b.disabled), false)
+    await page.type('[data-add-api-key]', 'x')
+    assert.equal(
+      await page.$eval('[data-add-confirm]', (b) => b.disabled),
+      true,
+      'changing API key must clear selected models and default'
+    )
+    // Restore original key, re-list, select both custom-chat-model and textOnlyKnown (imageInput: true), and confirm.
+    await page.evaluate((val) => {
+      const input = document.querySelector('[data-add-api-key]')
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set
+      setter.call(input, val)
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+    }, pastedSecret)
+    await page.click('[data-add-list-models]')
+    await page.waitForSelector('[data-add-model-row="custom-chat-model"]')
+
+    await page.click('[data-add-model-row="custom-chat-model"] input[type="checkbox"]')
+    await page.click(`[data-add-model-row="${textOnlyKnown.id}"] input[type="checkbox"]`)
     await page.click('[data-add-confirm]')
     await until(async () => !(await page.$('[data-add-provider-dialog]')), 'add dialog closed')
 
@@ -339,6 +377,7 @@ test('Add provider handles secret collisions, no-recommended preselection and /l
     assert(savedYaml.includes('${secret:local-key-2}'), 'colliding secret name stepped to local-key-2')
     assert(!savedYaml.includes(pastedSecret), 'plaintext secret not written to models.yaml')
     assert(savedYaml.includes('contextLimit: 65536'), 'declared contextLimit preserved on unknown model')
+    assert(savedYaml.includes('imageInput: true'), 'declared imageInput: true over built-in false preserved')
     assert(
       fastLoopback.requests.some((r) => r.auth === `Bearer ${pastedSecret}`),
       'loopback /models received the entered Bearer key'
@@ -424,6 +463,125 @@ test('First run masks pasted key, preserves draft across YAML round trip and ign
     await fixture.retainDiagnostics()
     throw error
   } finally {
+    await fixture.cleanup()
+  }
+})
+
+test('Overview Test honors legacy llm.openaiApiKey/BaseUrl, and shared field anchors / providers:*t lock edits to YAML', async () => {
+  const fixture = await createHostFixture('setup-models-legacy-and-anchors')
+  let loopback = null
+  try {
+    loopback = await startLoopbackListServer([{ id: 'legacy-m', object: 'model' }])
+    const appKey = 'sk-e2e-legacy-app-key-554433'
+    const explicitKey = 'sk-e2e-explicit-key-112233'
+    const configPath = join(fixture.data, 'state/config.yaml')
+    const baseConfig = await readFile(configPath, 'utf8')
+    await writeFile(
+      configPath,
+      `${baseConfig.trimEnd()}\n  openaiApiKey: ${appKey}\n  openaiBaseUrl: ${loopback.baseUrl}\n`
+    )
+    const legacyYaml = `default: legacy-url/legacy-m
+providers:
+  legacy-url:
+    providerType: openai-completions
+    apiKey: &sharedKey ${explicitKey}
+    models:
+      - id: legacy-m
+        contextLimit: &win 180000
+      - id: legacy-n
+        contextLimit: *win
+  legacy-key:
+    providerType: openai-completions
+    baseUrl: ${loopback.baseUrl}
+    models: &sharedRows
+      - legacy-m
+  sibling:
+    providerType: openai-completions
+    baseUrl: ${loopback.baseUrl}
+    apiKey: *sharedKey
+    models: *sharedRows
+`
+    await writeFile(fixture.modelPath, legacyYaml)
+    await fixture.start()
+
+    const page = await fixture.openApp()
+    await waitForWebUiReady(page)
+    await page.setViewport({ width: 1360, height: 860 })
+    await page.evaluate(() => { location.hash = 'setup' })
+    await page.waitForSelector('#setup-tab-models', { visible: true })
+    await page.click('#setup-tab-models')
+    await page.waitForSelector('[data-provider-row="legacy-url"]', { visible: true })
+
+    // 1. Expand legacy-url and run Test connection: must use resolved llm.openaiBaseUrl + explicitKey.
+    await page.click('[data-provider-row="legacy-url"] > button')
+    await page.waitForSelector('[data-provider-test="legacy-url"]', { visible: true })
+    await until(
+      async () => !(await page.$eval('[data-provider-test="legacy-url"]', (b) => b.disabled)),
+      'Test enabled after /effective'
+    )
+    await page.click('[data-provider-test="legacy-url"]')
+    await until(
+      () => loopback.requests.some((r) => r.auth === `Bearer ${explicitKey}`),
+      'legacy-url Test reached llm.openaiBaseUrl with explicit key'
+    )
+
+    // 2. Open ModelSheet for legacy-url/legacy-m: anchored contextLimit must show Edit in YAML instead of Edit.
+    await page.click('[data-model-row="legacy-url/legacy-m"]')
+    await page.waitForSelector('[data-model-sheet="legacy-url/legacy-m"]', { visible: true })
+    assert(await page.$('[data-sheet-field-yaml="contextLimit"]'), 'anchored contextLimit shows Edit in YAML')
+    assert.equal(await page.$('[data-sheet-edit="contextLimit"]'), null, 'anchored contextLimit hides Edit button')
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-model-sheet] button')].find((b) => b.textContent?.trim() === 'Done')
+      btn?.click()
+    })
+    await until(async () => !(await page.$('[data-model-sheet]')), 'model sheet closed')
+
+    // 3. Open ProviderSettings for legacy-url: shared apiKey shows shared-fields notice and disables input.
+    await page.click('[data-provider-settings="legacy-url"]')
+    await page.waitForSelector('[data-provider-settings-dialog="legacy-url"]', { visible: true })
+    assert(await page.$('[data-provider-shared-fields]'), 'shared apiKey shows shared fields banner')
+    assert.equal(await page.$eval('#provider-dialog-apikey', (el) => el.disabled), true, 'shared apiKey input is disabled')
+    await page.evaluate(() => {
+      const btn = [...document.querySelectorAll('[data-provider-settings-dialog] button')].find((b) => b.textContent?.trim() === 'Cancel')
+      btn?.click()
+    })
+
+    // 4. Expand legacy-key (anchored models: &sharedRows, no apiKey -> llm.openaiApiKey):
+    // Add models must be read-only, and Test connection must send llm.openaiApiKey to loopback.
+    await page.click('[data-provider-row="legacy-key"] > button')
+    await page.waitForSelector('[data-provider-test="legacy-key"]', { visible: true })
+    assert(await page.$('[data-provider-models-readonly="legacy-key"]'), 'models: &sharedRows definition side hides Add models')
+    assert.equal(await page.$('[data-provider-add-models="legacy-key"]'), null, 'Add models button absent on models: &sharedRows')
+    await page.click('[data-provider-test="legacy-key"]')
+    await until(
+      () => loopback.requests.some((r) => r.auth === `Bearer ${appKey}`),
+      'legacy-key Test reached loopback with llm.openaiApiKey'
+    )
+
+    // 5. Switch to a `providers: *t` config and verify Add provider is replaced by YAML link.
+    const rootAliasYaml = `template: &t
+  a:
+    providerType: openai-completions
+    baseUrl: ${loopback.baseUrl}
+    apiKey: ${explicitKey}
+    models:
+      - legacy-m
+default: a/legacy-m
+providers: *t
+`
+    await fixture.api('POST', '/api/setup/models', { yaml: rootAliasYaml })
+    await page.reload({ waitUntil: 'networkidle0' })
+    await waitForWebUiReady(page)
+    await page.evaluate(() => { location.hash = 'setup' })
+    await page.waitForSelector('#setup-tab-models', { visible: true })
+    await page.click('#setup-tab-models')
+    await page.waitForSelector('[data-providers-shared-yaml]', { visible: true })
+    assert.equal(await page.$('[data-add-provider-btn]'), null, 'Add provider hidden when providers: *t')
+  } catch (error) {
+    await fixture.retainDiagnostics()
+    throw error
+  } finally {
+    if (loopback) await loopback.close()
     await fixture.cleanup()
   }
 })

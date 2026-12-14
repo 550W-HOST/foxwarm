@@ -840,6 +840,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           asOf={effectivePreview?.asOf || servicesCatalog?.asOf || ''}
           knownModels={catalogKnownModels}
           editable={modelsOutline.ok ? modelsOutline.modelEditability[selectedLeaf.key]?.editable !== false : true}
+          fieldEditability={modelsOutline.ok ? modelsOutline.modelFieldEditability[selectedLeaf.key] : undefined}
           effectiveCurrent={isEffectiveCurrent}
           onSetField={(field, value) =>
             updateModelsYaml(setModelFieldInYaml(rawModelsYamlRef.current, selectedLeaf.providerKey, selectedLeaf.modelId, field, value))
@@ -864,7 +865,7 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
         />
       )}
 
-      {addModelsProviderKey && modelsOutline.ok && modelsOutline.providers[addModelsProviderKey] && (
+      {addModelsProviderKey && isEffectiveCurrent && modelsOutline.ok && modelsOutline.providers[addModelsProviderKey] && effectivePreview?.providers[addModelsProviderKey]?.kind === 'concrete' && (
         <AddProviderDialog
           mode="modal"
           services={catalogServices}
@@ -874,12 +875,16 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
           existingProvider={{
             key: addModelsProviderKey,
             raw: modelsOutline.providers[addModelsProviderKey],
+            resolvedServiceDeclared:
+              effectivePreview.providers[addModelsProviderKey].kind === 'concrete'
+                ? effectivePreview.providers[addModelsProviderKey].serviceDeclared
+                : null,
             resolvedBaseUrl:
-              effectivePreview?.providers[addModelsProviderKey]?.kind === 'concrete'
+              effectivePreview.providers[addModelsProviderKey].kind === 'concrete'
                 ? effectivePreview.providers[addModelsProviderKey].baseUrl
                 : null,
             resolvedProviderType:
-              effectivePreview?.providers[addModelsProviderKey]?.kind === 'concrete'
+              effectivePreview.providers[addModelsProviderKey].kind === 'concrete'
                 ? effectivePreview.providers[addModelsProviderKey].providerType
                 : undefined,
           }}

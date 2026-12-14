@@ -209,6 +209,7 @@ export default {
   'setup.models.providerDialog.removeProvider': 'Remove provider',
   'setup.models.providerDialog.saveChanges': 'Apply changes',
   'setup.models.providerDialog.sharedReadonly': 'This provider uses YAML anchors or merge keys. Edit it in YAML.',
+  'setup.models.providerDialog.sharedFieldsNotice': 'Some fields use YAML anchors or aliases and are locked here. Edit them in YAML.',
   'setup.models.providerDialog.catalogUnavailable': 'Built-in service list is unavailable; endpoint settings are kept as written.',
 
   // Add provider dialog & First run
@@ -254,6 +255,7 @@ export default {
   'setup.models.add.detectedKey': '{service} API key detected',
   'setup.models.add.detectedUrl': 'Custom endpoint detected',
   'setup.models.add.detectedCurl': 'Connection details read from curl command',
+  'setup.models.add.detectedMultipleEnv': 'Multiple services found — choose one',
   'setup.models.add.continueWith': 'Continue with {service}',
   'setup.models.add.orChoose': 'Or choose a service',
   'setup.models.add.secretFallbackNotice': 'The secret store could not store this key, so it was written into the configuration file instead.',

@@ -204,25 +204,23 @@ export default function ModelsOverview({
   const runTestConnection = async (pKey: string) => {
     const raw = outline.providers[pKey]
     const eff = effective?.providers[pKey]
-    if (!raw) return
+    // Require a fresh /effective preview so Test never mixes an older resolved endpoint with newer raw YAML.
+    if (!raw || !effectiveCurrent || !eff || eff.kind !== 'concrete') return
     setConnStatus((prev) => ({ ...prev, [pKey]: { kind: 'checking' } }))
     try {
-      // Preserve raw `service:` even if the services catalog failed to load so we never
-      // misroute credentials to a fallback default endpoint.
-      const svcId = raw.service || (eff?.kind === 'concrete' ? eff.serviceDeclared : null)
-      const svc = svcId ? servicesById.get(svcId) : null
-      const declaredType = raw.providerType
-      const effectiveType = declaredType || (eff?.kind === 'concrete' ? eff.providerType : undefined)
+      const svcId = eff.serviceDeclared
+      const svc = svcId ? servicesById.get(svcId) : eff.service ? servicesById.get(eff.service) : null
+      const resolvedType = eff.providerType
       const canList = svc ? svc.listModels : true
 
       if (canList) {
-        const body: Record<string, unknown> = {}
+        const body: Record<string, unknown> = { providerKey: pKey }
         if (svcId) {
           body.service = svcId
-          if (declaredType) body.providerType = declaredType
+          if (resolvedType) body.providerType = resolvedType
         } else {
-          body.providerType = effectiveType || 'openai-responses'
-          if (raw.baseUrl) body.baseUrl = raw.baseUrl
+          body.providerType = resolvedType || 'openai-responses'
+          if (eff.baseUrl) body.baseUrl = eff.baseUrl
         }
         if (raw.apiKey) body.apiKey = raw.apiKey
         if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
@@ -249,10 +247,10 @@ export default function ModelsOverview({
         }
         if (svcId) {
           body.service = svcId
-          if (declaredType) body.providerType = declaredType
+          if (resolvedType) body.providerType = resolvedType
         } else {
-          body.providerType = effectiveType || 'openai-responses'
-          if (raw.baseUrl) body.baseUrl = raw.baseUrl
+          body.providerType = resolvedType || 'openai-responses'
+          if (eff.baseUrl) body.baseUrl = eff.baseUrl
         }
         if (raw.apiKey) body.apiKey = raw.apiKey
         if (raw.extraHeaders && Object.keys(raw.extraHeaders).length > 0) {
@@ -283,13 +281,21 @@ export default function ModelsOverview({
   const redundantId = (item: RedundantSetting) =>
     `${item.scope}:${item.providerKey}:${item.modelId ?? ''}:${item.field}`
 
-  const isRedundantEditable = (item: RedundantSetting): boolean => {
-    if (item.scope === 'provider') {
-      return outline.providers[item.providerKey]?.providerEditability.editable !== false
+  const isFieldEditableFor = (scope: 'provider' | 'model', providerKey: string, field: string, modelId?: string): boolean => {
+    const baseField = field.includes('.') ? field.slice(0, field.indexOf('.')) : field
+    if (scope === 'provider') {
+      const p = outline.providers[providerKey]
+      if (!p || !p.providerEditability.editable) return false
+      return p.fieldEditability[baseField]?.editable !== false
     }
-    if (!item.modelId) return false
-    return outline.modelEditability[`${item.providerKey}/${item.modelId}`]?.editable !== false
+    if (!modelId) return false
+    const leafKey = `${providerKey}/${modelId}`
+    if (outline.modelEditability[leafKey]?.editable === false) return false
+    return outline.modelFieldEditability[leafKey]?.[baseField]?.editable !== false
   }
+
+  const isRedundantEditable = (item: RedundantSetting): boolean =>
+    isFieldEditableFor(item.scope, item.providerKey, item.field, item.modelId)
 
   const openCleanupDialog = () => {
     if (!effectiveCurrent) return
@@ -407,28 +413,51 @@ export default function ModelsOverview({
               </span>
             )}
           </div>
-          <button
-            type="button"
-            data-add-provider-btn
-            onClick={onOpenAddProvider}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            {t('setup.models.addProvider')}
-          </button>
+          {outline.providersEditability.editable ? (
+            <button
+              type="button"
+              data-add-provider-btn
+              onClick={onOpenAddProvider}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-fw-border bg-fw-surface px-3 py-1.5 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              {t('setup.models.addProvider')}
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-providers-shared-yaml
+              onClick={onOpenYaml}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-1.5 text-xs font-medium text-fw-warning hover:bg-fw-hover"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              {t('setup.models.openYaml')}
+            </button>
+          )}
         </div>
 
         {providerKeys.length === 0 ? (
           <div className="px-4 py-8 text-center text-sm text-fw-text-muted">
             <p>{t('setup.models.noProviders')}</p>
-            <button
-              type="button"
-              onClick={onOpenAddProvider}
-              className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3.5 py-2 text-xs font-medium text-fw-accent-text"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              {t('setup.models.addProvider')}
-            </button>
+            {outline.providersEditability.editable ? (
+              <button
+                type="button"
+                onClick={onOpenAddProvider}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg bg-fw-accent px-3.5 py-2 text-xs font-medium text-fw-accent-text"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                {t('setup.models.addProvider')}
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onOpenYaml}
+                className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-fw-border px-3.5 py-2 text-xs font-medium text-fw-text-strong hover:bg-fw-hover"
+              >
+                <Code2 className="h-3.5 w-3.5" />
+                {t('setup.models.openYaml')}
+              </button>
+            )}
           </div>
         ) : (
           <div className="divide-y divide-fw-border">
@@ -655,7 +684,7 @@ export default function ModelsOverview({
                                       {renderCellValue(formatPricingCompact(priceVal), price?.source)}
                                     </td>
                                     <td className="px-2 py-2.5 text-right">
-                                      {leaves.length > 1 && outline.modelEditability[leaf.key]?.editable !== false && (
+                                      {leaves.length > 1 && effectiveCurrent && outline.modelRemovable[leaf.key] !== false && (
                                         <button
                                           type="button"
                                           aria-label={t('setup.models.removeModel')}
@@ -689,23 +718,26 @@ export default function ModelsOverview({
 
                       {/* Provider action bar */}
                       <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                        {raw.providerEditability.editable && (raw.modelsForm === 'seq' || raw.modelsForm === 'missing') ? (
+                        {raw.modelsEditability.editable ? (
                           <button
                             type="button"
                             data-provider-add-models={pKey}
+                            disabled={!effectiveCurrent || !concrete}
                             onClick={() => onOpenAddModels(pKey)}
-                            className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover"
+                            className="inline-flex items-center gap-1 rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
                           >
                             <Plus className="h-3.5 w-3.5" />
                             {t('setup.models.addModels')}
                           </button>
                         ) : (
-                          <span className="text-xs text-fw-text-muted">{t('setup.models.modelsNonSeqHint')}</span>
+                          <span data-provider-models-readonly={pKey} className="text-xs text-fw-text-muted">
+                            {t('setup.models.modelsNonSeqHint')}
+                          </span>
                         )}
                         <button
                           type="button"
                           data-provider-test={pKey}
-                          disabled={status.kind === 'checking'}
+                          disabled={status.kind === 'checking' || !effectiveCurrent || !concrete}
                           onClick={() => void runTestConnection(pKey)}
                           className="rounded-lg border border-fw-border bg-fw-surface px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
                         >
@@ -753,9 +785,10 @@ export default function ModelsOverview({
                 <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.defaultModel')}</span>
                 <select
                   data-overview-default-model
+                  disabled={!outline.defaultEditability.editable}
                   value={outline.defaultModel}
                   onChange={(e) => onChangeDefaultModel(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border"
+                  className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border disabled:opacity-60"
                 >
                   {outline.defaultModel &&
                     !defaultPickerGroups.some((g) => g.options.some((o) => o.value === outline.defaultModel)) && (
@@ -778,7 +811,7 @@ export default function ModelsOverview({
                 <span className="text-xs font-medium text-fw-text-strong">{t('setup.models.advisor')}</span>
                 <select
                   data-overview-advisor-model
-                  disabled={outline.advisorConflict}
+                  disabled={outline.advisorConflict || !outline.advisorEditability.editable}
                   value={outline.advisorTarget}
                   onChange={(e) => onChangeAdvisorModel(e.target.value || null)}
                   className="mt-1 w-full rounded-lg border border-fw-border-strong bg-fw-input px-3 py-2 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border disabled:opacity-60"
@@ -811,7 +844,7 @@ export default function ModelsOverview({
                   <div className="text-xs font-medium text-fw-text-strong">{t('setup.models.aliases')}</div>
                   <div className="text-xs text-fw-text-muted">{t('setup.models.aliasesHint')}</div>
                 </div>
-                {!addingAlias && (
+                {!addingAlias && outline.providersEditability.editable && (
                   <button
                     type="button"
                     data-add-alias-btn
@@ -830,7 +863,9 @@ export default function ModelsOverview({
 
               {outline.aliases.length > 0 && (
                 <div className="mt-2.5 space-y-2">
-                  {outline.aliases.map((alias) => (
+                  {outline.aliases.map((alias) => {
+                    const aliasCanEdit = outline.aliasEditability[alias.key]?.editable !== false
+                    return (
                     <div
                       key={alias.key}
                       data-alias-row={alias.key}
@@ -841,9 +876,10 @@ export default function ModelsOverview({
                       </span>
                       <span className="text-xs text-fw-text-muted">→</span>
                       <select
+                        disabled={!aliasCanEdit}
                         value={alias.target}
                         onChange={(e) => onSetAlias(alias.key, e.target.value)}
-                        className="min-w-44 flex-1 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1 text-xs text-fw-text-strong"
+                        className="min-w-44 flex-1 rounded-md border border-fw-border-strong bg-fw-input px-2.5 py-1 text-xs text-fw-text-strong disabled:opacity-60"
                       >
                         {!concretePickerGroups.some((g) => g.options.some((o) => o.value === alias.target)) && (
                           <option value={alias.target}>{alias.target}</option>
@@ -858,16 +894,18 @@ export default function ModelsOverview({
                           </optgroup>
                         ))}
                       </select>
-                      <button
-                        type="button"
-                        aria-label={t('setup.models.removeAlias')}
-                        onClick={() => onRemoveAlias(alias.key)}
-                        className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
+                      {aliasCanEdit && (
+                        <button
+                          type="button"
+                          aria-label={t('setup.models.removeAlias')}
+                          onClick={() => onRemoveAlias(alias.key)}
+                          className="rounded p-1 text-fw-text-muted hover:bg-fw-danger-surface hover:text-fw-danger"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
                     </div>
-                  ))}
+                  )})}
                 </div>
               )}
 
@@ -1052,12 +1090,7 @@ export default function ModelsOverview({
                   <p className="mt-1 text-fw-text-muted">{t('setup.models.cleanupPricingNoteHint')}</p>
                   <div className="mt-2 space-y-1.5">
                     {(effective.pricingNotes ?? []).map((note, idx) => {
-                      const noteEditable =
-                        note.scope === 'provider'
-                          ? outline.providers[note.providerKey]?.providerEditability.editable !== false
-                          : note.modelId
-                            ? outline.modelEditability[`${note.providerKey}/${note.modelId}`]?.editable !== false
-                            : false
+                      const noteEditable = isFieldEditableFor(note.scope, note.providerKey, note.field, note.modelId)
                       return (
                         <div key={idx} className="flex items-center justify-between gap-2 rounded border border-fw-border bg-fw-surface px-2.5 py-1.5">
                           <span className="font-mono text-fw-text-strong">

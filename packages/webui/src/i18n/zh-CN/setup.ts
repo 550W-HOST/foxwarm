@@ -203,6 +203,7 @@ const setup: Translation<typeof en> = {
   'setup.models.providerDialog.removeProvider': '移除 Provider',
   'setup.models.providerDialog.saveChanges': '应用更改',
   'setup.models.providerDialog.sharedReadonly': '此 Provider 使用了 YAML 锚点或合并键，请在 YAML 中编辑。',
+  'setup.models.providerDialog.sharedFieldsNotice': '部分字段使用了 YAML 锚点或别名，在此处已锁定，请在 YAML 中编辑。',
   'setup.models.providerDialog.catalogUnavailable': '内置服务列表暂不可用，服务端点设置将按原样保留。',
 
   // Add provider dialog & First run
@@ -242,6 +243,7 @@ const setup: Translation<typeof en> = {
   'setup.models.add.detectedKey': '识别到 {service} 的 API 密钥',
   'setup.models.add.detectedUrl': '识别到自定义服务地址',
   'setup.models.add.detectedCurl': '已从 curl 命令读取连接信息',
+  'setup.models.add.detectedMultipleEnv': '识别到多组服务配置，请选择一组',
   'setup.models.add.continueWith': '使用 {service} 继续',
   'setup.models.add.orChoose': '或选择服务',
   'setup.models.add.secretFallbackNotice': '密钥库当前不可用，已改为将密钥写入配置文件。',

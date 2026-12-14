@@ -6,6 +6,7 @@ import {
   findLikelyKnownModels,
   formatMoney,
   formatTokenCount,
+  type EditabilityInfo,
   type EffectiveEffort,
   type EffectiveModelLeaf,
   type EffectivePricing,
@@ -20,6 +21,7 @@ interface ModelSheetProps {
   asOf: string
   knownModels: readonly KnownModelRow[]
   editable?: boolean
+  fieldEditability?: Record<string, EditabilityInfo>
   effectiveCurrent?: boolean
   onSetField: (field: string, value: unknown) => void
   onRemoveField: (field: string) => void
@@ -47,6 +49,7 @@ export default function ModelSheet({
   asOf,
   knownModels,
   editable = true,
+  fieldEditability,
   effectiveCurrent = true,
   onSetField,
   onRemoveField,
@@ -326,6 +329,12 @@ export default function ModelSheet({
     )
   }
 
+  const isFieldSharedLocked = (name: string): boolean =>
+    fieldEditability?.[name]?.editable === false
+
+  const canMutateField = (name: string): boolean =>
+    canMutate && !isFieldSharedLocked(name)
+
   const renderAction = (name: EditableField, customActionLabel?: string) => {
     const f = field(name)
     const src = name === 'effort' ? effectiveEffortSource : f?.source ?? 'standard'
@@ -334,12 +343,29 @@ export default function ModelSheet({
     const suggestion = suggestionFor(name)
     const unsupportedOnProtocol = name === 'perMessageEffort' && provider?.providerType === 'openai-completions'
 
+    if (editable && isFieldSharedLocked(name)) {
+      return (
+        <button
+          type="button"
+          data-sheet-field-yaml={name}
+          onClick={() => {
+            onClose()
+            onOpenYaml()
+          }}
+          className="inline-flex items-center gap-1 rounded-md border border-fw-warning-border bg-fw-warning-surface px-2 py-1 text-xs font-medium text-fw-warning hover:opacity-90"
+        >
+          <Code2 className="h-3 w-3" />
+          {t('setup.models.openYaml')}
+        </button>
+      )
+    }
+
     if (editing === name) {
       return (
         <div className="flex items-center justify-end gap-1.5">
           <button
             type="button"
-            disabled={!canMutate}
+            disabled={!canMutateField(name)}
             onClick={applyEdit}
             className="rounded-md bg-fw-accent px-2.5 py-1 text-xs font-medium text-fw-accent-text disabled:opacity-50"
           >
@@ -361,7 +387,7 @@ export default function ModelSheet({
         <button
           type="button"
           data-sheet-reset={name}
-          disabled={!canMutate}
+          disabled={!canMutateField(name)}
           onClick={() => onRemoveField(name)}
           className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-50"
         >
@@ -375,7 +401,7 @@ export default function ModelSheet({
         <button
           type="button"
           data-sheet-turn-on={name}
-          disabled={!canMutate}
+          disabled={!canMutateField(name)}
           onClick={() => onSetField(name, suggestion.value)}
           className="inline-flex items-center gap-1 rounded-md border border-fw-special-border bg-fw-special-surface px-2.5 py-1 text-xs font-medium text-fw-special hover:opacity-90 disabled:opacity-50"
         >
@@ -390,7 +416,7 @@ export default function ModelSheet({
         <button
           type="button"
           data-sheet-edit={name}
-          disabled={!canMutate}
+          disabled={!canMutateField(name)}
           onClick={() => startEdit(name)}
           className="rounded-md border border-fw-border px-2.5 py-1 text-xs font-medium text-fw-text hover:bg-fw-hover disabled:opacity-50"
         >
@@ -400,7 +426,7 @@ export default function ModelSheet({
           <button
             type="button"
             data-sheet-reset={name}
-            disabled={!canMutate}
+            disabled={!canMutateField(name)}
             onClick={() => onRemoveField(name)}
             className="rounded-md border border-fw-border px-2 py-1 text-xs text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong disabled:opacity-50"
           >

@@ -41,6 +41,12 @@ export default function ProviderSettingsDialog({
   const { protocolLabel } = useModelFormatters()
 
   const isEditable = rawProvider.providerEditability.editable
+  const isFieldEditable = (name: string) =>
+    isEditable && rawProvider.fieldEditability[name]?.editable !== false
+  const hasLockedFields =
+    isEditable && Object.values(rawProvider.fieldEditability).some((info) => !info.editable)
+  const serviceSwitchable =
+    isFieldEditable('service') && isFieldEditable('baseUrl') && isFieldEditable('providerType')
   const initialServiceId = rawProvider.service ?? ''
   const initialSelectedService = services.find((s) => s.id === initialServiceId) ?? null
   // Keep undeclared providerType distinct from an explicit one so untouched Apply writes nothing.
@@ -268,6 +274,24 @@ export default function ProviderSettingsDialog({
             </div>
           )}
 
+          {hasLockedFields && (
+            <div data-provider-shared-fields className="flex flex-wrap items-center gap-2 rounded-lg border border-fw-warning-border bg-fw-warning-surface px-3 py-2 text-xs text-fw-warning">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              <span className="min-w-0 flex-1">{t('setup.models.providerDialog.sharedFieldsNotice')}</span>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose()
+                  onOpenYaml()
+                }}
+                className="inline-flex items-center gap-1 rounded border border-fw-warning-border bg-fw-surface px-2 py-0.5 text-xs font-medium text-fw-text-strong"
+              >
+                <Code2 className="h-3 w-3" />
+                {t('setup.models.openYaml')}
+              </button>
+            </div>
+          )}
+
           {!catalogLoaded && (
             <div className="rounded-lg border border-fw-border bg-fw-surface-sunken px-3 py-2 text-xs text-fw-text-muted">
               {t('setup.models.providerDialog.catalogUnavailable')}
@@ -279,7 +303,7 @@ export default function ProviderSettingsDialog({
               <span>{t('setup.models.providerDialog.service')}</span>
               <select
                 value={serviceId}
-                disabled={!isEditable || !catalogLoaded}
+                disabled={!serviceSwitchable || !catalogLoaded}
                 onChange={(e) => handleServiceChange(e.target.value)}
                 className={inputClass}
               >
@@ -299,7 +323,7 @@ export default function ProviderSettingsDialog({
               <span>{t('setup.models.providerDialog.protocol')}</span>
               <select
                 value={providerType}
-                disabled={!isEditable || (!catalogLoaded && Boolean(serviceId))}
+                disabled={!isFieldEditable('providerType') || (!catalogLoaded && Boolean(serviceId))}
                 onChange={(e) => {
                   setProviderType(e.target.value)
                   setProtocolTouched(true)
@@ -323,7 +347,7 @@ export default function ProviderSettingsDialog({
               <span>{t('setup.models.providerDialog.baseUrl')}</span>
               <input
                 type="url"
-                disabled={!isEditable}
+                disabled={!isFieldEditable('baseUrl')}
                 value={baseUrl}
                 onChange={(e) => {
                   const nextUrl = e.target.value
@@ -347,7 +371,7 @@ export default function ProviderSettingsDialog({
             <div className="mt-1 flex gap-2">
               <input
                 id="provider-dialog-apikey"
-                disabled={!isEditable}
+                disabled={!isFieldEditable('apiKey')}
                 type={showKey || isSecretReference(apiKey) ? 'text' : 'password'}
                 value={apiKey}
                 onChange={(e) => {
@@ -389,7 +413,7 @@ export default function ProviderSettingsDialog({
                 type="number"
                 min={1}
                 step={1}
-                disabled={!isEditable}
+                disabled={!isFieldEditable('contextLimit')}
                 value={contextLimit}
                 onChange={(e) => setContextLimit(e.target.value)}
                 placeholder={t('setup.models.sheet.src.builtin')}
@@ -402,7 +426,7 @@ export default function ProviderSettingsDialog({
                 type="number"
                 min={1}
                 step={1}
-                disabled={!isEditable}
+                disabled={!isFieldEditable('maxOutput')}
                 value={maxOutput}
                 onChange={(e) => setMaxOutput(e.target.value)}
                 placeholder={t('setup.models.sheet.src.builtin')}
@@ -416,7 +440,7 @@ export default function ProviderSettingsDialog({
               <label className="block text-sm font-medium text-fw-text-strong">
                 <span>{t('setup.models.providerDialog.perMessageEffort')}</span>
                 <select
-                  disabled={!isEditable}
+                  disabled={!isFieldEditable('perMessageEffort')}
                   value={perMessageEffort}
                   onChange={(e) => setPerMessageEffort(e.target.value as 'unset' | 'on' | 'off')}
                   className={inputClass}
@@ -431,7 +455,7 @@ export default function ProviderSettingsDialog({
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.providerDialog.listPrices')}</span>
               <select
-                disabled={!isEditable}
+                disabled={!isFieldEditable('listPrices')}
                 value={listPrices}
                 onChange={(e) => setListPrices(e.target.value as 'default' | 'noLong' | 'off')}
                 className={inputClass}
@@ -449,7 +473,7 @@ export default function ProviderSettingsDialog({
                   type="number"
                   min={0}
                   step="0.1"
-                  disabled={!isEditable}
+                  disabled={!isFieldEditable('listPrices')}
                   value={listPricesScale}
                   onChange={(e) => setListPricesScale(e.target.value)}
                   placeholder="1.0"
@@ -461,7 +485,7 @@ export default function ProviderSettingsDialog({
             <label className="block text-sm font-medium text-fw-text-strong">
               <span>{t('setup.models.sheet.emptyResponse')}</span>
               <select
-                disabled={!isEditable}
+                disabled={!isFieldEditable('disallowEmptyResponse')}
                 value={disallowEmptyResponse}
                 onChange={(e) => setDisallowEmptyResponse(e.target.value as 'unset' | 'retry' | 'accept')}
                 className={inputClass}

@@ -314,4 +314,152 @@ public sealed class SetupModelsRoutesTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.DoesNotContain(globalKey, observedAuth ?? "", StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task Setup_probes_preserve_legacy_app_level_key_and_base_url_for_saved_providers_only()
+    {
+        var appKey = "sk-legacy-app-level-key-778899";
+        var explicitKey = "sk-explicit-provider-key-112233";
+        var observed = new List<(string RequestLine, string? Auth)>();
+        await using var legacyPeer = new ScriptedResponsesSequenceServer(
+            4,
+            (_, stream, request) =>
+            {
+                request.Headers.TryGetValue("authorization", out var auth);
+                observed.Add((request.RequestLine, auth));
+                if (request.RequestLine.StartsWith("GET ", StringComparison.Ordinal))
+                {
+                    var listBody = new JsonObject
+                    {
+                        ["data"] = new JsonArray(new JsonObject { ["id"] = "legacy-model" }),
+                    };
+                    return LoopbackResponsesServer.WriteResponseAsync(
+                        stream,
+                        200,
+                        "application/json",
+                        Encoding.UTF8.GetBytes(listBody.ToJsonString())
+                    );
+                }
+                var sse =
+                    "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\n"
+                    + "data: [DONE]\n\n";
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "text/event-stream",
+                    Encoding.UTF8.GetBytes(sse)
+                );
+            }
+        );
+
+        string? changedPeerAuth = null;
+        await using var changedPeer = new ScriptedResponsesSequenceServer(
+            1,
+            (_, stream, request) =>
+            {
+                request.Headers.TryGetValue("authorization", out changedPeerAuth);
+                var listBody = new JsonObject
+                {
+                    ["data"] = new JsonArray(new JsonObject { ["id"] = "other-model" }),
+                };
+                return LoopbackResponsesServer.WriteResponseAsync(
+                    stream,
+                    200,
+                    "application/json",
+                    Encoding.UTF8.GetBytes(listBody.ToJsonString())
+                );
+            }
+        );
+
+        var legacyBaseUrl = legacyPeer.BaseUri.ToString().TrimEnd('/');
+        var modelsYaml =
+            "default: legacy-key/legacy-model\n"
+            + "providers:\n"
+            + "  legacy-key:\n"
+            + "    providerType: openai-completions\n"
+            + $"    baseUrl: {legacyBaseUrl}\n"
+            + "    models:\n"
+            + "      - legacy-model\n"
+            + "  legacy-url:\n"
+            + "    providerType: openai-completions\n"
+            + $"    apiKey: {explicitKey}\n"
+            + "    models:\n"
+            + "      - legacy-model\n";
+
+        using var temp = new TempDirectory();
+        var (host, client, _) = await StartHostAsync(
+            temp,
+            configYaml: $"vector: false\nllm:\n  openaiApiKey: {appKey}\n  openaiBaseUrl: {legacyBaseUrl}\n",
+            modelsYaml: modelsYaml
+        );
+        await using var _host = host;
+        using var _client = client;
+
+        // 1. Saved provider relying on llm.openaiApiKey: /list and /test succeed with app key.
+        var listKeyRes = await client.PostAsJsonAsync(
+            "/api/setup/models/list",
+            new
+            {
+                providerKey = "legacy-key",
+                providerType = "openai-completions",
+                baseUrl = legacyBaseUrl,
+            }
+        );
+        Assert.Equal(HttpStatusCode.OK, listKeyRes.StatusCode);
+
+        var testKeyRes = await client.PostAsJsonAsync(
+            "/api/setup/models/test",
+            new
+            {
+                providerKey = "legacy-key",
+                providerType = "openai-completions",
+                baseUrl = legacyBaseUrl,
+                model = "legacy-model",
+            }
+        );
+        Assert.Equal(HttpStatusCode.OK, testKeyRes.StatusCode);
+
+        // 2. Saved provider relying on llm.openaiBaseUrl: /list and /test hit the app base URL with its own key.
+        var listUrlRes = await client.PostAsJsonAsync(
+            "/api/setup/models/list",
+            new
+            {
+                providerKey = "legacy-url",
+                providerType = "openai-completions",
+                apiKey = explicitKey,
+            }
+        );
+        Assert.Equal(HttpStatusCode.OK, listUrlRes.StatusCode);
+
+        var testUrlRes = await client.PostAsJsonAsync(
+            "/api/setup/models/test",
+            new
+            {
+                providerKey = "legacy-url",
+                providerType = "openai-completions",
+                apiKey = explicitKey,
+                model = "legacy-model",
+            }
+        );
+        Assert.Equal(HttpStatusCode.OK, testUrlRes.StatusCode);
+
+        Assert.Equal(4, observed.Count);
+        Assert.Equal("Bearer " + appKey, observed[0].Auth);
+        Assert.Equal("Bearer " + appKey, observed[1].Auth);
+        Assert.Equal("Bearer " + explicitKey, observed[2].Auth);
+        Assert.Equal("Bearer " + explicitKey, observed[3].Auth);
+
+        // 3. Same providerKey pointed at a CHANGED endpoint must NOT inherit llm.openaiApiKey.
+        var changedRes = await client.PostAsJsonAsync(
+            "/api/setup/models/list",
+            new
+            {
+                providerKey = "legacy-key",
+                providerType = "openai-completions",
+                baseUrl = changedPeer.BaseUri.ToString().TrimEnd('/'),
+            }
+        );
+        Assert.Equal(HttpStatusCode.OK, changedRes.StatusCode);
+        Assert.DoesNotContain(appKey, changedPeerAuth ?? "", StringComparison.Ordinal);
+    }
 }

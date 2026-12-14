@@ -121,7 +121,7 @@ After the first save, App opens the Session named by the receipt's `firstSession
 
 ### D-setup-models-declared-limits
 
-[2026-11-03, user-approved; extended 2026-12-15] When a provider's model list declares limits, the add-provider flow preserves them whenever they differ from built-in values (including family-only or unknown models): a selected model gets `contextLimit` / `maxOutput` exactly as declared, and nothing is invented for undeclared models. Declared image-input support uses the `imageInput` model setting (default `true`, see [model configuration](./model-configuration.md)): a model declared without image input is written with `imageInput: false` when built-in info does not already declare it text-only, while declared support or no declaration writes nothing. Sources are described in [model configuration](./model-configuration.md#setup-model-listing).
+[2026-11-03, user-approved; extended 2026-12-15] When a provider's model list declares limits, the add-provider flow preserves them whenever they differ from built-in values (including family-only or unknown models): a selected model gets `contextLimit` / `maxOutput` exactly as declared, and nothing is invented for undeclared models. Declared image-input support uses the `imageInput` model setting (standard default `true`, see [model configuration](./model-configuration.md)): a model gets `imageInput` written whenever the declared boolean differs from the built-in or standard value in either direction (`false` when built-in/standard is `true`, and `true` when built-in is `false`), while matching values or omitted declarations write nothing. Sources are described in [model configuration](./model-configuration.md#setup-model-listing).
 
 ### D-setup-models-overview
 

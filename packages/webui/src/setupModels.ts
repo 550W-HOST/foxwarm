@@ -254,7 +254,7 @@ export type RawProviderInfo = {
   providerType?: string
   baseUrl?: string
   apiKey?: string
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string | number | boolean>
   listPrices?: RawListPrices
   contextLimit?: number
   maxOutput?: number
@@ -269,6 +269,10 @@ export type RawProviderInfo = {
   modelIds: string[]
   modelsForm: ModelsFormKind
   providerEditability: EditabilityInfo
+  /** Whether `models:` can be extended/edited (false for aliases, non-seq, compat `model:`, or shared `models: &rows`). */
+  modelsEditability: EditabilityInfo
+  /** Per-field editability on this provider (false when a field is an alias, carries a referenced anchor, or merges). */
+  fieldEditability: Record<string, EditabilityInfo>
   declaredFields: string[]
 }
 
@@ -277,16 +281,24 @@ export type ModelsYamlOutline =
       ok: true
       rootKey: 'providers' | 'models'
       defaultModel: string
+      defaultEditability: EditabilityInfo
+      providersEditability: EditabilityInfo
       advisorTarget: string
       /** True when `advisor` exists as a non-string provider or virtual route (must not be overwritten). */
       advisorConflict: boolean
+      advisorEditability: EditabilityInfo
       aliases: Array<{ key: string; target: string }>
+      aliasEditability: Record<string, EditabilityInfo>
       providers: Record<string, RawProviderInfo>
       providerOrder: string[]
       /** Every top-level key under `providers`/`models` (concrete, alias, virtual, or unknown). */
       allEntryKeys: string[]
       /** Per concrete leaf (`provider/model`) editability considering YAML anchors, aliases and merges. */
       modelEditability: Record<string, EditabilityInfo>
+      /** Per concrete leaf per-field editability (e.g. `contextLimit: &window`, `pricing: &rates`). */
+      modelFieldEditability: Record<string, Record<string, EditabilityInfo>>
+      /** False when removing a model row would drop a referenced anchor or touch a non-editable sequence. */
+      modelRemovable: Record<string, boolean>
       otherEntries: YamlOtherEntry[]
     }
   | {
@@ -529,7 +541,7 @@ export function findLikelyKnownModels(modelId: string, models: readonly KnownMod
     .map((entry) => entry.model)
 }
 
-export type PastedDetection =
+export type PastedSingleDetection =
   | {
       kind: 'service-key'
       service: KnownServiceRow
@@ -543,6 +555,13 @@ export type PastedDetection =
       providerType?: string
       apiKey?: string
       modelHint?: string
+    }
+
+export type PastedDetection =
+  | PastedSingleDetection
+  | {
+      kind: 'env-ambiguous'
+      choices: PastedSingleDetection[]
     }
   | null
 
@@ -631,12 +650,52 @@ function unquoteEnvValue(raw: string): string {
   return trimmed.split(/\s+#/)[0].trim()
 }
 
-function parseEnvLines(text: string): { apiKey?: string; baseUrl?: string; serviceHint?: string } | null {
+type EnvGroupEntry = {
+  group: string
+  apiKey?: string
+  baseUrl?: string
+  serviceHint?: string
+}
+
+function envPrefixToService(prefix: string): string | undefined {
+  if (prefix === 'OPENAI') return 'openai'
+  if (prefix === 'ANTHROPIC' || prefix === 'CLAUDE') return 'anthropic'
+  if (prefix === 'DEEPSEEK') return 'deepseek'
+  if (prefix === 'OPENROUTER') return 'openrouter'
+  if (prefix === 'XAI') return 'xai'
+  if (prefix === 'MOONSHOT' || prefix === 'KIMI') return 'moonshot'
+  if (prefix === 'ZHIPU' || prefix === 'GLM' || prefix === 'ZAI') return 'zhipu'
+  if (prefix === 'DASHSCOPE' || prefix === 'QWEN') return 'qwen'
+  if (prefix === 'MINIMAX') return 'minimax'
+  if (prefix === 'MISTRAL') return 'mistral'
+  if (prefix === 'GROQ') return 'groq'
+  if (prefix === 'GEMINI' || prefix === 'GOOGLE') return 'gemini'
+  if (prefix === 'SILICONFLOW') return 'siliconflow'
+  if (prefix === 'OLLAMA') return 'ollama'
+  if (prefix === 'TOGETHER') return 'together'
+  if (prefix === 'FIREWORKS') return 'fireworks'
+  if (prefix === 'PERPLEXITY') return 'perplexity'
+  return undefined
+}
+
+function parseEnvGroups(text: string): { foundAny: boolean; groups: EnvGroupEntry[] } {
   const lines = text.split(/\r?\n/)
   let foundAny = false
-  let apiKey: string | undefined
-  let baseUrl: string | undefined
-  let serviceHint: string | undefined
+  const byGroup = new Map<string, EnvGroupEntry>()
+  const groupOrder: string[] = []
+
+  const getGroup = (rawPrefix: string): EnvGroupEntry => {
+    const svc = envPrefixToService(rawPrefix)
+    const canonical = svc ? svc.toUpperCase() : rawPrefix
+    let entry = byGroup.get(canonical)
+    if (!entry) {
+      entry = { group: canonical, serviceHint: svc }
+      byGroup.set(canonical, entry)
+      groupOrder.push(canonical)
+    }
+    return entry
+  }
+
   for (const rawLine of lines) {
     const line = rawLine.trim()
     if (!line || line.startsWith('#')) continue
@@ -646,29 +705,58 @@ function parseEnvLines(text: string): { apiKey?: string; baseUrl?: string; servi
     const name = match[1].toUpperCase()
     const val = unquoteEnvValue(match[2])
     if (!val) continue
-    if (/(?:^|_)(?:BASE_URL|API_BASE|API_URL|ENDPOINT)$/.test(name) && /^https?:\/\//i.test(val)) {
-      baseUrl = val
-    } else if (/(?:^|_)(?:API_KEY|TOKEN|KEY)$/.test(name)) {
-      apiKey = val
-      if (name.startsWith('OPENAI_')) serviceHint ??= 'openai'
-      else if (name.startsWith('ANTHROPIC_')) serviceHint ??= 'anthropic'
-      else if (name.startsWith('DEEPSEEK_')) serviceHint ??= 'deepseek'
-      else if (name.startsWith('OPENROUTER_')) serviceHint ??= 'openrouter'
-      else if (name.startsWith('XAI_')) serviceHint ??= 'xai'
-      else if (name.startsWith('MOONSHOT_')) serviceHint ??= 'moonshot'
-      else if (name.startsWith('ZHIPU_') || name.startsWith('GLM_')) serviceHint ??= 'zhipu'
-      else if (name.startsWith('DASHSCOPE_') || name.startsWith('QWEN_')) serviceHint ??= 'qwen'
-      else if (name.startsWith('MINIMAX_')) serviceHint ??= 'minimax'
-      else if (name.startsWith('MISTRAL_')) serviceHint ??= 'mistral'
-      else if (name.startsWith('GROQ_')) serviceHint ??= 'groq'
+
+    const urlMatch = /^(.*?)(?:^|_)(?:BASE_URL|API_BASE|API_URL|ENDPOINT)$/.exec(name)
+    if (urlMatch && /^https?:\/\//i.test(val)) {
+      const prefix = urlMatch[1].replace(/_+$/, '')
+      const entry = getGroup(prefix)
+      entry.baseUrl = val
+      continue
+    }
+    const keyMatch = /^(.*?)(?:^|_)(?:API_KEY|TOKEN|KEY)$/.exec(name)
+    if (keyMatch) {
+      const prefix = keyMatch[1].replace(/_+$/, '')
+      const entry = getGroup(prefix)
+      entry.apiKey = val
     }
   }
-  return foundAny ? { apiKey, baseUrl, serviceHint } : null
+
+  const groups = groupOrder
+    .map((k) => byGroup.get(k)!)
+    .filter((g) => Boolean(g.baseUrl || g.apiKey))
+  return { foundAny, groups }
+}
+
+function resolveEnvGroup(entry: EnvGroupEntry, services: readonly KnownServiceRow[]): PastedSingleDetection | null {
+  if (entry.baseUrl) {
+    const { baseUrl, inferredProtocol } = stripEndpointSuffix(entry.baseUrl)
+    const exact = matchServiceExactByUrl(baseUrl, services)
+    return {
+      kind: 'url',
+      service: exact?.service ?? null,
+      baseUrl,
+      providerType: inferredProtocol || exact?.matchedProtocol || exact?.service?.providerType,
+      apiKey: entry.apiKey,
+    }
+  }
+  if (entry.apiKey) {
+    // Variable name decides the service before generic key prefixes (e.g. DEEPSEEK_API_KEY=sk-...).
+    // If a known service prefix was named in the variable but isn't in the catalog, never
+    // mis-attribute it to another service via a generic key prefix.
+    if (entry.serviceHint) {
+      const hinted = services.find((s) => s.id === entry.serviceHint)
+      return hinted ? { kind: 'service-key', service: hinted, apiKey: entry.apiKey } : null
+    }
+    const byPrefix = detectApiKeyPrefix(entry.apiKey, services)
+    if (byPrefix) return byPrefix
+  }
+  return null
 }
 
 /**
  * Inspects free-form user input in the Add Provider search/paste field:
- * - multi-line `.env` / `export VAR=...` snippets
+ * - multi-line `.env` / `export VAR=...` snippets (grouped per service prefix so URLs and keys
+ *   from different services are never combined, and variable names beat generic key prefixes)
  * - curl commands (URL, Bearer / x-api-key header, JSON model hint)
  * - pasted URLs (exact scheme+host+port+path matching against known services)
  * - pasted API keys matching known service prefixes
@@ -679,29 +767,16 @@ export function parsePastedInput(rawInput: string, services: readonly KnownServi
 
   const isCurl = /\bcurl\b/i.test(text)
 
-  // 1. Env lines (`export OPENAI_API_KEY=...`, multi-line `.env`)
+  // 1. Env lines (`export DEEPSEEK_API_KEY=...`, multi-line `.env`)
   if (!isCurl) {
-    const env = parseEnvLines(text)
-    if (env && (env.baseUrl || env.apiKey)) {
-      if (env.baseUrl) {
-        const { baseUrl, inferredProtocol } = stripEndpointSuffix(env.baseUrl)
-        const exact = matchServiceExactByUrl(baseUrl, services)
-        return {
-          kind: 'url',
-          service: exact?.service ?? null,
-          baseUrl,
-          providerType: inferredProtocol || exact?.matchedProtocol || exact?.service?.providerType,
-          apiKey: env.apiKey,
-        }
-      }
-      if (env.apiKey) {
-        const byPrefix = detectApiKeyPrefix(env.apiKey, services)
-        if (byPrefix) return byPrefix
-        if (env.serviceHint) {
-          const hinted = services.find((s) => s.id === env.serviceHint)
-          if (hinted) return { kind: 'service-key', service: hinted, apiKey: env.apiKey }
-        }
-      }
+    const { foundAny, groups } = parseEnvGroups(text)
+    if (foundAny) {
+      const choices = groups
+        .map((g) => resolveEnvGroup(g, services))
+        .filter((item): item is PastedSingleDetection => item !== null)
+      if (choices.length === 1) return choices[0]
+      if (choices.length > 1) return { kind: 'env-ambiguous', choices }
+      return null
     }
   }
 
@@ -740,7 +815,7 @@ export function parsePastedInput(rawInput: string, services: readonly KnownServi
   return null
 }
 
-function detectApiKeyPrefix(token: string, services: readonly KnownServiceRow[]): PastedDetection {
+function detectApiKeyPrefix(token: string, services: readonly KnownServiceRow[]): PastedSingleDetection | null {
   const candidates: Array<{ service: KnownServiceRow; prefixLength: number }> = []
   for (const service of services) {
     let best = 0
@@ -789,20 +864,6 @@ function ensureRootMap(doc: ReturnType<typeof parseDocument>): YAMLMap {
   return map
 }
 
-function ensureProvidersMap(doc: ReturnType<typeof parseDocument>): { root: YAMLMap; providers: YAMLMap; key: 'providers' | 'models' } {
-  const root = ensureRootMap(doc)
-  const key = rootSectionKey(root)
-  const rawExisting = root.get(key, true)
-  let providers: YAMLMap
-  if (isMap(rawExisting)) {
-    providers = rawExisting
-  } else {
-    providers = new YAMLMap()
-    root.set(key, providers)
-  }
-  return { root, providers, key }
-}
-
 function scalarString(node: unknown): string | undefined {
   if (isScalar(node) && typeof node.value === 'string') return node.value
   if (typeof node === 'string') return node
@@ -842,9 +903,13 @@ function nodeAnchorName(node: unknown): string | undefined {
   return undefined
 }
 
-function nodeOrDescendantHasReferencedAnchor(node: unknown, aliasCounts: Map<string, number>): boolean {
+function hasReferencedAnchor(node: unknown, aliasCounts: Map<string, number>): boolean {
   const anchor = nodeAnchorName(node)
-  if (anchor && (aliasCounts.get(anchor) ?? 0) > 0) return true
+  return Boolean(anchor && (aliasCounts.get(anchor) ?? 0) > 0)
+}
+
+function nodeOrDescendantHasReferencedAnchor(node: unknown, aliasCounts: Map<string, number>): boolean {
+  if (hasReferencedAnchor(node, aliasCounts)) return true
   if (isMap(node)) {
     return node.items.some((pair) => isPair(pair) && nodeOrDescendantHasReferencedAnchor(pair.value, aliasCounts))
   }
@@ -852,6 +917,51 @@ function nodeOrDescendantHasReferencedAnchor(node: unknown, aliasCounts: Map<str
     return node.items.some((item) => nodeOrDescendantHasReferencedAnchor(item, aliasCounts))
   }
   return false
+}
+
+function nodeEditability(
+  node: unknown,
+  aliasCounts: Map<string, number>,
+  checkDescendants = false
+): EditabilityInfo {
+  if (isAlias(node)) return { editable: false, reason: 'alias' }
+  if (checkDescendants ? nodeOrDescendantHasReferencedAnchor(node, aliasCounts) : hasReferencedAnchor(node, aliasCounts)) {
+    return { editable: false, reason: 'shared-anchor' }
+  }
+  if (isMap(node) && mapHasMergeKey(node)) return { editable: false, reason: 'merge-key' }
+  return { editable: true }
+}
+
+function getEditableProvidersContext(
+  doc: ReturnType<typeof parseDocument>,
+  aliasCounts: Map<string, number>,
+  createIfMissing = false
+): { root: YAMLMap; providers: YAMLMap; key: 'providers' | 'models' } | null {
+  if (doc.contents !== null && doc.contents !== undefined) {
+    if (!isMap(doc.contents)) return null
+    if (!nodeEditability(doc.contents, aliasCounts).editable) return null
+  } else if (!createIfMissing) {
+    return null
+  }
+  const root = ensureRootMap(doc)
+  const key = rootSectionKey(root)
+  const rawProviders = root.get(key, true)
+  if (rawProviders === undefined || rawProviders === null) {
+    if (!createIfMissing) return null
+    const map = new YAMLMap()
+    root.set(key, map)
+    return { root, providers: map, key }
+  }
+  if (!isMap(rawProviders) || !nodeEditability(rawProviders, aliasCounts).editable) {
+    return null
+  }
+  return { root, providers: rawProviders, key }
+}
+
+function isMapFieldEditable(map: YAMLMap, field: string, aliasCounts: Map<string, number>): boolean {
+  const pair = map.items.find((item) => isPair(item) && scalarString(item.key) === field)
+  if (!pair || !isPair(pair)) return true
+  return nodeEditability(pair.value, aliasCounts, true).editable
 }
 
 function resolveYamlAlias(doc: ReturnType<typeof parseDocument>, node: unknown): unknown {
@@ -866,15 +976,22 @@ function resolveYamlAlias(doc: ReturnType<typeof parseDocument>, node: unknown):
   return current
 }
 
-function readExtraHeaders(map: YAMLMap): Record<string, string> | undefined {
-  const node = map.get('extraHeaders', true)
+function readExtraHeaders(
+  doc: ReturnType<typeof parseDocument>,
+  map: YAMLMap
+): Record<string, string | number | boolean> | undefined {
+  const node = resolveYamlAlias(doc, map.get('extraHeaders', true))
   if (!isMap(node)) return undefined
-  const out: Record<string, string> = {}
+  const out: Record<string, string | number | boolean> = {}
   for (const pair of node.items) {
     if (!isPair(pair)) continue
     const k = scalarString(pair.key)
-    const v = scalarString(pair.value)
-    if (k && v !== undefined) out[k] = v
+    const vNode = resolveYamlAlias(doc, pair.value)
+    if (!k || !isScalar(vNode)) continue
+    const val = vNode.value
+    if (typeof val === 'string' || (typeof val === 'number' && Number.isFinite(val)) || typeof val === 'boolean') {
+      out[k] = val
+    }
   }
   return Object.keys(out).length > 0 ? out : undefined
 }
@@ -888,15 +1005,44 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
   }
   const aliasCounts = collectAliasCounts(doc)
   const root = isMap(doc.contents) ? doc.contents : new YAMLMap()
+  const rootEditability = isMap(doc.contents) ? nodeEditability(doc.contents, aliasCounts) : { editable: true }
   const key = rootSectionKey(root)
-  const defaultModel = scalarString(root.get('default', true))?.trim() ?? ''
+  const rawDefaultNode = root.get('default', true)
+  const resolvedDefaultNode = resolveYamlAlias(doc, rawDefaultNode)
+  const defaultModel = scalarString(resolvedDefaultNode)?.trim() ?? ''
+  const defaultEditability: EditabilityInfo = !rootEditability.editable
+    ? rootEditability
+    : rawDefaultNode !== undefined && rawDefaultNode !== null
+      ? nodeEditability(rawDefaultNode, aliasCounts, true)
+      : { editable: true }
+
+  const rawProvidersNode = root.get(key, true)
+  const resolvedProvidersNode = resolveYamlAlias(doc, rawProvidersNode)
+  const providersEditability: EditabilityInfo = !rootEditability.editable
+    ? rootEditability
+    : rawProvidersNode === undefined || rawProvidersNode === null
+      ? { editable: true }
+      : isAlias(rawProvidersNode)
+        ? { editable: false, reason: 'alias' }
+        : hasReferencedAnchor(rawProvidersNode, aliasCounts)
+          ? { editable: false, reason: 'shared-anchor' }
+          : isMap(resolvedProvidersNode) && mapHasMergeKey(resolvedProvidersNode)
+            ? { editable: false, reason: 'merge-key' }
+            : !isMap(resolvedProvidersNode)
+              ? { editable: false, reason: 'non-seq' }
+              : { editable: true }
+
   const aliases: Array<{ key: string; target: string }> = []
+  const aliasEditability: Record<string, EditabilityInfo> = {}
   let advisorTarget = ''
   let advisorConflict = false
+  let advisorEditability: EditabilityInfo = providersEditability
   const providers: Record<string, RawProviderInfo> = {}
   const providerOrder: string[] = []
   const allEntryKeys: string[] = []
   const modelEditability: Record<string, EditabilityInfo> = {}
+  const modelFieldEditability: Record<string, Record<string, EditabilityInfo>> = {}
+  const modelRemovable: Record<string, boolean> = {}
   const otherEntries: YamlOtherEntry[] = []
 
   // Top-level keys outside default / providers / models
@@ -905,8 +1051,8 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
     const k = scalarString(item.key)
     if (!k || k === 'default' || k === 'providers' || k === 'models') continue
     if (k === 'defaults') {
-      const defMap = isMap(item.value) ? item.value : null
-      const subKeys = defMap
+      const defMap = resolveYamlAlias(doc, item.value)
+      const subKeys = isMap(defMap)
         ? defMap.items
             .map((pair) => (isPair(pair) ? scalarString(pair.key) : undefined))
             .filter((v): v is string => !!v)
@@ -921,9 +1067,8 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
     }
   }
 
-  const providersNode = root.get(key, true)
-  if (isMap(providersNode)) {
-    for (const pair of providersNode.items) {
+  if (isMap(resolvedProvidersNode)) {
+    for (const pair of resolvedProvidersNode.items) {
       if (!isPair(pair)) continue
       const pKey = scalarString(pair.key)
       if (!pKey) continue
@@ -934,23 +1079,31 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
 
       if (isScalar(resolvedVal) && typeof resolvedVal.value === 'string') {
         const target = resolvedVal.value.trim()
+        const entryEdit = !providersEditability.editable
+          ? providersEditability
+          : nodeEditability(rawVal, aliasCounts, true)
         if (pKey === 'advisor') {
           advisorTarget = target
+          advisorEditability = entryEdit
         } else {
           aliases.push({ key: pKey, target })
+          aliasEditability[pKey] = entryEdit
         }
         continue
       }
       if (pKey === 'advisor') {
         advisorConflict = true
+        advisorEditability = { editable: false, reason: 'non-seq' }
       }
       if (!isMap(resolvedVal)) continue
 
-      const pType = scalarString(resolvedVal.get('providerType', true)) ?? scalarString(resolvedVal.get('provider', true))
+      const pType =
+        scalarString(resolveYamlAlias(doc, resolvedVal.get('providerType', true))) ??
+        scalarString(resolveYamlAlias(doc, resolvedVal.get('provider', true)))
       if (pType === 'failover' || pType === 'session-hash') {
-        const targetsNode = resolvedVal.get('targets', true)
+        const targetsNode = resolveYamlAlias(doc, resolvedVal.get('targets', true))
         const targets = isSeq(targetsNode)
-          ? targetsNode.items.map((t) => scalarString(t)).filter((v): v is string => !!v)
+          ? targetsNode.items.map((t) => scalarString(resolveYamlAlias(doc, t))).filter((v): v is string => !!v)
           : []
         otherEntries.push({
           kind: 'virtual',
@@ -962,22 +1115,27 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
         continue
       }
 
-      const pAnchor = nodeAnchorName(rawVal)
-      const providerEditability: EditabilityInfo = viaProviderAlias
-        ? { editable: false, reason: 'alias' }
-        : pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0
-          ? { editable: false, reason: 'shared-anchor' }
-          : mapHasMergeKey(resolvedVal)
-            ? { editable: false, reason: 'merge-key' }
-            : { editable: true }
+      const providerEditability: EditabilityInfo = !providersEditability.editable
+        ? providersEditability
+        : viaProviderAlias
+          ? { editable: false, reason: 'alias' }
+          : hasReferencedAnchor(rawVal, aliasCounts)
+            ? { editable: false, reason: 'shared-anchor' }
+            : mapHasMergeKey(resolvedVal)
+              ? { editable: false, reason: 'merge-key' }
+              : { editable: true }
 
       const extraFields: string[] = []
       const declaredFields: string[] = []
+      const fieldEditability: Record<string, EditabilityInfo> = {}
       for (const pPair of resolvedVal.items) {
         if (!isPair(pPair)) continue
         const fName = scalarString(pPair.key)
         if (!fName) continue
         declaredFields.push(fName)
+        fieldEditability[fName] = !providerEditability.editable
+          ? providerEditability
+          : nodeEditability(pPair.value, aliasCounts, true)
         if (fName !== '<<' && !KNOWN_PROVIDER_FIELDS.has(fName)) {
           extraFields.push(fName)
         }
@@ -993,11 +1151,13 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
       const rawModelsNode: unknown = resolvedVal.get('models', true)
       const rawSingleModelNode: unknown = resolvedVal.get('model', true)
       let modelsForm: ModelsFormKind = 'missing'
+      let modelsEditability: EditabilityInfo = providerEditability
       const modelIds: string[] = []
 
       if (rawModelsNode !== undefined && rawModelsNode !== null) {
         if (isAlias(rawModelsNode)) {
           modelsForm = 'alias'
+          modelsEditability = { editable: false, reason: 'alias' }
           const resolvedSeq = resolveYamlAlias(doc, rawModelsNode)
           if (isSeq(resolvedSeq)) {
             for (const mNode of resolvedSeq.items) {
@@ -1005,69 +1165,96 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
               const id = isScalar(target)
                 ? scalarString(target)?.trim()
                 : isMap(target)
-                  ? scalarString(target.get('id', true))?.trim()
+                  ? scalarString(resolveYamlAlias(doc, target.get('id', true)))?.trim()
                   : undefined
               if (id) {
                 modelIds.push(id)
                 modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'alias' }
+                modelRemovable[`${pKey}/${id}`] = false
               }
             }
           }
         } else if (isScalar(rawModelsNode)) {
           modelsForm = 'scalar'
+          modelsEditability = { editable: false, reason: 'non-seq' }
           const id = scalarString(rawModelsNode)?.trim()
           if (id) {
             modelIds.push(id)
             modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'non-seq' }
+            modelRemovable[`${pKey}/${id}`] = false
           }
         } else if (isSeq(rawModelsNode)) {
           modelsForm = 'seq'
-          const seqAnchor = nodeAnchorName(rawModelsNode)
-          const seqIsShared = Boolean(seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0)
+          const seqIsShared = hasReferencedAnchor(rawModelsNode, aliasCounts)
+          if (!providerEditability.editable) {
+            modelsEditability = providerEditability
+          } else if (seqIsShared) {
+            modelsEditability = { editable: false, reason: 'shared-anchor' }
+          } else {
+            modelsEditability = { editable: true }
+          }
           for (const mNode of rawModelsNode.items) {
             const mViaAlias = isAlias(mNode)
             const mResolved = mViaAlias ? resolveYamlAlias(doc, mNode) : mNode
             const id = isScalar(mResolved)
               ? scalarString(mResolved)?.trim()
               : isMap(mResolved)
-                ? scalarString(mResolved.get('id', true))?.trim()
+                ? scalarString(resolveYamlAlias(doc, mResolved.get('id', true)))?.trim()
                 : undefined
             if (!id) continue
             modelIds.push(id)
-            const mAnchor = nodeAnchorName(mNode)
-            const mShared = Boolean(mAnchor && (aliasCounts.get(mAnchor) ?? 0) > 0)
+            const leafKey = `${pKey}/${id}`
+            const mShared = hasReferencedAnchor(mNode, aliasCounts)
             const mMerge = isMap(mResolved) && mapHasMergeKey(mResolved)
-            if (!providerEditability.editable) {
-              modelEditability[`${pKey}/${id}`] = providerEditability
-            } else if (seqIsShared) {
-              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'shared-anchor' }
+            let rowEdit: EditabilityInfo
+            if (!modelsEditability.editable) {
+              rowEdit = modelsEditability
             } else if (mViaAlias) {
-              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'alias' }
+              rowEdit = { editable: false, reason: 'alias' }
             } else if (mShared) {
-              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'shared-anchor' }
+              rowEdit = { editable: false, reason: 'shared-anchor' }
             } else if (mMerge) {
-              modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'merge-key' }
+              rowEdit = { editable: false, reason: 'merge-key' }
             } else {
-              modelEditability[`${pKey}/${id}`] = { editable: true }
+              rowEdit = { editable: true }
+            }
+            modelEditability[leafKey] = rowEdit
+            modelRemovable[leafKey] =
+              modelsEditability.editable &&
+              !mViaAlias &&
+              !nodeOrDescendantHasReferencedAnchor(mNode, aliasCounts)
+            if (isMap(mResolved)) {
+              const mFields: Record<string, EditabilityInfo> = {}
+              for (const mPair of mResolved.items) {
+                if (!isPair(mPair)) continue
+                const mfName = scalarString(mPair.key)
+                if (!mfName) continue
+                mFields[mfName] = !rowEdit.editable
+                  ? rowEdit
+                  : nodeEditability(mPair.value, aliasCounts, true)
+              }
+              modelFieldEditability[leafKey] = mFields
             }
           }
         }
       } else if (rawSingleModelNode !== undefined && rawSingleModelNode !== null) {
         modelsForm = 'compat-model'
+        modelsEditability = { editable: false, reason: 'non-seq' }
         const id = scalarString(resolveYamlAlias(doc, rawSingleModelNode))?.trim()
         if (id) {
           modelIds.push(id)
           modelEditability[`${pKey}/${id}`] = { editable: false, reason: 'non-seq' }
+          modelRemovable[`${pKey}/${id}`] = false
         }
       }
 
-      const rawListPricesNode = resolvedVal.get('listPrices', true)
+      const rawListPricesNode = resolveYamlAlias(doc, resolvedVal.get('listPrices', true))
       let rawListPrices: RawListPrices | undefined
       if (isScalar(rawListPricesNode) && typeof rawListPricesNode.value === 'boolean') {
         rawListPrices = rawListPricesNode.value
       } else if (isMap(rawListPricesNode)) {
-        const scale = scalarNumber(rawListPricesNode.get('scale', true))
-        const longContext = scalarBool(rawListPricesNode.get('longContext', true))
+        const scale = scalarNumber(resolveYamlAlias(doc, rawListPricesNode.get('scale', true)))
+        const longContext = scalarBool(resolveYamlAlias(doc, rawListPricesNode.get('longContext', true)))
         rawListPrices = {
           ...(scale !== undefined ? { scale } : {}),
           ...(longContext !== undefined ? { longContext } : {}),
@@ -1077,25 +1264,27 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
       providerOrder.push(pKey)
       providers[pKey] = {
         key: pKey,
-        service: scalarString(resolvedVal.get('service', true))?.trim(),
+        service: scalarString(resolveYamlAlias(doc, resolvedVal.get('service', true)))?.trim(),
         providerType: pType?.trim(),
-        baseUrl: scalarString(resolvedVal.get('baseUrl', true))?.trim(),
-        apiKey: scalarString(resolvedVal.get('apiKey', true)),
-        extraHeaders: readExtraHeaders(resolvedVal),
+        baseUrl: scalarString(resolveYamlAlias(doc, resolvedVal.get('baseUrl', true)))?.trim(),
+        apiKey: scalarString(resolveYamlAlias(doc, resolvedVal.get('apiKey', true))),
+        extraHeaders: readExtraHeaders(doc, resolvedVal),
         listPrices: rawListPrices,
-        contextLimit: scalarNumber(resolvedVal.get('contextLimit', true)),
-        maxOutput: scalarNumber(resolvedVal.get('maxOutput', true)),
-        perMessageEffort: scalarBool(resolvedVal.get('perMessageEffort', true)),
-        disallowEmptyResponse: scalarBool(resolvedVal.get('disallowEmptyResponse', true)),
-        historyReasoningField: scalarString(resolvedVal.get('historyReasoningField', true)),
-        providerImageOutputFormat: scalarString(resolvedVal.get('providerImageOutputFormat', true)),
-        asyncCompact: scalarBool(resolvedVal.get('asyncCompact', true)),
-        idleCompactMinutes: scalarNumber(resolvedVal.get('idleCompactMinutes', true)),
-        idleCompactMinContextPercent: scalarNumber(resolvedVal.get('idleCompactMinContextPercent', true)),
+        contextLimit: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('contextLimit', true))),
+        maxOutput: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('maxOutput', true))),
+        perMessageEffort: scalarBool(resolveYamlAlias(doc, resolvedVal.get('perMessageEffort', true))),
+        disallowEmptyResponse: scalarBool(resolveYamlAlias(doc, resolvedVal.get('disallowEmptyResponse', true))),
+        historyReasoningField: scalarString(resolveYamlAlias(doc, resolvedVal.get('historyReasoningField', true))),
+        providerImageOutputFormat: scalarString(resolveYamlAlias(doc, resolvedVal.get('providerImageOutputFormat', true))),
+        asyncCompact: scalarBool(resolveYamlAlias(doc, resolvedVal.get('asyncCompact', true))),
+        idleCompactMinutes: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinutes', true))),
+        idleCompactMinContextPercent: scalarNumber(resolveYamlAlias(doc, resolvedVal.get('idleCompactMinContextPercent', true))),
         extraFields,
         modelIds,
         modelsForm,
         providerEditability,
+        modelsEditability,
+        fieldEditability,
         declaredFields,
       }
     }
@@ -1105,13 +1294,19 @@ export function inspectModelsYaml(raw: string): ModelsYamlOutline {
     ok: true,
     rootKey: key,
     defaultModel,
+    defaultEditability,
+    providersEditability,
     advisorTarget,
     advisorConflict,
+    advisorEditability,
     aliases,
+    aliasEditability,
     providers,
     providerOrder,
     allEntryKeys,
     modelEditability,
+    modelFieldEditability,
+    modelRemovable,
     otherEntries,
   }
 }
@@ -1158,36 +1353,69 @@ function formatYamlKey(key: string): string {
   return /^[A-Za-z0-9._-]+$/.test(key) ? key : JSON.stringify(key)
 }
 
-function formatYamlBlockEntry(key: string, value: unknown, indent: string): string {
+function detectEol(text: string): '\r\n' | '\n' {
+  return text.includes('\r\n') ? '\r\n' : '\n'
+}
+
+function verifySplicedYaml(candidate: string | null): string | null {
+  if (candidate === null) return null
+  try {
+    const check = parseDocument(candidate)
+    if (check.errors.length > 0) return null
+    return candidate
+  } catch {
+    return null
+  }
+}
+
+function isBlockOrMultilineScalar(raw: string, scalar: Scalar): boolean {
+  if (scalar.type === Scalar.BLOCK_LITERAL || scalar.type === Scalar.BLOCK_FOLDED) return true
+  if (nodeAnchorName(scalar) || scalar.tag) return true
+  if (!scalar.range) return true
+  const [start, valueEnd] = scalar.range
+  if (start < 0 || valueEnd < start || valueEnd > raw.length) return true
+  const slice = raw.slice(start, valueEnd)
+  return slice.includes('\n') || slice.includes('\r')
+}
+
+function formatYamlBlockEntry(key: string, value: unknown, indent: string, eol: '\r\n' | '\n' = '\n'): string {
   const keyStr = formatYamlKey(key)
   if (value === null || typeof value !== 'object') {
     return `${indent}${keyStr}: ${formatYamlScalar(value)}`
   }
   const dumped = new Document(value).toString({ lineWidth: 0 }).trimEnd()
   const lines = dumped.split('\n').map((line) => `${indent}  ${line}`)
-  return `${indent}${keyStr}:\n${lines.join('\n')}`
+  return `${indent}${keyStr}:${eol}${lines.join(eol)}`
 }
 
 /**
  * Splices an existing block-map key's scalar value in-place, preserving the original
  * quote style, trailing `# comment`, and every other byte of the YAML file.
+ * Block scalars (`|`, `>`, `>-`, `|+`), multi-line scalars, anchored/tagged scalars,
+ * and anything that does not re-parse cleanly fall back to the safe YAML AST path.
  */
 function trySpliceUpdateMapField(raw: string, map: YAMLMap, field: string, value: unknown): string | null {
   if (map.flow) return null
   const pair = map.items.find((item) => isPair(item) && scalarString(item.key) === field)
   if (!pair || !isPair(pair)) return null
+  const eol = detectEol(raw)
 
-  // Replacing scalar with scalar: splice ONLY the value range [start, valueEnd]
+  // Replacing single-line scalar with single-line scalar: splice ONLY the value range [start, valueEnd]
   if (isScalar(pair.value) && (typeof value !== 'object' || value === null) && pair.value.range) {
+    if (isBlockOrMultilineScalar(raw, pair.value)) return null
     const [start, valueEnd] = pair.value.range
     if (start >= 0 && valueEnd >= start && valueEnd <= raw.length) {
+      const nextChar = valueEnd < raw.length ? raw[valueEnd] : ''
+      if (nextChar && !/[\s#]/.test(nextChar)) return null
       const replacement = formatYamlScalar(value, pair.value)
-      return raw.slice(0, start) + replacement + raw.slice(valueEnd)
+      if (replacement.includes('\n') || replacement.includes('\r')) return null
+      return verifySplicedYaml(raw.slice(0, start) + replacement + raw.slice(valueEnd))
     }
   }
 
   // Replacing existing block key (object or scalar) with object value: replace the pair's lines
   if (isScalar(pair.key) && pair.key.range && pair.value && typeof pair.value === 'object' && 'range' in pair.value) {
+    if (isScalar(pair.value) && isBlockOrMultilineScalar(raw, pair.value)) return null
     const valRange = (pair.value as { range?: [number, number, number] }).range
     if (!valRange) return null
     const kStart = pair.key.range[0]
@@ -1198,8 +1426,8 @@ function trySpliceUpdateMapField(raw: string, map: YAMLMap, field: string, value
     const indent = indentOfLine(raw, kLineStart)
     const endOffset = lineEndOf(raw, Math.max(valRange[1] - 1, kStart))
     const hadNewline = endOffset <= raw.length && raw[endOffset - 1] === '\n'
-    const formatted = formatYamlBlockEntry(field, value, indent) + (hadNewline ? '\n' : '')
-    return raw.slice(0, kLineStart) + formatted + raw.slice(endOffset)
+    const formatted = formatYamlBlockEntry(field, value, indent, eol) + (hadNewline ? eol : '')
+    return verifySplicedYaml(raw.slice(0, kLineStart) + formatted + raw.slice(endOffset))
   }
 
   return null
@@ -1210,6 +1438,7 @@ function trySpliceUpdateMapField(raw: string, map: YAMLMap, field: string, value
  */
 function trySpliceInsertMapField(raw: string, map: YAMLMap, field: string, value: unknown): string | null {
   if (map.flow || map.items.length === 0) return null
+  const eol = detectEol(raw)
   // Find indentation from an existing pair (prefer a non-bullet line; else derive from bullet line)
   let indent: string | null = null
   let lastEnd = -1
@@ -1231,13 +1460,13 @@ function trySpliceInsertMapField(raw: string, map: YAMLMap, field: string, value
   if (indent === null || lastEnd < 0) return null
   const insertAt = lineEndOf(raw, Math.max(0, lastEnd - 1))
   const needsLeadingNewline = insertAt === raw.length && raw.length > 0 && !raw.endsWith('\n')
-  const entry = formatYamlBlockEntry(field, value, indent)
-  return (
+  const entry = formatYamlBlockEntry(field, value, indent, eol)
+  return verifySplicedYaml(
     raw.slice(0, insertAt) +
-    (needsLeadingNewline ? '\n' : '') +
-    entry +
-    '\n' +
-    raw.slice(insertAt)
+      (needsLeadingNewline ? eol : '') +
+      entry +
+      eol +
+      raw.slice(insertAt)
   )
 }
 
@@ -1258,7 +1487,7 @@ function trySpliceDeleteMapField(raw: string, map: YAMLMap, field: string): stri
   const valNode = pair.value as { range?: [number, number, number] } | null
   const endPos = valNode?.range ? valNode.range[1] : pair.key.range[1]
   const deleteEnd = lineEndOf(raw, Math.max(kStart, endPos - 1))
-  return raw.slice(0, kLineStart) + raw.slice(deleteEnd)
+  return verifySplicedYaml(raw.slice(0, kLineStart) + raw.slice(deleteEnd))
 }
 
 /**
@@ -1272,7 +1501,8 @@ function trySplicePromoteScalarModel(
   field: string,
   value: unknown
 ): string | null {
-  if (!scalar.range) return null
+  if (!scalar.range || isBlockOrMultilineScalar(raw, scalar)) return null
+  const eol = detectEol(raw)
   const [start, valueEnd] = scalar.range
   const lineStart = lineStartOf(raw, start)
   const lineEnd = lineEndOf(raw, start)
@@ -1284,22 +1514,31 @@ function trySplicePromoteScalarModel(
   const idSlice = raw.slice(start, valueEnd)
   const restOfLine = raw.slice(valueEnd, lineEnd)
   const hasNewline = restOfLine.endsWith('\n')
-  const trailing = hasNewline ? restOfLine.slice(0, -1) : restOfLine
+  const trailing = hasNewline ? restOfLine.replace(/\r?\n$/, '') : restOfLine
   const fieldIndent = ' '.repeat(start - lineStart)
-  const fieldBlock = formatYamlBlockEntry(field, value, fieldIndent)
-  const replacement = `${prefix}id: ${idSlice}${trailing}\n${fieldBlock}${hasNewline ? '\n' : ''}`
-  return raw.slice(0, lineStart) + replacement + raw.slice(lineEnd)
+  const fieldBlock = formatYamlBlockEntry(field, value, fieldIndent, eol)
+  const replacement = `${prefix}id: ${idSlice}${trailing}${eol}${fieldBlock}${hasNewline ? eol : ''}`
+  return verifySplicedYaml(raw.slice(0, lineStart) + replacement + raw.slice(lineEnd))
 }
 
 /**
  * Collapses a block model map whose ONLY remaining key is `id` back to `- <original id slice>`,
- * keeping quotes and inline comment, only when the map has no anchor.
+ * keeping quotes and inline comment, only when neither the map nor its `id` value carries an
+ * anchor/alias that could be lost.
  */
-function trySpliceCollapseModelMap(raw: string, map: YAMLMap): string | null {
+function trySpliceCollapseModelMap(
+  raw: string,
+  map: YAMLMap,
+  aliasCounts: Map<string, number>
+): string | null {
   if (map.flow || nodeAnchorName(map) || map.items.length !== 1) return null
   const only = map.items[0]
   if (!isPair(only) || scalarString(only.key) !== 'id' || !isScalar(only.key) || !only.key.range) return null
   if (!isScalar(only.value) || !only.value.range) return null
+  if (isAlias(only.value) || nodeAnchorName(only.value) || nodeOrDescendantHasReferencedAnchor(only.value, aliasCounts)) {
+    return null
+  }
+  if (isBlockOrMultilineScalar(raw, only.value)) return null
   const kStart = only.key.range[0]
   const lineStart = lineStartOf(raw, kStart)
   const lineEnd = lineEndOf(raw, kStart)
@@ -1308,7 +1547,7 @@ function trySpliceCollapseModelMap(raw: string, map: YAMLMap): string | null {
   const [vStart, vEnd] = only.value.range
   const idSlice = raw.slice(vStart, vEnd)
   const restOfLine = raw.slice(vEnd, lineEnd)
-  return raw.slice(0, lineStart) + `${prefix}${idSlice}${restOfLine}` + raw.slice(lineEnd)
+  return verifySplicedYaml(raw.slice(0, lineStart) + `${prefix}${idSlice}${restOfLine}` + raw.slice(lineEnd))
 }
 
 function finalizeDoc(doc: ReturnType<typeof parseDocument>): string {
@@ -1325,11 +1564,14 @@ function findDirectModelItemIndex(modelsSeq: YAMLSeq, modelId: string): number {
   return -1
 }
 
-function canCollapseModelMap(map: YAMLMap): string | null {
+function canCollapseModelMap(map: YAMLMap, aliasCounts: Map<string, number>): string | null {
   if (nodeAnchorName(map)) return null
   if (map.items.length !== 1) return null
   const only = map.items[0]
   if (!isPair(only) || scalarString(only.key) !== 'id') return null
+  if (isAlias(only.value) || nodeAnchorName(only.value) || nodeOrDescendantHasReferencedAnchor(only.value, aliasCounts)) {
+    return null
+  }
   const id = scalarString(only.value)
   if (!id) return null
   return id
@@ -1339,6 +1581,12 @@ function setScalarOrNodeInMap(doc: ReturnType<typeof parseDocument>, map: YAMLMa
   const existingPair = map.items.find((item) => isPair(item) && scalarString(item.key) === field)
   if (existingPair && isPair(existingPair) && isScalar(existingPair.value) && (typeof value !== 'object' || value === null)) {
     existingPair.value.value = value
+    if (
+      (existingPair.value.type === Scalar.BLOCK_LITERAL || existingPair.value.type === Scalar.BLOCK_FOLDED) &&
+      (typeof value !== 'string' || !value.includes('\n'))
+    ) {
+      existingPair.value.type = undefined
+    }
     return
   }
   map.set(field, doc.createNode(value))
@@ -1419,21 +1667,24 @@ export function addProviderToYaml(raw: string, input: AddProviderInput): string 
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
-  const root = isMap(doc.contents) ? doc.contents : null
-  const key = root ? rootSectionKey(root) : 'providers'
-  const providersNode = root?.get(key, true)
+  const aliasCounts = collectAliasCounts(doc)
+  // Refuse if root or `providers:`/`models:` is an alias (e.g. `providers: *t`), shared anchor,
+  // merge key, or non-map: never replace an aliased providers map.
+  const ctx = getEditableProvidersContext(doc, aliasCounts, true)
+  if (!ctx) return raw
+  const { root, providers } = ctx
 
   // Refuse to overwrite an existing provider, alias or virtual route.
-  if (isMap(providersNode) && providersNode.has(input.providerKey)) {
+  if (providers.has(input.providerKey)) {
     return raw
   }
 
   // Minimal-diff splice when inserting into an existing non-empty providers block map.
-  if (root && isMap(providersNode) && !providersNode.flow && providersNode.items.length > 0) {
+  if (!providers.flow && providers.items.length > 0) {
     const providerObj = buildProviderYamlMap(input).toJSON()
-    let next = trySpliceInsertMapField(raw, providersNode, input.providerKey, providerObj)
+    let next = trySpliceInsertMapField(raw, providers, input.providerKey, providerObj)
     if (next !== null) {
-      const currentDefault = scalarString(root.get('default', true))?.trim() ?? ''
+      const currentDefault = scalarString(resolveYamlAlias(doc, root.get('default', true)))?.trim() ?? ''
       if (input.defaultModelId && (input.setAsDefault || !currentDefault)) {
         next = setDefaultModelInYaml(next, `${input.providerKey}/${input.defaultModelId}`)
       }
@@ -1441,11 +1692,10 @@ export function addProviderToYaml(raw: string, input: AddProviderInput): string 
     }
   }
 
-  const { root: ensuredRoot, providers } = ensureProvidersMap(doc)
   providers.set(input.providerKey, buildProviderYamlMap(input))
-  const currentDefault = scalarString(ensuredRoot.get('default', true))?.trim() ?? ''
-  if (input.defaultModelId && (input.setAsDefault || !currentDefault)) {
-    ensuredRoot.set('default', `${input.providerKey}/${input.defaultModelId}`)
+  const currentDefault = scalarString(resolveYamlAlias(doc, root.get('default', true)))?.trim() ?? ''
+  if (input.defaultModelId && (input.setAsDefault || !currentDefault) && isMapFieldEditable(root, 'default', aliasCounts)) {
+    root.set('default', `${input.providerKey}/${input.defaultModelId}`)
   }
   return finalizeDoc(doc)
 }
@@ -1454,15 +1704,16 @@ export function removeProviderFromYaml(raw: string, providerKey: string): string
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
-  if (!isMap(doc.contents)) return raw
   const aliasCounts = collectAliasCounts(doc)
-  const { root, providers } = ensureProvidersMap(doc)
+  const ctx = getEditableProvidersContext(doc, aliasCounts, false)
+  if (!ctx) return raw
+  const { root, providers } = ctx
   const target = providers.get(providerKey, true)
-  if (!target || nodeOrDescendantHasReferencedAnchor(target, aliasCounts)) {
+  if (!target || !nodeEditability(target, aliasCounts, true).editable) {
     return raw
   }
 
-  const currentDefault = scalarString(root.get('default', true))?.trim() ?? ''
+  const currentDefault = scalarString(resolveYamlAlias(doc, root.get('default', true)))?.trim() ?? ''
   const spliced = trySpliceDeleteMapField(raw, providers, providerKey)
   if (spliced !== null) {
     if (currentDefault === providerKey || currentDefault.startsWith(`${providerKey}/`)) {
@@ -1477,21 +1728,25 @@ export function removeProviderFromYaml(raw: string, providerKey: string): string
   }
 
   providers.delete(providerKey)
-  if (currentDefault === providerKey || currentDefault.startsWith(`${providerKey}/`)) {
+  if (
+    (currentDefault === providerKey || currentDefault.startsWith(`${providerKey}/`)) &&
+    isMapFieldEditable(root, 'default', aliasCounts)
+  ) {
     let replacement = ''
     for (const pair of providers.items) {
       if (!isPair(pair)) continue
       const k = scalarString(pair.key)
-      if (!k || !isMap(pair.value)) continue
-      const pType = scalarString(pair.value.get('providerType', true))
+      const val = resolveYamlAlias(doc, pair.value)
+      if (!k || !isMap(val)) continue
+      const pType = scalarString(resolveYamlAlias(doc, val.get('providerType', true)))
       if (pType === 'failover' || pType === 'session-hash') continue
-      const seq = pair.value.get('models', true)
+      const seq = resolveYamlAlias(doc, val.get('models', true))
       if (isSeq(seq) && seq.items.length > 0) {
-        const first = seq.items[0]
+        const first = resolveYamlAlias(doc, seq.items[0])
         const firstId = isScalar(first)
           ? scalarString(first)
           : isMap(first)
-            ? scalarString(first.get('id', true))
+            ? scalarString(resolveYamlAlias(doc, first.get('id', true)))
             : undefined
         if (firstId) {
           replacement = `${k}/${firstId}`
@@ -1585,11 +1840,12 @@ export function updateProviderSettingsInYaml(raw: string, providerKey: string, p
     if (!parsed.ok) return raw
     const { doc } = parsed
     const aliasCounts = collectAliasCounts(doc)
-    const { providers } = ensureProvidersMap(doc)
-    const pNode = providers.get(providerKey, true)
-    if (!isMap(pNode) || isAlias(pNode)) return raw
-    const pAnchor = nodeAnchorName(pNode)
-    if ((pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0) || mapHasMergeKey(pNode)) return raw
+    const ctx = getEditableProvidersContext(doc, aliasCounts, false)
+    if (!ctx) return raw
+    const pNode = ctx.providers.get(providerKey, true)
+    if (!isMap(pNode) || !nodeEditability(pNode, aliasCounts).editable) return raw
+    // Refuse if the touched field itself is an alias, carries a referenced anchor, or merges.
+    if (!isMapFieldEditable(pNode, op.field, aliasCounts)) return raw
 
     if (op.value === undefined) {
       if (!pNode.has(op.field)) continue
@@ -1630,16 +1886,15 @@ export function addModelsToProviderInYaml(
   if (!parsed.ok) return raw
   const { doc } = parsed
   const aliasCounts = collectAliasCounts(doc)
-  const { providers } = ensureProvidersMap(doc)
-  const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode) || isAlias(pNode)) return raw
+  const ctx = getEditableProvidersContext(doc, aliasCounts, false)
+  if (!ctx) return raw
+  const pNode = ctx.providers.get(providerKey, true)
+  if (!isMap(pNode) || !nodeEditability(pNode, aliasCounts).editable) return raw
 
   const rawSeq = pNode.get('models', true)
   // Never rebuild `models: *rows`, scalar `models: legacy`, `model: foo`, or shared anchored sequences.
   if (rawSeq !== undefined && rawSeq !== null) {
-    if (isAlias(rawSeq) || !isSeq(rawSeq)) return raw
-    const seqAnchor = nodeAnchorName(rawSeq)
-    if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+    if (!isSeq(rawSeq) || !nodeEditability(rawSeq, aliasCounts).editable) return raw
   } else if (pNode.has('model')) {
     return raw
   }
@@ -1663,6 +1918,7 @@ export function addModelsToProviderInYaml(
 
   // Minimal-diff splice when appending to an existing non-empty block sequence
   if (isSeq(rawSeq) && !rawSeq.flow && rawSeq.items.length > 0) {
+    const eol = detectEol(raw)
     const lastItem = rawSeq.items[rawSeq.items.length - 1] as { range?: [number, number, number] } | null
     const firstItem = rawSeq.items[0] as { range?: [number, number, number] } | null
     if (lastItem?.range && firstItem?.range) {
@@ -1685,12 +1941,15 @@ export function addModelsToProviderInYaml(
             if (item.contextLimit !== undefined) lines.push(`${fieldIndent}contextLimit: ${item.contextLimit}`)
             if (item.maxOutput !== undefined) lines.push(`${fieldIndent}maxOutput: ${item.maxOutput}`)
             if (item.imageInput !== undefined) lines.push(`${fieldIndent}imageInput: ${item.imageInput}`)
-            blocks.push(lines.join('\n'))
+            blocks.push(lines.join(eol))
           }
         }
         const insertAt = lineEndOf(raw, Math.max(0, lastItem.range[1] - 1))
         const needsNewline = insertAt === raw.length && raw.length > 0 && !raw.endsWith('\n')
-        return raw.slice(0, insertAt) + (needsNewline ? '\n' : '') + blocks.join('\n') + '\n' + raw.slice(insertAt)
+        const spliced = verifySplicedYaml(
+          raw.slice(0, insertAt) + (needsNewline ? eol : '') + blocks.join(eol) + eol + raw.slice(insertAt)
+        )
+        if (spliced !== null) return spliced
       }
     }
   }
@@ -1719,25 +1978,25 @@ export function removeModelFromProviderInYaml(raw: string, providerKey: string, 
   if (!parsed.ok) return raw
   const { doc } = parsed
   const aliasCounts = collectAliasCounts(doc)
-  const { providers } = ensureProvidersMap(doc)
-  const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode) || isAlias(pNode)) return raw
+  const ctx = getEditableProvidersContext(doc, aliasCounts, false)
+  if (!ctx) return raw
+  const pNode = ctx.providers.get(providerKey, true)
+  if (!isMap(pNode) || !nodeEditability(pNode, aliasCounts).editable) return raw
   const seq = pNode.get('models', true)
-  if (!isSeq(seq) || isAlias(seq)) return raw
-  const seqAnchor = nodeAnchorName(seq)
-  if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+  if (!isSeq(seq) || !nodeEditability(seq, aliasCounts).editable) return raw
 
   const idx = findDirectModelItemIndex(seq, modelId)
   if (idx < 0) return raw
   const existing = seq.items[idx]
-  if (nodeOrDescendantHasReferencedAnchor(existing, aliasCounts)) return raw
+  if (!nodeEditability(existing, aliasCounts, true).editable) return raw
 
   if (!seq.flow && existing && typeof existing === 'object' && 'range' in existing) {
     const range = (existing as { range?: [number, number, number] }).range
     if (range) {
       const delStart = lineStartOf(raw, range[0])
       const delEnd = lineEndOf(raw, Math.max(range[0], range[1] - 1))
-      return raw.slice(0, delStart) + raw.slice(delEnd)
+      const spliced = verifySplicedYaml(raw.slice(0, delStart) + raw.slice(delEnd))
+      if (spliced !== null) return spliced
     }
   }
 
@@ -1756,23 +2015,18 @@ export function setModelFieldInYaml(
   if (!parsed.ok) return raw
   const { doc } = parsed
   const aliasCounts = collectAliasCounts(doc)
-  const { providers } = ensureProvidersMap(doc)
-  const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode) || isAlias(pNode)) return raw
-  const pAnchor = nodeAnchorName(pNode)
-  if (pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0) return raw
+  const ctx = getEditableProvidersContext(doc, aliasCounts, false)
+  if (!ctx) return raw
+  const pNode = ctx.providers.get(providerKey, true)
+  if (!isMap(pNode) || !nodeEditability(pNode, aliasCounts).editable) return raw
 
   const seq = pNode.get('models', true)
-  if (!isSeq(seq) || isAlias(seq)) return raw
-  const seqAnchor = nodeAnchorName(seq)
-  if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+  if (!isSeq(seq) || !nodeEditability(seq, aliasCounts).editable) return raw
 
   const idx = findDirectModelItemIndex(seq, modelId)
   if (idx < 0) return raw
   const existing = seq.items[idx]
-  if (isAlias(existing)) return raw
-  const existingAnchor = nodeAnchorName(existing)
-  if (existingAnchor && (aliasCounts.get(existingAnchor) ?? 0) > 0) return raw
+  if (!nodeEditability(existing, aliasCounts).editable) return raw
 
   if (isScalar(existing)) {
     const spliced = trySplicePromoteScalarModel(raw, existing, field, value)
@@ -1790,7 +2044,7 @@ export function setModelFieldInYaml(
   }
 
   if (isMap(existing)) {
-    if (mapHasMergeKey(existing)) return raw
+    if (!isMapFieldEditable(existing, field, aliasCounts)) return raw
     if (existing.has(field)) {
       const spliced = trySpliceUpdateMapField(raw, existing, field, value)
       if (spliced !== null) return spliced
@@ -1816,28 +2070,25 @@ export function removeModelFieldInYaml(
   if (!parsed.ok) return raw
   const { doc } = parsed
   const aliasCounts = collectAliasCounts(doc)
-  const { providers } = ensureProvidersMap(doc)
-  const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode) || isAlias(pNode)) return raw
+  const ctx = getEditableProvidersContext(doc, aliasCounts, false)
+  if (!ctx) return raw
+  const pNode = ctx.providers.get(providerKey, true)
+  if (!isMap(pNode) || !nodeEditability(pNode, aliasCounts).editable) return raw
   const seq = pNode.get('models', true)
-  if (!isSeq(seq) || isAlias(seq)) return raw
-  const seqAnchor = nodeAnchorName(seq)
-  if (seqAnchor && (aliasCounts.get(seqAnchor) ?? 0) > 0) return raw
+  if (!isSeq(seq) || !nodeEditability(seq, aliasCounts).editable) return raw
 
   const idx = findDirectModelItemIndex(seq, modelId)
   if (idx < 0) return raw
   const existing = seq.items[idx]
-  if (!isMap(existing) || isAlias(existing)) return raw
-  const existingAnchor = nodeAnchorName(existing)
-  if (existingAnchor && (aliasCounts.get(existingAnchor) ?? 0) > 0) return raw
-  if (mapHasMergeKey(existing)) return raw
+  if (!isMap(existing) || !nodeEditability(existing, aliasCounts).editable) return raw
 
   const dot = field.indexOf('.')
   if (dot > 0) {
     const parentKey = field.slice(0, dot)
     const childKey = field.slice(dot + 1)
     const parent = existing.get(parentKey, true)
-    if (!isMap(parent) || isAlias(parent) || nodeOrDescendantHasReferencedAnchor(parent, aliasCounts)) return raw
+    if (!isMap(parent) || !nodeEditability(parent, aliasCounts).editable) return raw
+    if (!isMapFieldEditable(parent, childKey, aliasCounts)) return raw
     if (parent.items.length === 1 && parent.has(childKey)) {
       return removeModelFieldInYaml(raw, providerKey, modelId, parentKey)
     }
@@ -1848,24 +2099,22 @@ export function removeModelFieldInYaml(
   }
 
   if (!existing.has(field)) return raw
-  const fieldPair = existing.items.find((item) => isPair(item) && scalarString(item.key) === field)
-  if (fieldPair && isPair(fieldPair) && nodeOrDescendantHasReferencedAnchor(fieldPair.value, aliasCounts)) {
-    return raw
-  }
+  if (!isMapFieldEditable(existing, field, aliasCounts)) return raw
 
   const splicedDelete = trySpliceDeleteMapField(raw, existing, field)
   if (splicedDelete !== null) {
     // Re-parse to see if only `id` remains and can be collapsed safely without dropping any anchor.
     const after = parseYamlDoc(splicedDelete)
     if (after.ok) {
-      const { providers: afterProviders } = ensureProvidersMap(after.doc)
-      const afterP = afterProviders.get(providerKey, true)
+      const afterAliases = collectAliasCounts(after.doc)
+      const afterCtx = getEditableProvidersContext(after.doc, afterAliases, false)
+      const afterP = afterCtx?.providers.get(providerKey, true)
       const afterSeq = isMap(afterP) ? afterP.get('models', true) : null
       if (isSeq(afterSeq)) {
         const afterIdx = findDirectModelItemIndex(afterSeq, modelId)
         const afterItem = afterIdx >= 0 ? afterSeq.items[afterIdx] : null
         if (isMap(afterItem)) {
-          const collapsed = trySpliceCollapseModelMap(splicedDelete, afterItem)
+          const collapsed = trySpliceCollapseModelMap(splicedDelete, afterItem, afterAliases)
           if (collapsed !== null) return collapsed
         }
       }
@@ -1874,7 +2123,7 @@ export function removeModelFieldInYaml(
   }
 
   existing.delete(field)
-  const collapsedId = canCollapseModelMap(existing)
+  const collapsedId = canCollapseModelMap(existing, aliasCounts)
   if (collapsedId !== null) {
     const scalar = new Scalar(collapsedId)
     const idPair = existing.items[0]
@@ -1894,18 +2143,18 @@ export function removeProviderFieldInYaml(raw: string, providerKey: string, fiel
   if (!parsed.ok) return raw
   const { doc } = parsed
   const aliasCounts = collectAliasCounts(doc)
-  const { providers } = ensureProvidersMap(doc)
-  const pNode = providers.get(providerKey, true)
-  if (!isMap(pNode) || isAlias(pNode)) return raw
-  const pAnchor = nodeAnchorName(pNode)
-  if ((pAnchor && (aliasCounts.get(pAnchor) ?? 0) > 0) || mapHasMergeKey(pNode)) return raw
+  const ctx = getEditableProvidersContext(doc, aliasCounts, false)
+  if (!ctx) return raw
+  const pNode = ctx.providers.get(providerKey, true)
+  if (!isMap(pNode) || !nodeEditability(pNode, aliasCounts).editable) return raw
 
   const dot = field.indexOf('.')
   if (dot > 0) {
     const parentKey = field.slice(0, dot)
     const childKey = field.slice(dot + 1)
     const parent = pNode.get(parentKey, true)
-    if (!isMap(parent) || isAlias(parent) || nodeOrDescendantHasReferencedAnchor(parent, aliasCounts)) return raw
+    if (!isMap(parent) || !nodeEditability(parent, aliasCounts).editable) return raw
+    if (!isMapFieldEditable(parent, childKey, aliasCounts)) return raw
     if (parent.items.length === 1 && parent.has(childKey)) {
       return removeProviderFieldInYaml(raw, providerKey, parentKey)
     }
@@ -1916,10 +2165,7 @@ export function removeProviderFieldInYaml(raw: string, providerKey: string, fiel
   }
 
   if (!pNode.has(field)) return raw
-  const fieldPair = pNode.items.find((item) => isPair(item) && scalarString(item.key) === field)
-  if (fieldPair && isPair(fieldPair) && nodeOrDescendantHasReferencedAnchor(fieldPair.value, aliasCounts)) {
-    return raw
-  }
+  if (!isMapFieldEditable(pNode, field, aliasCounts)) return raw
   const spliced = trySpliceDeleteMapField(raw, pNode, field)
   if (spliced !== null) return spliced
   pNode.delete(field)
@@ -1965,6 +2211,11 @@ export function setDefaultModelInYaml(raw: string, modelKey: string): string {
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
+  const aliasCounts = collectAliasCounts(doc)
+  if (doc.contents !== null && doc.contents !== undefined) {
+    if (!isMap(doc.contents) || !nodeEditability(doc.contents, aliasCounts).editable) return raw
+    if (!isMapFieldEditable(doc.contents, 'default', aliasCounts)) return raw
+  }
   const trimmed = modelKey.trim()
   if (isMap(doc.contents)) {
     if (!trimmed) {
@@ -1975,8 +2226,10 @@ export function setDefaultModelInYaml(raw: string, modelKey: string): string {
       const spliced = trySpliceUpdateMapField(raw, doc.contents, 'default', trimmed)
       if (spliced !== null) return spliced
     } else {
-      const line = `default: ${formatYamlScalar(trimmed)}\n`
-      return line + raw
+      const eol = detectEol(raw)
+      const line = `default: ${formatYamlScalar(trimmed)}${eol}`
+      const spliced = verifySplicedYaml(line + raw)
+      if (spliced !== null) return spliced
     }
   }
   const root = ensureRootMap(doc)
@@ -1991,11 +2244,16 @@ export function setAliasInYaml(raw: string, aliasKey: string, targetKey: string 
   const parsed = parseYamlDoc(raw)
   if (!parsed.ok) return raw
   const { doc } = parsed
-  const { providers } = ensureProvidersMap(doc)
+  const aliasCounts = collectAliasCounts(doc)
+  const ctx = getEditableProvidersContext(doc, aliasCounts, true)
+  if (!ctx) return raw
+  const { providers } = ctx
   const existing = providers.get(key, true)
-  // Never overwrite a non-string provider or virtual route with an alias (including `advisor`).
-  if (existing !== undefined && existing !== null && !isScalar(existing)) {
-    return raw
+  // Never overwrite a non-string provider, virtual route, alias, or anchored entry.
+  if (existing !== undefined && existing !== null) {
+    if (!isScalar(existing) || !nodeEditability(existing, aliasCounts, true).editable) {
+      return raw
+    }
   }
 
   const trimmedTarget = targetKey?.trim() ?? ''
