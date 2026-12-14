@@ -109,12 +109,27 @@ internal sealed partial class SessionListQueries
     /// Ranked metadata search (<see cref="SessionSearch"/>): every catalog row is matched on its
     /// search fields, and only the requested page is projected. `matches` names, per returned
     /// Session, the field that explains its match and that field's text; `parentNames` holds the
-    /// display names of the returned Sessions' parents.
+    /// display names of the returned Sessions' parents. `agent` keeps one Agent's Sessions;
+    /// `topics` keeps Simple mode's topics (the default Agent's top-level, unarchived Sessions)
+    /// and matches their display names only.
     /// </summary>
-    public JsonObject Search(string query, int limit, int offset = 0)
+    public JsonObject Search(
+        string query,
+        int limit,
+        int offset = 0,
+        string? agent = null,
+        bool topics = false
+    )
     {
         var rows = runtime.SearchRows();
-        var ranked = SessionSearch.Rank(rows, query);
+        IEnumerable<SessionSearchRow> candidates = rows;
+        if (agent is not null)
+            candidates = candidates.Where(row => row.Agent == agent);
+        if (topics)
+            candidates = candidates.Where(row =>
+                row.Agent == WebUiMode.DefaultAgent && row.ParentSessionId is null && !row.Archived
+            );
+        var ranked = SessionSearch.Rank(candidates, query, nameOnly: topics);
         var page = ranked.Skip(offset).Take(limit).ToArray();
         var projected = runtime
             .Projections(page.Select(match => match.Row.Id).ToArray())

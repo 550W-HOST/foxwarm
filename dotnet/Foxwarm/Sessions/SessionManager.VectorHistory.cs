@@ -10,7 +10,9 @@ internal sealed partial class SessionManager
     /// best-matching message, or a block's first original message) with a plain `snippet` of it.
     /// The full view adds the message window, its earlier/later probes and images; the compact
     /// view (global search) leaves those out and adds the Session's display name and Agent.
-    /// Cancelling stops the embedding wait, the search and the Archive reloads.
+    /// Cancelling stops the embedding wait, the search and the Archive reloads. `topics` (Simple
+    /// mode) searches the default Agent and keeps hits whose top-level ancestor is a topic (a
+    /// top-level, unarchived Session of the default Agent), naming it in `topicId` and `topicName`.
     /// </summary>
     internal async Task<JsonObject> SearchVectorHistoryAsync(
         string query,
@@ -18,9 +20,13 @@ internal sealed partial class SessionManager
         string? agent,
         string? sessionId,
         bool compact = false,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        bool topics = false
     )
     {
+        if (topics)
+            agent = WebUiMode.DefaultAgent;
+        var topicRoots = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
         var exact = !string.IsNullOrEmpty(sessionId);
         var lineage = exact ? ArchiveReader(sessionId!).VectorLineage() : null;
         var resolved = exact ? lineage?.FirstOrDefault()?.SessionId ?? sessionId : null;
@@ -38,9 +44,28 @@ internal sealed partial class SessionManager
                 : "current-agent",
             resolved,
             bounded: true,
+            sourceAllowed: topics ? id => TopicRoot(id, topicRoots) is not null : null,
             cancellationToken: cancellationToken
         );
         var sources = search.Sources.OfType<JsonObject>().ToArray();
+        if (topics)
+        {
+            // Named under the source's current identity, which the filter above didn't see.
+            sources = sources
+                .Where(source =>
+                {
+                    var topic = TopicRoot(VectorText.Text(source["sessionId"]), topicRoots);
+                    if (topic is null)
+                        return false;
+                    source["topicId"] = topic["id"]?.DeepClone();
+                    source["topicName"] = topic["displayName"]?.DeepClone();
+                    return true;
+                })
+                .ToArray();
+            search.Sources.Clear();
+            foreach (var source in sources)
+                search.Sources.Add(source);
+        }
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -120,5 +145,36 @@ internal sealed partial class SessionManager
         };
         await Images.ExternalizeTreeAsync(result, strict: false);
         return result;
+    }
+
+    // The topic a Session belongs to: its top-level ancestor when that is a top-level, unarchived
+    // Session of the default Agent, else null. Every Session on the walked path is remembered.
+    private JsonObject? TopicRoot(string sessionId, Dictionary<string, JsonObject?> known)
+    {
+        var path = new List<string>();
+        JsonObject? topic = null;
+        string? id = sessionId;
+        for (var depth = 0; id is not null && depth < 64; depth++)
+        {
+            if (known.TryGetValue(id, out var cached))
+            {
+                topic = cached;
+                break;
+            }
+            path.Add(id);
+            var row = Catalog.Get(id);
+            if (row is null)
+                break;
+            id = SessionCatalog.Text(row["parentSessionId"]);
+            if (
+                id is null
+                && SessionCatalog.Text(row["agent"]) == WebUiMode.DefaultAgent
+                && !SessionCatalog.Flag(row["archived"])
+            )
+                topic = row;
+        }
+        foreach (var visited in path)
+            known[visited] = topic;
+        return topic;
     }
 }

@@ -110,6 +110,122 @@ public sealed class VectorHistorySearchViewTests
         Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
     }
 
+    [Fact]
+    public async Task Simple_mode_searches_topics_and_their_background_work_and_names_the_topic()
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        await SeedAsync(f, child: false);
+        await using (var seed = await f.ManagerAsync(lexical: true))
+        {
+            var topic = await seed.CreateNamedAsync("main", "refunds", "Refund topic", null);
+            var work = await seed.CreateNamedAsync(
+                "main",
+                "refund-note",
+                "Draft the refund note",
+                null,
+                parentSessionId: topic.Id
+            );
+            foreach (
+                var (owner, text) in new[]
+                {
+                    (topic, "violet refund policy for the topic"),
+                    (work, "violet refund note drafted in background work"),
+                }
+            )
+            {
+                await ForkClearLifecycleTests.AppendAsync(owner, [VectorFixture.Message(text)]);
+                await seed.ForceVectorIndexAsync(owner);
+            }
+        }
+        var (host, admin) = await HostAsync(f);
+        await using var _ = host;
+        using var __ = admin;
+
+        var found = JsonNode.Parse(
+            await admin.GetStringAsync(
+                "api/history/search?query=violet%20refund&limit=10&view=compact&scope=topics"
+            )
+        )!;
+        var hits = found["results"]!.AsArray().OfType<JsonObject>().ToArray();
+        // The other Agent's Session matches too, but isn't a topic's.
+        Assert.Equal(
+            ["refund-note", "refunds"],
+            hits.Select(hit => hit["sessionId"]!.GetValue<string>()).Order().ToArray()
+        );
+        Assert.All(hits, hit => Assert.Equal("refunds", hit["topicId"]!.GetValue<string>()));
+        Assert.All(hits, hit => Assert.Equal("Refund topic", hit["topicName"]!.GetValue<string>()));
+
+        using var scoped = await admin.GetAsync(
+            "api/history/search?query=violet&scope=topics&sessionId=refunds"
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, scoped.StatusCode);
+        using var unknown = await admin.GetAsync("api/history/search?query=violet&scope=all");
+        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
+
+        // Topics by name: the background work isn't a topic.
+        var topics = JsonNode.Parse(
+            await admin.GetStringAsync("api/session-list/search?q=refund&scope=topics")
+        )!;
+        Assert.Equal(
+            ["refunds"],
+            topics["sessions"]!.AsArray().Select(row => row!["id"]!.GetValue<string>())
+        );
+        var agent = JsonNode.Parse(
+            await admin.GetStringAsync("api/session-list/search?q=violet&agent=scope-a")
+        )!;
+        Assert.Equal(
+            ["scope-a/planning"],
+            agent["sessions"]!.AsArray().Select(row => row!["id"]!.GetValue<string>())
+        );
+        using var badScope = await admin.GetAsync("api/session-list/search?q=refund&scope=all");
+        Assert.Equal(HttpStatusCode.BadRequest, badScope.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_block_reference_opens_the_CTX_BLOCK_card_with_its_original_range()
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        await SeedAsync(f, child: false);
+        f.Archive("scope-a/planning")
+            .WriteBlocks([
+                f.Block(
+                    "scope-a/planning",
+                    block: 1,
+                    first: 3,
+                    last: 6,
+                    summary: "violet planning summary"
+                ),
+            ]);
+        var (host, admin) = await HostAsync(f);
+        await using var _ = host;
+        using var __ = admin;
+
+        var window = JsonNode.Parse(
+            await admin.GetStringAsync(
+                "api/history/window?sessionId=scope-a%2Fplanning&target=B%231"
+            )
+        )!;
+        Assert.Equal("block", window["kind"]!.GetValue<string>());
+        Assert.Equal(1, window["block"]!["id"]!.GetValue<int>());
+        Assert.Equal(3, window["block"]!["rawStartSeq"]!.GetValue<int>());
+        Assert.Equal(6, window["block"]!["rawEndSeq"]!.GetValue<int>());
+        Assert.Equal(3, window["firstSeq"]!.GetValue<int>());
+        Assert.Equal(6, window["lastSeq"]!.GetValue<int>());
+        Assert.True(window["hasEarlier"]!.GetValue<bool>());
+        Assert.True(window["hasLater"]!.GetValue<bool>());
+        var card = window["messages"]!.AsArray().Single()!;
+        Assert.Equal(1, card["__meta"]!["contextBlock"]!["id"]!.GetValue<int>());
+
+        using var missing = await admin.GetAsync(
+            "api/history/window?sessionId=scope-a%2Fplanning&target=B%239"
+        );
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        using var invalid = await admin.GetAsync(
+            "api/history/window?sessionId=scope-a%2Fplanning&target=B%230"
+        );
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

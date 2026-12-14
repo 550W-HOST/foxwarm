@@ -225,5 +225,44 @@ public sealed class SessionSearchTests
         var byAgent = queries.Search("main", 10);
         Assert.Equal("agent", byAgent["matches"]!["unrelated"]!["field"]!.GetValue<string>());
         Assert.Equal("main", byAgent["matches"]!["unrelated"]!["value"]!.GetValue<string>());
+
+        // The Agent scope keeps one Agent's Sessions.
+        Assert.Equal(
+            ["tidepool/pdf", "tidepool/fix-ci"],
+            Page(queries.Search("invoice", 10, agent: "tidepool"))
+        );
+        Assert.Empty(Page(queries.Search("invoice", 10, agent: "ops")));
+
+        // Simple mode's topics: the default Agent's top-level Sessions, matched by name only.
+        await manager.CreateNamedAsync(
+            "main",
+            "follow-up",
+            "Digest follow-up",
+            null,
+            parentSessionId: "digest"
+        );
+        Assert.Equal(["digest"], Page(queries.Search("digest", 10, topics: true)));
+        Assert.Equal(["digest", "follow-up"], Page(queries.Search("digest", 10)));
+        // `unrelated` matches its ID and its Agent, which a topic search doesn't look at.
+        Assert.Empty(Page(queries.Search("main", 10, topics: true)));
+        Assert.Equal(["unrelated"], Page(queries.Search("unrelated work", 10, topics: true)));
+
+        static string[] Page(JsonObject result) =>
+            result["sessions"]!.AsArray().Select(row => row!["id"]!.GetValue<string>()).ToArray();
+    }
+
+    [Fact]
+    public void A_name_only_search_ignores_IDs_aliases_and_other_fields()
+    {
+        var rows = new[]
+        {
+            Row("main/refund", "Customer refund", aliases: ["main/old-name"]),
+            Row("main/notes", "Notes", cwd: "/srv/refund"),
+            Row("main/plain", null),
+        };
+        Assert.Equal(["main/refund"], Ids(SessionSearch.Rank(rows, "refund", nameOnly: true)));
+        Assert.Empty(SessionSearch.Rank(rows, "old-name", nameOnly: true));
+        Assert.Empty(SessionSearch.Rank(rows, "plain", nameOnly: true));
+        Assert.Equal(["main/refund", "main/notes"], Ids(SessionSearch.Rank(rows, "refund")));
     }
 }

@@ -51,16 +51,19 @@ internal static class SessionSearch
             .Take(MaxTerms)
             .ToArray();
 
+    /// <param name="nameOnly">Match display names only (Simple mode's topics, which show no
+    /// IDs or other metadata).</param>
     internal static IReadOnlyList<SessionSearchMatch> Rank(
         IEnumerable<SessionSearchRow> rows,
-        string query
+        string query,
+        bool nameOnly = false
     )
     {
         var terms = Terms(query);
         if (terms.Length == 0)
             return [];
         var phrase = terms.Length > 1 ? string.Join(' ', terms) : null;
-        return rows.Select(row => Match(row, terms, phrase))
+        return rows.Select(row => Match(row, terms, phrase, nameOnly))
             .OfType<SessionSearchMatch>()
             .OrderByDescending(match => match.Score)
             .ThenByDescending(match => match.Row.Activity)
@@ -68,14 +71,19 @@ internal static class SessionSearch
             .ToArray();
     }
 
-    internal static SessionSearchMatch? Match(SessionSearchRow row, string[] terms, string? phrase)
+    internal static SessionSearchMatch? Match(
+        SessionSearchRow row,
+        string[] terms,
+        string? phrase,
+        bool nameOnly = false
+    )
     {
         var name = Text(row.DisplayName);
         var total = 0;
         (int Score, string Field, string Value) best = (0, "", "");
         foreach (var term in terms)
         {
-            var termBest = Best(row, term, name);
+            var termBest = Best(row, term, name, nameOnly);
             if (termBest.Score == 0)
                 return null;
             total += termBest.Score;
@@ -92,7 +100,8 @@ internal static class SessionSearch
     private static (int Score, string Field, string Value) Best(
         SessionSearchRow row,
         string term,
-        string name
+        string name,
+        bool nameOnly
     )
     {
         var id = row.Id;
@@ -102,9 +111,9 @@ internal static class SessionSearch
             if (score > best.Score)
                 best = (score, field, value ?? "");
         }
-        if (id.Equals(term, Ignore))
+        if (!nameOnly && id.Equals(term, Ignore))
             Consider(1000, "id", row.Id);
-        foreach (var alias in row.Aliases)
+        foreach (var alias in nameOnly ? [] : row.Aliases)
             if (alias.Equals(term, Ignore))
                 Consider(1000, "alias", alias);
         if (name.Length > 0)
@@ -118,7 +127,7 @@ internal static class SessionSearch
             else if (name.Contains(term, Ignore))
                 Consider(600, "name", row.DisplayName);
         }
-        if (best.Score >= 600)
+        if (best.Score >= 600 || nameOnly)
             return best;
         // The part after the Agent prefix is what people type: `fix-ci` for `tidepool/fix-ci`.
         // Aliases are former IDs, so they get the same rule.
