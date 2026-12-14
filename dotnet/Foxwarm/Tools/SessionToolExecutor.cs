@@ -1027,6 +1027,21 @@ internal sealed partial class SessionToolExecutor(
 
     private async Task<JsonObject> ExecuteTaskAsync(JsonObject args, CancellationToken token)
     {
+        // Turn control for the caller, like send_to_session's; the Task store never sees it.
+        var endTurn = false;
+        if (args.ContainsKey("currentSessionTurnAction"))
+        {
+            endTurn = SessionWait.Text(args["currentSessionTurnAction"]) switch
+            {
+                "continue" => false,
+                "end_turn" => true,
+                _ => throw new InvalidDataException(
+                    "currentSessionTurnAction must be continue or end_turn."
+                ),
+            };
+            args = (JsonObject)args.DeepClone();
+            args.Remove("currentSessionTurnAction");
+        }
         sessions.SetDeliverySeq(hosted, invocation.Value?.DeliverySeq(script: false));
         var (response, completionTarget) = await Manager
             .Tasks.ExecuteForToolWithReceiptAsync(Hosted, args, RecordDelivery)
@@ -1060,6 +1075,8 @@ internal sealed partial class SessionToolExecutor(
         }
         else if (completionTarget is not null)
             invocation.Value!.Receipt = new TurnToolReceipt(completionTarget, null, null);
+        if (endTurn && !unattended && !ScriptDetached)
+            Interlocked.Exchange(ref finishPending, 1);
         return visible;
     }
 

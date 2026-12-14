@@ -133,6 +133,7 @@ function hasOnlyEffectiveBareWaitArgs(args: Record<string, unknown> | null | und
 
 function isTerminalCompletionCall(call: ContinuationFunctionCall): boolean {
   if (call.name === 'wait') return hasOnlyEffectiveBareWaitArgs(call.args);
+  if (call.name === 'task') return call.args?.currentSessionTurnAction === 'end_turn';
   return (call.name === 'send_to_session' || call.name === 'create_child_session')
     && (call.args?.currentSessionTurnAction === 'wait'
       || call.args?.currentSessionTurnAction === 'end_turn'

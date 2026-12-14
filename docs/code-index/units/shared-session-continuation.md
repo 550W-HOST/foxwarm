@@ -17,7 +17,7 @@ The history and Continue contract is canonical in [D-pipeline-control-commands](
 | `isSessionTurnIncomplete(messages)` | Skips transparent rows, recognizes terminal model output and fully paired terminal tool batches, and conservatively retains incomplete history |
 | `isCompactCompletionMaintenanceMessage(message)` | Recognizes only canonical system-only completion or the exact generated completion/reminder pair; narrower than legacy continuation transparency |
 | `isTerminalToolCompletion` | Finds the nearest call batch and requires unique matching call/response IDs and names, no missing/extra responses, no non-null top-level response errors anywhere in the batch, and a successful terminal call |
-| `hasOnlyEffectiveBareWaitArgs` / `isTerminalCompletionCall` | Preserve effective-bare wait and persisted legacy handoff argument semantics |
+| `hasOnlyEffectiveBareWaitArgs` / `isTerminalCompletionCall` | Preserve effective-bare wait and persisted legacy handoff argument semantics; a `task` call is terminal only with `currentSessionTurnAction:"end_turn"` |
 | `isGeneratedCompactCompletionMessage` | Shared exact metadata/part-shape recognition of generated compact completion with current or legacy goal guidance |
 
 ## Integration and tests

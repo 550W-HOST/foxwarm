@@ -93,9 +93,17 @@ Session-local recovery failures follow the [bootstrap isolation boundary](./sess
 
 [2026-10-10] [Task notification behavior](../behaviors/collaboration-and-tasks.md#when-does-a-task-change-notify-or-start-a-session) owns explicit note/comment opt-in and self/unowned skips. Both entry points use the shared postcommit helper; WebUI forwards its checkbox value explicitly.
 
+### D-task-turn-action
+
+[2026-12-14] User decision: the `task` tool takes `currentSessionTurnAction` with `continue` (default) and `end_turn`, accepted with every action, so an executor can end its turn with the completion instead of spending one more model request over the full context to restate a result its creator already received in the completion notification. The framework prompt asks for `end_turn` with `task.complete` only when that completion finishes the Session's last assigned work; a Session with other assigned work continues. The condition is prompt guidance, not a runtime check.
+
+`SessionToolExecutor.ExecuteTaskAsync` validates and removes the field before the Task store sees the arguments (`wait` and other values are rejected as a tool error) and, after a successful call, sets the same post-batch finish request `send_to_session` sets, under the same condition: an attended call, directly or nested in a ToolScript run that has not detached. Batch settlement, the [sibling-error rule](../behaviors/execution-and-waiting.md#explicit-wait-ends-an-otherwise-finished-turn) and the [ToolScript forwarding](../threads/message-processing-pipeline.md#d-pipeline-handoff-wait) are therefore shared, not reimplemented. A successful batch with `task` `end_turn` is a terminal completion for [Continue availability](../threads/message-processing-pipeline.md#d-pipeline-control-commands) in both classifiers. External runtimes (Claude Code, ACP) declare and accept only `continue`, as for `send_to_session`. The parameter is part of the static `task` declaration; nothing per request is added ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)).
+
 ## Tests
 
 The authenticated task route case in `WebUiStartupTests.cs` checks title PATCH validation and cross-Session metadata versus status authority. These native-result and route tests also accept 2,000-code-unit notes (including a supplementary character), reject 2,001 and verify rejected writes leave task detail unchanged.
+
+`TaskTurnActionTests` runs real turns: `end_turn` with `complete` ends the turn after one model request and leaves no Continue; the default and `continue` keep the turn running; a sibling error keeps it running while the completion stays committed; `end_turn` works with list/get/update; `wait` is rejected; a nested call in an attended ToolScript run ends the caller's turn; external runtimes declare only `continue`.
 
 `dotnet/Foxwarm.Tests/Timers/` contains scheduler and timer integration coverage.
 

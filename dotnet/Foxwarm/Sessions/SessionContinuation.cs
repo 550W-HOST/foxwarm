@@ -151,6 +151,8 @@ public static class SessionContinuation
             return Property(call, "args").ValueKind == JsonValueKind.Null
                 ? false
                 : BareWait(Property(call, "args"));
+        if (name == "task")
+            return Text(Property(Property(call, "args"), "currentSessionTurnAction")) == "end_turn";
         return name is "send_to_session" or "create_child_session"
             && (
                 Text(Property(Property(call, "args"), "currentSessionTurnAction"))
