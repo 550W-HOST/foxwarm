@@ -1,11 +1,11 @@
 using System.Runtime.InteropServices;
 
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.WindowsShell;
 
 // Win32 declarations of the desktop driver: session and desktop state, monitors, GDI capture,
 // SendInput, and the WIC/COM calls of the encoder (made through vtable slots, since NativeAOT
 // has no built-in COM interop).
-internal static unsafe class DesktopNative
+internal static unsafe class WindowsDesktopNative
 {
     internal const int SM_XVIRTUALSCREEN = 76;
     internal const int SM_YVIRTUALSCREEN = 77;

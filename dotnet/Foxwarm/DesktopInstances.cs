@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Foxwarm.DesktopControl;
 
 namespace Foxwarm;
 
@@ -14,8 +15,8 @@ internal sealed record DesktopWindowState(Uri? Instance, FrameRect? Frame = null
 /// <summary>
 /// The Desktop hosts' instances: the local instance, whose Main runs inside the app, and the
 /// remote instances the user added by URL, for which the app is only a browser shell. The
-/// host owns the list and its instance windows in its settings file in the Desktop data
-/// directory, outside Main's configuration. Pages can neither read nor change it.
+/// host owns the list, its instance windows and Allow desktop control in its settings file in
+/// the Desktop data directory, outside Main's configuration. Pages can neither read nor change it.
 /// </summary>
 internal sealed class DesktopInstances
 {
@@ -35,6 +36,12 @@ internal sealed class DesktopInstances
     /// local one (null) or a listed remote.
     /// </summary>
     internal IReadOnlyList<DesktopWindowState> Windows => windows;
+
+    /// <summary>
+    /// Allow desktop control: whether local Main's master offers the desktop tools
+    /// ([D-desktop-local-desktop-tools]). On unless the file turns it off.
+    /// </summary>
+    internal bool DesktopControl { get; private set; } = true;
 
     /// <summary>
     /// Reads the settings file in a Desktop data directory. A missing or unreadable file
@@ -104,6 +111,8 @@ internal sealed class DesktopInstances
                         ReadFrame(window["frame"]),
                         window["maximized"] is JsonValue maximized && maximized.TryGetValue<bool>(out var flag) && flag
                     ));
+        if (settings["desktopControl"] is JsonValue control && control.TryGetValue<bool>(out var allowed))
+            DesktopControl = allowed;
         // A file from before the window list: its selected instance in one window.
         if (
             windows.Count == 0
@@ -150,6 +159,7 @@ internal sealed class DesktopInstances
         {
             ["remotes"] = list,
             ["windows"] = saved,
+            ["desktopControl"] = DesktopControl,
         }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
     }
 
@@ -163,6 +173,23 @@ internal sealed class DesktopInstances
         foreach (var window in current)
             windows.Add(window.Instance is { } remote && !remotes.Contains(remote) ? window with { Instance = null } : window);
         EnsureWindow();
+        Save();
+    }
+
+    /// <summary>
+    /// The desktop tools local Main's master offers over the host's desktop driver, on as Allow
+    /// desktop control says ([D-desktop-local-desktop-tools]). None without a driver: macOS has
+    /// none yet.
+    /// </summary>
+    internal DesktopTools? CreateDesktopTools(IDesktopDriver? driver) =>
+        driver is null ? null : new DesktopTools(driver) { Enabled = DesktopControl };
+
+    /// <summary>Turns Allow desktop control on or off and saves it.</summary>
+    internal void SetDesktopControl(bool allowed)
+    {
+        if (DesktopControl == allowed)
+            return;
+        DesktopControl = allowed;
         Save();
     }
 

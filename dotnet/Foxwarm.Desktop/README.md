@@ -126,6 +126,10 @@ Ctrl+W closes the active tab and Ctrl+Shift+W the window, as its close button do
 Ctrl+B shows or hides the sidebar and Ctrl+Alt+B the Session panel. Code and the
 terminal keep the keys they use. The mouse's back and forward buttons move through the
 window's history.
+While the local instance runs, Agents on it can see and operate this computer's
+desktop through the `desktop_*` tools of its `master` Node. **Allow desktop control**
+in the tray menu, on by default, turns those tools off; Agents on remote instances
+never reach this desktop through the app.
 Started with `--tray`, as the sign-in start is, the app runs Main with only the
 tray icon; the windows and WebView2 start when it is first opened. The icon returns if Explorer recreates the taskbar while Foxwarm is
 running. Use **Exit** to stop the app and backend. Starting the app again while

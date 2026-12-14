@@ -1,4 +1,4 @@
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.DesktopControl;
 
 // Key names for desktop_action keypress and click modifiers. Names are case-insensitive;
 // aliases map to one canonical name. A single printable character names the key that

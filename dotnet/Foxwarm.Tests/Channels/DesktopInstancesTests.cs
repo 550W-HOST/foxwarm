@@ -81,6 +81,34 @@ public sealed class DesktopInstancesTests
     }
 
     [Fact]
+    public void Allow_desktop_control_is_on_unless_the_file_turns_it_off_and_survives_a_reload()
+    {
+        // A file from before the setting, and a value that isn't a boolean, leave it on.
+        Assert.True(DesktopInstances.Parse("{\"selected\":\"local\",\"remotes\":[]}").DesktopControl);
+        Assert.True(DesktopInstances.Parse("{\"desktopControl\":\"no\"}").DesktopControl);
+        Assert.False(DesktopInstances.Parse("{\"desktopControl\":false}").DesktopControl);
+        var root = Path.Combine(Path.GetTempPath(), "foxwarm-desktop-instances-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var instances = DesktopInstances.Load(root);
+            Assert.True(instances.DesktopControl);
+            Assert.True(instances.CreateDesktopTools(new DesktopToolsTests.FakeDriver())!.Enabled);
+            instances.SetDesktopControl(false);
+            var loaded = DesktopInstances.Load(root);
+            Assert.False(loaded.DesktopControl);
+            Assert.False(loaded.CreateDesktopTools(new DesktopToolsTests.FakeDriver())!.Enabled);
+            // Other changes keep it.
+            loaded.Add(Lab);
+            Assert.False(DesktopInstances.Load(root).DesktopControl);
+        }
+        finally
+        {
+            if (Directory.Exists(root))
+                Directory.Delete(root, recursive: true);
+        }
+    }
+
+    [Fact]
     public void Invalid_window_entries_are_skipped()
     {
         var instances = DesktopInstances.Parse(

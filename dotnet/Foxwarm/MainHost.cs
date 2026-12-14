@@ -118,7 +118,8 @@ internal sealed class MainHost : IAsyncDisposable
         HttpServerSettings http,
         string? distRoot = null,
         bool captureDiagnostics = false,
-        MainPhaseTimeline? startup = null
+        MainPhaseTimeline? startup = null,
+        Foxwarm.Nodes.INodeHostTools? hostTools = null
     ) =>
         CreateAsync(
             args,
@@ -129,7 +130,8 @@ internal sealed class MainHost : IAsyncDisposable
             distRoot,
             configuration.Paths,
             captureDiagnostics: captureDiagnostics,
-            startup: startup
+            startup: startup,
+            hostTools: hostTools
         );
 
     internal static async Task<MainHost> CreateAsync(
@@ -142,7 +144,9 @@ internal sealed class MainHost : IAsyncDisposable
         HostPaths? paths = null,
         Foxwarm.Channels.ChannelTransportDependencies? channelDependencies = null,
         bool captureDiagnostics = false,
-        MainPhaseTimeline? startup = null
+        MainPhaseTimeline? startup = null,
+        // Tools the embedding host adds to master: the Desktop app's desktop_* tools.
+        Foxwarm.Nodes.INodeHostTools? hostTools = null
     )
     {
         // An entry that started timing earlier (process start, lock) passes its timeline.
@@ -170,6 +174,8 @@ internal sealed class MainHost : IAsyncDisposable
                 paths?.SkillsRoot,
                 paths
             );
+            if (hostTools is not null)
+                sessions.AddHostTools(hostTools);
         }
         catch (Exception error)
         {

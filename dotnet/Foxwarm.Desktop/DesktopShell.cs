@@ -1,3 +1,5 @@
+using Foxwarm.DesktopControl;
+using Foxwarm.WindowsShell;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.Web.WebView2.Core;
@@ -20,6 +22,9 @@ internal sealed partial class DesktopShell
     private readonly DesktopNative native;
     private readonly string data;
     private readonly DesktopInstances instances;
+    // The desktop tools that local Main's master offers ([D-desktop-local-desktop-tools]); the
+    // tray's Allow desktop control turns them off.
+    private readonly DesktopTools desktop;
     private readonly DispatcherQueueTimer saveTimer;
     // The saved windows after the main one; they open with the main window's first showing.
     private IReadOnlyList<DesktopWindowState> pending;
@@ -46,10 +51,11 @@ internal sealed partial class DesktopShell
                 )
         );
         instances = DesktopInstances.Load(data);
+        desktop = instances.CreateDesktopTools(new WindowsDesktop())!;
         var saved = instances.Windows;
         main = new DesktopWindow(this, saved[0].Instance, isMain: true);
         windows.Add(main);
-        native = new DesktopNative(main, OpenMain, ExitApplication, Shutdown, TrayInstanceMenu, ShortcutInstanceMenu);
+        native = new DesktopNative(main, OpenMain, ExitApplication, Shutdown, TrayInstanceMenu, ShortcutInstanceMenu, () => desktop.Enabled, ToggleDesktopControl);
         main.Place(saved[0]);
         pending = saved.Skip(1).ToArray();
         saveTimer = main.DispatcherQueue.CreateTimer();
@@ -65,6 +71,14 @@ internal sealed partial class DesktopShell
     internal DesktopInstances Instances => instances;
 
     internal DesktopDownloads Downloads => downloads;
+
+    // Allow desktop control in the tray menu: turning it off stops a running desktop action.
+    private void ToggleDesktopControl()
+    {
+        var allowed = !desktop.Enabled;
+        desktop.Enabled = allowed;
+        instances.SetDesktopControl(allowed);
+    }
 
     /// <summary>Whether an instance window shows this remote; its remove button is then absent.</summary>
     internal bool Shows(Uri remote) => windows.Any(window => window.Instance == remote);

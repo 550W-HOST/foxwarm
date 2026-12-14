@@ -1,4 +1,5 @@
 using Foxwarm.CliNode;
+using Foxwarm.DesktopControl;
 
 namespace Foxwarm.NodeApp;
 

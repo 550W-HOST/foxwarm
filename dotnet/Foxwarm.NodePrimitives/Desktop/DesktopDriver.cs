@@ -1,4 +1,4 @@
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.DesktopControl;
 
 // Why the desktop can't be used right now. The tools report these states; nothing is
 // revoked around them, and the next call checks again.

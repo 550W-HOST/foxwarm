@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
+using Foxwarm.DesktopControl;
 
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.WindowsShell;
 
 // Scales a 24-bit BGR image with WIC's Fant interpolation and encodes it as PNG, or as JPEG
 // when the PNG would exceed the byte bound (photos and video frames). COM methods are called
@@ -22,7 +23,7 @@ internal static unsafe class WindowsImageEncoder
     // pixels: top-down 24-bit BGR rows of `stride` bytes.
     internal static DesktopImage Encode(byte[] pixels, int width, int height, int stride, int targetWidth, int targetHeight, int maxBytes)
     {
-        var initialized = DesktopNative.CoInitializeEx(0, CoinitMultithreaded);
+        var initialized = WindowsDesktopNative.CoInitializeEx(0, CoinitMultithreaded);
         if (initialized < 0 && initialized != RpcChangedMode)
             Marshal.ThrowExceptionForHR(initialized);
         try
@@ -30,7 +31,7 @@ internal static unsafe class WindowsImageEncoder
             void* factory = null;
             fixed (Guid* type = &FactoryClass)
             fixed (Guid* iid = &FactoryInterface)
-                Check(DesktopNative.CoCreateInstance(type, 0, ClsctxInprocServer, iid, &factory));
+                Check(WindowsDesktopNative.CoCreateInstance(type, 0, ClsctxInprocServer, iid, &factory));
             void* bitmap = null;
             void* scaler = null;
             try
@@ -76,7 +77,7 @@ internal static unsafe class WindowsImageEncoder
         finally
         {
             if (initialized >= 0)
-                DesktopNative.CoUninitialize();
+                WindowsDesktopNative.CoUninitialize();
         }
     }
 
@@ -88,7 +89,7 @@ internal static unsafe class WindowsImageEncoder
         void* options = null;
         try
         {
-            Check(DesktopNative.CreateStreamOnHGlobal(0, true, &stream));
+            Check(WindowsDesktopNative.CreateStreamOnHGlobal(0, true, &stream));
             // IWICImagingFactory::CreateEncoder(container, vendor, encoder)
             Check(((delegate* unmanaged<void*, Guid*, Guid*, void**, int>)Slot(factory, 8))(factory, &container, null, &encoder));
             // IWICBitmapEncoder::Initialize(stream, cache option)
@@ -110,8 +111,8 @@ internal static unsafe class WindowsImageEncoder
             ulong length;
             Check(((delegate* unmanaged<void*, long, uint, ulong*, int>)Slot(stream, 5))(stream, 0, 1, &length));
             nint global;
-            Check(DesktopNative.GetHGlobalFromStream(stream, &global));
-            var data = DesktopNative.GlobalLock(global);
+            Check(WindowsDesktopNative.GetHGlobalFromStream(stream, &global));
+            var data = WindowsDesktopNative.GlobalLock(global);
             if (data is null)
                 throw new IOException("Couldn't read the encoded screenshot.");
             try
@@ -120,7 +121,7 @@ internal static unsafe class WindowsImageEncoder
             }
             finally
             {
-                DesktopNative.GlobalUnlock(global);
+                WindowsDesktopNative.GlobalUnlock(global);
             }
         }
         finally

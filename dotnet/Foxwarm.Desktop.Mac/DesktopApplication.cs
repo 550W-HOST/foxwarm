@@ -58,6 +58,7 @@ internal sealed partial class DesktopApplication : NSApplicationDelegate
                 )
         );
         instances = DesktopInstances.Load(data);
+        desktop = instances.CreateDesktopTools(driver: null);
         var saved = instances.Windows;
         for (var index = 0; index < saved.Count; index++)
         {

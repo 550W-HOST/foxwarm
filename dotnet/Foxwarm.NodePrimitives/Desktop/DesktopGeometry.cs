@@ -1,4 +1,4 @@
-namespace Foxwarm.NodeApp;
+namespace Foxwarm.DesktopControl;
 
 // One display as the platform reports it, in the platform's input coordinate space: physical
 // pixels of the Windows virtual screen (the app is PerMonitorV2-aware), which can have
