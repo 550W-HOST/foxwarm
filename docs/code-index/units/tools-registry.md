@@ -82,7 +82,7 @@ Records under this rule, with their top-level fields:
 | `skill list` | `agent`, `skills` of `name`, `description`?, `source` |
 | `agent inherit`, `config set`, `config explain-auth` | their former JSON payload as the object itself |
 
-Session rows (`session list` `sessions`, `session status` `recentChildren`) come from `SessionStatus.Row`: `id`, `displayName`?, `current`?, `latestMessageSeq`?, `activeMessages`, the runtime fields of `SessionStatus.RuntimeFields` (`state`, `phase`?, `waitingFor`?, `waitReason`?, `pendingSessions`?, `waitExecIds`?, `waitQuestionIds`?, `activity`?, `queueLength`?) and `lastMessageAt`?.
+Session rows (`session list` `sessions`, `session status` `recentChildren`) come from `SessionStatus.Row`: `id`, `displayName`?, `current`?, `latestMessageSeq`?, `activeMessages`, the runtime fields of `SessionStatus.RuntimeFields` (`state`, `phase`?, `waitingFor`?, `waitReason`? (one bounded line), `pendingSessions`?, `waitExecIds`?, `waitQuestionIds`?, `activity`?, `queueLength`?) and `lastMessageAt`?.
 
 Request prefixes ([D-request-prefix-stability](../overview.md#d-request-prefix-stability)): persisted results keep their stored shapes and render as before, and no tool declaration changes, so existing history is not rewritten and consecutive requests still extend one prefix. A one-time prefix change at deployment was accepted (user, 2026-11-19) and is not needed. Readers that matched old sentences in `output` read fields instead. Tests check field structure, not wording.
 

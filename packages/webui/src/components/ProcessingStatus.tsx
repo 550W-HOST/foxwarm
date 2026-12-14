@@ -107,10 +107,13 @@ const ProcessingStatus = memo(function ProcessingStatus({ sessionBusy, runtimeSt
   useEffect(() => { if (open && position) panel.current?.focus({ preventScroll: true }) }, [open, position !== null])
 
   // The owner's live activity: the later reasoning heading or tool summary, in every timeline view.
+  // A wait's stated reason likewise replaces the wait label, which leads its tooltip.
   const liveCaption = getRuntimeActivityText(runtimeState, view)
   const caption = view && <>
     <RuntimeFox kind={view.kind} />
-    {liveCaption ? <span className="min-w-0 truncate" title={liveCaption}>{liveCaption}</span> : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
+    {liveCaption ? <span className="min-w-0 truncate" title={liveCaption}>{liveCaption}</span>
+      : view.reason ? <span data-runtime-wait-reason className="min-w-0 truncate" title={`${view.label} · ${view.reason}`}>{view.reason}</span>
+      : view.playful ? <FoxThinkingText label={view.label} title={view.label} /> : <span className="min-w-0 truncate" title={view.label}>{view.label}</span>}
   </>
   return <div data-processing-status-slot className={sessionQueueLength > 0 ? 'flex min-h-14 items-end pt-4' : 'flex min-h-14 items-end'}>
     {(view || backgroundControl || controlFeedback && controlFeedback.status !== 'accepted') && <div className={`flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 ${isMobile ? 'w-full' : 'w-full max-w-[80%]'}`}>

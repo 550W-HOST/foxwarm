@@ -501,6 +501,14 @@ internal sealed class OverviewState
         }
         if (SessionWait.Text(runtime["active"]?["modelKey"]) is { } modelKey)
             projected["requestModel"] = modelKey;
+        // An explicit wait's stated reason, already one bounded line. A wait on the user's answer
+        // keeps its own label.
+        if (
+            runtime["waiting"] is JsonObject wait
+            && SessionWait.Text(wait["waitingFor"]) != "question"
+            && SessionWait.Text(wait["reason"]) is { } reason
+        )
+            projected["waitReason"] = reason;
         return projected;
     }
 }

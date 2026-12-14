@@ -48,7 +48,8 @@ internal static class WaitToolDefinitions
                     ["reason"] = new JsonObject
                     {
                         ["type"] = "string",
-                        ["description"] = "Briefly explain what you are waiting for.",
+                        ["description"] =
+                            "Briefly say what you are waiting for. Shown to the user while this Session waits.",
                     },
                     ["wakeIfNoActivityAfterSeconds"] = new JsonObject
                     {

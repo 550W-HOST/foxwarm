@@ -94,6 +94,11 @@ function inputText(t: Translate, source: string, ref?: string): string {
   }
 }
 
+/** A row's tooltip text: a wait's stated reason follows the generic waiting text. */
+function activityTitle(t: Translate, activity: RowActivity): string {
+  return activity.kind === 'waiting' && activity.reason ? `${t('systemOverview.row.waiting')} · ${activity.reason}` : activityText(t, activity)
+}
+
 function activityText(t: Translate, activity: RowActivity): string {
   switch (activity.kind) {
     case 'ask': return t('systemOverview.row.ask', { tool: activity.tool.name })
@@ -112,7 +117,7 @@ function activityText(t: Translate, activity: RowActivity): string {
     case 'execs': return t('systemOverview.row.execs', { count: activity.count })
     case 'input': return inputText(t, activity.source, activity.ref)
     case 'message': return t(activity.taskEvent ? 'systemOverview.row.task' : 'systemOverview.row.message', { from: activity.from ? shortSessionId(activity.from) : '' })
-    case 'waiting': return t('systemOverview.row.waiting')
+    case 'waiting': return activity.reason || t('systemOverview.row.waiting')
     case 'queued': return t('systemOverview.row.queued', { count: activity.count })
     default: return t('systemOverview.row.done')
   }
@@ -282,7 +287,7 @@ export default function SystemOverview({ phone, onOpenSession, onInspectSession,
     const { row: session, activity, tone, since } = item
     const live = activity.kind === 'model' || activity.kind === 'tool'
     return <button key={session.id} type="button" className={`ov-srow ov-tone-${tone}`} data-live={live || undefined} data-ov-anchor={'s:' + session.id}
-      data-overview-session={session.id} data-overview-activity={activity.kind} aria-pressed={selected === session.id} title={`${session.id} · ${activityText(t, activity)}`}
+      data-overview-session={session.id} data-overview-activity={activity.kind} aria-pressed={selected === session.id} title={`${session.id} · ${activityTitle(t, activity)}`}
       aria-label={t('systemOverview.row.select', { session: session.name || session.id })} onClick={() => select(session.id)} onDoubleClick={() => onOpenSession(session.id)}>
       <span className="ov-dot" />
       <span className="ov-sid truncate">{session.name || shortSessionId(session.id, session.agent)}</span>

@@ -4,6 +4,7 @@ import {
   getSessionRuntimeStateName,
   getSessionRuntimeSummary,
   getSessionRuntimeTone,
+  getSessionWaitReason,
   type SessionRuntimeState,
   type SessionRuntimeStateName,
 } from './sessionRuntimeState'
@@ -152,7 +153,10 @@ export type DetailedRowStatus =
       kind: 'runtime'
       state: SessionRuntimeStateName
       label: string
+      /** The label is the owner's live activity. */
       isActivity: boolean
+      /** The label is an explicit wait's stated reason. */
+      isWaitReason: boolean
       title?: string
       tone: 'accent' | 'special' | 'warning' | 'danger' | 'muted'
       elapsed: string | null
@@ -182,7 +186,8 @@ function existingQuestionText(questions: SessionQuestionsProjection | undefined)
  * Resolves the single Detailed-row status line in strict priority order:
  * 1. question or tool approval waiting on the user
  * 2. llm-failed
- * 3. running, compacting, or waiting (with elapsed busyStartedAt and optional queued count)
+ * 3. running, compacting, or waiting (with elapsed busyStartedAt and optional queued count); the
+ *    live activity or a wait's stated reason replaces the runtime summary, which leads the title
  * 4. queued while idle
  * 5. idle last reply excerpt (or null when none)
  */
@@ -226,9 +231,11 @@ export function resolveDetailedRowStatus(
   if (showRuntime) {
     const runtimeSummary = getSessionRuntimeSummary(session)
     const runtimeActivity = getSessionRuntimeActivity(session)
+    const waitReason = runtimeActivity ? undefined : getSessionWaitReason(session)
+    const caption = runtimeActivity ?? waitReason
     const runtimeNote = session.runtimeState?.note ? ` · ${session.runtimeState.note}` : ''
-    const title = runtimeActivity
-      ? `${runtimeSummary} · ${runtimeActivity}${runtimeNote}`
+    const title = caption
+      ? `${runtimeSummary} · ${caption}${runtimeNote}`
       : session.runtimeState?.note || undefined
     const isWaiting = runtimeStateName === 'waiting'
     const elapsed =
@@ -238,8 +245,9 @@ export function resolveDetailedRowStatus(
     return {
       kind: 'runtime',
       state: runtimeStateName,
-      label: runtimeActivity ?? runtimeSummary,
+      label: caption ?? runtimeSummary,
       isActivity: !!runtimeActivity,
+      isWaitReason: !!waitReason,
       title,
       tone: getSessionRuntimeTone(session),
       elapsed,

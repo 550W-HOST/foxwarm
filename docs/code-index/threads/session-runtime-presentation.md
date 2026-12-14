@@ -18,7 +18,7 @@ A logical model request can contain several physical provider attempts. Retry co
 | Background compaction | Secondary maintenance detail; never replaces active foreground work |
 | Retry backoff | Warning retry pose and countdown/attempt count, with [Retry now](#d-session-retry-now) beside it |
 | Final request failure | Danger/static failure pose |
-| Explicit wait | Warning sleeping fox and the remaining dependency kind/count |
+| Explicit wait | Warning sleeping fox and the remaining dependency kind/count, or the wait's [stated reason](#d-runtime-wait-reason) in its place |
 | Waiting on an `ask_user` question | Warning sleeping fox labelled as waiting for the user's answer, with the question IDs in details |
 | Stop requested | Warning stopping pose until authoritative state settles |
 | Idle unfinished turn | Static interruption/failure pose and permission-gated Continue |
@@ -38,6 +38,15 @@ Any input that enters the conversation opens a new segment: direct user messages
 The exact Session owner computes the value (user decision, 2026-11-15) and publishes it as transient `runtimeState.activity` `{reasoning?, tool?, latest}`: the latest reasoning heading and the latest tool summary since the latest input, each one line of at most 200 characters, and which one is later. It is derived from committed history after the latest input plus the owner's raw model stream, so a heading or summary is published as soon as it is complete, independent of the client draft throttle. The runtime state is republished only when the value changes, never per delta. The value is cleared when an input is appended and at turn end (a Continue without new input starts empty), is present only while the Session is busy, and is never persisted or sent to a model; after a restart the owner derives it again from history.
 
 Presentation shows the later of the two in every Chat timeline view and in the Session list (user decision, 2026-11-15). Session list detailed rows show the activity text with the runtime indicator and tone, moving tool identity and Node to the hover title, and normal rows add it to the status label and tooltip. Without a value, Chat ordinary requests show the decorative caption and the list shows the ordinary runtime summary, never decorative text. Text and style are independent: state color, fox pose, accessible operation label and runtime details follow the current runtime immediately. Waiting (including a pending tool approval), failure, retry, compaction and stopping show their own labels; when ordinary activity resumes, the caption returns. Model-facing Session status quotes the same activity after the execution state.
+
+### D-runtime-wait-reason
+
+[2026-12-14] **Directly requested.** A wait's `reason` is written for the user: the `wait` tool describes it as shown to the user while the Session waits, so models phrase it in the user's language as they do an exec `summary`. The declaration changes once; nothing per request reaches prompts.
+
+- **Visible status.** When the waiting projection has a reason, it replaces the generic wait text (`Waiting for a session reply`, `Waiting for command` and so on) wherever a Session's wait state is shown: the Chat status row in every timeline view, Detailed and Normal Session rows (and so the Session panel's child rows), System › Sessions and System › Agents rows, System › Overview rows and the status bar's Waiting popover. It truncates to one line where space is tight. The generic text stays the accessible name and leads the tooltip (`<generic> · <reason>`), and the details popover keeps both. Without a reason (for example a `currentSessionTurnAction: "wait"` handoff wait), the generic text stays.
+- **Question waits keep their label.** A wait on an `ask_user` question keeps `Waiting for your answer`, which asks the user to act; its reason stays a detail.
+- **Projection.** The persisted wait keeps `reason` as written. The runtime projection (`runtimeState.waiting.reason`, and so Session list, realtime and `SessionStatus.RuntimeFields` `waitReason`) carries it as one whitespace-collapsed line of at most 200 characters, like the live activity; the Overview row adds `waitReason` except for question waits.
+- **Plain text.** The reason is model text: every surface renders it as a text node, never Markdown or HTML.
 
 ### D-runtime-send-phase
 
@@ -75,4 +84,5 @@ External system-event cards participate in pane-local Search through their displ
 - Notice/control tests cover metadata validation, Session-scoped deduplication and non-WebUI compatibility.
 - Turn runner, delivery and streaming-timeout integration tests cover error/fence/compaction boundaries and physical-attempt hooks.
 - Retry now: `LlmFailureStateTests` (wake, unchanged count, no second request, a stale ID after the next backoff was armed, two concurrent backoffs of which only the addressed one ends, no-op, Stop still wins), `WebUiRetryNowRouteTests` (exact owner, administrator only, no-op), `runtimeStatusRetry.test.mjs` and `mainHostRetryNow.e2e.mjs` (a ten-minute retry delay ends at once with one second attempt).
+- Wait reason: `WaitReasonProjectionTests` (bounded one-line projection, unchanged persisted wait, Session-row fields, Overview rows without question waits), `runtimeWaitReason.test.mjs` (view, Detailed row, Overview activity) and `mainHostWaitReason.e2e.mjs` (a real wait with and without a reason: listed projection, Chat and Detailed and Normal rows live; `FOXWARM_WAIT_REASON_SHOTS=<dir>` writes light and dark screenshots).
 - Native browser fixtures cover status poses/colors, details focus/Escape, reduced motion, correlated Stop transitions, queue/composer geometry, and system-event rendering/search in all timeline modes.

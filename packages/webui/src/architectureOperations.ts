@@ -58,6 +58,7 @@ export const filterArchitectureSessions = <T extends ArchitectureSessionLike>(
       session.modelKey,
       session.runtimeState?.tool?.name,
       session.runtimeState?.waiting?.waitingFor,
+      session.runtimeState?.waiting?.reason,
     ]
     return fields.some(value => typeof value === 'string' && value.toLocaleLowerCase().includes(normalizedQuery))
   })

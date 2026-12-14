@@ -73,7 +73,7 @@ Wait and handoff authority comes from the executed control operation, not contro
 
 This rule uses the existing tool-error classification, not a scan of script return values, stdout or nonzero exec status. Successful controls keep their existing queue/fast-reply behavior. User Stop, unavailable authorization and fatal persistence failures retain their independent handling.
 
-Use a wait when no useful reply or tool work remains, and declare where progress can come from. `reason` explains a wait but is not a progress source by itself.
+Use a wait when no useful reply or tool work remains, and declare where progress can come from. `reason` explains a wait but is not a progress source by itself; the WebUI shows it as the waiting Session's status ([D-runtime-wait-reason](../threads/session-runtime-presentation.md#d-runtime-wait-reason)).
 
 | Declaration | Meaning and important boundary |
 | --- | --- |

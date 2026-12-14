@@ -21,6 +21,8 @@ export type OverviewRow = {
   execNodes?: Record<string, number>
   tool?: OverviewTool & { approval?: string }
   requestModel?: string
+  /** An explicit wait's stated reason, one bounded line of model text. */
+  waitReason?: string
 }
 export type OverviewModelFlight = {
   id: number
@@ -180,6 +182,7 @@ function readRow(value: any): OverviewRow | null {
     execNodes: readCounts(value.execNodes),
     tool,
     requestModel: text(value.requestModel),
+    waitReason: text(value.waitReason),
   }
 }
 
@@ -590,7 +593,7 @@ export type RowActivity =
   | { kind: 'execs'; count: number }
   | { kind: 'input'; source: string; ref?: string }
   | { kind: 'message'; from?: string; taskEvent?: string }
-  | { kind: 'waiting' }
+  | { kind: 'waiting'; reason?: string }
   | { kind: 'queued'; count: number }
   | { kind: 'done' }
 
@@ -635,7 +638,7 @@ export function rowActivity(store: OverviewStore, row: OverviewRow, now: number)
   if (flash?.kind === 'input') return { activity: { kind: 'input', source: flash.source || '', ref: flash.ref } }
   if (flash?.kind === 'message') return { activity: { kind: 'message', from: flash.from, taskEvent: flash.taskEvent } }
   if (row.execs) return { activity: { kind: 'execs', count: row.execs }, since: row.since }
-  if (row.state === 'waiting') return { activity: { kind: 'waiting' }, since: row.since }
+  if (row.state === 'waiting') return { activity: { kind: 'waiting', reason: row.waitReason }, since: row.since }
   if (row.queue) return { activity: { kind: 'queued', count: row.queue }, since: row.since }
   return { activity: { kind: 'done' } }
 }
