@@ -196,8 +196,9 @@ internal sealed partial class DesktopShell
             return;
         }
         shown.Show();
-        // Choosing the local instance starts it, also when that window shows it stopped or failed.
-        if (shown.WaitingForLocal)
+        // Choosing the local instance starts it, also when that window shows it stopped, failed or
+        // stopping; a start during a stop waits for the stop.
+        if (instance is null && (shown.WaitingForLocal || stoppingLocal))
             _ = shown.SwitchAsync(null);
     }
 
