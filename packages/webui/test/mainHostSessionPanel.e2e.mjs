@@ -234,15 +234,25 @@ test('the Session panel follows the context Session and shows its requests and c
     await page.waitForSelector('[data-sidebar-brand]')
     const { capabilities } = await (await setupStatus).json()
     const direct = ![capabilities?.claudeCode, ...(capabilities?.acpRuntimes ?? [])].some(runtime => runtime?.available === true)
-    // In a dialog or popover form the layout shortcuts do nothing, so the form keeps its draft.
+    // While a modal dialog is open the layout shortcuts do nothing, so the form keeps its draft:
+    // right after it opens, before it moves focus into itself; with focus on one of its controls;
+    // and after a click on its blank space, which moves focus to the body.
     const creation = await page.waitForSelector(`.foxwarm-sidebar-panel button[aria-label="${direct ? 'New session options' : 'New session'}"]`)
     await creation.click()
     await page.waitForSelector('form[role="dialog"]')
-    await page.focus('form[role="dialog"] input, form[role="dialog"] select, form[role="dialog"] textarea')
-    await sidebarShortcut()
-    await shortcut()
-    await new Promise(resolve => setTimeout(resolve, 300))
-    assert.deepEqual(await page.evaluate(() => [!!document.querySelector('form[role="dialog"]'), !!document.querySelector('[data-sidebar-brand]'), !!document.querySelector('[data-session-panel]')]), [true, true, true])
+    const layoutKeys = async () => {
+      await sidebarShortcut()
+      await shortcut()
+      await new Promise(resolve => setTimeout(resolve, 300))
+      assert.deepEqual(await page.evaluate(() => [!!document.querySelector('form[role="dialog"]'), !!document.querySelector('[data-sidebar-brand]'), !!document.querySelector('[data-session-panel]')]), [true, true, true])
+    }
+    await layoutKeys()
+    await page.focus('form[role="dialog"] button[data-creation-agent]')
+    assert.equal(await page.evaluate(() => !!document.activeElement.closest('form[role="dialog"]')), true)
+    await layoutKeys()
+    await page.click('#creation-dialog-title')
+    assert.equal(await page.evaluate(() => document.activeElement === document.body), true)
+    await layoutKeys()
     await page.keyboard.press('Escape')
     await page.waitForFunction(() => !document.querySelector('form[role="dialog"]'))
 

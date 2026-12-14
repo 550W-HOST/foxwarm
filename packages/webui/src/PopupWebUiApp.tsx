@@ -11,7 +11,7 @@ import { useTheme } from './theme/useTheme'
 import { makeVscodeWebUrl, type CodeCommitTarget } from './vscodeWeb'
 import { requestCloseWindow, subscribeWindowFrame, windowFrameActive } from './windowFrame'
 import { FoxwarmMark } from './components/FoxwarmMark'
-import { focusInModalUi, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
+import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 const SystemView = lazy(() => import('./components/SystemView'))
 const LogsView = lazy(() => import('./components/LogsView'))
@@ -44,7 +44,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const platform = shortcutPlatform()
-      if (platform.apple || workbenchShortcut(event, platform) !== 'close-tab' || focusInModalUi()) return
+      if (platform.apple || workbenchShortcut(event, platform) !== 'close-tab' || modalUiActive()) return
       event.preventDefault()
       if (!event.repeat) requestCloseWindow()
     }

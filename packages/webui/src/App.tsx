@@ -49,7 +49,7 @@ import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
-import { focusInModalUi, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
+import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
@@ -634,21 +634,22 @@ function App() {
   const closeActiveTabRef = useRef<() => void>(() => {})
   // Workbench layout shortcuts (D-webui-workbench-shortcuts), only with the desktop layout, whose
   // tabs are visible. Focused content that takes the key, such as xterm sending a control key to
-  // the shell, has handled it already; the Code workbench is its own document. In a dialog or a
-  // popover form they do nothing, also for the macOS app's File › Close Tab (foxwarm-close-tab).
+  // the shell, has handled it already; the Code workbench is its own document. While a modal
+  // dialog is shown, or focus is in a popover form, they do nothing, also for the macOS app's
+  // File › Close Tab (foxwarm-close-tab).
   // The window command is installed for every root (installWindowShortcuts).
   useEffect(() => {
     if (isMobile) return
     const onKeyDown = (event: KeyboardEvent) => {
       const shortcut = workbenchShortcut(event, shortcutPlatform())
-      if (!shortcut || focusInModalUi()) return
+      if (!shortcut || modalUiActive()) return
       event.preventDefault()
       if (event.repeat) return
       if (shortcut === 'toggle-session-panel') toggleSessionPanel()
       else if (shortcut === 'toggle-sidebar') setSidebarCollapsed(collapsed => !collapsed)
       else closeActiveTabRef.current()
     }
-    const onCloseTab = () => { if (!focusInModalUi()) closeActiveTabRef.current() }
+    const onCloseTab = () => { if (!modalUiActive()) closeActiveTabRef.current() }
     window.addEventListener('keydown', onKeyDown)
     window.addEventListener('foxwarm-close-tab', onCloseTab)
     return () => {

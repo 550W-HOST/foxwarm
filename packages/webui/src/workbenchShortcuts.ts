@@ -60,15 +60,23 @@ export function isCloseWindowShortcut(event: ShortcutKey, platform: ShortcutPlat
     && !platform.apple && platform.desktopHost && !typing(event, platform)
 }
 
-/**
- * Dialogs, modals and popover forms: while focus is in one, the workbench layout shortcuts do
- * nothing, so that a form isn't unmounted with its draft or a tab closed under it.
- */
-const MODAL_UI = 'dialog, [role="dialog"], [role="alertdialog"], [aria-modal="true"], [role="menu"], [role="listbox"]'
+const MODAL = '[aria-modal="true"], dialog:modal'
+const POPOVER_UI = 'dialog, [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]'
 
-export function focusInModalUi(doc: Document = document): boolean {
+// Rendered and not hidden: a workbench tab that isn't shown keeps its content with visibility hidden.
+const shown = (element: Element) => element.getClientRects().length > 0
+  && element.ownerDocument.defaultView?.getComputedStyle(element).visibility !== 'hidden'
+
+/**
+ * While a modal dialog is shown, wherever focus is (it reaches the dialog a moment after it
+ * opens, and a click on the dialog's blank space moves it to the body), or while focus is in a
+ * popover dialog, menu or listbox, the workbench layout shortcuts do nothing, so that a form
+ * isn't unmounted with its draft or a tab closed under it.
+ */
+export function modalUiActive(doc: Document = document): boolean {
+  for (const modal of doc.querySelectorAll(MODAL)) if (shown(modal)) return true
   const focused = doc.activeElement
-  return !!focused && focused !== doc.body && !!focused.closest(MODAL_UI)
+  return !!focused && focused !== doc.body && !!focused.closest(POPOVER_UI)
 }
 
 /** The mouse's back and forward buttons. A press with one moves through history, not focus. */

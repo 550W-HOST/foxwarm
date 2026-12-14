@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { workbenchShortcut, workbenchShortcutLabel, isCloseWindowShortcut, focusInModalUi, isHistoryButton } = await loadTypeScriptModule('../src/workbenchShortcuts.ts')
+const { workbenchShortcut, workbenchShortcutLabel, isCloseWindowShortcut, modalUiActive, isHistoryButton } = await loadTypeScriptModule('../src/workbenchShortcuts.ts')
 
 const windows = { apple: false, desktopHost: true }
 const mac = { apple: true, desktopHost: true }
@@ -71,17 +71,31 @@ test('Ctrl+Shift+W is the window command in the Windows app only, even when alre
   assert.equal(isCloseWindowShortcut({ ...ctrlShiftW, getModifierState: name => name === 'AltGraph' }, windows), false)
 })
 
-test('focus in a dialog, modal or popover form turns the layout shortcuts off', () => {
-  const doc = selector => {
+test('a shown modal dialog, or focus in a popover form, turns the layout shortcuts off', () => {
+  // focused: the selector of the focused element's popover ancestor, null for none, or 'body'.
+  // modals: the modal dialogs in the document, each with its rects and computed visibility.
+  const doc = (focused, modals = []) => {
+    const view = { getComputedStyle: element => ({ visibility: element.visibility }) }
     const body = { closest: () => null }
-    return { body, activeElement: selector === 'body' ? body : { closest: query => selector && query.split(', ').includes(selector) ? {} : null } }
+    return {
+      body,
+      activeElement: focused === 'body' ? body : { closest: query => focused && query.split(', ').includes(focused) ? {} : null },
+      querySelectorAll: () => modals.map(modal => ({ ownerDocument: { defaultView: view }, getClientRects: () => modal.rects, visibility: modal.visibility })),
+    }
   }
-  assert.equal(focusInModalUi(doc('[role="dialog"]')), true)
-  assert.equal(focusInModalUi(doc('[aria-modal="true"]')), true)
-  assert.equal(focusInModalUi(doc('[role="menu"]')), true)
+  const shown = { rects: [{}], visibility: 'visible' }
+  assert.equal(modalUiActive(doc('[role="dialog"]')), true)
+  assert.equal(modalUiActive(doc('[role="menu"]')), true)
+  assert.equal(modalUiActive(doc('[role="listbox"]')), true)
+  // A modal dialog counts wherever focus is: on the body after a click on its blank space, or
+  // still on the control that opened it.
+  assert.equal(modalUiActive(doc('body', [shown])), true)
+  assert.equal(modalUiActive(doc(null, [shown])), true)
+  // Not one kept in a hidden workbench tab or not rendered.
+  assert.equal(modalUiActive(doc(null, [{ rects: [{}], visibility: 'hidden' }, { rects: [], visibility: 'visible' }])), false)
   // An ordinary input or the composer.
-  assert.equal(focusInModalUi(doc(null)), false)
-  assert.equal(focusInModalUi(doc('body')), false)
+  assert.equal(modalUiActive(doc(null)), false)
+  assert.equal(modalUiActive(doc('body')), false)
 })
 
 test('the back and forward mouse buttons are buttons 3 and 4', () => {
