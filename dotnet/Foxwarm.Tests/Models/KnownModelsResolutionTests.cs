@@ -647,5 +647,91 @@ public sealed class KnownModelsResolutionTests
             table
         );
         Assert.Empty(noAudioShadowPreview["defaultsShadowing"]!.AsArray());
+
+        // Base-rate pricing match where built-in adds longContext MUST stay out of batch `redundant`
+        // and be emitted separately in `pricingNotes`.
+        var basePriceRoot = JsonNode
+            .Parse(
+                """
+                {
+                  "providers": {
+                    "alpha": {
+                      "service": "alpha-svc",
+                      "apiKey": "k",
+                      "models": [
+                        {
+                          "id": "synth-pro",
+                          "pricing": { "input": 8, "cached": 0.4, "output": 40 }
+                        }
+                      ]
+                    },
+                    "nonstd-port": {
+                      "providerType": "openai-responses",
+                      "baseUrl": "https://api.alpha.example:8443/v1",
+                      "models": ["synth-pro"]
+                    }
+                  }
+                }
+                """
+            )!
+            .AsObject();
+        var basePriceCatalog = HostModels.Parse(basePriceRoot, new JsonObject(), table);
+        var basePricePreview = ModelEffectivePreview.Build(basePriceRoot, basePriceCatalog, table);
+        Assert.DoesNotContain(
+            basePricePreview["redundant"]!.AsArray().Select(n => n!.AsObject()),
+            r => r["field"]!.GetValue<string>() == "pricing"
+        );
+        var pricingNotes = basePricePreview["pricingNotes"]!.AsArray().Select(n => n!.AsObject()).ToArray();
+        Assert.Single(pricingNotes);
+        Assert.Equal("pricing", pricingNotes[0]["field"]!.GetValue<string>());
+        Assert.Contains("long-context", pricingNotes[0]["note"]!.GetValue<string>(), StringComparison.OrdinalIgnoreCase);
+        // Official domain on non-standard port reports requiresKey: true (same as ModelApiKeys.RequiresKey).
+        Assert.True(basePricePreview["providers"]!["nonstd-port"]!["requiresKey"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void Effective_preview_with_80_models_and_overrides_completes_quickly()
+    {
+        var table = KnownModelsTests.CreateSyntheticTable();
+        var providers = new JsonObject();
+        for (var p = 0; p < 8; p++)
+        {
+            var models = new JsonArray();
+            for (var m = 0; m < 10; m++)
+            {
+                models.Add(
+                    new JsonObject
+                    {
+                        ["id"] = $"m-{p}-{m}",
+                        ["knownAs"] = "synth-pro",
+                        ["contextLimit"] = 272000,
+                        ["maxOutput"] = 128000,
+                        ["imageInput"] = true,
+                        ["effort"] = new JsonObject
+                        {
+                            ["allowed"] = new JsonArray("low", "medium", "high", "xhigh", "max"),
+                            ["default"] = "high",
+                        },
+                    }
+                );
+            }
+            providers[$"p{p}"] = new JsonObject
+            {
+                ["service"] = "alpha-svc",
+                ["apiKey"] = "k",
+                ["models"] = models,
+            };
+        }
+        var root = new JsonObject { ["providers"] = providers };
+        var catalog = HostModels.Parse(root, new JsonObject(), table);
+
+        // Warmup once, then measure 80-model preview with redundant calculation enabled.
+        _ = ModelEffectivePreview.Build(root, catalog, table);
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var preview = ModelEffectivePreview.Build(root, catalog, table);
+        sw.Stop();
+        Assert.Equal(80, preview["models"]!.AsArray().Count);
+        Assert.True(preview["redundant"]!.AsArray().Count >= 80);
+        Assert.True(sw.ElapsedMilliseconds < 500, $"Expected <500ms for 80 models, got {sw.ElapsedMilliseconds}ms");
     }
 }

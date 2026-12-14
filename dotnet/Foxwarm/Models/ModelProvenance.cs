@@ -85,7 +85,8 @@ internal static class ModelEffectivePreview
         HostModels catalog,
         KnownModels? knownModels = null,
         JsonObject? resolvedRoot = null,
-        JsonObject? resolvedApp = null
+        JsonObject? resolvedApp = null,
+        bool includeRedundant = true
     )
     {
         var known = knownModels ?? KnownModels.Default;
@@ -149,7 +150,7 @@ internal static class ModelEffectivePreview
                         .Select(s => (JsonNode?)JsonValue.Create(s))
                         .ToArray()
                 ),
-                ["requiresKey"] = endpointService?.RequiresKey == true,
+                ["requiresKey"] = known.RequiresKeyForBaseUrl(sample.BaseUrl),
                 ["hasKey"] = sample.Token.Trim().Length > 0,
                 ["keyPlaceholder"] = ModelApiKeys.IsPlaceholder(sample.Token),
                 ["missingSecrets"] = new JsonArray(
@@ -195,12 +196,14 @@ internal static class ModelEffectivePreview
                 defaultsShadowing.Add((JsonNode?)JsonValue.Create(field));
         }
 
-        var redundant = CollectSafeRedundant(
-            resolvedRoot ?? rawRoot,
-            resolvedApp ?? new JsonObject(),
-            catalog,
-            known
-        );
+        var (redundant, pricingNotes) = includeRedundant
+            ? CollectSafeRedundant(
+                resolvedRoot ?? rawRoot,
+                resolvedApp ?? new JsonObject(),
+                concreteLeaves,
+                known
+            )
+            : (new JsonArray(), new JsonArray());
 
         return new JsonObject
         {
@@ -209,6 +212,7 @@ internal static class ModelEffectivePreview
             ["providers"] = providersJson,
             ["models"] = modelsJson,
             ["redundant"] = redundant,
+            ["pricingNotes"] = pricingNotes,
             ["defaultsShadowing"] = defaultsShadowing,
         };
     }
@@ -256,89 +260,289 @@ internal static class ModelEffectivePreview
 
     /// <summary>
     /// Finds settings whose removal preserves every effective value of every concrete leaf.
-    /// Each accepted removal is applied to a working copy before testing subsequent candidates,
-    /// so applying the returned list as a batch is guaranteed to leave effective values unchanged.
+    /// Re-resolves only the affected leaf (for model-level candidates) or the affected provider's
+    /// leaves (for provider-level candidates) using cached KnownModels matches, and commits each
+    /// accepted removal before testing subsequent candidates so batch cleanup is guaranteed safe.
+    /// Pricing entries whose base rates match built-in rates while built-in adds a longContext tier
+    /// are excluded from batch cleanup and returned separately in pricingNotes.
     /// </summary>
-    private static JsonArray CollectSafeRedundant(
+    private static (JsonArray Redundant, JsonArray PricingNotes) CollectSafeRedundant(
         JsonObject sourceRoot,
         JsonObject app,
-        HostModels baselineCatalog,
+        Dictionary<string, ConcreteHostModel> baselineLeaves,
         KnownModels known
     )
     {
         var redundant = new JsonArray();
-        var workingRoot = (JsonObject)sourceRoot.DeepClone();
-        var currentCatalog = baselineCatalog;
-        var mapKey = workingRoot["providers"] is JsonObject ? "providers" : "models";
-        if (workingRoot[mapKey] is not JsonObject providersMap)
-            return redundant;
+        var pricingNotes = new JsonArray();
+        var mapKey = sourceRoot["providers"] is JsonObject ? "providers" : "models";
+        if (sourceRoot[mapKey] is not JsonObject providersMap)
+            return (redundant, pricingNotes);
+        var defaults = sourceRoot["defaults"] as JsonObject ?? new JsonObject();
+        var llm = app["llm"] as JsonObject ?? new JsonObject();
 
-        void TryCandidate(
-            string scope,
-            string providerKey,
-            string? modelId,
-            string field,
-            JsonObject targetObject,
-            string targetKey,
-            string? subKey = null
-        )
+        foreach (var (providerKey, rawEntry) in providersMap)
         {
-            if (subKey is null && !targetObject.ContainsKey(targetKey))
-                return;
-            if (
-                subKey is not null
-                && (targetObject[targetKey] is not JsonObject subObj || !subObj.ContainsKey(subKey))
-            )
-                return;
+            if (rawEntry is not JsonObject rawProvider)
+                continue;
+            var type = HostModels.ExplicitProviderType(rawProvider);
+            if (type is "session-hash" or "failover")
+                continue;
 
-            var original =
-                subKey is null
-                    ? targetObject[targetKey]?.DeepClone()
-                    : targetObject[targetKey]![subKey]?.DeepClone();
+            var workingProvider = (JsonObject)rawProvider.DeepClone();
+            var rawMembers = workingProvider["models"] ?? workingProvider["model"];
+            var members = HostModels.Members(workingProvider);
 
-            // Mutate workingRoot temporarily, then re-resolve through HostModels.Parse.
-            if (subKey is null)
-                targetObject.Remove(targetKey);
-            else
-                targetObject[targetKey]!.AsObject().Remove(subKey);
-
-            HostModels? nextCatalog = null;
-            try
+            if (members.Length == 0)
             {
-                nextCatalog = HostModels.Parse(workingRoot, app, known);
+                if (!baselineLeaves.TryGetValue(providerKey, out var singleLeaf))
+                    continue;
+                var currentLeaf = singleLeaf;
+                TestScopeFields(
+                    workingProvider,
+                    "provider",
+                    providerKey,
+                    null,
+                    (scope, pKey, mId, field, targetObj, targetKey, subKey) =>
+                        TryLeafCandidate(
+                            scope,
+                            pKey,
+                            mId,
+                            field,
+                            targetObj,
+                            targetKey,
+                            subKey,
+                            () =>
+                                HostModels.RebuildLeafForPreview(
+                                    currentLeaf,
+                                    workingProvider,
+                                    null,
+                                    defaults,
+                                    llm,
+                                    known
+                                ),
+                            () => currentLeaf,
+                            updated => currentLeaf = updated,
+                            redundant,
+                            pricingNotes
+                        )
+                );
+                continue;
             }
-            catch (InvalidDataException)
+
+            // Build per-provider leaf list paired with its mutable model JsonObject (if object form).
+            var providerLeaves = new List<(string Key, JsonObject? ModelObj, ConcreteHostModel Leaf)>();
+            if (rawMembers is JsonArray arr)
             {
-                nextCatalog = null;
+                foreach (var entry in arr)
+                {
+                    var modelObj = entry as JsonObject;
+                    var id = modelObj is null
+                        ? SessionWait.Text(entry) ?? ""
+                        : HostModels.Text(modelObj, "id")?.Trim() ?? "";
+                    var key = providerKey + "/" + id;
+                    if (baselineLeaves.TryGetValue(key, out var leaf))
+                        providerLeaves.Add((key, modelObj, leaf));
+                }
             }
-
-            var exactMatch =
-                nextCatalog is not null && EffectiveEqual(currentCatalog, nextCatalog, allowAddedLongContext: false);
-            var addedLongContextOnly =
-                !exactMatch
-                && field == "pricing"
-                && nextCatalog is not null
-                && EffectiveEqual(currentCatalog, nextCatalog, allowAddedLongContext: true);
-
-            if (!exactMatch && !addedLongContextOnly)
+            else if (members.Length == 1)
             {
-                // Restore original value on workingRoot.
-                if (subKey is null)
-                    targetObject[targetKey] = original;
-                else
-                    targetObject[targetKey]!.AsObject()[subKey] = original;
-                return;
+                var id = SessionWait.Text(members[0]) ?? "";
+                var key = providerKey + "/" + id;
+                if (baselineLeaves.TryGetValue(key, out var leaf))
+                    providerLeaves.Add((key, null, leaf));
+            }
+            if (providerLeaves.Count == 0)
+                continue;
+
+            // 1. Test model-level overrides: each candidate rebuilds only that single leaf.
+            for (var i = 0; i < providerLeaves.Count; i++)
+            {
+                var index = i;
+                var (_, modelObj, _) = providerLeaves[index];
+                if (modelObj is null)
+                    continue;
+                var modelId = HostModels.Text(modelObj, "id")?.Trim();
+                if (string.IsNullOrEmpty(modelId))
+                    continue;
+                TestScopeFields(
+                    modelObj,
+                    "model",
+                    providerKey,
+                    modelId,
+                    (scope, pKey, mId, field, targetObj, targetKey, subKey) =>
+                        TryLeafCandidate(
+                            scope,
+                            pKey,
+                            mId,
+                            field,
+                            targetObj,
+                            targetKey,
+                            subKey,
+                            () =>
+                                HostModels.RebuildLeafForPreview(
+                                    providerLeaves[index].Leaf,
+                                    workingProvider,
+                                    modelObj,
+                                    defaults,
+                                    llm,
+                                    known
+                                ),
+                            () => providerLeaves[index].Leaf,
+                            updated =>
+                                providerLeaves[index] = (
+                                    providerLeaves[index].Key,
+                                    modelObj,
+                                    updated
+                                ),
+                            redundant,
+                            pricingNotes
+                        )
+                );
             }
 
-            // Commit the verified removal to workingRoot and advance currentCatalog so batch
-            // cleanup never proposes two mutually exclusive removals.
-            var (fallbackValue, fallbackSource) = DescribeFallback(
-                nextCatalog!,
+            // 2. Test provider-level overrides: rebuilds only this provider's leaves.
+            TestScopeFields(
+                workingProvider,
+                "provider",
                 providerKey,
-                modelId,
-                field
+                null,
+                (scope, pKey, mId, field, targetObj, targetKey, subKey) =>
+                {
+                    if (
+                        !TryRemove(
+                            targetObj,
+                            targetKey,
+                            subKey,
+                            out var original
+                        )
+                    )
+                        return;
+                    var rebuilt = new List<ConcreteHostModel>(providerLeaves.Count);
+                    var ok = true;
+                    for (var i = 0; i < providerLeaves.Count; i++)
+                    {
+                        try
+                        {
+                            var nextLeaf = HostModels.RebuildLeafForPreview(
+                                providerLeaves[i].Leaf,
+                                workingProvider,
+                                providerLeaves[i].ModelObj,
+                                defaults,
+                                llm,
+                                known
+                            );
+                            if (
+                                !LeavesEffectivelyEqual(
+                                    providerLeaves[i].Leaf,
+                                    nextLeaf,
+                                    allowAddedLongContext: false
+                                )
+                            )
+                            {
+                                ok = false;
+                                break;
+                            }
+                            rebuilt.Add(nextLeaf);
+                        }
+                        catch (InvalidDataException)
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok)
+                    {
+                        Restore(targetObj, targetKey, subKey, original);
+                        return;
+                    }
+                    for (var i = 0; i < providerLeaves.Count; i++)
+                        providerLeaves[i] = (
+                            providerLeaves[i].Key,
+                            providerLeaves[i].ModelObj,
+                            rebuilt[i]
+                        );
+                    var (fallbackValue, fallbackSource) = DescribeLeafFallback(rebuilt[0], field);
+                    redundant.Add(
+                        RedundantEntry(
+                            scope,
+                            pKey,
+                            mId,
+                            field,
+                            original,
+                            fallbackValue,
+                            fallbackSource
+                        )
+                    );
+                },
+                skipPricing: true
             );
-            var entry = RedundantEntry(
+        }
+
+        return (redundant, pricingNotes);
+    }
+
+    private static void TryLeafCandidate(
+        string scope,
+        string providerKey,
+        string? modelId,
+        string field,
+        JsonObject targetObject,
+        string targetKey,
+        string? subKey,
+        Func<ConcreteHostModel> rebuild,
+        Func<ConcreteHostModel> getCurrent,
+        Action<ConcreteHostModel> setCurrent,
+        JsonArray redundant,
+        JsonArray pricingNotes
+    )
+    {
+        if (!TryRemove(targetObject, targetKey, subKey, out var original))
+            return;
+
+        ConcreteHostModel? nextLeaf = null;
+        try
+        {
+            nextLeaf = rebuild();
+        }
+        catch (InvalidDataException)
+        {
+            nextLeaf = null;
+        }
+
+        var currentLeaf = getCurrent();
+        var exactMatch =
+            nextLeaf is not null
+            && LeavesEffectivelyEqual(currentLeaf, nextLeaf, allowAddedLongContext: false);
+        if (exactMatch)
+        {
+            var (fallbackValue, fallbackSource) = DescribeLeafFallback(nextLeaf!, field);
+            redundant.Add(
+                RedundantEntry(
+                    scope,
+                    providerKey,
+                    modelId,
+                    field,
+                    original,
+                    fallbackValue,
+                    fallbackSource
+                )
+            );
+            setCurrent(nextLeaf!);
+            return;
+        }
+
+        // Base-rate pricing match where built-in adds a longContext tier: keep out of batch
+        // cleanup (restore original), and record an individual note instead.
+        var addedLongContextOnly =
+            field == "pricing"
+            && nextLeaf is not null
+            && LeavesEffectivelyEqual(currentLeaf, nextLeaf, allowAddedLongContext: true);
+        Restore(targetObject, targetKey, subKey, original);
+        if (addedLongContextOnly)
+        {
+            var (fallbackValue, fallbackSource) = DescribeLeafFallback(nextLeaf!, field);
+            var noteEntry = RedundantEntry(
                 scope,
                 providerKey,
                 modelId,
@@ -347,45 +551,45 @@ internal static class ModelEffectivePreview
                 fallbackValue,
                 fallbackSource
             );
-            if (addedLongContextOnly)
-                entry["note"] = "Built-in pricing adds a long-context rate.";
-            redundant.Add(entry);
-            currentCatalog = nextCatalog!;
+            noteEntry["note"] = "Built-in pricing adds a long-context rate.";
+            pricingNotes.Add(noteEntry);
         }
+    }
 
-        // First test model-level overrides, then provider-level overrides.
-        foreach (var (providerKey, rawEntry) in providersMap.ToArray())
+    private static bool TryRemove(
+        JsonObject targetObject,
+        string targetKey,
+        string? subKey,
+        out JsonNode? original
+    )
+    {
+        original = null;
+        if (subKey is null)
         {
-            if (rawEntry is not JsonObject providerObj)
-                continue;
-            var type = HostModels.ExplicitProviderType(providerObj);
-            if (type is "session-hash" or "failover")
-                continue;
-
-            var rawMembers = providerObj["models"] ?? providerObj["model"];
-            var memberObjects = rawMembers is JsonArray arr
-                ? arr.OfType<JsonObject>().ToArray()
-                : [];
-
-            if (memberObjects.Length == 0 && HostModels.Members(providerObj).Length == 0)
-            {
-                // Concrete provider without models: test provider fields directly.
-                TestScopeFields(providerObj, "provider", providerKey, null, TryCandidate);
-                continue;
-            }
-
-            foreach (var modelObj in memberObjects)
-            {
-                var modelId = HostModels.Text(modelObj, "id")?.Trim();
-                if (string.IsNullOrEmpty(modelId))
-                    continue;
-                TestScopeFields(modelObj, "model", providerKey, modelId, TryCandidate);
-            }
-
-            TestScopeFields(providerObj, "provider", providerKey, null, TryCandidate, skipPricing: true);
+            if (!targetObject.ContainsKey(targetKey))
+                return false;
+            original = targetObject[targetKey]?.DeepClone();
+            targetObject.Remove(targetKey);
+            return true;
         }
+        if (targetObject[targetKey] is not JsonObject subObj || !subObj.ContainsKey(subKey))
+            return false;
+        original = subObj[subKey]?.DeepClone();
+        subObj.Remove(subKey);
+        return true;
+    }
 
-        return redundant;
+    private static void Restore(
+        JsonObject targetObject,
+        string targetKey,
+        string? subKey,
+        JsonNode? original
+    )
+    {
+        if (subKey is null)
+            targetObject[targetKey] = original;
+        else
+            targetObject[targetKey]!.AsObject()[subKey] = original;
     }
 
     private static void TestScopeFields(
@@ -407,12 +611,9 @@ internal static class ModelEffectivePreview
             {
                 var hadAllowed = effortObj.ContainsKey("allowed");
                 var hadDefault = effortObj.ContainsKey("default");
-                // Try removing the entire effort object first (covers lone `allowed`, lone
-                // `default`, or both matching the fallback).
                 tryCandidate(scopeName, providerKey, modelId, "effort", scopeObj, "effort", null);
                 if (scopeObj.ContainsKey("effort") && hadAllowed && hadDefault)
                 {
-                    // Whole effort wasn't redundant; test each subfield independently.
                     tryCandidate(
                         scopeName,
                         providerKey,
@@ -438,19 +639,12 @@ internal static class ModelEffectivePreview
         }
     }
 
-    private static (JsonNode? Value, string Source) DescribeFallback(
-        HostModels nextCatalog,
-        string providerKey,
-        string? modelId,
+    private static (JsonNode? Value, string Source) DescribeLeafFallback(
+        ConcreteHostModel leaf,
         string field
     )
     {
-        var key = string.IsNullOrEmpty(modelId) ? providerKey : providerKey + "/" + modelId;
-        ConcreteHostModel? leaf = nextCatalog.Contains(key) ? nextCatalog.Resolve(key) : null;
-        if (leaf is null)
-            leaf = ConcreteLeafMap(nextCatalog)
-                .Values.FirstOrDefault(item => item.ProviderKey == providerKey);
-        if (leaf?.Resolution is not { } info)
+        if (leaf.Resolution is not { } info)
             return (null, "standard");
         if (field == "effort")
         {
@@ -477,26 +671,6 @@ internal static class ModelEffectivePreview
             .Where(model => !model.IsVirtual)
             .DistinctBy(model => model.Key)
             .ToDictionary(model => model.Key, StringComparer.Ordinal);
-
-    private static bool EffectiveEqual(
-        HostModels before,
-        HostModels after,
-        bool allowAddedLongContext
-    )
-    {
-        var beforeLeaves = ConcreteLeafMap(before);
-        var afterLeaves = ConcreteLeafMap(after);
-        if (beforeLeaves.Count != afterLeaves.Count)
-            return false;
-        foreach (var (key, left) in beforeLeaves)
-        {
-            if (!afterLeaves.TryGetValue(key, out var right))
-                return false;
-            if (!LeavesEffectivelyEqual(left, right, allowAddedLongContext))
-                return false;
-        }
-        return true;
-    }
 
     private static bool LeavesEffectivelyEqual(
         ConcreteHostModel left,

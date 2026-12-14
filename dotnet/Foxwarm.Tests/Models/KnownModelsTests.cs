@@ -485,12 +485,21 @@ public sealed class KnownModelsTests
             Assert.Null(match.Family);
         }
 
+        // Anthropic perMessageEffort is explicitly set only on documented supportedModels,
+        // never borrowed via family regex for unshipped future Claude IDs.
+        foreach (var unshippedClaude in new[] { "claude-opus-6", "claude-sonnet-6", "claude-fable-6" })
+        {
+            var match = KnownModels.Default.Match(unshippedClaude);
+            Assert.Equal("family", match.Step);
+            Assert.NotEqual(true, match.Settings?.PerMessageEffort);
+        }
+
         // Older exact rows in shipped table (gpt-5.6-*, claude-sonnet-5, claude-fable-5) keep
         // perMessageEffort off.
         foreach (
             var row in KnownModels.Default.Models.Where(r =>
                 r.Id.StartsWith("gpt-5.", StringComparison.Ordinal)
-                || r.Id is "claude-sonnet-5" or "claude-fable-5"
+                || r.Id is "claude-sonnet-5" or "claude-fable-5" or "claude-haiku-5-5"
             )
         )
             Assert.NotEqual(true, row.Settings.PerMessageEffort);

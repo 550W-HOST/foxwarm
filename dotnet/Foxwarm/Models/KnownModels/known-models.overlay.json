@@ -321,8 +321,7 @@
         "effort": {
           "allowed": ["low", "medium", "high", "xhigh", "max"],
           "default": "high"
-        },
-        "perMessageEffort": true
+        }
       }
     },
     {
@@ -335,8 +334,7 @@
         "effort": {
           "allowed": ["low", "medium", "high", "xhigh", "max"],
           "default": "high"
-        },
-        "perMessageEffort": true
+        }
       }
     },
     {
@@ -349,8 +347,7 @@
         "effort": {
           "allowed": ["low", "medium", "high", "xhigh", "max"],
           "default": "high"
-        },
-        "perMessageEffort": true
+        }
       }
     },
     {
@@ -461,5 +458,31 @@
       "claude-fable-5.1"
     ]
   },
-  "modelOverrides": {}
+  "modelOverrides": {
+    "claude-fable-5-2": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-fable-5-1": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-opus-5-5": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-opus-5": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    },
+    "claude-sonnet-5-5": {
+      "settings": {
+        "perMessageEffort": true
+      }
+    }
+  }
 }

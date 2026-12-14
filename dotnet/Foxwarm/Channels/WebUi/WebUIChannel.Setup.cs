@@ -213,7 +213,20 @@ internal sealed partial class WebUIChannel
                             : throw new InvalidDataException(
                                 "Models effective preview yaml must be a string."
                             );
-                    return Results.Ok(JsonData.WebNode(configuration.PreviewEffective(raw)));
+                    var includeRedundant = true;
+                    if (input.ContainsKey("includeRedundant"))
+                    {
+                        if (
+                            input["includeRedundant"] is not JsonValue flag
+                            || !flag.TryGetValue<bool>(out includeRedundant)
+                        )
+                            throw new InvalidDataException(
+                                "Models effective preview includeRedundant must be boolean."
+                            );
+                    }
+                    return Results.Ok(
+                        JsonData.WebNode(configuration.PreviewEffective(raw, includeRedundant))
+                    );
                 }
                 catch (Exception error)
                     when (error

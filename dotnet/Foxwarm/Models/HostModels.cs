@@ -279,6 +279,43 @@ internal sealed partial class HostModels
         bool SingleModelAlias
     );
 
+    internal static ConcreteHostModel RebuildLeafForPreview(
+        ConcreteHostModel existingLeaf,
+        JsonObject provider,
+        JsonObject? model,
+        JsonObject defaults,
+        JsonObject llm,
+        KnownModels known
+    )
+    {
+        var declaredService = known.FindService(existingLeaf.Resolution?.DeclaredServiceId);
+        var listPrices = provider.ContainsKey("listPrices")
+            ? ModelUsageCost.ValidateListPrices(provider["listPrices"])
+            : ListPricesOptions.Default;
+        var spec = new RawLeafSpec(
+            existingLeaf.ProviderKey,
+            existingLeaf.ModelId,
+            existingLeaf.Key,
+            existingLeaf.ProviderType,
+            declaredService,
+            listPrices,
+            provider,
+            model,
+            existingLeaf.WsSettings,
+            Text(existingLeaf.Configuration, "upstreamModelId"),
+            Text(existingLeaf.Configuration, "knownAs"),
+            Text(existingLeaf.Configuration, "sameModelAs"),
+            SingleModelAlias: false
+        );
+        return Build(
+            spec,
+            existingLeaf.Resolution?.Match ?? KnownModelMatch.None,
+            known,
+            defaults,
+            llm
+        );
+    }
+
     internal static HostModels Parse(
         JsonObject root,
         JsonObject app,

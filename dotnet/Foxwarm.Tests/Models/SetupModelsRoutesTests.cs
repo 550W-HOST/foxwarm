@@ -156,6 +156,17 @@ public sealed class SetupModelsRoutesTests
             .Single(m => m["key"]!.GetValue<string>() == $"relay/{sampleRow.Id}");
         Assert.NotEmpty(relayLeaf["suggestions"]!.AsArray());
 
+        // includeRedundant: false omits redundant scan while keeping effective fields and suggestions.
+        var fastEffectiveResponse = await client.PostAsJsonAsync(
+            "/api/setup/models/effective",
+            new { yaml = draftYaml, includeRedundant = false }
+        );
+        Assert.Equal(HttpStatusCode.OK, fastEffectiveResponse.StatusCode);
+        var fastEffective = JsonNode.Parse(await fastEffectiveResponse.Content.ReadAsStringAsync())!.AsObject();
+        Assert.Empty(fastEffective["redundant"]!.AsArray());
+        Assert.Empty(fastEffective["pricingNotes"]!.AsArray());
+        Assert.Equal(effective["models"]!.AsArray().Count, fastEffective["models"]!.AsArray().Count);
+
         // Active saved file was NOT mutated by effective preview.
         Assert.Equal(initialYaml, await File.ReadAllTextAsync(Path.Combine(temp.Path, "state", "models.yaml")));
 

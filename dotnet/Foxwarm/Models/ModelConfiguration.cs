@@ -254,7 +254,7 @@ internal sealed partial class ModelConfiguration
     /// Validates and resolves an unsaved models YAML draft without mutating active state,
     /// returning effective values, field provenance, built-in matches, suggestions and warnings.
     /// </summary>
-    internal JsonObject PreviewEffective(string raw)
+    internal JsonObject PreviewEffective(string raw, bool includeRedundant = true)
     {
         var rawRoot = ConfigurationYaml.Parse(raw, "models config");
         JsonObject resolvedRoot;
@@ -279,7 +279,8 @@ internal sealed partial class ModelConfiguration
             rawRoot,
             catalog,
             resolvedRoot: resolvedRoot,
-            resolvedApp: resolvedApp
+            resolvedApp: resolvedApp,
+            includeRedundant: includeRedundant
         );
     }
 
