@@ -225,10 +225,17 @@ test('the Session panel follows the context Session and shows its requests and c
     await new Promise(resolve => setTimeout(resolve, 300))
     assert.equal(await page.evaluate(() => window.__repeats), 3)
     assert.ok(await page.$('.foxwarm-sidebar-rail'), 'repeats toggle nothing')
+    // The expanded sidebar mounts the creation menu again. With only the main Agent it asks the
+    // server whether New session creates directly (no other runtime available) and opens the
+    // dialog until the answer arrives. Choose the control that opens the dialog from that answer,
+    // so the click doesn't race it.
+    const setupStatus = page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/setup/status'))
     await sidebarShortcut()
     await page.waitForSelector('[data-sidebar-brand]')
+    const { capabilities } = await (await setupStatus).json()
+    const direct = ![capabilities?.claudeCode, ...(capabilities?.acpRuntimes ?? [])].some(runtime => runtime?.available === true)
     // In a dialog or popover form the layout shortcuts do nothing, so the form keeps its draft.
-    const creation = await page.$('.foxwarm-sidebar-panel button[aria-label="New session options"]') ?? await page.$('.foxwarm-sidebar-panel button[aria-label="New session"]')
+    const creation = await page.waitForSelector(`.foxwarm-sidebar-panel button[aria-label="${direct ? 'New session options' : 'New session'}"]`)
     await creation.click()
     await page.waitForSelector('form[role="dialog"]')
     await page.focus('form[role="dialog"] input, form[role="dialog"] select, form[role="dialog"] textarea')
