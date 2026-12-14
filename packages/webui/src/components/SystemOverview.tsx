@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject }
 import './SystemOverview.css'
 import { webUiRealtime, type WebUiRealtimeStatus } from '../realtime'
 import { useI18n } from '../i18n/react'
+import WaitReasonText from './WaitReasonText'
 import { formatAge, formatCount, formatPhraseDuration } from '../i18n/format'
 import type { ActivityFilters } from '../activity'
 import {
@@ -504,7 +505,8 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }:
   const recent = store.recent.filter(item => item.sessionId === sessionId)
   const row = store.rows.get(sessionId)
   const lines: Array<{ tone: string; text: string; pending?: boolean }> = []
-  let state: { tone: string; label: string } = { tone: 'idle', label: t('systemOverview.state.done') }
+  // `wait`: the label is a wait's stated reason, which replaced this generic text.
+  let state: { tone: string; label: string; wait?: string } = { tone: 'idle', label: t('systemOverview.state.done') }
   for (const ask of asks) {
     const target = toolTargetName(ask.tool), rule = ask.rule?.id || '?'
     lines.push({ tone: 'ask', text: target ? t('systemOverview.trace.ask', { tool: ask.tool.name, target, rule }) : t('systemOverview.trace.askBuiltin', { tool: ask.tool.name, rule }) })
@@ -552,12 +554,14 @@ function SelectedTrace({ t, store, sessionId, now, onOpen, onInspect, onClose }:
       lines.push({ tone: 'err', text: t(last.status === 'rejected' ? 'systemOverview.latest.rejected' : last.status === 'expired' ? 'systemOverview.latest.expired' : 'systemOverview.latest.cancelled', { tool: last.tool.name }) })
     }
   }
-  if (state.tone === 'idle' && row?.state === 'waiting') state = { tone: 'wait', label: t('systemOverview.state.waiting') }
+  if (state.tone === 'idle' && row?.state === 'waiting') state = row.waitReason ? { tone: 'wait', label: row.waitReason, wait: t('systemOverview.state.waiting') } : { tone: 'wait', label: t('systemOverview.state.waiting') }
   if (!lines.length) lines.push({ tone: 'idle', text: t('systemOverview.trace.idle'), pending: true })
   return <section className="ov-card ov-hub ov-trace" aria-label={t('systemOverview.trace.label')} data-overview-trace={sessionId}>
     <header>
       <b className="truncate" title={sessionId}>{row?.name || sessionId}</b>
-      <span className={`ov-right ov-pill ov-tone-${state.tone}`}>{state.label}</span>
+      {state.wait
+        ? <span className={`ov-right ov-pill ov-tone-${state.tone}`} data-wait-reason title={`${state.wait} · ${state.label}`}><WaitReasonText kind={state.wait} reason={state.label} className="min-w-0 truncate" /></span>
+        : <span className={`ov-right ov-pill ov-tone-${state.tone}`}>{state.label}</span>}
     </header>
     <ol>{lines.map((line, index) => <li key={index} data-pending={line.pending || undefined}><span className={`ov-dot ov-tone-${line.tone}`} /><span>{line.text}</span></li>)}</ol>
     <div className="ov-trace-actions">

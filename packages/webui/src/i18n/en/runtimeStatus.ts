@@ -29,6 +29,7 @@ export default {
   'runtimeStatus.wait.command': 'Waiting for command',
   'runtimeStatus.wait.input': 'Waiting for input',
   'runtimeStatus.wait.wake': 'Waiting for wake-up',
+  'runtimeStatus.wait.withReason': '{kind}: {reason}',
   'runtimeStatus.detail.tool': 'Tool',
   'runtimeStatus.detail.invocation': 'Invocation',
   'runtimeStatus.detail.source': 'Source',

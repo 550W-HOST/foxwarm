@@ -157,6 +157,8 @@ export type DetailedRowStatus =
       isActivity: boolean
       /** The label is an explicit wait's stated reason. */
       isWaitReason: boolean
+      /** The runtime summary, which the label may replace; it leads the title and accessible text. */
+      summary: string
       title?: string
       tone: 'accent' | 'special' | 'warning' | 'danger' | 'muted'
       elapsed: string | null
@@ -248,6 +250,7 @@ export function resolveDetailedRowStatus(
       label: caption ?? runtimeSummary,
       isActivity: !!runtimeActivity,
       isWaitReason: !!waitReason,
+      summary: runtimeSummary,
       title,
       tone: getSessionRuntimeTone(session),
       elapsed,

@@ -12,6 +12,7 @@ import { formatUsdCost, formatUsdCostCompact } from '../usageCost'
 import { usageQuery, usageRange, type UsagePeriod } from '../usageOverview'
 import { getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionWaitReason, type SessionRuntimeStateName } from '../sessionRuntimeState'
 import { listenForFocusIntoFrame } from './menuPositioning'
+import WaitReasonText from './WaitReasonText'
 import { useI18n } from '../i18n/react'
 
 export const TASK_COUNTS_EVENT = 'foxwarm-task-counts'
@@ -228,7 +229,7 @@ export default function WorkbenchStatusBar({ running, sessions, nodes, currentSe
           // A wait's stated reason replaces the state name; the wait summary leads its tooltip.
           const reason = getSessionWaitReason(session)
           return <div key={session.id} className="flex min-w-0 items-center justify-between gap-3 py-1"><span className="truncate" title={session.id}>{session.displayName || session.id}</span>{reason
-            ? <span data-status-wait-reason className="min-w-0 max-w-[60%] truncate text-[11px] text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}>{reason}</span>
+            ? <span className="flex min-w-0 max-w-[60%] text-[11px] text-fw-text-muted" title={`${getSessionRuntimeSummary(session)} · ${reason}`}><WaitReasonText kind={getSessionRuntimeSummary(session)} reason={reason} data-status-wait-reason="" className="min-w-0 truncate" /></span>
             : <span className="shrink-0 text-[11px] text-fw-text-muted">{t(STATE_NAMES[getSessionRuntimeStateName(session)])}</span>}</div>
         })}{!waiting.length && <div className="py-1 text-fw-text-muted">{t('workbench.status.noLoadedSessions')}</div>}</div>
       </>}

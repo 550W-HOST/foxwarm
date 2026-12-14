@@ -26,6 +26,7 @@ import {
   type SequenceRow,
 } from '../sessionSequence'
 import { useI18n } from '../i18n/react'
+import WaitReasonText from './WaitReasonText'
 
 const COLUMN_CONTENT_WIDTH = SEQUENCE_COLUMN_STRIDE - 12
 const WIDTH_ANIMATION_MS = 180
@@ -95,7 +96,13 @@ function ColumnHeader({ column, width, pinned, onOpen }: { column: SequenceColum
           <StateDot state={column.state} />
           <span className="min-w-0 truncate text-[13px] font-semibold text-fw-text-strong">{column.label}</span>
         </span>
-        <span className="mt-0.5 w-full truncate pl-3 text-[11px] text-fw-text-subtle">{[pinned ? t('sequence.thisSession') : null, t(STATE_LABELS[column.state]), column.agent].filter(Boolean).join(' · ')}</span>
+        {/* A wait's stated reason replaces the state name and comes last, so truncation keeps the Agent. */}
+        {column.wait
+          ? <span data-sequence-wait-reason className="mt-0.5 w-full truncate pl-3 text-[11px] text-fw-text-subtle" title={`${column.wait.kind} · ${column.wait.reason}`}>
+            {[pinned ? t('sequence.thisSession') : null, column.agent].filter(Boolean).map(part => `${part} · `).join('')}
+            <WaitReasonText kind={column.wait.kind} reason={column.wait.reason} />
+          </span>
+          : <span className="mt-0.5 w-full truncate pl-3 text-[11px] text-fw-text-subtle">{[pinned ? t('sequence.thisSession') : null, t(STATE_LABELS[column.state]), column.agent].filter(Boolean).join(' · ')}</span>}
       </button>
     </Slot>
   )

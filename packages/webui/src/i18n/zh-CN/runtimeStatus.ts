@@ -30,6 +30,7 @@ const zh: Translation<typeof en> = {
   'runtimeStatus.wait.command': '等待命令',
   'runtimeStatus.wait.input': '等待输入',
   'runtimeStatus.wait.wake': '等待唤醒',
+  'runtimeStatus.wait.withReason': '{kind}：{reason}',
   'runtimeStatus.detail.tool': '工具',
   'runtimeStatus.detail.invocation': '调用名',
   'runtimeStatus.detail.source': '来源',

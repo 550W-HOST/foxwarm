@@ -3,6 +3,7 @@ import { Fragment, type ReactNode } from 'react'
 import { Archive, GitBranch, MessageCircleQuestion, Server, ShieldAlert } from 'lucide-react'
 import type { Session } from './SessionListCore'
 import RuntimeBusySpinner from './RuntimeBusySpinner'
+import WaitReasonText from './WaitReasonText'
 import { getSessionRuntimeActivity, getSessionRuntimeStateName, getSessionRuntimeSummary, getSessionRuntimeTone, getSessionWaitReason } from '../sessionRuntimeState'
 import { getResolvedSessionNodeId } from '../sessionNode'
 import { getSessionQuestionAttention, questionAttentionLabel } from '../sessionQuestions'
@@ -398,9 +399,11 @@ export default function SessionRowContent({
                   {...hook('data-session-runtime-summary')}
                 >
                   <RuntimeActivityIndicator state={detailedStatus.state} />
-                  <span className="min-w-0 truncate" {...(detailedStatus.isActivity ? hook('data-session-activity') : detailedStatus.isWaitReason ? hook('data-session-wait-reason') : {})}>
-                    {detailedStatus.label}
-                  </span>
+                  {detailedStatus.isWaitReason
+                    ? <WaitReasonText kind={detailedStatus.summary} reason={detailedStatus.label} className="min-w-0 truncate" {...hook('data-session-wait-reason')} />
+                    : <span className="min-w-0 truncate" {...(detailedStatus.isActivity ? hook('data-session-activity') : {})}>
+                      {detailedStatus.label}
+                    </span>}
                 </span>
                 {detailedStatus.elapsed && (
                   <>

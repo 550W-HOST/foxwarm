@@ -7,6 +7,7 @@ import { formatUsdCost } from '../usageCost'
 import type { TokenUsage } from './TokenUsageDetails'
 import type { WebUiNodeTarget } from '../nodeTargets'
 import Select from './Select'
+import WaitReasonText from './WaitReasonText'
 import { getRuntimeStateSummary, getSessionRuntimeStateName, getSessionWaitReason, isRuntimeStateInactiveName } from '../sessionRuntimeState'
 import { getArchitectureSessionModel, getArchitectureSessionNodeId, type ArchitectureStatusFilter } from '../architectureOperations'
 import { UsagePie, formatBusyDuration, formatTokenCount, getStatusTone, renderMetaBadge } from './SystemShared'
@@ -33,7 +34,7 @@ export function SessionStateText({ session, now, className = '' }: { session: Se
   // A wait's stated reason replaces the wait summary, which leads the tooltip.
   const reason = getSessionWaitReason(session)
   if (reason) return <span className={`inline-flex min-w-0 max-w-[60%] whitespace-nowrap font-medium text-fw-accent ${className}`} title={`${summary} · ${reason}`}>
-    <span className="min-w-0 truncate" data-system-session-wait-reason>{reason}</span><span className="shrink-0">&nbsp;· {duration}</span>
+    <WaitReasonText kind={summary} reason={reason} className="min-w-0 truncate" data-system-session-wait-reason="" /><span className="shrink-0">&nbsp;· {duration}</span>
   </span>
   return <span className={`whitespace-nowrap font-medium text-fw-accent ${className}`}>{summary} · {duration}</span>
 }

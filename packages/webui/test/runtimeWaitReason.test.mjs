@@ -16,6 +16,7 @@ globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' },
 const { getRuntimeStatusView } = await loadTypeScriptModule('../src/runtimeStatus.ts')
 const { resolveDetailedRowStatus } = await loadTypeScriptModule('../src/sessionListFields.ts')
 const { OverviewStore, rowActivity } = await loadTypeScriptModule('../src/overview.ts')
+const { orderSequenceColumns } = await loadTypeScriptModule('../src/sessionSequence.ts')
 
 const waiting = (wait) => ({ state: 'waiting', busy: false, queueLength: 0, since: 1_000, waiting: { waitId: 'w', ...wait } })
 const reason = '等待索引重建和全局搜索设计'
@@ -42,9 +43,19 @@ test('a Detailed row shows the reason, with the generic text leading its title',
   assert.equal(status.isWaitReason, true)
   assert.equal(status.isActivity, false)
   assert.equal(status.title, `Waiting for a session reply · ${reason}`)
+  assert.equal(status.summary, 'Waiting for a session reply')
   const plain = resolveDetailedRowStatus({ id: 'main/b', runtimeState: waiting({ waitingFor: 'exec', waitExecIds: ['e1'] }) })
   assert.equal(plain.label, 'Waiting for command')
   assert.equal(plain.isWaitReason, false)
+})
+
+test('a Timeline column carries the reason and the wait kind it replaces', () => {
+  const columns = orderSequenceColumns({ sessions: [
+    { id: 'main/a', runtimeState: waiting({ waitingFor: 'any-session', waitAnySessions: ['main/b'], reason }) },
+    { id: 'main/b', runtimeState: waiting({ waitingFor: 'exec', waitExecIds: ['e1'] }) },
+  ], peers: [], events: [], links: [], cursors: {}, generatedAt: 0 })
+  assert.deepEqual(columns.find(column => column.id === 'main/a').wait, { kind: 'Waiting for a session reply', reason })
+  assert.equal(columns.find(column => column.id === 'main/b').wait, undefined)
 })
 
 test('an Overview row reads the projected reason into its waiting activity', () => {

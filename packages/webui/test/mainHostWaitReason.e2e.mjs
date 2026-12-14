@@ -1,7 +1,8 @@
 // A wait's stated reason on a real Main with a scripted Responses provider: the Session list
-// carries it in the runtime projection, and the Chat waiting indicator and the Detailed and Normal
-// Session rows show it live in place of the generic wait text, which leads the tooltip. A wait
-// without a reason keeps the generic text.
+// carries it in the runtime projection, and the Chat waiting indicator, the Detailed and Normal
+// Session rows, the Session panel's child rows, System › Sessions rows and Timeline column headers
+// show it live in place of the generic wait text, which leads the tooltip and the accessible text.
+// A wait without a reason keeps the generic text.
 // FOXWARM_WAIT_REASON_SHOTS=<dir> also writes light and dark screenshots of the row and the indicator.
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
@@ -42,8 +43,29 @@ const row = id => `[data-session-id="${id}"]`
 const indicator = page => page.evaluate(() => {
   const status = document.querySelector('[data-processing-status-slot] [role="status"]')
   const reason = status?.querySelector('[data-runtime-wait-reason]')
-  return status && { label: status.getAttribute('aria-label'), text: status.querySelector('[data-runtime-caption]')?.textContent, reason: reason && { text: reason.textContent, title: reason.getAttribute('title') } }
+  // The visible caption: without the text only assistive technology reads.
+  const caption = status?.querySelector('[data-runtime-caption]')?.cloneNode(true)
+  caption?.querySelectorAll('.sr-only').forEach(element => element.remove())
+  return status && { label: status.getAttribute('aria-label'), text: caption?.textContent, reason: reason && { text: reason.textContent, title: reason.getAttribute('title') } }
 })
+// The text assistive technology reads inside an element, from the browser's accessibility tree.
+async function axText(page, selector) {
+  const tree = await page.accessibility.snapshot({ root: await page.$(selector), interestingOnly: false })
+  const names = []
+  const walk = node => { if (node.role === 'StaticText' && node.name) names.push(node.name); for (const child of node.children || []) walk(child) }
+  if (tree) walk(tree)
+  return names.join(' ')
+}
+// One element's computed accessible name and description.
+async function axNode(page, selector) {
+  const client = await page.createCDPSession()
+  try {
+    const { root } = await client.send('DOM.getDocument', { depth: 0 })
+    const { nodeId } = await client.send('DOM.querySelector', { nodeId: root.nodeId, selector })
+    const { nodes } = await client.send('Accessibility.getPartialAXTree', { nodeId, fetchRelatives: false })
+    return { name: nodes[0].name?.value, description: nodes[0].description?.value }
+  } finally { await client.detach() }
+}
 const detailedRow = (page, id) => page.$eval(row(id), element => {
   const summary = element.querySelector('[data-session-runtime-summary]')
   return summary && { text: summary.textContent, title: summary.getAttribute('title'), reason: summary.querySelector('[data-session-wait-reason]')?.textContent ?? null }
@@ -64,14 +86,16 @@ async function shoot(page, name, selector, pad = 8) {
 let failed = false
 try {
   await fixture.start()
-  const create = async sessionId => {
-    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId })
+  const create = async (sessionId, parentSessionId) => {
+    const created = await fixture.api('POST', '/api/sessions', { agentId: 'main', sessionId, ...(parentSessionId ? { parentSessionId } : {}) })
     assert.equal(created.status, 200, JSON.stringify(created))
     return created.body.sessionId
   }
   const peer = await create('wait-peer')
   const reasoned = await create('wait-reason')
   const plain = await create('wait-plain')
+  const lead = await create('wait-lead')
+  const child = await create('wait-child', lead)
   const listed = async id => (await fixture.api('GET', '/api/sessions')).body.sessions.find(session => session.id === id)
 
   const page = await fixture.openApp()
@@ -84,6 +108,7 @@ try {
   // The waits begin while the page is open, so the page learns of them live.
   assert((await fixture.api('POST', `/api/sessions/${encodeURIComponent(reasoned)}/message`, { text: `WAIT-REASON ${peer}` })).status < 300)
   assert((await fixture.api('POST', `/api/sessions/${encodeURIComponent(plain)}/message`, { text: `WAIT-PLAIN ${peer}` })).status < 300)
+  assert((await fixture.api('POST', `/api/sessions/${encodeURIComponent(child)}/message`, { text: `WAIT-REASON ${peer}` })).status < 300)
   const waiting = await until(async () => {
     const session = await listed(reasoned)
     return session?.runtimeState?.state === 'waiting' && session.runtimeState.waiting
@@ -99,7 +124,7 @@ try {
   // Chat: the reason is the visible status; the generic text names it and leads the tooltip.
   const shown = await until(async () => { const value = await indicator(page); return value?.reason && value }, 'Chat shows the reason', 15_000)
     .catch(async error => { console.error(JSON.stringify(await indicator(page))); throw error })
-  assert.deepEqual(shown, { label: GENERIC, text: REASON, reason: { text: REASON, title: `${GENERIC} · ${REASON}` } })
+  assert.deepEqual(shown, { label: `${GENERIC}: ${REASON}`, text: REASON, reason: { text: REASON, title: `${GENERIC} · ${REASON}` } })
 
   // Detailed rows: the reason replaces the generic text, which stays in the title.
   const reasonRow = await until(async () => { const value = await detailedRow(page, reasoned); return value?.reason && value }, 'Detailed row shows the reason')
@@ -107,6 +132,9 @@ try {
   assert.equal(reasonRow.title, `${GENERIC} · ${REASON}`)
   const plainRow = await until(async () => { const value = await detailedRow(page, plain); return value?.text.includes(GENERIC) && value }, 'Detailed row keeps the generic text')
   assert.equal(plainRow.reason, null)
+  // Assistive technology reads the wait kind before the reason, and the reason once.
+  assert.equal(await axText(page, `${row(reasoned)} [data-session-runtime-summary]`), `${GENERIC}: ${REASON}`)
+  assert.equal(await axText(page, `${row(plain)} [data-session-runtime-summary]`), GENERIC)
   await shoot(page, 'rows-light.png', `${row(reasoned)}, ${row(plain)}`)
   await shoot(page, 'chat-light.png', '[data-processing-status-slot]')
 
@@ -115,6 +143,48 @@ try {
   const generic = await until(async () => { const value = await indicator(page); return value?.text === GENERIC && value }, 'Chat keeps the generic text', 15_000)
     .catch(async error => { console.error(JSON.stringify(await indicator(page))); throw error })
   assert.equal(generic.reason, null)
+  assert.equal(generic.label, GENERIC)
+
+  // Session panel: the child row's status line shows the reason and describes the row's button.
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), lead)
+  await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${lead}"]`)
+  await page.click('[data-status-session-panel]')
+  const childButton = `[data-session-panel-child="${child}"]`
+  await page.waitForFunction(selector => document.querySelector(selector)?.querySelector('[data-session-panel-status]')?.textContent.includes('等待'), { timeout: 15_000 }, childButton)
+  assert.deepEqual(await axNode(page, childButton), { name: 'Open wait-child', description: `${GENERIC}: ${REASON}` })
+  await page.click('[data-status-session-panel]')
+
+  // System › Sessions: the list row, then the Timeline column header.
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), reasoned)
+  await page.waitForSelector(`.foxwarm-chat-root[data-chat-session-id="${reasoned}"]`)
+  await page.evaluate(() => { location.hash = 'agents' })
+  await page.waitForSelector('[data-system-tab="sessions"]')
+  await page.click('[data-system-tab="sessions"]')
+  const listRow = `[data-architecture-session-id="${reasoned}"]`
+  await page.waitForSelector(`${listRow} [data-system-session-wait-reason]`, { timeout: 15_000 })
+    .catch(async error => { console.error(await page.evaluate(selector => JSON.stringify({ hash: location.hash, section: document.querySelector('[data-system-section]')?.dataset.systemSection, row: document.querySelector(selector)?.outerHTML.slice(0, 1500) }), listRow)); throw error })
+  assert.equal(await page.$eval(`${listRow} [data-system-session-wait-reason]`, element => element.textContent), REASON)
+  assert.match(await axText(page, listRow), new RegExp(`${GENERIC}: ${REASON}`))
+  assert.equal(await page.$(`[data-architecture-session-id="${plain}"] [data-system-session-wait-reason]`), null)
+  await page.click('[data-sessions-view="timeline"]')
+  const column = `[data-sequence-column="${reasoned}"] [data-sequence-wait-reason]`
+  await page.waitForSelector(column, { timeout: 15_000 })
+  assert.equal(await page.$eval(column, element => element.getAttribute('title')), `${GENERIC} · ${REASON}`)
+  assert.match(await axText(page, column), new RegExp(`${GENERIC}: ${REASON}$`))
+  await shoot(page, 'timeline-light.png', `[data-sequence-column="${reasoned}"]`)
+
+  // System › Overview: the Session's row, and the selected trace's status pill.
+  await page.click('[data-status-running]')
+  const overviewRow = `[data-overview-session="${reasoned}"]`
+  await page.waitForSelector(overviewRow, { timeout: 15_000 })
+  assert.equal(await page.$eval(`${overviewRow} .ov-what`, element => element.textContent), REASON)
+  assert.equal(await page.$eval(`[data-overview-session="${plain}"] .ov-what`, element => element.textContent), 'waiting')
+  await page.click(overviewRow)
+  const pill = `[data-overview-trace="${reasoned}"] .ov-pill[data-wait-reason]`
+  await page.waitForSelector(pill)
+  assert.equal(await page.$eval(pill, element => element.getAttribute('title')), `waiting · ${REASON}`)
+  assert.equal(await axText(page, pill), `waiting: ${REASON}`)
+  await shoot(page, 'overview-trace-light.png', `[data-overview-trace="${reasoned}"] header`)
 
   // Normal rows: the status indicator's tooltip and name carry the reason after the generic text.
   await page.evaluate(() => localStorage.setItem('foxwarm_session_list_compact_v1', 'true'))
