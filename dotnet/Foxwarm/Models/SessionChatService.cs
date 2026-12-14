@@ -264,6 +264,8 @@ internal sealed class SessionChatService(
     {
         if (tasks is null || hosted.Entry.ProviderContinuationPending)
             return false;
+        // Cancellation counts only until the reminder is taken: taking it resets the Task
+        // progress, so from there the reminder is persisted, or it would be lost for a cycle.
         cancellationToken.ThrowIfCancellationRequested();
         var visible = hosted.Entry.WithState(state => TaskProgress.Sequences(state.History));
         if (TaskReminder.Build(tasks.TaskContext(hosted.Id, visible, true)) is not { } reminder)
@@ -272,22 +274,19 @@ internal sealed class SessionChatService(
         try
         {
             rows = await hosted
-                .Entry.SaveLane.CommitCanonicalAppendWithResultAsync(
-                    state =>
-                    {
-                        var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
-                            state,
-                            [reminder],
-                            [],
-                            false,
-                            false,
-                            () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-                        );
-                        rows = operation.AppendedMessages;
-                        return operation;
-                    },
-                    cancellationToken: cancellationToken
-                )
+                .Entry.SaveLane.CommitCanonicalAppendWithResultAsync(state =>
+                {
+                    var operation = LocalSessionTurnHost.PrepareCanonicalAppend(
+                        state,
+                        [reminder],
+                        [],
+                        false,
+                        false,
+                        () => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                    );
+                    rows = operation.AppendedMessages;
+                    return operation;
+                })
                 .ConfigureAwait(false);
         }
         catch (AuthorityCommittedException)
