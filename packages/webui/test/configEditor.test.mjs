@@ -86,8 +86,11 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
     {
       providers: {
         main: { service: 'openai', apiKey: 'k', models: ['m-a'] },
+        mainWs: { service: 'openai', providerType: 'openai-ws', apiKey: 'k', models: ['m-a'] },
         claude: { service: 'anthropic', apiKey: 'k', messageThreads: true, models: ['m-b'] },
         ds: { service: 'deepseek', apiKey: 'k', historyReasoningField: 'reasoning', models: ['m-c'] },
+        dsAnt: { service: 'deepseek', providerType: 'anthropic', apiKey: 'k', models: ['m-c'] },
+        xaiComp: { service: 'xai', providerType: 'openai-completions', apiKey: 'k', models: ['m-x'] },
         relay: {
           providerType: 'openai-ws',
           baseUrl: 'https://relay.example/v1',
@@ -104,6 +107,9 @@ test('models config schema validates service shorthand, knownAs, listPrices and 
   const invalid = [
     { providers: { a: { service: 'openai', baseUrl: 'https://api.openai.com/v1', models: ['m'] } } },
     { providers: { a: { service: 'unknown-svc', models: ['m'] } } },
+    { providers: { a: { service: 'anthropic', providerType: 'openai-ws', models: ['m'] } } },
+    { providers: { a: { service: 'google', providerType: 'anthropic', models: ['m'] } } },
+    { providers: { a: { service: 'deepseek', providerType: 'openai-ws', models: ['m'] } } },
     { providers: { a: { knownAs: 'ref', models: ['m'] } } },
     { providers: { a: { providerType: 'failover', service: 'openai', targets: ['x/a', 'x/b'] } } },
     { providers: { a: { listPrices: { unknown: true }, models: ['m'] } } },

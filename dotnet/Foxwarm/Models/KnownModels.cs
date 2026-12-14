@@ -74,6 +74,7 @@ internal sealed record KnownServiceRow(
     string[] ExtraHosts,
     string ProviderType,
     string[] Protocols,
+    IReadOnlyDictionary<string, string> ProtocolBaseUrls,
     bool RequiresKey,
     string[] KeyPrefix,
     string? KeyUrl,
@@ -84,12 +85,18 @@ internal sealed record KnownServiceRow(
 {
     internal string? PrimaryHost => KnownModels.ExtractHost(BaseUrl);
 
+    internal string ResolveBaseUrl(string providerType) =>
+        ProtocolBaseUrls.TryGetValue(providerType, out var url) ? url : BaseUrl;
+
     internal IEnumerable<string> AllHosts
     {
         get
         {
             if (PrimaryHost is { } primary)
                 yield return primary;
+            foreach (var url in ProtocolBaseUrls.Values)
+                if (KnownModels.ExtractHost(url) is { } protoHost)
+                    yield return protoHost;
             foreach (var extra in ExtraHosts)
                 if (!string.IsNullOrWhiteSpace(extra))
                     yield return extra.Trim().TrimEnd('.').ToLowerInvariant();
@@ -101,6 +108,61 @@ internal sealed record KnownServiceRow(
         foreach (var known in AllHosts)
             if (host == known || host.EndsWith("." + known, StringComparison.Ordinal))
                 return true;
+        return false;
+    }
+
+    internal bool MatchesEndpoint(Uri candidate, out bool exactPortMatch)
+    {
+        exactPortMatch = false;
+        var candidateHost = candidate.IdnHost.TrimEnd('.').ToLowerInvariant();
+        if (candidateHost.Length == 0)
+            return false;
+        if (Uri.TryCreate(BaseUrl, UriKind.Absolute, out var serviceUri))
+        {
+            var serviceHost = serviceUri.IdnHost.TrimEnd('.').ToLowerInvariant();
+            if (!serviceUri.IsDefaultPort)
+            {
+                if (candidateHost == serviceHost && candidate.Port == serviceUri.Port)
+                {
+                    exactPortMatch = true;
+                    return true;
+                }
+                return false;
+            }
+            if (
+                candidateHost == serviceHost
+                || candidateHost.EndsWith("." + serviceHost, StringComparison.Ordinal)
+            )
+            {
+                exactPortMatch = candidate.Port == serviceUri.Port;
+                return candidate.IsDefaultPort || candidate.Port == serviceUri.Port;
+            }
+        }
+        foreach (var url in ProtocolBaseUrls.Values)
+            if (Uri.TryCreate(url, UriKind.Absolute, out var protoUri))
+            {
+                var protoHost = protoUri.IdnHost.TrimEnd('.').ToLowerInvariant();
+                if (
+                    (
+                        candidateHost == protoHost
+                        || candidateHost.EndsWith("." + protoHost, StringComparison.Ordinal)
+                    ) && (protoUri.IsDefaultPort ? candidate.IsDefaultPort : candidate.Port == protoUri.Port)
+                )
+                {
+                    exactPortMatch = candidate.Port == protoUri.Port;
+                    return true;
+                }
+            }
+        foreach (var extra in ExtraHosts)
+        {
+            var host = extra.Trim().TrimEnd('.').ToLowerInvariant();
+            if (
+                host.Length > 0
+                && (candidateHost == host || candidateHost.EndsWith("." + host, StringComparison.Ordinal))
+                && candidate.IsDefaultPort
+            )
+                return true;
+        }
         return false;
     }
 
@@ -138,6 +200,13 @@ internal sealed record KnownServiceRow(
                 RecommendedModels.Select(m => (JsonNode?)JsonValue.Create(m)).ToArray()
             ),
         };
+        if (ProtocolBaseUrls.Count > 0)
+        {
+            var urls = new JsonObject();
+            foreach (var (protocol, url) in ProtocolBaseUrls)
+                urls[protocol] = url;
+            result["protocolBaseUrls"] = urls;
+        }
         if (KeyUrl is not null)
             result["keyUrl"] = KeyUrl;
         if (ExtraHosts.Length > 0)
@@ -347,6 +416,25 @@ internal sealed partial class KnownModels
                         throw new InvalidDataException(
                             $"Known service {id} has unsupported protocol: {protocol}."
                         );
+                var protocolBaseUrls = new Dictionary<string, string>(StringComparer.Ordinal);
+                if (svc["protocolBaseUrls"] is JsonObject protoUrls)
+                    foreach (var (proto, urlNode) in protoUrls)
+                    {
+                        if (!SetupProviderRequests.IsSupportedProviderType(proto))
+                            throw new InvalidDataException(
+                                $"Known service {id} has unsupported protocolBaseUrls key: {proto}."
+                            );
+                        var protoUrl =
+                            SessionWait.Text(urlNode)?.Trim()
+                            ?? throw new InvalidDataException(
+                                $"Known service {id}.protocolBaseUrls.{proto} must be a nonempty string."
+                            );
+                        if (protoUrl.Length == 0)
+                            throw new InvalidDataException(
+                                $"Known service {id}.protocolBaseUrls.{proto} must be a nonempty string."
+                            );
+                        protocolBaseUrls[proto] = protoUrl;
+                    }
                 var row = new KnownServiceRow(
                     Id: id,
                     Name: RequiredText(svc, "name", $"service.{id}.name"),
@@ -355,6 +443,7 @@ internal sealed partial class KnownModels
                     ExtraHosts: StringArray(svc["extraHosts"]),
                     ProviderType: providerType,
                     Protocols: protocols,
+                    ProtocolBaseUrls: protocolBaseUrls,
                     RequiresKey: BoolValue(svc["requiresKey"]) ?? true,
                     KeyPrefix: StringArray(svc["keyPrefix"]),
                     KeyUrl: HostModels.Text(svc, "keyUrl"),
@@ -415,17 +504,23 @@ internal sealed partial class KnownModels
                     );
                 var name = HostModels.Text(item, "name") ?? id;
                 var familyId = HostModels.Text(item, "family");
-                KnownFamilyRow? matchedFamily = null;
-                if (familyId is not null)
-                    familiesById.TryGetValue(familyId, out matchedFamily);
-                matchedFamily ??= families.FirstOrDefault(f => f.Matcher.IsMatch(id));
+                // Match overlay families strictly by version-bounded regex on the model ID,
+                // never by the raw family metadata string from models.dev, so older models do
+                // not inherit capabilities (like perMessageEffort) they do not support.
+                var matchedFamily = families.FirstOrDefault(f => f.Matcher.IsMatch(id));
 
-                var rawSettings = ParseSettings(
+                var effectiveSettings = ParseSettings(
                     item["settings"] as JsonObject ?? new JsonObject(),
                     $"model.{id}.settings"
                 );
-                // Inherit family-only defaults (such as perMessageEffort) under the model's own settings.
-                var effectiveSettings = rawSettings.MergeOver(matchedFamily?.Settings);
+                if (
+                    effectiveSettings.PerMessageEffort is null
+                    && matchedFamily?.Settings.PerMessageEffort is bool familyPerMessage
+                )
+                    effectiveSettings = effectiveSettings with
+                    {
+                        PerMessageEffort = familyPerMessage,
+                    };
                 if (overridesById.TryGetValue(id, out var modelOverride))
                 {
                     if (modelOverride["settings"] is JsonObject overrideSettings)
@@ -512,14 +607,27 @@ internal sealed partial class KnownModels
 
     internal KnownServiceRow? MatchServiceByBaseUrl(string? baseUrl)
     {
-        var host = ExtractHost(baseUrl);
-        if (host is null)
+        if (!Uri.TryCreate(baseUrl ?? "", UriKind.Absolute, out var candidate))
             return null;
-        return Services.FirstOrDefault(service => service.MatchesHost(host));
+        KnownServiceRow? fallback = null;
+        foreach (var service in Services)
+        {
+            if (!service.MatchesEndpoint(candidate, out var exactPort))
+                continue;
+            if (exactPort)
+                return service;
+            fallback ??= service;
+        }
+        return fallback;
     }
 
-    internal bool RequiresKeyForBaseUrl(string? baseUrl) =>
-        MatchServiceByBaseUrl(baseUrl)?.RequiresKey == true;
+    internal bool RequiresKeyForBaseUrl(string? baseUrl)
+    {
+        var host = ExtractHost(baseUrl);
+        if (host is null)
+            return false;
+        return Services.Any(service => service.RequiresKey && service.MatchesHost(host));
+    }
 
     internal KnownModelRow? FindExact(string? modelId) =>
         !string.IsNullOrWhiteSpace(modelId)

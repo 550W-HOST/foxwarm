@@ -221,7 +221,7 @@ public sealed class KnownModelsResolutionTests
     }
 
     [Fact]
-    public void Unchanged_old_config_resolves_identically_except_for_fields_it_never_set()
+    public void Unchanged_old_config_resolves_identically_to_legacy_semantics_including_non_high_builtin_defaults()
     {
         var table = KnownModelsTests.CreateSyntheticTable();
         var root = JsonNode
@@ -252,7 +252,31 @@ public sealed class KnownModelsResolutionTests
                         },
                         {
                           "id": "synth-text"
+                        },
+                        {
+                          "id": "synth-toggle",
+                          "effort": { "allowed": ["low", "high"] }
                         }
+                      ]
+                    },
+                    "legacy-prov-effort": {
+                      "providerType": "openai-completions",
+                      "baseUrl": "https://relay.example/v1",
+                      "apiKey": "k",
+                      "effort": { "allowed": ["low", "high"] },
+                      "historyReasoningField": "invalid-when-masked",
+                      "models": [
+                        { "id": "unknown-foo", "historyReasoningField": "reasoning_content" },
+                        { "id": "synth-xhigh", "historyReasoningField": "reasoning" }
+                      ]
+                    },
+                    "legacy-null-reasoning": {
+                      "providerType": "openai-completions",
+                      "baseUrl": "https://relay.example/v1",
+                      "apiKey": "k",
+                      "historyReasoningField": null,
+                      "models": [
+                        { "id": "unknown-bar", "historyReasoningField": null }
                       ]
                     }
                   }
@@ -260,33 +284,55 @@ public sealed class KnownModelsResolutionTests
                 """
             )!
             .AsObject();
-        var withTable = HostModels.Parse(root, new JsonObject(), table);
-        var withoutTable = HostModels.Parse(root, new JsonObject(), KnownModels.Empty);
+        var catalog = HostModels.Parse(root, new JsonObject(), table);
 
-        // Every explicitly configured field on synth-pro matches pre-table resolution identically.
-        var explicitWith = withTable.Resolve("legacy/synth-pro");
-        var explicitWithout = withoutTable.Resolve("legacy/synth-pro");
-        Assert.Equal(explicitWithout.ContextLimit, explicitWith.ContextLimit);
-        Assert.Equal(explicitWithout.MaxOutput, explicitWith.MaxOutput);
-        Assert.Equal(explicitWithout.ImageInput, explicitWith.ImageInput);
-        Assert.Equal(explicitWithout.AudioInput, explicitWith.AudioInput);
-        Assert.Equal(explicitWithout.AllowedEfforts, explicitWith.AllowedEfforts);
-        Assert.Equal(explicitWithout.DefaultEffort, explicitWith.DefaultEffort);
+        // Explicit legacy model resolves identically to historical semantics.
+        var explicitLeaf = catalog.Resolve("legacy/synth-pro");
+        Assert.Equal(200000, explicitLeaf.ContextLimit);
+        Assert.Equal(32768, explicitLeaf.MaxOutput);
+        Assert.True(explicitLeaf.ImageInput);
+        Assert.False(explicitLeaf.AudioInput);
+        Assert.Equal(HostModels.Efforts, explicitLeaf.AllowedEfforts);
+        Assert.Equal("high", explicitLeaf.DefaultEffort);
+        Assert.False(explicitLeaf.Configuration[MessageEffort.Option]!.GetValue<bool>());
+        Assert.Equal(10, explicitLeaf.Configuration["pricing"]!["input"]!.GetValue<double>());
+
+        // Unset fields on synth-text gain built-in values while defaults.contextLimit/maxOutput win.
+        var sparseLeaf = catalog.Resolve("legacy/synth-text");
+        Assert.Equal(200000, sparseLeaf.ContextLimit);
+        Assert.Equal(32768, sparseLeaf.MaxOutput);
+        Assert.False(sparseLeaf.ImageInput);
+        Assert.Equal(["none", "low", "high", "max"], sparseLeaf.AllowedEfforts);
+        Assert.NotNull(sparseLeaf.Configuration["pricing"]);
+
+        // Model with built-in default "none" and user effort.allowed: [low, high] keeps loading
+        // with the historical "high" default instead of failing.
+        var toggleLeaf = catalog.Resolve("legacy/synth-toggle");
+        Assert.Equal(["low", "high"], toggleLeaf.AllowedEfforts);
+        Assert.Equal("high", toggleLeaf.DefaultEffort);
+        Assert.Equal("standard", toggleLeaf.Resolution!.Fields["effort.default"].Source);
+
+        // Provider effort.allowed: [low, high] with model whose built-in default is "xhigh", plus
+        // masked provider historyReasoningField overridden by every model, keeps loading.
+        var xhighLeaf = catalog.Resolve("legacy-prov-effort/synth-xhigh");
+        Assert.Equal(["low", "high"], xhighLeaf.AllowedEfforts);
+        Assert.Equal("high", xhighLeaf.DefaultEffort);
+        Assert.Equal("reasoning", xhighLeaf.Configuration["historyReasoningField"]!.GetValue<string>());
+
+        // Explicit null historyReasoningField falls through to standard default.
+        var nullReasonLeaf = catalog.Resolve("legacy-null-reasoning/unknown-bar");
         Assert.Equal(
-            explicitWithout.Configuration[MessageEffort.Option]!.GetValue<bool>(),
-            explicitWith.Configuration[MessageEffort.Option]!.GetValue<bool>()
-        );
-        Assert.True(
-            JsonNode.DeepEquals(explicitWithout.Configuration["pricing"], explicitWith.Configuration["pricing"])
+            "reasoning_content",
+            nullReasonLeaf.Configuration["historyReasoningField"]!.GetValue<string>()
         );
 
-        // On synth-text, unset fields gain built-in values while defaults.contextLimit/maxOutput win.
-        var sparseWith = withTable.Resolve("legacy/synth-text");
-        Assert.Equal(200000, sparseWith.ContextLimit);
-        Assert.Equal(32768, sparseWith.MaxOutput);
-        Assert.False(sparseWith.ImageInput);
-        Assert.Equal(["none", "low", "high", "max"], sparseWith.AllowedEfforts);
-        Assert.NotNull(sparseWith.Configuration["pricing"]);
+        // Explicit user contradiction (allowed without high and without built-in default) still fails.
+        var invalidAllowed = JsonNode
+            .Parse(
+                """{"providers":{"p":{"service":"alpha-svc","models":[{"id":"synth-xhigh","effort":{"allowed":["low","medium"]}}]}}}"""
+            )!
+            .AsObject();
+        Assert.Throws<InvalidDataException>(() => HostModels.Parse(invalidAllowed, new JsonObject(), table));
     }
 
     [Fact]
@@ -300,7 +346,8 @@ public sealed class KnownModelsResolutionTests
                   "providers": {
                     "a": { "service": "alpha-svc", "apiKey": "k", "models": ["synth-pro"] },
                     "a-ws": { "service": "alpha-svc", "providerType": "openai-ws", "apiKey": "k", "models": ["synth-pro"] },
-                    "b": { "service": "beta-svc", "apiKey": "k", "models": ["synth-claude-5-5"] }
+                    "b": { "service": "beta-svc", "apiKey": "k", "models": ["synth-claude-5-5"] },
+                    "g-ant": { "service": "gamma-svc", "providerType": "anthropic", "apiKey": "k", "models": ["synth-text"] }
                   }
                 }
                 """
@@ -313,6 +360,17 @@ public sealed class KnownModelsResolutionTests
         Assert.Equal("https://api.alpha.example/v1", catalog.Resolve("a-ws/synth-pro").BaseUrl);
         Assert.Equal("anthropic", catalog.Resolve("b/synth-claude-5-5").ProviderType);
         Assert.Equal("https://api.beta.example", catalog.Resolve("b/synth-claude-5-5").BaseUrl);
+        Assert.Equal("anthropic", catalog.Resolve("g-ant/synth-text").ProviderType);
+        Assert.Equal("https://api.gamma.example/anthropic", catalog.Resolve("g-ant/synth-text").BaseUrl);
+
+        // Shipped DeepSeek on anthropic protocol resolves to the documented /anthropic base URL.
+        var dsRoot = JsonNode
+            .Parse(
+                """{"providers":{"ds":{"service":"deepseek","providerType":"anthropic","apiKey":"k","models":["custom"]}}}"""
+            )!
+            .AsObject();
+        var dsCatalog = HostModels.Parse(dsRoot, new JsonObject());
+        Assert.Equal("https://api.deepseek.com/anthropic", dsCatalog.Resolve("ds/custom").BaseUrl);
 
         // Rejects service + baseUrl
         var withUrl = JsonNode.Parse("""{"providers":{"a":{"service":"alpha-svc","baseUrl":"https://other.example/v1","models":["m"]}}}""")!.AsObject();
@@ -467,5 +525,127 @@ public sealed class KnownModelsResolutionTests
         // On openai-responses, built-in historyReasoningField is ignored cleanly without error.
         var respLeaf = catalog.Resolve("alpha/synth-text");
         Assert.Null(respLeaf.Configuration["historyReasoningField"]);
+    }
+
+    [Fact]
+    public void Redundant_suggestions_are_batch_safe_handle_lone_allowed_and_defaultsShadowing_is_exact()
+    {
+        var table = KnownModelsTests.CreateSyntheticTable();
+        var root = JsonNode
+            .Parse(
+                """
+                {
+                  "defaults": {
+                    "audioInput": false,
+                    "contextLimit": 200000
+                  },
+                  "providers": {
+                    "effort-mix": {
+                      "service": "alpha-svc",
+                      "apiKey": "k",
+                      "effort": { "allowed": ["low", "medium", "high", "xhigh", "max"], "default": "high" },
+                      "models": [
+                        "synth-pro",
+                        { "id": "custom-model", "effort": { "default": "medium" } }
+                      ]
+                    },
+                    "lone-allowed": {
+                      "service": "alpha-svc",
+                      "apiKey": "k",
+                      "models": [
+                        { "id": "synth-pro", "effort": { "allowed": ["low", "medium", "high", "xhigh", "max"] } },
+                        { "id": "synth-claude-5-5", "effort": { "allowed": ["low", "medium", "high", "xhigh", "max"], "default": "medium" } }
+                      ]
+                    },
+                    "batch-ctx": {
+                      "service": "alpha-svc",
+                      "apiKey": "k",
+                      "contextLimit": 272000,
+                      "models": [
+                        "synth-pro",
+                        { "id": "unknown-model", "contextLimit": 272000 }
+                      ]
+                    }
+                  }
+                }
+                """
+            )!
+            .AsObject();
+        var catalog = HostModels.Parse(root, new JsonObject(), table);
+        var preview = ModelEffectivePreview.Build(root, catalog, table);
+        var redundant = preview["redundant"]!.AsArray().Select(n => n!.AsObject()).ToArray();
+
+        // 1. effort-mix: removing provider.effort or provider.effort.allowed would widen custom-model's
+        // allowed efforts, so neither is marked redundant (provider.effort.default = high IS safely removable).
+        Assert.DoesNotContain(
+            redundant,
+            r =>
+                r["providerKey"]!.GetValue<string>() == "effort-mix"
+                && r["scope"]!.GetValue<string>() == "provider"
+                && r["field"]!.GetValue<string>() is "effort" or "effort.allowed"
+        );
+
+        // 2. lone-allowed: lone effort.allowed matching built-in IS reported as redundant; partial effort
+        // reports only effort.allowed and keeps effort.default.
+        Assert.Contains(
+            redundant,
+            r => r["providerKey"]!.GetValue<string>() == "lone-allowed" && r["modelId"]?.GetValue<string>() == "synth-pro" && r["field"]!.GetValue<string>() == "effort"
+        );
+        Assert.Contains(
+            redundant,
+            r => r["providerKey"]!.GetValue<string>() == "lone-allowed" && r["modelId"]?.GetValue<string>() == "synth-claude-5-5" && r["field"]!.GetValue<string>() == "effort.allowed"
+        );
+        Assert.DoesNotContain(
+            redundant,
+            r => r["providerKey"]!.GetValue<string>() == "lone-allowed" && r["modelId"]?.GetValue<string>() == "synth-claude-5-5" && r["field"]!.GetValue<string>() == "effort.default"
+        );
+
+        // 3. batch-ctx: unknown-model.contextLimit is redundant, but provider.contextLimit MUST NOT
+        // also be suggested because removing both would drop unknown-model to 200000.
+        Assert.Contains(
+            redundant,
+            r => r["providerKey"]!.GetValue<string>() == "batch-ctx" && r["modelId"]?.GetValue<string>() == "unknown-model" && r["field"]!.GetValue<string>() == "contextLimit"
+        );
+        Assert.DoesNotContain(
+            redundant,
+            r => r["providerKey"]!.GetValue<string>() == "batch-ctx" && r["scope"]!.GetValue<string>() == "provider" && r["field"]!.GetValue<string>() == "contextLimit"
+        );
+
+        // 4. defaultsShadowing: both contextLimit and audioInput actually shadow built-ins on alpha-svc/synth-pro.
+        var shadowing = preview["defaultsShadowing"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray();
+        Assert.Contains("contextLimit", shadowing);
+        Assert.Contains("audioInput", shadowing);
+
+        // On a provider whose models have no built-in audioInput: true (or on a relay where audioInput
+        // is endpoint-gated), defaults.audioInput must NOT be reported in defaultsShadowing.
+        var noAudioShadowRoot = JsonNode
+            .Parse(
+                """
+                {
+                  "defaults": { "audioInput": false },
+                  "providers": {
+                    "relay": {
+                      "providerType": "openai-responses",
+                      "baseUrl": "https://relay.example/v1",
+                      "apiKey": "k",
+                      "models": ["synth-pro"]
+                    },
+                    "beta": {
+                      "service": "beta-svc",
+                      "apiKey": "k",
+                      "models": ["synth-claude-5-5"]
+                    }
+                  }
+                }
+                """
+            )!
+            .AsObject();
+        var noAudioShadowCatalog = HostModels.Parse(noAudioShadowRoot, new JsonObject(), table);
+        var noAudioShadowPreview = ModelEffectivePreview.Build(
+            noAudioShadowRoot,
+            noAudioShadowCatalog,
+            table
+        );
+        Assert.Empty(noAudioShadowPreview["defaultsShadowing"]!.AsArray());
     }
 }

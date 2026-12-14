@@ -4,13 +4,15 @@
 # Known models need only their ID. Context window, max output, reasoning effort
 # levels, image and audio input, and list prices come from Foxwarm's built-in
 # model information, and anything written here wins over it, field by field.
+# Note: `service:` requires a Foxwarm version with built-in service rows; if
+# downgrading to an older version, restore explicit `providerType` and `baseUrl`.
 
 default: openai/gpt-6.3-astra
 
 providers:
   openai:
     service: openai                # base URL and API type of the official service
-    apiKey: your-openai-key        # Setup stores keys as secrets: ${secret:openai-key}
+    apiKey: your-openai-key        # or reference a stored secret: ${secret:openai-key}
     models: [gpt-6.3-astra, gpt-6.2-sol, gpt-6.1-terra, gpt-6-luna]
 
   anthropic:

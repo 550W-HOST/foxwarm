@@ -44,7 +44,8 @@ public sealed class SetupModelsRoutesTests
     public async Task Services_effective_list_and_models_routes_expose_builtin_knowledge_and_redact_secrets()
     {
         var sampleRow = KnownModels.Default.Models.First(row =>
-            KnownModels.Default.FindService(row.Service)?.Supports.Length > 0
+            (row.Settings.PerMessageEffort == true || row.Settings.AudioInput == true)
+            && KnownModels.Default.FindService(row.Service)?.Supports.Length > 0
         );
         var sampleService = KnownModels.Default.FindService(sampleRow.Service)!;
         var secretValue = "sk-super-secret-do-not-echo-9999";
@@ -210,5 +211,53 @@ public sealed class SetupModelsRoutesTests
             HttpStatusCode.Forbidden,
             (await scopedClient.PostAsJsonAsync("/api/setup/models/effective", new { yaml = draftYaml })).StatusCode
         );
+
+        // 7. /api/setup/models/effective strips userinfo, query parameters and fragments from baseUrl.
+        var credUrlYaml = """
+            providers:
+              custom:
+                providerType: openai-responses
+                baseUrl: https://user:url-secret-pass@relay.example:8443/v1?key=url-query-secret#frag
+                apiKey: draft-only-key-42
+                models: [unlisted-custom-model]
+            """;
+        var credResponse = await client.PostAsJsonAsync(
+            "/api/setup/models/effective",
+            new { yaml = credUrlYaml }
+        );
+        Assert.Equal(HttpStatusCode.OK, credResponse.StatusCode);
+        var credRaw = await credResponse.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("url-secret-pass", credRaw, StringComparison.Ordinal);
+        Assert.DoesNotContain("url-query-secret", credRaw, StringComparison.Ordinal);
+        Assert.DoesNotContain("draft-only-key-42", credRaw, StringComparison.Ordinal);
+        var credBody = JsonNode.Parse(credRaw)!.AsObject();
+        Assert.Equal(
+            "https://relay.example:8443/v1",
+            credBody["providers"]!["custom"]!["baseUrl"]!.GetValue<string>()
+        );
+
+        // 8. Structured POST /api/setup/models round-trips a service: provider returned by Diagnostics.
+        var statusResponse = await client.GetAsync("/api/setup/status");
+        Assert.Equal(HttpStatusCode.OK, statusResponse.StatusCode);
+        var statusBody = JsonNode.Parse(await statusResponse.Content.ReadAsStringAsync())!.AsObject();
+        var diagProviders = statusBody["models"]!["providers"]!.AsArray();
+        var mainDraft = diagProviders.Select(n => n!.AsObject()).Single(p => p["id"]!.GetValue<string>() == "main");
+        Assert.Equal(sampleService.Id, mainDraft["service"]!.GetValue<string>());
+        Assert.Equal("", mainDraft["baseUrl"]!.GetValue<string>());
+
+        var roundTripBody = new JsonObject
+        {
+            ["defaultModel"] = statusBody["models"]!["defaultModel"]?.DeepClone(),
+            ["providers"] = diagProviders.DeepClone(),
+        };
+        var saveResponse = await client.PostAsync(
+            "/api/setup/models",
+            new StringContent(roundTripBody.ToJsonString(), Encoding.UTF8, "application/json")
+        );
+        Assert.Equal(HttpStatusCode.OK, saveResponse.StatusCode);
+        var savedYaml = await File.ReadAllTextAsync(Path.Combine(temp.Path, "state", "models.yaml"));
+        var savedDoc = ConfigurationYaml.Parse(savedYaml, "models config");
+        Assert.Equal(sampleService.Id, savedDoc["providers"]!["main"]!["service"]!.GetValue<string>());
+        Assert.Null(savedDoc["providers"]!["main"]!["baseUrl"]);
     }
 }

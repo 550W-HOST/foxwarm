@@ -257,13 +257,16 @@ internal sealed partial class ModelConfiguration
     internal JsonObject PreviewEffective(string raw)
     {
         var rawRoot = ConfigurationYaml.Parse(raw, "models config");
+        JsonObject resolvedRoot;
+        JsonObject resolvedApp;
         HostModels catalog;
         lock (gate)
         {
             var savedLocked = resolvedWhileLocked;
             try
             {
-                var (resolvedRoot, resolvedApp, missing) = ResolveModelSecrets(rawRoot);
+                IReadOnlyDictionary<string, IReadOnlyList<string>> missing;
+                (resolvedRoot, resolvedApp, missing) = ResolveModelSecrets(rawRoot);
                 catalog = HostModels.Parse(resolvedRoot, resolvedApp);
                 catalog.MissingSecrets = missing;
             }
@@ -272,7 +275,12 @@ internal sealed partial class ModelConfiguration
                 resolvedWhileLocked = savedLocked;
             }
         }
-        return ModelEffectivePreview.Build(rawRoot, catalog);
+        return ModelEffectivePreview.Build(
+            rawRoot,
+            catalog,
+            resolvedRoot: resolvedRoot,
+            resolvedApp: resolvedApp
+        );
     }
 
     private static object? JsonNodeToObject(JsonNode? node)
@@ -415,39 +423,38 @@ internal sealed partial class ModelConfiguration
                             ? new JsonArray(config["model"]!.DeepClone())
                             : new JsonArray()
                     );
-                drafts.Add(
-                    new JsonObject
-                    {
-                        ["id"] = key,
-                        ["providerType"] = type,
-                        ["isVirtual"] = virtualModel,
-                        ["baseUrl"] =
-                            config["baseUrl"]?.DeepClone()
-                            ?? JsonValue.Create(declaredService?.BaseUrl ?? ""),
-                        ["apiKey"] = secret,
-                        ["models"] = string.Join(
-                            "\n",
-                            members
-                                .Select(member =>
-                                    SessionWait.Text(member) ?? SessionWait.Text(member?["id"])
-                                )
-                                .Where(id => !string.IsNullOrWhiteSpace(id))
-                        ),
-                        ["targets"] = config["targets"] is JsonArray targets
-                            ? targets.DeepClone()
-                            : new JsonArray(),
-                        ["failureThreshold"] =
-                            config["failureThreshold"]?.DeepClone()
-                            ?? (type == "failover" ? JsonValue.Create(5) : null),
-                        ["cooldownMs"] =
-                            config["cooldownMs"]?.DeepClone()
-                            ?? (type == "failover" ? JsonValue.Create(600000) : null),
-                        ["defaultModel"] =
-                            defaultModel?.StartsWith(key + "/", StringComparison.Ordinal) == true
-                                ? defaultModel[(key.Length + 1)..]
-                                : "",
-                    }
-                );
+                var draftEntry = new JsonObject
+                {
+                    ["id"] = key,
+                    ["providerType"] = type,
+                    ["isVirtual"] = virtualModel,
+                    ["baseUrl"] = config["baseUrl"]?.DeepClone() ?? JsonValue.Create(""),
+                    ["apiKey"] = secret,
+                    ["models"] = string.Join(
+                        "\n",
+                        members
+                            .Select(member =>
+                                SessionWait.Text(member) ?? SessionWait.Text(member?["id"])
+                            )
+                            .Where(id => !string.IsNullOrWhiteSpace(id))
+                    ),
+                    ["targets"] = config["targets"] is JsonArray targets
+                        ? targets.DeepClone()
+                        : new JsonArray(),
+                    ["failureThreshold"] =
+                        config["failureThreshold"]?.DeepClone()
+                        ?? (type == "failover" ? JsonValue.Create(5) : null),
+                    ["cooldownMs"] =
+                        config["cooldownMs"]?.DeepClone()
+                        ?? (type == "failover" ? JsonValue.Create(600000) : null),
+                    ["defaultModel"] =
+                        defaultModel?.StartsWith(key + "/", StringComparison.Ordinal) == true
+                            ? defaultModel[(key.Length + 1)..]
+                            : "",
+                };
+                if (HostModels.Text(config, "service") is { } serviceName)
+                    draftEntry["service"] = serviceName;
+                drafts.Add(draftEntry);
             }
             return new JsonObject
             {

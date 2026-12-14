@@ -341,6 +341,30 @@ function restrictProviderFields(providerType: string, fields: string[]) {
   }
 }
 
+const SERVICE_PROTOCOL_GROUPS: ReadonlyArray<{ services: readonly string[]; protocols: readonly string[] }> = [
+  { services: ['openai'], protocols: ['openai', 'openai-responses', 'openai-ws', 'openai-completions'] },
+  { services: ['anthropic', 'minimax'], protocols: ['anthropic'] },
+  { services: ['deepseek'], protocols: ['openai-completions', 'anthropic'] },
+  { services: ['xai'], protocols: ['openai', 'openai-responses', 'openai-completions'] },
+  { services: ['google', 'openrouter', 'kimi', 'zhipu', 'qwen', 'mistral', 'groq', 'ollama', 'lmstudio'], protocols: ['openai-completions'] },
+]
+
+const serviceProtocolRules = SERVICE_PROTOCOL_GROUPS.map(({ services, protocols }) => {
+  const allowedWithEmpty = [...protocols, '']
+  return {
+    if: {
+      required: ['service'],
+      properties: { service: { enum: services } },
+    },
+    then: {
+      properties: {
+        providerType: { anyOf: [{ enum: allowedWithEmpty }, { type: 'null' }, { const: false }] },
+        provider: { anyOf: [{ enum: allowedWithEmpty }, { type: 'null' }, { const: false }] },
+      },
+    },
+  }
+})
+
 const providerObjectEntry = {
   type: 'object',
   additionalProperties: true,
@@ -388,6 +412,7 @@ const providerObjectEntry = {
       if: { required: ['service'] },
       then: { not: { required: ['baseUrl'] } },
     },
+    ...serviceProtocolRules,
     {
       if: effectiveProviderTypeIs('session-hash'),
       then: {

@@ -37,7 +37,7 @@ internal sealed partial class HostModels
                 ? "openai"
             : null;
         var url =
-            spec.DeclaredService?.BaseUrl
+            spec.DeclaredService?.ResolveBaseUrl(type)
             ?? Text(provider, "baseUrl")
             ?? (family is null ? null : Text(llm, family + "BaseUrl"))
             ?? (
@@ -390,13 +390,6 @@ internal sealed partial class HostModels
             );
         if (type == "openai-completions")
         {
-            foreach (var scope in new[] { provider, model })
-                if (
-                    scope?.ContainsKey("historyReasoningField") == true
-                    && SessionWait.Text(scope["historyReasoningField"])
-                        is not ("reasoning_content" or "reasoning")
-                )
-                    throw new InvalidDataException("Invalid historyReasoningField.");
             var builtinReasoningNode =
                 builtin?.HistoryReasoningField is { } bReason
                     ? JsonValue.Create(bReason)
@@ -407,6 +400,8 @@ internal sealed partial class HostModels
                 (builtinReasoningNode, builtinSource ?? "builtin"),
                 (JsonValue.Create("reasoning_content"), "standard")
             );
+            if (SessionWait.Text(reasonPick.Value) is not ("reasoning_content" or "reasoning"))
+                throw new InvalidDataException("Invalid historyReasoningField.");
             config["historyReasoningField"] = reasonPick.Value.DeepClone();
             fields["historyReasoningField"] = new ResolvedFieldProvenance(
                 reasonPick.Value,
@@ -572,9 +567,14 @@ internal sealed partial class HostModels
         var baseDefaultSource = builtinEffort is not null ? (builtinSource ?? "builtin") : "standard";
 
         // Validate provider's own effort consistency even if model overrides it later.
+        // When provider writes `allowed` without `default`, fall back to legacy "high" if the
+        // built-in default (e.g. "none" or "xhigh") is outside the user's allowed list, so
+        // existing files keep loading.
         if (prov.Allowed is not null)
         {
-            var provDefault = prov.Default ?? baseDefault;
+            var provDefault =
+                prov.Default
+                ?? (prov.Allowed.Contains(baseDefault) ? baseDefault : "high");
             if (!prov.Allowed.Contains(provDefault))
                 throw new InvalidDataException("effort.default must be in allowed.");
         }
@@ -622,6 +622,19 @@ internal sealed partial class HostModels
             defaultSource = "provider";
             defaultFallbackValue = JsonValue.Create(baseDefault);
             defaultFallbackSource = baseDefaultSource;
+        }
+        else if (
+            (mod.Allowed is not null || prov.Allowed is not null)
+            && !effectiveAllowed.Contains(baseDefault)
+        )
+        {
+            // Legacy compatibility: user set effort.allowed without effort.default, and the
+            // built-in default is outside their allowed list; fall back to the historical "high"
+            // default so previously valid files keep loading.
+            effectiveDefault = "high";
+            defaultSource = "standard";
+            defaultFallbackValue = null;
+            defaultFallbackSource = null;
         }
         else
         {

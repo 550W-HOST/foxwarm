@@ -89,6 +89,58 @@ public sealed class KnownModelsTests
                         },
                         "historyReasoningField": "reasoning"
                       }
+                    },
+                    {
+                      "id": "synth-5-pro",
+                      "service": "alpha-svc",
+                      "name": "Synth 5 Pro",
+                      "family": "synth-pro",
+                      "released": "2026-06-15",
+                      "window": 512000,
+                      "outputLimit": 64000,
+                      "settings": {
+                        "contextLimit": 200000,
+                        "maxOutput": 64000,
+                        "imageInput": true,
+                        "effort": {
+                          "allowed": ["none", "low", "medium", "high", "xhigh", "max"],
+                          "default": "high"
+                        }
+                      }
+                    },
+                    {
+                      "id": "synth-xhigh",
+                      "service": "gamma-svc",
+                      "name": "Synth XHigh",
+                      "released": "2026-08-20",
+                      "window": 1000000,
+                      "outputLimit": 128000,
+                      "settings": {
+                        "contextLimit": 400000,
+                        "maxOutput": 128000,
+                        "imageInput": true,
+                        "effort": {
+                          "allowed": ["none", "low", "medium", "xhigh"],
+                          "default": "xhigh"
+                        }
+                      }
+                    },
+                    {
+                      "id": "synth-toggle",
+                      "service": "gamma-svc",
+                      "name": "Synth Toggle",
+                      "released": "2026-07-01",
+                      "window": 1000000,
+                      "outputLimit": 128000,
+                      "settings": {
+                        "contextLimit": 256000,
+                        "maxOutput": 128000,
+                        "imageInput": true,
+                        "effort": {
+                          "allowed": ["none"],
+                          "default": "none"
+                        }
+                      }
                     }
                   ]
                 }
@@ -127,6 +179,9 @@ public sealed class KnownModelsTests
                       "name": "Gamma",
                       "group": "more",
                       "baseUrl": "https://api.gamma.example/v1",
+                      "protocolBaseUrls": {
+                        "anthropic": "https://api.gamma.example/anthropic"
+                      },
                       "extraHosts": ["cn.gamma.example"],
                       "providerType": "openai-completions",
                       "protocols": ["openai-completions", "anthropic"],
@@ -134,10 +189,20 @@ public sealed class KnownModelsTests
                       "listModels": true,
                       "supports": []
                     },
-                    "local-svc": {
-                      "name": "Local",
+                    "local-a": {
+                      "name": "Local A",
                       "group": "local",
                       "baseUrl": "http://localhost:11434/v1",
+                      "providerType": "openai-completions",
+                      "protocols": ["openai-completions"],
+                      "requiresKey": false,
+                      "listModels": true,
+                      "supports": []
+                    },
+                    "local-b": {
+                      "name": "Local B",
+                      "group": "local",
+                      "baseUrl": "http://localhost:1234/v1",
                       "providerType": "openai-completions",
                       "protocols": ["openai-completions"],
                       "requiresKey": false,
@@ -149,7 +214,7 @@ public sealed class KnownModelsTests
                     {
                       "id": "synth-pro",
                       "name": "Synth Pro",
-                      "match": "^synth-(\\d+-)?pro$",
+                      "match": "^synth-(([6-9]|[1-9]\\d+)-)?pro$",
                       "recommendedProtocol": "openai-responses",
                       "settings": {
                         "imageInput": true,
@@ -382,5 +447,66 @@ public sealed class KnownModelsTests
         Assert.Equal(200000, unknownLeaf.ContextLimit);
         Assert.Equal(32768, unknownLeaf.MaxOutput);
         Assert.Equal(HostModels.Efforts, unknownLeaf.AllowedEfforts);
+    }
+
+    [Fact]
+    public void Exact_older_model_row_does_not_inherit_perMessageEffort_from_family_metadata()
+    {
+        var table = CreateSyntheticTable();
+        // synth-5-pro carries raw family: "synth-pro", but fails the version-bounded regex >= 6.
+        var olderRow = table.FindExact("synth-5-pro");
+        Assert.NotNull(olderRow);
+        Assert.NotEqual(true, olderRow.Settings.PerMessageEffort);
+
+        var currentRow = table.FindExact("synth-pro");
+        Assert.NotNull(currentRow);
+        Assert.True(currentRow.Settings.PerMessageEffort);
+
+        // On the shipped table, every exact row with perMessageEffort enabled must match a
+        // version-bounded family regex, and older out-of-table / variant models must not match.
+        foreach (var row in KnownModels.Default.Models)
+            if (row.Settings.PerMessageEffort == true)
+                Assert.NotNull(KnownModels.Default.MatchFamily(row.Id));
+
+        foreach (
+            var nonMatching in new[]
+            {
+                "claude-opus-4-6",
+                "claude-sonnet-4-5-20250929",
+                "gemini-4-neon-fast",
+                "gemini-4-neon-high",
+                "gemini-3.1-flash-image",
+            }
+        )
+        {
+            var match = KnownModels.Default.Match(nonMatching);
+            Assert.Equal("none", match.Step);
+            Assert.Null(match.Model);
+            Assert.Null(match.Family);
+        }
+
+        // Older exact rows in shipped table (gpt-5.6-*, claude-sonnet-5, claude-fable-5) keep
+        // perMessageEffort off.
+        foreach (
+            var row in KnownModels.Default.Models.Where(r =>
+                r.Id.StartsWith("gpt-5.", StringComparison.Ordinal)
+                || r.Id is "claude-sonnet-5" or "claude-fable-5"
+            )
+        )
+            Assert.NotEqual(true, row.Settings.PerMessageEffort);
+    }
+
+    [Fact]
+    public void MatchServiceByBaseUrl_distinguishes_ports_on_shared_hosts()
+    {
+        var table = CreateSyntheticTable();
+        Assert.Equal("local-a", table.MatchServiceByBaseUrl("http://localhost:11434/v1")?.Id);
+        Assert.Equal("local-b", table.MatchServiceByBaseUrl("http://localhost:1234/v1")?.Id);
+        Assert.Null(table.MatchServiceByBaseUrl("http://localhost:8080/v1"));
+
+        // Shipped Ollama vs LM Studio on localhost:
+        Assert.Equal("ollama", KnownModels.Default.MatchServiceByBaseUrl("http://localhost:11434/v1")?.Id);
+        Assert.Equal("lmstudio", KnownModels.Default.MatchServiceByBaseUrl("http://localhost:1234/v1")?.Id);
+        Assert.Null(KnownModels.Default.MatchServiceByBaseUrl("http://localhost:9999/v1"));
     }
 }

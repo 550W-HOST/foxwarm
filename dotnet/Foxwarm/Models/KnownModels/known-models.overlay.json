@@ -69,6 +69,9 @@
       "name": "DeepSeek",
       "group": "popular",
       "baseUrl": "https://api.deepseek.com",
+      "protocolBaseUrls": {
+        "anthropic": "https://api.deepseek.com/anthropic"
+      },
       "providerType": "openai-completions",
       "protocols": [
         "openai-completions",
@@ -255,7 +258,7 @@
     {
       "id": "gpt-astra",
       "name": "GPT Astra",
-      "match": "^gpt-\\d+(\\.\\d+)?-astra$",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-astra$",
       "recommendedProtocol": "openai-responses",
       "settings": {
         "imageInput": true,
@@ -269,7 +272,7 @@
     {
       "id": "gpt-sol",
       "name": "GPT Sol",
-      "match": "^gpt-\\d+(\\.\\d+)?-sol$",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-sol$",
       "recommendedProtocol": "openai-responses",
       "settings": {
         "imageInput": true,
@@ -283,7 +286,7 @@
     {
       "id": "gpt-terra",
       "name": "GPT Terra",
-      "match": "^gpt-\\d+(\\.\\d+)?-terra$",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-terra$",
       "recommendedProtocol": "openai-responses",
       "settings": {
         "imageInput": true,
@@ -297,7 +300,7 @@
     {
       "id": "gpt-luna",
       "name": "GPT Luna",
-      "match": "^gpt-\\d+(\\.\\d+)?-luna$",
+      "match": "^gpt-([6-9]|[1-9]\\d+)(\\.\\d+)?-luna$",
       "recommendedProtocol": "openai-responses",
       "settings": {
         "imageInput": true,
@@ -311,7 +314,7 @@
     {
       "id": "claude-opus",
       "name": "Claude Opus",
-      "match": "^claude-opus-\\d+([-\\.]\\d+)?$",
+      "match": "^claude-opus-([5-9]|[1-9]\\d+)([-\\.]\\d+)?$",
       "recommendedProtocol": "anthropic",
       "settings": {
         "imageInput": true,
@@ -325,7 +328,7 @@
     {
       "id": "claude-sonnet",
       "name": "Claude Sonnet",
-      "match": "^claude-sonnet-\\d+([-\\.]\\d+)?$",
+      "match": "^claude-sonnet-(5[-\\.]([5-9]|[1-9]\\d+)|([6-9]|[1-9]\\d+)([-\\.]\\d+)?)$",
       "recommendedProtocol": "anthropic",
       "settings": {
         "imageInput": true,
@@ -339,7 +342,7 @@
     {
       "id": "claude-fable",
       "name": "Claude Fable",
-      "match": "^claude-fable-\\d+([-\\.]\\d+)?$",
+      "match": "^claude-fable-(5[-\\.][1-9]\\d*|([6-9]|[1-9]\\d+)([-\\.]\\d+)?)$",
       "recommendedProtocol": "anthropic",
       "settings": {
         "imageInput": true,
@@ -353,7 +356,7 @@
     {
       "id": "claude-haiku",
       "name": "Claude Haiku",
-      "match": "^claude-haiku-\\d+([-\\.]\\d+)?$",
+      "match": "^claude-haiku-([5-9]|[1-9]\\d+)([-\\.]\\d+)?$",
       "recommendedProtocol": "anthropic",
       "settings": {
         "imageInput": true,
@@ -364,9 +367,22 @@
       }
     },
     {
-      "id": "gemini",
+      "id": "gemini-flash",
+      "name": "Gemini Flash",
+      "match": "^gemini-\\d+(\\.\\d+)?-flash(-lite)?$",
+      "recommendedProtocol": "openai-completions",
+      "settings": {
+        "imageInput": true,
+        "effort": {
+          "allowed": ["low", "medium", "high"],
+          "default": "high"
+        }
+      }
+    },
+    {
+      "id": "gemini-pro",
       "name": "Gemini",
-      "match": "^gemini-\\d+(\\.\\d+)?-[a-z0-9-]+$",
+      "match": "^gemini-\\d+(\\.\\d+)?-(pro|neon|hydrogen|carbon)$",
       "recommendedProtocol": "openai-completions",
       "settings": {
         "imageInput": true,
