@@ -172,6 +172,16 @@
       "valid": false
     },
     {
+      "name": "session-agent",
+      "yaml": "version: 1\nrules:\n  - match:\n      agent: worker\n      tool: { source: builtin, name: recall }\n      args: { sessionId: { session: { agent: coordinator } } }\n    action: allow\n  - op: history.read\n    targetSession: { session: { agent: coordinator, sameAgent: true } }\n    action: deny\n",
+      "valid": true
+    },
+    {
+      "name": "session-agent-not-a-name",
+      "yaml": "version: 1\nrules:\n  - tool: { source: builtin, name: recall }\n    args: { sessionId: { session: { agent: 'a/b' } } }\n    action: allow\n",
+      "valid": false
+    },
+    {
       "name": "operation-target-two-forms",
       "yaml": "version: 1\nrules:\n  - op: session.view\n    targetSession: {id: a, session: {self: true}}\n    action: deny\n",
       "valid": false

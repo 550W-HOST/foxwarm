@@ -115,11 +115,16 @@ internal sealed partial class SessionManager
         }
         else if (family == "recall")
         {
+            // An Agent-wide search, of this Agent or one named by agentName, has no Session
+            // target: a same-Agent Session rule never matches it.
             if (
                 requested is null
                 && SessionWait.Text(request.Args["vector_query"]) is string vector
                 && SessionGoal.Trim(vector).Length > 0
-                && SessionWait.Text(request.Args["scope"]) != "current-session"
+                && (
+                    SessionWait.Text(request.Args["scope"]) != "current-session"
+                    || request.Args.ContainsKey("agentName")
+                )
             )
                 return request with { SourceParent = parent };
             requested ??= owner.Id;

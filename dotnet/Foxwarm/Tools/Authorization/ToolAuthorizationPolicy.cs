@@ -431,7 +431,7 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
         Fields(wrapper, "session");
         if (wrapper["session"] is not JsonObject match || match.Count == 0)
             throw new InvalidDataException("Invalid Session-target matcher.");
-        Fields(match, "self", "sameAgent", "relation");
+        Fields(match, "self", "sameAgent", "agent", "relation");
         var result = new JsonObject();
         foreach (var key in new[] { "self", "sameAgent" })
             if (match.ContainsKey(key))
@@ -440,6 +440,16 @@ internal sealed record ToolAuthorizationPolicy(JsonObject Value)
                     throw new InvalidDataException("Session-target condition must be true.");
                 result[key] = true;
             }
+        // A Session whose current canonical Agent is the named one.
+        if (match.ContainsKey("agent"))
+        {
+            if (
+                SessionWait.Text(match["agent"]) is not string agent
+                || !SessionIdentity.IsValidAgent(agent)
+            )
+                throw new InvalidDataException("Session-target agent must be an Agent name.");
+            result["agent"] = agent;
+        }
         if (match.ContainsKey("relation"))
         {
             var relations = match["relation"] is JsonArray values

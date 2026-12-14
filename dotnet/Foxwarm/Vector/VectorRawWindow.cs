@@ -208,7 +208,9 @@ internal static class VectorRawWindow
         IReadOnlyList<ArchiveMessageRecord> records,
         string query,
         string? chunk,
-        JsonObject? filters = null
+        JsonObject? filters = null,
+        // The Session the records come from, so drill-down hints open it, not the caller's.
+        string? sessionId = null
     )
     {
         if (records.Count == 0)
@@ -298,7 +300,7 @@ internal static class VectorRawWindow
                             : ""
                     )
                     + ". Inspect exact source with "
-                    + string.Join("; ", shown.Select(seq => CtlCommandText.For("recall", new JsonObject { ["target"] = $"msg#{seq}" })))
+                    + string.Join("; ", shown.Select(seq => CtlCommandText.For("recall", new JsonObject { ["sessionId"] = sessionId, ["target"] = $"msg#{seq}" })))
                     + "."
             );
         }

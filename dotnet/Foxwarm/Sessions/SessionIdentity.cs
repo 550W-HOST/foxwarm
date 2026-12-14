@@ -32,6 +32,9 @@ public static partial class SessionIdentity
         return slash < 0 ? "main" : id[..slash];
     }
 
+    public static bool IsValidAgent(string? agent) =>
+        agent is not null && AgentName().IsMatch(agent);
+
     public static string Build(string agent, string sessionName)
     {
         if (

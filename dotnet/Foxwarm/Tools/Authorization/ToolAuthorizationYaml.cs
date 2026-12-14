@@ -276,7 +276,7 @@ internal static class ToolAuthorizationYaml
                 ],
                 Shape.Tool => ["source", "server", "name"],
                 Shape.Path => ["arg", "allWithin", "anyNotWithin"],
-                Shape.Session => ["self", "sameAgent", "relation"],
+                Shape.Session => ["self", "sameAgent", "agent", "relation"],
                 Shape.Agent => ["sameAgent"],
                 Shape.Task => ["owned"],
                 Shape.Node => ["current", "provider", "exact"],

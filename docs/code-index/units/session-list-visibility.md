@@ -38,7 +38,7 @@ A probe's result depends on a few facts about the target:
 
 - whether it is the caller's parent (`SourceParent`);
 - whether its canonical parent is the caller;
-- whether it belongs to the caller's Agent;
+- whether it belongs to the caller's Agent, or to an Agent a Session condition names (`session: {agent: X}`);
 - which of its spellings (canonical ID, aliases, and for `send_to_session` the `<parent>`/`<main>` references) a rule names as a scalar literal on `sessionId` or `ownerSessionId`.
 
 Caller selectors are constant. These builtins have no Node or path facts. Relationship and existence matchers behave alike for every spelling no rule names.
@@ -49,7 +49,7 @@ Caller selectors are constant. These builtins have no Node or path facts. Relati
 2. Classifies each row in O(1).
 3. Memoizes the probe result per class.
 
-Operation rules compare the canonical ID instead of a spelling. Their `targetSession.id` and `parent.id` literals join the literal set and the explicit set; a row whose canonical ID one names, or that matches a different subset of their `*` patterns than an unnamed ID does, is classified with its own ID as the representative target. With any such pattern the unrelated rows are no longer one class: `Broad` holds, `Covers` does not, and per-Agent counts check each row.
+Operation rules compare the canonical ID instead of a spelling. Their `targetSession.id` and `parent.id` literals join the literal set and the explicit set; a row whose canonical ID one names, or that matches a different subset of their `*` patterns than an unnamed ID does, is classified with its own ID as the representative target. [2026-12-14] A Session condition `session: {agent: X}` (on `sessionId`/`ownerSessionId` arguments or an operation rule's `targetSession`/`parent`) makes X's rows their own Agent class instead of the shared other-Agent class; `Broad`, `Covers` and per-Agent counts iterate that class like the caller's Agent. With any such pattern the unrelated rows are no longer one class: `Broad` holds, `Covers` does not, and per-Agent counts check each row.
 
 The constructor `memoize: false` mode evaluates every row with its real `AuthorizationTarget`, and tests compare the two modes, including over operation-rule IDs and patterns.
 

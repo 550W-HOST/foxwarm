@@ -500,7 +500,10 @@ internal sealed partial record OperationPlan(
                 case "agent-scope":
                     return Text("sessionId") is null
                         && Text("vector_query") is not null
-                        && SessionWait.Text(args["scope"]) != "current-session";
+                        && (
+                            SessionWait.Text(args["scope"]) != "current-session"
+                            || args.ContainsKey("agentName")
+                        );
                 case "default-cwd-probe":
                     if (Action != "select")
                         return false;

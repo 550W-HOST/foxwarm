@@ -30,7 +30,7 @@ This is the reference table for [tool operation authorization](./tool-operation-
 | `session.control` | target Session | `change: stop\|rename\|archive\|compact\|snapshot\|settings` | the per-tool `sessionId` |
 | `session.manage` | target Session, new parent, new Agent | `change: reparent\|move\|delete` | `update-parent`, `move_session`, `delete_session`, `create_agent` `convertSession` |
 | `history.read` | target Session | `mode: exact\|vector` | archive tools, exact recall, Session-scoped vector recall |
-| `history.search` | target Agent (always the caller's own) | — | vector `recall` with `scope: current-agent`; `recall` rejects `agentName` |
+| `history.search` | target Agent: `agentName`, else the caller's; `*` for every Agent | — | vector `recall` without a Session target ([cross-Agent recall](./vector-recall.md#d-vector-cross-agent-recall)). An every-Agent search matches any restrictive `targetAgent` selector; a grant holds only through an `id` pattern covering every Agent (`*`) |
 | `agent.list` | — | — | rows filtered |
 | `agent.view` | target Agent | — | `skill` and `run_skill` (an omitted target is the caller's Agent); the inherited Agent of `create_agent` / `set_agent_inherit` |
 | `agent.create` | prospective Agent | — | `create_agent`, `move_session(createAgent)` |

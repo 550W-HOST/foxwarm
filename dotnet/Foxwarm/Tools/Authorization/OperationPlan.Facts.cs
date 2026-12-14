@@ -55,7 +55,7 @@ internal sealed partial record OperationPlan
             "file-source" => ["code"],
             "file-action" => ["action"],
             "channel" => ["channelTargetId"],
-            "agent-scope" => ["sessionId", "vector_query", "scope"],
+            "agent-scope" => ["sessionId", "vector_query", "scope", "agentName"],
             "default-cwd-probe" => ["action", "nodeId"],
             "legacy-node" => ["edits", "replaceAll"],
             "source-exists" or "source-missing" => ["sourceSessionId"],

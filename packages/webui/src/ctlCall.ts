@@ -5,7 +5,7 @@ import registry from '../../../dotnet/Foxwarm/Tools/Ctl/CtlCommands.json'
  * former unified `call_tool` descriptor, so existing timeline, activity and card projections
  * apply unchanged. Main resolves and authorizes commands; this grants nothing.
  */
-interface Parameter { name: string; arg?: string; type: string; items?: string; kind?: string; variadic?: boolean }
+interface Parameter { name: string; arg?: string; type: string; items?: string; kind?: string; variadic?: boolean; const?: unknown }
 interface Command { path: string; aliases?: string[]; ingress?: string[]; target: { source?: string; name?: string; fixed?: Record<string, unknown>; local?: string }; params?: Parameter[] }
 
 const commands = (registry as { commands: Command[] }).commands
@@ -203,7 +203,17 @@ function parse(stored: Record<string, unknown> | string | undefined): { entry: C
     else { fill(slot, value); next++ }
   }
   const mapped: Record<string, unknown> = { ...(entry.target.fixed || {}) }
-  for (const parameter of params) if (parameter.name in assigned) setPath(mapped, parameter.arg || parameter.name, assigned[parameter.name])
+  // Options filling the same argument (`--agent` and `--all-agents`) exclude each other.
+  const filled = new Set<string>()
+  for (const parameter of params) {
+    if (!(parameter.name in assigned)) continue
+    // A boolean flag with a constant writes it when given (`--all-agents` is `agentName: '*'`).
+    if (parameter.const !== undefined && assigned[parameter.name] !== true) continue
+    const arg = parameter.arg || parameter.name
+    if (filled.has(arg)) return undefined
+    filled.add(arg)
+    setPath(mapped, arg, parameter.const !== undefined ? parameter.const : assigned[parameter.name])
+  }
   if (entry.target.local === 'tool-call') return { entry, descriptor: { ...mapped, args: mapped.args ?? {} } }
   if (entry.target.local) return undefined
   return { entry, descriptor: { toolId: `${entry.target.source}:${entry.target.name}`, args: mapped } }

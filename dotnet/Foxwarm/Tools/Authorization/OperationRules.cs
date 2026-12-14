@@ -454,6 +454,13 @@ internal static class OperationRules
             case "targetAgent":
             {
                 var agent = SessionWait.Text(value);
+                // Every Agent (an every-Agent history search): a restriction applies, since some
+                // Agent it covers is matched, and a grant holds only through an ID pattern that
+                // covers every Agent.
+                if (agent == SessionManager.AllAgents)
+                    return restrictive
+                        ? OperationMatch.Yes
+                        : Of(matcher["id"] is { } every && ToolAuthorizationEvaluation.Pattern(every, agent));
                 if (matcher["id"] is { } ids)
                     return agent is null
                         ? OperationMatch.Unknown
@@ -547,14 +554,17 @@ internal static class OperationRules
             // them a restriction applies and a grant does not.
             if (condition.ContainsKey("self"))
                 return OperationMatch.No;
-            if (condition.ContainsKey("sameAgent"))
+            if (condition.ContainsKey("sameAgent") || condition.ContainsKey("agent"))
             {
                 var agent =
                     SessionWait.Text(marker!["agent"])
                     ?? SessionWait.Text(operation.Resources["targetAgent"]);
                 if (agent is null)
                     return restrictive ? OperationMatch.Yes : OperationMatch.No;
-                if (agent != request.Agent)
+                if (
+                    condition.ContainsKey("sameAgent") && agent != request.Agent
+                    || condition["agent"] is { } named && agent != SessionWait.Text(named)
+                )
                     return OperationMatch.No;
             }
             if (condition["relation"] is { } relation)

@@ -171,6 +171,7 @@ const sessionCondition = {
   properties: {
     self: { const: true, description: 'The calling Session.' },
     sameAgent: { const: true, description: 'A Session of the caller\'s Agent.' },
+    agent: { type: 'string', pattern: '^[a-zA-Z0-9_-]+$', description: 'A Session of the named Agent.' },
     relation: {
       anyOf: [sessionRelation, { type: 'array', minItems: 1, maxItems: 2, uniqueItems: true, items: sessionRelation }],
     },

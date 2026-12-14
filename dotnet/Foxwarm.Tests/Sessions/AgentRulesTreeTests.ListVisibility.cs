@@ -77,6 +77,33 @@ public sealed partial class AgentRulesTreeTests
         ]);
     }
 
+    // A Session condition naming an Agent admits that Agent's Sessions, and only them.
+    [Fact]
+    public async Task Session_list_follows_a_Session_agent_condition()
+    {
+        await using var f = await ListFixture();
+        SeedSessions(f);
+        f.Manager.Catalog.Upsert([SessionCatalogTests.Row("dev/x", 9, agent: "dev")]);
+        var source = f.Owner.Id;
+        await ListPolicy(
+            f,
+            """
+            version: 1
+            defaultAction: deny
+            rules:
+            - {tool: session, args: {action: list}, action: allow}
+            - {tool: {source: builtin, name: recall}, args: {sessionId: {session: {agent: ops}}}, action: allow}
+            """
+        );
+        Assert.Equal(
+            Sorted(source, "ops/a", "ops/b", "ops/kid", "ops/renamed"),
+            ListedSessions(await SessionList(f))
+        );
+        var query = await SessionList(f, extra: new JsonObject { ["query"] = "ops" });
+        Assert.Equal(4, query["total"]!.GetValue<long>());
+        Assert.Equal(Sorted(source), ListedSessions(await SessionList(f, scope: "current-agent")));
+    }
+
     [Fact]
     public async Task Session_list_shows_self_and_addressable_Sessions_filtered_before_scope_query_and_paging()
     {

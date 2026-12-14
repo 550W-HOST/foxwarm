@@ -409,7 +409,13 @@ internal static class VectorRecall
                         )
                     : hit["selected_seqs"] is JsonArray && records.Count > 0
                         ? new VectorRawSelection(records, records[0].Seq, records[^1].Seq, 0, [])
-                    : VectorRawWindow.Select(records, query, Text(hit["chunk_text"]), filters);
+                    : VectorRawWindow.Select(
+                        records,
+                        query,
+                        Text(hit["chunk_text"]),
+                        filters,
+                        readId
+                    );
                 if (activeCount > 0)
                     window = window with { OmittedCount = window.OmittedCount + activeCount };
                 if (window.Records.Count > 0)
