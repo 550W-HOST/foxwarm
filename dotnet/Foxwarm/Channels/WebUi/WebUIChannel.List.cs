@@ -422,7 +422,7 @@ internal sealed partial class WebUIChannel
             (HttpRequest request) =>
                 ListResult(() =>
                 {
-                    SessionListQueries.Keys(request.Query.Keys, "q", "limit");
+                    SessionListQueries.Keys(request.Query.Keys, "q", "limit", "offset");
                     var query = SessionCatalog.Trim(Query(request.Query, "q") ?? "");
                     if (query.Length is < 1 or > 256)
                         throw new SessionListQueryException(
@@ -431,7 +431,8 @@ internal sealed partial class WebUIChannel
                         );
                     return new SessionListQueries(runtime).Search(
                         query,
-                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100)
+                        SessionListQueries.Limit(Query(request.Query, "limit"), 50, 100),
+                        SessionListQueries.Offset(Query(request.Query, "offset"))
                     );
                 })
         );

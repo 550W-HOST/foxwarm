@@ -265,13 +265,15 @@ internal sealed partial class VectorRuntime
     internal async Task<VectorSearchResult> SearchAsync(
         string query,
         int limit,
-        VectorSearchOptions? options
+        VectorSearchOptions? options,
+        CancellationToken cancellationToken = default
     )
     {
-        var vector = await EmbeddingAsync(query, query: true);
+        var vector = await EmbeddingAsync(query, query: true, cancellationToken);
         IReadOnlyList<JsonObject> hits;
         using (await operations.EnterAsync())
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var include = SearchRegex(options?.IncludeRegex, "includeRegex");
             var exclude = SearchRegex(options?.ExcludeRegex, "excludeRegex");
             var count = Math.Min(
@@ -328,9 +330,11 @@ internal sealed partial class VectorRuntime
                 hits = selected.Selected;
                 if (selected.DiverseCount >= limit || fetched.Count < count || count >= 1024)
                     break;
+                cancellationToken.ThrowIfCancellationRequested();
                 count = Math.Min(1024, count * 2);
             }
         }
+        cancellationToken.ThrowIfCancellationRequested();
         var lexical = await Lexical.QueryAsync(query, limit, options);
         var fused = lexical.Hits.Count > 0 ? Fuse(hits, lexical.Hits, limit) : hits;
         lexical.Lexical["used"] = fused.Any(hit =>

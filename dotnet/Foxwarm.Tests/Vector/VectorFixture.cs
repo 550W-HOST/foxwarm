@@ -19,6 +19,9 @@ internal sealed class VectorEmbeddingPeer : IAsyncDisposable
 {
     private readonly WebApplication app;
     internal readonly ConcurrentQueue<(string Path, string Model, string Input)> Requests = new();
+
+    // Inputs whose request the caller abandoned while it was being answered.
+    internal readonly ConcurrentQueue<string> Aborted = new();
     internal Func<string, Task>? BeforeResponse { get; set; }
     internal bool Fail { get; set; }
     internal string BaseUrl => app.Urls.Single() + "/v1";
@@ -40,6 +43,9 @@ internal sealed class VectorEmbeddingPeer : IAsyncDisposable
                 var input = body["input"]!.GetValue<string>();
                 peer.Requests.Enqueue(
                     (context.Request.Path, body["model"]!.GetValue<string>(), input)
+                );
+                using var aborted = context.RequestAborted.Register(() =>
+                    peer.Aborted.Enqueue(input)
                 );
                 if (peer.BeforeResponse is not null)
                     await peer.BeforeResponse(input);

@@ -42,6 +42,13 @@ internal sealed partial class WebUIChannel
                                         : !sessions.Vector.Ready
                                             ? "Conversation search is temporarily unavailable."
                                         : null,
+                                    // `starting` still searches one Session (bounded Archive
+                                    // fallback); `unavailable` is a stopped or restarting owner.
+                                    ["state"] =
+                                        !sessions.Vector.Configuration.Enabled ? "off"
+                                        : sessions.Vector.Ready ? "ready"
+                                        : sessions.Vector.Initializing ? "starting"
+                                        : "unavailable",
                                 },
                                 ["claudeCode"] = new JsonObject
                                 {

@@ -520,6 +520,51 @@ internal sealed partial class SessionManager
         return result;
     }
 
+    /// <summary>
+    /// Every cataloged Session's search fields (<see cref="SessionSearchRow"/>), with a resident
+    /// owner's live values, from one catalog read and no projection. The model keys follow the
+    /// presentation: the effective model key (the default when none is set) and the child default.
+    /// </summary>
+    internal SessionSearchRow[] SearchRows()
+    {
+        var local = LocalProjections()
+            .ToDictionary(row => SessionCatalog.Text(row["id"])!, StringComparer.Ordinal);
+        var catalog = models.Capture();
+        return Catalog
+            .List()
+            .Select(main =>
+            {
+                var row = main;
+                if (local.TryGetValue(SessionCatalog.Text(main["id"])!, out var hot))
+                {
+                    SessionCatalog.OverlayMain(hot, main);
+                    row = hot;
+                }
+                var meta = Metadata(row);
+                var external = ExternalRuntimeState.IsExternalKind(meta.Runtime);
+                return new SessionSearchRow(
+                    meta.Id,
+                    meta.DisplayName,
+                    SessionCatalog.Text(main["agent"]) ?? meta.Agent,
+                    (row["aliases"] as JsonArray ?? [])
+                        .Select(SessionCatalog.Text)
+                        .OfType<string>()
+                        .ToArray(),
+                    SessionCatalog.Text(row["currentNode"]),
+                    SessionCatalog.Text(row["cwd"]),
+                    external ? meta.Model
+                        : meta.Model is not null && catalog.Contains(meta.Model)
+                            ? catalog.Canonical(meta.Model)
+                        : catalog.DefaultKey,
+                    external ? null : catalog.Canonical(meta.ChildModel),
+                    meta.ParentSessionId,
+                    meta.Archived,
+                    meta.LastMessageTime
+                );
+            })
+            .ToArray();
+    }
+
     internal JsonObject[] ListPresentations()
     {
         // Explicit legacy external API: unbounded output, unlike normal bounded navigation.

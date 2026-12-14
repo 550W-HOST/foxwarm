@@ -78,6 +78,8 @@ internal sealed class SessionRuntime(SessionManager manager)
 
     public JsonObject[] ListSessions() => manager.ListPresentations();
 
+    internal SessionSearchRow[] SearchRows() => manager.SearchRows();
+
     internal (long Total, JsonObject[] Page) ListPage(int start, int count) =>
         manager.CatalogMetadataOffset(start, count);
 

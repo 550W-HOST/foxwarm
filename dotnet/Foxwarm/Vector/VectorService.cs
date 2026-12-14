@@ -324,7 +324,11 @@ internal sealed class VectorService : IAsyncDisposable
         });
     }
 
-    private async Task<JsonNode?> ChildCallAsync(string method, JsonObject input)
+    private async Task<JsonNode?> ChildCallAsync(
+        string method,
+        JsonObject input,
+        CancellationToken cancellationToken = default
+    )
     {
         Stream transport;
         long id;
@@ -360,13 +364,40 @@ internal sealed class VectorService : IAsyncDisposable
                     ["input"] = input,
                 }
             );
-            return await completion.Task;
+            return await completion.Task.WaitAsync(cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The caller left: stop waiting, and tell the owner to stop the work (its reply,
+            // if any, finds no pending request).
+            if (pending.TryRemove(id, out _))
+                _ = CancelChildAsync(transport, id);
+            throw;
         }
         catch
         {
             pending.TryRemove(id, out _);
             throw;
         }
+    }
+
+    private async Task CancelChildAsync(Stream transport, long id)
+    {
+        try
+        {
+            await VectorWire.WriteAsync(
+                transport,
+                sending,
+                new()
+                {
+                    ["version"] = 1,
+                    ["id"] = Interlocked.Increment(ref requestId),
+                    ["method"] = "cancel",
+                    ["input"] = new JsonObject { ["requestId"] = id },
+                }
+            );
+        }
+        catch { }
     }
 
     internal async Task WaitForInitializationAsync()
@@ -396,7 +427,11 @@ internal sealed class VectorService : IAsyncDisposable
         return await CallAsync(method, input);
     }
 
-    private Task<JsonNode?> CallAsync(string method, JsonObject input)
+    private Task<JsonNode?> CallAsync(
+        string method,
+        JsonObject input,
+        CancellationToken cancellationToken = default
+    )
     {
         lock (lifecycle)
         {
@@ -411,25 +446,29 @@ internal sealed class VectorService : IAsyncDisposable
                     "Vector service is not ready."
                 );
             if (Configuration.DbWorkers)
-                return ChildCallAsync(method, input);
+                return ChildCallAsync(method, input, cancellationToken);
             if (localCalls.Count >= 256)
                 throw new VectorUnavailableException(
                     "VECTOR_UNAVAILABLE",
                     "Vector owner request capacity is full."
                 );
             var id = Interlocked.Increment(ref requestId);
-            var call = LocalCallAsync(method, input);
+            var call = LocalCallAsync(method, input, cancellationToken);
             localCalls[id] = call;
             _ = RemoveLocalAsync(id, call);
             return call;
         }
     }
 
-    private async Task<JsonNode?> LocalCallAsync(string method, JsonObject input)
+    private async Task<JsonNode?> LocalCallAsync(
+        string method,
+        JsonObject input,
+        CancellationToken cancellationToken
+    )
     {
         try
         {
-            return await VectorWire.DispatchAsync(local!, method, input);
+            return await VectorWire.DispatchAsync(local!, method, input, cancellationToken);
         }
         catch (Exception error)
             when (error is not OperationCanceledException and not VectorUnavailableException)
@@ -452,10 +491,15 @@ internal sealed class VectorService : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    /// Embeds the query and searches. Cancelling stops the wait, and the owner's embedding
+    /// request and search with it (in a worker owner through a `cancel` message).
+    /// </summary>
     internal async Task<VectorSearchResult> SearchAsync(
         string query,
         int limit,
-        VectorSearchOptions? options = null
+        VectorSearchOptions? options = null,
+        CancellationToken cancellationToken = default
     ) =>
         (
             await CallAsync(
@@ -465,7 +509,8 @@ internal sealed class VectorService : IAsyncDisposable
                     ["query"] = query,
                     ["limit"] = limit,
                     ["options"] = JsonData.SerializeToNode(options, VectorWire.Json),
-                }
+                },
+                cancellationToken
             )
         )!.Deserialize<VectorSearchResult>(VectorWire.Json)!;
 

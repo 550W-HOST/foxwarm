@@ -410,7 +410,7 @@ internal sealed partial class WebUIChannel
                 if (
                     !TryReadHistoryQuery(
                         request,
-                        new[] { "query", "limit", "agentName", "sessionId" },
+                        new[] { "query", "limit", "agentName", "sessionId", "view" },
                         out var query,
                         out var queryError
                     )
@@ -419,6 +419,15 @@ internal sealed partial class WebUIChannel
                         new JsonObject
                         {
                             ["error"] = queryError,
+                            ["code"] = "HISTORY_SEARCH_INVALID",
+                        }
+                    );
+                var view = query.GetValueOrDefault("view", "full");
+                if (view is not ("full" or "compact"))
+                    return Results.BadRequest(
+                        new JsonObject
+                        {
+                            ["error"] = "view must be full or compact.",
                             ["code"] = "HISTORY_SEARCH_INVALID",
                         }
                     );
@@ -491,19 +500,27 @@ internal sealed partial class WebUIChannel
                             }
                         );
                 }
+                // A browser that leaves (a new search, a closed tab or palette) stops the work.
+                var aborted = request.HttpContext.RequestAborted;
                 try
                 {
                     var result = await sessions.SearchVectorHistoryAsync(
                         search,
                         (int)(limit ?? 5),
                         agentName,
-                        sessionId
+                        sessionId,
+                        view == "compact",
+                        aborted
                     );
                     foreach (
                         var source in (result["results"] as JsonArray ?? []).OfType<JsonObject>()
                     )
                         WebUiMessageTransport.ProjectHistoryViewerMessages(source["messages"]);
                     return Results.Ok(JsonData.WebNode(result));
+                }
+                catch (OperationCanceledException) when (aborted.IsCancellationRequested)
+                {
+                    return Results.Empty;
                 }
                 catch (Foxwarm.Vector.VectorUnavailableException error)
                 {
