@@ -85,6 +85,31 @@ public sealed partial class SqliteArchiveMessageStore
         throw new InvalidDataException("Archive committed identity mappings contain a cycle.");
     }
 
+    /// <summary>
+    /// Every earlier Session ID in this store (before a rename or move) with the current ID it
+    /// resolves to. The whole store's, whichever Session this reader was opened for.
+    /// </summary>
+    internal IReadOnlyList<(string Id, string Canonical)> HistoricalIdentities()
+    {
+        if (!File.Exists(databasePath))
+            return [];
+        using var connection = OpenExistingReadOnly();
+        if (!HasReservationTable(connection))
+            return [];
+        var ids = new List<string>();
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText =
+                "SELECT session_id FROM archive_session_id_reservations WHERE session_id<>canonical_session_id";
+            using var rows = command.ExecuteReader();
+            while (rows.Read())
+                ids.Add(rows.GetString(0));
+        }
+        return ids.Select(id => (id, ResolveReadOnly(connection, id)))
+            .Where(entry => entry.Item2 != entry.id)
+            .ToArray();
+    }
+
     private static void RequireWriteIdentity(SqliteConnection connection, string id)
     {
         if (ResolveReadOnly(connection, id) != id)

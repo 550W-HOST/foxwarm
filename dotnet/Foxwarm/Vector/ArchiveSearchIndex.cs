@@ -521,13 +521,15 @@ internal sealed class ArchiveSearchIndex : IDisposable
                     .Min()
             ))
             .ToArray();
-        var ids = (options?.SessionIds ?? [])
-            .Where(id => id.Length > 0)
-            .Distinct(StringComparer.Ordinal)
-            .ToArray();
+        static string[] Ids(string[]? ids) =>
+            (ids ?? []).Where(id => id.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
+        var ids = Ids(options?.SessionIds);
+        var moved = Ids(options?.AgentSessionIds);
+        var excluded = Ids(options?.ExcludedSessionIds);
+        // Listed IDs are bound parameters, within SQLite's limit of 32,766.
         if (
             scope.Length > 64
-            || ids.Length > 64
+            || ids.Length + moved.Length + excluded.Length > 30000
             || scope.Length > 0 && ids.Length > 0
             || scope.Any(entry => entry.SessionId.Length == 0)
         )
@@ -571,8 +573,15 @@ internal sealed class ArchiveSearchIndex : IDisposable
                 predicates.Add(
                     "d.session_id IN (" + string.Join(',', ids.Select(id => Param(id))) + ")"
                 );
+            string List(string[] values) => string.Join(',', values.Select(id => Param(id)));
             if (options?.Agent is { Length: > 0 } agent)
-                predicates.Add("d.agent=" + Param(agent));
+                predicates.Add(
+                    moved.Length > 0
+                        ? "(d.agent=" + Param(agent) + " OR d.session_id IN (" + List(moved) + "))"
+                        : "d.agent=" + Param(agent)
+                );
+            if (excluded.Length > 0)
+                predicates.Add("d.session_id NOT IN (" + List(excluded) + ")");
             if (options?.StartTime is { } startTime)
                 predicates.Add(
                     "(CASE WHEN d.memory_kind='raw' THEN d.timestamp ELSE d.end_timestamp END)>="

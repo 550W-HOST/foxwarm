@@ -11,8 +11,11 @@ internal sealed partial class SessionManager
     /// The full view adds the message window, its earlier/later probes and images; the compact
     /// view (global search) leaves those out and adds the Session's display name and Agent.
     /// Cancelling stops the embedding wait, the search and the Archive reloads. `topics` (Simple
-    /// mode) searches the default Agent and keeps hits whose top-level ancestor is a topic (a
-    /// top-level, unarchived Session of the default Agent), naming it in `topicId` and `topicName`.
+    /// mode) searches the Sessions whose top-level ancestor is a topic (a top-level, unarchived
+    /// Session of the default Agent), in any Agent, naming the topic in `topicId` and `topicName`.
+    /// Scopes apply to current identities: content indexed before a rename or move counts where
+    /// its Session is now, and the scope narrows the search itself, so closer hits elsewhere don't
+    /// crowd a page out.
     /// </summary>
     internal async Task<JsonObject> SearchVectorHistoryAsync(
         string query,
@@ -24,15 +27,50 @@ internal sealed partial class SessionManager
         bool topics = false
     )
     {
-        if (topics)
-            agent = WebUiMode.DefaultAgent;
-        var topicRoots = new Dictionary<string, JsonObject?>(StringComparer.Ordinal);
         var exact = !string.IsNullOrEmpty(sessionId);
         var lineage = exact ? ArchiveReader(sessionId!).VectorLineage() : null;
         var resolved = exact ? lineage?.FirstOrDefault()?.SessionId ?? sessionId : null;
-        var options = exact
-            ? new VectorSearchOptions(LineageSessions: lineage)
-            : new VectorSearchOptions(Agent: string.IsNullOrEmpty(agent) ? null : agent);
+        IReadOnlyDictionary<string, SessionSearchRow>? topicOf = null;
+        VectorSearchOptions options;
+        if (exact)
+            options = new(LineageSessions: lineage);
+        else if (topics)
+        {
+            topicOf = TopicMembers();
+            var members = topicOf;
+            // Every ID their content was indexed under: the current ones and the earlier ones.
+            var indexed = members
+                .Keys.Concat(
+                    HistoricalIdentities()
+                        .Where(entry => members.ContainsKey(entry.Canonical))
+                        .Select(entry => entry.Id)
+                )
+                .ToArray();
+            if (indexed.Length == 0)
+                return new JsonObject
+                {
+                    ["results"] = new JsonArray(),
+                    ["searchKind"] = "vector search",
+                };
+            options = new(SessionIds: indexed);
+        }
+        else if (!string.IsNullOrEmpty(agent))
+        {
+            var moved = HistoricalIdentities();
+            options = new(
+                Agent: agent,
+                AgentSessionIds: moved
+                    .Where(entry => AgentOf(entry.Id) != agent && AgentOf(entry.Canonical) == agent)
+                    .Select(entry => entry.Id)
+                    .ToArray(),
+                ExcludedSessionIds: moved
+                    .Where(entry => AgentOf(entry.Id) == agent && AgentOf(entry.Canonical) != agent)
+                    .Select(entry => entry.Id)
+                    .ToArray()
+            );
+        }
+        else
+            options = new();
         var search = await VectorRecall.SearchAsync(
             Vector,
             ArchiveReader,
@@ -44,28 +82,17 @@ internal sealed partial class SessionManager
                 : "current-agent",
             resolved,
             bounded: true,
-            sourceAllowed: topics ? id => TopicRoot(id, topicRoots) is not null : null,
             cancellationToken: cancellationToken
         );
         var sources = search.Sources.OfType<JsonObject>().ToArray();
-        if (topics)
-        {
-            // Named under the source's current identity, which the filter above didn't see.
-            sources = sources
-                .Where(source =>
-                {
-                    var topic = TopicRoot(VectorText.Text(source["sessionId"]), topicRoots);
-                    if (topic is null)
-                        return false;
-                    source["topicId"] = topic["id"]?.DeepClone();
-                    source["topicName"] = topic["displayName"]?.DeepClone();
-                    return true;
-                })
-                .ToArray();
-            search.Sources.Clear();
+        if (topicOf is not null)
+            // Sources are named under their current identity.
             foreach (var source in sources)
-                search.Sources.Add(source);
-        }
+                if (topicOf.TryGetValue(VectorText.Text(source["sessionId"]), out var topic))
+                {
+                    source["topicId"] = topic.Id;
+                    source["topicName"] = topic.DisplayName;
+                }
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -147,34 +174,48 @@ internal sealed partial class SessionManager
         return result;
     }
 
-    // The topic a Session belongs to: its top-level ancestor when that is a top-level, unarchived
-    // Session of the default Agent, else null. Every Session on the walked path is remembered.
-    private JsonObject? TopicRoot(string sessionId, Dictionary<string, JsonObject?> known)
+    // Simple mode's topics and everything under them, in any Agent: Session ID → its topic. A
+    // topic is a top-level, unarchived Session of the default Agent.
+    private Dictionary<string, SessionSearchRow> TopicMembers()
     {
-        var path = new List<string>();
-        JsonObject? topic = null;
-        string? id = sessionId;
-        for (var depth = 0; id is not null && depth < 64; depth++)
+        var rows = SearchRows().ToDictionary(row => row.Id, StringComparer.Ordinal);
+        var known = new Dictionary<string, SessionSearchRow?>(StringComparer.Ordinal);
+        foreach (var start in rows.Keys)
         {
-            if (known.TryGetValue(id, out var cached))
+            var path = new List<string>();
+            var onPath = new HashSet<string>(StringComparer.Ordinal);
+            SessionSearchRow? topic = null;
+            string? id = start;
+            // Up to a remembered Session, a top-level one, a gone parent or a cycle.
+            while (id is not null)
             {
-                topic = cached;
-                break;
+                if (known.TryGetValue(id, out var remembered))
+                {
+                    topic = remembered;
+                    break;
+                }
+                if (!rows.TryGetValue(id, out var row) || !onPath.Add(id))
+                    break;
+                path.Add(id);
+                if (row.ParentSessionId is null)
+                {
+                    topic = row.Agent == WebUiMode.DefaultAgent && !row.Archived ? row : null;
+                    break;
+                }
+                id = row.ParentSessionId;
             }
-            path.Add(id);
-            var row = Catalog.Get(id);
-            if (row is null)
-                break;
-            id = SessionCatalog.Text(row["parentSessionId"]);
-            if (
-                id is null
-                && SessionCatalog.Text(row["agent"]) == WebUiMode.DefaultAgent
-                && !SessionCatalog.Flag(row["archived"])
-            )
-                topic = row;
+            foreach (var visited in path)
+                known[visited] = topic;
         }
-        foreach (var visited in path)
-            known[visited] = topic;
-        return topic;
+        return known
+            .Where(entry => entry.Value is not null)
+            .ToDictionary(entry => entry.Key, entry => entry.Value!, StringComparer.Ordinal);
     }
+
+    private IReadOnlyList<(string Id, string Canonical)> HistoricalIdentities() =>
+        ArchiveReader(WebUiMode.DefaultAgent).HistoricalIdentities();
+
+    // An Archive identity's Agent; none for a historical form that isn't a Session ID now.
+    private static string? AgentOf(string id) =>
+        SessionIdentity.IsValid(id) ? SessionIdentity.Agent(id) : null;
 }

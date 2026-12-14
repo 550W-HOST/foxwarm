@@ -13,7 +13,11 @@ internal sealed record VectorSearchOptions(
     string? ExcludeRegex = null,
     bool PreferBlocks = false,
     long? StartTime = null,
-    long? EndTime = null
+    long? EndTime = null,
+    // Rows keep the Session ID and Agent they were indexed under. With `Agent`, these IDs (of
+    // Sessions since moved into it) count as its own; `ExcludedSessionIds` (moved out) don't.
+    string[]? AgentSessionIds = null,
+    string[]? ExcludedSessionIds = null
 );
 
 internal sealed record VectorSearchResult(IReadOnlyList<JsonObject> Hits, JsonObject Lexical);
@@ -153,7 +157,13 @@ internal sealed partial class VectorRuntime
             return null;
         var clauses = new List<string>();
         if (options.Agent is { Length: > 0 } agent)
-            clauses.Add($"agent = '{Escape(agent)}'");
+            clauses.Add(
+                options.AgentSessionIds is { Length: > 0 } moved
+                    ? $"(agent = '{Escape(agent)}' OR session_id IN ({IdList(moved)}))"
+                    : $"agent = '{Escape(agent)}'"
+            );
+        if (options.ExcludedSessionIds is { Length: > 0 } excluded)
+            clauses.Add($"session_id NOT IN ({IdList(excluded)})");
         if (options.LineageSessions is { Count: > 0 } lineage)
         {
             var branches = lineage.Select(entry =>
@@ -185,18 +195,14 @@ internal sealed partial class VectorRuntime
             clauses.Add(
                 $"(start_timestamp < {endTime} OR (start_timestamp IS NULL AND (memory_kind IS NULL OR (memory_kind != 'block' AND (memory_kind != 'fact' OR block_id IS NULL))) AND timestamp < {endTime}))"
             );
+        // One IN list, not a chain of ORs: a scope can list thousands of Sessions.
         if (options.SessionIds is { Length: > 0 } ids)
-            clauses.Add(
-                "("
-                    + string.Join(
-                        " OR ",
-                        ids.Distinct(StringComparer.Ordinal)
-                            .Select(id => $"session_id = '{Escape(id)}'")
-                    )
-                    + ")"
-            );
+            clauses.Add($"session_id IN ({IdList(ids)})");
         return clauses.Count == 0 ? null : string.Join(" AND ", clauses);
     }
+
+    private static string IdList(IEnumerable<string> ids) =>
+        string.Join(", ", ids.Distinct(StringComparer.Ordinal).Select(id => $"'{Escape(id)}'"));
 
     private JsonObject? ClipLineage(JsonObject row, VectorSearchOptions? options)
     {

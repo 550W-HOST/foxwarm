@@ -19,7 +19,24 @@ internal static class HistorySearchSnippet
     private const int Lead = 60;
 
     internal static JsonObject For(JsonObject message, string query) =>
-        new() { ["text"] = Around(Words(message), query), ["speaker"] = Speaker(message) };
+        message["__meta"]?["contextBlock"] is JsonObject
+            ? new()
+            {
+                ["text"] = Around(Collapse(BlockSummary(message)), query),
+                ["speaker"] = "other",
+            }
+            : new() { ["text"] = Around(Words(message), query), ["speaker"] = Speaker(message) };
+
+    // A CTX-BLOCK card's summary, without the `[CTX-BLOCK L1 B#3 raw#…]` header before it.
+    private static string BlockSummary(JsonObject message)
+    {
+        var text =
+            SessionWait.Text(
+                (message["parts"] as JsonArray)?.OfType<JsonObject>().FirstOrDefault()?["text"]
+            ) ?? "";
+        var end = text.StartsWith("[CTX-BLOCK ", StringComparison.Ordinal) ? text.IndexOf(']') : -1;
+        return end < 0 ? text : text[(end + 1)..];
+    }
 
     /// <summary>
     /// The snippet of a source whose messages can't be read any more, from the search text its

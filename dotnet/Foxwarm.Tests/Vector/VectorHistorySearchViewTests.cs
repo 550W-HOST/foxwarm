@@ -182,6 +182,145 @@ public sealed class VectorHistorySearchViewTests
     }
 
     [Fact]
+    public async Task A_topic_search_finds_a_topic_behind_closer_hits_outside_the_topics()
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        await using (var seed = await f.ManagerAsync())
+        {
+            var topic = await seed.CreateNamedAsync("main", "good", "Good topic", null);
+            await ForkClearLifecycleTests.AppendAsync(
+                topic,
+                [VectorFixture.Message("violet orange note in the live topic")]
+            );
+            await seed.ForceVectorIndexAsync(topic);
+            // 25 closer hits under a topic that is archived below.
+            await seed.CreateNamedAsync("main", "old", "Old topic", null);
+            for (var index = 1; index <= 25; index++)
+            {
+                var work = await seed.CreateNamedAsync(
+                    "main",
+                    "old-" + index,
+                    null,
+                    null,
+                    parentSessionId: "old"
+                );
+                await ForkClearLifecycleTests.AppendAsync(
+                    work,
+                    [VectorFixture.Message("violet note " + index)]
+                );
+                await seed.ForceVectorIndexAsync(work);
+            }
+        }
+        var (host, admin) = await HostAsync(f);
+        await using var _ = host;
+        using var __ = admin;
+        using var archived = await admin.PostAsync(
+            "api/sessions/old/archive",
+            JsonContent(new JsonObject { ["archived"] = true, ["includeDescendants"] = false })
+        );
+        Assert.True(archived.IsSuccessStatusCode, await archived.Content.ReadAsStringAsync());
+
+        var everywhere = await Hits(admin, "api/history/search?query=violet&limit=6&view=compact");
+        Assert.DoesNotContain("good", everywhere);
+        Assert.Equal(
+            ["good"],
+            await Hits(admin, "api/history/search?query=violet&limit=6&view=compact&scope=topics")
+        );
+    }
+
+    [Fact]
+    public async Task Topic_and_Agent_scopes_follow_a_renamed_or_moved_Session()
+    {
+        await using var f = await VectorFixture.CreateAsync();
+        await using (var seed = await f.ManagerAsync())
+        {
+            await seed.CreateAgentAsync("other", false);
+            var topic = await seed.CreateNamedAsync("main", "alpha", "Alpha topic", null);
+            var work = await seed.CreateNamedAsync(
+                "main",
+                "beta",
+                null,
+                null,
+                parentSessionId: topic.Id
+            );
+            var solo = await seed.CreateNamedAsync("main", "solo", "Solo topic", null);
+            foreach (
+                var (owner, text) in new[]
+                {
+                    (topic, "violet alpha note"),
+                    (work, "violet beta note"),
+                    (solo, "violet solo note"),
+                }
+            )
+            {
+                await ForkClearLifecycleTests.AppendAsync(owner, [VectorFixture.Message(text)]);
+                await seed.ForceVectorIndexAsync(owner);
+            }
+            // Indexed first, so the rows keep the earlier IDs and Agent.
+            await seed.MoveIdentityAsync(
+                topic,
+                new JsonObject { ["sessionId"] = "alpha", ["newSessionId"] = "renamed" }
+            );
+            await seed.MoveIdentityAsync(
+                topic,
+                new JsonObject
+                {
+                    ["sessionId"] = "solo",
+                    ["newAgentName"] = "other",
+                    ["newSessionId"] = "moved",
+                }
+            );
+        }
+        var (host, admin) = await HostAsync(f);
+        await using var _ = host;
+        using var __ = admin;
+
+        // The renamed topic keeps its own hits; the moved one is no topic any more.
+        var topics = JsonNode.Parse(
+            await admin.GetStringAsync(
+                "api/history/search?query=violet&limit=10&view=compact&scope=topics"
+            )
+        )!["results"]!
+            .AsArray()
+            .OfType<JsonObject>()
+            .ToArray();
+        Assert.Equal(
+            ["beta", "renamed"],
+            topics.Select(hit => hit["sessionId"]!.GetValue<string>()).Order().ToArray()
+        );
+        Assert.All(topics, hit => Assert.Equal("renamed", hit["topicId"]!.GetValue<string>()));
+
+        // An Agent scope follows the move both ways.
+        Assert.Equal(
+            ["beta", "renamed"],
+            (
+                await Hits(
+                    admin,
+                    "api/history/search?query=violet&limit=10&view=compact&agentName=main"
+                )
+            )
+                .Order()
+                .ToArray()
+        );
+        Assert.Equal(
+            ["other/moved"],
+            await Hits(
+                admin,
+                "api/history/search?query=violet&limit=10&view=compact&agentName=other"
+            )
+        );
+    }
+
+    private static StringContent JsonContent(JsonObject body) =>
+        new(body.ToJsonString(), System.Text.Encoding.UTF8, "application/json");
+
+    private static async Task<string[]> Hits(HttpClient admin, string path) =>
+        JsonNode.Parse(await admin.GetStringAsync(path))!["results"]!
+            .AsArray()
+            .Select(hit => hit!["sessionId"]!.GetValue<string>())
+            .ToArray();
+
+    [Fact]
     public async Task A_block_reference_opens_the_CTX_BLOCK_card_with_its_original_range()
     {
         await using var f = await VectorFixture.CreateAsync();

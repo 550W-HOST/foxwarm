@@ -112,4 +112,34 @@ public sealed class HistorySearchSnippetTests
         );
         Assert.Equal("other", snippet["speaker"]!.GetValue<string>());
     }
+
+    [Fact]
+    public void A_CTX_BLOCK_hit_shows_its_summary_without_the_card_header()
+    {
+        var card = new ArchiveBlockRecord(
+            "main/a",
+            "main",
+            1,
+            1,
+            "message",
+            1,
+            1,
+            null,
+            1,
+            1,
+            1000,
+            2000,
+            "violet note about the rounding rule",
+            null,
+            3000,
+            5
+        ).ToMessage();
+        Assert.StartsWith(
+            "[CTX-BLOCK L1 B#1 raw#1",
+            card["parts"]![0]!["text"]!.GetValue<string>()
+        );
+        var snippet = HistorySearchSnippet.For(card, "rounding");
+        Assert.Equal("violet note about the rounding rule", snippet["text"]!.GetValue<string>());
+        Assert.Equal("other", snippet["speaker"]!.GetValue<string>());
+    }
 }
