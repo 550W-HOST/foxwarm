@@ -239,6 +239,110 @@ public sealed class TaskTurnActionTests
         Assert.Equal("completed", await f.StatusAsync());
     }
 
+    // One model batch and its tool row, as committed history.
+    private static List<JsonObject> Batch(params (JsonObject Call, JsonObject Response)[] pairs) =>
+        [
+            new JsonObject
+            {
+                ["role"] = "user",
+                ["parts"] = new JsonArray(new JsonObject { ["text"] = "go" }),
+            },
+            new JsonObject
+            {
+                ["role"] = "model",
+                ["parts"] = new JsonArray(
+                    pairs
+                        .Select(pair =>
+                            (JsonNode)new JsonObject { ["functionCall"] = pair.Call.DeepClone() }
+                        )
+                        .ToArray()
+                ),
+            },
+            new JsonObject
+            {
+                ["role"] = "tool",
+                ["parts"] = new JsonArray(
+                    pairs
+                        .Select(pair =>
+                            (JsonNode)
+                                new JsonObject
+                                {
+                                    ["functionResponse"] = new JsonObject
+                                    {
+                                        ["tool_use_id"] = pair.Call["id"]!.DeepClone(),
+                                        ["name"] = pair.Call["name"]!.DeepClone(),
+                                        ["response"] = pair.Response.DeepClone(),
+                                    },
+                                }
+                        )
+                        .ToArray()
+                ),
+            },
+        ];
+
+    [Fact]
+    public void A_canceled_terminal_call_leaves_the_turn_continuable()
+    {
+        var report = Call(
+            "report",
+            "send_to_session",
+            new JsonObject
+            {
+                ["sessionId"] = "parent",
+                ["message"] = "done",
+                ["currentSessionTurnAction"] = "end_turn",
+            }
+        );
+        var complete = Complete("task_1", "end_turn");
+        var canceled = new JsonObject { ["canceled"] = true };
+        foreach (var call in new[] { complete, report })
+        {
+            Assert.False(SessionContinuation.IsIncomplete(Batch((call, new JsonObject()))));
+            Assert.True(SessionContinuation.IsIncomplete(Batch((call, canceled))));
+        }
+        // A canceled candidate beside a terminal call that ran still ends the turn.
+        Assert.False(
+            SessionContinuation.IsIncomplete(
+                Batch((complete, canceled), (report, new JsonObject()))
+            )
+        );
+    }
+
+    [Fact]
+    public async Task External_runtime_prompts_omit_the_task_end_turn_instruction()
+    {
+        using var temp = new TempDirectory();
+        var work = Path.Combine(temp.Path, "work");
+        var agents = new AgentCatalog(temp.Path, work);
+        var memory = new AgentMemory(
+            agents,
+            new Skills(agents, Path.Combine(temp.Path, "skills")),
+            frameworkTemplatePath: FrameworkPrompt.TemplatePath(AppContext.BaseDirectory)
+        );
+        var native = await memory.BuildAsync("main", "s", "a/m");
+        var external = await memory.BuildAsync(
+            "main",
+            "s",
+            "a/m",
+            externalRuntime: ExternalRuntimeState.ClaudeCode
+        );
+
+        // Apart from the native snapshot's model header, the bundled prompt differs between
+        // runtimes only by lines that offer end_turn.
+        var externalLines = external.Split('\n').ToHashSet(StringComparer.Ordinal);
+        var nativeOnly = native
+            .Split('\n')
+            .Where(line =>
+                !externalLines.Contains(line)
+                && !line.StartsWith("<foxwarm-current-model", StringComparison.Ordinal)
+            )
+            .ToArray();
+        Assert.NotEmpty(nativeOnly);
+        Assert.All(nativeOnly, line => Assert.Contains("end_turn", line));
+        Assert.DoesNotContain("<foxwarm-if", external);
+        Assert.DoesNotContain("<foxwarm-if", native);
+    }
+
     [Fact]
     public void Task_completion_guidance_offers_end_turn_only_where_the_runtime_accepts_it()
     {

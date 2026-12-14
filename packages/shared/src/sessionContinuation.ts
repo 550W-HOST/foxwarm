@@ -199,7 +199,10 @@ function isTerminalToolCompletion(messages: readonly ContinuationMessage[], mess
 
   if (!responses.every(hasSuccessfulResponse)) return false;
 
-  return calls.some(isTerminalCompletionCall);
+  // A terminal candidate counts only if it actually ran: a call skipped by
+  // __cancelTool or a sibling's __cancelAllToolsThisTurn has a canceled receipt.
+  return calls.some(call => isTerminalCompletionCall(call)
+    && responsesById.get(call.id!)?.response?.canceled !== true);
 }
 
 /**
