@@ -109,7 +109,7 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     await page.waitForSelector('[data-setup-section="models"] [data-models-view]')
     let models = await panelState(page, 'models')
     assert.equal(models.loading, false)
-    assert(models.inputValues.includes('loadprobe'), 'the saved provider is in the form')
+    assert(models.text.includes('loadprobe'), 'the saved provider is in the overview')
     assert(!models.text.includes(templateModel))
     await openSection(page, 'config')
     await until(async () => (await editorText(page, 'Application config YAML editor')).includes('setup-loading-probe'), 'saved config shown')
@@ -123,14 +123,14 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     await until(() => loads.held.length >= 2, 'refresh loads held')
     models = await panelState(page, 'models')
     assert.equal(models.loading, false, 'no loading state on Refresh')
-    assert(models.inputValues.includes('loadprobe'), 'content kept during Refresh')
+    assert(models.text.includes('loadprobe'), 'content kept during Refresh')
     loads.mode = 'fail'
     await loads.failHeld()
     await page.waitForSelector('.foxwarm-setup-root [role="tablist"]')
     await until(async () => (await page.$eval('.foxwarm-setup-root', node => node.textContent || '')).includes('Synthetic setup load failure'), 'refresh failure reported')
     models = await panelState(page, 'models')
     assert.equal(models.error, false, 'a failed Refresh keeps the panel content')
-    assert(models.inputValues.includes('loadprobe'), 'content kept after a failed Refresh')
+    assert(models.text.includes('loadprobe'), 'content kept after a failed Refresh')
 
     // A failed first load: an error with Retry, never the defaults, and no Save.
     await page.reload({ waitUntil: 'domcontentloaded' })
@@ -152,7 +152,7 @@ test('Setup shows no configuration until its loads succeed, retries failures and
     loads.mode = 'pass'
     await page.click('[data-setup-section="models"] [data-setup-load-retry]')
     await page.waitForSelector('[data-setup-section="models"] [data-models-view]')
-    assert((await panelState(page, 'models')).inputValues.includes('loadprobe'))
+    assert((await panelState(page, 'models')).text.includes('loadprobe'))
     await openSection(page, 'authorization')
     await page.click('[data-setup-section="authorization"] [data-setup-load-retry]')
     await page.waitForSelector('[aria-label="Tool authorization YAML editor"]', { visible: true })
@@ -187,15 +187,15 @@ test('first run waits for its status, retries a failure and then offers the defa
     assertNothingEditable(await panelState(page, 'models'), 'first run after a failed load')
     await capture(page, 'first-run-load-error')
 
-    // Retry: the server reports no models file, so the default template is offered with Save.
+    // Retry: the server reports no models file, so the first-run add-provider flow is offered.
     loads.mode = 'pass'
     // The failure can show while the entry splash still covers the page after the reload.
     await waitForWebUiReady(page)
     await page.click('[data-setup-load-retry]')
     await page.waitForSelector('[data-setup-first-run] [data-models-view]')
     const state = await panelState(page, 'models')
-    assert(state.text.includes(templateModel), 'the default template is offered')
-    assert(state.actions > 0 && state.fields > 0, 'the form and Save are available')
+    assert(await page.$('[data-first-run-add-flow]'), 'the first-run add-provider flow is offered')
+    assert(state.actions > 0 && state.fields > 0, 'the add-provider flow and actions are available')
   } catch (error) {
     await fixture.retainDiagnostics()
     throw error

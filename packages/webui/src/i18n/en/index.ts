@@ -24,6 +24,7 @@ import sessionMenu from './sessionMenu'
 import sessionPanel from './sessionPanel'
 import sessionRow from './sessionRow'
 import sessionSelector from './sessionSelector'
+import setup from './setup'
 import sidebar from './sidebar'
 import simple from './simple'
 import status from './status'
@@ -42,7 +43,7 @@ import turnRail from './turnRail'
 import workbench from './workbench'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
+const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...globalSearch, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...setup, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

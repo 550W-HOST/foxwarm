@@ -108,6 +108,16 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Minimap | 缩略图 | Proposed |
 | Turn (a user prompt and its response) | 轮次 | Proposed |
 | Commit (Git) | 提交 | Proposed |
+| Built-in (info, value) | 内置（信息、值） | Accepted, 2026-12-15 (model configuration) |
+| Standard default | 通用默认值 | Accepted, 2026-12-15 (model configuration) |
+| All models (root `defaults` source) | 全局设置 | Accepted, 2026-12-15 (model configuration) |
+| Alias (model) | 别名 | Accepted, 2026-12-15 (model configuration) |
+| Advisor (the role) | 顾问 | Accepted, 2026-12-15 (model configuration) |
+| Service (a model service, e.g. OpenAI) | 服务 | Accepted, 2026-12-15 (model configuration) |
+| List price | 标价 | Accepted, 2026-12-15 (model configuration) |
+| Context window / Max output | 上下文窗口 / 最大输出 | Accepted, 2026-12-15 (model configuration) |
+| Image input / Audio input | 图片输入 / 音频输入 | Accepted, 2026-12-15 (model configuration) |
+| Per-message effort | 按消息设置推理强度 | Accepted, 2026-12-15 (model configuration) |
 | CTX-BLOCK, JSON, Markdown | unchanged | Identifiers and format names |
 | Code, WebUI, Foxwarm, Claude Code | unchanged | Product names |
 
