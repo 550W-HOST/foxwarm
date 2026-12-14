@@ -191,6 +191,44 @@ internal sealed partial class WebUIChannel
                 }
             }
         );
+        app.MapGet(
+            "/api/setup/models/services",
+            () => Results.Ok(JsonData.WebNode(KnownModels.Default.ServicesPayload()))
+        );
+        app.MapPost(
+            "/api/setup/models/effective",
+            async (HttpRequest request) =>
+            {
+                JsonObject? input = null;
+                try
+                {
+                    input =
+                        await JsonNode.ParseAsync(request.Body) as JsonObject
+                        ?? throw new InvalidDataException(
+                            "Models effective preview input must be an object."
+                        );
+                    var raw =
+                        input["yaml"] is JsonValue yaml && yaml.TryGetValue<string>(out var text)
+                            ? text
+                            : throw new InvalidDataException(
+                                "Models effective preview yaml must be a string."
+                            );
+                    return Results.Ok(JsonData.WebNode(configuration.PreviewEffective(raw)));
+                }
+                catch (Exception error)
+                    when (error
+                            is JsonException
+                                or InvalidDataException
+                                or InvalidOperationException
+                                or IOException
+                    )
+                {
+                    return Results.BadRequest(
+                        new JsonObject { ["error"] = configuration.SafeError(error, input) }
+                    );
+                }
+            }
+        );
         app.MapPost(
             "/api/setup/models/list",
             async (HttpRequest request, CancellationToken cancellationToken) =>

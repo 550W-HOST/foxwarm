@@ -45,6 +45,7 @@ internal static class SetupProviderRequests
             throw Invalid("Provider connection must be an object.");
         var allowed = new HashSet<string>(StringComparer.Ordinal)
         {
+            "service",
             "providerType",
             "baseUrl",
             "apiKey",
@@ -52,14 +53,43 @@ internal static class SetupProviderRequests
         };
         if (input.Any(pair => !allowed.Contains(pair.Key)))
             throw Invalid("Provider connection contains an unknown field.");
-        var providerType = RequiredString(
-            input["providerType"],
-            "providerType",
-            MaxProviderTypeLength
-        );
-        var result = new JsonObject { ["providerType"] = providerType };
+        var result = new JsonObject();
+        AddOptionalString(result, input, "service", MaxProviderTypeLength);
         AddOptionalString(result, input, "baseUrl", MaxBaseUrlLength);
         AddOptionalString(result, input, "apiKey", MaxApiKeyLength);
+        KnownServiceRow? serviceRow = null;
+        if (HostModels.Text(result, "service") is { } serviceId)
+        {
+            serviceRow =
+                KnownModels.Default.FindService(serviceId)
+                ?? throw Invalid("Unknown service: " + serviceId + ".");
+            if (HostModels.Text(result, "baseUrl") is not null)
+                throw Invalid("service cannot be combined with baseUrl.");
+        }
+        string providerType;
+        if (input["providerType"] is not null)
+        {
+            providerType = RequiredString(
+                input["providerType"],
+                "providerType",
+                MaxProviderTypeLength
+            );
+            if (serviceRow is not null && !serviceRow.SupportsProtocol(providerType))
+                throw Invalid($"Service {serviceRow.Id} does not support providerType {providerType}.");
+        }
+        else if (serviceRow is not null)
+        {
+            providerType = serviceRow.ProviderType;
+        }
+        else
+        {
+            providerType = RequiredString(
+                input["providerType"],
+                "providerType",
+                MaxProviderTypeLength
+            );
+        }
+        result["providerType"] = providerType;
         if (input.ContainsKey("extraHeaders"))
             result["extraHeaders"] = ParseHeaders(input["extraHeaders"]);
         return result;
@@ -456,7 +486,7 @@ internal sealed record SetupListedModel(
             ) ?? InputModalities((item["architecture"] as JsonObject)?["input_modalities"])
         );
 
-    internal JsonObject ToJson()
+    internal JsonObject ToJson(KnownModels? knownModels = null)
     {
         var result = new JsonObject { ["id"] = Id };
         if (ContextLimit is long context)
@@ -465,6 +495,23 @@ internal sealed record SetupListedModel(
             result["maxOutput"] = output;
         if (ImageInput is bool image)
             result["imageInput"] = image;
+        var match = (knownModels ?? KnownModels.Default).Match(Id);
+        if (match.Model is { } knownModel)
+        {
+            var known = knownModel.ToJson();
+            known["step"] = match.Step;
+            result["known"] = known;
+        }
+        else if (match.Family is { } knownFamily)
+        {
+            result["known"] = new JsonObject
+            {
+                ["step"] = match.Step,
+                ["family"] = knownFamily.Id,
+                ["name"] = knownFamily.Name,
+                ["settings"] = knownFamily.Settings.ToJson(),
+            };
+        }
         return result;
     }
 

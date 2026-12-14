@@ -78,7 +78,12 @@ internal sealed partial class SessionManager
     )
     {
         var providerKey = TextOrDefault(input["providerKey"] ?? input["provider"], "openai");
-        var providerType = TextOrDefault(input["providerType"], "openai-completions");
+        var serviceId = TextOrDefault(input["service"], "");
+        var serviceRow = serviceId.Length > 0 ? KnownModels.Default.FindService(serviceId) : null;
+        var providerType = TextOrDefault(
+            input["providerType"],
+            serviceRow?.ProviderType ?? "openai-completions"
+        );
         var baseUrl = TextOrDefault(input["baseUrl"], "");
         var apiKey = TextOrDefault(input["apiKey"], "");
         var rawModels = TextOrDefault(input["models"] ?? input["model"], "");
@@ -95,10 +100,19 @@ internal sealed partial class SessionManager
         var provider = new JsonObject
         {
             ["providerType"] = providerType,
-            ["baseUrl"] = baseUrl,
             ["apiKey"] = apiKey,
             ["models"] = new JsonArray((JsonNode?)JsonValue.Create(testModel)),
         };
+        if (serviceId.Length > 0)
+        {
+            provider["service"] = serviceId;
+            if (baseUrl.Length > 0)
+                provider["baseUrl"] = baseUrl;
+        }
+        else
+        {
+            provider["baseUrl"] = baseUrl;
+        }
         if (input["extraHeaders"] is not null)
             provider["extraHeaders"] = input["extraHeaders"]!.DeepClone();
         var model = SetupProviderRequests.ResolveTransientModel(

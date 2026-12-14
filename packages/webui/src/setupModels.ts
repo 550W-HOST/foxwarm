@@ -1,4 +1,5 @@
 import { isAlias, isMap, isScalar, isSeq, parseDocument, visit } from 'yaml'
+import knownModelsOverlay from '../../../dotnet/Foxwarm/Models/KnownModels/known-models.overlay.json'
 
 /**
  * Structured first-provider model setup.
@@ -28,12 +29,30 @@ export type ProviderPreset = {
 
 export const CUSTOM_PRESET_ID = 'custom'
 
+type OverlayService = {
+  name: string
+  baseUrl: string
+  extraHosts?: string[]
+  providerType: string
+  requiresKey?: boolean
+}
+
+function presetProviderType(value: string): ModelProviderType {
+  return value === 'openai-responses' || value === 'anthropic' ? value : 'openai-completions'
+}
+
+const overlayServices = knownModelsOverlay.services as Record<string, OverlayService>
+const overlayRecommended = knownModelsOverlay.recommended as Record<string, string[]>
+
 export const PROVIDER_PRESETS: readonly ProviderPreset[] = [
-  { id: 'openai', label: 'OpenAI', providerId: 'openai', providerType: 'openai-responses', baseUrl: 'https://api.openai.com/v1', models: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6-luna'] },
-  { id: 'anthropic', label: 'Anthropic', providerId: 'anthropic', providerType: 'anthropic', baseUrl: 'https://api.anthropic.com', models: ['claude-opus-5-5', 'claude-fable-5-2', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
-  { id: 'openrouter', label: 'OpenRouter', providerId: 'openrouter', providerType: 'openai-completions', baseUrl: 'https://openrouter.ai/api/v1', models: [] },
-  { id: 'deepseek', label: 'DeepSeek', providerId: 'deepseek', providerType: 'openai-completions', baseUrl: 'https://api.deepseek.com', models: [] },
-  { id: 'ollama', label: 'Ollama', providerId: 'ollama', providerType: 'openai-completions', baseUrl: 'http://localhost:11434/v1', models: [] },
+  ...Object.entries(overlayServices).map(([id, service]): ProviderPreset => ({
+    id,
+    label: service.name,
+    providerId: id,
+    providerType: presetProviderType(service.providerType),
+    baseUrl: service.baseUrl,
+    models: overlayRecommended[id] ? [...overlayRecommended[id]] : [],
+  })),
   { id: CUSTOM_PRESET_ID, label: 'Other service', providerId: 'custom', providerType: 'openai-completions', baseUrl: '', models: [] },
 ]
 
@@ -65,18 +84,24 @@ export type ModelSetupReading =
   | { ok: true; form: ModelSetupForm }
   | { ok: false; reason: 'invalid' | 'unsupported' }
 
-// Hosted services whose API always requires a key. Unknown and local endpoints are not judged,
-// because self-hosted gateways commonly run without one. Keep in step with the server's ModelApiKeys.
-const KEY_REQUIRED_HOSTS = [
-  'api.openai.com',
-  'api.anthropic.com',
-  'openrouter.ai',
-  'api.deepseek.com',
-  'generativelanguage.googleapis.com',
-  'api.x.ai',
-  'api.mistral.ai',
-  'api.groq.com',
-]
+// Hosted services whose API always requires a key, derived from the built-in service rows.
+// Unknown and local endpoints are not judged, because self-hosted gateways commonly run without one.
+const KEY_REQUIRED_HOSTS: readonly string[] = Object.values(overlayServices)
+  .filter((service) => service.requiresKey !== false)
+  .flatMap((service) => {
+    const hosts: string[] = []
+    try {
+      const host = new URL(service.baseUrl).hostname.replace(/\.$/, '').toLowerCase()
+      if (host) hosts.push(host)
+    } catch {
+      // ignore malformed URLs
+    }
+    for (const extra of service.extraHosts || []) {
+      const host = extra.trim().replace(/\.$/, '').toLowerCase()
+      if (host) hosts.push(host)
+    }
+    return hosts
+  })
 
 const PLACEHOLDER_API_KEY = /^(your[-_ ].*|.*[-_ ]here|replace[-_ ]?me|replace[-_ ]with[-_ ].*|change[-_ ]?me|placeholder|sk-\.\.\.|sk-x+|x{3,}|<[^>]*>)$/i
 
