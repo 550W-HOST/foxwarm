@@ -45,6 +45,9 @@ internal sealed class AcpSessionDriver(
         internal JsonObject Fields { get; } = new();
         internal bool Foxwarm { get; set; }
         internal bool Recorded { get; set; }
+
+        // A native call the profile admits, such as agy's read_file of offloaded tool media.
+        internal bool Permitted { get; set; }
     }
 
     private AcpProfile Profile => config.Profile;
@@ -394,8 +397,11 @@ internal sealed class AcpSessionDriver(
         var toolCall = parameters["toolCall"] as JsonObject ?? new JsonObject();
         if (SessionWait.Text(toolCall["toolCallId"]) is { } callId)
             await ObserveAsync(() => ToolCallAsync(callId, toolCall));
-        // Foxwarm authorizes its own tools inside /runtime/mcp; every native tool is refused.
-        var allowed = Profile.IsFoxwarmTool(Profile.ToolName(toolCall));
+        // Foxwarm authorizes its own tools inside /runtime/mcp; every native tool is refused
+        // except one the profile admits.
+        var allowed =
+            Profile.IsFoxwarmTool(Profile.ToolName(toolCall))
+            || Profile.PermitsNativeTool(toolCall, home, sessionId);
         var options = (parameters["options"] as JsonArray ?? []).OfType<JsonObject>().ToArray();
         var choice = allowed
             ? options.FirstOrDefault(o => SessionWait.Text(o["kind"]) == "allow_once")
@@ -499,9 +505,22 @@ internal sealed class AcpSessionDriver(
             call.Foxwarm = true;
             return;
         }
+        if (update["args"] is JsonObject || update["rawInput"] is JsonObject)
+        {
+            var input = new JsonObject { ["name"] = call.Fields["name"]?.DeepClone() };
+            foreach (var key in new[] { "args", "rawInput" })
+                input[key] = update[key]?.DeepClone();
+            call.Permitted = Profile.PermitsNativeTool(input, home, sessionId);
+        }
         var status = SessionWait.Text(call.Fields["status"]);
         if (status is not ("completed" or "failed") || call.Recorded)
             return;
+        if (call.Permitted)
+        {
+            // Admitted in every layer; its result belongs to the agent's own context.
+            call.Recorded = true;
+            return;
+        }
         call.Recorded = true;
         await CommitTextAsync();
         var detail = (JsonObject)call.Fields.DeepClone();
@@ -591,7 +610,10 @@ internal sealed class AcpSessionDriver(
             );
         }
         // A native tool that never reached a final status may have run.
-        if (toolCalls.Values.FirstOrDefault(c => !c.Foxwarm && !c.Recorded) is { } open)
+        if (
+            toolCalls.Values.FirstOrDefault(c => !c.Foxwarm && !c.Recorded && !c.Permitted) is
+            { } open
+        )
         {
             open.Recorded = true;
             await ObservationAsync("native_tool", (JsonObject)open.Fields.DeepClone());

@@ -5,16 +5,29 @@
 // from the public manifest into FOXWARM_AGY_CACHE (default: the temporary directory) and its
 // SHA-512 is verified.
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { execFileSync } from 'node:child_process'
 import { chmod, mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { crc32, deflateSync } from 'node:zlib'
 import { createHostFixture, until } from './mainHostFixture.mjs'
 
 const MANIFEST = 'https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_amd64.json'
+
+// An RGB PNG of random pixels, well over agy's 10 KiB inline limit.
+function noisePng(width, height) {
+  const chunk = (type, data) => {
+    const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(type, 4)
+    const tail = Buffer.alloc(4); tail.writeUInt32BE(crc32(Buffer.concat([Buffer.from(type), data])))
+    return Buffer.concat([head, data, tail])
+  }
+  const header = Buffer.alloc(13); header.writeUInt32BE(width); header.writeUInt32BE(height, 4); header.set([8, 2, 0, 0, 0], 8)
+  const rows = Buffer.concat(Array.from({ length: height }, () => Buffer.concat([Buffer.from([0]), randomBytes(width * 3)])))
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))])
+}
 
 async function agyExecutable() {
   if (process.env.FOXWARM_AGY_EXECUTABLE) return process.env.FOXWARM_AGY_EXECUTABLE
@@ -39,12 +52,14 @@ console.log('Qualifying agy ' + version)
 // Scripted Gemini-format gateway. Each turn's steps are keyed by the marker in its user input;
 // the step index is the number of function responses since that input.
 const requests = [], failures = [], steps = new Map()
+// agy reads images only for models it knows to be multimodal.
+const MODEL = 'gemini-3-pro-preview'
 const gateway = createServer(async (request, response) => {
   try {
     let raw = ''; for await (const bytes of request) raw += bytes
     if (request.method === 'GET' && /models/.test(request.url)) {
       response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify({ models: [{ name: 'models/qualify-model', displayName: 'Qualify Model', supportedGenerationMethods: ['generateContent', 'streamGenerateContent'], inputTokenLimit: 1000000, outputTokenLimit: 65536 }] }))
+      response.end(JSON.stringify({ models: [{ name: 'models/' + MODEL, displayName: MODEL, supportedGenerationMethods: ['generateContent', 'streamGenerateContent'], inputTokenLimit: 1000000, outputTokenLimit: 65536 }] }))
       return
     }
     if (!/generateContent|streamGenerateContent/.test(request.url)) {
@@ -70,9 +85,12 @@ const gateway = createServer(async (request, response) => {
         response.end(JSON.stringify({ error: { code: step.status, message: 'qualification failure ' + step.status, status: 'INVALID_ARGUMENT' } }))
         return
       }
-      part = step.call ? { functionCall: step.call } : { text: step.text }
+      const call = typeof step.call === 'function' ? step.call(contents) : step.call
+      // agy declares a required `toolSummary` on MCP tools and removes it before the call.
+      if (call?.name.startsWith('mcp_foxwarm_')) call.args = { toolSummary: 'Qualification step', ...call.args }
+      part = call ? { functionCall: call } : { text: step.text }
     }
-    const chunk = { candidates: [{ content: { role: 'model', parts: [part] }, finishReason: 'STOP', index: 0 }], usageMetadata: { promptTokenCount: 1234, candidatesTokenCount: 5, totalTokenCount: 1239 }, modelVersion: 'qualify-model' }
+    const chunk = { candidates: [{ content: { role: 'model', parts: [part] }, finishReason: 'STOP', index: 0 }], usageMetadata: { promptTokenCount: 1234, candidatesTokenCount: 5, totalTokenCount: 1239 }, modelVersion: MODEL }
     const stream = /stream/.test(request.url)
     response.writeHead(200, { 'content-type': stream ? 'text/event-stream' : 'application/json' })
     response.end(stream ? 'data: ' + JSON.stringify(chunk) + '\n\n' : JSON.stringify(chunk))
@@ -125,17 +143,17 @@ try {
   ])
   // Declared tools: Foxwarm's, plus agy controls that the guard hook denies. No natives, no lazy MCP.
   const declared = first.requests[0].tools.flatMap(tool => tool.functionDeclarations || []).map(tool => tool.name)
-  const natives = declared.filter(name => !name.startsWith('mcp_foxwarm_') && !['list_resources', 'read_resource', 'manage_task'].includes(name))
+  const natives = declared.filter(name => !name.startsWith('mcp_foxwarm_') && !['list_resources', 'read_resource', 'manage_task', 'read_file'].includes(name))
   assert.deepEqual(natives, [], 'native tools declared: ' + declared.join(' '))
-  for (const name of ['mcp_foxwarm_ctl', 'mcp_foxwarm_write', 'mcp_foxwarm_edit', 'mcp_foxwarm_read']) assert(declared.includes(name), name + ' declared: ' + declared.join(' '))
+  for (const name of ['mcp_foxwarm_ctl', 'mcp_foxwarm_write', 'mcp_foxwarm_edit', 'mcp_foxwarm_read', 'read_file']) assert(declared.includes(name), name + ' declared: ' + declared.join(' '))
   const toolBytes = JSON.stringify(first.requests[0].tools).length
   const instruction = (first.requests[0].systemInstruction?.parts || []).map(item => item.text || '').join('')
   assert(instruction.includes('AGY-APPEND-MARKER'), 'instruction snapshot appended')
   const responses = responsesOf(first.requests)
   const result = name => JSON.stringify(responses.find(item => item.name === name)?.response)
-  assert.match(result('read_file'), /unknown tool/, 'read_file is unknown')
+  assert.match(result('read_file'), /denied by pre-tool hook/, 'read_file outside offloaded media is denied')
   assert.match(result('manage_task'), /denied by pre-tool hook/, 'hook denies agy controls')
-  assert.equal(await readFile(effect, 'utf8'), 'AGY-EDITED', 'Foxwarm write and edit took effect once')
+  assert.equal(await readFile(effect, 'utf8').catch(() => 'missing: ' + result('mcp_foxwarm_write')), 'AGY-EDITED', 'Foxwarm write and edit took effect once')
   assert(!/error/i.test(result('mcp_foxwarm_ctl') || 'missing'), 'ctl with values: ' + result('mcp_foxwarm_ctl'))
   assert(JSON.stringify(first.state.messages).includes('AGY-DONE-one'))
   assert.equal(first.state.session.externalRuntime?.status, 'complete', JSON.stringify(first.state.session))
@@ -149,6 +167,22 @@ try {
   assert(second.requests[0].contents.some(content => (content.parts || []).some(item => /AGY-QUALIFY:one/.test(item.text || ''))), 'resumed history')
   assert.equal(second.state.session.externalRuntime?.status, 'complete')
 
+  // An image result over agy's 10 KiB inline limit is offloaded; the admitted read_file of that
+  // exact file attaches it to the model's next request.
+  const picture = join(fixture.work, 'agy-picture.png')
+  await writeFile(picture, noisePng(160, 160))
+  const offloaded = contents => /file:\/\/(\/[^\]\s"\\]*\/media_\d+\.\w+)/.exec(JSON.stringify(contents))?.[1]
+  const image = await turn('image', [
+    { call: { name: 'mcp_foxwarm_read', args: { filePath: picture } } },
+    { call: contents => ({ name: 'read_file', args: { Path: offloaded(contents) || 'no offloaded path' } }) },
+    { text: 'AGY-DONE-image' },
+  ])
+  assert.match(JSON.stringify(responsesOf(image.requests.slice(-1)).findLast(item => item.name === 'mcp_foxwarm_read')), /Resource offloaded/, 'large image offloaded')
+  const viewed = image.requests.at(-1).contents.flatMap(content => content.parts || []).findLast(item => item.functionResponse?.name === 'read_file')?.functionResponse
+  const inline = viewed?.parts?.find(item => item.inlineData)?.inlineData
+  assert(inline && Buffer.from(inline.data, 'base64').length > 10240, 'read_file attached the image: ' + JSON.stringify(viewed).slice(0, 400))
+  assert.equal(image.state.session.externalRuntime?.status, 'complete', JSON.stringify(image.state.session))
+
   // A leading slash reaches the model as text instead of expanding an agy command.
   const slash = await turn('three', [{ text: 'AGY-DONE-three' }], '/learn AGY-QUALIFY:three')
   const lastUser = JSON.stringify(slash.requests[0].contents.filter(content => content.role === 'user' && JSON.stringify(content).includes('AGY-QUALIFY:three')).at(-1))
@@ -159,7 +193,7 @@ try {
   const failed = await turn('four', [{ status: 400 }])
   assert.equal(failed.state.session.externalRuntime?.status, 'interrupted', JSON.stringify(failed.state.session))
   assert(JSON.stringify(failed.state.messages).includes('reported a failed turn'), 'failed turn reported')
-  console.log(JSON.stringify({ agy: version, declared: declared.length, toolSourceBytes: toolBytes, agentVersion: first.state.session.externalRuntime?.agentVersion }))
+  console.log(JSON.stringify({ agy: version, declared: declared.length, toolSourceBytes: toolBytes, imageBytes: Buffer.from(inline.data, 'base64').length, agentVersion: first.state.session.externalRuntime?.agentVersion }))
   await fixture.stop()
   console.log('agy ' + version + ' qualified')
 } catch (error) {

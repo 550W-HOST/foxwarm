@@ -53,6 +53,11 @@ internal abstract class AcpProfile
     // Whether a tool name belongs to the Foxwarm MCP server. Every other tool is native.
     internal abstract bool IsFoxwarmTool(string? name);
 
+    // A native tool call the profile admits in every layer, judged from its name and input.
+    // `context` is the agent's session ID.
+    internal virtual bool PermitsNativeTool(JsonObject toolCall, string? home, string? context) =>
+        false;
+
     // Text of each prompt text block. A leading slash would run an agent command; a zero-width
     // space prevents that. Commands later in a message are not escaped.
     internal virtual string EscapePrompt(string text) =>

@@ -377,7 +377,8 @@ internal sealed class AcpPeerConnection : IAsyncDisposable
         string id,
         string name,
         string status,
-        bool update = false
+        bool update = false,
+        JsonObject? args = null
     ) =>
         UpdateAsync(
             sessionId,
@@ -386,6 +387,7 @@ internal sealed class AcpPeerConnection : IAsyncDisposable
                 ["sessionUpdate"] = update ? "tool_call_update" : "tool_call",
                 ["toolCallId"] = id,
                 ["name"] = name,
+                ["args"] = args?.DeepClone(),
                 ["title"] = "Run " + name,
                 ["kind"] = "other",
                 ["status"] = status,
@@ -413,7 +415,12 @@ internal sealed class AcpPeerConnection : IAsyncDisposable
         return await waiter.Task.WaitAsync(TimeSpan.FromSeconds(20));
     }
 
-    internal async Task<string?> PermissionAsync(string sessionId, string id, string name)
+    internal async Task<string?> PermissionAsync(
+        string sessionId,
+        string id,
+        string name,
+        JsonObject? args = null
+    )
     {
         var reply = await RequestAsync(
             "session/request_permission",
@@ -424,6 +431,7 @@ internal sealed class AcpPeerConnection : IAsyncDisposable
                 {
                     ["toolCallId"] = id,
                     ["name"] = name,
+                    ["args"] = args?.DeepClone(),
                     ["title"] = "Run " + name,
                     ["status"] = "pending",
                 },
