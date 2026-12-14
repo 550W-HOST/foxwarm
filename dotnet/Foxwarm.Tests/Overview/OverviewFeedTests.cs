@@ -563,14 +563,20 @@ public sealed class OverviewFeedTests
                     Thread.Sleep(25);
             }
         }
+        // The producers block between cycles, so they run on their own threads: on pool threads
+        // they would hold every worker of a small runner and starve the pump, which measures the
+        // pool rather than the feed.
+        Task Producer(int index, bool burst) =>
+            Task.Factory.StartNew(
+                () => Session(index, burst),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning,
+                TaskScheduler.Default
+            );
         // Steady load across several Sessions, then a burst that exceeds one delta.
-        await Task.WhenAll(
-            Enumerable.Range(0, 4).Select(index => Task.Run(() => Session(index, false)))
-        );
+        await Task.WhenAll(Enumerable.Range(0, 4).Select(index => Producer(index, false)));
         var steadyDeltas = sink.Of("overview-delta").Length;
-        await Task.WhenAll(
-            Enumerable.Range(4, 4).Select(index => Task.Run(() => Session(index, true)))
-        );
+        await Task.WhenAll(Enumerable.Range(4, 4).Select(index => Producer(index, true)));
         // Let the burst settle, so the marker travels in an ordinary delta.
         while (true)
         {
