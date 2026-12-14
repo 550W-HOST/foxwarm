@@ -240,9 +240,12 @@ test('First run detects a pasted service API key inline and saves minimal servic
     await page.waitForSelector('[data-setup-first-run]')
     await page.waitForSelector('[data-first-run-add-flow]')
 
-    // Paste API key into first-run search/paste field.
+    // Paste API key into first-run search/paste field and verify it is masked once detected.
     await page.type('[data-add-provider-search]', fakeKey)
     await page.waitForSelector('[data-paste-detected]')
+    const maskedSearchValue = await page.$eval('[data-add-provider-search]', (el) => el.value)
+    assert(maskedSearchValue.includes('…'), 'detected key is masked in the search/paste input')
+    assert(!maskedSearchValue.includes('synthetic-first-run-key'), 'detected key is not shown in clear text')
     const detectedText = await page.$eval('[data-paste-detected]', (el) => el.textContent || '')
     assert(detectedText.includes(prefixService.name), 'detected service name shown')
 

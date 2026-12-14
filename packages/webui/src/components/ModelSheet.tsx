@@ -50,7 +50,7 @@ export default function ModelSheet({
   onClose,
 }: ModelSheetProps) {
   const { t } = useI18n()
-  const { effortLabel } = useModelFormatters()
+  const { effortLabel, formatList } = useModelFormatters()
   const [editing, setEditing] = useState<EditableField | null>(null)
   const [numberDraft, setNumberDraft] = useState('')
   const [textDraft, setTextDraft] = useState('')
@@ -228,7 +228,6 @@ export default function ModelSheet({
             <span className="inline-flex items-center rounded-full border border-fw-warning-border bg-fw-warning-surface px-2 py-0.5 font-medium text-fw-warning">
               {t('setup.models.badge.noInfo')}
             </span>
-            <span className="text-fw-text-muted">{t('setup.models.sheet.unknownSub')}</span>
           </div>
           <div className="rounded-lg border border-fw-border bg-fw-surface-sunken/70 p-3 text-xs text-fw-text">
             <p>{t('setup.models.sheet.unknownCallout')}</p>
@@ -399,7 +398,10 @@ export default function ModelSheet({
       : t('setup.models.sheet.ctxBuiltinHint', { value: formatTokenCount(builtin) })
   }
 
-  const rowClass = 'grid grid-cols-[minmax(130px,1.1fr)_minmax(150px,1.5fr)_minmax(100px,0.9fr)_auto] items-start gap-3 border-b border-fw-border px-5 py-3 text-sm last:border-b-0'
+  const sheetGridCols = 'grid-cols-[164px_minmax(0,1fr)_148px_156px]'
+  const rowClass = `grid ${sheetGridCols} items-start gap-3 border-b border-fw-border px-5 py-3 text-sm last:border-b-0`
+  const fromCellClass = 'flex justify-start'
+  const actionCellClass = 'flex justify-end'
 
   return (
     <div
@@ -412,7 +414,7 @@ export default function ModelSheet({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
+      <div className="flex max-h-[88vh] w-full max-w-[820px] flex-col overflow-hidden rounded-xl border border-fw-border bg-fw-surface shadow-2xl">
         {/* Header */}
         <div className="flex items-center gap-3 border-b border-fw-border px-5 py-4">
           <ServiceAvatar serviceId={provider?.service} label={provider?.service || leaf.providerKey} size="md" />
@@ -448,17 +450,17 @@ export default function ModelSheet({
           )}
 
           {/* Column header */}
-          <div className="grid grid-cols-[minmax(130px,1.1fr)_minmax(150px,1.5fr)_minmax(100px,0.9fr)_auto] gap-3 border-b border-fw-border bg-fw-surface-sunken px-5 py-2 text-xs font-medium text-fw-text-muted">
+          <div className={`grid ${sheetGridCols} gap-3 border-b border-fw-border bg-fw-surface-sunken px-5 py-2 text-xs font-medium text-fw-text-muted`}>
             <div>{t('setup.models.sheet.colSetting')}</div>
             <div>{t('setup.models.sheet.colValue')}</div>
             <div>{t('setup.models.sheet.colFrom')}</div>
-            <div className="w-24" />
+            <div />
           </div>
 
           {/* Context window */}
           <div className={rowClass} data-sheet-row="contextLimit">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.context')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'contextLimit' ? (
                 <input
                   type="number"
@@ -477,14 +479,14 @@ export default function ModelSheet({
                 </>
               )}
             </div>
-            <div><SourcePill source={ctxField?.source ?? 'standard'} /></div>
-            <div>{renderAction('contextLimit')}</div>
+            <div className={fromCellClass}><SourcePill source={ctxField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('contextLimit')}</div>
           </div>
 
           {/* Max output */}
           <div className={rowClass} data-sheet-row="maxOutput">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.output')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'maxOutput' ? (
                 <input
                   type="number"
@@ -500,14 +502,14 @@ export default function ModelSheet({
                 <div className="font-medium text-fw-text-strong">{formatTokenCount(outField?.value as number)}</div>
               )}
             </div>
-            <div><SourcePill source={outField?.source ?? 'standard'} /></div>
-            <div>{renderAction('maxOutput')}</div>
+            <div className={fromCellClass}><SourcePill source={outField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('maxOutput')}</div>
           </div>
 
           {/* Reasoning effort */}
           <div className={rowClass} data-sheet-row="effort">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.effort')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'effort' ? (
                 <div className="space-y-2">
                   <div className="flex flex-wrap gap-1.5">
@@ -552,7 +554,7 @@ export default function ModelSheet({
               ) : (
                 <>
                   <div className="text-fw-text-strong">
-                    {effortVal?.allowed?.map((lvl) => effortLabel(lvl)).join(', ') || '—'}
+                    {effortVal?.allowed?.length ? formatList(effortVal.allowed.map((lvl) => effortLabel(lvl))) : '—'}
                   </div>
                   {effortVal?.default && (
                     <div className="mt-0.5 text-xs text-fw-text-muted">
@@ -562,14 +564,14 @@ export default function ModelSheet({
                 </>
               )}
             </div>
-            <div><SourcePill source={effectiveEffortSource} /></div>
-            <div>{renderAction('effort')}</div>
+            <div className={fromCellClass}><SourcePill source={effectiveEffortSource} /></div>
+            <div className={actionCellClass}>{renderAction('effort')}</div>
           </div>
 
           {/* Image input */}
           <div className={rowClass} data-sheet-row="imageInput">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.image')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'imageInput' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
                   <input type="checkbox" checked={boolDraft} onChange={(e) => setBoolDraft(e.target.checked)} />
@@ -581,14 +583,14 @@ export default function ModelSheet({
                 </div>
               )}
             </div>
-            <div><SourcePill source={imageField?.source ?? 'standard'} /></div>
-            <div>{renderAction('imageInput')}</div>
+            <div className={fromCellClass}><SourcePill source={imageField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('imageInput')}</div>
           </div>
 
           {/* Audio input */}
           <div className={rowClass} data-sheet-row="audioInput">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.audio')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'audioInput' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
                   <input type="checkbox" checked={boolDraft} onChange={(e) => setBoolDraft(e.target.checked)} />
@@ -607,14 +609,14 @@ export default function ModelSheet({
                 </>
               )}
             </div>
-            <div><SourcePill source={audioField?.source ?? 'standard'} /></div>
-            <div>{renderAction('audioInput')}</div>
+            <div className={fromCellClass}><SourcePill source={audioField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('audioInput')}</div>
           </div>
 
           {/* Per-message effort */}
           <div className={rowClass} data-sheet-row="perMessageEffort">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.perMessageEffort')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'perMessageEffort' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
                   <input type="checkbox" checked={boolDraft} onChange={(e) => setBoolDraft(e.target.checked)} />
@@ -637,14 +639,14 @@ export default function ModelSheet({
                 </>
               )}
             </div>
-            <div><SourcePill source={perMsgField?.source ?? 'standard'} /></div>
-            <div>{renderAction('perMessageEffort')}</div>
+            <div className={fromCellClass}><SourcePill source={perMsgField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('perMessageEffort')}</div>
           </div>
 
           {/* Pricing */}
           <div className={rowClass} data-sheet-row="pricing">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.price')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'pricing' ? (
                 <div className="grid grid-cols-3 gap-2">
                   <label className="block text-xs text-fw-text-muted">
@@ -711,14 +713,14 @@ export default function ModelSheet({
                 </>
               )}
             </div>
-            <div><SourcePill source={priceField?.source ?? 'standard'} field="pricing" /></div>
-            <div>{renderAction('pricing', priceVal ? undefined : t('setup.models.sheet.setPrice'))}</div>
+            <div className={fromCellClass}><SourcePill source={priceField?.source ?? 'standard'} field="pricing" /></div>
+            <div className={actionCellClass}>{renderAction('pricing', priceVal ? undefined : t('setup.models.sheet.setPrice'))}</div>
           </div>
 
           {/* Upstream model ID */}
           <div className={rowClass} data-sheet-row="upstreamModelId">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.upstream')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'upstreamModelId' ? (
                 <input
                   type="text"
@@ -732,7 +734,7 @@ export default function ModelSheet({
                 <div className="break-all font-mono text-xs text-fw-text-strong">{leaf.upstreamModelId}</div>
               )}
             </div>
-            <div>
+            <div className={fromCellClass}>
               <SourcePill
                 source={leaf.upstreamModelId !== leaf.modelId ? 'model' : 'standard'}
                 customLabel={
@@ -742,14 +744,14 @@ export default function ModelSheet({
                 }
               />
             </div>
-            <div>{renderAction('upstreamModelId')}</div>
+            <div className={actionCellClass}>{renderAction('upstreamModelId')}</div>
           </div>
 
           {/* History reasoning field (Chat Completions) */}
           {showHistoryReasoning && (
             <div className={rowClass} data-sheet-row="historyReasoningField">
               <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.historyReasoningField')}</div>
-              <div>
+              <div className="min-w-0">
                 {editing === 'historyReasoningField' ? (
                   <select
                     value={textDraft}
@@ -768,15 +770,15 @@ export default function ModelSheet({
                   </div>
                 )}
               </div>
-              <div><SourcePill source={historyReasoningField?.source ?? 'standard'} /></div>
-              <div>{renderAction('historyReasoningField')}</div>
+              <div className={fromCellClass}><SourcePill source={historyReasoningField?.source ?? 'standard'} /></div>
+              <div className={actionCellClass}>{renderAction('historyReasoningField')}</div>
             </div>
           )}
 
           {/* Background compaction */}
           <div className={rowClass} data-sheet-row="asyncCompact">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.asyncCompact')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'asyncCompact' ? (
                 <label className="inline-flex items-center gap-2 text-xs text-fw-text-strong">
                   <input type="checkbox" checked={boolDraft} onChange={(e) => setBoolDraft(e.target.checked)} />
@@ -788,14 +790,14 @@ export default function ModelSheet({
                 </div>
               )}
             </div>
-            <div><SourcePill source={asyncField?.source ?? 'standard'} /></div>
-            <div>{renderAction('asyncCompact')}</div>
+            <div className={fromCellClass}><SourcePill source={asyncField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('asyncCompact')}</div>
           </div>
 
           {/* Empty responses */}
           <div className={rowClass} data-sheet-row="disallowEmptyResponse">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.emptyResponse')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'disallowEmptyResponse' ? (
                 <select
                   value={boolDraft ? 'retry' : 'accept'}
@@ -811,14 +813,14 @@ export default function ModelSheet({
                 </div>
               )}
             </div>
-            <div><SourcePill source={emptyField?.source ?? 'standard'} /></div>
-            <div>{renderAction('disallowEmptyResponse')}</div>
+            <div className={fromCellClass}><SourcePill source={emptyField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('disallowEmptyResponse')}</div>
           </div>
 
           {/* Idle compaction */}
           <div className={rowClass} data-sheet-row="idleCompactMinutes">
             <div className="font-medium text-fw-text-strong">{t('setup.models.sheet.idleCompact')}</div>
-            <div>
+            <div className="min-w-0">
               {editing === 'idleCompactMinutes' ? (
                 <div className="flex items-center gap-2">
                   <input
@@ -841,8 +843,8 @@ export default function ModelSheet({
                 </div>
               )}
             </div>
-            <div><SourcePill source={idleField?.source ?? 'standard'} /></div>
-            <div>{renderAction('idleCompactMinutes')}</div>
+            <div className={fromCellClass}><SourcePill source={idleField?.source ?? 'standard'} /></div>
+            <div className={actionCellClass}>{renderAction('idleCompactMinutes')}</div>
           </div>
         </div>
 

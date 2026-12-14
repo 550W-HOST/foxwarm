@@ -59,7 +59,16 @@ export function ServiceAvatar({
 }
 
 export function useModelFormatters() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
+
+  const formatList = (items: readonly string[]): string => {
+    if (items.length === 0) return '—'
+    try {
+      return new Intl.ListFormat(locale, { type: 'conjunction', style: 'narrow' }).format(items)
+    } catch {
+      return items.join(', ')
+    }
+  }
 
   const protocolLabel = (protocol: string | null | undefined): string => {
     switch (protocol) {
@@ -135,7 +144,7 @@ export function useModelFormatters() {
     }
   }
 
-  return { protocolLabel, effortLabel, formatEffortRange, formatInputModalities, sourceLabel }
+  return { protocolLabel, effortLabel, formatEffortRange, formatInputModalities, sourceLabel, formatList }
 }
 
 export function SourcePill({

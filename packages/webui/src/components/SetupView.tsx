@@ -632,23 +632,39 @@ export default function SetupView({ mobileHome = false, forced = false, onClose,
             ? t('setup.models.subtitleOverview')
             : t('setup.models.subtitleYaml')}</p>
         </div>}
-        <div role="group" aria-label={t('setup.models.viewGroupLabel')} className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
-          {(['overview', 'yaml'] as const).map((view) => (
-            <button
-              key={view}
-              type="button"
-              aria-pressed={modelsView === view}
-              data-models-view={view}
-              onClick={() => {
-                setModelsView(view)
-                setModelsSaveResult(null)
-              }}
-              className={`rounded-md px-3 py-1 text-sm font-medium ${modelsView === view ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface' : 'text-fw-text hover:bg-fw-hover'}`}
-            >
-              {view === 'overview' ? t('setup.models.viewOverview') : t('setup.models.viewYaml')}
-            </button>
-          ))}
-        </div>
+        {forced ? (
+          <button
+            type="button"
+            data-models-view={modelsView === 'overview' ? 'yaml' : 'overview'}
+            onClick={() => {
+              setModelsView(modelsView === 'overview' ? 'yaml' : 'overview')
+              setModelsSaveResult(null)
+            }}
+            className="text-xs font-medium text-fw-text-muted hover:text-fw-accent hover:underline"
+          >
+            {modelsView === 'overview'
+              ? t('setup.firstRun.editYamlInstead')
+              : t('setup.firstRun.backToServices')}
+          </button>
+        ) : (
+          <div role="group" aria-label={t('setup.models.viewGroupLabel')} className="inline-flex shrink-0 rounded-lg border border-fw-border p-0.5 dark:border-fw-border">
+            {(['overview', 'yaml'] as const).map((view) => (
+              <button
+                key={view}
+                type="button"
+                aria-pressed={modelsView === view}
+                data-models-view={view}
+                onClick={() => {
+                  setModelsView(view)
+                  setModelsSaveResult(null)
+                }}
+                className={`rounded-md px-3 py-1 text-sm font-medium ${modelsView === view ? 'bg-fw-accent-surface text-fw-accent dark:bg-fw-accent-surface' : 'text-fw-text hover:bg-fw-hover'}`}
+              >
+                {view === 'overview' ? t('setup.models.viewOverview') : t('setup.models.viewYaml')}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {secretNotice && (

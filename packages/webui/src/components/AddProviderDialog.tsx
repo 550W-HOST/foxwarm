@@ -21,6 +21,7 @@ import {
   extractHostDisplay,
   formatTokenCount,
   isSecretReference,
+  maskApiKey,
   MODEL_PROVIDER_TYPES,
   parsePastedInput,
   previewProviderYamlSnippet,
@@ -29,6 +30,8 @@ import {
   secretReference,
   serviceAllProtocols,
   serviceBaseUrlForProtocol,
+  STANDARD_CONTEXT_LIMIT,
+  STANDARD_MAX_OUTPUT,
   suggestProviderKeyFromUrl,
   uniqueProviderKey,
   type AddProviderInput,
@@ -138,6 +141,25 @@ export default function AddProviderDialog({
   }, [mode, onClose])
 
   const detected = useMemo(() => parsePastedInput(searchOrPaste, services), [searchOrPaste, services])
+  const maskedSearchDisplay =
+    detected?.kind === 'service-key' ? maskApiKey(detected.apiKey).text : searchOrPaste
+
+  const handleSearchOrPasteChange = (nextValue: string) => {
+    if (detected?.kind === 'service-key') {
+      const currentMask = maskApiKey(detected.apiKey).text
+      if (nextValue.startsWith(currentMask) && nextValue.length > currentMask.length) {
+        // Appending characters while masked (for example typing past the detection prefix).
+        setSearchOrPaste(detected.apiKey + nextValue.slice(currentMask.length))
+        return
+      }
+      if (nextValue.length < currentMask.length) {
+        // Backspace/delete on a masked key clears the key cleanly instead of exposing fragments.
+        setSearchOrPaste('')
+        return
+      }
+    }
+    setSearchOrPaste(nextValue)
+  }
 
   const filteredServices = useMemo(() => {
     const q = searchOrPaste.trim().toLowerCase()
@@ -575,16 +597,27 @@ export default function AddProviderDialog({
             <input
               type="text"
               data-add-provider-search
-              value={searchOrPaste}
-              onChange={(e) => setSearchOrPaste(e.target.value)}
+              spellCheck={false}
+              value={maskedSearchDisplay}
+              onChange={(e) => handleSearchOrPasteChange(e.target.value)}
               placeholder={
                 mode === 'inline'
                   ? t('setup.firstRun.pastePlaceholder')
                   : t('setup.models.add.searchPlaceholder')
               }
               autoFocus
-              className="w-full rounded-lg border border-fw-border-strong bg-fw-input py-2.5 pl-9 pr-3 text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20"
+              className={`w-full rounded-lg border border-fw-border-strong bg-fw-input py-2.5 pl-9 ${detected?.kind === 'service-key' ? 'pr-9 font-mono' : 'pr-3'} text-sm text-fw-text-strong outline-none focus:border-fw-accent-border focus:ring-2 focus:ring-fw-focus-ring/20`}
             />
+            {detected?.kind === 'service-key' && (
+              <button
+                type="button"
+                aria-label={t('setup.models.sheet.clearKnownAs')}
+                onClick={() => setSearchOrPaste('')}
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-fw-text-muted hover:bg-fw-hover hover:text-fw-text-strong"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
 
           {/* Instant paste detection card */}
@@ -993,7 +1026,12 @@ export default function AddProviderDialog({
                               )}
                             </>
                           ) : (
-                            <span>· {t('setup.models.add.genericFacts')}</span>
+                            <span>
+                              · {t('setup.models.add.genericFacts', {
+                                context: formatTokenCount(STANDARD_CONTEXT_LIMIT),
+                                output: formatTokenCount(STANDARD_MAX_OUTPUT),
+                              })}
+                            </span>
                           )}
                         </div>
                       </div>
@@ -1036,7 +1074,9 @@ export default function AddProviderDialog({
                 >
                   {showAdvanced ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
                   <span>{t('setup.models.add.advanced')}</span>
-                  <span className="font-normal text-fw-text-muted">{t('setup.models.add.advancedSub')}</span>
+                  <span className="font-normal text-fw-text-muted">
+                    {isCustomService ? t('setup.models.add.providerName') : t('setup.models.add.advancedSub')}
+                  </span>
                 </button>
                 {showAdvanced && (
                   <div className="grid grid-cols-1 gap-3 border-t border-fw-border px-3.5 py-3 sm:grid-cols-2">

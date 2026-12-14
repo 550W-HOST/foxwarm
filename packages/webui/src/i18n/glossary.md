@@ -110,7 +110,7 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Commit (Git) | 提交 | Proposed |
 | Built-in (info, value) | 内置（信息、值） | Accepted, 2026-12-15 (model configuration) |
 | Standard default | 通用默认值 | Accepted, 2026-12-15 (model configuration) |
-| All models (root `defaults` source) | 全局设置 | Accepted, 2026-12-15 (model configuration) |
+| All models (root `defaults` source) | 所有模型 | Accepted, 2026-12-15 (model configuration) |
 | Alias (model) | 别名 | Accepted, 2026-12-15 (model configuration) |
 | Advisor (the role) | 顾问 | Accepted, 2026-12-15 (model configuration) |
 | Service (a model service, e.g. OpenAI) | 服务 | Accepted, 2026-12-15 (model configuration) |

@@ -27,6 +27,10 @@ export const MODEL_PROVIDER_TYPES: ReadonlyArray<{ value: ModelProviderType; lab
 export const EFFORT_LEVELS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'] as const
 export type EffortLevel = (typeof EFFORT_LEVELS)[number]
 
+/** Standard fallback limits matching HostModels defaults when no built-in or user value is set. */
+export const STANDARD_CONTEXT_LIMIT = 200_000
+export const STANDARD_MAX_OUTPUT = 32_768
+
 export type KnownServiceGroup = 'popular' | 'more' | 'local'
 
 export type KnownServiceRow = {
