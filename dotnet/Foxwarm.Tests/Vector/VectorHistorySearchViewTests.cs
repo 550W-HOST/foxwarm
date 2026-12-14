@@ -24,6 +24,10 @@ public sealed class VectorHistorySearchViewTests
             null
         );
         await host.App.StartAsync();
+        // HTTP serves while the Vector owner starts beside it, and a search before the owner is
+        // ready is refused. A worker owner, a child process, is still starting when HTTP is up,
+        // so wait for the host's own startup task.
+        await host.Sessions.Vector.StartAsync();
         var admin = new HttpClient { BaseAddress = new(settings.Address.BaseUrl) };
         admin.DefaultRequestHeaders.Authorization = new("Bearer", settings.Token);
         return (host, admin);
@@ -132,7 +136,17 @@ public sealed class VectorHistorySearchViewTests
                 "api/history/search?query=abandoned%20violet&limit=5&view=compact",
                 leave.Token
             );
-            await received.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            // A response before the embedding request means the search never reached it.
+            if (
+                await Task.WhenAny(received.Task, request).WaitAsync(TimeSpan.FromSeconds(30))
+                == request
+            )
+            {
+                using var early = await request;
+                Assert.Fail(
+                    $"The search answered before embedding: {(int)early.StatusCode} {await early.Content.ReadAsStringAsync()}"
+                );
+            }
             leave.Cancel();
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => request);
             // The server stops waiting and cancels its own embedding request.
