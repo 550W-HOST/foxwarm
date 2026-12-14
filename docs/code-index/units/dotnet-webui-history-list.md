@@ -22,7 +22,7 @@ All message-bearing routes use [WebUI message transport](./webui-message-transpo
 
 History search source messages and exact/earlier/later viewer windows use the [History-specific hosted display projection](./webui-message-transport.md#history-hosted-display-projection). Ordinary Chat, continuous history, exact Archive reads and Debug retain hosted replay metadata after the ordinary WebUI projection.
 
-Metadata search normalizes queries and candidate fields through the [Unicode lowercase owner](./session-domain.md#metadata-search-lowercasing), retaining substring matching and original metadata.
+`/api/session-list/search` ranks catalog search rows (`SessionSearch`) and projects only the requested page; it takes `offset` and adds `total`, `matches` and `parentNames`. `/api/history/search` takes `view=full|compact`, adds each source's anchor and snippet, and passes the request's cancellation to the Vector search and Archive reloads. Both contracts are canonical in [global search](./webui-global-search.md#backend-contracts). The model-facing `session` list keeps the [Unicode lowercase](./session-domain.md#metadata-search-lowercasing) substring matcher.
 
 ## Design decisions
 

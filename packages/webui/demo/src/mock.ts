@@ -237,8 +237,10 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     if (path === '/session-list/search') {
       const query = (url.searchParams.get('q') || url.searchParams.get('query') || '').trim().toLowerCase()
       const limit = Number(url.searchParams.get('limit')) || 50
-      const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(query))
-      return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(0, limit), hasMore: matches.length > limit })
+      const offset = Number(url.searchParams.get('offset')) || 0
+      const terms = query.split(/\s+/).filter(Boolean)
+      const matches = snapshot.sessions.map(id => snapshot.rows[id]).filter(row => row && terms.every(term => `${row.id} ${row.displayName || ''} ${row.agent || ''}`.toLowerCase().includes(term)))
+      return json({ version: 1, revision: snapshot.revision, sessions: matches.slice(offset, offset + limit), total: matches.length, hasMore: matches.length > offset + limit, matches: {}, parentNames: {} })
     }
     // A recorded file is a file; anything else is unavailable, which the file-link menu and viewer show.
     if (path === '/vscode-web/fs/stat') {

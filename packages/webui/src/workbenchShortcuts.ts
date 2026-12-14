@@ -1,15 +1,15 @@
 /**
  * The workbench's own keyboard shortcuts, after VS Code ([D-webui-workbench-shortcuts]): the
  * command modifier (Cmd on Apple platforms, Ctrl elsewhere) with B toggles the sidebar and with
- * Option/Alt+B the Session panel, and in the Desktop app it closes the active tab with W. Focused
- * content that takes one of these keys keeps it: the Code workbench runs in its own document, and
- * xterm cancels the control keys it sends to the shell. The window command, Ctrl+Shift+W in the
- * Windows app, is separate: it works in every WebUI root of the window.
+ * Option/Alt+B the Session panel, with K opens global search, and in the Desktop app it closes the
+ * active tab with W. Focused content that takes one of these keys keeps it: the Code workbench runs
+ * in its own document, and xterm cancels the control keys it sends to the shell. The window
+ * command, Ctrl+Shift+W in the Windows app, is separate: it works in every WebUI root of the window.
  */
 import { isApplePlatform } from './terminalShortcuts'
 import { readHostFrame, requestCloseWindow } from './windowFrame'
 
-export type WorkbenchShortcut = 'toggle-sidebar' | 'toggle-session-panel' | 'close-tab'
+export type WorkbenchShortcut = 'toggle-sidebar' | 'toggle-session-panel' | 'close-tab' | 'open-search'
 
 export interface ShortcutPlatform {
   /** Cmd is the command modifier. */
@@ -48,7 +48,16 @@ export function workbenchShortcut(event: ShortcutKey, platform: ShortcutPlatform
     return null
   }
   if (event.code === 'KeyW' && command && !event.altKey && !event.shiftKey && platform.desktopHost) return 'close-tab'
+  if (event.code === 'KeyK' && command && !event.altKey && !event.shiftKey) return 'open-search'
   return null
+}
+
+/**
+ * Whether focus is in a terminal. It keeps Ctrl/Cmd+K: off macOS xterm sends Ctrl+K to the shell
+ * (and has handled it), and on macOS Cmd+K is the terminal's to clear it.
+ */
+export function terminalFocused(doc: Document = document): boolean {
+  return !!doc.activeElement?.closest('.xterm')
 }
 
 /**
@@ -83,8 +92,9 @@ export function modalUiActive(doc: Document = document): boolean {
 export const isHistoryButton = (button: number) => button === 3 || button === 4
 
 /** A shortcut as the platform names its keys, for tooltips and menus. */
-export function workbenchShortcutLabel(shortcut: 'toggle-sidebar' | 'toggle-session-panel', platform: ShortcutPlatform = shortcutPlatform()): string {
+export function workbenchShortcutLabel(shortcut: 'toggle-sidebar' | 'toggle-session-panel' | 'open-search', platform: ShortcutPlatform = shortcutPlatform()): string {
   if (shortcut === 'toggle-sidebar') return platform.apple ? 'Cmd+B' : 'Ctrl+B'
+  if (shortcut === 'open-search') return platform.apple ? 'Cmd+K' : 'Ctrl+K'
   if (!platform.apple) return 'Ctrl+Alt+B'
   // In a browser Cmd+Option+B may open Chrome's Bookmark Manager; the Desktop app has no such key.
   return platform.desktopHost ? 'Cmd+Option+B' : 'Ctrl+Option+B'

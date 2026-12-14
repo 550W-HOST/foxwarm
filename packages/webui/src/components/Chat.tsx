@@ -11,6 +11,7 @@ import type { ModelOption } from './ChatComposer'
 import ChatTimeline, { EMPTY_TIMELINE_RENDER_WINDOW_STATE, TIMELINE_WINDOW_START, type TimelineRenderWindow, type TimelineRenderWindowState } from './ChatTimeline'
 import { findRenderedMatchRange, findSearchSurface, findSessionSearchMatches, projectSessionSearchFields, type SessionSearchMatch } from './chatSessionSearch'
 import { ExecLinkContext, counterpartRole, findExecLink, findExecLinkMessageIndex, flashExecLink, indexExecLinks, type ExecLinkController, type ExecLinkRole } from './execLinks'
+import { useMessageRevealRequests } from '../globalSearch'
 import ContextScrollbar from './ContextScrollbar'
 import ConversationTurnRail from './ConversationTurnRail'
 import { ActiveContextUsageLabel } from './ContextUsageLabel'
@@ -381,7 +382,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   const pendingContextScrollbarNavigationRef = useRef<{ anchorKey: string; fraction: number } | null>(null)
   // A turn-scrollbar jump waiting for its turn to load or mount; `windowed` records that
   // its window was already requested and `loading` that Archive pages around it are loading.
-  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean } | null>(null)
+  // `flash` marks a global search jump, which highlights the message it reaches.
+  const pendingTurnNavigationRef = useRef<{ seq: number; windowed: boolean; loading: boolean; loaded?: boolean; flash?: boolean } | null>(null)
   const pendingScrollToTrueTopRef = useRef(false)
   // A question card to place once the turn navigation toward its message has mounted it.
   const pendingQuestionRevealRef = useRef<string | null>(null)
@@ -831,8 +833,8 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   }, [leaveBottomFollow, scrollToContextScrollbarAnchor, historyMode, messages])
 
   // Scrolls the first mounted row of a turn to the top. A turn row folded into an
-  // activity group resolves to the mounted row that contains it.
-  const scrollToTurn = useCallback((seq: number): boolean => {
+  // activity group resolves to the mounted row that contains it. `flash` highlights that row.
+  const scrollToTurn = useCallback((seq: number, flash = false): boolean => {
     const container = messagesContainerRef.current
     const timeline = committedTimelineRef.current
     if (!container || !timeline) return false
@@ -846,6 +848,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     }
     if (!target || !covered) return false
     container.scrollTop += target.getBoundingClientRect().top - container.getBoundingClientRect().top - 8
+    if (flash) flashExecLink(target)
     return true
   }, [])
 
@@ -1653,7 +1656,7 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
   useLayoutEffect(() => {
     const pending = pendingTurnNavigationRef.current
     if (!pending || historyMode !== 'continuous') return
-    if (scrollToTurn(pending.seq)) { pendingTurnNavigationRef.current = null; return }
+    if (scrollToTurn(pending.seq, pending.flash)) { pendingTurnNavigationRef.current = null; return }
     // A loaded turn mounts with the rows around it; an unloaded one loads Archive pages
     // around its seq first. Scrubbing through unloaded history loads only where it stops.
     // Continuous history keeps every loaded row, including ones the view folds or filters,
@@ -1771,6 +1774,33 @@ const Chat = memo(function Chat({ sessionId, searchShortcutActive = true, canoni
     reachable: (record: QuestionRecord) => record.callSeq !== undefined && (historyMode === 'continuous' || questionMessageIndex(record) >= 0),
     reveal: revealQuestionCard,
   }), [historyMode, questionMessageIndex, revealQuestionCard])
+
+  // Global search opens a Session at a message (D-webui-global-search). Continuous history
+  // reaches any Archive sequence like the turn scrollbar; active history shows only a loaded
+  // message and otherwise reports it unavailable. The row reached is highlighted briefly.
+  const [messageReveal, setMessageReveal] = useState<{ seq: number; nonce: number } | null>(null)
+  const messageRevealAppliedRef = useRef(0)
+  const revealMessage = useCallback((seq: number): boolean => {
+    if (historyMode === 'continuous') {
+      leaveBottomFollow()
+      pendingTurnNavigationRef.current = { seq, windowed: false, loading: false, flash: true }
+      if (scrollToTurn(seq, true)) pendingTurnNavigationRef.current = null
+      else setTurnNavigationRevision(revision => revision + 1)
+      return true
+    }
+    const index = messages.findIndex(message => message.__meta?.seq === seq)
+    if (index < 0) return false
+    leaveBottomFollow()
+    showTimelineAround(messages[index])
+    if (!showFullTimeline && index < messages.length - DEFAULT_VISIBLE_TIMELINE_MESSAGES) setShowFullTimeline(true)
+    setMessageReveal(current => ({ seq, nonce: (current?.nonce ?? 0) + 1 }))
+    return true
+  }, [historyMode, leaveBottomFollow, messages, scrollToTurn, showFullTimeline, showTimelineAround])
+  useLayoutEffect(() => {
+    if (!messageReveal || messageReveal.nonce === messageRevealAppliedRef.current) return
+    if (scrollToTurn(messageReveal.seq, true)) messageRevealAppliedRef.current = messageReveal.nonce
+  }, [messageReveal, scrollToTurn, showFullTimeline, timelineMessages, timelineWindow])
+  useMessageRevealRequests([sessionId, canonicalSessionId], historyMode === 'continuous' ? archivePage.loaded && continuousHistoryReady : historyLoaded, revealMessage)
 
   useEffect(() => {
     const content = messagesContentRef.current

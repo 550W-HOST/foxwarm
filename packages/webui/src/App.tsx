@@ -12,6 +12,8 @@ import Chat from './components/Chat'
 import SessionList from './components/SessionList'
 import Sidebar from './components/Sidebar'
 import HistorySearchView from './components/HistorySearchView'
+import GlobalSearchPalette from './components/GlobalSearchPalette'
+import { recordRecentSession, requestMessageReveal } from './globalSearch'
 import WorkbenchContentHost, { WorkbenchContentLayer, WorkbenchContentProvider, WorkbenchContentSlot } from './components/WorkbenchContentHost'
 import CollapsedSidebarContainer from './components/CollapsedSidebarContainer'
 import WorkbenchLayout from './components/WorkbenchLayout'
@@ -49,7 +51,7 @@ import type { SetupTab } from './components/SetupView'
 import { useDragAccessibility } from './components/dragAccessibility'
 import SessionPanel, { SessionPanelFrame } from './components/SessionPanel'
 import { toggleSessionPanel, useSessionPanelPreference } from './sessionPanel'
-import { modalUiActive, shortcutPlatform, workbenchShortcut } from './workbenchShortcuts'
+import { modalUiActive, shortcutPlatform, terminalFocused, workbenchShortcut } from './workbenchShortcuts'
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
@@ -632,6 +634,25 @@ function App() {
   const sessionPanelSessionId = currentContextSessionRecord?.id || currentContextSessionId || null
   // Set after closeWorkbenchTab: closes the focused pane's active tab through the ordinary path.
   const closeActiveTabRef = useRef<() => void>(() => {})
+  // Global search (D-webui-global-search): the palette while open, and where focus returns.
+  const [searchPalette, setSearchPalette] = useState<{ initialQuery: string } | null>(null)
+  const searchReturnFocusRef = useRef<HTMLElement | null>(null)
+  const openGlobalSearch = useCallback((initialQuery = '') => {
+    const focused = document.activeElement
+    searchReturnFocusRef.current = focused instanceof HTMLElement && focused !== document.body ? focused : null
+    setSearchPalette({ initialQuery })
+  }, [])
+  const closeGlobalSearch = useCallback((restoreFocus: boolean) => {
+    setSearchPalette(null)
+    const target = searchReturnFocusRef.current
+    searchReturnFocusRef.current = null
+    if (restoreFocus && target?.isConnected) target.focus({ preventScroll: true })
+  }, [])
+  // Recent Sessions for the empty palette: each Chat that gets focus, browser-local.
+  const focusedChatSessionId = focusedActiveTab?.type === 'chat'
+    ? sessions.find(session => session.id === focusedActiveTab.sessionId || session.aliases?.includes(focusedActiveTab.sessionId))?.id || focusedActiveTab.sessionId
+    : null
+  useEffect(() => { if (focusedChatSessionId) recordRecentSession(focusedChatSessionId) }, [focusedChatSessionId])
   // Workbench layout shortcuts (D-webui-workbench-shortcuts), only with the desktop layout, whose
   // tabs are visible. Focused content that takes the key, such as xterm sending a control key to
   // the shell, has handled it already; the Code workbench is its own document. While a modal
@@ -643,10 +664,13 @@ function App() {
     const onKeyDown = (event: KeyboardEvent) => {
       const shortcut = workbenchShortcut(event, shortcutPlatform())
       if (!shortcut || modalUiActive()) return
+      // A focused terminal keeps Ctrl/Cmd+K (the open palette closes itself on the key).
+      if (shortcut === 'open-search' && terminalFocused()) return
       event.preventDefault()
       if (event.repeat) return
       if (shortcut === 'toggle-session-panel') toggleSessionPanel()
       else if (shortcut === 'toggle-sidebar') setSidebarCollapsed(collapsed => !collapsed)
+      else if (shortcut === 'open-search') openGlobalSearch()
       else closeActiveTabRef.current()
     }
     const onCloseTab = () => { if (!modalUiActive()) closeActiveTabRef.current() }
@@ -1200,15 +1224,23 @@ function App() {
     navigateToTab(LOGS_TAB_ID)
   }
 
-  // Reuses a blank History tab; a query (from the session filter) is prefilled, not submitted.
-  const openSearchTab = (query?: string) => {
+  // Reuses a blank History tab. Global search hands over a query to submit, optionally scoped to
+  // one Session; the tab's view runs it once (historySubmit).
+  const [historySubmit, setHistorySubmit] = useState<{ tabId: string; nonce: number } | null>(null)
+  const openSearchTab = (query?: string, options?: { submit?: boolean; sessionId?: string }) => {
     const blank = allTabs.find((tab): tab is Extract<WorkbenchTab, { type: 'search' }> => (
       tab.type === 'search' && !tab.searchStarted && !(tab.searchQuery || '').trim()
     ))
     const base = blank || makeHistoryTab()
-    const tab = query?.trim() ? { ...base, searchQuery: query.trim() } : base
+    const tab = query?.trim() ? { ...base, searchQuery: query.trim(), searchSessionId: options?.sessionId || '' } : base
     upsertTab(tab, { activate: true })
     navigateToTab(tab.id)
+    if (options?.submit && query?.trim()) setHistorySubmit(current => ({ tabId: tab.id, nonce: (current?.nonce || 0) + 1 }))
+  }
+  // Opens a Session at a message; where its timeline can't show it, the History tab shows the reference.
+  const openSessionAtMessage = (sessionId: string, seq: number) => {
+    requestMessageReveal(sessionId, seq, () => openSearchTab(`sessionId=${sessionId} msg#${seq}`, { submit: true }))
+    void openChatTab(sessionId)
   }
   notificationOpenSessionRef.current = (sessionId) => openChatTab(sessionId, 'notification')
 
@@ -1862,6 +1894,7 @@ function App() {
       showUsageBadge={showUsageBadge} showUserMessageMetadata={showUserMessageMetadata}
       knownSessions={sidebarSessions.map(session => session.id)} onBack={onBack} onOpenSession={openChatTab}
       initialDraft={{ query: tab.searchQuery || '', agentName: tab.searchAgentName || '', sessionId: tab.searchSessionId || '' }}
+      submitNonce={historySubmit?.tabId === tab.id ? historySubmit.nonce : undefined}
       onDraftChange={(draft) => updateTab(tab.id, current => current.type === 'search' ? {
         ...current, searchQuery: draft.query, searchAgentName: draft.agentName, searchSessionId: draft.sessionId,
       } : current)}
@@ -2403,9 +2436,7 @@ function App() {
             onKeepSession={openPersistentChatTab}
             onSelectArchitecture={openAgentsView}
             onOpenAgentSettings={openAgentSettings}
-            onSelectSearch={() => openSearchTab()}
-            onSearchMessages={openSearchTab}
-            activeTabType={focusedActiveTab?.type}
+            onOpenSearch={openGlobalSearch}
             onSelectSetup={openSetupView}
             onSelectLogs={openLogsTab}
             onSelectTasks={openTasksTab}
@@ -2432,8 +2463,8 @@ function App() {
           currentSession={currentContextSessionId}
           onSelectSession={openChatTab}
           onSelectArchitecture={openAgentsView}
-          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : currentView === 'proposals' ? 'proposals' : focusedActiveTab?.type === 'search' ? 'search' : undefined}
-          onSelectSearch={() => openSearchTab()}
+          activeView={currentView === 'agents' ? 'system' : currentView === 'tasks' ? 'tasks' : currentView === 'proposals' ? 'proposals' : undefined}
+          onOpenSearch={() => openGlobalSearch()}
           onSelectSetup={openSetupView}
           onSelectLogs={openLogsTab}
           setupActive={currentView === 'setup' || currentView === 'logs'}
@@ -2478,6 +2509,15 @@ function App() {
           onToggleSessionPanel={toggleSessionPanel} sessionPanelOpen={sessionPanel.open}
         />
       </div>
+      {searchPalette && <GlobalSearchPalette
+        initialQuery={searchPalette.initialQuery}
+        currentSession={focusedChatSessionId ? { id: focusedChatSessionId, name: sessionTitle(focusedChatSessionId) } : null}
+        agents={agents}
+        onClose={() => closeGlobalSearch(true)}
+        onOpenSession={id => { closeGlobalSearch(false); void openChatTab(id) }}
+        onOpenMessage={(id, seq) => { closeGlobalSearch(false); openSessionAtMessage(id, seq) }}
+        onOpenSearchTab={(query, sessionId) => { closeGlobalSearch(false); openSearchTab(query, { submit: true, sessionId }) }}
+      />}
     </div>,
   )
 }

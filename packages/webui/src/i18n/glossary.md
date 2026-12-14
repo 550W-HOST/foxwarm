@@ -25,6 +25,8 @@ new term appears and note where it came from. "Website" means the existing Chine
 | Context | 上下文 | Website |
 | Model | 模型 | Website |
 | Search | 搜索 | Website |
+| Go to (a search result group) / Recent / Match (count) | 转到 / 最近 / 匹配 | Proposed (global search) |
+| Message reference (`msg#N`) | 引用 | Proposed, as in `historySearch` |
 | Logs | 日志 | Website |
 | Approve (a Node) | 批准 | Website ("批准它") |
 | Approval (of a tool call) | 审批 | Website ("审批规则", "审批卡片") |

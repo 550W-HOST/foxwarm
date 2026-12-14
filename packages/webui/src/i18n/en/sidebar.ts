@@ -13,7 +13,6 @@ export default {
   'sidebar.nav.proposals': 'Proposals',
   'sidebar.nav.proposalsOpen': { one: 'Proposals: {count} open', other: 'Proposals: {count} open' },
   'sidebar.nav.search': 'Search',
-  'sidebar.nav.searchTitle': 'Search history',
   'sidebar.nav.nodes': 'Nodes',
   'sidebar.newSession': 'New session',
   'sidebar.newSessionOptions': 'New session options',

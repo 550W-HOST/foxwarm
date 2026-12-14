@@ -15,7 +15,6 @@ const zh: Translation<typeof en> = {
   'sidebar.nav.proposals': '提案',
   'sidebar.nav.proposalsOpen': '提案：{count} 个待处理',
   'sidebar.nav.search': '搜索',
-  'sidebar.nav.searchTitle': '搜索历史',
   'sidebar.nav.nodes': '节点',
   'sidebar.newSession': '新建会话',
   'sidebar.newSessionOptions': '新建会话选项',

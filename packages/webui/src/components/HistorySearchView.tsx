@@ -96,7 +96,7 @@ function HistoryRangeRow({ result, direction, onLoad }: {
 
 export type HistorySearchDraft = { query: string; agentName: string; sessionId: string }
 
-export default function HistorySearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, knownSessions = [], onBack, onOpenSession, initialDraft, onDraftChange, onSearchStarted, header }: {
+export default function HistorySearchView({ visible = true, mobileHome = false, tabId, isMobile, timelineView, showUsageBadge, showUserMessageMetadata, knownSessions = [], onBack, onOpenSession, initialDraft, onDraftChange, onSearchStarted, submitNonce, header }: {
   visible?: boolean
   mobileHome?: boolean
   tabId?: string
@@ -110,6 +110,8 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
   initialDraft?: HistorySearchDraft
   onDraftChange?: (draft: HistorySearchDraft) => void
   onSearchStarted?: (draft: HistorySearchDraft) => void
+  /** Each new value submits `initialDraft` (a search handed over by global search). */
+  submitNonce?: number
   header?: WorkbenchTabHeaderValue | null
 }) {
   useI18n()
@@ -205,9 +207,22 @@ export default function HistorySearchView({ visible = true, mobileHome = false, 
     }
   }
 
-  const submit = async (event: FormEvent) => {
+  const submit = (event: FormEvent) => {
     event.preventDefault()
-    const submittedDraft = { query, agentName, sessionId }
+    void run({ query, agentName, sessionId })
+  }
+
+  const submittedNonce = useRef<number | undefined>(undefined)
+  useEffect(() => {
+    if (submitNonce === undefined || submitNonce === submittedNonce.current || !initialDraft) return
+    submittedNonce.current = submitNonce
+    setQuery(initialDraft.query)
+    setAgentName(initialDraft.agentName)
+    setSessionId(initialDraft.sessionId)
+    void run(initialDraft)
+  }, [submitNonce])
+
+  const run = async (submittedDraft: HistorySearchDraft) => {
     onSearchStarted?.(submittedDraft)
     invalidate()
     const turn = generation.current

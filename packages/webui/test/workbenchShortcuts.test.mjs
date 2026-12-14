@@ -9,7 +9,7 @@ async function loadTypeScriptModule(relativePath) {
 
 globalThis.window ??= { location: { pathname: '/', origin: 'http://localhost' }, addEventListener() {}, removeEventListener() {} }
 
-const { workbenchShortcut, workbenchShortcutLabel, isCloseWindowShortcut, modalUiActive, isHistoryButton } = await loadTypeScriptModule('../src/workbenchShortcuts.ts')
+const { workbenchShortcut, workbenchShortcutLabel, isCloseWindowShortcut, modalUiActive, isHistoryButton, terminalFocused } = await loadTypeScriptModule('../src/workbenchShortcuts.ts')
 
 const windows = { apple: false, desktopHost: true }
 const mac = { apple: true, desktopHost: true }
@@ -54,6 +54,28 @@ test('W closes the tab only under a Desktop host', () => {
   // Shift+W is the window command, not a layout shortcut.
   assert.equal(workbenchShortcut(key('KeyW', { ctrlKey: true, shiftKey: true }), windows), null)
   assert.equal(workbenchShortcut(key('KeyW', { metaKey: true, shiftKey: true }), mac), null)
+})
+
+test('the command modifier with K opens global search everywhere, except when already handled', () => {
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true }), browser), 'open-search')
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true }), windows), 'open-search')
+  assert.equal(workbenchShortcut(key('KeyK', { metaKey: true }), mac), 'open-search')
+  assert.equal(workbenchShortcut(key('KeyK', { metaKey: true }), macBrowser), 'open-search')
+  // Control+K on Apple platforms stays the text fields' kill-line; Shift and Alt variants are left alone.
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true }), mac), null)
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true, shiftKey: true }), browser), null)
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true, altKey: true }), browser), null)
+  // xterm sends Ctrl+K to the shell and cancels it; IME composition and AltGraph type.
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true }, { defaultPrevented: true }), browser), null)
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true }, { isComposing: true }), browser), null)
+  assert.equal(workbenchShortcut(key('KeyK', { ctrlKey: true, altKey: true }, { getModifierState: name => name === 'AltGraph' }), windows), null)
+})
+
+test('focus in a terminal keeps the search key', () => {
+  const doc = inTerminal => ({ activeElement: { closest: selector => selector === '.xterm' && inTerminal ? {} : null } })
+  assert.equal(terminalFocused(doc(true)), true)
+  assert.equal(terminalFocused(doc(false)), false)
+  assert.equal(terminalFocused({ activeElement: null }), false)
 })
 
 test('Ctrl+Shift+W is the window command in the Windows app only, even when already handled', () => {
@@ -108,4 +130,6 @@ test('labels name the platform keys', () => {
   assert.equal(workbenchShortcutLabel('toggle-session-panel', windows), 'Ctrl+Alt+B')
   assert.equal(workbenchShortcutLabel('toggle-session-panel', mac), 'Cmd+Option+B')
   assert.equal(workbenchShortcutLabel('toggle-session-panel', macBrowser), 'Ctrl+Option+B')
+  assert.equal(workbenchShortcutLabel('open-search', windows), 'Ctrl+K')
+  assert.equal(workbenchShortcutLabel('open-search', macBrowser), 'Cmd+K')
 })

@@ -6,7 +6,6 @@ export default {
   'sessionList.filter': 'Filter sessions',
   'sessionList.clearSearch': 'Clear session search',
   'sessionList.clearSearchTitle': 'Clear search',
-  'sessionList.searchMessages': 'Search messages for ‘{query}’',
   'sessionList.empty': 'No sessions yet.',
   'sessionList.noMatches': 'No sessions match your search.',
   'sessionList.start': 'Start a conversation',

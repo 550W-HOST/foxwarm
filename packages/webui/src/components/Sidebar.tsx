@@ -1,4 +1,4 @@
-import { PanelLeftClose, PanelLeftOpen, Search, Network, ClipboardList, Server, Lightbulb } from 'lucide-react'
+import { PanelLeftClose, PanelLeftOpen, Network, ClipboardList, Server, Lightbulb } from 'lucide-react'
 import { ProposalCount } from './ProposalCount'
 import { SidebarNavRow, type SidebarNavEntry } from './SidebarNav'
 import { PendingApprovalsDot, useNodesMenu, type NodesMenuOptions } from './NodesMenu'
@@ -24,11 +24,8 @@ interface SidebarProps {
   onKeepSession?: (sessionId: string) => void
   onSelectArchitecture: () => void
   onOpenAgentSettings?: (agent: string) => void
-  onSelectSearch: () => void
-  /** Opens message search prefilled with the session filter text. */
-  onSearchMessages?: (query: string) => void
-  /** Type of the focused workbench tab, for the active navigation row. */
-  activeTabType?: string
+  /** Opens global search; the Session list's search field replaces its filter. */
+  onOpenSearch: (initialQuery?: string) => void
   onSelectSetup: () => void
   onSelectLogs?: () => void
   onSelectTasks?: () => void
@@ -60,9 +57,7 @@ export default function Sidebar({
   onKeepSession,
   onSelectArchitecture,
   onOpenAgentSettings,
-  onSelectSearch,
-  onSearchMessages,
-  activeTabType,
+  onOpenSearch,
   onSelectSetup,
   onSelectLogs,
   onSelectTasks,
@@ -86,7 +81,6 @@ export default function Sidebar({
     { key: 'system', icon: Network, label: t('sidebar.nav.system'), title: t('sidebar.nav.systemTitle'), active: currentView === 'agents', onClick: onSelectArchitecture },
     ...(onSelectTasks ? [{ key: 'tasks', icon: ClipboardList, label: t('sidebar.nav.tasks'), title: t('sidebar.nav.tasks'), active: currentView === 'tasks', onClick: onSelectTasks }] : []),
     ...(onSelectProposals ? [{ key: 'proposals', icon: Lightbulb, label: t('sidebar.nav.proposals'), title: t('sidebar.nav.proposals'), active: currentView === 'proposals', onClick: onSelectProposals, trailing: <ProposalCount count={openProposalCount} /> }] : []),
-    { key: 'search', icon: Search, label: t('sidebar.nav.search'), title: t('sidebar.nav.searchTitle'), active: activeTabType === 'search', onClick: onSelectSearch },
     {
       key: 'nodes', icon: Server, label: t('sidebar.nav.nodes'), title: t('sidebar.nav.nodes'), active: nodesMenu.active, onClick: nodes.toggle, buttonRef: nodes.triggerRef, popup: { open: nodes.open },
       trailing: <RunningTerminalCount terminals={nodesMenu.terminalList?.terminals} />,
@@ -141,7 +135,7 @@ export default function Sidebar({
             onRequestSession={setCreationRequest}
             onOpenAgentSettings={onOpenAgentSettings}
             onStartSession={() => { void onCreateSession('main').catch(error => window.alert(t('sidebar.createSessionFailed', { error: error instanceof Error ? error.message : String(error) }))) }}
-            onSearchMessages={onSearchMessages}
+            onOpenSearch={onOpenSearch}
             toolbarActions={
               <AgentCreationMenu
                 agents={agents}
