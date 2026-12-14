@@ -53,6 +53,7 @@ WebUI localization: the browser-local language choice, the message catalogs (Eng
 | `system` | System page frame, section tabs and subtitles, Sessions section (filters, rows, inspector, timeline switch), the token usage pie |
 | `systemAgents` | System › Agents: rows, inspector tabs (Overview, Prompt, Rules, Settings), prompt and rule layers (the Rules list is shared with Setup's tool authorization panel), deletion |
 | `agentCreation` | New session / New agent dialog, its validation messages and the shared Agent settings fields |
+| `systemOverview` | System › Overview: inputs, the Main server's Session rows and hubs, targets, the selected Session's trace, Latest and the counters |
 | `systemNodes` | System › Nodes table, cards and row actions |
 | `nodeSetup` | New nodes dialog (platforms and methods, Browser and Android steps, pending approvals), its reconnect mode for an existing Node and Node deletion |
 | `systemTimers` | System › Timers and the Session inspector's Timers section: filters, schedule text, run outcomes, inspector, editor |

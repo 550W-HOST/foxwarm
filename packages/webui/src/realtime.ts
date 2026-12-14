@@ -37,6 +37,7 @@ type RealtimeOptions = {
 type ListSubscription = { ids: Set<string>; handlers: WebUiRealtimeHandlers; registeredGeneration: number }
 export type WebUiLogCursor = { fileId: string; offset: number }
 type LogsSubscription = { handlers: WebUiRealtimeHandlers; registeredGeneration: number }
+type OverviewSubscription = { handlers: WebUiRealtimeHandlers; registeredGeneration: number }
 type SessionSubscription = { sessionId: string; handlers: WebUiRealtimeHandlers; registeredGeneration: number }
 
 const SOCKET_OPEN = 1
@@ -59,6 +60,8 @@ export class WebUiRealtimeTransport {
   private readonly logsSubscriptions = new Map<number, LogsSubscription>()
   private logsId = ''
   private logsCursor: WebUiLogCursor | undefined
+  private readonly overviewSubscriptions = new Map<number, OverviewSubscription>()
+  private overviewId = ''
   private socket: WebSocketLike | null = null
   private reconnectTimer: unknown = null
   private nextSubscriptionId = 1
@@ -112,6 +115,23 @@ export class WebUiRealtimeTransport {
     }
   }
 
+  /**
+   * System › Overview's feed. Subscribers share one logical topic; a new subscriber renews its
+   * ID so that everyone, the newcomer included, starts again from a fresh snapshot.
+   */
+  subscribeOverview(handlers: WebUiRealtimeHandlers): () => void {
+    const subscriptionId = this.nextSubscriptionId++
+    this.overviewId = `overview:${subscriptionId}`
+    this.overviewSubscriptions.set(subscriptionId, { handlers, registeredGeneration: 0 })
+    this.subscriptionChanged()
+    handlers.onStatus?.(this.status)
+    return () => {
+      if (!this.overviewSubscriptions.delete(subscriptionId)) return
+      if (!this.overviewSubscriptions.size) this.overviewId = ''
+      this.subscriptionChanged()
+    }
+  }
+
   suspend(): void {
     if (this.suspended) return
     this.suspended = true
@@ -133,6 +153,8 @@ export class WebUiRealtimeTransport {
     this.logsSubscriptions.clear()
     this.logsId = ''
     this.logsCursor = undefined
+    this.overviewSubscriptions.clear()
+    this.overviewId = ''
     this.cancelReconnect()
     this.closeSocket(1000, 'Realtime transport disposed')
     this.setStatus('disconnected')
@@ -155,7 +177,7 @@ export class WebUiRealtimeTransport {
   }
 
   private hasSubscriptions(): boolean {
-    return this.listSubscriptions.size > 0 || this.sessionSubscriptions.size > 0 || this.logsSubscriptions.size > 0
+    return this.listSubscriptions.size > 0 || this.sessionSubscriptions.size > 0 || this.logsSubscriptions.size > 0 || this.overviewSubscriptions.size > 0
   }
 
   private ensureConnected(): void {
@@ -212,7 +234,7 @@ export class WebUiRealtimeTransport {
         subscription.registeredGeneration = generation
         subscription.handlers.onOpen?.(generation)
       }
-      for (const subscription of this.logsSubscriptions.values()) {
+      for (const subscription of [...this.logsSubscriptions.values(), ...this.overviewSubscriptions.values()]) {
         if (subscription.registeredGeneration === generation) continue
         subscription.registeredGeneration = generation
         subscription.handlers.onOpen?.(generation)
@@ -258,6 +280,12 @@ export class WebUiRealtimeTransport {
       return
     }
 
+    if (message.type.startsWith('overview-')) {
+      if (message.overviewId !== this.overviewId || !this.overviewSubscriptions.size) return
+      for (const subscription of this.overviewSubscriptions.values()) subscription.handlers.onMessage(message)
+      return
+    }
+
     if (message.type === 'error' && message.code === SESSION_STATE_UNAVAILABLE && !message.sessionId) {
       // The whole subscription union closes after this frame, so every Session view is affected.
       for (const subscription of this.sessionSubscriptions.values()) subscription.handlers.onMessage(message)
@@ -288,6 +316,7 @@ export class WebUiRealtimeTransport {
       sessionListIds: [...sessionListIds],
       sessionIds: [...sessionIds],
       ...(this.logsSubscriptions.size ? { logs: { id: this.logsId, ...(this.logsCursor ? { cursor: this.logsCursor } : {}) } } : {}),
+      ...(this.overviewSubscriptions.size ? { overview: { id: this.overviewId } } : {}),
     }))
   }
 
@@ -337,6 +366,7 @@ export class WebUiRealtimeTransport {
     for (const subscription of this.listSubscriptions.values()) callback(subscription.handlers)
     for (const subscription of this.sessionSubscriptions.values()) callback(subscription.handlers)
     for (const subscription of this.logsSubscriptions.values()) callback(subscription.handlers)
+    for (const subscription of this.overviewSubscriptions.values()) callback(subscription.handlers)
   }
 }
 

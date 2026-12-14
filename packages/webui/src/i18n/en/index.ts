@@ -28,6 +28,7 @@ import simple from './simple'
 import status from './status'
 import system from './system'
 import systemActivity from './systemActivity'
+import systemOverview from './systemOverview'
 import systemAgents from './systemAgents'
 import systemNodes from './systemNodes'
 import systemTimers from './systemTimers'
@@ -40,7 +41,7 @@ import turnRail from './turnRail'
 import workbench from './workbench'
 import type { Catalog } from '../types'
 
-const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
+const en = { ...agentCreation, ...approvals, ...boot, ...chat, ...common, ...composer, ...contextScrollbar, ...editor, ...fileViewer, ...format, ...historySearch, ...language, ...nodeSetup, ...nodes, ...proposals, ...questions, ...runtimeStatus, ...sequence, ...sessionList, ...sessionMenu, ...sessionPanel, ...sessionRow, ...sessionSelector, ...sidebar, ...simple, ...status, ...system, ...systemActivity, ...systemAgents, ...systemNodes, ...systemOverview, ...systemTimers, ...systemUsage, ...systemWebhooks, ...tasks, ...timeline, ...tools, ...turnRail, ...workbench } as const satisfies Catalog
 
 export type EnglishCatalog = typeof en
 export default en

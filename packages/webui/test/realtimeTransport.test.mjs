@@ -174,6 +174,51 @@ test('one realtime transport multiplexes every page subscription onto one socket
   assert.equal(sockets[1].closes.at(-1).reason, 'No realtime subscribers')
 })
 
+test('the overview topic rides the shared socket and drops frames of a replaced topic ID', async () => {
+  const { WebUiRealtimeTransport } = await loadTransport()
+  const sockets = []
+  const clock = fakeClock()
+  const transport = new WebUiRealtimeTransport({
+    createSocket: () => { const socket = new FakeSocket(); sockets.push(socket); return socket },
+    setTimer: clock.setTimer,
+    clearTimer: clock.clearTimer,
+    random: () => 0.5,
+  })
+  const first = []
+  const statuses = []
+  const unsubscribeFirst = transport.subscribeOverview({ onMessage: frame => first.push(frame), onStatus: status => statuses.push(status) })
+  sockets[0].open()
+  sockets[0].receive({ type: 'connected' })
+  const request = sockets[0].sent.at(-1)
+  assert.equal(request.type, 'set-subscriptions')
+  assert.equal(request.sessionListActive, false)
+  assert.match(request.overview.id, /^overview:/)
+  const firstId = request.overview.id
+  sockets[0].receive({ type: 'subscriptions-accepted', revision: request.revision, sessionListResolutions: {}, sessionResolutions: {} })
+  sockets[0].receive({ type: 'subscriptions-applied', revision: request.revision })
+  sockets[0].receive({ type: 'overview-snapshot', overviewId: firstId, topology: {} })
+  sockets[0].receive({ type: 'overview-delta', overviewId: 'overview:stale', events: [] })
+  assert.deepEqual(first.map(frame => frame.type), ['overview-snapshot'])
+  assert.equal(statuses.at(-1), 'connected')
+
+  // A second subscriber renews the topic: both start again from the snapshot of the new ID.
+  const second = []
+  const unsubscribeSecond = transport.subscribeOverview({ onMessage: frame => second.push(frame) })
+  const renewed = sockets[0].sent.at(-1).overview.id
+  assert.notEqual(renewed, firstId)
+  sockets[0].receive({ type: 'overview-delta', overviewId: firstId, events: [] })
+  sockets[0].receive({ type: 'overview-snapshot', overviewId: renewed, topology: {} })
+  assert.deepEqual(first.map(frame => frame.type), ['overview-snapshot', 'overview-snapshot'])
+  assert.deepEqual(second.map(frame => frame.type), ['overview-snapshot'])
+
+  unsubscribeSecond()
+  assert.equal(sockets[0].sent.at(-1).overview.id, renewed, 'one remaining subscriber keeps the topic')
+  unsubscribeFirst()
+  assert.equal(sockets[0].sent.length, 3, 'the last subscriber leaving closes the socket instead')
+  assert.equal(transport.getUnderlyingConnectionCount(), 0)
+  assert.equal(sockets[0].closes.at(-1).reason, 'No realtime subscribers')
+})
+
 test('disposed transport fences stale socket callbacks and reconnect timers', async () => {
   const { WebUiRealtimeTransport } = await loadTransport()
   const sockets = []

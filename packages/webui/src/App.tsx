@@ -52,7 +52,7 @@ import { isSessionPanelShortcut, toggleSessionPanel, useSessionPanelPreference }
 
 type AppView = 'session' | 'agents' | 'setup' | 'logs' | 'tasks' | 'proposals'
 
-// systemSection carries a section route (#nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
+// systemSection carries a section route (#overview, #nodes, #timers, #webhooks, #usage, #activity) into the System tab's section.
 type RouteState = { view: 'tab'; tabId: string | null; systemSection?: SystemSection }
 
 type ApiErrorPayload = {
@@ -354,7 +354,7 @@ function readHashRoute(): RouteState {
     return { view: 'tab', tabId: NODES_TAB_ID }
   }
 
-  if (hash === 'timers' || hash === 'usage' || hash === 'activity') {
+  if (hash === 'overview' || hash === 'timers' || hash === 'usage' || hash === 'activity') {
     return { view: 'tab', tabId: AGENTS_TAB_ID, systemSection: hash }
   }
 
@@ -1132,6 +1132,7 @@ function App() {
     navigateToTab(AGENTS_TAB_ID)
   }
   const openNodesTab = () => openSystemSection('nodes')
+  const openSystemOverview = () => openSystemSection('overview')
   const [sessionsFilterRequest, setSessionsFilterRequest] = useState<{ status: 'active' | 'waiting'; nonce: number } | null>(null)
   const openSystemSessions = (status: 'active' | 'waiting') => {
     setSessionsFilterRequest(current => ({ status, nonce: (current?.nonce || 0) + 1 }))
@@ -1440,7 +1441,7 @@ function App() {
           : targetTab.type === 'search'
             ? { kind: 'search' }
           : targetTab.type === 'agents'
-            ? (targetTab.section === 'nodes' ? { kind: 'nodes' } : { kind: 'agents' })
+            ? (targetTab.section === 'nodes' ? { kind: 'nodes' } : targetTab.section === 'overview' || !targetTab.section ? { kind: 'overview' } : { kind: 'agents' })
             : { kind: 'setup' }
       url = makeFoxwarmPopupUrl(window.location.href, popupTarget)
     }
@@ -2448,7 +2449,7 @@ function App() {
           )}
         </div>
         <WorkbenchStatusBar running={busyCount} sessions={sessions} nodes={nodeTargets}
-          onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
+          onOpenTasks={openTasksTab} onOpenNodes={openNodesTab} onOpenOverview={openSystemOverview} onOpenSessions={openSystemSessions} onOpenUsage={openSystemUsage}
           onToggleTerminal={toggleTerminalPanel} terminalVisible={statusTerminalVisible}
           currentSessionId={focusedActiveTab?.type === 'chat' ? focusedActiveTab.sessionId : undefined}
           currentSession={focusedActiveTab?.type === 'chat' ? currentContextSessionRecord : undefined}

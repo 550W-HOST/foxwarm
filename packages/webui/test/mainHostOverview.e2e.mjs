@@ -1,0 +1,214 @@
+// Original App with an owned normal Main and a stub Responses provider: System › Overview
+// follows real traffic. The status bar's running count opens it; a turn's input, a provider
+// error and its retry, a streamed answer, an asked and approved write, a denied edit and a
+// Session in another Agent appear as rows, wires, marks and counters. Hidden, the page drops
+// the overview topic; shown again, it starts from a fresh snapshot.
+// FOXWARM_OVERVIEW_SHOTS=<dir> also writes light and dark screenshots and the frames of a
+// recording of one turn (request out and back, an ask and a denial) there.
+import assert from 'node:assert/strict'
+import { createServer } from 'node:http'
+import { once } from 'node:events'
+import { mkdir, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { createHostFixture, until, sleep } from './mainHostFixture.mjs'
+import { functionCall } from './ctlModelCalls.mjs'
+
+const socketFrames = []
+const options = {
+  env: {},
+  // The realtime socket opens after sign-in, well after this session is listening.
+  onPage: page => { void page.createCDPSession().then(async cdp => {
+    await cdp.send('Network.enable')
+    cdp.on('Network.webSocketFrameSent', event => socketFrames.push({ sent: true, data: event.response.payloadData }))
+    cdp.on('Network.webSocketFrameReceived', event => socketFrames.push({ sent: false, data: event.response.payloadData }))
+  }) },
+}
+const host = await createHostFixture('overview', options)
+options.cwd = host.root
+const errors = [], requests = []
+const holds = new Map()
+const textOf = item => (item.content || []).map(part => part.text || '').join('')
+const event = (response, value) => response.write('data: ' + JSON.stringify(value) + '\n\n')
+
+// Each request waits a moment so packets are seen flying; `hold:` keys wait for the test.
+const peer = createServer(async (request, response) => {
+  try {
+    const chunks = []; for await (const chunk of request) chunks.push(chunk)
+    const body = JSON.parse(Buffer.concat(chunks).toString())
+    const user = body.input.filter(item => item.role === 'user').map(textOf).join('\n')
+    const key = [...user.matchAll(/OV:([a-z0-9-]+)/g)].at(-1)?.[1] || 'none'
+    const outputs = new Set(body.input.filter(item => item.type === 'function_call_output').map(item => item.call_id))
+    const attempt = requests.filter(item => item.key === key).length + 1
+    requests.push({ key, attempt, outputs: [...outputs] })
+    if (key.startsWith('turn') && attempt === 1) {
+      await sleep(700)
+      response.writeHead(503, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: { message: 'synthetic overload' } }))
+      return
+    }
+    if (key.startsWith('hold')) await new Promise(done => holds.set(key, done))
+    else await sleep(900)
+    const id = key + '-' + attempt
+    const calls = key.startsWith('turn')
+      ? !outputs.has(key + '-write') ? [functionCall(key + '-write', 'write', { filePath: 'overview-note.txt', content: 'noted' })]
+        : !outputs.has(key + '-edit') ? [functionCall(key + '-edit', 'edit', { filePath: 'overview-note.txt', oldText: 'noted', newText: 'changed' })]
+          : []
+      : key === 'helper' && !outputs.has('helper-exec') ? [functionCall('helper-exec', 'exec', { summary: 'Wait a few seconds', command: 'sleep 6; echo ready' })]
+        : []
+    const text = calls.length ? 'Working on it' : 'DONE-' + key
+    const message = { type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text }] }
+    response.writeHead(200, { 'content-type': 'text/event-stream' })
+    event(response, { type: 'response.output_item.added', output_index: 0, item: { ...message, content: [] } })
+    for (const word of text.split(' ')) {
+      event(response, { type: 'response.output_text.delta', output_index: 0, content_index: 0, delta: word + ' ' })
+      await sleep(250)
+    }
+    event(response, { type: 'response.output_item.done', output_index: 0, item: message })
+    for (const [index, call] of calls.entries()) {
+      event(response, { type: 'response.output_item.added', output_index: index + 1, item: call })
+      event(response, { type: 'response.output_item.done', output_index: index + 1, item: call })
+    }
+    event(response, { type: 'response.completed', response: { id, status: 'completed', output: [message, ...calls], usage: { input_tokens: 10, output_tokens: 3 } } })
+    response.end()
+  } catch (error) { errors.push(error.stack); response.destroy() }
+})
+peer.listen(0, '127.0.0.1'); await once(peer, 'listening')
+const base = `http://127.0.0.1:${peer.address().port}`
+await writeFile(join(host.data, 'state/config.yaml'), JSON.stringify({ bot: { httpPort: host.port }, channels: { webui: {} } }))
+await writeFile(host.modelPath, JSON.stringify({
+  default: 'local',
+  providers: {
+    local: { providerType: 'openai-responses', baseUrl: base, models: ['wire'], contextLimit: 100000, asyncCompact: false, retryIntervalsMs: [600] },
+    backup: { providerType: 'openai-responses', baseUrl: base, models: ['spare'], contextLimit: 100000, asyncCompact: false },
+  },
+}))
+await writeFile(join(host.data, 'state/tool-authorization.yaml'), 'version: 1\nrules:\n- id: confirm-write\n  action: ask\n  match: {tool: {source: node, name: write}}\n- id: no-edit\n  action: deny\n  match: {tool: {source: node, name: edit}}\n')
+await mkdir(join(host.work, 'memory'), { recursive: true }); await writeFile(join(host.work, 'memory/ONBOOT.md'), ' \n')
+const shots = process.env.FOXWARM_OVERVIEW_SHOTS
+const route = id => '/api/sessions/' + encodeURIComponent(id)
+const history = async id => (await host.api('GET', route(id) + '/history')).body
+const idle = id => until(async () => !(await history(id)).session.busy, id + ' idle', 30000)
+const send = async (id, text) => assert.equal((await host.api('POST', route(id) + '/message', { text })).status, 202)
+const approvalOf = id => until(async () => (await history(id)).session.runtimeState?.tool?.approval?.id, id + ' approval', 20000)
+const decide = async (id, decision) => assert.equal((await host.api('POST', route(id) + '/approvals/' + encodeURIComponent(await approvalOf(id)), { decision })).status, 202)
+const overviewSent = () => socketFrames.filter(frame => frame.sent).map(frame => JSON.parse(frame.data)).filter(frame => frame.type === 'set-subscriptions')
+const received = type => socketFrames.filter(frame => !frame.sent && frame.data.includes(`"type":"${type}"`)).length
+
+try {
+  await host.start()
+  const create = async (agentId, sessionId) => { const result = await host.api('POST', '/api/sessions', { agentId, sessionId }); assert.equal(result.status, 200, JSON.stringify(result.body)); return result.body.sessionId }
+  assert.equal((await host.api('POST', '/api/agents', { agentId: 'ops' })).status, 201)
+  const main = await create('main', 'overview'), helper = await create('main', 'helper'), watch = await create('ops', 'watch')
+  assert.equal((await host.api('POST', route(watch) + '/model', { model: 'backup' })).status, 200)
+  await create('main', 'quiet-one'); await create('ops', 'quiet-two')
+
+  const page = await host.openApp()
+  page.on('pageerror', error => errors.push(error.message))
+  await page.setViewport({ width: 1440, height: 940 })
+
+  // The running count opens System › Overview.
+  await page.click('[data-status-running]')
+  await page.waitForSelector('[data-system-tab="overview"][aria-selected="true"]')
+  await page.waitForSelector('[data-system-overview][data-overview-ready]')
+  await until(() => overviewSent().some(frame => frame.overview?.id), 'the overview subscription')
+  assert.equal(await page.$eval('.ov-status', node => node.dataset.status), 'connected')
+  const agents = await page.$$eval('[data-overview-agent]', nodes => nodes.map(node => node.dataset.overviewAgent))
+  assert.deepEqual(agents, [], 'idle Agents share the quiet line')
+  assert.match(await page.$eval('.ov-quiet', node => node.textContent), /main.*ops/)
+
+  // One turn: input, a 503 and its retry, a streamed answer, an asked write, a denied edit.
+  const frames = []
+  let recorder = null
+  if (shots) {
+    await mkdir(join(shots, 'frames'), { recursive: true })
+    recorder = await page.createCDPSession()
+    recorder.on('Page.screencastFrame', async frame => {
+      frames.push({ data: frame.data, at: frame.metadata.timestamp })
+      await recorder.send('Page.screencastFrameAck', { sessionId: frame.sessionId }).catch(() => {})
+    })
+    await recorder.send('Page.startScreencast', { format: 'png', everyNthFrame: 1 })
+    await sleep(600)
+  }
+  await send(main, 'OV:turn')
+  const row = `[data-overview-session="${main}"]`
+  await page.waitForSelector(`${row}[data-overview-activity="input"], ${row}[data-overview-activity="model"]`, { timeout: 10000 })
+  await page.waitForSelector('[data-overview-provider="local"] .ov-pill.ov-tone-err', { timeout: 10000 })
+  await page.waitForSelector(`${row}[data-overview-activity="model"]`, { timeout: 10000 })
+  await page.waitForSelector(`[data-wire^="sm|${main}|"][data-state="flow"]`, { timeout: 10000 })
+  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 15000 })
+  await page.waitForSelector('.ov-mark-ask')
+  await page.waitForSelector(`[data-wire="sr|${main}"][data-state="lit"]`)
+  await sleep(1600)
+  await decide(main, 'approve')
+  await page.waitForSelector(`${row}[data-overview-activity="denied"]`, { timeout: 15000 })
+  await idle(main)
+  await page.waitForFunction(() => !document.querySelector('.ov-mark-ask'))
+  if (recorder) {
+    await sleep(2500)
+    await recorder.send('Page.stopScreencast')
+    for (const [index, frame] of frames.entries()) await writeFile(join(shots, 'frames', String(index).padStart(4, '0') + '.png'), Buffer.from(frame.data, 'base64'))
+    await writeFile(join(shots, 'frames', 'timing.json'), JSON.stringify(frames.map(frame => frame.at)))
+  }
+  const counters = async () => page.$$eval('[data-overview-counters] b', nodes => nodes.map(node => Number(node.textContent.replace(/\D/g, ''))))
+  await until(async () => { const [models, tools, failures, denied] = await counters(); return models >= 4 && tools >= 1 && failures >= 1 && denied >= 1 }, 'the counters')
+  const latest = await page.$$eval('[data-overview-latest]', nodes => nodes.map(node => node.dataset.overviewLatest))
+  assert.ok(latest.includes('deny'), latest.join(' '))
+
+  // Three Sessions at once: an approval pending, a held request in another Agent, a command running.
+  await send(helper, 'OV:helper')
+  await send(watch, 'OV:hold-watch')
+  await send(main, 'OV:turn-two')
+  await page.waitForSelector(`${row}[data-overview-activity="ask"]`, { timeout: 20000 })
+  await page.waitForSelector(`[data-overview-session="${watch}"][data-overview-activity="model"]`, { timeout: 10000 })
+  await page.waitForSelector(`[data-overview-session="${helper}"][data-overview-activity="tool"]`, { timeout: 10000 })
+  await page.waitForSelector('[data-overview-provider="backup"] .ov-pill.ov-tone-model')
+  await page.click(row)
+  await page.waitForSelector(`[data-overview-trace="${main}"]`)
+  assert.match(await page.$eval(`[data-overview-trace="${main}"]`, node => node.textContent), /write.*confirm-write/)
+  // Packets land and leave: nothing stays in the air.
+  await page.waitForFunction(() => !document.querySelector('.ov-packet'), { timeout: 8000 })
+  if (shots) {
+    await page.setViewport({ width: 1440, height: 940, deviceScaleFactor: 2 })
+    for (const mode of ['light', 'dark']) {
+      await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: mode }, { name: 'prefers-reduced-motion', value: 'reduce' }])
+      await sleep(400)
+      await page.screenshot({ path: join(shots, `overview-${mode}.png`), captureBeyondViewport: false })
+    }
+    await page.emulateMediaFeatures([{ name: 'prefers-color-scheme', value: 'light' }])
+    await page.setViewport({ width: 1440, height: 940 })
+  }
+  await decide(main, 'reject')
+  holds.get('hold-watch')?.()
+  await Promise.all([idle(main), idle(watch), idle(helper)])
+
+  // Idle, the page asks for no animation frames.
+  await sleep(4000)
+  const frameRequests = await page.evaluate(async () => {
+    let count = 0
+    const original = window.requestAnimationFrame
+    window.requestAnimationFrame = callback => { count++; return original.call(window, callback) }
+    await new Promise(done => setTimeout(done, 1500))
+    window.requestAnimationFrame = original
+    return count
+  })
+  assert.equal(frameRequests, 0)
+
+  // Hidden, the page drops the topic; shown again, it starts from a fresh snapshot.
+  const snapshots = received('overview-snapshot')
+  await page.evaluate(id => window.foxwarmTest.switchToSession(id), main)
+  await until(() => !overviewSent().at(-1).overview, 'the overview topic dropped')
+  await page.click('[data-status-running]')
+  await page.waitForSelector('[data-system-tab="overview"][aria-selected="true"]')
+  await until(() => overviewSent().at(-1).overview?.id, 'the overview topic again')
+  await until(() => received('overview-snapshot') > snapshots, 'a fresh snapshot')
+
+  assert.deepEqual(errors, [])
+  await host.stop()
+  console.log(JSON.stringify({ qualified: 'System › Overview follows real Main traffic', requests: requests.length, recordedFrames: frames.length }))
+} catch (error) {
+  console.error(host.output, JSON.stringify(requests))
+  const main = await history('overview').catch(() => null)
+  if (main) console.error(JSON.stringify({ runtimeState: main.session.runtimeState, messages: main.messages.slice(-6) }).slice(0, 6000))
+  await host.retainDiagnostics(); throw error
+}
+finally { for (const release of holds.values()) release(); await host.cleanup(); peer.closeAllConnections(); await new Promise(done => peer.close(done)) }

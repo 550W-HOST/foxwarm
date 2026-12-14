@@ -5,7 +5,7 @@ Secondary files: `dotnet/Foxwarm/Channels/WebUi/WebUiRealtime.cs`, `dotnet/Foxwa
 
 ## Purpose
 
-Shows the administrator what the installation is doing right now: input arriving at Sessions, model requests going out to providers and coming back, tool calls passing the rules to built-in tools, Nodes and MCP servers, approvals waiting, and messages between Sessions ([D-live-overview](#d-live-overview)). It is a Main-owned presentation feed. It never changes a Session, a request or a tool call, and nothing it produces reaches a model.
+The feed behind System › Overview ([client](./webui-system-view.md#overview-section)). It shows the administrator what the installation is doing right now: input arriving at Sessions, model requests going out to providers and coming back, tool calls passing the rules to built-in tools, Nodes and MCP servers, approvals waiting, and messages between Sessions ([D-live-overview](#d-live-overview)). It is a Main-owned presentation feed. It never changes a Session, a request or a tool call, and nothing it produces reaches a model.
 
 ## Contracts
 
@@ -58,6 +58,8 @@ Deltas are flushed at most every 250 ms; the first change after a quiet period g
 ## Tests
 
 `OverviewFeedTests` checks the snapshot and every event kind in order, coalescing to the flush interval, a full backlog's gap and snapshot, resynchronization after dropped records and after an overfull interval, the cost of unwatched hooks (no allocation, bounded time, counting only), a clean restart after the last subscriber leaves, a new subscriber's records across the previous period's reset, dropped ends without a start, the rolling window, and a busy load replayed by a client model that must end with nothing in flight. `OverviewHookTests` also checks that unwatched dispatch call sites only count, and that moved and deleted Sessions leave the active rows. `OverviewHookTests` drives real tool dispatch with ask, approval, denial and an allowed call, a Session message, and a normal turn against a stub provider that fails once and then streams. `OverviewRealtimeTests` uses real WebSockets for the administrator-only rule, an invalid subscription, a WebUI message reaching a delta, and the topic's lifetime across revisions.
+
+Client: `overviewStore.test.mjs` covers snapshot, delta and gap handling, short flights, row caps and the quiet line, wire states and the packet choreography; `realtimeTransport.test.mjs` covers the topic on the shared socket and its ID renewal. `mainHostOverview.e2e.mjs` drives a real Main with a stub provider: the Running count opens Overview, one turn shows input, a 503 and its retry, a streamed answer, an asked and approved write and a denied edit, three Sessions in two Agents run at once, an idle Overview requests no animation frames, and hiding the tab drops the topic until it is shown again with a fresh snapshot. `webuiDemo.e2e.mjs` checks the demo's quiet Overview.
 
 ## Open questions
 

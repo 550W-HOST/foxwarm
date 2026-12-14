@@ -341,8 +341,32 @@ export function createDemoServer(snapshot: DemoSnapshot) {
     return readOnly()
   }
 
+  // System › Overview shows the recorded moment as a quiet installation: the recorded Sessions
+  // counted by Agent, nothing in flight and no traffic in the last minutes.
+  function overviewSnapshot(overviewId: string): Json {
+    const agents = new Map<string, number>()
+    for (const id of snapshot.sessions) {
+      const agent = snapshot.rows[id]?.agent || id.split('/')[0]
+      agents.set(agent, (agents.get(agent) || 0) + 1)
+    }
+    return {
+      type: 'overview-snapshot', overviewId, at: Date.now(),
+      topology: {
+        sessions: { total: snapshot.sessions.length },
+        agents: [...agents].map(([agent, sessions]) => ({ agent, sessions })),
+        models: { routes: [], providers: [] },
+        rules: { available: true, defaultAction: 'allow', rules: 0, agentLayers: 0 },
+        nodes: [{ id: 'master', name: 'master', type: 'main', online: true, sessions: snapshot.sessions.length }],
+        mcp: [],
+        inputs: { channels: [], webhooks: [], mcpClients: 0, timers: 0 },
+      },
+      sessions: [], inFlight: { models: [], tools: [], asks: [] }, recent: [], cooldowns: [],
+      counters: { windowMinutes: 15, modelRequests: 0, providerErrors: 0, toolCalls: 0, asked: 0, denied: 0, inputs: 0, messages: 0 },
+    }
+  }
+
   const fetchOriginal = window.fetch.bind(window)
-  return { handle, handlesUrl, resourceUrl, known, snapshot, apiBase, readOnly }
+  return { handle, handlesUrl, resourceUrl, known, snapshot, apiBase, readOnly, overviewSnapshot }
 }
 
 export type DemoServer = ReturnType<typeof createDemoServer>

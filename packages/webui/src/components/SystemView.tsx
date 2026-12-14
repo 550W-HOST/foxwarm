@@ -10,6 +10,7 @@ import SystemTimers, { SessionTimersSection } from './SystemTimers'
 import SystemWebhooks, { useWebhookList } from './SystemWebhooks'
 import SystemUsage from './SystemUsage'
 import SystemActivity from './SystemActivity'
+import SystemOverview from './SystemOverview'
 import type { ActivityFilters } from '../activity'
 import type { UsagePeriod } from '../usageOverview'
 import SystemAgents, { type AgentRegistryChanges, type AgentRegistryEntry, type AgentTab } from './SystemAgents'
@@ -34,9 +35,10 @@ import type { MessageKey } from '../i18n/core'
 // The Timeline shares Chat rendering pieces; load them only when it is opened.
 const SessionSequenceView = lazy(() => import('./SessionSequenceView'))
 
-export type SystemSection = 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity'
+export type SystemSection = 'overview' | 'agents' | 'sessions' | 'nodes' | 'timers' | 'webhooks' | 'usage' | 'activity'
 
 export const SYSTEM_SECTIONS = [
+  { id: 'overview', label: 'system.section.overview' },
   { id: 'agents', label: 'system.section.agents' },
   { id: 'sessions', label: 'system.section.sessions' },
   { id: 'nodes', label: 'system.section.nodes' },
@@ -48,6 +50,7 @@ export const SYSTEM_SECTIONS = [
 ] as const satisfies ReadonlyArray<{ id: SystemSection; label: MessageKey }>
 
 const SECTION_SUBTITLES = {
+  overview: 'system.subtitle.overview',
   agents: 'system.subtitle.agents',
   sessions: 'system.subtitle.sessions',
   nodes: 'system.subtitle.nodes',
@@ -127,7 +130,8 @@ export default function SystemView({
   const { nodes: nodeTargets, agentDefaultNode, error: nodeTargetsError, loaded: nodeDirectoryLoaded, reload: reloadNodes } = useNodeDirectory()
   // Before the first load completes or fails, Nodes the directory doesn't list yet are loading, not unavailable.
   const nodeTargetsSettled = nodeDirectoryLoaded || !!nodeTargetsError
-  const [section, setSectionState] = useState<SystemSection>(requestedSection || 'sessions')
+  // A System page without a requested section opens on Overview.
+  const [section, setSectionState] = useState<SystemSection>(requestedSection || 'overview')
   useEffect(() => { if (requestedSection) setSectionState(requestedSection) }, [requestedSection])
   const onSectionChangeRef = useRef(onSectionChange); onSectionChangeRef.current = onSectionChange
   // The phone section strip scrolls sideways; keep the selected section in view.
@@ -483,6 +487,12 @@ export default function SystemView({
     setSessionsView('list')
     setSection('sessions')
   }
+  const showAgent = (agent: string) => {
+    setSelectedRegistryAgentId(agent)
+    setAgentTab('overview')
+    setSection('agents')
+    setAgentDetailRequest(value => value + 1)
+  }
   const showNodeSessions = (nodeId: string) => {
     setStatusFilter('all'); setSearchQuery(''); setModelFilter(null); setNodeFilter(nodeId)
     setSessionsView('list')
@@ -593,7 +603,10 @@ export default function SystemView({
   // Sections whose list and details fill the pane and scroll separately when it is wide.
   const splitSection = section === 'agents' || section === 'timers' || section === 'webhooks' || (section === 'sessions' && sessionsView === 'list')
   const content = (
-    section === 'sessions' ? (
+    section === 'overview' ? (
+      <div className="pb-4"><SystemOverview phone={phone} onOpenSession={onSelectSession} onInspectSession={showSession} onShowAgent={showAgent}
+        onShowNodes={() => setSection('nodes')} onShowSection={setSection} onShowActivity={showActivity} /></div>
+    ) : section === 'sessions' ? (
       sessionsView === 'timeline' ? (
         <div className="space-y-4 pb-4">
           {sessionsHeaderRow}

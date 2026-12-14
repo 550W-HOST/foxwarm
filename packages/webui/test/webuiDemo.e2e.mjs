@@ -187,6 +187,12 @@ test('static WebUI demo boots from the snapshot and stays read-only', { timeout:
     await page.click('[data-status-session-panel]')
     await page.waitForFunction(() => !document.querySelector('[data-session-panel]'))
 
+    // Overview shows the recorded moment as a quiet installation: Agents and their Sessions
+    // counted, nothing in flight.
+    await page.click('[data-status-running]')
+    await page.waitForSelector('[data-system-overview][data-overview-ready] .ov-quiet', { timeout: 10000 })
+    assert.match(await page.$eval('.ov-quiet', node => node.textContent), /gallery/)
+
     // The WebUI logs the refused send as an ordinary failed request.
     assert.deepEqual(problems.filter(problem => !/Failed to send message \(403\)/.test(problem)), [])
   } finally {

@@ -32,7 +32,7 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
   }, [])
 
   const framed = useSyncExternalStore(subscribeWindowFrame, windowFrameActive, () => false)
-  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
+  const title = 'title' in target && target.title ? target.title : target.kind === 'agents' || target.kind === 'nodes' || target.kind === 'overview' ? 'System' : target.kind === 'tasks' ? 'Tasks' : target.kind === 'proposals' ? 'Proposals' : target.kind === 'logs' ? 'Logs' : target.kind === 'search' ? 'History' : target.kind === 'setup' ? 'Setup' : target.kind === 'terminal' ? 'Terminal' : 'Chat'
 
   useEffect(() => {
     document.title = `${title} · Foxwarm`
@@ -97,8 +97,8 @@ export default function PopupWebUiApp({ target }: { target: FoxwarmPopupTarget }
     )
   } else if (target.kind === 'terminal') {
     content = <TerminalView initialTerminalId={target.terminalId} />
-  } else if (target.kind === 'nodes') {
-    content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section="nodes" onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
+  } else if (target.kind === 'nodes' || target.kind === 'overview') {
+    content = <Suspense fallback={<PopupLeafFallback label="System" />}><SystemView section={target.kind} onSelectSession={(sessionId: string) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'tasks') {
     content = <Suspense fallback={<PopupLeafFallback label="Tasks" />}><TasksView onOpenSession={(sessionId) => navigate({ kind: 'chat', sessionId })} /></Suspense>
   } else if (target.kind === 'proposals') {

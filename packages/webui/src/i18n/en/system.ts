@@ -3,6 +3,7 @@
 export default {
   'system.title': 'System',
   'system.sections': 'System sections',
+  'system.section.overview': 'Overview',
   'system.section.agents': 'Agents',
   'system.section.sessions': 'Sessions',
   'system.section.nodes': 'Nodes',
@@ -10,6 +11,7 @@ export default {
   'system.section.usage': 'Usage',
   'system.section.activity': 'Activity',
   'system.section.webhooks': 'Webhooks',
+  'system.subtitle.overview': 'What Foxwarm is doing now.',
   'system.subtitle.agents': 'Agent workspaces, inheritance and memory.',
   'system.subtitle.sessions': 'Session state, placement and usage, and how sessions work together.',
   'system.subtitle.nodes': 'Connected nodes and how to add more.',
