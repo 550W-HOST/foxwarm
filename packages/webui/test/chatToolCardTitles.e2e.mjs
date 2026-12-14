@@ -46,6 +46,8 @@ before(async () => {
         call('c-ctl', 'ctl', { command: 'skill load development-node', summary: 'Load the development Node skill' }),
         call('c-mcp', 'ctl', { command: 'tool call mcp:github/list_issues --args @args', values: { args: { repo: 'foxwarm', summary: 'List the open timeline issues' } } }),
         call('c-wait', 'wait', { reason: 'Waiting for the reviewer report', waitAnySessions: ['dev/review'] }),
+        // An MCP tool named like the builtin wait: its reason is an ordinary argument.
+        call('c-peer-wait', 'ctl', { command: 'tool call mcp:peer/wait --args @args', values: { args: { reason: 'Peer queue drained', target: 'jobs' } } }),
         call('c-read', 'read', { filePath: 'dotnet/Foxwarm/Tools/WaitToolDefinitions.cs' }),
       ]),
       row('tool', [
@@ -55,6 +57,7 @@ before(async () => {
         result('c-ctl', 'ctl', { output: 'Skill: development-node' }),
         result('c-mcp', 'ctl', { output: '[]' }),
         result('c-wait', 'wait', { output: 'Waiting.' }),
+        result('c-peer-wait', 'ctl', { output: 'drained' }),
         result('c-read', 'read', { output: '51: ["description"] = "Briefly explain what you are waiting for."' }),
       ]),
       row('model', [{ text: 'Found the description; changing it next.' }]),
@@ -164,6 +167,8 @@ function assertSummaryTitles(list) {
   assert.ok(!plain.summaryTitle && plain.tag === 'exec')
   const read = byText(list, 'WaitToolDefinitions.cs')
   assert.ok(!read.summaryTitle && read.tag === 'read')
+  const peerWait = byText(list, 'Peer queue drained')
+  assert.ok(!peerWait.summaryTitle && peerWait.text.includes('target: jobs'), JSON.stringify(peerWait))
 }
 
 function assertCommandTitles(list) {

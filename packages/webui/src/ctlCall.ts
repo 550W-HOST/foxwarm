@@ -281,11 +281,15 @@ export function ctlConcrete<T extends { name: string; args?: any }>(call: T): T 
   return { ...call, name: 'call_tool', args: descriptor }
 }
 
-/** The command of a stored ctl call, shown beside the concrete call it runs. */
-export const ctlCommandText = (call: { name: string; args?: any } | undefined): string | undefined => {
+/** The command of a stored ctl call as the model wrote it. */
+export const ctlCommandSource = (call: { name: string; args?: any } | undefined): string | undefined => {
   const command = call?.name === 'ctl' ? ctlArguments(call.args)?.command : undefined
-  return typeof command === 'string' ? command.replace(/\s+/g, ' ').trim() : undefined
+  return typeof command === 'string' ? command : undefined
 }
+
+/** The command of a stored ctl call on one line, shown beside the concrete call it runs. */
+export const ctlCommandText = (call: { name: string; args?: any } | undefined): string | undefined =>
+  ctlCommandSource(call)?.replace(/\s+/g, ' ').trim()
 
 /**
  * The summary a ctl call shows: its own `summary`, unless the tool it runs states one itself

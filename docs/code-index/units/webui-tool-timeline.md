@@ -45,7 +45,7 @@ Renders tool call/response timeline items in the chat web UI, displaying functio
 | `isStreamingPartialToolCall(modelMessage)` | ~1 | Detects synthetic streaming assistant tool calls whose args are intentionally incomplete |
 | `executionArguments(call)` / `executionArgumentsSearchText(call)` | `ToolTimelineItems.tsx` | Partitions original execution arguments for matched expanded display and Search |
 | `executionCallPreview(call, purposeOnly)` | `ToolTimelineItems.tsx` | Selects a one-line command/script or purpose using the caller's existing presentation mode |
-| `toolCallStatedSummary(call)` / `toolCallTitleSource(call)` | `ToolTimelineItems.tsx` | The summary a call states (ctl caption, `summary` argument, wait reason) and the command, script or arguments its header tooltip keeps ([D-webui-tool-card-titles](#d-webui-tool-card-titles)) |
+| `toolCallStatedSummary(call)` / `toolCallTitleSource(call)` | `toolCardTitles.ts` | The summary a call states (ctl caption, `summary` argument, wait reason) and the command, script or arguments its header tooltip keeps ([D-webui-tool-card-titles](#d-webui-tool-card-titles)) |
 | `useToolCardTitleMode` / `writeToolCardTitleMode` | `toolCardTitles.ts` | Browser-local Summary / Command choice for Detailed and Grouped tool card headers |
 | `ExecutionArguments` / `ExecutionCode` | `ToolTimelineItems.tsx` | Renders complete supplied source, clipboard control, inputs and execution options |
 | `renderToolCallPreview(call)` | ~80 | Renders inline preview content for various tool types |
@@ -134,13 +134,13 @@ When the Session's model redacts text, message actions include `Sent version` (`
 
 **User decision (2026-12-14).** Detailed mode put an exec or run_script card's command or script source in its one-line header and the summary only in the expanded card, while Conversation's opened Activity already leads with the summary. Readers are easily overloaded, so the summary comes first in Detailed and Grouped too.
 
-- A collapsed Detailed or Grouped tool card whose call states a summary shows that summary as its header text (`data-tool-summary-title`): a `ctl` caption (`ctlSummary`, [D-ctl-summary](./ctl-command-registry.md#d-ctl-summary)), a nonempty `summary` argument of the tool the call runs (exec, run_script, Node and MCP tools, directly, through `ctl` or a historical `call_tool`), or a `wait` call's `reason`. `toolCallStatedSummary` selects it. It is model text, rendered as plain text on one line with an ellipsis.
-- Its tooltip is what it stands in for (`toolCallTitleSource`): the command, the whole script or file path, `ctl <command>`, or the formatted arguments. The expanded card is unchanged and shows the purpose and the complete command or script.
+- A collapsed Detailed or Grouped tool card whose call states a summary shows that summary as its header text (`data-tool-summary-title`): a `ctl` caption (`ctlSummary`, [D-ctl-summary](./ctl-command-registry.md#d-ctl-summary)), a nonempty `summary` argument of the tool the call runs (exec, run_script, Node and MCP tools, directly, through `ctl` or a historical `call_tool`), or the builtin `wait` call's `reason`. `toolCallStatedSummary` selects it. The special cases go by source as well as name: only the Node `exec`, builtin `run_script` and builtin `wait` use their own fields; an MCP or other tool with one of those names uses its own `summary` and the ctl or argument tooltip. It is model text, rendered as plain text on one line with an ellipsis.
+- Its tooltip is what it stands in for (`toolCallTitleSource`): the command, the whole script or file path, `ctl <command>` as written (whitespace kept; only the header line collapses it), or the formatted arguments. The expanded card is unchanged and shows the purpose and the complete command or script.
 - A call without one, a streaming draft and a call with unparsable arguments keep today's command, path or argument preview.
 - The view menu's **Tool card titles: Summary / Command** choice (`useToolCardTitleMode`, browser-local `foxwarm_tool_card_titles_v1`, default Summary; [menu](./webui-settings-menu.md)) switches every mounted card at once; Command restores the previous headers.
 - Unchanged: Conversation headers (their purpose path through `hideCollapsedContent` and `executionCallPreview(call, true)` doesn't read the choice; the header's one purpose branch serves both), the header's duration, media marks, usage badge and status, ToolScript sub-call lists, collapsed tool-group counted tags, and Search text.
 
-Tests: `packages/webui/test/chatToolCardTitles.e2e.mjs`.
+Tests: `packages/webui/test/chatToolCardTitles.e2e.mjs`, `packages/webui/test/toolCardTitles.test.mjs`.
 
 ### D-webui-tool-audio
 

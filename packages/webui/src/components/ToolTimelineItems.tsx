@@ -58,7 +58,7 @@ import { SentVersionButton, sentVersionTargets } from './SentVersionDialog'
 import { ctlAsUnified, ctlCommandText, ctlConcrete, ctlSummary } from '../ctlCall'
 import { useI18n } from '../i18n/react'
 import { t } from '../i18n/core'
-import { useToolCardTitleMode } from '../toolCardTitles'
+import { toolCallStatedSummary, toolCallTitleSource, useToolCardTitleMode } from '../toolCardTitles'
 
 // The same text the model receives for this result (see the shared formatter).
 const formatToolResponseText = (resp: FunctionResponse): string => resp.__meta?.toolScriptSubCalls !== undefined
@@ -411,31 +411,6 @@ const mcpToolArgs = (call: FunctionCall): Record<string, unknown> | undefined =>
   if (!(toolId ? toolId.startsWith('mcp:') : call.args.source === 'mcp')) return undefined
   const target = toolActivityTarget(call)
   return target === call ? undefined : target.args ?? {}
-}
-
-/**
- * The summary a call states for itself: ctl's own caption, a `summary` argument of the tool it
- * runs, or a wait reason. Detailed and Grouped headers show it in place of the command.
- */
-const toolCallStatedSummary = (stored: FunctionCall): string | undefined => {
-  const caption = ctlSummary(stored)
-  if (caption !== undefined) return caption
-  const target = toolActivityTarget(ctlAsUnified(stored))
-  const value = target.name === 'wait' ? target.args?.reason : target.args?.summary
-  return typeof value === 'string' && value.trim() ? value : undefined
-}
-
-/** What a summary header stands in for, kept as its tooltip: the command, script or arguments. */
-const toolCallTitleSource = (stored: FunctionCall): string => {
-  const target = toolActivityTarget(ctlAsUnified(stored))
-  const args = target.args ?? {}
-  if (target.name === 'exec' || target.name === 'run_script') {
-    const source = target.name === 'exec' ? args.command
-      : typeof args.code === 'string' && args.code.trim() ? args.code : args.filePath ?? args.code
-    if (typeof source === 'string') return source
-  }
-  const command = ctlCommandText(stored)
-  return command ? `ctl ${command}` : formatToolArguments(args)
 }
 
 const renderToolCallPreview = (original: FunctionCall, options: { partial?: boolean; purposeOnly?: boolean; onOpenCodeFile?: OpenCodeFileHandler; resolvedPaths?: DisplayResolvedPaths } = {}): ReactNode => {
