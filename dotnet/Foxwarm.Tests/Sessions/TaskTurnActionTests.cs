@@ -240,6 +240,17 @@ public sealed class TaskTurnActionTests
     }
 
     [Fact]
+    public void Task_completion_guidance_offers_end_turn_only_where_the_runtime_accepts_it()
+    {
+        Assert.Contains("end_turn", SessionBoundary.TaskCompletionGuidance(false));
+        Assert.DoesNotContain("end_turn", SessionBoundary.TaskCompletionGuidance(true));
+        Assert.DoesNotContain(
+            "end_turn",
+            SessionBoundary.Completion("parent", "task_1", externalRuntime: true)
+        );
+    }
+
+    [Fact]
     public void External_runtimes_declare_only_continue()
     {
         var task = AgentToolDefinitions
